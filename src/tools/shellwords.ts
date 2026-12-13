@@ -823,6 +823,20 @@ export function unwrapCommand(argv: string[]): string[][] {
   return forms.filter((form) => form.length > 0);
 }
 
+/**
+ * What a wrapper written as `argv` runs, split from the wrapper's own options and positional arguments: for
+ * `timeout -s KILL 30 npm test`, `own` is `-s KILL 30` and `command` is `npm test`. Undefined when the first word is
+ * no wrapper, an option is one the reader doesn't know (it can't tell where the command starts), or no command
+ * follows.
+ */
+export function wrappedCommand(argv: string[]): { own: string[]; command: string[] } | undefined {
+  const wrapper = WRAPPERS.get(argv[0]);
+  if (!wrapper) return undefined;
+  const { rest, certain } = skipWrapper(wrapper, argv.slice(1));
+  if (!certain || !rest.length) return undefined;
+  return { own: argv.slice(1, argv.length - rest.length), command: rest };
+}
+
 /** `[a, b, c]` → `[a, b, c]`, `[b, c]`, `[c]`. */
 const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
 

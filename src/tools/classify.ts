@@ -18,7 +18,7 @@ import {
   secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
-import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
+import { type Command, parseShellLine, type Redirect, type ShellLine, wrappedCommand } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
 
@@ -277,6 +277,137 @@ const DANGER_NAME = new RegExp(`\\b(?:${[...DANGER_PROGRAMS, 'sh', 'bash', 'zsh'
 /** Whether a DANGEROUS pattern matches `text` as typed, or with its program names in capitals read as the programs. */
 const matchesDanger = (pattern: RegExp, text: string) => pattern.test(text) || pattern.test(namesInLowerCase(text));
 
+/** The connectors that hand one statement's output to the next as its input. */
+const PIPES = new Set(['|', '|&']);
+
+/** `timeout`'s duration: a number, with a unit or without. */
+const DURATION = /^\d+(\.\d+)?[smhd]?$/;
+
+/**
+ * Programs whose arguments are only mentioned: they print, list or search them and never run them (#207). Short on
+ * purpose: a program earns a place only when none of its options runs a program, and each must still pass its
+ * READ_ONLY check (`rg --pre` runs one, `git log --output` writes a file). Wrappers (`timeout`, `xargs`, `env`,
+ * `nohup`, `ssh`, `watch`), shells, `npm run`, `find` and the rest of READ_ONLY keep every word.
+ */
+const ONLY_MENTION = new Set(['cat', 'echo', 'grep', 'head', 'ls', 'rg', 'tail', 'wc']);
+
+/** The git subcommands among them, written right after `git`: `git -c core.pager=… log` runs the pager it names. */
+const GIT_ONLY_MENTION = new Set(['log', 'diff', 'show']);
+
+/**
+ * Whether a command's arguments are only mentioned (see ONLY_MENTION). `printf` is not READ_ONLY (a line that runs it
+ * still isn't safe to run unasked), but it only prints its arguments too; its `-v NAME` sets a variable, and a line
+ * that reads one is never read in full.
+ */
+function onlyMentions(argv: string[]): boolean {
+  const [program, subcommand] = argv;
+  if (program === 'printf') return true;
+  if (program === 'git') return GIT_ONLY_MENTION.has(subcommand) && isReadOnly(argv);
+  return ONLY_MENTION.has(program) && isReadOnly(argv);
+}
+
+/**
+ * Builtins after which a name may not run what it says: an alias (bash expands one defined on an earlier line once
+ * `shopt -s expand_aliases` is on), a function from a sourced file, a hashed path, the shell's options, or PATH.
+ * With one on the line, `echo rm -rf src` could be `rm -rf src`, so no word on it is set aside (#207).
+ */
+const RENAMES_PROGRAMS = new Set([
+  ...['alias', 'unalias', 'hash', 'unhash', 'rehash', 'enable', 'disable', 'source', '.', 'autoload', 'zmodload'],
+  ...['functions', 'unfunction', 'shopt', 'set', 'setopt', 'unsetopt', 'emulate', 'export', 'declare', 'typeset'],
+  ...['local', 'readonly', 'integer', 'float'],
+]);
+
+/** `NAME=value` before a program, or as a statement of its own (`PATH=/tmp/x; cat x`). */
+const ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+
+/** `git commit` options that take no value and may share a cluster with `-m` (`-am`, `-qam`). */
+const COMMIT_MESSAGE_CLUSTER = /^-[aqvsn]*m$/;
+
+/**
+ * `git commit …` with its messages taken out: the word after `-m` (alone or last in a cluster of options that take
+ * no value) or `--message`, and the value of `--message=`. Every other word stays, so an author, a file or a path
+ * is still read. Undefined unless the words are `git commit` exactly: options before the subcommand
+ * (`git -c core.editor=… commit`) are never read as harmless.
+ */
+function commitWithoutMessages(argv: string[]): string[] | undefined {
+  if (argv[0] !== 'git' || argv[1] !== 'commit') return undefined;
+  const kept = ['git', 'commit'];
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--message=')) kept.push('--message=');
+    else {
+      kept.push(arg);
+      if (arg === '--message' || COMMIT_MESSAGE_CLUSTER.test(arg)) i++;
+    }
+  }
+  return kept;
+}
+
+/**
+ * A command's words without the ones that only mention something (#207), for the DANGEROUS patterns:
+ * - `timeout`'s own options and duration go: a signal's name (`-s KILL`) is an option's value, and the command it
+ *   runs is read like any other;
+ * - with `printed` (what the command writes goes nowhere but to programs that only read), the arguments of a
+ *   command that only mentions them go (see onlyMentions), and so do the messages of a `git commit`.
+ * The program must be written as itself: `GREP`, `/usr/bin/grep`, `FOO=1 grep` and `env grep` keep every word.
+ */
+function withoutMentions(argv: string[], printed: boolean): string[] {
+  if (argv[0] === 'timeout') {
+    const wrapped = wrappedCommand(argv);
+    // The word skipped as the duration must be one, or it is the program (`timeout -s KILL kill 1`).
+    if (!wrapped || !DURATION.test(wrapped.own.at(-1) ?? '')) return argv;
+    return ['timeout', ...withoutMentions(wrapped.command, printed)];
+  }
+  if (!printed) return argv;
+  if (onlyMentions(argv)) return [argv[0]];
+  return commitWithoutMessages(argv) ?? argv;
+}
+
+/**
+ * What the DANGEROUS patterns are matched against. They look for a program's name anywhere in a text, which is the
+ * backstop for a line the reader can't see through, and on a line it can it made `grep kill log.txt`,
+ * `cat src/shutdown.ts` and `git commit -m "kill the old parser"` ask (#207): every needless question teaches the
+ * owner to approve without reading. So on a line the reader reads in full, each statement is matched without the
+ * words that only mention (see withoutMentions), and the name still counts wherever it is a command's program.
+ *
+ * Fails closed to `line.texts`, every word of the line, unless all of this holds:
+ * - nothing is opaque but a quiet redirection: no expansion, substitution, group, control flow, glob that could be
+ *   an option, comment, here-doc, or redirection to or from a file;
+ * - every command the reader found is a top-level statement: nothing nested in `sh -c`, `eval` or `find -exec`;
+ * - nothing on the line can change what a name runs (RENAMES_PROGRAMS, or an assignment such as `PATH=…`).
+ * A statement's printed words are dropped only when every statement its output is piped on to is READ_ONLY, so
+ * `echo "rm -rf src" | xargs -I{} sh -c {}` keeps them. Rules in the settings are matched against `line.texts` as
+ * before.
+ */
+function dangerTexts(line: ShellLine): string[] {
+  const { statements, connectors } = line;
+  const forms = invocations(line.commands);
+  if (line.opaqueOther || !statements.length || connectors.length !== statements.length - 1) return line.texts;
+  // With as many invocations as statements nothing is nested, and they come in the statements' order.
+  if (forms.length !== statements.length || forms.some(([first], i) => !sameWords(first, statements[i].argv)))
+    return line.texts;
+  if (line.commands.some((c) => c.unresolved)) return line.texts;
+  // Every form, so `builtin alias` and `ALIAS` count too.
+  if (line.commands.some(({ argv }) => RENAMES_PROGRAMS.has(argv[0]) || ASSIGNS.test(argv[0]))) return line.texts;
+  const printed = statements.map((_, i) => {
+    for (let next = i; next < connectors.length && PIPES.has(connectors[next]); next++)
+      if (!isReadOnly(statements[next + 1].argv)) return false;
+    return true;
+  });
+  const said = statements.map((s, i) => {
+    const words = withoutMentions(s.argv, printed[i]);
+    return sameWords(words, s.argv) ? s.raw : words.join(' ');
+  });
+  if (said.every((text, i) => text === statements[i].raw)) return line.texts;
+  const texts = new Set([said.map((text, i) => (i ? `${connectors[i - 1]} ${text}` : text)).join(' ')]);
+  forms.forEach((argvs, i) => {
+    for (const argv of argvs) texts.add(said[i]).add(withoutMentions(argv, printed[i]).join(' '));
+  });
+  return [...texts];
+}
+
+const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
+
 /** Why a command with a variable in it may be dangerous: the variable could be the program, or the flag. */
 function unresolvedDanger(line: ShellLine): string | undefined {
   for (const { argv, unresolved } of line.commands) {
@@ -510,9 +641,10 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     cwd !== undefined &&
     root !== undefined &&
     recoverableDelete(line, cwd, root, o.deleteRecoverable);
+  const texts = dangerTexts(line);
   const danger =
     DANGEROUS.find(
-      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && line.texts.some((text) => matchesDanger(pattern, text)),
+      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && texts.some((text) => matchesDanger(pattern, text)),
     )?.[1] ??
     argvDanger(line) ??
     unresolvedDanger(line) ??
