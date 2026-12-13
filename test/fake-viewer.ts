@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from 'node:zlib';
 import type { HubConnection, SessionHub } from '../src/desktop/hub';
 import type { Frame } from '../src/desktop/protocol/frames';
 
@@ -5,9 +6,31 @@ type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type Controller = NonNullable<Extract<Frame, { kind: 'event' }>['controller']>;
 
-/** A 1×1 PNG, base64: what a viewer that draws sends back. */
-export const TINY_PNG =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==';
+/** A whole PNG of `width`×`height` black grey pixels, base64: a real file, CRCs and all. */
+export function pngOf(width: number, height: number): string {
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth; colour type 0 (grey) and the rest stay 0
+  const rows = Buffer.alloc(height * (width + 1)); // each row: filter byte 0, then a byte per pixel
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64');
+}
+
+/** A 1024×768 PNG, base64: what a viewer that draws a snapshot sends back. */
+export const SNAPSHOT_PNG = pngOf(1024, 768);
 
 /**
  * How a fake viewer answers a snapshot request: at once; never; after `lateMs`; twice; by going away; or with its own
@@ -94,7 +117,7 @@ export class FakeViewer {
     const reply = await this.call('viewer.snapshot', {
       sessionId: this.sessionId,
       snapshotId,
-      png: this.o.png ?? TINY_PNG,
+      png: this.o.png ?? SNAPSHOT_PNG,
       visible: this.o.visible ?? [{ name: 'f1', share: 0.3 }],
       hiddenFlags: this.o.hiddenFlags ?? [],
       ...extra,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Session } from '../agent/session';
 import { ModelError } from '../model3d/mesh';
 import { type Part, parseTargets, pieceOf } from '../model3d/part';
+import { SNAPSHOT } from '../model3d/pick';
 import { addFlag, editFlag, removeFlag, type Scene } from '../model3d/scene';
 import type { SnapshotAnswer, Viewer3d, ViewerLink } from '../model3d/viewer';
 import { encodedPartBytes, encodePart } from '../model3d/wire';
@@ -45,8 +46,8 @@ const DENIED =
 
 const NO_PART = 'No 3D part is open in this conversation. Open one with /view3d <path>.';
 
-/** The first eight bytes of every PNG file. */
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** The first eight bytes of every PNG file, then the length (13) and type of the IHDR chunk that must come first. */
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
 
 /** What the host gives the bridge: a way to reach its clients, its current session, and how many clients follow. */
 export interface ViewerBridgeOptions {
@@ -248,11 +249,15 @@ export class ViewerBridge implements ViewerLink {
 
   /** Why an answer can't be used, or undefined when it can. */
   private answerProblem(p: Params<'viewer.snapshot'>): string | undefined {
-    if (p.png === undefined || !isPngBase64(p.png)) return 'png must be a base64 PNG.';
+    if (p.png === undefined || !isSnapshotPng(p.png))
+      return `png must be a base64 PNG of ${SNAPSHOT.width}x${SNAPSHOT.height} pixels.`;
     const part = this.viewer?.part;
     if (!part) return NO_PART;
     const unknown = p.visible.find((v) => !pieceOf(part, v.name));
     if (unknown) return `${unknown.name} isn't a piece of this part.`;
+    const flags = this.viewer?.scene?.flags ?? [];
+    const noFlag = p.hiddenFlags.find((id) => !flags.some((f) => f.id === id));
+    if (noFlag !== undefined) return `There is no flag ${noFlag} in this scene.`;
     return undefined;
   }
 
@@ -291,11 +296,16 @@ function meshIdOf(scene: Scene): string {
     .slice(0, 32);
 }
 
-/** Whether text is strict base64 of bytes that start with the PNG signature. */
-function isPngBase64(text: string): boolean {
-  if (text.length < 12 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
-  const head = Buffer.from(text.slice(0, 12), 'base64');
-  return PNG_SIGNATURE.every((b, i) => head[i] === b);
+/**
+ * Whether text is strict base64 of a PNG whose header says it is SNAPSHOT size: the signature, then an IHDR chunk with
+ * that width and height. The newest picture is always kept in the conversation, so a broken one, or a small file
+ * declaring a huge image, could fail every later model request; this is checked before the model sees it.
+ */
+function isSnapshotPng(text: string): boolean {
+  if (text.length < 32 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
+  const head = Buffer.from(text.slice(0, 32), 'base64'); // 24 bytes: signature, IHDR length and type, width, height
+  if (!PNG_HEAD.every((b, i) => head[i] === b)) return false;
+  return head.readUInt32BE(16) === SNAPSHOT.width && head.readUInt32BE(20) === SNAPSHOT.height;
 }
 
 /** A byte count as people read it: "900 bytes", "3.2 MB", "64 MB". */

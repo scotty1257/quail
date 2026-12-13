@@ -12,7 +12,7 @@ import { IMAGE_REMOVED, MAX_IMAGES, pruneImages } from '../src/tools/images';
 import { SCREEN_TOOL } from '../src/tools/screen';
 import { VIEW3D_TOOL } from '../src/tools/view3d';
 import { FakeOllama } from './fake-ollama';
-import { FakeViewer, type FakeViewerOptions, TINY_PNG } from './fake-viewer';
+import { FakeViewer, type FakeViewerOptions, pngOf, SNAPSHOT_PNG } from './fake-viewer';
 
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -131,15 +131,17 @@ describe('snapshot through a viewer', () => {
         { name: 'f1', share: 0.3 },
         { name: 'f3', share: 0.42 },
       ],
-      hiddenFlags: [2],
+      hiddenFlags: [1],
     });
+    const flagged = await c.viewer.call('viewer.flag', { sessionId: c.sessionId, target: 'f2', text: 'behind' });
+    expect(flagged.ok).toBe(true);
     const { sent } = await (await startSnapshot(c, { numbers: 'faces' })).finished;
     expect(c.viewer.requests).toEqual([{ snapshotId: expect.any(String), numbers: 'faces' }]);
-    expect(sent.images).toEqual([TINY_PNG]);
+    expect(sent.images).toEqual([SNAPSHOT_PNG]);
     const lines = sent.content.split('\n');
     expect(lines[0]).toMatch(/^View: the iso view/);
     expect(sent.content).toMatch(/\nVisible: f3 42%, f1 30%/);
-    expect(sent.content).toMatch(/\nVisible: f3 42%, f1 30%\.\nHidden flags: 2\.\n/);
+    expect(sent.content).toMatch(/\nVisible: f3 42%, f1 30%\.\nHidden flags: 1\.\n/);
     expect(sent.content.indexOf('View:')).toBeLessThan(sent.content.indexOf('Visible:'));
     // The viewer drew the scene with the numbers asked for: viewer.scene came before the request.
     const scenes = c.viewer.scenes();
@@ -231,8 +233,14 @@ describe('snapshot through a viewer', () => {
     fake.capabilities = ['completion', 'tools', 'vision'];
     for (const bad of [
       { png: Buffer.from('GIF89a not a png at all').toString('base64') },
-      { png: `${TINY_PNG.slice(0, 20)}!!${TINY_PNG.slice(22)}` },
+      { png: `${SNAPSHOT_PNG.slice(0, 20)}!!${SNAPSHOT_PNG.slice(22)}` },
+      // A PNG of the wrong size, and the PNG signature with no IHDR chunk after it.
+      { png: pngOf(1, 1) },
+      { png: pngOf(1024, 30_000) },
+      { png: Buffer.concat([Buffer.from(SNAPSHOT_PNG, 'base64').subarray(0, 8), Buffer.alloc(40)]).toString('base64') },
       { visible: [{ name: 'f99', share: 0.5 }] },
+      // A flag the scene doesn't have.
+      { hiddenFlags: [7] },
     ]) {
       const c = await conversation(bad);
       const { sent, result } = await (await startSnapshot(c)).finished;
@@ -266,7 +274,7 @@ describe('snapshot in a session', () => {
     const visible = Array.from({ length: 45 }, (_, i) => ({ name: `f${i + 1}`, share: (i + 1) / 100 }));
     s.viewer3d!.link = {
       sceneChanged: () => {},
-      snapshot: async () => ({ png: TINY_PNG, visible, hiddenFlags: [] }),
+      snapshot: async () => ({ png: SNAPSHOT_PNG, visible, hiddenFlags: [] }),
     };
     const sent = await runSnapshot(s);
     const line = sent.content.split('\n').find((l) => l.startsWith('Visible:'))!;
@@ -282,7 +290,7 @@ describe('snapshot in a session', () => {
     await s.viewer3d!.open(join(elsewhere, 'part.stl'));
     s.viewer3d!.link = {
       sceneChanged: () => {},
-      snapshot: async () => ({ png: TINY_PNG, visible: [], hiddenFlags: [] }),
+      snapshot: async () => ({ png: SNAPSHOT_PNG, visible: [], hiddenFlags: [] }),
     };
     expect(s.egress.taint).toBeUndefined();
     await runSnapshot(s);
