@@ -8,10 +8,11 @@ import { copyText } from './ShareMenu';
 /**
  * One thing the owner can do to a message, drawn in the row under it. A plain action is a small icon button with a
  * name; `render` is for an action that brings its own control, as the Share menu does. Copy is not in the list: every
- * message has it, first in its row.
+ * message has it, first in its row. An action with a `reason` stays in the row, off, and its tooltip says why; its
+ * name stays what it does.
  */
 export type MessageAction =
-  | { id: string; label: string; icon: IconProps['icon']; onAct: () => void; isDisabled?: boolean }
+  | { id: string; label: string; icon: IconProps['icon']; onAct: () => void; isDisabled?: boolean; reason?: string }
   | { id: string; render: () => ReactNode };
 
 /** The Copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
@@ -68,8 +69,8 @@ export function MessageActions({
                   variant="ghost"
                   className="message-action"
                   label={action.label}
-                  tooltip={action.label}
-                  isDisabled={action.isDisabled}
+                  tooltip={action.reason ?? action.label}
+                  isDisabled={action.isDisabled || action.reason !== undefined}
                   icon={<Icon icon={action.icon} />}
                   onClick={action.onAct}
                 />

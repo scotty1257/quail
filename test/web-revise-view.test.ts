@@ -1,0 +1,126 @@
+import { createElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import { DELETE_QUESTION, editingLine, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
+import { MessageActions } from '../web/src/views/MessageActions';
+import { DeleteConfirm, EditingBar, revisionActions } from '../web/src/views/Revise';
+import { Transcript } from '../web/src/views/Transcript';
+
+/**
+ * A static render cannot click, so each button is a stand-in that draws its name, tooltip and state and keeps its
+ * props: the test presses one by calling its onClick, as a click or Enter would.
+ */
+interface Pressable {
+  label: string;
+  tooltip?: string;
+  isDisabled?: boolean;
+  onClick?: () => void;
+}
+const seen = vi.hoisted(() => ({ buttons: [] as Pressable[] }));
+const stand = vi.hoisted(() => (kind: string) => (props: Pressable) => {
+  seen.buttons.push(props);
+  return createElement('button', {
+    type: 'button',
+    'data-kind': kind,
+    'aria-label': props.label,
+    'data-tooltip': props.tooltip,
+    'aria-disabled': props.isDisabled ? 'true' : undefined,
+  });
+});
+vi.mock('@astryxdesign/core/IconButton', () => ({ IconButton: stand('icon') }));
+vi.mock('@astryxdesign/core/Button', () => ({ Button: stand('text') }));
+
+const press = (label: string) => {
+  const found = seen.buttons.findLast((b) => b.label === label);
+  if (!found) throw new Error(`no button named ${label}`);
+  found.onClick?.();
+};
+
+beforeEach(() => {
+  seen.buttons = [];
+});
+
+const BLOCKS: Block[] = [
+  { id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 },
+  { id: 'a1', kind: 'assistant', turnId: 't1', text: 'Fixed.', streaming: false, toolCalls: [] },
+  { id: 'u2', kind: 'user', turnId: 't2', text: 'Add a test', turn: 2 },
+  { id: 'a2', kind: 'assistant', turnId: 't2', text: 'Added.', streaming: false, toolCalls: [] },
+];
+type Message = Extract<Block, { kind: 'user' | 'assistant' }>;
+const message = (id: string) => BLOCKS.find((b) => b.id === id) as Message;
+
+describe('the revision buttons under a message', () => {
+  it("draws Edit, Retry and Delete after Copy under the owner's last message, each small and named", () => {
+    const acted: string[] = [];
+    const actions = revisionActions(revisionsFor(message('u2'), BLOCKS, { busy: false, pending: false }), (o) =>
+      acted.push(`${o.action}:${o.turn}`),
+    );
+    const html = renderToStaticMarkup(createElement(MessageActions, { side: 'user', copy: 'Add a test', actions }));
+    const labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(labels).toEqual(['Copy message', 'Edit message', 'Retry', 'Delete message']);
+    expect(html).toContain('data-tooltip="Edit message"');
+    expect(html).not.toContain('aria-disabled');
+    press('Edit message');
+    press('Retry');
+    press('Delete message');
+    expect(acted).toEqual(['edit:2', 'retry:2', 'delete:2']);
+  });
+
+  it('keeps them while quail works, off, with the reason as the tooltip and the name unchanged', () => {
+    const actions = revisionActions(revisionsFor(message('a2'), BLOCKS, { busy: true, pending: false }), () => {});
+    const html = renderToStaticMarkup(createElement(MessageActions, { side: 'assistant', copy: 'Added.', actions }));
+    const retry = html.match(/<button[^>]*aria-label="Retry"[^>]*>/)?.[0] ?? '';
+    expect(retry).toContain('aria-disabled="true"');
+    expect(retry).toContain(`data-tooltip="${REVISE_WHILE_BUSY}"`);
+  });
+
+  it('reach the transcript through actionsFor, under the right messages only', () => {
+    const html = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: BLOCKS,
+        onAnswer: () => {},
+        actionsFor: (m: Message) => revisionActions(revisionsFor(m, BLOCKS, { busy: false, pending: false }), () => {}),
+      }),
+    );
+    const rows = html.split('<li ').slice(1);
+    const named = (row: string) => [...row.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(rows.map(named)).toEqual([
+      ['Copy message', 'Edit message', 'Delete message'],
+      ['Copy message'],
+      ['Copy message', 'Edit message', 'Retry', 'Delete message'],
+      ['Copy message', 'Retry'],
+    ]);
+  });
+});
+
+describe("the delete's inline question", () => {
+  it('asks in words, and Delete or Cancel answers it', () => {
+    const said: string[] = [];
+    const html = renderToStaticMarkup(
+      createElement(DeleteConfirm, { onConfirm: () => said.push('yes'), onCancel: () => said.push('no') }),
+    );
+    expect(html).toContain(DELETE_QUESTION);
+    expect(html).toMatch(/<fieldset class="message-confirm" aria-labelledby="[^"]+">/);
+    press('Delete');
+    press('Cancel');
+    expect(said).toEqual(['yes', 'no']);
+  });
+});
+
+describe('the line above the composer while a message is edited', () => {
+  it('names the message, and offers Resend and Cancel', () => {
+    const said: string[] = [];
+    const html = renderToStaticMarkup(
+      createElement(EditingBar, {
+        turn: 3,
+        onResend: () => said.push('resend'),
+        onCancel: () => said.push('cancel'),
+      }) as ReactNode,
+    );
+    expect(html).toContain(editingLine(3));
+    press('Resend');
+    press('Cancel edit');
+    expect(said).toEqual(['resend', 'cancel']);
+  });
+});

@@ -1833,6 +1833,11 @@ button.row-title:disabled {
   opacity: 0.7;
 }
 
+/* A Delete's question shares the row with Copy and narrows there, its words wrapping, rather than going under it. */
+.message-actions:has(.message-confirm) {
+  min-width: 0;
+}
+
 /*
  * Under an answer the first icon lines up with the answer's text, not the button's box, which is wider than its icon
  * by this much each side. The column's own inset leaves the focus ring room.
@@ -1848,7 +1853,8 @@ button.row-title:disabled {
   }
 }
 
-/* Lowest specificity first, as the linter asks; all four say the same thing. */
+/* Lowest specificity first, as the linter asks; all five say the same thing. */
+.message-actions:has(.message-confirm),
 .message-actions:has([aria-expanded="true"]),
 .message-meta:focus-within > .message-actions,
 [data-marked] > .message-meta > .message-actions,
@@ -1868,6 +1874,57 @@ li:hover > .message-meta > .message-actions {
 [data-marked] > .message-meta .copy-button {
   background-color: var(--color-overlay-hover);
   color: var(--color-text-primary);
+}
+
+/*
+ * A Delete's question, in the row in place of the message's buttons: the words, then Delete and Cancel. It is at full
+ * strength, since it waits for an answer (see the rule that lights a row), and on a phone its buttons go under its
+ * words rather than past the edge.
+ */
+.message-confirm {
+  flex: 0 1 auto;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.message-confirm-buttons {
+  display: flex;
+  gap: var(--spacing-1);
+}
+
+/*
+ * Above the composer while it holds a message being edited: which one, how to send or leave it, then Resend and
+ * Cancel. It wears the owner's tint, as his bubble does, so it reads as his message come back.
+ */
+.editing-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius-md, var(--spacing-2));
+  background-color: var(--color-accent-muted);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+
+.editing-bar-icon {
+  display: flex;
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.editing-bar-text {
+  flex: 1;
+  min-width: 0;
 }
 
 /* When the message was said: small, quiet and translucent, in figures of one width. */

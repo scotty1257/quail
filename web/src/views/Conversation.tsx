@@ -23,6 +23,7 @@ import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
+import { useRevisions } from './Revise';
 import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
@@ -71,6 +72,13 @@ export function Conversation({
   );
 
   const blocks = state?.transcript.blocks ?? [];
+  const revisions = useRevisions({
+    connection,
+    sessionId,
+    blocks,
+    busy: state?.status.busy ?? false,
+    onError: setError,
+  });
 
   if (!state) return <Loading text="Opening the conversation…" />;
 
@@ -83,23 +91,24 @@ export function Conversation({
   const request: ShareRequest = (method, params) => connection.request(method, params);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const source = { title: state.status.title, model: state.status.model || undefined };
-  // What a message offers after Copy: an answer can be shared; the owner's own words only copied.
-  const actionsFor = (message: MessageBlock): MessageAction[] =>
-    message.kind === 'assistant'
-      ? [
-          {
-            id: 'share',
-            render: () => (
-              <ShareMenu
-                what="answer"
-                target={answerTarget(message.text, source)}
-                version={message.text}
-                onError={setError}
-              />
-            ),
-          },
-        ]
-      : [];
+  // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
+  // retried; any answer shared.
+  const actionsFor = (message: MessageBlock): MessageAction[] => {
+    const revise = revisions.actionsFor(message);
+    if (message.kind !== 'assistant') return revise;
+    const share: MessageAction = {
+      id: 'share',
+      render: () => (
+        <ShareMenu
+          what="answer"
+          target={answerTarget(message.text, source)}
+          version={message.text}
+          onError={setError}
+        />
+      ),
+    };
+    return [...revise, share];
+  };
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
@@ -144,7 +153,8 @@ export function Conversation({
       <div className="conversation">
         <ChatLayout
           composer={
-            <div className="dock">
+            // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
+            <div className="dock" onKeyDown={revisions.onDockKeyDown}>
               <ErrorLine text={error} onDismiss={() => setError(undefined)} />
               {state.prompt && (
                 <PromptDialog
@@ -165,12 +175,15 @@ export function Conversation({
                 onClose={closeModelPicker}
                 onError={setError}
               />
+              {revisions.bar}
               <Composer
                 connection={connection}
                 sessionId={sessionId}
                 busy={state.status.busy}
                 queue={state.queue}
                 onError={setError}
+                onSend={revisions.composer.onSend}
+                onDraftChange={revisions.composer.onDraftChange}
                 footer={
                   <StatusBar
                     status={state.status}

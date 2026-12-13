@@ -116,17 +116,17 @@ export async function cmdRetry(ctx: CommandContext) {
   refused(ctx, await reviseConversation(ctx.host, { action: 'retry' }));
 }
 
+/** What /edit says in a front end with no prompt box to hand the message to: the page, which has a button for it. */
+const EDIT_ON_PAGE =
+  '/edit puts a message back in the terminal’s prompt box. On this page, press Edit under the message: it goes back in the message box to change and send again.';
+
 /** `/edit [n]`: message n (default: the last) goes back to the prompt box; Enter sends it in place of the old one. */
 export async function cmdEdit(ctx: CommandContext) {
   const { host } = ctx;
   const found = namedTurn(ctx, 'edit');
   if (!found) return;
   const n = found.turn.number;
-  if (!host.compose)
-    return host.notice(
-      '/edit puts a message back in the terminal’s prompt box, which this page does not have yet. Send the changed message as a new one.',
-      'info',
-    );
+  if (!host.compose) return host.notice(EDIT_ON_PAGE, 'info');
   const stillSame = sameConversation(ctx, found.turn);
   const kept = found.turn.images?.length ?? 0;
   const title = `Editing message ${n}${kept ? ` (its image${kept === 1 ? ' stays' : 's stay'} attached)` : ''}`;
