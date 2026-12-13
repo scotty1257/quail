@@ -4,7 +4,7 @@ import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
-import { listModelChoices } from '../interaction/modellist';
+import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { replayFrames } from '../interaction/replay';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
@@ -46,11 +46,20 @@ export interface HostOptions {
    */
   speak?: (markdown: string) => void;
   /**
-   * The ids of the models this engine offers, for checking the model a session.open names. Defaults to the shared
-   * list (src/interaction/modellist.ts); the tests pass their own.
+   * The ids of the models this engine offers, for checking the model a session.open names (`wanted`: that model and
+   * the name a profile routes it to). Defaults to the shared list (src/interaction/modellist.ts); the tests pass
+   * their own.
    */
-  offeredModels?: (config: Config) => Promise<string[]>;
+  offeredModels?: (config: Config, wanted: string[]) => Promise<OfferedModels>;
+  /** How long an open waits for that list before it is refused. Defaults to MODEL_CHECK_MS. */
+  modelCheckMs?: number;
 }
+
+/**
+ * How long session.open waits for the model list. Reading it can mean two catalogue requests of up to 15 s each; an
+ * open that hangs that long looks broken, so past this it is refused with a sentence that says to try again.
+ */
+export const MODEL_CHECK_MS = 5000;
 
 type ErrorBody = { code: ErrorCode; message: string };
 
@@ -111,7 +120,10 @@ export class SessionHost {
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   private readonly speak?: (markdown: string) => void;
-  private readonly offeredModels: (config: Config) => Promise<string[]>;
+  private readonly offeredModels: (config: Config, wanted: string[]) => Promise<OfferedModels>;
+  private readonly modelCheckMs: number;
+  /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
+  private opening = false;
   private live?: Live;
 
   constructor(o: HostOptions) {
@@ -119,8 +131,8 @@ export class SessionHost {
     this.send = o.send;
     this.briefing = o.briefing ?? briefingPrompt;
     this.speak = o.speak;
-    this.offeredModels =
-      o.offeredModels ?? (async (config) => (await listModelChoices(config)).models.map((m) => m.id));
+    this.offeredModels = o.offeredModels ?? offeredModels;
+    this.modelCheckMs = o.modelCheckMs ?? MODEL_CHECK_MS;
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -201,8 +213,24 @@ export class SessionHost {
     }
   }
 
+  /**
+   * Opens the one conversation. Checking the model waits on the model list, so the slot is claimed before that
+   * wait: a second open arriving meanwhile is answered busy, where it would otherwise open a second session and
+   * orphan the first.
+   */
   private async open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Promise<Served> {
-    if (this.live) return busy('A conversation is already open in this helper. Close it before opening another.');
+    if (this.live || this.opening) {
+      return busy('A conversation is already open in this helper. Close it before opening another.');
+    }
+    this.opening = true;
+    try {
+      return await this.openClaimed(params);
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  private async openClaimed(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Promise<Served> {
     if (!isDirectory(params.cwd)) {
       return failure('notFound', `The folder ${params.cwd} does not exist. Choose an existing folder.`);
     }
@@ -212,12 +240,8 @@ export class SessionHost {
 
     const mode: Mode = params.today ? 'chat' : (params.mode ?? savedMode(resumed?.mode) ?? 'chat');
     const modeDefault = routeModel(this.config, this.config.models[mode]);
-    if (params.model !== undefined && !(await this.offers(params.model, modeDefault))) {
-      return failure(
-        'invalid',
-        `This engine does not offer the model ${params.model}. Choose one from the model list.`,
-      );
-    }
+    const refusal = params.model === undefined ? undefined : await this.modelRefusal(params.model, modeDefault);
+    if (refusal) return refusal;
     const model = routeModel(this.config, params.model ?? resumed?.model ?? modeDefault);
     const session = createSession({
       config: this.config,
@@ -262,14 +286,32 @@ export class SessionHost {
   }
 
   /**
-   * Whether a client may open a conversation on `model`: the mode's own default, or one the model list offers (by
-   * its name or the name a profile routes it to). A list that can't be read offers nothing, so the open is refused.
+   * Why a conversation can't open on the model a client named, or undefined when it can: the mode's own default, or
+   * a model the list offers (by its name or the name a profile routes it to).
+   *
+   * This is an early, clear refusal for a mistyped or unavailable model, in place of a failure on the first message.
+   * It is not a boundary: `/model <name>` takes any name and a resumed conversation keeps its saved one, both
+   * unchecked. That is safe because a model name only routes: to a provider in config.toml, or to Ollama. It cannot
+   * name a host, a path or a command.
+   *
+   * It fails closed all the same. A list that can't be read, in time or in full, refuses the open with a sentence
+   * that says so, where "does not offer" would be wrong about a model in a catalogue that was offline.
    */
-  private async offers(model: string, modeDefault: string): Promise<boolean> {
+  private async modelRefusal(model: string, modeDefault: string): Promise<Served | undefined> {
     const routed = routeModel(this.config, model);
-    if (routed === modeDefault) return true;
-    const offered = new Set(await this.offeredModels(this.config).catch(() => []));
-    return offered.has(model) || offered.has(routed);
+    if (routed === modeDefault) return undefined;
+    const unread = (how: string) =>
+      failure('unavailable', `The model list could not be read ${how}, so ${model} could not be checked. Try again.`);
+    let offered: OfferedModels | undefined;
+    try {
+      offered = await within(this.modelCheckMs, this.offeredModels(this.config, [model, routed]));
+    } catch {
+      return unread('in full');
+    }
+    if (!offered) return unread('in time');
+    if (offered.ids.includes(model) || offered.ids.includes(routed)) return undefined;
+    if (offered.incomplete) return unread('in full');
+    return failure('invalid', `This engine does not offer the model ${model}. Choose one from the model list.`);
   }
 
   /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
@@ -770,4 +812,14 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
+}
+
+/** `work`'s result, or undefined when it has not settled within `ms`. The timer never keeps the process alive. */
+function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+    timer.unref();
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

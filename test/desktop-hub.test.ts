@@ -7,6 +7,7 @@ import { type ObservedEvent, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
+import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -326,6 +327,29 @@ describe('the session hub', () => {
     const reply = await b.result('session.open', { cwd: projectDir(), mode: 'chat', resume: sessionId });
     expect(reply.sessionId).toBe(sessionId);
     expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
+  });
+
+  it('two opens resuming one saved conversation at once share one engine', async () => {
+    const cwd = projectDir();
+    store.saveSession({ id: 'saved-one', mode: 'chat', model: 'small', title: 'Saved', cwd }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    // The check of the model each open names takes a while: both opens are past the hub's guard before either ends.
+    hub = new SessionHub({
+      config: testConfig(),
+      roots: [root],
+      offeredModels: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        return { ids: ['big'] };
+      },
+    });
+    const a = client();
+    const b = client();
+    const open = { cwd, mode: 'chat', resume: 'saved-one', model: 'big' };
+    const [first, second] = await Promise.all([a.result('session.open', open), b.result('session.open', open)]);
+    expect(first.sessionId).toBe('saved-one');
+    expect(second.sessionId).toBe('saved-one');
+    expect(hub.live().filter((x) => x.sessionId === 'saved-one')).toEqual([expect.objectContaining({ clients: 2 })]);
   });
 
   it("continue joins the folder's running conversation instead of opening a second engine", async () => {

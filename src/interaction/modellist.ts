@@ -17,8 +17,11 @@ export interface ModelList {
   local: LocalModel[];
   /** Sentences about a part that could not be listed (a catalogue offline, a foreign server on the local port). */
   warnings: string[];
+  /** A hosted catalogue could not be read, so the list may be missing models. */
+  incomplete: boolean;
 }
 
+/** How the list is gathered: what a caller already knows, and what the tests replace. */
 export interface ModelListOptions {
   /** The session's model: kept in the list when its provider's configured models leave it out. */
   current?: string;
@@ -29,9 +32,54 @@ export interface ModelListOptions {
 /**
  * Every model this engine can run, with its lab, where it runs and what it costs. It lists what it finds: an engine
  * with no models folder and no Ollama (the cloud one) answers with hosted models only, the Mac with both. Never
- * throws: a part that fails is left out and named in `warnings`.
+ * throws: a part that fails is left out and named in `warnings`, and a missing catalogue sets `incomplete`.
  */
 export async function listModelChoices(config: Config, o: ModelListOptions = {}): Promise<ModelList> {
+  const near = await nearChoices(config, o.current);
+  const far = await catalogueChoices(near.providers, o.fetchImpl);
+  // A configured model that a catalogue lists comes from the catalogue, with its price and details.
+  const listed = new Set(far.models.map((m) => m.id));
+  return {
+    models: [
+      ...near.local.map(folderChoice),
+      ...near.ollama,
+      ...near.configured.filter((id) => !listed.has(id)).map(configuredChoice),
+      ...far.models,
+    ],
+    local: near.local,
+    warnings: [...near.warnings, ...far.warnings],
+    incomplete: far.warnings.length > 0,
+  };
+}
+
+/** The ids an open's model is checked against, and whether a catalogue is missing from them. */
+export interface OfferedModels {
+  ids: string[];
+  /** A hosted catalogue could not be read, so a model missing from `ids` may still exist. */
+  incomplete?: boolean;
+}
+
+/**
+ * The ids of the models this engine offers, for checking the ones in `wanted` (a model, and the name a profile
+ * routes it to). When one of them is on this machine or among the configured models, the hosted catalogues are not
+ * asked at all: they are the slow part, and an open should not wait on the network for a local model.
+ */
+export async function offeredModels(
+  config: Config,
+  wanted: string[],
+  o: Pick<ModelListOptions, 'fetchImpl'> = {},
+): Promise<OfferedModels> {
+  const near = await nearChoices(config);
+  const ids = [...near.local.map((m) => `local/${m.id}`), ...near.ollama.map((m) => m.id), ...near.configured];
+  if (wanted.some((id) => ids.includes(id))) return { ids, incomplete: false };
+  const far = await catalogueChoices(near.providers, o.fetchImpl);
+  return { ids: [...ids, ...far.models.map((m) => m.id)], incomplete: far.warnings.length > 0 };
+}
+
+type ReadyProvider = ReturnType<typeof listProviders>[number];
+
+/** What is listed without a hosted catalogue: the models folder, Ollama, and the configured models' names. */
+async function nearChoices(config: Config, current?: string) {
   const warnings: string[] = [];
   const providers = listProviders().filter((p) => p.ready);
   // quail's llama-server: every model in its folder (asking the router, on this machine, which is loaded).
@@ -52,32 +100,30 @@ export async function listModelChoices(config: Config, o: ModelListOptions = {})
     .filter((p) => !(managed && p.name === 'local'))
     .flatMap((p) => [
       ...p.models,
-      ...(o.current?.startsWith(`${p.name}/`) && !p.models.includes(o.current) ? [o.current] : []),
+      ...(current?.startsWith(`${p.name}/`) && !p.models.includes(current) ? [current] : []),
     ]);
-  const catalogues: ModelChoice[] = [];
-  for (const [provider, label, load] of [
-    ['openrouter', 'OpenRouter', openRouterChoices],
-    ['nvidia', 'NVIDIA', nvidiaChoices],
-  ] as const) {
-    if (!providers.some((p) => p.name === provider)) continue;
-    try {
-      catalogues.push(...(await load(o.fetchImpl)));
-    } catch (e) {
-      warnings.push(`${(e as Error).message} — showing the configured ${label} models only`);
-    }
-  }
-  // A configured model that a catalogue lists comes from the catalogue, with its price and details.
-  const listed = new Set(catalogues.map((m) => m.id));
-  return {
-    models: [
-      ...local.map(folderChoice),
-      ...ollama,
-      ...configured.filter((id) => !listed.has(id)).map(configuredChoice),
-      ...catalogues,
-    ],
-    local,
-    warnings,
-  };
+  return { providers, local, ollama, configured, warnings };
+}
+
+/**
+ * The OpenRouter and NVIDIA catalogues of the providers that have a key, read at the same time (each is a network
+ * request when its day-old cache has run out), OpenRouter's rows first. A catalogue that fails is a warning.
+ */
+async function catalogueChoices(providers: ReadyProvider[], fetchImpl?: typeof fetch) {
+  const catalogues = (
+    [
+      ['openrouter', 'OpenRouter', openRouterChoices],
+      ['nvidia', 'NVIDIA', nvidiaChoices],
+    ] as const
+  ).filter(([provider]) => providers.some((p) => p.name === provider));
+  const read = await Promise.allSettled(catalogues.map(([, , load]) => load(fetchImpl)));
+  const models: ModelChoice[] = [];
+  const warnings: string[] = [];
+  read.forEach((r, i) => {
+    if (r.status === 'fulfilled') models.push(...r.value);
+    else warnings.push(`${(r.reason as Error).message} — showing the configured ${catalogues[i][1]} models only`);
+  });
+  return { models, warnings };
 }
 
 const joined = (parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ') || undefined;

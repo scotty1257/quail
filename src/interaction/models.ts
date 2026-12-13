@@ -34,9 +34,10 @@ export interface ModelFilter {
   /** A lab as `ModelChoice.lab` names it; case is ignored. */
   lab?: string;
   /**
-   * The most a million prompt tokens may cost, in US$ (0: free models only). The prompt price is the one compared
-   * because an agent resends the conversation every step, so input is most of a bill. A free model always passes; a
-   * model with an unknown price never does.
+   * The most a million input (prompt) tokens may cost, in US$. Only the input price is compared, never the output
+   * one: an agent resends the conversation every step, so input is most of a bill, and a chip that uses this reads
+   * "input under $1/M". 0 keeps the free models only. A free model always passes; a model with an unknown price
+   * never does.
    */
   maxCost?: number;
   /** Words that must all appear in the id, label, lab, location, price or detail; case is ignored. */
@@ -51,14 +52,15 @@ const REPACKAGERS = new Set(['unsloth', 'bartowski', 'lmstudio-community', 'mrad
 
 /** A model family's name → its lab, spelled as OpenRouter's vendor prefixes spell it. The first match wins. */
 const FAMILIES: [RegExp, string][] = [
+  // First the labs that build on another lab's model and keep its name (deepseek-r1-distill-qwen, hermes-3-llama).
+  [/deepseek/, 'deepseek'],
+  [/hermes/, 'nousresearch'],
   [/qwen|qwq/, 'qwen'],
   [/gemma|gemini/, 'google'],
   [/claude/, 'anthropic'],
   [/gpt|^o[134]\b/, 'openai'],
   [/llama/, 'meta-llama'],
   [/mistral|mixtral|devstral|codestral|magistral|ministral/, 'mistralai'],
-  [/deepseek/, 'deepseek'],
-  [/hermes/, 'nousresearch'],
   [/nemotron/, 'nvidia'],
   [/phi-?\d/, 'microsoft'],
   [/granite/, 'ibm-granite'],
@@ -66,6 +68,9 @@ const FAMILIES: [RegExp, string][] = [
   [/kimi/, 'moonshotai'],
   [/glm/, 'z-ai'],
 ];
+
+/** Vendor prefixes that name a lab another provider spells differently, so a Lab selector lists each lab once. */
+const LAB_ALIASES: Record<string, string> = { meta: 'meta-llama', 'deepseek-ai': 'deepseek', ibm: 'ibm-granite' };
 
 const familyLab = (name: string) => FAMILIES.find(([family]) => family.test(name))?.[1];
 
@@ -76,7 +81,7 @@ const familyLab = (name: string) => FAMILIES.find(([family]) => family.test(name
 export function labOf(id: string, fileName?: string): string {
   const parts = id.toLowerCase().split('/').filter(Boolean);
   // <provider>/<vendor>/<model>: the vendor is the lab, unless it only repackaged the model.
-  if (parts.length >= 3 && !REPACKAGERS.has(parts[1])) return parts[1];
+  if (parts.length >= 3 && !REPACKAGERS.has(parts[1])) return LAB_ALIASES[parts[1]] ?? parts[1];
   const name = parts.at(-1) ?? '';
   return familyLab(name) ?? familyLab((fileName ?? '').toLowerCase()) ?? 'unknown';
 }
@@ -84,10 +89,14 @@ export function labOf(id: string, fileName?: string): string {
 /** A price in whole millionths of a dollar: a per-token price times a million leaves float dust (0.19999999999999998). */
 const tidy = (n: number) => Math.round(n * 1e6) / 1e6;
 
-/** A catalogue's two prices (US$ per million tokens) as a cost: `free` when both are zero. */
+/**
+ * A catalogue's two prices (US$ per million tokens) as a cost: `free` when both come to zero, `unknown` when either
+ * is not a price. OpenRouter prices its router models (`openrouter/auto`) at -1 a token, meaning "it depends".
+ */
 export function costOf(prompt: number, completion: number): ModelCost {
-  if (!Number.isFinite(prompt) || !Number.isFinite(completion)) return 'unknown';
-  return prompt === 0 && completion === 0 ? 'free' : { prompt: tidy(prompt), completion: tidy(completion) };
+  if (!Number.isFinite(prompt) || !Number.isFinite(completion) || prompt < 0 || completion < 0) return 'unknown';
+  const cost = { prompt: tidy(prompt), completion: tidy(completion) };
+  return cost.prompt === 0 && cost.completion === 0 ? 'free' : cost;
 }
 
 const price = (n: number) => (n === 0 ? 'free' : n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
@@ -132,7 +141,8 @@ export function filterModels(models: ModelChoice[], filter: ModelFilter): ModelC
 function costsAtMost(cost: ModelCost, max: number): boolean {
   if (cost === 'free') return true;
   if (cost === 'unknown') return false;
-  return cost.prompt <= max;
+  // A ceiling of zero asks for free models: one with free input and paid output is not free.
+  return max > 0 && cost.prompt <= max;
 }
 
 /** The labs a list holds, each once, in alphabetical order with `unknown` last: what a Lab selector offers. */

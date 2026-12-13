@@ -8,6 +8,7 @@ import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
+import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
 import { startMcp, stopMcp } from '../src/mcp';
 import { FakeOllama } from './fake-ollama';
@@ -54,7 +55,11 @@ function testConfig(): Config {
 }
 
 function newHost(): SessionHost {
-  return new SessionHost({ config: testConfig(), send: (f) => frames.push(f), offeredModels: async () => OFFERED });
+  return new SessionHost({
+    config: testConfig(),
+    send: (f) => frames.push(f),
+    offeredModels: async () => ({ ids: OFFERED }),
+  });
 }
 
 /** What the engine's model list offers in these tests (the real one asks the machine and the hosted catalogues). */
@@ -183,6 +188,74 @@ describe('session.open with a model', () => {
     });
     // Nothing was opened: the next open is not answered busy.
     expect((await openSession(projectDir(), { mode: 'chat' })).model).toBe('small');
+  });
+
+  it('opens one conversation when two opens arrive together, and answers the other busy', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        return { ids: OFFERED };
+      },
+    });
+    const first = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'big' });
+    const second = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'big' });
+    await Promise.all([host.handle(first), host.handle(second)]);
+    const replies = [replyFor(first.requestId), replyFor(second.requestId)];
+    expect(replies.filter((r) => r.ok)).toHaveLength(1);
+    expect(replies.find((r) => !r.ok)).toMatchObject({ error: { code: 'busy' } });
+    // The slot is free again after a refused open.
+    await host.closeAll();
+    const refused = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'local/not-here' });
+    await host.handle(refused);
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'big' })).model).toBe('big');
+  });
+
+  it('refuses, saying to try again, when the model list takes too long to read', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      modelCheckMs: 20,
+      offeredModels: () => new Promise(() => {}),
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'big' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'unavailable',
+      message: 'The model list could not be read in time, so big could not be checked. Try again.',
+    });
+  });
+
+  it('says the list could not be read, not that the model is missing, when a catalogue is offline', async () => {
+    for (const key of ['NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const config = testConfig();
+    config.local = { ...config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return new Response('no', { status: 503 });
+    }) as typeof fetch;
+    host = new SessionHost({
+      config,
+      send: (f) => frames.push(f),
+      offeredModels: (c, wanted) => offeredModels(c, wanted, { fetchImpl }),
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'openrouter/qwen/qwen3-coder' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'unavailable',
+      message:
+        'The model list could not be read in full, so openrouter/qwen/qwen3-coder could not be checked. Try again.',
+    });
+    expect(asked).toHaveLength(1);
+    // A model on this machine, or a configured one, is found without asking a catalogue.
+    asked.length = 0;
+    expect((await openSession(projectDir(), { model: 'big' })).model).toBe('big');
+    expect(asked).toEqual([]);
   });
 
   it('refuses when the model list cannot be read', async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { listModelChoices } from '../src/interaction/modellist';
+import { listModelChoices, offeredModels } from '../src/interaction/modellist';
 import { filterModels } from '../src/interaction/models';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { FakeOllama } from './fake-ollama';
@@ -168,6 +168,62 @@ describe('listModelChoices', () => {
     expect(warnings).toEqual([
       "Couldn't load OpenRouter's model list: HTTP 503 — showing the configured OpenRouter models only",
     ]);
+  });
+
+  it('says whether a catalogue is missing from the list', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const failing = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    expect((await listModelChoices(cloudConfig(), { fetchImpl: failing })).incomplete).toBe(true);
+    expect((await listModelChoices(cloudConfig(), { fetchImpl: catalogueFetch().fetchImpl })).incomplete).toBe(false);
+  });
+
+  it('reads both catalogues at once', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    vi.stubEnv('NVIDIA_API_KEY', 'nv-test');
+    let open = 0;
+    let most = 0;
+    const fetchImpl = (async () => {
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 20));
+      open -= 1;
+      return new Response(JSON.stringify(CATALOGUE), { status: 200 });
+    }) as typeof fetch;
+    const { models } = await listModelChoices(cloudConfig(), { fetchImpl });
+    expect(most).toBe(2);
+    // OpenRouter's rows still come before NVIDIA's.
+    const ids = models.map((m) => m.id);
+    expect(ids.indexOf('openrouter/qwen/qwen3-coder:free')).toBeGreaterThan(-1);
+    expect(ids.indexOf('openrouter/qwen/qwen3-coder:free')).toBeLessThan(ids.indexOf('nvidia/qwen/qwen3-coder:free'));
+  });
+});
+
+describe('offeredModels', () => {
+  it('answers from this machine and the configured models without asking a catalogue', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const { asked, fetchImpl } = catalogueFetch();
+    const onMac = await offeredModels(macConfig(), ['local/ornith'], { fetchImpl });
+    expect(onMac.ids).toEqual(
+      expect.arrayContaining(['local/ornith', 'small', 'openrouter/nousresearch/hermes-4-405b']),
+    );
+    expect(onMac.incomplete).toBe(false);
+    await offeredModels(cloudConfig(), ['openrouter/nousresearch/hermes-4-405b'], { fetchImpl });
+    expect(asked).toEqual([]);
+  });
+
+  it('asks the catalogues for any other model, and says when one could not be read', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const { asked, fetchImpl } = catalogueFetch();
+    const offered = await offeredModels(cloudConfig(), ['openrouter/anthropic/claude-sonnet-5'], { fetchImpl });
+    expect(asked).toHaveLength(1);
+    expect(offered.ids).toContain('openrouter/anthropic/claude-sonnet-5');
+    expect(offered.incomplete).toBe(false);
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-modellist-data-')));
+    const failing = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    const partial = await offeredModels(cloudConfig(), ['openrouter/anthropic/claude-sonnet-5'], {
+      fetchImpl: failing,
+    });
+    expect(partial.ids).not.toContain('openrouter/anthropic/claude-sonnet-5');
+    expect(partial.incomplete).toBe(true);
   });
 
   it('keeps the session model of a hosted provider in the list when the configured models leave it out', async () => {

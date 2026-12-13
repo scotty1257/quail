@@ -3,7 +3,7 @@ import type { Config } from '../config';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type DataContext, isDataRequest, serveData } from './data';
-import { type HostInfo, SessionHost } from './host';
+import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 
@@ -33,6 +33,8 @@ export interface HubOptions {
   idleCloseMs?: number;
   /** Reads an answer aloud after /say, in every conversation (see HostOptions.speak). Only the desktop engine passes it. */
   speak?: (markdown: string) => void;
+  /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
+  offeredModels?: HostOptions['offeredModels'];
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -104,15 +106,20 @@ export class SessionHub {
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations being reopened from their save, so a second attach waits for the same one. */
   private readonly reopening = new Map<string, Promise<Conversation | undefined>>();
+  /** Saved conversations an open is resuming, until its host has replied; a second open of one waits, then joins. */
+  private readonly resuming = new Map<string, Promise<void>>();
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
 
   /** Passed to every host this hub builds; undefined on the cloud engine, which has no voice. */
   private readonly speak?: (markdown: string) => void;
+  /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
+  private readonly offeredModels?: HostOptions['offeredModels'];
 
   constructor(o: HubOptions) {
     this.config = o.config;
     this.speak = o.speak;
+    this.offeredModels = o.offeredModels;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -224,6 +231,9 @@ export class SessionHub {
     // Resuming or continuing a conversation that is running joins it: a second engine on one session would overwrite
     // its save.
     const resume = this.sessionToResume(frame.params);
+    // Another open is resuming the same saved conversation and its host has not replied yet (it may be waiting on
+    // the model list): wait for it, then join what it opened. Opening alongside it would start a second engine.
+    while (resume && this.resuming.has(resume)) await this.resuming.get(resume);
     if (resume && (this.conversations.has(resume) || this.reopening.has(resume))) {
       return this.attachTo(client, {
         kind: 'request',
@@ -236,8 +246,14 @@ export class SessionHub {
     this.opening.add(host);
     // The session continue found goes on as resume, so the host opens the very one this checked was not running.
     const params = resume ? { ...frame.params, resume } : frame.params;
-    await host.handle(this.renamed(client, { ...frame, params }));
-    this.opening.delete(host);
+    const handled = host.handle(this.renamed(client, { ...frame, params }));
+    if (resume) this.resuming.set(resume, handled);
+    try {
+      await handled;
+    } finally {
+      this.opening.delete(host);
+      if (resume) this.resuming.delete(resume);
+    }
   }
 
   /**
@@ -266,6 +282,7 @@ export class SessionHub {
     const host = new SessionHost({
       config: this.config,
       ...(this.speak ? { speak: this.speak } : {}),
+      ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       send: (frame) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {

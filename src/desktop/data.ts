@@ -172,14 +172,16 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
 
 /**
  * The models a conversation on this engine can run on, with the facts the pickers filter on (lab, local or remote,
- * price), and the model each mode starts on unless session.open names another.
+ * price), and the model each mode starts on unless session.open names another. `incomplete: true` is added when a
+ * hosted catalogue could not be read, so a picker can say the list may be missing models.
  */
 async function modelsList(ctx: DataContext): Promise<DataResult> {
-  const { models } = await listModelChoices(ctx.config, { fetchImpl: ctx.catalogFetch });
+  const { models, incomplete } = await listModelChoices(ctx.config, { fetchImpl: ctx.catalogFetch });
   const defaults = Object.fromEntries(
     modeSchema.options.map((mode) => [mode, routeModel(ctx.config, ctx.config.models[mode])]),
   );
-  return ok({ models, defaults });
+  // Only the mark: which catalogue failed, and how, stays on the engine.
+  return ok({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
 }
 
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {

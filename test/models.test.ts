@@ -34,7 +34,14 @@ describe('labOf', () => {
   it('reads the maker from the vendor prefix of a hosted id, lowercased', () => {
     expect(labOf('openrouter/qwen/qwen3-coder')).toBe('qwen');
     expect(labOf('openrouter/Anthropic/claude-sonnet-5')).toBe('anthropic');
-    expect(labOf('nvidia/meta/llama-4-70b-instruct')).toBe('meta');
+    expect(labOf('openrouter/x-ai/grok-5')).toBe('x-ai');
+  });
+
+  it('names a lab one way, however a provider spells its vendor prefix', () => {
+    expect(labOf('nvidia/meta/llama-4-70b-instruct')).toBe('meta-llama');
+    expect(labOf('openrouter/meta-llama/llama-4-70b')).toBe('meta-llama');
+    expect(labOf('nvidia/deepseek-ai/deepseek-v4')).toBe('deepseek');
+    expect(labOf('nvidia/ibm/granite-4')).toBe('ibm-granite');
   });
 
   it('reads the maker from the name when the id has no vendor prefix', () => {
@@ -42,6 +49,13 @@ describe('labOf', () => {
     expect(labOf('nous/Hermes-4-405B')).toBe('nousresearch');
     expect(labOf('gemma4:12b')).toBe('google');
     expect(labOf('local/model-a', 'Devstral-Small-Q4_K_M.gguf')).toBe('mistralai');
+  });
+
+  it('names the lab that made a model, not the one whose model it was built on', () => {
+    expect(labOf('deepseek-r1-distill-qwen:32b')).toBe('deepseek');
+    expect(labOf('local/deepseek-r1-distill-llama-70b')).toBe('deepseek');
+    expect(labOf('local/hermes-3-llama-3.1-8b')).toBe('nousresearch');
+    expect(labOf('local/hermes-4-qwen-gguf')).toBe('nousresearch');
   });
 
   it('looks past a repackager to the name', () => {
@@ -61,6 +75,11 @@ describe('cost', () => {
     expect(costOf(0, 0)).toBe('free');
     expect(costOf(0.2, 0.6)).toEqual({ prompt: 0.2, completion: 0.6 });
     expect(costOf(Number.NaN, 1)).toBe('unknown');
+    // OpenRouter prices its router models (openrouter/auto) at -1 a token: the price depends on where it routes.
+    expect(costOf(-1e6, -1e6)).toBe('unknown');
+    expect(costOf(0.2, -1e6)).toBe('unknown');
+    // Less than a millionth of a dollar is nothing.
+    expect(costOf(1e-9, 0)).toBe('free');
     // A catalogue's per-token price times a million leaves float dust; a price is whole millionths of a dollar.
     expect(costOf(0.0000002 * 1e6, 0.0000006 * 1e6)).toEqual({ prompt: 0.2, completion: 0.6 });
   });
@@ -92,6 +111,11 @@ describe('modelHint', () => {
     expect(modelHint(MODELS[0], 'local/qwen3-coder-30b-gguf')).toBe('qwen · local · free · loaded · (current)');
   });
 
+  it('never prints a negative price', () => {
+    const auto = model('openrouter/openrouter/auto', { cost: costOf(-1e6, -1e6) });
+    expect(modelHint(auto)).toBe('openrouter · remote');
+  });
+
   it('leaves out a lab or a price it does not know', () => {
     expect(modelHint(MODELS[1])).toBe('local · free');
     expect(modelHint(MODELS[5])).toBe('nousresearch · remote');
@@ -118,7 +142,13 @@ describe('filterModels', () => {
     ]);
   });
 
-  it('narrows by the price of a million prompt tokens: free always passes, an unknown price never does', () => {
+  it('keeps only free models at a ceiling of zero, whatever a price object says', () => {
+    const zeroPrompt = model('openrouter/x/zero-in', { cost: { prompt: 0, completion: 2 } });
+    expect(ids(filterModels([...MODELS, zeroPrompt], { maxCost: 0 }))).not.toContain('openrouter/x/zero-in');
+    expect(ids(filterModels([...MODELS, zeroPrompt], { maxCost: 1 }))).toContain('openrouter/x/zero-in');
+  });
+
+  it('narrows by the price of a million input tokens: free always passes, an unknown price never does', () => {
     expect(ids(filterModels(MODELS, { maxCost: 0 }))).toEqual([
       'local/qwen3-coder-30b-gguf',
       'local/ornith-35b-gguf',

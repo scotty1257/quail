@@ -220,6 +220,17 @@ describe('models.list', () => {
     expect(defaults).toEqual({ code: 'small', chat: 'small', ask: 'small' });
   });
 
+  it('says the list is incomplete when a catalogue could not be read, and leaves the mark out otherwise', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    expect(await result('models.list', {})).not.toHaveProperty('incomplete');
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-data-')));
+    ctx.catalogFetch = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    const reply = await result('models.list', {});
+    expect(reply.incomplete).toBe(true);
+    // Only the mark: the reply names no host and carries no error text.
+    expect(Object.keys(reply).sort()).toEqual(['defaults', 'incomplete', 'models']);
+  });
+
   it('lists only hosted models when the engine has none of its own (the cloud engine)', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
     ctx.config.host = 'http://127.0.0.1:1';
