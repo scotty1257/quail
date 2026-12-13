@@ -222,6 +222,7 @@ export function Conversation({
                 lastOutput={state.lastOutput}
                 fold={fold}
                 live={state.status.busy}
+                editing={revisions.editing}
                 actionsFor={actionsFor}
                 onError={setError}
                 sentImages={sentImages(sessionId, blocks)}

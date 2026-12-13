@@ -2,8 +2,8 @@ import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { DELETE_QUESTION, editingLine, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
-import { MessageActions } from '../web/src/views/MessageActions';
+import { EDITING_LINE, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
+import { MessageActions, tappedOffReason } from '../web/src/views/MessageActions';
 import { DeleteConfirm, EditingBar, revisionActions } from '../web/src/views/Revise';
 import { Transcript } from '../web/src/views/Transcript';
 
@@ -17,6 +17,7 @@ interface Pressable {
   isDisabled?: boolean;
   onClick?: () => void;
   ref?: (element: HTMLElement | null) => void;
+  'data-off-reason'?: string;
 }
 const seen = vi.hoisted(() => ({ buttons: [] as Pressable[] }));
 const stand = vi.hoisted(() => (kind: string) => (props: Pressable) => {
@@ -27,6 +28,7 @@ const stand = vi.hoisted(() => (kind: string) => (props: Pressable) => {
     'aria-label': props.label,
     'data-tooltip': props.tooltip,
     'aria-disabled': props.isDisabled ? 'true' : undefined,
+    'data-off-reason': props['data-off-reason'],
   });
 });
 vi.mock('@astryxdesign/core/IconButton', () => ({ IconButton: stand('icon') }));
@@ -110,9 +112,14 @@ describe("the delete's inline question", () => {
   it('asks in words, and Delete or Cancel answers it', () => {
     const said: string[] = [];
     const html = renderToStaticMarkup(
-      createElement(DeleteConfirm, { id: 'u2', onConfirm: () => said.push('yes'), onCancel: () => said.push('no') }),
+      createElement(DeleteConfirm, {
+        id: 'u2',
+        question: 'Delete this message and its answer?',
+        onConfirm: () => said.push('yes'),
+        onCancel: () => said.push('no'),
+      }),
     );
-    expect(html).toContain(DELETE_QUESTION);
+    expect(html).toContain('Delete this message and its answer?');
     expect(html).toMatch(/<fieldset class="message-confirm" aria-labelledby="[^"]+">/);
     press('Delete');
     press('Cancel');
@@ -123,6 +130,7 @@ describe("the delete's inline question", () => {
     const said: string[] = [];
     const form = DeleteConfirm({
       id: 'u2',
+      question: 'Delete this message and its answer?',
       onConfirm: () => said.push('yes'),
       onCancel: () => said.push('no'),
     }) as ReactElement<{ onKeyDown: (e: unknown) => void }>;
@@ -134,7 +142,9 @@ describe("the delete's inline question", () => {
   });
 
   it('gives Cancel the focus when it opens, so Enter never deletes by accident', () => {
-    renderToStaticMarkup(createElement(DeleteConfirm, { id: 'u2', onConfirm: () => {}, onCancel: () => {} }));
+    renderToStaticMarkup(
+      createElement(DeleteConfirm, { id: 'u2', question: 'Delete?', onConfirm: () => {}, onCancel: () => {} }),
+    );
     const named = (label: string) => seen.buttons.find((b) => b.label === label);
     expect(named('Delete')?.ref).toBeUndefined();
     const focus = vi.fn();
@@ -144,18 +154,57 @@ describe("the delete's inline question", () => {
 });
 
 describe('the line above the composer while a message is edited', () => {
-  it('names the message, and offers Resend and Cancel', () => {
+  it("says what Send and Cancel do, and offers Cancel alone: Send is the composer's", () => {
     const said: string[] = [];
-    const html = renderToStaticMarkup(
-      createElement(EditingBar, {
-        turn: 3,
-        onResend: () => said.push('resend'),
-        onCancel: () => said.push('cancel'),
-      }) as ReactNode,
-    );
-    expect(html).toContain(editingLine(3));
-    press('Resend');
+    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => said.push('cancel') }) as ReactNode);
+    expect(html).toContain(EDITING_LINE);
+    expect(seen.buttons.map((b) => b.label)).toEqual(['Cancel edit']);
     press('Cancel edit');
-    expect(said).toEqual(['resend', 'cancel']);
+    expect(said).toEqual(['cancel']);
+  });
+});
+
+describe('the bubble of the message being edited', () => {
+  it('is marked on its row, and no other is', () => {
+    const html = renderToStaticMarkup(createElement(Transcript, { blocks: BLOCKS, onAnswer: () => {}, editing: 'u1' }));
+    const rows = html.split('<li ').slice(1);
+    expect(rows.map((r) => /^[^>]*data-editing=""/.test(r))).toEqual([true, false, false, false]);
+  });
+});
+
+describe('a tap on a button that is off', () => {
+  const offButton = (reason: string) => ({
+    closest: (selector: string) =>
+      selector === '[data-off-reason]'
+        ? { getAttribute: (name: string) => (name === 'data-off-reason' ? reason : null) }
+        : null,
+  });
+
+  it('says why on a screen that cannot hover, where the tooltip never shows', () => {
+    expect(tappedOffReason(offButton(REVISE_WHILE_BUSY) as never, true)).toBe(REVISE_WHILE_BUSY);
+    expect(tappedOffReason(offButton(REVISE_WHILE_BUSY) as never, false)).toBeUndefined();
+    expect(tappedOffReason({ closest: () => null } as never, true)).toBeUndefined();
+  });
+
+  it('reaches the error line from the row, and the button carries its reason', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(hover: none)' }));
+    const errors: string[] = [];
+    const actions = revisionActions(revisionsFor(message('u2'), BLOCKS, { busy: true, pending: false }), () => {});
+    const html = renderToStaticMarkup(
+      createElement(MessageActions, { side: 'user', copy: 'Add a test', actions, onError: (m) => errors.push(m) }),
+    );
+    expect(html).toContain(`data-off-reason="${REVISE_WHILE_BUSY}"`);
+    const row = MessageActions({
+      side: 'user',
+      copy: 'Add a test',
+      actions,
+      onError: (m) => errors.push(m),
+    }) as ReactElement<{
+      children: ReactElement<{ onClickCapture: (e: unknown) => void }>[];
+    }>;
+    const buttons = [row.props.children].flat().find((c) => c && typeof c === 'object' && 'onClickCapture' in c.props);
+    buttons?.props.onClickCapture({ target: offButton(REVISE_WHILE_BUSY) });
+    expect(errors).toEqual([REVISE_WHILE_BUSY]);
+    vi.unstubAllGlobals();
   });
 });

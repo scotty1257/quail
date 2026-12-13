@@ -157,8 +157,11 @@ describe('the row under a message', () => {
 
   it('is always in the markup: nothing waits for a hover', () => {
     const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const hidden = [...css.matchAll(/([^{}]*message-(?:actions|meta)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
-      /opacity:\s*0(?:\.0*)?\s*(?:;|$)|visibility:\s*hidden|display:\s*none/.test(m[2]),
+    // A Delete question open in the row may take the room of its Copy and time on a phone; that waits for no hover.
+    const hidden = [...css.matchAll(/([^{}]*message-(?:actions|meta)[^{}]*)\{([^}]*)\}/g)].filter(
+      (m) =>
+        !m[1].split(',').every((s) => s.includes(':has(.message-confirm)')) &&
+        /opacity:\s*0(?:\.0*)?\s*(?:;|$)|visibility:\s*hidden|display:\s*none/.test(m[2]),
     );
     expect(hidden.map((m) => m[1].trim())).toEqual([]);
   });

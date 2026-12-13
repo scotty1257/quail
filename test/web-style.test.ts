@@ -690,6 +690,32 @@ describe('the browser stylesheet', () => {
       expect(ASTRYX_CORE).not.toMatch(/:focus\{--_focus-outline:/);
     });
 
+    it('rings the bubble of the message being edited in the accent, so the owner sees what Send replaces', () => {
+      expect(declared('[data-editing] .user-bubble', 'box-shadow')).toBe(
+        'inset 0 0 0 var(--spacing-0-5) var(--color-accent)',
+      );
+    });
+
+    it("gives a phone's Delete question the whole row, its buttons on a line of their own at the end", () => {
+      const coarse = media('(pointer: coarse)');
+      const hidden = (selector: string) => declaredIn(coarse, selector, 'display');
+      expect(hidden('.message-meta:has(.message-confirm) > .message-time')).toBe('none');
+      expect(hidden('.message-actions:has(.message-confirm) > .copy-button')).toBe('none');
+      expect(declaredIn(coarse, '.message-actions:has(.message-confirm)', 'flex')).toBe('1');
+      expect(declaredIn(coarse, '.message-confirm', 'flex')).toBe('1');
+      expect(declaredIn(coarse, '.message-confirm-buttons', 'flex-basis')).toBe('100%');
+      expect(declaredIn(coarse, '.message-confirm-buttons', 'justify-content')).toBe('flex-end');
+    });
+
+    it('gives every button in the row, the question and the editing bar a 40px press area under a finger', () => {
+      const coarse = media('(pointer: coarse)');
+      for (const box of ['.message-actions', '.editing-bar']) {
+        expect(lengthPx(declaredIn(coarse, box, '--size-element-sm')), box).toBeGreaterThanOrEqual(40);
+      }
+      // The question is drawn inside the row, so it reads the row's size.
+      expect(declared('.message-confirm', '--size-element-sm')).toBeUndefined();
+    });
+
     it("parts one turn from the next: the owner's message after the first has more room above it", () => {
       const between = lengthPx(declared('.transcript', 'gap'));
       const above = lengthPx(declared('.transcript > .row-user:not(:first-child)', 'margin-block-start'));
@@ -854,7 +880,29 @@ describe('the browser stylesheet', () => {
 
 /** Every declaration of `property` in rules whose selector list names `selector` as written; the last one wins. */
 function declared(selector: string, property: string): string | undefined {
-  const values = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+  return declaredIn(CSS, selector, property);
+}
+
+/** The rules inside every `@media <query>` block of app.css, joined. */
+function media(query: string): string {
+  const out: string[] = [];
+  const head = `@media ${query} {`;
+  for (let at = CSS.indexOf(head); at !== -1; at = CSS.indexOf(head, at + 1)) {
+    let depth = 0;
+    for (let i = at + head.length - 1; i < CSS.length; i++) {
+      if (CSS[i] === '{') depth++;
+      else if (CSS[i] === '}' && --depth === 0) {
+        out.push(CSS.slice(at + head.length, i));
+        break;
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+/** The value `css` gives `property` in the last rule whose selector list includes `selector`. */
+function declaredIn(css: string, selector: string, property: string): string | undefined {
+  const values = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
     .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
     .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
     .map((d) => d[2].trim());

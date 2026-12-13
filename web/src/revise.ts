@@ -29,8 +29,16 @@ export const REVISE_WHILE_BUSY = 'Quail is working. Wait for it to finish, or st
 /** Why they are off while a change this page asked for has not been answered: a second would be planned on the old. */
 export const REVISE_PENDING = 'Quail is changing the conversation. Wait a moment.';
 
-/** What the inline confirmation under the owner's message asks before a delete; session.revise never asks. */
-export const DELETE_QUESTION = 'Delete this message, its answer and everything after it?';
+/**
+ * What the inline confirmation under the owner's message asks before a delete (session.revise never asks), counting
+ * what goes with it as /delete does: every numbered message after it, each with its answer.
+ */
+export function deleteQuestion(message: Extract<Block, { kind: 'user' }>, blocks: Block[]): string {
+  const later = Math.max(0, (lastNumbered(blocks)?.turn ?? 0) - (message.turn ?? 0));
+  if (later === 0) return 'Delete this message and its answer?';
+  const after = later === 1 ? 'the message after it' : `the ${later} messages after it`;
+  return `Delete this message, its answer and ${after}?`;
+}
 
 /**
  * Why an edited line can't be sent, in the page's words for the terminal's editRefusal: the edit replaces a message
@@ -126,10 +134,11 @@ export function editRefusal(text: string, images: readonly string[]): string | u
   return undefined;
 }
 
-/** The line above the composer while it holds a message being edited, as the terminal's /edit box is titled. */
-export function editingLine(turn: number): string {
-  return `Editing message ${turn}. Enter sends it in place of the old one; Escape leaves it as it was.`;
-}
+/**
+ * The line above the composer while it holds a message being edited, as the terminal titles its /edit box. The page
+ * names no number (it shows none): the message's bubble is marked instead.
+ */
+export const EDITING_LINE = 'Editing your message. Send replaces it and what follows; Cancel leaves it as it was.';
 
 /**
  * Whether the composer's text ends the edit: the owner cleared the box. Sending clears it too, but that is the edit

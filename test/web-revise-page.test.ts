@@ -27,6 +27,7 @@ vi.mock('../web/src/views/Revise', () => ({
     composer: { onSend: hook.onSend, onDraftChange: hook.onDraftChange },
     onDockKeyDown: hook.onDockKeyDown,
     bar: null,
+    editing: 'u1',
   }),
 }));
 
@@ -43,5 +44,19 @@ describe('the conversation page and its revisions', () => {
     renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
     expect(seen.composer.onSend).toBe(hook.onSend);
     expect(seen.composer.onDraftChange).toBe(hook.onDraftChange);
+  });
+
+  it('marks the message being edited in the transcript', () => {
+    const empty = emptyConversation();
+    const state = {
+      ...empty,
+      transcript: {
+        ...empty.transcript,
+        blocks: [{ id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 }],
+      },
+    } as typeof empty;
+    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    const html = renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
+    expect(html).toMatch(/<li[^>]*data-message="u1"[^>]*data-editing=""/);
   });
 });

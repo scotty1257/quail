@@ -77,6 +77,8 @@ interface Drawing {
   live: boolean;
   /** The message the owner last clicked, whose Copy button is lit. */
   marked?: string;
+  /** The owner's message being edited in the composer, whose bubble is ringed. */
+  editing?: string;
   /** The replies that are asides before a tool call: they get Copy and nothing else under them. */
   asides: ReadonlySet<string>;
   /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
@@ -92,6 +94,7 @@ export function Transcript({
   live = false,
   marked: startsMarked,
   sentImages,
+  editing,
   actionsFor,
   now,
   locale,
@@ -110,6 +113,8 @@ export function Transcript({
   /** The message that starts out marked; a click sets it from then on (the tests pass one). */
   marked?: string;
   sentImages?: Drawing['sentImages'];
+  /** The owner's message being edited in the composer. */
+  editing?: string;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
@@ -121,6 +126,7 @@ export function Transcript({
     waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
     live,
     marked,
+    editing,
     asides: asideIds(blocks, live),
     sentImages,
     row: { actionsFor, now, locale, onError },
@@ -174,6 +180,7 @@ function Rows({
         data-kind={g.kind}
         data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
         data-marked={g.id === drawing.marked ? '' : undefined}
+        data-editing={g.id === drawing.editing ? '' : undefined}
       >
         {g.kind === 'activity' ? (
           <ActivityLine activity={g} drawing={drawing} />

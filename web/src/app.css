@@ -1902,8 +1902,8 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * Above the composer while it holds a message being edited: which one, how to send or leave it, then Resend and
- * Cancel. It wears the owner's tint, as his bubble does, so it reads as his message come back.
+ * Above the composer while it holds a message being edited: what Send and Cancel do, then Cancel. It wears the
+ * owner's tint, as his bubble does, so it reads as his message come back.
  */
 .editing-bar {
   display: flex;
@@ -1925,6 +1925,41 @@ li:hover > .message-meta > .message-actions {
 .editing-bar-text {
   flex: 1;
   min-width: 0;
+}
+
+/* The bubble of the message being edited is ringed in the accent: the bar names no number, so this says which. */
+[data-editing] .user-bubble {
+  box-shadow: inset 0 0 0 var(--spacing-0-5) var(--color-accent);
+}
+
+@media (pointer: coarse) {
+  /*
+   * Under a finger every button in a message's row (the Delete question's too, which reads the row's size) and the
+   * editing bar's Cancel is at least 40 CSS pixels each way; the row's own size is a pointer's.
+   */
+  .message-actions,
+  .editing-bar {
+    --size-element-sm: var(--spacing-10);
+  }
+
+  /*
+   * A phone's row is too narrow for the question beside Copy and the time: while it is open it has the row, its words
+   * first and its buttons on a line of their own at the end.
+   */
+  .message-meta:has(.message-confirm) > .message-time,
+  .message-actions:has(.message-confirm) > .copy-button {
+    display: none;
+  }
+
+  .message-actions:has(.message-confirm),
+  .message-confirm {
+    flex: 1;
+  }
+
+  .message-confirm-buttons {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* When the message was said: small, quiet and translucent, in figures of one width. */

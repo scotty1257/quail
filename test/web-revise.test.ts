@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { RequestError } from '../web/src/connection';
 import {
-  DELETE_QUESTION,
+  deleteQuestion,
   EDIT_NO_COMMAND,
   EDIT_NO_IMAGES,
+  EDITING_LINE,
   editEndsOn,
-  editingLine,
   editRefusal,
   REVISE_PENDING,
   REVISE_WHILE_BUSY,
@@ -132,10 +132,8 @@ describe('an edit in the composer', () => {
     expect(editRefusal('Fix it', ['iVBOR'])).toBe(EDIT_NO_IMAGES);
   });
 
-  it('says which message is being edited and how to send or leave it', () => {
-    expect(editingLine(3)).toBe(
-      'Editing message 3. Enter sends it in place of the old one; Escape leaves it as it was.',
-    );
+  it('says a message is being edited and what Send and Cancel do, without its number', () => {
+    expect(EDITING_LINE).toBe('Editing your message. Send replaces it and what follows; Cancel leaves it as it was.');
   });
 
   it('ends when the owner clears the box, but not when sending cleared it', () => {
@@ -145,7 +143,16 @@ describe('an edit in the composer', () => {
     expect(editEndsOn('Fix it', false)).toBe(false);
   });
 
-  it("asks before a delete in the owner's words", () => {
-    expect(DELETE_QUESTION).toBe('Delete this message, its answer and everything after it?');
+  it('asks before a delete, counting what goes with the message as /delete does', () => {
+    expect(deleteQuestion(at(TWO, 'u2'), TWO)).toBe('Delete this message and its answer?');
+    expect(deleteQuestion(at(TWO, 'u1'), TWO)).toBe('Delete this message, its answer and the message after it?');
+    const four = [
+      ...TWO,
+      user('u3', 't3', 'Three', 3),
+      answer('a3', 't3', 'Three.'),
+      user('u4', 't4', 'Four', 4),
+      answer('a4', 't4', 'Four.'),
+    ];
+    expect(deleteQuestion(at(four, 'u1'), four)).toBe('Delete this message, its answer and the 3 messages after it?');
   });
 });

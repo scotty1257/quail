@@ -38,6 +38,19 @@ export function focusOnMount(element: HTMLElement | null): void {
   element.focus();
 }
 
+/**
+ * What a tap on a button that is off says, on a screen that can't hover (a phone): its reason, which a pointer would
+ * read in the tooltip, for the page's error line. `target` is what the tap landed on, inside the button or the button
+ * itself. Nothing where the pointer can hover, or for a tap on a button that is on.
+ */
+export function tappedOffReason(target: Pick<Element, 'closest'> | null, hoverNone: boolean): string | undefined {
+  if (!hoverNone) return undefined;
+  return target?.closest?.('[data-off-reason]')?.getAttribute('data-off-reason') ?? undefined;
+}
+
+/** Whether this screen has no pointer that hovers, as the stylesheet's `(hover: none)` asks. */
+const hoverNone = () => globalThis.matchMedia?.('(hover: none)').matches ?? false;
+
 /** The Copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
 export const copyMessageLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy message');
 
@@ -80,7 +93,14 @@ export function MessageActions({
   return (
     <div className={`message-meta message-meta-${side}`}>
       {acts && (
-        <div className="message-actions">
+        <div
+          className="message-actions"
+          // Astryx's Button swallows a click on a button that is off; the row hears it first, to say why.
+          onClickCapture={(e) => {
+            const reason = tappedOffReason(e.target as Element, hoverNone());
+            if (reason) onError?.(reason);
+          }}
+        >
           {copies && <CopyButton text={copy} onError={onError} />}
           {actions.map((action) => (
             <Fragment key={action.id}>
@@ -97,6 +117,7 @@ export function MessageActions({
                   icon={<Icon icon={action.icon} />}
                   onClick={action.onAct}
                   ref={action.focus ? focusOnMount : undefined}
+                  data-off-reason={action.reason}
                 />
               )}
             </Fragment>

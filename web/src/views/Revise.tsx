@@ -1,14 +1,13 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Pencil, RotateCcw, SendHorizontal, Trash2 } from 'lucide-react';
+import { Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Connection } from '../connection';
 import { setDraft } from '../draft';
 import {
-  DELETE_QUESTION,
-  editingLine,
+  deleteQuestion,
+  EDITING_LINE,
   editPlan,
   leavesEdit,
   type Revising,
@@ -52,11 +51,14 @@ export function revisionActions(
  */
 export function DeleteConfirm({
   id,
+  question,
   onConfirm,
   onCancel,
 }: {
   /** The message's block, which names the question's words for its fieldset. */
   id: string;
+  /** What it asks: deleteQuestion's words, counting what goes with the message. */
+  question: string;
   onConfirm: () => void;
   onCancel: () => void;
 }): ReactNode {
@@ -68,7 +70,7 @@ export function DeleteConfirm({
   };
   return (
     <fieldset className="message-confirm" aria-labelledby={textId} onKeyDown={onKeyDown}>
-      <span id={textId}>{DELETE_QUESTION}</span>
+      <span id={textId}>{question}</span>
       <span className="message-confirm-buttons">
         <Button size="sm" variant="destructive" label="Delete" onClick={onConfirm} />
         <Button size="sm" variant="ghost" label="Cancel" onClick={onCancel} ref={focusOnMount} />
@@ -78,32 +80,17 @@ export function DeleteConfirm({
 }
 
 /**
- * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: which
- * message, that Enter sends it in place of the old one and Escape leaves it. Resend does what Enter does.
+ * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: what Send
+ * and Cancel do. Send is the composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which
+ * message it is shows in the transcript, where its bubble is marked.
  */
-export function EditingBar({
-  turn,
-  onResend,
-  onCancel,
-}: {
-  turn: number;
-  onResend: () => void;
-  onCancel: () => void;
-}): ReactNode {
+export function EditingBar({ onCancel }: { onCancel: () => void }): ReactNode {
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
         <Icon icon={Pencil} />
       </span>
-      <span className="editing-bar-text">{editingLine(turn)}</span>
-      <IconButton
-        size="sm"
-        variant="primary"
-        label="Resend"
-        tooltip="Send it in place of the old one"
-        icon={<Icon icon={SendHorizontal} />}
-        onClick={onResend}
-      />
+      <span className="editing-bar-text">{EDITING_LINE}</span>
       <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>
         Cancel
       </Button>
@@ -211,6 +198,7 @@ export function useRevisions({
           render: () => (
             <DeleteConfirm
               id={message.id}
+              question={deleteQuestion(message, latest.current.blocks)}
               onConfirm={() => {
                 step({ type: 'answered' });
                 void revise('delete', turn).then(say);
@@ -225,24 +213,12 @@ export function useRevisions({
     return revisionActions(offers, act, now.refocus);
   };
 
-  /** The bar's Resend: what Enter would send, cleared from the box once the engine took it. */
-  const resend = () => {
-    const { text, images } = store.current.held;
-    if (text.trim() === '') return;
-    void sendEdit(text.trim(), images).then(
-      () => setDraft('', store.current.sessionId),
-      (e: Error) => latest.current.onError(e.message),
-    );
-  };
-
   const onDockKeyDown = (e: KeyboardEvent) => {
     if (!leavesEdit(e, store.current)) return;
     e.preventDefault();
     step({ type: 'cancel' });
   };
-  const bar = state.editing && (
-    <EditingBar turn={state.editing.turn} onResend={resend} onCancel={() => step({ type: 'cancel' })} />
-  );
+  const bar = state.editing && <EditingBar onCancel={() => step({ type: 'cancel' })} />;
   return {
     actionsFor,
     /** Read when the page draws the composer; a getter, so a test driving the hook sees the state as it is now. */
@@ -251,5 +227,7 @@ export function useRevisions({
     },
     onDockKeyDown,
     bar,
+    /** The block of the message being edited, which the transcript marks. */
+    editing: state.editing?.id,
   };
 }
