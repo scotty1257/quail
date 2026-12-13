@@ -24,6 +24,15 @@
 
 /* == Frame == */
 
+/*
+ * The shell's root is Astryx's fill height, 100dvh, which iOS Safari does not shrink for the on-screen keyboard.
+ * trackViewport() writes the visual viewport's height to --viewport-height, so the composer stays above the keys. The
+ * rule is unlayered, so it beats Astryx's own.
+ */
+.astryx-app-shell {
+  height: var(--viewport-height, 100dvh);
+}
+
 /* The bird at 2x, 3x and 4x its 20 by 16 grid, always a whole multiple of the 40 by 32 base. */
 .bird-sm {
   width: var(--spacing-10);

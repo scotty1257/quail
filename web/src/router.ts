@@ -52,3 +52,12 @@ export function routePath(route: Route): string {
       return `/${route.page}`;
   }
 }
+
+/**
+ * What makes a route a different page to look at: the page, and the open conversation. The shell's main area is one
+ * scroller that lives across routes, so it goes back to the top when this changes. A search page's `q` is left out,
+ * since typing in the search box must not jump the page.
+ */
+export function scrollKey(route: Route): string {
+  return route.page === 'conversation' ? `conversation:${route.id}` : route.page;
+}

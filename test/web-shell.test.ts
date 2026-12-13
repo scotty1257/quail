@@ -7,7 +7,7 @@ import { Shell, ShellHeading } from '../web/src/views/Shell';
 
 const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
   renderToStaticMarkup(
-    createElement(Shell, props as Parameters<typeof Shell>[0], createElement('main', { className: 'page' }, 'body')),
+    createElement(Shell, props as Parameters<typeof Shell>[0], createElement('div', { className: 'page' }, 'body')),
   );
 
 const links = (html: string) =>
@@ -18,6 +18,15 @@ const links = (html: string) =>
   }));
 
 describe('the app shell', () => {
+  it('has exactly one main landmark, the shell\'s own', () => {
+    const html = render({ current: 'home' });
+    expect(html.match(/<main\b|role="main"/g)).toHaveLength(1);
+  });
+
+  it('marks its root so the stylesheet can size it to the visual viewport', () => {
+    expect(render({ current: 'home' })).toMatch(/<div[^>]*class="[^"]*\bastryx-app-shell\b/);
+  });
+
   it('lists the six pages as links, the current one selected', () => {
     const html = render({ current: 'memory' });
     const pages = links(html).filter((l) =>

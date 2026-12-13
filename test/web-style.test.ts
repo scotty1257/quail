@@ -186,4 +186,12 @@ describe('the browser stylesheet', () => {
     // A bare `a` rule would beat the sidebar items' own colour.
     expect(CSS).not.toMatch(/(?:^|\n)a\s*[{,]/);
   });
+
+  it("sizes the shell to the visual viewport, so a phone's keyboard does not cover the composer", () => {
+    const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+    const frame = raw.slice(raw.indexOf('/* == Frame == */'), raw.indexOf('/* == Pages == */'));
+    const rule = stripComments(frame).match(/\.astryx-app-shell\s*\{([^}]*)\}/)?.[1] ?? '';
+    // 100dvh is Astryx's own height; iOS Safari does not shrink it for the keyboard, and trackViewport() writes the variable.
+    expect(rule).toMatch(/height:\s*var\(--viewport-height,\s*100dvh\)/);
+  });
 });

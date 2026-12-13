@@ -6,7 +6,7 @@ import './app.css';
 import { Attention } from './attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { loadRecent, recentItems } from './recent';
-import { parseRoute, type Route, routePath } from './router';
+import { parseRoute, type Route, routePath, scrollKey } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
 import { trackViewport } from './viewport';
@@ -98,8 +98,15 @@ function App() {
   const go = useCallback((next: Route) => {
     history.pushState(null, '', routePath(next));
     setRoute(next);
-    scrollTo(0, 0);
   }, []);
+
+  // AppShell's main area is the scroller and outlives the route, so a new page or conversation starts at its top.
+  // A conversation then follows its own end through ChatLayout.
+  const pageKey = scrollKey(route);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the trigger, not a value the effect reads
+  useEffect(() => {
+    document.querySelector('[role="main"]')?.scrollTo(0, 0);
+  }, [pageKey]);
 
   // A search updates the address in place as the owner types, so Back leaves the page rather than undoing letters.
   const search = useCallback((next: Route) => {

@@ -3,7 +3,7 @@ import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { parseRoute, routePath } from '../web/src/router';
+import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
@@ -26,6 +26,16 @@ import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/sr
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
 describe('the router', () => {
+  it('resets the main scroller for another page or conversation, not for a search', () => {
+    const key = (address: string) => scrollKey(parseRoute(address));
+    expect(key('/sessions?q=a')).toBe(key('/sessions?q=ab'));
+    expect(key('/sessions?q=a')).toBe(key('/sessions'));
+    expect(key('/memory')).not.toBe(key('/sessions'));
+    expect(key('/c/one')).not.toBe(key('/c/two'));
+    expect(key('/c/one')).toBe(key('/c/one'));
+    expect(key('/c/sessions')).not.toBe(key('/sessions'));
+  });
+
   it('routes parse and build', () => {
     const cases: [string, ReturnType<typeof parseRoute>][] = [
       ['/', { page: 'home' }],
