@@ -227,6 +227,33 @@ describe('a folder that stops being a git repository joins the checkpoints (#192
     expect(cps.takeWarning()).toMatch(/^Checkpoints don't cover app2\/:/);
   });
 
+  // On the Mac's file system `App` and `app` are one folder. Compared by case, the files read as made since in a
+  // folder of another name, next to a line saying the folder was kept.
+  it('keeps the files when the folder was also renamed in case only', async () => {
+    const cwd = tempDir('rw-case');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    nestedRepo(cwd, 'App');
+    const cps = new Checkpoints(cwd);
+    const first = await cps.snapshot('t', 0);
+    await toolCall(cps, () => {
+      renameSync(join(cwd, 'App'), join(cwd, 'app'));
+      rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+    });
+    await cps.settle();
+    await cps.snapshot('t2', 1);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    const plan = await cps.planRestore(first!);
+    expect(plan.changed).toEqual(['M\ta.txt']);
+    expect(plan.conflicts).toEqual([]);
+    const done = await cps.restore(first!);
+    expect(done.changed).toEqual(['M\ta.txt']);
+    // One folder, named once: kept where the file system folds case, not brought back where it does not.
+    expect([...done.untouched.former, ...done.untouched.lost]).toEqual(['App']);
+    expect(done.untouched.older).toEqual([]);
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v1');
+  });
+
   it('finds an entry left stale by an earlier session', async () => {
     const { cwd } = await project('rw-resume');
     dropGit(cwd);

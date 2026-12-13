@@ -1133,17 +1133,21 @@ export interface Restored {
   untouched: Untouched;
 }
 
-/** Whether a path is one of the untouched folders or files, or lies inside one. */
+/**
+ * Whether a path is one of the untouched folders or files, or lies inside one. Compared as isUnder does, without
+ * case: on the Mac's file system `app/src` is inside a folder the checkpoint knew as `App`, and a wrong yes only
+ * keeps a file.
+ */
 function inUntouched(path: string, u: Untouched): boolean {
-  const folders = [...u.nested, ...u.former, ...u.lost, ...u.leftOut.map((name) => name.replace(/\/+$/, ''))];
-  return (
-    u.older.includes(path) ||
-    u.tooBig.includes(path) ||
-    folders.some((folder) => path === folder || path.startsWith(`${folder}/`))
+  return [...u.nested, ...u.former, ...u.lost, ...u.leftOut, ...u.older, ...u.tooBig].some((kept) =>
+    isUnder(path, kept),
   );
 }
 
-/** Whether a project-relative path is `folder` (a name as git gave it, perhaps with a trailing slash) or inside it. */
+/**
+ * Whether a project-relative path is `folder` (a name as git gave it, perhaps with a trailing slash) or inside it.
+ * Compared without case and in one Unicode form, as overlaps does.
+ */
 function isUnder(path: string, folder: string): boolean {
   const [p, f] = [path, folder].map((x) => x.normalize('NFC').toLowerCase().replace(/\/+$/, ''));
   return p === f || p.startsWith(`${f}/`);
