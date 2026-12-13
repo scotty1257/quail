@@ -1,0 +1,100 @@
+import type { AttentionCounts } from '../src/interaction/attention';
+import type { WindowState } from '../web/src/desktop';
+import { parseRoute } from '../web/src/router';
+import type { EngineStopped } from './engineproc';
+
+/**
+ * The main process's decisions about what needs the owner across every conversation, whether a window shows it or
+ * not: the Dock badge and bounce, which conversations a notification is for, which window a click brings forward and
+ * what Quit asks. Attention (src/interaction/attention.ts) keeps the counts; electron/main.ts does what these say.
+ */
+
+/** The notification for an engine that exited unexpectedly, while Quail restarts it. */
+export const ENGINE_STOPPED = {
+  title: 'Quail’s engine stopped',
+  body: 'Quail is restarting it. Open Settings to see why it stopped.',
+};
+
+const ENGINE_GAVE_UP_BODY = "Quail couldn't restart it. Open Settings to see why it stopped.";
+
+/** The engine-stopped notification: it says Quail is restarting the engine, unless the supervisor gave up on it. */
+export function engineStoppedNotice(stopped: EngineStopped): { title: string; body: string } {
+  return stopped.failure ? { title: ENGINE_STOPPED.title, body: ENGINE_GAVE_UP_BODY } : ENGINE_STOPPED;
+}
+
+/** What Quit asks while a turn runs in any conversation, shown or not; undefined when nothing runs. */
+export function quitQuestion(c: AttentionCounts): string | undefined {
+  if (c.running === 0) return undefined;
+  return `A turn is still running in ${c.running} conversation${c.running === 1 ? '' : 's'}. Quit anyway? Each one is saved up to where it stops.`;
+}
+
+/** What a Quit does next: nothing yet, ask Quit's question first, or save everything and quit. */
+export type QuitStep = { kind: 'wait' } | { kind: 'ask'; question: string } | { kind: 'shutDown' };
+
+/**
+ * The next step for a Quit. Once shutdown has begun every later Quit waits for it. While a turn runs Quit asks first,
+ * and a Quit made while the question is up waits for the answer. A Quit from SIGINT or SIGTERM (Ctrl-C on a
+ * development run) has nobody at the dialog, so it neither asks nor waits on a question already showing.
+ */
+export function quitStep(s: {
+  shuttingDown: boolean;
+  asking: boolean;
+  bySignal: boolean;
+  counts: AttentionCounts;
+}): QuitStep {
+  if (s.shuttingDown) return { kind: 'wait' };
+  if (s.bySignal) return { kind: 'shutDown' };
+  if (s.asking) return { kind: 'wait' };
+  const question = quitQuestion(s.counts);
+  return question ? { kind: 'ask', question } : { kind: 'shutDown' };
+}
+
+/**
+ * Whether the owner can't see a conversation, so what it raises is worth a notification. `focused` is what the focused
+ * window last said it shows, undefined when the app isn't focused: only that window showing that conversation hides
+ * nothing.
+ */
+export function conversationHidden(sessionId: string, focused: WindowState | undefined): boolean {
+  return focused?.sessionId !== sessionId;
+}
+
+/**
+ * The window to bring forward for a conversation (a notification's click): `preferred` (the focused window) when it
+ * shows it, else the first that does, else undefined, and the caller opens one. Windows are by webContents id.
+ */
+export function windowShowing(
+  sessionId: string,
+  windows: Iterable<[number, WindowState]>,
+  preferred?: number,
+): number | undefined {
+  let first: number | undefined;
+  for (const [id, state] of windows) {
+    if (state.sessionId !== sessionId) continue;
+    if (id === preferred) return id;
+    first ??= id;
+  }
+  return first;
+}
+
+/**
+ * The page that shows a conversation, or undefined for an id the app's router wouldn't read as one, so a malformed id
+ * opens nothing rather than some other page.
+ */
+export function conversationPath(sessionId: string): string | undefined {
+  const path = `/c/${sessionId}`;
+  const route = parseRoute(path);
+  return route.page === 'conversation' && route.id === sessionId ? path : undefined;
+}
+
+/**
+ * What the Dock does when the counts are reported: a new badge only when the waiting count changed (Attention may
+ * report unchanged counts), and a bounce only when more approvals wait than before while the app isn't focused.
+ */
+export function dockUpdate(
+  before: AttentionCounts,
+  after: AttentionCounts,
+  appFocused: boolean,
+): { badge?: number; bounce: boolean } {
+  const bounce = after.waiting > before.waiting && !appFocused;
+  return after.waiting === before.waiting ? { bounce } : { badge: after.waiting, bounce };
+}

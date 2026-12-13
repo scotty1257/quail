@@ -1,13 +1,26 @@
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { MenuItemConstructorOptions } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  conversationHidden,
+  conversationPath,
+  dockUpdate,
+  ENGINE_STOPPED,
+  engineStoppedNotice,
+  quitQuestion,
+  quitStep,
+  windowShowing,
+} from '../electron/attention';
 import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs } from '../electron/engineproc';
 import { linkAction } from '../electron/links';
+import { type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
 import type { EngineToMain, MainToEngine } from '../electron/messages';
 import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
 import { APP_ORIGIN, schemeTarget } from '../electron/scheme';
-import { asWindowState, MAX_WINDOWS, pagePath, restorable, visibleBounds } from '../electron/windows';
+import { asWindowState, CommandInbox, MAX_WINDOWS, pagePath, restorable, visibleBounds } from '../electron/windows';
+import type { WindowState } from '../web/src/desktop';
 
 describe('linkAction', () => {
   it('sends http, https and mailto links to the default browser', () => {
@@ -473,5 +486,297 @@ describe('EngineSupervisor', () => {
     vi.advanceTimersByTime(60_000);
     expect(forks).toBe(6);
     expect(supervisor.info().failure).toBeDefined();
+  });
+});
+
+describe('quitQuestion', () => {
+  it('asks nothing when no turn runs', () => {
+    expect(quitQuestion({ waiting: 3, running: 0 })).toBeUndefined();
+  });
+
+  it('says how many conversations are running a turn, and that each is saved', () => {
+    expect(quitQuestion({ waiting: 0, running: 1 })).toBe(
+      'A turn is still running in 1 conversation. Quit anyway? Each one is saved up to where it stops.',
+    );
+    expect(quitQuestion({ waiting: 1, running: 2 })).toBe(
+      'A turn is still running in 2 conversations. Quit anyway? Each one is saved up to where it stops.',
+    );
+  });
+});
+
+describe('quitStep', () => {
+  const running = { waiting: 0, running: 1 };
+  const idle = { waiting: 2, running: 0 };
+  const step = (o: Partial<Parameters<typeof quitStep>[0]>) =>
+    quitStep({ shuttingDown: false, asking: false, bySignal: false, counts: idle, ...o });
+
+  it('shuts down at once when no turn runs', () => {
+    expect(step({})).toEqual({ kind: 'shutDown' });
+  });
+
+  it('asks first while a turn runs, and waits for the answer when Quit comes again', () => {
+    expect(step({ counts: running })).toEqual({ kind: 'ask', question: quitQuestion(running) });
+    expect(step({ counts: running, asking: true })).toEqual({ kind: 'wait' });
+  });
+
+  it('never asks or waits on the question for a quit from a signal, which has nobody at the dialog', () => {
+    expect(step({ counts: running, bySignal: true })).toEqual({ kind: 'shutDown' });
+    expect(step({ counts: running, bySignal: true, asking: true })).toEqual({ kind: 'shutDown' });
+  });
+
+  it('waits once shutdown has begun', () => {
+    expect(step({ shuttingDown: true })).toEqual({ kind: 'wait' });
+    expect(step({ shuttingDown: true, bySignal: true })).toEqual({ kind: 'wait' });
+  });
+});
+
+describe('engineStoppedNotice', () => {
+  it('says Quail is restarting the engine while a restart is coming', () => {
+    expect(engineStoppedNotice({ code: 1, restartInMs: 0 })).toEqual(ENGINE_STOPPED);
+    expect(ENGINE_STOPPED).toEqual({
+      title: 'Quail’s engine stopped',
+      body: 'Quail is restarting it. Open Settings to see why it stopped.',
+    });
+  });
+
+  it('says Quail could not restart it once the supervisor has given up', () => {
+    expect(engineStoppedNotice({ code: 1, failure: 'It stopped 6 times.' })).toEqual({
+      title: ENGINE_STOPPED.title,
+      body: "Quail couldn't restart it. Open Settings to see why it stopped.",
+    });
+  });
+});
+
+const state = (s: Partial<WindowState> = {}): WindowState => ({ canStop: false, approvalWaiting: false, ...s });
+
+describe('conversationHidden', () => {
+  it('is false only when the focused window shows the conversation', () => {
+    expect(conversationHidden('a', state({ sessionId: 'a' }))).toBe(false);
+  });
+
+  it('is true when the app is not focused, or the focused window shows something else', () => {
+    expect(conversationHidden('a', undefined)).toBe(true);
+    expect(conversationHidden('a', state({ sessionId: 'b' }))).toBe(true);
+    expect(conversationHidden('a', state())).toBe(true);
+  });
+});
+
+describe('windowShowing', () => {
+  const windows: [number, WindowState][] = [
+    [1, state({ sessionId: 'x' })],
+    [2, state({ sessionId: 'a' })],
+    [3, state({ sessionId: 'a' })],
+  ];
+
+  it('finds a window showing the conversation, the preferred one first', () => {
+    expect(windowShowing('a', windows)).toBe(2);
+    expect(windowShowing('a', windows, 3)).toBe(3);
+    expect(windowShowing('a', windows, 1)).toBe(2);
+  });
+
+  it('finds none when no window shows it, so the caller opens one', () => {
+    expect(windowShowing('z', windows)).toBeUndefined();
+    expect(windowShowing('a', [])).toBeUndefined();
+  });
+});
+
+describe('conversationPath', () => {
+  it('is the page of a conversation, and nothing for an id that is not one', () => {
+    expect(conversationPath('2026-12-12_ab-c')).toBe('/c/2026-12-12_ab-c');
+    for (const bad of ['', '../settings', 'a/b', 'a?b', 'x'.repeat(200)]) expect(conversationPath(bad)).toBeUndefined();
+  });
+});
+
+describe('dockUpdate', () => {
+  it('sets the badge when the waiting count changes, and bounces only when it grows while the app is away', () => {
+    expect(dockUpdate({ waiting: 0, running: 1 }, { waiting: 1, running: 1 }, false)).toEqual({
+      badge: 1,
+      bounce: true,
+    });
+    expect(dockUpdate({ waiting: 0, running: 1 }, { waiting: 1, running: 1 }, true)).toEqual({
+      badge: 1,
+      bounce: false,
+    });
+    expect(dockUpdate({ waiting: 2, running: 1 }, { waiting: 1, running: 1 }, false)).toEqual({
+      badge: 1,
+      bounce: false,
+    });
+  });
+
+  it('leaves the badge alone when only the running count changed or nothing did', () => {
+    expect(dockUpdate({ waiting: 1, running: 0 }, { waiting: 1, running: 1 }, false)).toEqual({ bounce: false });
+    expect(dockUpdate({ waiting: 1, running: 1 }, { waiting: 1, running: 1 }, false)).toEqual({ bounce: false });
+  });
+
+  it('clears the badge on a reset', () => {
+    expect(dockUpdate({ waiting: 2, running: 3 }, { waiting: 0, running: 0 }, false)).toEqual({
+      badge: 0,
+      bounce: false,
+    });
+  });
+});
+
+/** The items of a menu template, submenus included, flattened in order. */
+function items(template: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+  return template.flatMap((item) => [
+    item,
+    ...(Array.isArray(item.submenu) ? items(item.submenu as MenuItemConstructorOptions[]) : []),
+  ]);
+}
+
+function menu(s: Partial<MenuState> = {}, platform: NodeJS.Platform = 'darwin') {
+  const sent: MenuCommand[] = [];
+  const template = menuTemplate({ recent: [], ...s }, platform, (c) => sent.push(c));
+  const find = (label: string) => {
+    const item = items(template).find((i) => i.label === label);
+    if (!item) throw new Error(`No menu item ${label}`);
+    return item;
+  };
+  // The template's items only call send, so they are clicked here with none of Electron's arguments.
+  const click = (label: string) => (find(label).click as (() => void) | undefined)?.();
+  return { template, find, click, sent };
+}
+
+describe('menuTemplate', () => {
+  it('gives each command its shortcut, and Decline none', () => {
+    const m = menu();
+    expect(m.find('New Conversation').accelerator).toBe('CmdOrCtrl+N');
+    expect(m.find('New Window').accelerator).toBe('CmdOrCtrl+Shift+N');
+    expect(m.find('Open Folder…').accelerator).toBe('CmdOrCtrl+O');
+    expect(m.find('Settings…').accelerator).toBe('CmdOrCtrl+,');
+    expect(m.find('Stop').accelerator).toBe('CmdOrCtrl+.');
+    expect(m.find('Allow Once').accelerator).toBe('CmdOrCtrl+Return');
+    expect(m.find('Reveal in Finder').accelerator).toBe('CmdOrCtrl+Shift+R');
+    expect(m.find('Decline').accelerator).toBeUndefined();
+  });
+
+  it('sends each command when its item is chosen', () => {
+    const m = menu({ focused: state({ sessionId: 'a', cwd: '/w', canStop: true, approvalWaiting: true }) });
+    for (const label of [
+      'New Conversation',
+      'New Window',
+      'Open Folder…',
+      'Settings…',
+      'Stop',
+      'Allow Once',
+      'Decline',
+      'Reveal in Finder',
+    ])
+      m.click(label);
+    expect(m.sent).toEqual([
+      { kind: 'newConversation' },
+      'newWindow',
+      'openFolderDialog',
+      'settings',
+      { kind: 'stop' },
+      { kind: 'allowOnce' },
+      { kind: 'decline' },
+      { kind: 'reveal' },
+    ]);
+  });
+
+  it('enables the Conversation items only when the focused window says they apply', () => {
+    const none = menu();
+    for (const label of ['Stop', 'Allow Once', 'Decline', 'Reveal in Finder'])
+      expect(none.find(label).enabled, label).toBe(false);
+
+    const idle = menu({ focused: state({ sessionId: 'a', cwd: '/w' }) });
+    expect(idle.find('Stop').enabled).toBe(false);
+    expect(idle.find('Allow Once').enabled).toBe(false);
+    expect(idle.find('Decline').enabled).toBe(false);
+    expect(idle.find('Reveal in Finder').enabled).toBe(true);
+
+    const busy = menu({ focused: state({ sessionId: 'a', canStop: true, approvalWaiting: true }) });
+    expect(busy.find('Stop').enabled).toBe(true);
+    expect(busy.find('Allow Once').enabled).toBe(true);
+    expect(busy.find('Decline').enabled).toBe(true);
+    expect(busy.find('Reveal in Finder').enabled).toBe(false);
+  });
+
+  it('lists the recent folders under Open Recent, each opening in the mode it was last opened in', () => {
+    const m = menu({
+      recent: [
+        { path: '/Users/me/src/quail', mode: 'code', openedAt: 2 },
+        { path: '/Volumes/data/notes', mode: 'chat', openedAt: 1 },
+      ],
+      home: '/Users/me',
+    });
+    const openRecent = m.find('Open Recent').submenu as MenuItemConstructorOptions[];
+    expect(openRecent.map((i) => i.label)).toEqual(['~/src/quail', '/Volumes/data/notes']);
+    m.click('~/src/quail');
+    m.click('/Volumes/data/notes');
+    expect(m.sent).toEqual([
+      { kind: 'openFolder', path: '/Users/me/src/quail', mode: 'code' },
+      { kind: 'openFolder', path: '/Volumes/data/notes', mode: 'chat' },
+    ]);
+  });
+
+  it('says so when there are no recent folders', () => {
+    const openRecent = menu().find('Open Recent').submenu as MenuItemConstructorOptions[];
+    expect(openRecent).toEqual([{ label: 'No recent folders', enabled: false }]);
+  });
+
+  it('has a Quail menu with About, Settings and Quit on macOS', () => {
+    const { template } = menu();
+    expect(template.map((i) => i.label)).toEqual(['Quail', 'File', 'Edit', 'Conversation', 'View', 'Window']);
+    const app = template[0].submenu as MenuItemConstructorOptions[];
+    expect(app.map((i) => i.role ?? i.label)).toEqual(expect.arrayContaining(['about', 'Settings…', 'quit']));
+    const file = items(template[1].submenu as MenuItemConstructorOptions[]);
+    expect(file.some((i) => i.label === 'Settings…')).toBe(false);
+  });
+
+  it('has no Quail menu elsewhere: Settings and Quit sit in File, and Reveal is Show in Folder', () => {
+    const m = menu({ focused: state({ cwd: '/w' }) }, 'linux');
+    expect(m.template.map((i) => i.label)).toEqual(['File', 'Edit', 'Conversation', 'View', 'Window']);
+    const file = items(m.template[0].submenu as MenuItemConstructorOptions[]);
+    expect(file.map((i) => i.role ?? i.label)).toEqual(expect.arrayContaining(['Settings…', 'quit']));
+    expect(m.find('Show in Folder').accelerator).toBe('CmdOrCtrl+Shift+R');
+    expect(m.find('Show in Folder').enabled).toBe(true);
+    expect(items(m.template).some((i) => i.label === 'Reveal in Finder')).toBe(false);
+    expect(items(m.template).some((i) => i.role === 'about')).toBe(false);
+  });
+
+  it('offers the developer tools only in a development run', () => {
+    expect(items(menu().template).some((i) => i.role === 'toggleDevTools')).toBe(false);
+    expect(items(menu({ development: true }).template).some((i) => i.role === 'toggleDevTools')).toBe(true);
+  });
+});
+
+describe('CommandInbox', () => {
+  it('holds commands for a window until its page listens, then delivers them in order', () => {
+    const delivered: [number, string][] = [];
+    const inbox = new CommandInbox<string>((id, c) => delivered.push([id, c]));
+    inbox.send(1, 'open /a');
+    inbox.send(1, 'open /b');
+    expect(delivered).toEqual([]);
+    inbox.listening(1);
+    expect(delivered).toEqual([
+      [1, 'open /a'],
+      [1, 'open /b'],
+    ]);
+    inbox.send(1, 'stop');
+    expect(delivered.at(-1)).toEqual([1, 'stop']);
+    inbox.listening(1);
+    expect(delivered).toHaveLength(3);
+  });
+
+  it('holds commands again while a window loads a new page', () => {
+    const delivered: [number, string][] = [];
+    const inbox = new CommandInbox<string>((id, c) => delivered.push([id, c]));
+    inbox.listening(1);
+    inbox.reloading(1);
+    inbox.send(1, 'open /a');
+    expect(delivered).toEqual([]);
+    inbox.listening(1);
+    expect(delivered).toEqual([[1, 'open /a']]);
+  });
+
+  it('drops what a closed window never took', () => {
+    const delivered: [number, string][] = [];
+    const inbox = new CommandInbox<string>((id, c) => delivered.push([id, c]));
+    inbox.send(1, 'open /a');
+    inbox.closed(1);
+    inbox.listening(1);
+    expect(delivered).toEqual([]);
   });
 });

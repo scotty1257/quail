@@ -1,0 +1,144 @@
+import type { MenuItemConstructorOptions } from 'electron';
+import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/desktop';
+
+/**
+ * The app's menu bar, as a template built from what the focused window says it shows and the recent folders. Rebuilt
+ * whenever either changes, so the Conversation items are enabled only when the page says they apply. It uses
+ * Electron's roles where one exists; the Quail menu exists only on macOS, and elsewhere Settings and Quit sit in File.
+ */
+
+/** What a menu item asks for: a command for a window's page, or one the main process carries out itself. */
+export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'newWindow' | 'settings';
+
+export interface MenuState {
+  recent: RecentFolder[];
+  /** What the focused window last said it shows; undefined when no window is focused or it hasn't said. */
+  focused?: WindowState;
+  /** The owner's home folder, written `~` in Open Recent. */
+  home?: string;
+  /** A run from the checkout rather than a packaged app: only then does View offer the developer tools. */
+  development?: boolean;
+}
+
+const separator: MenuItemConstructorOptions = { type: 'separator' };
+
+export function menuTemplate(
+  s: MenuState,
+  platform: NodeJS.Platform,
+  send: (c: MenuCommand) => void,
+): MenuItemConstructorOptions[] {
+  const mac = platform === 'darwin';
+  const settings: MenuItemConstructorOptions = {
+    label: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+    click: () => send('settings'),
+  };
+  const appMenu: MenuItemConstructorOptions = {
+    label: 'Quail',
+    submenu: [
+      { role: 'about' },
+      separator,
+      settings,
+      separator,
+      { role: 'services' },
+      separator,
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      separator,
+      { role: 'quit' },
+    ],
+  };
+  const file: MenuItemConstructorOptions = {
+    label: 'File',
+    submenu: [
+      { label: 'New Conversation', accelerator: 'CmdOrCtrl+N', click: () => send({ kind: 'newConversation' }) },
+      { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => send('newWindow') },
+      separator,
+      { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: () => send('openFolderDialog') },
+      { label: 'Open Recent', submenu: openRecent(s.recent, s.home, send) },
+      separator,
+      { role: 'close' },
+      ...(mac ? [] : [separator, settings, separator, { role: 'quit' } as const]),
+    ],
+  };
+  return [
+    ...(mac ? [appMenu] : []),
+    file,
+    { role: 'editMenu', label: 'Edit' },
+    conversationMenu(s.focused, mac, send),
+    viewMenu(s.development === true),
+    { role: 'windowMenu', label: 'Window' },
+  ];
+}
+
+/** Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. */
+function conversationMenu(
+  focused: WindowState | undefined,
+  mac: boolean,
+  send: (c: MenuCommand) => void,
+): MenuItemConstructorOptions {
+  const approval = focused?.approvalWaiting === true;
+  return {
+    label: 'Conversation',
+    submenu: [
+      {
+        label: 'Stop',
+        accelerator: 'CmdOrCtrl+.',
+        enabled: focused?.canStop === true,
+        click: () => send({ kind: 'stop' }),
+      },
+      separator,
+      {
+        label: 'Allow Once',
+        accelerator: 'CmdOrCtrl+Return',
+        enabled: approval,
+        click: () => send({ kind: 'allowOnce' }),
+      },
+      { label: 'Decline', enabled: approval, click: () => send({ kind: 'decline' }) },
+      separator,
+      {
+        label: mac ? 'Reveal in Finder' : 'Show in Folder',
+        accelerator: 'CmdOrCtrl+Shift+R',
+        enabled: focused?.cwd !== undefined,
+        click: () => send({ kind: 'reveal' }),
+      },
+    ],
+  };
+}
+
+function viewMenu(development: boolean): MenuItemConstructorOptions {
+  return {
+    label: 'View',
+    submenu: [
+      { role: 'reload' },
+      ...(development ? [{ role: 'toggleDevTools' } as const] : []),
+      separator,
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      { role: 'zoomOut' },
+      separator,
+      { role: 'togglefullscreen' },
+    ],
+  };
+}
+
+/** The recent folders, newest first, each reopening in the mode it was last opened in. */
+function openRecent(
+  recent: RecentFolder[],
+  home: string | undefined,
+  send: (c: MenuCommand) => void,
+): MenuItemConstructorOptions[] {
+  if (recent.length === 0) return [{ label: 'No recent folders', enabled: false }];
+  return recent.map((f) => ({
+    label: withTilde(f.path, home),
+    click: () => send({ kind: 'openFolder', path: f.path, mode: f.mode }),
+  }));
+}
+
+/** A path with the home folder written `~`, as a Mac shows it, so folders with the same name tell apart. */
+function withTilde(path: string, home: string | undefined): string {
+  if (!home || home === '/') return path;
+  if (path === home) return '~';
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}

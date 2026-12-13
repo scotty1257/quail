@@ -92,3 +92,43 @@ export function asWindowState(value: unknown): WindowState | undefined {
 function optionalString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string';
 }
+
+/**
+ * Commands for windows whose page may not be listening yet. A page listens for commands once it has said what it
+ * shows (its first WindowState), so a folder dropped on the Dock at launch, or sent to a window that just opened or is
+ * loading another page, waits for that rather than being lost. Windows are by webContents id.
+ */
+export class CommandInbox<C> {
+  private readonly held = new Map<number, C[]>();
+  private readonly ready = new Set<number>();
+
+  constructor(private readonly deliver: (id: number, command: C) => void) {}
+
+  /** Delivers `command` now if the window's page listens, else when it does. */
+  send(id: number, command: C): void {
+    if (this.ready.has(id)) {
+      this.deliver(id, command);
+      return;
+    }
+    this.held.set(id, [...(this.held.get(id) ?? []), command]);
+  }
+
+  /** The window's page said what it shows, so it listens: what it was sent meanwhile goes now, in order. */
+  listening(id: number): void {
+    this.ready.add(id);
+    const held = this.held.get(id) ?? [];
+    this.held.delete(id);
+    for (const command of held) this.deliver(id, command);
+  }
+
+  /** The window is loading a page, which doesn't listen until it says what it shows. */
+  reloading(id: number): void {
+    this.ready.delete(id);
+  }
+
+  /** The window closed: what it never took is dropped. */
+  closed(id: number): void {
+    this.ready.delete(id);
+    this.held.delete(id);
+  }
+}

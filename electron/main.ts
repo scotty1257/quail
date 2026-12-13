@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   type WriteStream,
   writeFileSync,
 } from 'node:fs';
@@ -20,8 +21,11 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
+  Menu,
+  type MessageBoxOptions,
   MessageChannelMain,
   type MessagePortMain,
+  Notification,
   type OpenDialogOptions,
   protocol,
   screen,
@@ -30,23 +34,35 @@ import {
   utilityProcess,
   type WebContents,
 } from 'electron';
+import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
 import { SECURITY_HEADERS } from '../src/web/static';
-import type { WindowState } from '../web/src/desktop';
-import { type EngineChild, EngineSupervisor } from './engineproc';
+import type { DesktopCommand, WindowState } from '../web/src/desktop';
+import {
+  conversationHidden,
+  conversationPath,
+  dockUpdate,
+  engineStoppedNotice,
+  quitStep,
+  windowShowing,
+} from './attention';
+import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { IPC } from './ipc';
 import { linkAction } from './links';
+import { type MenuCommand, menuTemplate } from './menu';
+import type { EngineToMain } from './messages';
 import { asOpenedFolder, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
 import { loginShellEnv } from './shellenv';
-import { asWindowState, pagePath, restorable, visibleBounds, type WindowRecord } from './windows';
+import { asWindowState, CommandInbox, pagePath, restorable, visibleBounds, type WindowRecord } from './windows';
 
 /**
- * The desktop app's main process: the quail:// scheme, the windows, the bridge each window's preload talks to, and the
- * one engine (a utility process) every window shares. It holds no conversation. The logic worth testing lives in the
- * modules beside it (scheme, links, windows, recent, engineproc); this file wires them to Electron and is checked by
- * running the app.
+ * The desktop app's main process: the quail:// scheme, the windows, the bridge each window's preload talks to, the
+ * one engine (a utility process) every window shares, and the menus, Dock and notifications that cover every
+ * conversation, including those no window shows. It holds no conversation. The logic worth testing lives in the
+ * modules beside it (scheme, links, windows, recent, engineproc, attention, menu); this file wires them to Electron
+ * and is checked by running the app.
  */
 
 /** The bundles and the built web client sit together in dist/ (scripts/desktop-build.mjs). */
@@ -75,20 +91,66 @@ const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
 const engineLogFile = () => join(app.getPath('logs'), 'engine.log');
 
-/** What each window's page last said it shows, by webContents id, for the Conversation menu and notifications. */
+/**
+ * What each window's page last said it shows, by webContents id, for the Conversation menu and notifications. A window
+ * loading a page has no entry until the new page says.
+ */
 const windowStates = new Map<number, WindowState>();
+
+/** Menu commands and opened folders for windows, held until each window's page listens. */
+const inbox = new CommandInbox<DesktopCommand>((id, command) =>
+  windowWithContents(id)?.webContents.send(IPC.command, command),
+);
 
 /** The login shell's environment, read once at launch before the engine first starts. */
 let engineEnv: Record<string, string> = {};
 
+/** ui.notify and ui.notifyAfter as the engine's latest `ready` said; no attention arrives before the first one. */
+let notifySettings: Extract<EngineToMain, { type: 'ready' }>['notify'] = { on: true, afterSeconds: 20 };
+
+/** The counts the Dock last showed, so the badge changes only when the waiting count does. */
+let dockCounts = { waiting: 0, running: 0 };
+
+/**
+ * What needs the owner in every conversation, fed by the engine's attention messages whether or not a window shows
+ * the conversation: the Dock badge, notifications and Quit's question all come from it.
+ */
+const attention = new Attention({
+  hidden: (sessionId) => conversationHidden(sessionId, focusedState()),
+  now: () => Date.now(),
+  notify: ({ title, body, sessionId }) => present({ title, body }, () => showConversation(sessionId)),
+  onCounts: updateDock,
+  notifyAfterMs: () => notifySettings.afterSeconds * 1000,
+  wants: () => notifySettings.on,
+});
+
 const engine = new EngineSupervisor<MessagePortMain>({
   fork: () => forkEngine(engineEnv),
+  onMessage: engineSaid,
   onLog: appendEngineLog,
-  onStopped: tellWindowsPortsClosed,
+  onStopped: engineStopped,
   closePort: (port) => port.close(),
 });
 
+/**
+ * Notifications still on screen. Electron drops a notification's click once its object is garbage-collected, so each
+ * is held until it is clicked or closed.
+ */
+const notifications = new Set<Notification>();
+
+/** The last engine-stopped notification, replaced by the next so a backing-off engine shows one, not six. */
+let engineNotice: Notification | undefined;
+
+/** Folders handed to the app (dropped on the Dock icon, Open With) before its windows could take them. */
+const handedFolders: string[] = [];
+let launched = false;
+
+/** The window focused last, which takes a dropped folder when the app itself isn't focused. */
+let lastFocusedId: number | undefined;
+
 let quitting = false;
+let askingToQuit = false;
+let quitBySignal = false;
 let engineClosed = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let engineLog: WriteStream | undefined;
@@ -99,12 +161,19 @@ if (app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     if (engineClosed) return;
     event.preventDefault();
-    if (quitting) return;
-    quitting = true;
-    saveWindows();
-    void engine.shutdown().finally(() => {
-      engineClosed = true;
-      app.quit();
+    // A turn may be running in a conversation no window shows, so the question counts every conversation.
+    const step = quitStep({
+      shuttingDown: quitting,
+      asking: askingToQuit,
+      bySignal: quitBySignal,
+      counts: attention.counts(),
+    });
+    if (step.kind === 'shutDown') shutDownAndQuit();
+    if (step.kind !== 'ask') return;
+    askingToQuit = true;
+    void askToQuit(step.question).then((yes) => {
+      askingToQuit = false;
+      if (yes) shutDownAndQuit();
     });
   });
   app.on('window-all-closed', () => {
@@ -112,7 +181,17 @@ if (app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit();
   });
   // Ctrl-C on `npm run desktop` quits as Quit does, so the engine saves its conversations first.
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => app.quit());
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.on(signal, () => {
+      quitBySignal = true;
+      app.quit();
+    });
+  // Registered before `ready`: a folder dropped on the Dock icon of an app that isn't running arrives during launch.
+  app.on('open-file', (event, path) => {
+    event.preventDefault();
+    if (launched) openHandedFolder(path);
+    else handedFolders.push(path);
+  });
   // Not a top-level await: Electron fires `ready` only after an ES-module main script finishes evaluating.
   app
     .whenReady()
@@ -133,7 +212,15 @@ async function launch(): Promise<void> {
     callback(PAGE_PERMISSIONS.has(permission)),
   );
   listenToPages();
+  updateMenu();
+  app.on('browser-window-focus', (_event, win) => {
+    lastFocusedId = win.webContents.id;
+    updateMenu();
+  });
+  app.on('browser-window-blur', updateMenu);
   restoreWindows();
+  launched = true;
+  for (const path of handedFolders.splice(0)) openHandedFolder(path);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow('/');
   });
@@ -202,12 +289,33 @@ function restoreWindows(): void {
 
 function bringForward(): void {
   const win = BrowserWindow.getAllWindows()[0];
-  if (!win) {
-    createWindow('/');
-    return;
-  }
+  if (win) bringToFront(win);
+  else createWindow('/');
+}
+
+function bringToFront(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore();
+  // A window still loading its first page shows itself, focused, when it is ready; showing it now would flash it blank.
+  else if (!win.isVisible()) return;
   win.focus();
+}
+
+function windowWithContents(id: number): BrowserWindow | undefined {
+  return BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.webContents.id === id);
+}
+
+/** The focused window, else the one focused last, else any: where a dropped folder or Open Recent goes. */
+function frontWindow(): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused) return focused;
+  const last = lastFocusedId === undefined ? undefined : windowWithContents(lastFocusedId);
+  return last ?? BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+}
+
+/** What the focused window last said it shows; undefined when the app isn't focused. */
+function focusedState(): WindowState | undefined {
+  const win = BrowserWindow.getFocusedWindow();
+  return win ? windowStates.get(win.webContents.id) : undefined;
 }
 
 /**
@@ -241,12 +349,19 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   const id = contents.id;
   guardNavigation(contents);
   win.once('ready-to-show', () => win.show());
-  contents.on('did-navigate', scheduleSaveWindows);
+  // A new page (a reload, Settings from the menu) shows nothing and hears no command until it says what it shows.
+  contents.on('did-navigate', () => {
+    windowStates.delete(id);
+    inbox.reloading(id);
+    if (win.isFocused()) updateMenu();
+    scheduleSaveWindows();
+  });
   contents.on('did-navigate-in-page', scheduleSaveWindows);
   win.on('moved', scheduleSaveWindows);
   win.on('resized', scheduleSaveWindows);
   win.on('closed', () => {
     windowStates.delete(id);
+    inbox.closed(id);
     scheduleSaveWindows();
   });
   void win.loadURL(`${APP_ORIGIN}${path}`);
@@ -299,11 +414,18 @@ function listenToPages(): void {
   listen(IPC.requestPort, (event) => connectWindow(event.sender));
   listen(IPC.opened, (_event, value) => {
     const folder = asOpenedFolder(value);
-    if (folder) writeJson(recentFile(), withOpened(recentFolders(), folder, Date.now()));
+    if (!folder) return;
+    writeJson(recentFile(), withOpened(recentFolders(), folder, Date.now()));
+    updateMenu();
   });
   listen(IPC.state, (event, value) => {
     const state = asWindowState(value);
-    if (state) windowStates.set(event.sender.id, state);
+    if (!state) return;
+    const id = event.sender.id;
+    windowStates.set(id, state);
+    // Its page has said what it shows, so it listens for commands: what it was sent while loading goes now.
+    inbox.listening(id);
+    if (BrowserWindow.getFocusedWindow()?.webContents.id === id) updateMenu();
   });
   listen(IPC.reveal, (_event, path) => {
     if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
@@ -312,7 +434,9 @@ function listenToPages(): void {
   answer(IPC.chooseFolder, (event) => chooseFolder(event.sender));
   answer(IPC.recentFolders, () => recentFolders().filter((f) => existsSync(f.path)));
   answer(IPC.forgetFolder, (_event, path) => {
-    if (typeof path === 'string') writeJson(recentFile(), withoutFolder(recentFolders(), path));
+    if (typeof path !== 'string') return;
+    writeJson(recentFile(), withoutFolder(recentFolders(), path));
+    updateMenu();
   });
   answer(IPC.engineInfo, () => ({ appVersion: QUAIL_VERSION, ...engine.info() }));
 }
@@ -357,9 +481,163 @@ function tellWindowsPortsClosed(): void {
   for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(IPC.portClosed);
 }
 
-async function chooseFolder(contents: WebContents): Promise<string | undefined> {
+/** The engine's `ready` carries the notification settings; its attention messages feed the counts. */
+function engineSaid(msg: EngineToMain): void {
+  if (msg.type === 'ready') notifySettings = msg.notify;
+  if (msg.type === 'attention') attention.onFrame({ sessionId: msg.sessionId, controller: msg.controller }, msg.cwd);
+}
+
+/**
+ * The engine exited unexpectedly: no approval it held can be answered and no turn it ran will end, so the counts
+ * clear, every window is told its port closed, and a notification says so (clicked, it opens Settings, which shows
+ * why).
+ */
+function engineStopped(stopped: EngineStopped): void {
+  attention.reset();
+  tellWindowsPortsClosed();
+  engineNotice?.close();
+  engineNotice = present(engineStoppedNotice(stopped), showSettings);
+}
+
+/**
+ * Shows a notification, held until it is clicked or closed so its click still arrives. What it says comes from
+ * notificationFor or engineStoppedNotice, which name the folder at most.
+ */
+function present(content: { title: string; body: string }, onClick: () => void): Notification | undefined {
+  if (!Notification.isSupported()) return undefined;
+  const notification = new Notification(content);
+  notifications.add(notification);
+  notification.on('click', () => {
+    notifications.delete(notification);
+    onClick();
+  });
+  notification.on('close', () => notifications.delete(notification));
+  notification.show();
+  return notification;
+}
+
+/** The badge counts approvals waiting in every conversation; the Dock bounces when one more waits while you're away. */
+function updateDock(counts: { waiting: number; running: number }): void {
+  const change = dockUpdate(dockCounts, counts, BrowserWindow.getFocusedWindow() !== null);
+  dockCounts = counts;
+  if (change.badge !== undefined) app.setBadgeCount(change.badge);
+  if (change.bounce && process.platform === 'darwin') app.dock?.bounce('informational');
+}
+
+/** Brings forward a window showing the conversation (the focused one first), or opens one on it. */
+function showConversation(sessionId: string): void {
+  const focusedId = BrowserWindow.getFocusedWindow()?.webContents.id;
+  const id = windowShowing(sessionId, windowStates, focusedId);
+  const win = id === undefined ? undefined : windowWithContents(id);
+  if (win) {
+    bringToFront(win);
+    return;
+  }
+  const path = conversationPath(sessionId);
+  if (path) createWindow(path);
+}
+
+/** Quit's question in a dialog: true for Quit, false for Cancel. */
+async function askToQuit(question: string): Promise<boolean> {
+  const options: MessageBoxOptions = {
+    type: 'warning',
+    message: question,
+    buttons: ['Quit', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  };
+  const win = BrowserWindow.getFocusedWindow();
+  // Quit from the Dock's menu leaves the app in the background, where the question would go unseen.
+  if (!win) app.focus({ steal: true });
+  const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+  return response === 0;
+}
+
+/** Saves the windows, asks the engine to save every conversation and close, then quits for real. */
+function shutDownAndQuit(): void {
+  if (quitting) return;
+  quitting = true;
+  saveWindows();
+  void engine.shutdown().finally(() => {
+    engineClosed = true;
+    app.quit();
+  });
+}
+
+/** Rebuilds the menu bar from the focused window's state and the recent folders. */
+function updateMenu(): void {
+  const template = menuTemplate(
+    {
+      recent: recentFolders().filter((f) => existsSync(f.path)),
+      focused: focusedState(),
+      home: homedir(),
+      development: !app.isPackaged,
+    },
+    process.platform,
+    runMenuCommand,
+  );
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * Carries out a menu item. The main process handles windows, Settings and the folder dialog itself; a page's command
+ * goes to the focused window, except that a folder goes to the front window and New Conversation with no window
+ * focused opens one.
+ */
+function runMenuCommand(command: MenuCommand): void {
+  if (command === 'newWindow') createWindow('/');
+  else if (command === 'settings') showSettings();
+  else if (command === 'openFolderDialog') void openFolderFromDialog();
+  else if (command.kind === 'openFolder') openInFrontWindow(command);
+  else if (command.kind === 'openConversation') showConversation(command.sessionId);
+  else sendToFocusedWindow(command);
+}
+
+function sendToFocusedWindow(command: DesktopCommand): void {
+  const win = BrowserWindow.getFocusedWindow();
+  if (win) inbox.send(win.webContents.id, command);
+  else if (command.kind === 'newConversation') createWindow('/');
+}
+
+async function openFolderFromDialog(): Promise<void> {
+  const path = await pickFolder(BrowserWindow.getFocusedWindow() ?? undefined);
+  if (path) openInFrontWindow({ kind: 'openFolder', path });
+}
+
+/** The Settings page, in the focused window or a new one. */
+function showSettings(): void {
+  const win = BrowserWindow.getFocusedWindow();
+  if (win) void win.loadURL(`${APP_ORIGIN}/settings`);
+  else createWindow('/settings');
+}
+
+/** Starts a conversation in a folder in the front window, brought forward, or in a new window when none is open. */
+function openInFrontWindow(command: Extract<DesktopCommand, { kind: 'openFolder' }>): void {
+  const front = frontWindow();
+  if (front) bringToFront(front);
+  inbox.send((front ?? createWindow('/')).webContents.id, command);
+}
+
+/** A path dropped on the Dock icon or opened with Quail: a folder starts a conversation, anything else is ignored. */
+function openHandedFolder(path: string): void {
+  if (isFolder(path)) openInFrontWindow({ kind: 'openFolder', path });
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return isAbsolute(path) && statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function chooseFolder(contents: WebContents): Promise<string | undefined> {
+  return pickFolder(BrowserWindow.fromWebContents(contents) ?? undefined);
+}
+
+/** The native folder dialog, as a sheet on `win` when there is one: the chosen folder, or undefined on Cancel. */
+async function pickFolder(win: BrowserWindow | undefined): Promise<string | undefined> {
   const options: OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Open' };
-  const win = BrowserWindow.fromWebContents(contents);
   const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
   return result.canceled ? undefined : result.filePaths[0];
 }
