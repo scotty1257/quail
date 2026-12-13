@@ -77,6 +77,12 @@ interface Conversation {
   clients: Set<Client>;
   /** The newest event frames, oldest first, at most eventBuffer of them. */
   buffer: EventFrame[];
+  /**
+   * The seq from which every frame the buffer keeps is still in it: one past the last one dropped for room, or the
+   * first seq after the conversation was registered. Not buffer[0].seq, which NOT_REPLAYED frames would push forward
+   * and so make a client that missed nothing look as if it missed something.
+   */
+  keptFrom: number;
   idleTimer?: NodeJS.Timeout;
 }
 
@@ -305,7 +311,7 @@ export class SessionHub {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
             const sessionId = frame.result.sessionId;
-            conversation = { host, clients: new Set([opener]), buffer: [] };
+            conversation = { host, clients: new Set([opener]), buffer: [], keptFrom: host.currentSeq() + 1 };
             this.conversations.set(sessionId, conversation);
             opener.following.add(sessionId);
           }
@@ -349,7 +355,7 @@ export class SessionHub {
     }
     const snapshot = conversation.host.snapshotResult() ?? {};
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
-    const oldest = conversation.buffer[0]?.seq ?? conversation.host.currentSeq() + 1;
+    const oldest = conversation.keptFrom;
     // The client has every frame it needs when the buffer still starts at or before the first one it missed.
     // A client ahead of the host followed an earlier engine (a restart or an idle close renumbered from 1): its seqs
     // mean nothing here, so it starts again from the saved conversation.
@@ -403,7 +409,10 @@ export class SessionHub {
     if (frame.kind !== 'event') return;
     if (!NOT_REPLAYED.has(frame.controller?.kind ?? '')) {
       conversation.buffer.push(frame);
-      if (conversation.buffer.length > this.eventBuffer) conversation.buffer.shift();
+      if (conversation.buffer.length > this.eventBuffer) {
+        const dropped = conversation.buffer.shift();
+        if (dropped) conversation.keptFrom = dropped.seq + 1;
+      }
     }
     for (const client of conversation.clients) send(client, frame);
     this.tellObservers(conversation, frame);

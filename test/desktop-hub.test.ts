@@ -584,6 +584,21 @@ describe('the 3D viewer through the hub', () => {
     expect(viewer.scenes()).toHaveLength(before);
   });
 
+  it('a scene announced before any turn does not make an attach from 0 reset and lose the frames after it', async () => {
+    const dir = projectDir();
+    copyFileSync(cube, join(dir, 'cube.stl'));
+    const owner = client();
+    const sessionId = (await owner.result('session.open', { cwd: dir, mode: 'chat' })).sessionId as string;
+    // viewer.scene (not kept for replay) takes the first seq; the command's output (kept) comes after it.
+    await owner.result('command.invoke', { sessionId, line: '/view3d cube.stl' });
+    const seqs = owner.events().map((f) => f.controller?.kind);
+    expect(seqs).toEqual(['viewer.scene', 'command.output']);
+    const late = client();
+    const attached = await late.result('session.attach', { sessionId, afterSeq: 0 });
+    expect(attached.reset).toBeUndefined();
+    expect(late.events().map((f) => f.controller?.kind)).toEqual(['command.output']);
+  });
+
   it('viewer.flag takes target and text, id and text, or id and remove, and nothing else', async () => {
     const { viewer, sessionId } = await withPart();
     for (const params of [{}, { target: 'f1' }, { id: 1 }, { target: 'f1', id: 1, text: 'x' }, { remove: true }]) {
@@ -603,10 +618,9 @@ describe('the 3D viewer through the hub', () => {
     const dir = projectDir();
     mkdirSync(join(dir, 'secret'));
     const { owner, viewer, sessionId } = await withPart(dir, 'secret/cube.stl');
-    for (const scene of [
-      ...owner.events().flatMap((f) => (f.controller?.kind === 'viewer.scene' ? [f.controller] : [])),
-    ])
-      expect(scene).toEqual({ kind: 'viewer.scene', scene: null, meshId: null });
+    // Clients start with no scene and are never sent one for this part.
+    expect(owner.events().filter((f) => f.controller?.kind === 'viewer.scene')).toEqual([]);
+    expect(viewer.scenes()).toEqual([]);
     const attached = (await new FakeViewer(hub).attach(sessionId)) as { viewer?: unknown };
     expect(attached.viewer).toEqual({ scene: null, meshId: null });
     const reply = await viewer.call('viewer.mesh', { sessionId });
