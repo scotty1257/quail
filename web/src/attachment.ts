@@ -1,5 +1,5 @@
 import { MAX_FRAME_BYTES } from '../../src/desktop/protocol/version';
-import type { Size } from './annotate';
+import { JPEG_BLOCK, type Size } from './annotate';
 
 /**
  * An image in the composer. Only `data` is sent: the engine takes images as bare base64. The name and type stay in
@@ -136,39 +136,59 @@ export interface Encoding {
 }
 
 /**
- * The encodings an edited image is tried in. PNG first: it is exact, so text and the edges of marks stay sharp. A
- * photo (a JPEG source) then goes back to JPEG at high quality, and once more a step lower before giving up.
+ * Every encoding an edited image may be tried in, in order. PNG first: it is exact, so text and the edges of marks
+ * stay sharp. Then JPEG at high quality, and two steps lower before giving up: a photo encoded again at high quality
+ * is often larger than the file it came from, and one that could be sent unedited must not be refused for one mark.
  */
 export const EXPORT_ATTEMPTS: Encoding[] = [
   { mime: 'image/png' },
   { mime: 'image/jpeg', quality: 0.92 },
   { mime: 'image/jpeg', quality: 0.82 },
+  { mime: 'image/jpeg', quality: 0.72 },
 ];
 
 /**
- * Past this a PNG made from a JPEG is "large": a photo as PNG is several times its JPEG, while a JPEG screenshot or
- * diagram stays well under it and is better kept exact.
+ * The encodings an edited image is tried in, by what it came as. A PNG (a screenshot, a diagram) is tried as a PNG
+ * first and becomes a JPEG only when the PNG does not fit. Every other source is taken for a photo, whatever its type
+ * (JPEG, WebP, GIF, HEIC, or one the page cannot name), and is saved as a JPEG: as a PNG it would be several times its
+ * size, and too large to send.
  */
-export const LARGE_PNG_BYTES = 300_000;
+export function exportAttempts(sourceMime: string): Encoding[] {
+  return sourceMime === 'image/png' ? EXPORT_ATTEMPTS : EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
+}
+
+/**
+ * How the marks are drawn for an encoding. A JPEG is coded in 16-pixel blocks, so its blacked-out areas grow to the
+ * block lines (annotate.ts, blockRect), and it has no see-through pixels, so white paper goes under the image where
+ * the encoder would put black. A PNG is exact and needs neither.
+ */
+export function drawingFor(encoding: Pick<Encoding, 'mime'>): { block: number; paper?: string } {
+  return encoding.mime === 'image/jpeg' ? { block: JPEG_BLOCK, paper: '#ffffff' } : { block: 1 };
+}
+
+/**
+ * The block the screen draws an image's blacked-out areas on: that of the first encoding it will be tried in, so
+ * what is sent is what was shown. Only a drawing too large for a PNG is saved on a coarser block than it was shown
+ * on, and then with more black, never less.
+ */
+export function redactionBlock(sourceMime: string): number {
+  return drawingFor(exportAttempts(sourceMime)[0]).block;
+}
 
 export const TOO_LARGE_AFTER_EDIT = 'That image is too large to attach after editing. Crop it or attach a smaller one.';
 
 /**
- * How to save an edited image so it fits in `room` base64 characters, or undefined when no way does. A PNG source is
- * saved as PNG or not at all: turning a screenshot into a JPEG would blur it. A JPEG source is saved as PNG while
- * that is small, else as the first JPEG that fits. `sizeOf` encodes on demand and says how many bytes came out; it
- * is asked for an encoding only once the ones before it were turned down, since encoding a large image is slow.
+ * How to save an edited image so it fits in `room` base64 characters, or undefined when no way does (see
+ * exportAttempts for the order). `sizeOf` encodes on demand and says how many bytes came out; it is asked for an
+ * encoding only once the ones before it were turned down, since encoding a large image is slow.
  */
 export async function pickExport(
   sourceMime: string,
   room: number,
   sizeOf: (encoding: Encoding) => number | Promise<number>,
 ): Promise<Encoding | undefined> {
-  const photo = sourceMime === 'image/jpeg';
-  for (const encoding of photo ? EXPORT_ATTEMPTS : EXPORT_ATTEMPTS.slice(0, 1)) {
-    const bytes = await sizeOf(encoding);
-    const tooLargeForAPhoto = photo && encoding.mime === 'image/png' && bytes > LARGE_PNG_BYTES;
-    if (base64Length(bytes) <= room && !tooLargeForAPhoto) return encoding;
+  for (const encoding of exportAttempts(sourceMime)) {
+    if (base64Length(await sizeOf(encoding)) <= room) return encoding;
   }
   return undefined;
 }

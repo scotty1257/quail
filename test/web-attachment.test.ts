@@ -6,12 +6,14 @@ import {
   base64Length,
   bytesBase64,
   dataUrl,
+  drawingFor,
   EXPORT_ATTEMPTS,
   editedName,
+  exportAttempts,
   imageRoom,
-  LARGE_PNG_BYTES,
   MAX_WORKING_EDGE,
   pickExport,
+  redactionBlock,
   scaledNotice,
   sniffMime,
   TOO_LARGE_AFTER_EDIT,
@@ -103,15 +105,12 @@ describe('how much room an edited image has', () => {
 describe('choosing how an edited image is saved', () => {
   const room = imageRoom([]);
   const fits = Math.floor((room * 3) / 4) - 16;
+  const jpegs = EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
 
-  it('tries PNG first, then JPEG at high quality', () => {
+  it('tries PNG first, then JPEG at high quality and two steps lower', () => {
     expect(EXPORT_ATTEMPTS[0]).toEqual({ mime: 'image/png' });
-    const jpegs = EXPORT_ATTEMPTS.slice(1);
-    expect(jpegs.length).toBeGreaterThan(0);
-    for (const attempt of jpegs) {
-      expect(attempt.mime).toBe('image/jpeg');
-      expect(attempt.quality).toBeGreaterThanOrEqual(0.8);
-    }
+    expect(jpegs.map((a) => a.quality)).toEqual([0.92, 0.82, 0.72]);
+    expect(exportAttempts('image/png')).toEqual(EXPORT_ATTEMPTS);
   });
 
   it('saves a PNG source as a PNG when it fits', async () => {
@@ -120,47 +119,50 @@ describe('choosing how an edited image is saved', () => {
     });
   });
 
-  it('never turns a PNG source into a JPEG: one that does not fit is refused in plain words', async () => {
+  it('turns a PNG that does not fit into a JPEG before refusing it', async () => {
     const tried: string[] = [];
     const result = await pickExport('image/png', room, (a) => {
       tried.push(a.mime);
       return a.mime === 'image/png' ? fits + 4096 : 1000;
     });
-    expect(result).toBeUndefined();
-    expect(tried).toEqual(['image/png']);
+    expect(result).toEqual(jpegs[0]);
+    expect(tried).toEqual(['image/png', 'image/jpeg']);
+  });
+
+  it('refuses in plain words when nothing fits', async () => {
+    expect(await pickExport('image/png', room, () => 9e6)).toBeUndefined();
+    expect(await pickExport('image/jpeg', room, () => 9e6)).toBeUndefined();
     expect(TOO_LARGE_AFTER_EDIT).toBe(
       'That image is too large to attach after editing. Crop it or attach a smaller one.',
     );
   });
 
-  it('keeps a JPEG source as a PNG while the PNG is small, so marks stay sharp', async () => {
-    expect(await pickExport('image/jpeg', room, (a) => (a.mime === 'image/png' ? LARGE_PNG_BYTES : 20_000))).toEqual({
-      mime: 'image/png',
-    });
+  it('saves every source that is not a PNG as a JPEG: JPEG, WebP, GIF, HEIC or a type the page cannot name', () => {
+    for (const mime of ['image/jpeg', 'image/webp', 'image/gif', 'image/heic', 'image/avif', 'image/*']) {
+      expect(exportAttempts(mime), mime).toEqual(jpegs);
+    }
   });
 
-  it('goes back to JPEG at high quality when a JPEG source makes a large PNG', async () => {
-    const first = EXPORT_ATTEMPTS.find((a) => a.mime === 'image/jpeg');
-    expect(first?.quality).toBeGreaterThanOrEqual(0.9);
+  it('never tries a photo as a PNG, however small the PNG would be', async () => {
+    const tried: string[] = [];
     expect(
-      await pickExport('image/jpeg', room, (a) => (a.mime === 'image/png' ? LARGE_PNG_BYTES + 1 : 200_000)),
-    ).toEqual(first);
-    // A large PNG that fits is still passed over for the JPEG: a photo should not come back five times its size.
-    expect(await pickExport('image/jpeg', room, (a) => (a.mime === 'image/png' ? fits : 200_000))).toEqual(first);
+      await pickExport('image/webp', room, (a) => {
+        tried.push(a.mime);
+        return 1000;
+      }),
+    ).toEqual(jpegs[0]);
+    expect(tried).toEqual(['image/jpeg']);
   });
 
-  it('steps the JPEG quality down once before giving up, and gives up when nothing fits', async () => {
-    const second = EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg')[1];
-    expect(
-      await pickExport('image/jpeg', room, (a) =>
-        a.mime === 'image/png' ? 9e6 : a.quality === second.quality ? fits : 9e6,
-      ),
-    ).toEqual(second);
-    expect(await pickExport('image/jpeg', room, () => 9e6)).toBeUndefined();
+  it('steps the quality down until the photo fits: one that is sent unedited is not refused for one mark', async () => {
+    // A 684 KB JPEG that grows when it is encoded again at high quality.
+    const sizes: Record<string, number> = { '0.92': 900_000, '0.82': 760_000, '0.72': 640_000 };
+    expect(await pickExport('image/jpeg', room, (a) => sizes[String(a.quality)])).toEqual(jpegs[2]);
+    expect(await pickExport('image/jpeg', room, (a) => (a.quality === 0.82 ? fits : 9e6))).toEqual(jpegs[1]);
   });
 
   it('counts the other attachments: an image that fits alone may not fit beside them', async () => {
-    const size = (a: { mime: string }) => (a.mime === 'image/png' ? 300_000 : 300_000);
+    const size = () => 300_000;
     expect(await pickExport('image/png', imageRoom([]), size)).toEqual({ mime: 'image/png' });
     expect(await pickExport('image/png', imageRoom(['x'.repeat(800_000)]), size)).toBeUndefined();
   });
@@ -168,10 +170,18 @@ describe('choosing how an edited image is saved', () => {
   it('asks for each size only when it is needed, since encoding a large image is slow', async () => {
     const asked: string[] = [];
     await pickExport('image/jpeg', room, (a) => {
-      asked.push(a.mime);
+      asked.push(`${a.mime} ${a.quality}`);
       return 1000;
     });
-    expect(asked).toEqual(['image/png']);
+    expect(asked).toEqual(['image/jpeg 0.92']);
+  });
+
+  it('draws for the encoding: a JPEG gets its black areas on 16-pixel blocks and white paper, a PNG neither', () => {
+    expect(drawingFor({ mime: 'image/png' })).toEqual({ block: 1 });
+    expect(drawingFor({ mime: 'image/jpeg' })).toEqual({ block: 16, paper: '#ffffff' });
+    // The screen draws as the first encoding tried will, so what is sent is what was shown.
+    expect(redactionBlock('image/png')).toBe(1);
+    expect(redactionBlock('image/webp')).toBe(16);
   });
 });
 

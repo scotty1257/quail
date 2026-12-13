@@ -220,6 +220,29 @@ export function pixelRect(r: Rect): Rect {
   return { x, y, width: Math.ceil(r.x + r.width) - x, height: Math.ceil(r.y + r.height) - y };
 }
 
+/** The side of the largest block a JPEG is coded in: 16 pixels, when its colour is stored at half size. */
+export const JPEG_BLOCK = 16;
+
+/**
+ * The rectangle a blacked-out area is painted as in an image saved in blocks of `block` pixels counted from `origin`
+ * (the saved image's corner, which a crop moves). A JPEG block that holds both black and picture decodes with
+ * neither exact, and a decoder smooths colour across a block's outermost pixels. So the area grows outward by at
+ * least one pixel to the block lines: every pixel the owner covered is then in a block that is black all through and
+ * decodes as exactly black, at any quality. That covers up to `block` pixels more on each side than was dragged.
+ * With a block of 1 (an image saved exactly, as a PNG is) it is the whole-pixel rectangle.
+ */
+export function blockRect(r: Rect, origin: Point, block: number): Rect {
+  if (block <= 1) return pixelRect(r);
+  const x = Math.floor((r.x - origin.x - 1) / block) * block + origin.x;
+  const y = Math.floor((r.y - origin.y - 1) / block) * block + origin.y;
+  return {
+    x,
+    y,
+    width: Math.ceil((r.x + r.width - origin.x + 1) / block) * block + origin.x - x,
+    height: Math.ceil((r.y + r.height - origin.y + 1) / block) * block + origin.y - y,
+  };
+}
+
 /** The rectangle moved by (dx, dy), stopping at the edges of `bounds` without changing size. */
 export function nudgeRect(r: Rect, dx: number, dy: number, bounds: Rect): Rect {
   return {
@@ -365,13 +388,22 @@ function drawText(ctx: Surface, op: Extract<Op, { kind: 'text' }>, family: strin
   ctx.fillText(op.text, op.x, op.y + op.baseline);
 }
 
-function drawRedaction(ctx: Surface, rect: Rect): void {
-  const r = pixelRect(rect);
+function drawRedaction(ctx: Surface, r: Rect): void {
   // Set every time, whatever came before: a blacked-out area is never see-through and never blended.
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = REDACT_COLOR;
   ctx.fillRect(r.x, r.y, r.width, r.height);
+}
+
+/** How `render` draws for the way the image will be saved; the screen and the export pass the same. */
+export interface RenderOptions {
+  /** The font family text is drawn in. */
+  font?: string;
+  /** The block size of the encoding the image is saved in: blacked-out areas grow to its lines (see blockRect). */
+  block?: number;
+  /** A colour painted under the image, for an encoding with no see-through pixels. */
+  paper?: string;
 }
 
 /**
@@ -381,7 +413,7 @@ function drawRedaction(ctx: Surface, rect: Rect): void {
  * never on the canvas. The saved image is that canvas encoded, which is why it has no layers and no trace of what
  * was under a black rectangle.
  */
-export function render(ops: Op[], ctx: Surface, image: Size, o: { font?: string } = {}): void {
+export function render(ops: Op[], ctx: Surface, image: Size, o: RenderOptions = {}): void {
   const crop = cropOf(ops, image);
   const family = o.font ?? 'sans-serif';
   ctx.save();
@@ -390,13 +422,17 @@ export function render(ops: Op[], ctx: Surface, image: Size, o: { font?: string 
   ctx.globalCompositeOperation = 'source-over';
   // The canvas is drawn again for every change; an image with see-through parts must not pile up on itself.
   ctx.clearRect(crop.x, crop.y, crop.width, crop.height);
+  if (o.paper) {
+    ctx.fillStyle = o.paper;
+    ctx.fillRect(crop.x, crop.y, crop.width, crop.height);
+  }
   ctx.drawImage(image as never, 0, 0, image.width, image.height);
   for (const op of ops) {
     if (op.kind === 'stroke') drawStroke(ctx, op);
     else if (op.kind === 'text') drawText(ctx, op, family);
   }
   for (const op of ops) {
-    if (op.kind === 'redact') drawRedaction(ctx, op.rect);
+    if (op.kind === 'redact') drawRedaction(ctx, blockRect(op.rect, crop, o.block ?? 1));
   }
   ctx.restore();
 }

@@ -53,11 +53,13 @@ import {
 import {
   base64Bytes,
   bytesBase64,
+  drawingFor,
   type Encoding,
   editedName,
   imageRoom,
   type Picture,
   pickExport,
+  redactionBlock,
   scaledNotice,
   TOO_LARGE_AFTER_EDIT,
   workingSize,
@@ -307,7 +309,8 @@ export function ViewerPanel({
     if (canvas.width !== content.width) canvas.width = content.width;
     if (canvas.height !== content.height) canvas.height = content.height;
     const ctx = canvas.getContext('2d');
-    if (ctx) render(liveOps(), ctx, base.source, { font: family.current });
+    // Blacked-out areas sit on the blocks of the encoding the image is saved in, so the screen shows all they cover.
+    if (ctx) render(liveOps(), ctx, base.source, { font: family.current, block: redactionBlock(image.mime) });
   });
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
@@ -480,9 +483,13 @@ export function ViewerPanel({
       out.height = size.height;
       const ctx = out.getContext('2d');
       if (!ctx) throw new Error('The browser gave no canvas to draw on.');
-      render(final.ops, ctx, base.source, { font: family.current });
       const blobs = new Map<Encoding, Blob>();
+      let drawnFor: Encoding['mime'] | undefined;
       const encoding = await pickExport(image.mime, room, async (attempt) => {
+        // Drawn again for each kind of encoding: a JPEG takes its black areas on its own blocks, over white paper.
+        if (drawnFor !== attempt.mime)
+          render(final.ops, ctx, base.source, { font: family.current, ...drawingFor(attempt) });
+        drawnFor = attempt.mime;
         const blob = await encode(out, attempt);
         blobs.set(attempt, blob);
         return blob.size;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addOp,
   announce,
+  blockRect,
   canRedo,
   canUndo,
   cropOf,
@@ -11,6 +12,7 @@ import {
   hitText,
   inkSize,
   isDirty,
+  JPEG_BLOCK,
   moveText,
   nudgeRect,
   type Op,
@@ -29,6 +31,7 @@ import {
 } from '../web/src/annotate';
 
 const IMAGE = { width: 800, height: 600 };
+const IMAGE_LARGE = { width: 1280, height: 800 };
 
 const stroke = (color = '#ffd60a'): Op => ({
   kind: 'stroke',
@@ -392,5 +395,59 @@ describe('drawing the document', () => {
     expect(named(calls, 'fillRect')).toEqual([]);
     expect(named(calls, 'stroke')).toEqual([]);
     expect(named(calls, 'setTransform')[0]).toEqual(['setTransform', 1, 0, 0, 1, -100, -50]);
+  });
+});
+
+describe('a blacked-out area in an image saved as a JPEG', () => {
+  // A JPEG is coded in blocks of up to 16 pixels, and a block that holds both black and picture comes back with
+  // neither exact. The area is grown to the block lines, and by at least a pixel, so the pixels the owner covered
+  // sit in blocks that are black all through, with a ring to take the colour that bleeds in from the next block.
+  it('grows outward to the block lines, by at least one pixel on every side', () => {
+    expect(JPEG_BLOCK).toBe(16);
+    expect(blockRect({ x: 233, y: 217, width: 239, height: 37 }, { x: 0, y: 0 }, 16)).toEqual({
+      x: 224,
+      y: 208,
+      width: 256,
+      height: 48,
+    });
+    // Already on the lines: it still grows, since the outermost pixels of a block take colour from its neighbour.
+    expect(blockRect({ x: 32, y: 48, width: 64, height: 16 }, { x: 0, y: 0 }, 16)).toEqual({
+      x: 16,
+      y: 32,
+      width: 96,
+      height: 48,
+    });
+  });
+
+  it("counts the lines from the saved image's corner, which a crop moves", () => {
+    expect(blockRect({ x: 233, y: 217, width: 239, height: 37 }, { x: 20, y: 60 }, 16)).toEqual({
+      x: 228,
+      y: 204,
+      width: 256,
+      height: 64,
+    });
+  });
+
+  it('is the whole-pixel rectangle when the image is saved exactly, as a PNG is', () => {
+    const r = { x: 10.4, y: 20.6, width: 30.2, height: 5.1 };
+    expect(blockRect(r, { x: 0, y: 0 }, 1)).toEqual(pixelRect(r));
+  });
+
+  it('is drawn that way by render when told the block, on the screen and in the export alike', () => {
+    const { ctx, calls } = recorder();
+    render([crop(20, 60, 980, 500), redact(233, 217, 239, 37)], ctx, IMAGE_LARGE, { block: 16 });
+    expect(named(calls, 'fillRect').at(-1)).toEqual(['fillRect', 228, 204, 256, 64]);
+  });
+
+  it('puts paper under the image when asked, since a JPEG has no see-through pixels', () => {
+    const { ctx, calls } = recorder();
+    render([crop(20, 60, 980, 500)], ctx, IMAGE_LARGE, { paper: '#ffffff' });
+    const paper = indexOfCall(calls, (c) => c[0] === 'fillRect');
+    expect(calls[paper]).toEqual(['fillRect', 20, 60, 980, 500]);
+    expect(valueAt(calls, paper, 'fillStyle')).toBe('#ffffff');
+    expect(paper).toBeLessThan(indexOfCall(calls, (c) => c[0] === 'drawImage'));
+    const plain = recorder();
+    render([], plain.ctx, IMAGE_LARGE);
+    expect(named(plain.calls, 'fillRect')).toEqual([]);
   });
 });
