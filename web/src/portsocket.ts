@@ -10,6 +10,7 @@ import { type DesktopBridge, PORT_CLOSED_MESSAGE, PORT_MESSAGE } from './desktop
 export function portSocket(
   bridge: Pick<DesktopBridge, 'requestPort'>,
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window,
+  origin: string = location.origin,
 ): WebSocketLike {
   let port: MessagePort | undefined;
   const socket: WebSocketLike = {
@@ -26,6 +27,10 @@ export function portSocket(
   };
 
   function onWindowMessage(ev: MessageEvent): void {
+    // The port is the page's only path to an operator-trust engine: only the preload's own message, from this window
+    // and this origin, counts. Anything else that can post to the page is ignored, as Electron's guide for this
+    // hand-off says.
+    if (ev.source !== target || ev.origin !== origin) return;
     if (ev.data === PORT_CLOSED_MESSAGE) {
       socket.close();
       socket.onclose?.({ code: 1006 });

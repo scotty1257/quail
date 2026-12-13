@@ -1,22 +1,33 @@
 import { MessageChannel } from 'node:worker_threads';
 import { describe, expect, it, vi } from 'vitest';
-import { commandAction, type DesktopBridge, offlineText, PORT_CLOSED_MESSAGE, PORT_MESSAGE } from '../web/src/desktop';
+import {
+  commandAction,
+  type DesktopBridge,
+  offlineText,
+  PORT_CLOSED_MESSAGE,
+  PORT_MESSAGE,
+  windowView,
+} from '../web/src/desktop';
 import { portSocket } from '../web/src/portsocket';
 import { desktopRoute } from '../web/src/router';
 
-type Listener = (ev: { data: unknown; ports: unknown[] }) => void;
+type Listener = (ev: { data: unknown; ports: unknown[]; source: unknown; origin: string }) => void;
+
+const ORIGIN = 'quail://app';
 
 /** A window stand-in that records message listeners and lets a test deliver a message to them. */
 function fakeWindow() {
   const listeners = new Set<Listener>();
-  return {
+  const api = {
     addEventListener: (_type: string, fn: Listener) => void listeners.add(fn),
     removeEventListener: (_type: string, fn: Listener) => void listeners.delete(fn),
-    deliver: (data: unknown, ports: unknown[] = []) => {
-      for (const fn of [...listeners]) fn({ data, ports });
+    deliver: (data: unknown, ports: unknown[] = [], from: { source?: unknown; origin?: string } = {}) => {
+      const source = 'source' in from ? from.source : api;
+      for (const fn of [...listeners]) fn({ data, ports, source, origin: from.origin ?? ORIGIN });
     },
     count: () => listeners.size,
   };
+  return api;
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
@@ -26,7 +37,7 @@ describe('portSocket', () => {
     const win = fakeWindow();
     const bridge = { requestPort: vi.fn() };
     // biome-ignore lint/suspicious/noExplicitAny: the fake window stands in for the parts of Window the socket uses
-    const socket = portSocket(bridge, win as any);
+    const socket = portSocket(bridge, win as any, ORIGIN);
     expect(bridge.requestPort).toHaveBeenCalledTimes(1);
     const opened = vi.fn();
     const messages: unknown[] = [];
@@ -57,16 +68,16 @@ describe('portSocket', () => {
     const win = fakeWindow();
     const bridge = { requestPort: vi.fn() };
     // biome-ignore lint/suspicious/noExplicitAny: see above
-    portSocket(bridge, win as any);
+    portSocket(bridge, win as any, ORIGIN);
     // biome-ignore lint/suspicious/noExplicitAny: see above
-    portSocket(bridge, win as any);
+    portSocket(bridge, win as any, ORIGIN);
     expect(bridge.requestPort).toHaveBeenCalledTimes(2);
   });
 
   it('ignores other messages and stops listening once closed', () => {
     const win = fakeWindow();
     // biome-ignore lint/suspicious/noExplicitAny: see above
-    const socket = portSocket({ requestPort: () => {} }, win as any);
+    const socket = portSocket({ requestPort: () => {} }, win as any, ORIGIN);
     const opened = vi.fn();
     socket.onopen = opened;
     win.deliver('something else');
@@ -74,6 +85,35 @@ describe('portSocket', () => {
     socket.close();
     expect(win.count()).toBe(0);
   });
+});
+
+describe('portSocket senders', () => {
+  const refusals: [string, { source?: unknown; origin?: string }][] = [
+    ['another window', { source: {} }],
+    ['no source', { source: null }],
+    ['another origin', { origin: 'https://evil.example' }],
+  ];
+  for (const [name, from] of refusals) {
+    it(`ignores a port and a close from ${name}`, () => {
+      const win = fakeWindow();
+      // biome-ignore lint/suspicious/noExplicitAny: see above
+      const socket = portSocket({ requestPort: () => {} }, win as any, ORIGIN);
+      const opened = vi.fn();
+      const closed = vi.fn();
+      socket.onopen = opened;
+      socket.onclose = closed;
+      const { port1, port2 } = new MessageChannel();
+      win.deliver(PORT_MESSAGE, [port2], from);
+      win.deliver(PORT_CLOSED_MESSAGE, [], from);
+      expect(opened).not.toHaveBeenCalled();
+      expect(closed).not.toHaveBeenCalled();
+      expect(win.count()).toBe(1);
+      // The real port still gets through afterwards.
+      win.deliver(PORT_MESSAGE, [port2]);
+      expect(opened).toHaveBeenCalledTimes(1);
+      port1.close();
+    });
+  }
 });
 
 describe('desktopRoute', () => {
@@ -124,6 +164,33 @@ describe('commandAction', () => {
     expect(commandAction({ kind: 'openConversation', sessionId: 'abc' }, {})).toEqual({
       go: { page: 'conversation', id: 'abc' },
     });
+  });
+});
+
+describe('windowView', () => {
+  const conv = (
+    over: { cwd?: string; busy?: boolean } = {},
+    pending: { decisionId: string; choices: string[] }[] = [],
+  ) => ({
+    status: { cwd: '/work', busy: false, ...over },
+    pending,
+    transcript: { n: Math.random() },
+    lastSeq: Math.random(),
+  });
+
+  it('gives equal values for conversation states that differ only by a streamed frame', () => {
+    const approval = { decisionId: 'd', choices: ['yes'] };
+    const a = windowView('s', conv({}, [approval]));
+    const b = windowView('s', conv({}, [approval]));
+    expect(b).toEqual(a);
+    expect(b.pending).toBe(a.pending);
+  });
+
+  it('reports the folder, busy and waiting approval, and nothing without a conversation', () => {
+    expect(windowView('s', conv({ busy: true }, [{ decisionId: 'd', choices: ['no'] }]))).toMatchObject({
+      state: { sessionId: 's', cwd: '/work', canStop: true, approvalWaiting: true },
+    });
+    expect(windowView(undefined, undefined).state).toEqual({ canStop: false, approvalWaiting: false });
   });
 });
 

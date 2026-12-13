@@ -5,7 +5,7 @@ import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
-import { type CommandView, commandAction, desktopBridge, offlineText } from './desktop';
+import { type CommandView, commandAction, desktopBridge, offlineText, windowView } from './desktop';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
@@ -218,13 +218,13 @@ function useEngineFailure(state: ConnectionState): { failure?: string } | undefi
  */
 function useDesktopWindow(route: Route, go: (route: Route) => void, open: (o: StartOptions) => Promise<void>): void {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
-  const conversation = useSyncExternalStore(
-    (fn) => conversations.subscribe(fn),
-    () => (sessionId ? conversations.get(sessionId) : undefined),
-  );
-  const cwd = conversation?.status.cwd;
-  const canStop = conversation?.status.busy === true;
-  const waiting = conversation?.pending[0];
+  // Select primitives and the approval's own reference, so a streamed frame doesn't re-render the page. A browser
+  // subscribes to nothing.
+  const subscribe = useCallback((fn: () => void) => (bridge ? conversations.subscribe(fn) : () => {}), []);
+  const view0 = () => windowView(sessionId, sessionId ? conversations.get(sessionId) : undefined);
+  const cwd = useSyncExternalStore(subscribe, () => view0().state.cwd);
+  const canStop = useSyncExternalStore(subscribe, () => view0().state.canStop);
+  const waiting = useSyncExternalStore(subscribe, () => view0().pending);
   const approvalWaiting = waiting !== undefined;
   useEffect(() => {
     bridge?.state({ sessionId, cwd, canStop, approvalWaiting });

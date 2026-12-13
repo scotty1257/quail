@@ -115,3 +115,30 @@ const OFFLINE_TEXT = 'Offline. Reconnecting…';
 export function offlineText(info: { failure?: string } | undefined): string {
   return info?.failure || OFFLINE_TEXT;
 }
+
+/** The part of a conversation the window's state is made from, so a streamed frame that changes none of it is no news. */
+interface ConversationLike {
+  status: { cwd?: string; busy: boolean };
+  pending: { decisionId: string; choices: string[] }[];
+}
+
+/**
+ * What a window shows, from the open conversation: the state for the app and the oldest waiting approval for the menu
+ * commands. The approval is the store's own object, so it is the same reference until approvals change, and every other
+ * field is a primitive: a page that selects these re-renders on a real change, not on every streamed frame.
+ */
+export function windowView(
+  sessionId: string | undefined,
+  conversation: ConversationLike | undefined,
+): { state: WindowState; pending?: CommandView['pending'] } {
+  const pending = conversation?.pending[0];
+  return {
+    state: {
+      ...(sessionId ? { sessionId } : {}),
+      ...(conversation?.status.cwd ? { cwd: conversation.status.cwd } : {}),
+      canStop: conversation?.status.busy === true,
+      approvalWaiting: pending !== undefined,
+    },
+    pending,
+  };
+}
