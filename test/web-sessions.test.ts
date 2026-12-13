@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
 import {
   confirmText,
@@ -14,7 +15,6 @@ import {
   modeChoices,
   NO_FILTER,
   projectChoices,
-  SESSION_MODES,
   SESSIONS_LIMIT,
   type SessionRow,
   selectAllState,
@@ -23,6 +23,7 @@ import {
   timeOfDay,
   toggleMode,
   toggleSelected,
+  totalConversations,
 } from '../web/src/sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
@@ -93,6 +94,41 @@ describe('dayLabel and dayGroups', () => {
     // Each group has its own key, for React and for the heading's id.
     expect(new Set(dayGroups(rows, now).map((g) => g.key)).size).toBe(3);
   });
+
+  it('keys a day by the day, so a filter that empties one does not move the others to new keys', () => {
+    const rows = [
+      row('a', { updated: at(12, 12, 8) }),
+      row('c', { updated: at(12, 11, 22) }),
+      row('d', { updated: at(12, 9) }),
+    ];
+    const keys = (list: SessionRow[]) => Object.fromEntries(dayGroups(list, now).map((g) => [g.label, g.key]));
+    const all = keys(rows);
+    expect(keys(rows.slice(1))).toEqual({
+      Yesterday: all.Yesterday,
+      'Wednesday 9 December': all['Wednesday 9 December'],
+    });
+    // The key is part of the heading's id, which aria-labelledby names: no spaces.
+    for (const key of Object.values(all)) expect(key).toMatch(/^[\w-]+$/);
+  });
+
+  describe('formatting 200 rows', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('makes no date formatter per row: the page keeps the three it needs', () => {
+      const made = vi.spyOn(Intl, 'DateTimeFormat');
+      const dates = vi.spyOn(Date.prototype, 'toLocaleDateString');
+      const times = vi.spyOn(Date.prototype, 'toLocaleTimeString');
+      const rows = Array.from({ length: 200 }, (_, n) => row(`r${n}`, { updated: at(12, 12, 8) - n * 7_200_000 }));
+      const groups = dayGroups(rows, now);
+      expect(groups.flatMap((g) => g.rows)).toHaveLength(200);
+      expect(groups.length).toBeGreaterThan(10);
+      for (const r of rows) timeOfDay(r.updated);
+      // Each toLocale… call with options builds a formatter of its own, which costs more than the formatting.
+      expect(made).not.toHaveBeenCalled();
+      expect(dates).not.toHaveBeenCalled();
+      expect(times).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('shownSessions', () => {
@@ -157,9 +193,10 @@ describe('shownSessions', () => {
 });
 
 describe('the filter choices', () => {
-  it('lists the modes in one order, with work among them', () => {
-    expect(SESSION_MODES.map((m) => m.value)).toEqual(['chat', 'code', 'work', 'ask']);
-    expect(SESSION_MODES.map((m) => m.label)).toEqual(['Chat', 'Code', 'Work', 'Ask']);
+  it("offers the modes in the Mode picker's own order, from its own list", () => {
+    const rows = MODES.map((m, n) => row(`r${n}`, { mode: m.value })).reverse();
+    expect(modeChoices(rows, [])).toEqual(MODES);
+    expect(MODES.map((m) => m.value)).toContain('work');
   });
 
   it('offers a chip for each mode the list has, and none when one mode is all there is', () => {
@@ -185,6 +222,18 @@ describe('the filter choices', () => {
     // Two folders of one name are told apart by their whole paths.
     const twins = projectChoices([row('a', { cwd: '/srv/site' }), row('b', { cwd: '/home/me/site' })]);
     expect(twins.map((p) => p.label)).toEqual(['Any project', '/home/me/site', '/srv/site']);
+  });
+
+  it('keeps the chosen project on offer after its last conversation is deleted, so it can be let go', () => {
+    // Everything in /srv/docs was selected and deleted: what is left shares one folder.
+    const left = [row('a', { cwd: '/srv/site' }), row('b', { cwd: '/srv/site' })];
+    expect(projectChoices(left, '/srv/docs')).toEqual([
+      { value: '', label: 'Any project' },
+      { value: '/srv/docs', label: 'docs' },
+      { value: '/srv/site', label: 'site' },
+    ]);
+    expect(projectChoices([], '/srv/docs').map((p) => p.value)).toEqual(['', '/srv/docs']);
+    expect(projectChoices(left, '')).toEqual([]);
   });
 });
 
@@ -228,10 +277,33 @@ describe('selection', () => {
   });
 
   it('counts what is selected, or else what is shown', () => {
-    expect(selectionLine(0, 40)).toBe('40 conversations');
-    expect(selectionLine(0, 1)).toBe('1 conversation');
-    expect(selectionLine(3, 40)).toBe('3 of 40 selected');
-    expect(selectionLine(0, 12, 40)).toBe('12 of 40 conversations');
+    expect(selectionLine({ selected: 0, shown: 40, total: 40 })).toBe('40 conversations');
+    expect(selectionLine({ selected: 0, shown: 1, total: 1 })).toBe('1 conversation');
+    expect(selectionLine({ selected: 3, shown: 40, total: 40 })).toBe('3 of 40 selected');
+    expect(selectionLine({ selected: 0, shown: 12, total: 40 })).toBe('12 of 40 shown');
+  });
+
+  it('says so when the list is only the newest of what is saved', () => {
+    expect(selectionLine({ selected: 0, shown: 200, total: 200, newest: true })).toBe('The newest 200');
+    expect(selectionLine({ selected: 0, shown: 12, total: 200, newest: true })).toBe('12 of newest 200');
+    expect(selectionLine({ selected: 5, shown: 200, total: 200, newest: true })).toBe('5 of 200 selected');
+  });
+
+  it('counts through a delete while it runs', () => {
+    expect(selectionLine({ selected: 8, shown: 40, total: 40, deleting: { done: 2, total: 8 } })).toBe(
+      'Deleting 3 of 8…',
+    );
+    expect(selectionLine({ selected: 8, shown: 40, total: 40, deleting: { done: 8, total: 8 } })).toBe(
+      'Deleting 8 of 8…',
+    );
+  });
+
+  it("counts the engine's hits that are older than the loaded rows in the total, never more shown than there are", () => {
+    const loaded = [row('a'), row('b')];
+    expect(totalConversations(loaded, undefined)).toBe(2);
+    expect(totalConversations(loaded, [row('b'), row('old-1'), row('old-2')])).toBe(4);
+    // 200 loaded and 10 older hits, all shown by a broad search: "210 conversations", not "210 of 200".
+    expect(selectionLine({ selected: 0, shown: 210, total: 210 })).toBe('210 conversations');
   });
 });
 
@@ -257,33 +329,88 @@ describe('deleting', () => {
       ['sessions.delete', { sessionIds: ['b'] }],
       ['sessions.delete', { sessionIds: ['c'] }],
     ]);
-    expect(outcome).toEqual({ deleted: ['a', 'c'], failed: [{ id: 'b', reason: BUSY }] });
+    expect(outcome).toEqual({ deleted: ['a', 'c'], gone: [], failed: [{ id: 'b', reason: BUSY }] });
     expect(progress).toEqual([1, 2, 3]);
   });
 
-  it('says how many were deleted and how many could not be, with the reason', () => {
-    const seven = ['1', '2', '3', '4', '5', '6', '7'];
-    expect(deleteReport({ deleted: seven, failed: [] })).toBe('Deleted 7.');
-    expect(deleteReport({ deleted: seven, failed: [{ id: 'b', reason: BUSY }] })).toBe(
-      `Deleted 7. 1 could not be deleted: ${BUSY}`,
-    );
-    expect(deleteReport({ deleted: [], failed: [{ id: 'b', reason: 'The connection dropped' }] })).toBe(
-      '1 could not be deleted: The connection dropped.',
-    );
-    // The same reason is said once; different ones each get said.
-    expect(
-      deleteReport({
-        deleted: ['a'],
-        failed: [
-          { id: 'b', reason: BUSY },
-          { id: 'c', reason: BUSY },
-          { id: 'd', reason: 'No saved conversation has the id d.' },
-        ],
-      }),
-    ).toBe(`Deleted 1. 3 could not be deleted: ${BUSY} No saved conversation has the id d.`);
+  it('counts a conversation the engine no longer has as already gone, not as a failure', async () => {
+    const refuse = (code: string, message: string) => Object.assign(new Error(message), { code });
+    const request = async (_method: string, params: unknown) => {
+      const id = (params as { sessionIds: string[] }).sessionIds[0];
+      if (id === 'gone') throw refuse('notFound', 'No saved conversation has the id gone.');
+      if (id === 'open') throw refuse('busy', BUSY);
+      return { deleted: 1 };
+    };
+    expect(await deleteEach(request as never, ['a', 'gone', 'open'])).toEqual({
+      deleted: ['a'],
+      gone: ['gone'],
+      failed: [{ id: 'open', reason: BUSY, code: 'busy' }],
+    });
   });
 
-  it('asks once, naming the one conversation or the number of them', () => {
+  describe('the line afterwards', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `id-${i}`);
+    const busy = (n: number) => ids(n).map((id) => ({ id, reason: BUSY, code: 'busy' }));
+    const report = (o: Partial<Parameters<typeof deleteReport>[0]>, stillSelected = false) =>
+      deleteReport({ deleted: [], gone: [], failed: [], ...o }, { stillSelected });
+
+    it('counts what went', () => {
+      expect(report({ deleted: ids(7) })).toEqual({ title: 'Deleted 7.' });
+    });
+
+    it('says a conversation was already gone, in a count, without its id', () => {
+      expect(report({ deleted: ids(18), gone: ['x1', 'x2'] })).toEqual({ title: 'Deleted 18. 2 were already gone.' });
+      expect(report({ gone: ['x1'] })).toEqual({ title: '1 was already gone.' });
+    });
+
+    it('puts the count in the title and the reason under it', () => {
+      expect(report({ deleted: ids(7), failed: busy(1) })).toEqual({
+        title: 'Deleted 7. 1 could not be deleted.',
+        description: BUSY,
+      });
+      expect(report({ failed: [{ id: 'b', reason: 'The connection dropped' }] })).toEqual({
+        title: '1 could not be deleted.',
+        description: 'The connection dropped.',
+      });
+    });
+
+    it('speaks of several open conversations in the plural', () => {
+      expect(report({ deleted: ids(2), failed: busy(3) })).toEqual({
+        title: 'Deleted 2. 3 could not be deleted.',
+        description: 'Those conversations are open. Close them, then delete them.',
+      });
+    });
+
+    it('says the ones that stayed are still selected, when they are', () => {
+      expect(report({ failed: busy(3) }, true).description).toBe(
+        'Those conversations are open. Close them, then delete them. They are still selected.',
+      );
+      expect(report({ failed: busy(1) }, true).description).toBe(`${BUSY} It is still selected.`);
+    });
+
+    it('says each reason once, and no more than two of them', () => {
+      const failed = [
+        ...busy(2),
+        { id: 'c', reason: 'The connection dropped.' },
+        { id: 'd', reason: 'The connection dropped.' },
+        { id: 'e', reason: 'The disk is full.' },
+        { id: 'f', reason: 'The database is locked.' },
+      ];
+      expect(report({ failed })).toEqual({
+        title: '6 could not be deleted.',
+        description:
+          'Those conversations are open. Close them, then delete them. The connection dropped. And 2 other reasons.',
+      });
+    });
+
+    it('never prints an id the engine put in its sentence', () => {
+      const out = report({ failed: [{ id: 'a1b2c3d4-0000', reason: 'The row a1b2c3d4-0000 is locked.' }] });
+      expect(JSON.stringify(out)).not.toContain('a1b2c3d4');
+      expect(out.description).toBe('The row is locked.');
+    });
+  });
+
+  it('asks once, naming the conversation, or the first three and how many more', () => {
     expect(confirmText([row('a', { title: 'Fix the parser' })])).toEqual({
       title: 'Delete this conversation for good?',
       description: '“Fix the parser” cannot be brought back.',
@@ -292,11 +419,23 @@ describe('deleting', () => {
     expect(confirmText([row('a', { title: null })]).description).toBe(
       '“Untitled conversation” cannot be brought back.',
     );
-    expect(confirmText([row('a'), row('b'), row('c')])).toEqual({
-      title: 'Delete 3 conversations for good?',
-      description: 'They cannot be brought back.',
+    const named = (n: number) =>
+      confirmText(Array.from({ length: n }, (_, i) => row(`r${i}`, { title: `Talk ${i + 1}` })));
+    expect(named(2)).toEqual({
+      title: 'Delete 2 conversations for good?',
+      description: '“Talk 1” and “Talk 2” cannot be brought back.',
       cancel: 'Keep them',
     });
+    expect(named(3).description).toBe('“Talk 1”, “Talk 2” and “Talk 3” cannot be brought back.');
+    expect(named(4).description).toBe('“Talk 1”, “Talk 2”, “Talk 3” and 1 more cannot be brought back.');
+    expect(named(40)).toEqual({
+      title: 'Delete 40 conversations for good?',
+      description: '“Talk 1”, “Talk 2”, “Talk 3” and 37 more cannot be brought back.',
+      cancel: 'Keep them',
+    });
+    // A title as long as a title can be is cut, so three of them still fit the dialog.
+    const long = confirmText([row('a', { title: 'x'.repeat(70) }), row('b')]).description;
+    expect(long).toContain(`“${'x'.repeat(39)}…”`);
   });
 });
 
@@ -350,6 +489,26 @@ describe("the page's styles", () => {
   it('marks a ticked row and cuts a long description at two lines', () => {
     expect(rule('.session-row[data-selected]')).toMatch(/background-color:/);
     expect(rule('.session-description')).toMatch(/-webkit-line-clamp:\s*2/);
+  });
+
+  it('lets the count give way before the button is pushed to a second line', () => {
+    expect(rule('.session-count')).toMatch(/flex:\s*1/);
+    expect(rule('.session-count')).toMatch(/min-width:\s*0/);
+    expect(rule('.session-count')).not.toMatch(/nowrap/);
+  });
+
+  it('outlines a chip that is not pressed, so it reads as something to press', () => {
+    expect(rule('.session-chip[aria-pressed="false"]')).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--color-border\)/);
+  });
+
+  it('gives the text of a row most of a phone: the number goes under the checkbox and the buttons stack', () => {
+    expect(rule('.session-days[data-narrow] .session-lead')).toMatch(/flex-direction:\s*column/);
+    expect(rule('.session-days[data-narrow] .session-actions')).toMatch(/flex-direction:\s*column/);
+  });
+
+  it('keeps the two row buttons a touch band apart under a finger', () => {
+    const coarse = css.match(/@media \(pointer: coarse\) \{\s*\.session-actions\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/gap:\s*var\(--spacing-4\)/);
   });
 
   it("starts Quick inspect's contents on the line of its heading", () => {

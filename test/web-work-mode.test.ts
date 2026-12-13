@@ -125,7 +125,21 @@ describe('a work conversation in the page', () => {
       created: 1,
       updated: 2,
     };
-    const row = html(createElement(List, null, createElement(SessionItem, { session, actions: {} as never })));
+    const row = html(
+      createElement(
+        List,
+        null,
+        createElement(SessionItem, {
+          session,
+          number: 1,
+          selected: false,
+          actions: {} as never,
+          onSelect() {},
+          onDelete() {},
+          onInspect() {},
+        }),
+      ),
+    );
     expect(row).toMatch(/\bwork\b/);
   });
 });

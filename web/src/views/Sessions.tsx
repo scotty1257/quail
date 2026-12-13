@@ -1,4 +1,5 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
@@ -11,7 +12,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Ellipsis, Eye, MessageSquare, Pencil, Trash2 } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   confirmText,
   type DayGroup,
@@ -26,6 +27,7 @@ import {
   keepShown,
   modeChoices,
   NO_FILTER,
+  pageState,
   projectChoices,
   SESSIONS_LIMIT,
   type SessionFilter,
@@ -39,6 +41,7 @@ import {
   timeOfDay,
   toggleMode,
   toggleSelected,
+  totalConversations,
 } from '../sessions';
 import {
   ErrorLine,
@@ -77,7 +80,9 @@ export function sessionActions(
 /**
  * The search box, then the chips that narrow the list: one per mode the conversations are in, and the projects when
  * they are in more than one folder. The box filters the loaded rows as it is typed in and asks the engine to search
- * the messages too (shownSessions has the rule). Clear filters releases the chips and the project, not the box.
+ * the messages too (shownSessions has the rule); it spans the list it filters. Clear filters releases the chips and
+ * the project, not the box, and is there whenever a filter is on: after the last conversation of a project or a
+ * mode is deleted there are no choices left to draw, and the list must not be left empty with no way back.
  */
 export function SessionFilters({
   rows,
@@ -94,18 +99,17 @@ export function SessionFilters({
   onFilter: (filter: SessionFilter) => void;
 }): ReactNode {
   const modes = modeChoices(rows, filter.modes);
-  const projects = projectChoices(rows);
+  const projects = projectChoices(rows, filter.project);
   return (
     <>
-      <div className="field-row">
-        <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
-      </div>
-      {(modes.length > 0 || projects.length > 0) && (
+      <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
+      {(modes.length > 0 || projects.length > 0 || isFiltered(filter)) && (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
         <div className="session-filters" role="group" aria-label="Filter conversations">
           {modes.map((mode) => (
             <ToggleButton
               key={mode.value}
+              className="session-chip"
               size="sm"
               label={mode.label}
               isPressed={filter.modes.includes(mode.value)}
@@ -117,7 +121,6 @@ export function SessionFilters({
               label="Project"
               isLabelHidden
               size="sm"
-              variant="ghost"
               value={filter.project}
               onChange={(project) => onFilter({ ...filter, project: project ?? '' })}
               options={projects}
@@ -134,23 +137,30 @@ export function SessionFilters({
 
 /**
  * The row above the list: Select all (of what is shown), the count, and Delete selected, which asks once. While a
- * delete runs the button counts through it and can't be pressed again.
+ * delete runs the count goes through it and the button can't be pressed again. On a phone the button reads Delete,
+ * so the row stays on one line; its name is still Delete selected.
  */
 export function SelectionBar({
   selected,
   shown,
-  loaded,
+  total,
+  newest = false,
   state,
   deleting,
+  narrow = false,
   onSelectAll,
   onDelete,
 }: {
   selected: number;
   shown: number;
-  loaded: number;
+  /** How many conversations there are to show from (totalConversations). */
+  total: number;
+  /** The list is the newest SESSIONS_LIMIT of what is saved, not all of it. */
+  newest?: boolean;
   state: boolean | 'indeterminate';
   /** A delete in progress: how many of how many are done. */
   deleting?: { done: number; total: number };
+  narrow?: boolean;
   onSelectAll: (checked: boolean) => void;
   onDelete: () => void;
 }): ReactNode {
@@ -159,7 +169,7 @@ export function SelectionBar({
     <div className="session-select" role="group" aria-label="Selection">
       <CheckboxInput label="Select all" size="sm" value={state} isDisabled={shown === 0} onChange={onSelectAll} />
       <span className="session-count" aria-live="polite">
-        {selectionLine(selected, shown, loaded)}
+        {selectionLine({ selected, shown, total, newest, deleting })}
       </span>
       <Button
         // Red only once it would delete something; until then it is one more quiet control in the row.
@@ -167,12 +177,12 @@ export function SelectionBar({
         className="session-delete"
         size="sm"
         icon={<Icon icon={Trash2} />}
-        label={
-          deleting ? `Deleting ${Math.min(deleting.done + 1, deleting.total)} of ${deleting.total}…` : 'Delete selected'
-        }
+        label="Delete selected"
         isDisabled={selected === 0 || deleting !== undefined}
         onClick={onDelete}
-      />
+      >
+        {narrow ? 'Delete' : undefined}
+      </Button>
     </div>
   );
 }
@@ -181,13 +191,18 @@ export function SelectionBar({
  * One saved conversation as a list row: its checkbox and number, the title (which opens it), the sentence about it,
  * where and when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The row is
  * quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field. Renaming opens its
- * form in a second list item under the row.
+ * form in a second list item under the row; when the form closes, the focus goes back to the menu button it came
+ * from.
+ *
+ * It is memoised, and its callbacks take the conversation so the page can pass the same functions to every row: a
+ * list of 200 is some 7,700 elements, and a tick or a keystroke should redraw the rows it changes, not all of them.
  */
-export function SessionItem({
+export const SessionItem = memo(function SessionItem({
   session,
   number,
   selected,
   actions,
+  deleting = false,
   onSelect,
   onDelete,
   onInspect,
@@ -198,14 +213,24 @@ export function SessionItem({
   number: number;
   selected: boolean;
   actions: SessionActions;
+  /** A delete is running: the trash can waits for it, so its question is never one whose Delete does nothing. */
+  deleting?: boolean;
   /** The checkbox changed; `range` when Shift was held, to take every row since the last one touched. */
-  onSelect: (checked: boolean, range: boolean) => void;
-  onDelete: () => void;
-  onInspect: () => void;
+  onSelect: (id: string, checked: boolean, range: boolean) => void;
+  onDelete: (session: ShownSession) => void;
+  onInspect: (session: ShownSession) => void;
   /** Lets a static render begin with the rename form open. */
   startRenaming?: boolean;
 }) {
   const [renaming, setRenaming] = useState(startRenaming);
+  // The row's two buttons, to find the menu button when the rename form closes.
+  const buttons = useRef<HTMLDivElement>(null);
+  const wasRenaming = useRef(renaming);
+  useEffect(() => {
+    // The form took the focus when Rename was chosen; closing it would drop the focus to the top of the page.
+    if (wasRenaming.current && !renaming) buttons.current?.querySelector<HTMLElement>('button')?.focus();
+    wasRenaming.current = renaming;
+  }, [renaming]);
   const [title, setTitle] = useState(session.title ?? '');
   const [saving, runSave] = usePending();
   // A checkbox's change event does not say whether Shift was held; the press before it does.
@@ -228,7 +253,7 @@ export function SessionItem({
             isLabelHidden
             size="sm"
             value={selected}
-            onChange={(checked) => onSelect(checked, shift.current)}
+            onChange={(checked) => onSelect(session.id, checked, shift.current)}
           />
           <span className="session-number">{number}</span>
         </div>
@@ -242,7 +267,7 @@ export function SessionItem({
             {session.inMessages && '. Found in its messages.'}
           </span>
         </div>
-        <div className="row-actions session-actions">
+        <div className="row-actions session-actions" ref={buttons}>
           <DropdownMenu
             placement="below"
             alignment="end"
@@ -257,7 +282,7 @@ export function SessionItem({
                 },
               },
               { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
-              { id: 'inspect', label: 'Quick inspect', icon: Eye, onClick: onInspect },
+              { id: 'inspect', label: 'Quick inspect', icon: Eye, onClick: () => onInspect(session) },
             ]}
             renderTrigger={(trigger) => (
               <IconButton
@@ -274,7 +299,8 @@ export function SessionItem({
             size="sm"
             label={`Delete ${name}`}
             icon={<Icon icon={Trash2} />}
-            onClick={onDelete}
+            isDisabled={deleting}
+            onClick={() => onDelete(session)}
           />
         </div>
       </li>
@@ -302,11 +328,12 @@ export function SessionItem({
       )}
     </>
   );
-}
+});
 
 /**
  * The saved conversations under a heading for each day they were last active, numbered through the list. An empty
- * list says how to start one, or, under a search or a filter, that nothing matched.
+ * list says how to start one, or, under a search or a filter, that nothing matched. `narrow` is the phone layout:
+ * the number goes under the checkbox and the two buttons stack, so the text keeps most of the row.
  */
 export function SessionList({
   groups,
@@ -314,6 +341,8 @@ export function SessionList({
   actions,
   query = '',
   filter = NO_FILTER,
+  deleting = false,
+  narrow = false,
   onSelect,
   onDelete,
   onInspect,
@@ -323,20 +352,25 @@ export function SessionList({
   actions: SessionActions;
   query?: string;
   filter?: SessionFilter;
+  deleting?: boolean;
+  narrow?: boolean;
   onSelect: (id: string, checked: boolean, range: boolean) => void;
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
 }): ReactNode {
   const id = useId();
-  if (!groups.length) return <NoSessions query={query.trim()} filtered={isFiltered(filter)} />;
+  if (!groups.length) {
+    return query.trim() || isFiltered(filter) ? <NoMatches query={query.trim()} filter={filter} /> : <SessionsEmpty />;
+  }
   return (
-    <div className="session-days">
+    <div className="session-days" data-narrow={narrow || undefined}>
       {groups.map((group) => (
         <section key={group.key}>
           <h2 className="session-day" id={`${id}-${group.key}`}>
             {group.label}
           </h2>
-          <ul className="session-list" aria-labelledby={`${id}-${group.key}`}>
+          {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a list's role once list-style is none. */}
+          <ul className="session-list" role="list" aria-labelledby={`${id}-${group.key}`}>
             {group.rows.map(({ number, session }) => (
               <SessionItem
                 key={session.id}
@@ -344,9 +378,10 @@ export function SessionList({
                 number={number}
                 selected={selected.has(session.id)}
                 actions={actions}
-                onSelect={(checked, range) => onSelect(session.id, checked, range)}
-                onDelete={() => onDelete(session)}
-                onInspect={() => onInspect(session)}
+                deleting={deleting}
+                onSelect={onSelect}
+                onDelete={onDelete}
+                onInspect={onInspect}
               />
             ))}
           </ul>
@@ -357,11 +392,20 @@ export function SessionList({
 }
 
 /**
- * The line in place of the list when it has no rows: how to start a conversation, or what found nothing. The way
- * back from a filter is Clear filters, in the row of chips just above.
+ * The page when nothing is saved: the one empty state, with no search box or filters over it. It is a component of
+ * its own so that what an empty page shows (a line today) is drawn in one place.
  */
-function NoSessions({ query, filtered }: { query: string; filtered: boolean }) {
-  if (!query && !filtered) return <Text type="supporting">No conversations yet. Start one from New.</Text>;
+export function SessionsEmpty(): ReactNode {
+  return (
+    <div className="session-empty">
+      <Text type="supporting">No conversations yet. Start one from New.</Text>
+    </div>
+  );
+}
+
+/** The line in place of the list when a search or a filter found nothing. The way back is Clear filters, just above. */
+function NoMatches({ query, filter }: { query: string; filter: SessionFilter }) {
+  const filtered = isFiltered(filter);
   return (
     <Text type="supporting">
       {query
@@ -456,32 +500,63 @@ function SessionGlancePanel({ request, sessionId }: { request: Request; sessionI
   );
 }
 
-/** What a delete did, in the line deleteReport writes: quiet when all went, an alert when none did. */
-function DeleteResult({ outcome, onDismiss }: { outcome?: DeleteOutcome; onDismiss: () => void }) {
-  if (!outcome) return null;
-  const failed = outcome.failed.length > 0;
+/** A finished delete: what became of each conversation, and whether the ones that stayed are still ticked. */
+export interface DeleteDone {
+  outcome: DeleteOutcome;
+  stillSelected: boolean;
+}
+
+/**
+ * What a delete did, as deleteReport words it: the counts as the banner's title and the reason under it. Quiet when
+ * all went, an alert when some did not. It takes the focus when it appears: the row or the dialog that had it is
+ * gone, and a screen reader or a keyboard would otherwise start again from the top of the page.
+ */
+export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDismiss: () => void }): ReactNode {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!result) return;
+    // The question's dialog gives the focus back to the button that opened it once it has finished closing, which
+    // on a phone is after a short delete has ended. So the banner waits for the dialog, for two seconds at most.
+    let frame = 0;
+    let waits = 120;
+    const focus = () => {
+      if (document.querySelector('dialog[open]') && waits-- > 0) frame = requestAnimationFrame(focus);
+      else box.current?.focus();
+    };
+    focus();
+    return () => cancelAnimationFrame(frame);
+  }, [result]);
+  if (!result) return null;
+  const { deleted, gone, failed } = result.outcome;
+  const report = deleteReport(result.outcome, { stillSelected: result.stillSelected });
   return (
-    <Banner
-      status={failed ? (outcome.deleted.length ? 'warning' : 'error') : 'success'}
-      title={deleteReport(outcome)}
-      role={failed ? 'alert' : 'status'}
-      collapsible={false}
-      endContent={<Button variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />}
-    />
+    <div ref={box} tabIndex={-1}>
+      <Banner
+        status={failed.length ? (deleted.length + gone.length ? 'warning' : 'error') : 'success'}
+        title={report.title}
+        description={report.description}
+        role={failed.length ? 'alert' : 'status'}
+        collapsible={false}
+        endContent={<Button variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />}
+      />
+    </div>
   );
 }
+
+const nothing = () => {};
 
 /**
  * The Conversations page: the search box and filters, the selection row, then the list by day. Opening a row resumes
  * it (the conversation page attaches or reopens). The query comes from the address (?q=) and goes back to it through
  * onQuery, so a refresh or Back keeps the search. The engine decides what may be deleted (a conversation that is
- * open may not): each delete is its own request, and the page says how many went and why the rest did not.
+ * open may not): each delete is its own request, and the page says how many went and why the rest did not. With
+ * nothing saved there is only the empty state.
  */
 export function SessionsPage({
   request,
   query,
   onQuery,
-  onChanged = () => {},
+  onChanged = nothing,
 }: {
   request: Request;
   query: string;
@@ -489,6 +564,7 @@ export function SessionsPage({
   /** A conversation was renamed or deleted here: the sidebar's Recent list reads the saved ones again. */
   onChanged?: () => void;
 }): ReactNode {
+  const { isMobile } = useAppShellMobile();
   const [error, setError] = useState<string>();
   const [filter, setFilter] = useState(NO_FILTER);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -496,19 +572,22 @@ export function SessionsPage({
   const anchor = useRef<string>(undefined);
   const [asking, setAsking] = useState<ShownSession[]>();
   const [deleting, setDeleting] = useState<{ done: number; total: number }>();
-  const [outcome, setOutcome] = useState<DeleteOutcome>();
+  // One delete at a time: a second press while one runs does nothing (guardPending).
+  const [, runDelete] = usePending();
+  const [done, setDone] = useState<DeleteDone>();
   const [inspecting, setInspecting] = useState<ShownSession>();
 
   const text = query.trim();
   const loaded = useLoad(() => findSessions(request, ''), []);
   // The engine's search of every conversation's messages; kept with its text, so an answer for an earlier one is not shown.
   const search = useLoad(async () => (text ? { text, rows: await findSessions(request, text) } : undefined), [text]);
-  const reload = () => {
+  const reload = useCallback(() => {
     loaded.reload();
     search.reload();
     onChanged();
-  };
-  const actions = sessionActions(request, reload, setError);
+  }, [loaded.reload, search.reload, onChanged]);
+  // The same object from one render to the next, as the row callbacks below are, so a memoised row is not redrawn.
+  const actions = useMemo(() => sessionActions(request, reload, setError), [request, reload]);
 
   const hits = search.data?.text === text ? search.data.rows : undefined;
   const shown = useMemo(
@@ -521,24 +600,39 @@ export function SessionsPage({
   useEffect(() => {
     if (selection !== selected) setSelected(selection);
   }, [selection, selected]);
+  // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
+  const groups = useMemo(() => dayGroups(shown, Date.now()), [shown]);
 
-  const select = (id: string, checked: boolean, range: boolean) => {
+  // What the row callbacks read when they run. They are made once, so they cannot close over this render's values.
+  const latest = useRef({ selection, order });
+  latest.current = { selection, order };
+  const select = useCallback((id: string, checked: boolean, range: boolean) => {
+    const { selection, order } = latest.current;
     setSelected(toggleSelected(selection, order, id, { checked, range, anchor: anchor.current }));
     anchor.current = id;
-  };
+  }, []);
+  const askToDelete = useCallback((session: ShownSession) => setAsking([session]), []);
 
   const remove = async (rows: ShownSession[]) => {
     setAsking(undefined);
-    setError(undefined);
-    setOutcome(undefined);
-    setDeleting({ done: 0, total: rows.length });
-    const result = await deleteEach(
-      request,
-      rows.map((s) => s.id),
-      (done) => setDeleting({ done, total: rows.length }),
-    );
-    setDeleting(undefined);
-    setOutcome(result);
+    const outcome = await runDelete(async () => {
+      setError(undefined);
+      setDone(undefined);
+      setDeleting({ done: 0, total: rows.length });
+      try {
+        return await deleteEach(
+          request,
+          rows.map((s) => s.id),
+          (n) => setDeleting({ done: n, total: rows.length }),
+        );
+      } finally {
+        setDeleting(undefined);
+      }
+    });
+    // Undefined when a delete was already running: that one reports for itself.
+    if (!outcome) return;
+    const ticked = latest.current.selection;
+    setDone({ outcome, stillSelected: outcome.failed.length > 0 && outcome.failed.every((f) => ticked.has(f.id)) });
     reload();
   };
 
@@ -546,44 +640,52 @@ export function SessionsPage({
   const asked = useRef<ReturnType<typeof confirmText>>(undefined);
   if (asking) asked.current = confirmText(asking);
   const confirm = asked.current;
+  const state = pageState(loaded.data);
+  const rows = loaded.data ?? [];
+  // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
+  const newest = rows.length >= SESSIONS_LIMIT && !text;
   return (
     <Page title="Conversations" width="wide">
-      <SessionFilters rows={loaded.data ?? []} query={query} filter={filter} onQuery={onQuery} onFilter={setFilter} />
+      {state !== 'empty' && (
+        <SessionFilters rows={rows} query={query} filter={filter} onQuery={onQuery} onFilter={setFilter} />
+      )}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
       <LoadError what="the search of your messages" error={text ? search.error : undefined} onRetry={search.reload} />
-      <DeleteResult outcome={outcome} onDismiss={() => setOutcome(undefined)} />
-      {loaded.data ? (
+      <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
+      {state === 'loading' && !loaded.error && <Loading text="Loading conversations…" />}
+      {state === 'empty' && <SessionsEmpty />}
+      {state === 'list' && (
         <>
-          {loaded.data.length > 0 && (
-            <SelectionBar
-              selected={selection.size}
-              shown={shown.length}
-              loaded={loaded.data.length}
-              state={selectAllState(selection, order)}
-              deleting={deleting}
-              onSelectAll={(checked) => setSelected(checked ? new Set(order) : new Set())}
-              onDelete={() => setAsking(shown.filter((s) => selection.has(s.id)))}
-            />
-          )}
+          <SelectionBar
+            selected={selection.size}
+            shown={shown.length}
+            total={totalConversations(rows, hits)}
+            newest={newest}
+            state={selectAllState(selection, order)}
+            deleting={deleting}
+            narrow={isMobile}
+            onSelectAll={(checked) => setSelected(checked ? new Set(order) : new Set())}
+            onDelete={() => setAsking(shown.filter((s) => selection.has(s.id)))}
+          />
           <SessionList
-            groups={dayGroups(shown, Date.now())}
+            groups={groups}
             selected={selection}
             actions={actions}
             query={query}
             filter={filter}
+            deleting={deleting !== undefined}
+            narrow={isMobile}
             onSelect={select}
-            onDelete={(session) => setAsking([session])}
+            onDelete={askToDelete}
             onInspect={setInspecting}
           />
-          {loaded.data.length >= SESSIONS_LIMIT && !text && (
+          {newest && (
             <Text type="supporting">
               These are the newest {SESSIONS_LIMIT} conversations. Search to find an older one.
             </Text>
           )}
         </>
-      ) : (
-        !loaded.error && <Loading text="Loading conversations…" />
       )}
       <AlertDialog
         isOpen={asking !== undefined}
@@ -595,8 +697,9 @@ export function SessionsPage({
         cancelLabel={confirm?.cancel}
         actionLabel="Delete"
         actionVariant="destructive"
+        isActionLoading={deleting !== undefined}
         onAction={() => {
-          if (asking && !deleting) void remove(asking);
+          if (asking) void remove(asking);
         }}
       />
       <SessionInspect request={request} session={inspecting} onClose={() => setInspecting(undefined)} />

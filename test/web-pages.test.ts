@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
-import { dayGroups, findSessions, NO_FILTER, type SessionRow } from '../web/src/sessions';
+import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
@@ -33,11 +33,13 @@ import {
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import {
+  DeleteResult,
   SelectionBar,
   SessionFilters,
   SessionGlanceView,
   SessionItem,
   SessionList,
+  SessionsEmpty,
   SessionsPage,
   sessionActions,
 } from '../web/src/views/Sessions';
@@ -590,7 +592,9 @@ describe('a fact row', () => {
     const memoryPage = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
     const sessions = html(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }));
     expect(memoryPage).toContain('<div class="field-row">');
-    expect(sessions).toContain('<div class="field-row">');
+    // The Conversations search box is the exception: it filters the list under it, and spans that list's width.
+    expect(sessions).toContain('Search conversations');
+    expect(sessions).not.toContain('<div class="field-row">');
     expect(memoryPage).toContain('class="inline-form"');
   });
 });
@@ -647,6 +651,20 @@ describe('rows on the Conversations and Projects pages', () => {
     // The old row's text buttons are gone: Rename is in the menu and Delete is the trash can.
     expect(out).not.toMatch(/>Rename<|>Delete</);
     expect(item({ selected: true })).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
+  });
+
+  it('cannot be deleted from their trash can while a delete is running', () => {
+    const trash = (markup: string) => /<button[^>]*aria-label="Delete Fix the parser"[^>]*>/.exec(markup)?.[0] ?? '';
+    // Astryx keeps a disabled button focusable and says so with aria-disabled.
+    expect(trash(item({ deleting: true }))).toContain('aria-disabled="true"');
+    expect(trash(item())).not.toContain('aria-disabled="true"');
+    // The page passes it down to every row.
+    const list = html(createElement(SessionList, { ...listProps([session]), deleting: true }));
+    expect(trash(list)).toContain('aria-disabled="true"');
+  });
+
+  it('are memoised, so a tick or a keystroke redraws the rows it changes and not all two hundred', () => {
+    expect((SessionItem as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
   });
 
   it('nest validly in both states of a project row', () => {
@@ -827,7 +845,17 @@ describe('the sessions page', () => {
     const labelled = [...out.matchAll(/<ul[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
     for (const id of labelled) expect(out).toContain(`id="${id}"`);
     expect(labelled).toHaveLength(3);
+    // Safari stops calling a <ul> a list once its markers are styled away; the role keeps "list, 2 items".
+    expect(out.match(/<ul[^>]*role="list"/g)).toHaveLength(3);
     expect(badNesting(out)).toEqual([]);
+  });
+
+  it('marks the list for the narrow layout when the shell is a phone', () => {
+    const rows = [saved('a', 12)];
+    expect(html(createElement(SessionList, { ...listProps(rows, now), narrow: true }))).toMatch(
+      /class="session-days"[^>]*data-narrow="true"/,
+    );
+    expect(html(createElement(SessionList, listProps(rows, now)))).not.toContain('data-narrow');
   });
 
   it('ticks the selected rows only', () => {
@@ -858,6 +886,8 @@ describe('the sessions page', () => {
     expect(out).toContain('Project');
     expect(out).toContain('Clear filters');
     expect(badNesting(out)).toEqual([]);
+    // A chip carries the class its outline hangs on.
+    expect(out.match(/<button[^>]*session-chip[^>]*aria-pressed=/g)).toHaveLength(2);
     // One mode, one folder and nothing pressed: only the box.
     const plain = html(
       createElement(SessionFilters, {
@@ -871,13 +901,47 @@ describe('the sessions page', () => {
     expect(plain).not.toMatch(/aria-pressed|Project|Clear filters/);
   });
 
+  it('never strands the list behind a filter: the way to clear it stays when its choices are gone', () => {
+    // Two projects, the list filtered to /p/docs, everything shown selected and deleted: what is left is one mode
+    // in one folder, so there are no chips and no choice of project to draw, yet the filter still holds.
+    const filters = (filter: { modes: string[]; project: string }) =>
+      html(
+        createElement(SessionFilters, {
+          rows: [saved('a', 12), saved('b', 11)],
+          query: '',
+          filter,
+          onQuery() {},
+          onFilter() {},
+        }),
+      );
+    const byProject = filters({ modes: [], project: '/p/docs' });
+    expect(byProject).toContain('Clear filters');
+    // The selector still shows which project is filtering, by its folder name.
+    expect(byProject).toContain('Project');
+    expect(byProject).toContain('docs');
+    const byMode = filters({ modes: ['work'], project: '' });
+    expect(byMode).toContain('Clear filters');
+    expect(byMode).toMatch(/<button[^>]*aria-pressed="true"[^>]*>(?:<[^>]+>)*Work/);
+    // With no conversations left at all, the filter can still be let go.
+    const none = html(
+      createElement(SessionFilters, {
+        rows: [],
+        query: '',
+        filter: { modes: [], project: '/p/docs' },
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(none).toContain('Clear filters');
+  });
+
   it('the selection bar counts, offers Select all, and only deletes once something is selected', () => {
     const bar = (over: Record<string, unknown>) =>
       html(
         createElement(SelectionBar, {
           selected: 0,
           shown: 40,
-          loaded: 40,
+          total: 40,
           state: false,
           onSelectAll() {},
           onDelete() {},
@@ -896,9 +960,79 @@ describe('the sessions page', () => {
     const variant = (markup: string) => markup.match(/<button[^>]*session-delete[^>]*data-variant="(\w+)"/)?.[1];
     expect(variant(none)).toBe('ghost');
     expect(variant(some)).toBe('destructive');
-    expect(bar({ selected: 3, deleting: { done: 2, total: 8 } })).toContain('Deleting 3 of 8…');
-    expect(bar({ shown: 12 })).toContain('12 of 40 conversations');
+    expect(bar({ shown: 12 })).toContain('12 of 40 shown');
+    expect(bar({ shown: 200, total: 200, newest: true })).toContain('The newest 200');
     expect(badNesting(none)).toEqual([]);
+  });
+
+  it('the selection bar counts through a delete in the count, and cannot start a second one', () => {
+    const out = html(
+      createElement(SelectionBar, {
+        selected: 3,
+        shown: 40,
+        total: 40,
+        state: 'indeterminate',
+        deleting: { done: 2, total: 8 },
+        onSelectAll() {},
+        onDelete() {},
+      }),
+    );
+    expect(out).toContain('Deleting 3 of 8…');
+    expect(out).toMatch(/<button[^>]*session-delete[^>]*aria-disabled="true"/);
+  });
+
+  it('the selection bar shortens its button on a phone, and keeps the whole name for a screen reader', () => {
+    const out = html(
+      createElement(SelectionBar, {
+        selected: 3,
+        shown: 40,
+        total: 40,
+        state: 'indeterminate',
+        narrow: true,
+        onSelectAll() {},
+        onDelete() {},
+      }),
+    );
+    const button = /<button[^>]*session-delete[^>]*>.*?<\/button>/s.exec(out)?.[0] ?? '';
+    expect(button).toContain('aria-label="Delete selected"');
+    expect(button).toMatch(/>Delete</);
+    expect(button).not.toMatch(/>Delete selected</);
+  });
+
+  it('the result of a delete has the count as its title and the reason under it', () => {
+    const outcome = {
+      deleted: ['a', 'b'],
+      gone: [],
+      failed: [{ id: 'c', reason: 'That conversation is open. Close it, then delete it.', code: 'busy' }],
+    };
+    const out = html(createElement(DeleteResult, { result: { outcome, stillSelected: true }, onDismiss() {} }));
+    expect(out).toContain('Deleted 2. 1 could not be deleted.');
+    expect(out).toContain('That conversation is open. Close it, then delete it. It is still selected.');
+    // Title and reason are separate elements, so a narrow screen does not set the reason in the title's weight.
+    expect(out).not.toContain('could not be deleted. That conversation');
+    expect(out).toContain('role="alert"');
+    // The banner can take the focus, which goes to it when a delete ends.
+    expect(out).toMatch(/<div[^>]*tabindex="-1"/);
+    const fine = html(
+      createElement(DeleteResult, {
+        result: { outcome: { deleted: ['a'], gone: ['b'], failed: [] }, stillSelected: false },
+        onDismiss() {},
+      }),
+    );
+    expect(fine).toContain('Deleted 1. 1 was already gone.');
+    expect(fine).toContain('role="status"');
+    expect(html(createElement(DeleteResult, { onDismiss() {} }))).toBe('');
+  });
+
+  it('with nothing saved shows the one empty state, and no box to search nothing with', () => {
+    expect(pageState(undefined)).toBe('loading');
+    expect(pageState([])).toBe('empty');
+    expect(pageState([saved('a', 12)])).toBe('list');
+    const empty = html(createElement(SessionsEmpty));
+    expect(empty).toMatch(/class="session-empty"/);
+    expect(empty).toContain('No conversations yet. Start one from New.');
+    // The list's own empty case is the same component, not a second wording.
+    expect(html(createElement(SessionList, listProps([])))).toBe(empty);
   });
 
   it('Quick inspect shows the sentence, the facts, and the first and last messages', () => {

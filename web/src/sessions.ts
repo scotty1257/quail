@@ -3,6 +3,7 @@
  * the day each row sits under and its number, which rows are selected, and deleting several in turn.
  */
 import type { Connection } from './connection';
+import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
 
 type Request = Connection['request'];
@@ -32,14 +33,6 @@ export interface ShownSession extends SessionRow {
  */
 export const SESSIONS_LIMIT = 200;
 
-/** The modes a conversation can be in, in the order their filter chips are shown. Add a mode here. */
-export const SESSION_MODES: { value: string; label: string }[] = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'code', label: 'Code' },
-  { value: 'work', label: 'Work' },
-  { value: 'ask', label: 'Ask' },
-];
-
 const UNTITLED = 'Untitled conversation';
 
 /** The name a row is shown and spoken by. */
@@ -50,6 +43,12 @@ export async function findSessions(request: Request, query: string): Promise<Ses
   const q = query.trim();
   const reply = await request('sessions.list', q ? { query: q, limit: SESSIONS_LIMIT } : { limit: SESSIONS_LIMIT });
   return reply.sessions as SessionRow[];
+}
+
+/** What the page draws: a spinner until the list arrives, the empty state when nothing is saved, else the list. */
+export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty' | 'list' {
+  if (!loaded) return 'loading';
+  return loaded.length === 0 ? 'empty' : 'list';
 }
 
 /** One conversation at a glance, as sessions.inspect sends it. */
@@ -68,24 +67,34 @@ export async function inspectSession(request: Request, sessionId: string): Promi
 
 // ── days and numbers ────────────────────────────────────────────────────────
 
+/*
+ * The page's three date formatters, made once. A `toLocaleDateString` call with options builds a formatter of its
+ * own each time, which costs far more than the formatting: a list of 200 rows made 400 of them on every keystroke.
+ */
+const THIS_YEAR = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const ANOTHER_YEAR = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const TIME_OF_DAY = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+
 /** The heading a conversation last active at `updated` sits under: Today, Yesterday, then the date. */
 export function dayLabel(updated: number, now: number): string {
-  const days = calendarDaysAgo(updated, now);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
+  return labelFor(calendarDaysAgo(updated, now), updated, now);
+}
+
+function labelFor(daysAgo: number, updated: number, now: number): string {
+  if (daysAgo === 0) return 'Today';
+  if (daysAgo === 1) return 'Yesterday';
   const date = new Date(updated);
-  return date.getFullYear() === new Date(now).getFullYear()
-    ? date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
-    : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return (date.getFullYear() === new Date(now).getFullYear() ? THIS_YEAR : ANOTHER_YEAR).format(date);
 }
 
 /** The time of day a row shows beside its day's heading: "09:05". */
 export function timeOfDay(ms: number): string {
-  return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return TIME_OF_DAY.format(ms);
 }
 
 /** One day of the list: its heading and its rows, each with its number in the whole list. */
 export interface DayGroup {
+  /** The day itself ("day-3" is three days ago), so a filter that empties one day leaves the others their keys. */
   key: string;
   label: string;
   rows: { number: number; session: ShownSession }[];
@@ -98,10 +107,13 @@ export interface DayGroup {
 export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
   const groups: DayGroup[] = [];
   sessions.forEach((session, i) => {
-    const label = dayLabel(session.updated, now);
-    const last = groups.at(-1);
-    const group = last?.label === label ? last : { key: `day-${groups.length}`, label, rows: [] };
-    if (group !== last) groups.push(group);
+    const key = `day-${calendarDaysAgo(session.updated, now)}`;
+    let group = groups.at(-1);
+    if (group?.key !== key) {
+      // The heading is worded once for the day, not once for each of its rows.
+      group = { key, label: labelFor(calendarDaysAgo(session.updated, now), session.updated, now), rows: [] };
+      groups.push(group);
+    }
     group.rows.push({ number: i + 1, session });
   });
   return groups;
@@ -159,12 +171,13 @@ export function shownSessions(o: {
 }
 
 /**
- * The mode chips to show: one for each known mode the rows have, in SESSION_MODES order, and none when the rows are
- * all in one mode (a single chip would filter nothing). A pressed mode keeps its chip, so it can be released.
+ * The mode chips to show: one for each mode the rows have, in the Mode picker's order (MODES in pickers.ts, where a
+ * new mode is added), and none when the rows are all in one mode (a single chip would filter nothing). A pressed
+ * mode keeps its chip, so it can be released.
  */
 export function modeChoices(rows: SessionRow[], pressed: string[]): { value: string; label: string }[] {
   const present = new Set([...rows.map((s) => s.mode), ...pressed]);
-  const choices = SESSION_MODES.filter((m) => present.has(m.value));
+  const choices = MODES.filter((m) => present.has(m.value));
   return choices.length > 1 ? choices : [];
 }
 
@@ -176,11 +189,13 @@ export function toggleMode(filter: SessionFilter, mode: string): SessionFilter {
 
 /**
  * The project selector's options: "Any project", then each folder the rows are in, by folder name. None when the
- * rows share one folder. Two folders with one name are shown by their whole paths.
+ * rows share one folder. Two folders with one name are shown by their whole paths. The project filtered on,
+ * `selected`, stays on offer when no row is in it any more (its conversations were just deleted): without it the
+ * selector would vanish with the filter still on, and the list would be empty with no way back.
  */
-export function projectChoices(rows: SessionRow[]): { value: string; label: string }[] {
-  const folders = [...new Set(rows.map((s) => s.cwd))];
-  if (folders.length < 2) return [];
+export function projectChoices(rows: SessionRow[], selected = ''): { value: string; label: string }[] {
+  const folders = [...new Set([...rows.map((s) => s.cwd), ...(selected ? [selected] : [])])];
+  if (folders.length < 2 && !selected) return [];
   const nameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
   const twice = (name: string) => folders.filter((f) => nameOf(f) === name).length > 1;
   return [
@@ -232,11 +247,31 @@ export function keepShown(selected: Set<string>, shown: string[]): Set<string> {
   return kept.length === selected.size ? selected : new Set(kept);
 }
 
-/** The count beside Select all: what is selected, or else how many rows are shown (of how many loaded). */
-export function selectionLine(selected: number, shown: number, loaded = shown): string {
-  if (selected > 0) return `${selected} of ${shown} selected`;
-  const noun = `conversation${loaded === 1 ? '' : 's'}`;
-  return shown === loaded ? `${shown} ${noun}` : `${shown} of ${loaded} ${noun}`;
+/**
+ * How many conversations the page has to show from: the loaded rows, and the engine's search hits that are older
+ * than those. Counting only the loaded ones made a broad search read "210 of 200".
+ */
+export function totalConversations(loaded: SessionRow[], hits: SessionRow[] | undefined): number {
+  return new Set([...loaded, ...(hits ?? [])].map((s) => s.id)).size;
+}
+
+/**
+ * The line beside Select all: a delete's progress while one runs, else what is selected, else how many rows are
+ * shown (of how many there are). `newest` says the list is only the newest SESSIONS_LIMIT of what is saved, so
+ * Select all is not taken to mean every conversation there is.
+ */
+export function selectionLine(o: {
+  selected: number;
+  shown: number;
+  total: number;
+  newest?: boolean;
+  deleting?: { done: number; total: number };
+}): string {
+  if (o.deleting) return `Deleting ${Math.min(o.deleting.done + 1, o.deleting.total)} of ${o.deleting.total}…`;
+  if (o.selected > 0) return `${o.selected} of ${o.shown} selected`;
+  if (o.newest) return o.shown === o.total ? `The newest ${o.total}` : `${o.shown} of newest ${o.total}`;
+  // Under a filter the line is as short as "3 of 40 selected", so the row still fits a phone with its button.
+  return o.shown === o.total ? `${o.total} conversation${o.total === 1 ? '' : 's'}` : `${o.shown} of ${o.total} shown`;
 }
 
 // ── deleting ────────────────────────────────────────────────────────────────
@@ -244,8 +279,10 @@ export function selectionLine(selected: number, shown: number, loaded = shown): 
 /** What became of each conversation a delete was asked for. */
 export interface DeleteOutcome {
   deleted: string[];
-  /** The ones the engine refused, each with its own sentence (a conversation that is open, one already gone). */
-  failed: { id: string; reason: string }[];
+  /** The ones the engine no longer had (deleted from the terminal meanwhile): the owner wanted them gone, and they are. */
+  gone: string[];
+  /** The ones the engine refused, each with its own sentence and the protocol's code for it (`busy` when it is open). */
+  failed: { id: string; reason: string; code?: string }[];
 }
 
 /**
@@ -258,31 +295,83 @@ export async function deleteEach(
   ids: string[],
   onProgress: (done: number) => void = () => {},
 ): Promise<DeleteOutcome> {
-  const outcome: DeleteOutcome = { deleted: [], failed: [] };
+  const outcome: DeleteOutcome = { deleted: [], gone: [], failed: [] };
   for (const [i, id] of ids.entries()) {
     try {
       await request('sessions.delete', { sessionIds: [id] });
       outcome.deleted.push(id);
     } catch (e) {
-      outcome.failed.push({ id, reason: e instanceof Error ? e.message : String(e) });
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === 'notFound') outcome.gone.push(id);
+      else {
+        const reason = e instanceof Error ? e.message : String(e);
+        outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
+      }
     }
     onProgress(i + 1);
   }
   return outcome;
 }
 
-/** The line after a delete: "Deleted 7. 1 could not be deleted: That conversation is open. Close it, then delete it." */
-export function deleteReport(outcome: DeleteOutcome): string {
-  const parts: string[] = [];
-  if (outcome.deleted.length) parts.push(`Deleted ${outcome.deleted.length}.`);
-  if (outcome.failed.length) {
-    const reasons = [...new Set(outcome.failed.map((f) => f.reason.trim().replace(/[.!?]?$/, '.')))];
-    parts.push(`${outcome.failed.length} could not be deleted: ${reasons.join(' ')}`);
-  }
-  return parts.join(' ');
+/** How many different reasons a delete's result spells out before it counts the rest. */
+const REASONS_SHOWN = 2;
+
+/**
+ * What a delete did, for the banner: the counts as its title ("Deleted 7. 1 could not be deleted.") and, when some
+ * stayed, why, as its description. A conversation that is open is the engine's own sentence for one and the same
+ * sentence in the plural for several; any other reason is the engine's sentence, each said once. `stillSelected`
+ * adds that the ones that stayed are still ticked, which is true after Delete selected and not after a trash can.
+ */
+export function deleteReport(
+  outcome: DeleteOutcome,
+  o: { stillSelected?: boolean } = {},
+): { title: string; description?: string } {
+  const { deleted, gone, failed } = outcome;
+  const counts: string[] = [];
+  if (deleted.length) counts.push(`Deleted ${deleted.length}.`);
+  if (gone.length) counts.push(`${gone.length} ${gone.length === 1 ? 'was' : 'were'} already gone.`);
+  if (failed.length) counts.push(`${failed.length} could not be deleted.`);
+  const title = counts.join(' ') || 'Nothing was deleted.';
+  if (!failed.length) return { title };
+  const reasons = failureReasons(failed);
+  const said = reasons.slice(0, REASONS_SHOWN);
+  const more = reasons.length - said.length;
+  if (more > 0) said.push(`And ${more} other reason${more === 1 ? '' : 's'}.`);
+  if (o.stillSelected) said.push(failed.length === 1 ? 'It is still selected.' : 'They are still selected.');
+  return { title, description: said.join(' ') };
 }
 
-/** The question a delete asks, once, before anything is removed. */
+/**
+ * Each different reason once, as a sentence, in the order met. An id the engine quoted is taken out: it means
+ * nothing to the owner, and with it every refusal would be a different sentence.
+ */
+function failureReasons(failed: DeleteOutcome['failed']): string[] {
+  const open = failed.filter((f) => f.code === 'busy').length;
+  const sentences = failed.map((f) => {
+    if (f.code === 'busy' && open > 1) return 'Those conversations are open. Close them, then delete them.';
+    const id = new RegExp(`(?<![\\w-])${f.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g');
+    return f.reason
+      .replace(id, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[.!?]?$/, '.');
+  });
+  return [...new Set(sentences)];
+}
+
+/** How many conversations a delete's question names before it counts the rest. */
+const NAMES_ASKED = 3;
+
+/** A title as a delete's question quotes it: cut, so three of them still fit a dialog on a phone. */
+function quoted(session: Pick<SessionRow, 'title'>): string {
+  const name = sessionName(session);
+  return `“${name.length > 40 ? `${name.slice(0, 39)}…` : name}”`;
+}
+
+/**
+ * The question a delete asks, once, before anything is removed. One conversation is named whole; several are named
+ * by the first three and a count of the rest, so the owner can see they ticked what they meant to.
+ */
 export function confirmText(sessions: Pick<SessionRow, 'title'>[]): {
   title: string;
   description: string;
@@ -295,9 +384,12 @@ export function confirmText(sessions: Pick<SessionRow, 'title'>[]): {
       cancel: 'Keep it',
     };
   }
+  const names = sessions.slice(0, NAMES_ASKED).map(quoted);
+  const more = sessions.length - names.length;
+  const last = more > 0 ? `${more} more` : names.pop();
   return {
     title: `Delete ${sessions.length} conversations for good?`,
-    description: 'They cannot be brought back.',
+    description: `${names.join(', ')} and ${last} cannot be brought back.`,
     cancel: 'Keep them',
   };
 }
