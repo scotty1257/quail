@@ -4,7 +4,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
-import { type Activity, activityIsRunning, activitySummary, currentStep, foldActivity } from '../activity';
+import { type Activity, activityPhase, activitySummary, currentStep, foldActivity } from '../activity';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
@@ -102,7 +102,7 @@ export function Transcript({
   };
   return (
     <ol className="transcript" ref={list}>
-      <Rows rows={fold ? foldActivity(blocks) : blocks} drawing={drawing} />
+      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} />
     </ol>
   );
 }
@@ -171,29 +171,42 @@ function LiveActivity({ text }: { text: string }): ReactNode {
   );
 }
 
-/**
- * One turn's steps as a single line (chat and ask). While the turn runs it names the step at work; once the answer
- * arrives it is a summary of what was done, with anything that failed, was declined or was stopped said in the
- * error colour. It is a disclosure like a tool row, closed until the owner opens it, and opened it shows the steps
- * as the transcript draws them unfolded (a lone thought as its text).
- */
-function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Drawing }): ReactNode {
-  const running = activityIsRunning(activity, drawing.live);
-  const summary = activitySummary(activity.steps);
-  const title = running ? (
-    <LiveActivity text={currentStep(activity.steps)} />
-  ) : (
+/** A done line's words: what the steps did, then what failed (as an error), then what the owner declined or stopped. */
+function ActivitySummary({ steps }: { steps: Activity['steps'] }): ReactNode {
+  const { text, failed, unrun } = activitySummary(steps);
+  return (
     <span className="activity-text">
-      {summary.text}
-      {summary.text && summary.trouble ? ', ' : ''}
-      {summary.trouble && <span className="activity-trouble">{summary.trouble}</span>}
+      {text}
+      {text && failed ? ', ' : ''}
+      {failed && <span className="activity-trouble">{failed}</span>}
+      {(text || failed) && unrun ? ', ' : ''}
+      {unrun}
     </span>
   );
+}
+
+/**
+ * One turn's steps as a single line (chat and ask). While the turn runs it names the step at work; while an approval
+ * waits it stands still and says so, since then it is the owner who is deciding; once the answer arrives it is a
+ * summary of what was done, with anything that failed in the error colour. It is a disclosure like a tool row,
+ * closed until the owner opens it, and opened it shows the steps as the transcript draws them unfolded (a lone
+ * thought as its text).
+ */
+function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Drawing }): ReactNode {
+  const phase = activityPhase(activity, drawing.live);
+  const title =
+    phase === 'running' ? (
+      <LiveActivity text={currentStep(activity.steps)} />
+    ) : phase === 'waiting' ? (
+      <span className="activity-text">Waiting for your answer</span>
+    ) : (
+      <ActivitySummary steps={activity.steps} />
+    );
   // A turn that only thought opens straight to the thought: a "Thought" row inside would be a second thing to open.
   const only = activity.steps.length === 1 ? activity.steps[0] : undefined;
   return (
     <Collapsible
-      className={`activity activity-${running ? 'running' : 'done'}`}
+      className={`activity activity-${phase}`}
       chevronPosition="start"
       defaultIsOpen={false}
       trigger={<span className="activity-title">{title}</span>}

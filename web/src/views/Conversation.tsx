@@ -3,7 +3,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { foldsActivity } from '../activity';
+import { foldsActivity, hasRunningActivity } from '../activity';
 import { answerError } from '../approval';
 import { showsBusyLine } from '../busy';
 import type { Connection, EventFrame } from '../connection';
@@ -101,9 +101,14 @@ export function Conversation({
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
-  const busyLine = showsBusyLine({ busy: state.status.busy, approvalWaiting, awaiting: state.awaiting, blocks }) && (
-    <BusyLine turn={turns} />
-  );
+  const fold = foldsActivity(state.status.mode);
+  const busyLine = showsBusyLine({
+    busy: state.status.busy,
+    approvalWaiting,
+    awaiting: state.awaiting,
+    activityRunning: fold && hasRunningActivity(blocks, state.status.busy),
+    blocks,
+  }) && <BusyLine turn={turns} />;
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   return (
@@ -186,7 +191,7 @@ export function Conversation({
                 blocks={blocks}
                 onAnswer={answer}
                 lastOutput={state.lastOutput}
-                fold={foldsActivity(state.status.mode)}
+                fold={fold}
                 live={state.status.busy}
                 actionsFor={actionsFor}
                 onError={setError}

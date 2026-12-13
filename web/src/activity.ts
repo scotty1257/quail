@@ -1,7 +1,8 @@
 import type { Block } from '../../src/interaction/blocks';
+import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 
 /**
- * What a turn does on the way to its answer: a thought, a tool call, or words said before a tool call ("Let me
+ * What a turn does on the way to its answer: a thought, a tool call, or an aside said before a tool call ("Let me
  * look.").
  */
 export type Step = Extract<Block, { kind: 'thinking' | 'tool' | 'assistant' }>;
@@ -19,6 +20,8 @@ export interface Activity {
   latest: boolean;
   /** Words that are shown follow the last step: the answer has started to arrive. */
   answered: boolean;
+  /** An approval of the turn has no answer yet: quail is waiting for the owner. */
+  waiting: boolean;
 }
 
 /**
@@ -40,29 +43,64 @@ function turns(blocks: Block[]): Block[][] {
   return out;
 }
 
-const hasWords = (block: Block): boolean => block.kind === 'assistant' && block.text.trim() !== '';
+type Reply = Extract<Block, { kind: 'assistant' }>;
+const isReply = (block: Block): block is Reply => block.kind === 'assistant';
 
 /**
- * Whether a block is a step on the way to the answer. Thoughts and tool calls always are. A reply is one when it
- * led to a tool call: it says so itself (a live reply lists its calls), or a tool call follows it in the turn (a
- * conversation reopened from its save has no lists, only the order). Words nothing follows are the answer, or what
- * quail had said when it was interrupted, and are shown.
+ * A reply with something of its own to read. The note the engine ends an interrupted reply with does not count: a
+ * conversation reopened from its save has that note as a reply of its own after the tool call that was cut off.
  */
-function isStep(block: Block, index: number, lastTool: number): block is Step {
-  if (block.kind === 'thinking' || block.kind === 'tool') return true;
-  return block.kind === 'assistant' && (block.toolCalls.length > 0 || index < lastTool);
+const saysSomething = (block: Block): block is Reply =>
+  isReply(block) && block.text.trim() !== '' && block.text.trim() !== INTERRUPTED_NOTE;
+
+/** The longest aside: about three lines of the reading column. Longer than this, a reply is worth reading. */
+const ASIDE_MAX = 240;
+
+/** A blank line, a heading, a list item, a code fence or a table row: the marks of a reply with structure. */
+const STRUCTURE = /\n[ \t]*\n|^[ \t]*(#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|```|~~~|\|)/m;
+
+/**
+ * Whether words said before a tool call are an aside ("Let me look at the report.") and not an answer: one short
+ * paragraph with no heading, list, code block or table. A model can answer in full and call a tool in the same
+ * message (the answer, then "save a note"), and that answer must never be folded away as a step.
+ */
+export function isNarration(text: string): boolean {
+  const words = text.trim();
+  return words !== '' && words.length <= ASIDE_MAX && !STRUCTURE.test(words);
+}
+
+/**
+ * The replies of one turn that are steps on the way to its answer. A reply is one when it led to a tool call (it
+ * says so itself: a live reply lists its calls; or a tool call follows it in the turn: a conversation reopened from
+ * its save has no lists, only the order) and has no words or only an aside. When the turn is over and nothing else
+ * of it says anything, its last aside is what quail had to say (the turn was interrupted, or the reply after the
+ * tool call was empty), so that one is not a step. While the turn runs, the answer may still be on its way.
+ */
+function asidesOf(turn: Block[], running: boolean): Reply[] {
+  const lastTool = turn.findLastIndex((b) => b.kind === 'tool');
+  const asides = turn.filter(
+    (b, i): b is Reply =>
+      isReply(b) && (b.toolCalls.length > 0 || i < lastTool) && (b.text.trim() === '' || isNarration(b.text)),
+  );
+  if (running || turn.some((b) => saysSomething(b) && !asides.includes(b))) return asides;
+  const last = asides.findLast(saysSomething);
+  return asides.filter((b) => b !== last);
 }
 
 /**
  * The transcript with each turn's steps folded into one activity line, placed where the turn's first step was.
- * Everything else keeps its place: the owner's message, the answer, and the rows that are never folded (an approval
- * card, a notice, the plan, compaction, an escalation). A turn with no steps is returned as it is.
+ * Thoughts and tool calls are always steps; a reply is one when it is an aside before a tool call (see asidesOf).
+ * Everything else keeps its place: the owner's message, the answer (also one that called a tool), and the rows that
+ * are never folded (an approval card, a notice, the plan, compaction, an escalation). A turn with no steps is
+ * returned as it is. `live` says a turn is running, which can only be the newest.
  */
-export function foldActivity(blocks: Block[]): (Block | Activity)[] {
+export function foldActivity(blocks: Block[], live = false): (Block | Activity)[] {
   const all = turns(blocks);
   return all.flatMap((turn, t) => {
-    const lastTool = turn.findLastIndex((b) => b.kind === 'tool');
-    const steps = turn.filter((b, i): b is Step => isStep(b, i, lastTool));
+    const latest = t === all.length - 1;
+    const asides = asidesOf(turn, live && latest);
+    const isStep = (b: Block): b is Step => b.kind === 'thinking' || b.kind === 'tool' || asides.includes(b as Reply);
+    const steps = turn.filter(isStep);
     if (steps.length === 0) return turn;
     const lastStep = turn.lastIndexOf(steps[steps.length - 1]);
     const activity: Activity = {
@@ -70,13 +108,14 @@ export function foldActivity(blocks: Block[]): (Block | Activity)[] {
       id: `activity:${steps[0].id}`,
       turnId: steps[0].turnId,
       steps,
-      latest: t === all.length - 1,
-      answered: turn.slice(lastStep + 1).some(hasWords),
+      latest,
+      answered: turn.slice(lastStep + 1).some(saysSomething),
+      waiting: turn.some((b) => b.kind === 'approval' && b.answer === undefined),
     };
     const rows: (Block | Activity)[] = [];
     for (const block of turn) {
       if (block === steps[0]) rows.push(activity);
-      else if (!steps.includes(block as Step)) rows.push(block);
+      else if (!isStep(block)) rows.push(block);
     }
     return rows;
   });
@@ -86,12 +125,23 @@ type ToolStep = Extract<Step, { kind: 'tool' }>;
 const isTool = (step: Step): step is ToolStep => step.kind === 'tool';
 
 /**
- * Whether an activity line is running: a turn is live, the line is that turn's, and the answer has not started. A
- * step that waits for an approval keeps it running, since the card is drawn after the line and nothing has been
- * answered. Once it is not running the line reads as a summary.
+ * What an activity line is doing. Only the newest turn's line, while a turn is live, is anything but done:
+ * `waiting` while an approval of the turn has no answer (quail is not working then, the owner is deciding), and
+ * `running` until the answer starts to arrive. A line that is done reads as a summary.
  */
-export function activityIsRunning(activity: Activity, live: boolean): boolean {
-  return live && activity.latest && !activity.answered;
+export function activityPhase(activity: Activity, live: boolean): 'running' | 'waiting' | 'done' {
+  if (!live || !activity.latest) return 'done';
+  if (activity.waiting) return 'waiting';
+  return activity.answered ? 'done' : 'running';
+}
+
+/**
+ * Whether a folded transcript has a running activity line. That line is animated, so the page hides its busy line
+ * then: one thing moves, not two.
+ */
+export function hasRunningActivity(blocks: Block[], live: boolean): boolean {
+  if (!live) return false;
+  return foldActivity(blocks, live).some((row) => row.kind === 'activity' && activityPhase(row, live) === 'running');
 }
 
 /**
@@ -126,35 +176,42 @@ function deeds(tools: ToolStep[]): string[] {
   return out;
 }
 
-/**
- * What went wrong among the steps, in the engine's own terms: a declined approval ends its tool call with the
- * summary "declined", and one stopped before it ran with "interrupted". A step still marked running in a line that
- * is no longer running was cut off with its turn.
- */
-function trouble(tools: ToolStep[]): string | undefined {
-  const failed = tools.filter((t) => t.state === 'error' && t.summary !== 'declined' && t.summary !== 'interrupted');
-  const declined = tools.filter((t) => t.state === 'error' && t.summary === 'declined');
-  const stopped = tools.filter((t) => t.state === 'running' || (t.state === 'error' && t.summary === 'interrupted'));
-  const steps = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
-  const parts = [
-    steps(failed.length, 'failed'),
-    steps(declined.length, 'declined'),
-    steps(stopped.length, 'stopped'),
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(', ') : undefined;
-}
+const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
 
 /**
  * The line's words once the turn has its answer: what the steps did ("Searched the web 3 times, read 2 pages"), or
  * "Thought for a moment" when no tool was called. Only a step that finished counts as done: a page that failed to
- * load or was declined was not read. `trouble` says what failed, was declined or was stopped, so the line shows it
- * without being opened; `text` is empty when that is all there is to say.
+ * load or was declined was not read, so `text` is empty when nothing finished.
+ *
+ * What did not finish is said beside it, so the closed line shows it. `failed` is what went wrong on its own and is
+ * drawn as an error. `unrun` is what the owner did: a declined approval ends its tool call with the summary
+ * "declined", and a call stopped before it ran with "interrupted" (a step still marked running in a line that is no
+ * longer running was cut off with its turn); those are no error, so they are drawn like the rest of the line.
  */
-export function activitySummary(steps: Step[]): { text: string; trouble?: string } {
+export function activitySummary(steps: Step[]): { text: string; failed?: string; unrun?: string } {
   const tools = steps.filter(isTool);
   if (tools.length === 0) return { text: 'Thought for a moment' };
   const said = deeds(tools.filter((t) => t.state === 'done')).join(', ');
-  const text = said === '' ? '' : said[0].toUpperCase() + said.slice(1);
-  const wrong = trouble(tools);
-  return wrong === undefined ? { text } : { text, trouble: wrong };
+  const count = (test: (t: ToolStep) => boolean) => tools.filter(test).length;
+  const failed = stepsThat(
+    count((t) => t.state === 'error' && t.summary !== 'declined' && t.summary !== 'interrupted'),
+    'failed',
+  );
+  const unrun = [
+    stepsThat(
+      count((t) => t.state === 'error' && t.summary === 'declined'),
+      'declined',
+    ),
+    stepsThat(
+      count((t) => t.state === 'running' || (t.state === 'error' && t.summary === 'interrupted')),
+      'stopped',
+    ),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return {
+    text: said === '' ? '' : said[0].toUpperCase() + said.slice(1),
+    ...(failed ? { failed } : {}),
+    ...(unrun ? { unrun } : {}),
+  };
 }

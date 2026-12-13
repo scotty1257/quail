@@ -310,10 +310,72 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(out).toContain('aria-expanded="false"');
     // The same blocks with no turn running are a summary, with the cut-off step said.
     const stopped = draw(running, { fold: true, live: false });
-    expect(stopped).toContain(
-      '<span class="activity-text"><span class="activity-trouble">1 step stopped</span></span>',
-    );
+    expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
     expect(stopped).not.toMatch(/activity-title[^/]*twinkle/);
+  });
+
+  it("draws the owner's own acts (declined, stopped) like the rest of the line, and only a failure as an error", () => {
+    const failed = page('p9', 'https://council.example.org', { state: 'error', summary: 'HTTP 503' });
+    const declined = page('p8', 'https://example.org/private', { state: 'error', summary: 'declined' });
+    const out = draw([
+      FIXTURES.user,
+      search('s9', 'hedgerows'),
+      failed,
+      declined,
+      words('w9', 'Two pages I could not read.'),
+    ]);
+    expect(out).toContain(
+      '<span class="activity-text">Searched the web, <span class="activity-trouble">1 step failed</span>, 1 step declined</span>',
+    );
+    expect(count(out, 'activity-trouble')).toBe(1);
+  });
+
+  it('stands still and says it is waiting while an approval has no answer, then runs again', () => {
+    const fetching = page('p1', 'https://example.org/private', { state: 'running', summary: undefined });
+    const card = { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block;
+    const asking = draw([FIXTURES.user, fetching, card], { fold: true, live: true });
+    expect(asking).toContain('activity activity-waiting');
+    expect(asking).toContain(
+      '<span class="activity-title"><span class="activity-text">Waiting for your answer</span></span>',
+    );
+    // The line itself is still; the step inside it (closed) is the one still running.
+    expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toMatch(/twinkle|shimmer/);
+    const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { fold: true, live: true });
+    expect(allowed).toContain('activity activity-running');
+    expect(allowed).toContain('<span class="sr-only">Reading https://example.org/private</span>');
+  });
+
+  it('keeps an answer that also called a tool outside the line, with its Copy, while the turn runs and after', () => {
+    const plan = 'Here is the plan.\n\n1. Monday: census.\n2. Tuesday: hedgerows.';
+    const note = step({ id: 'n1', callId: 'n1', name: 'notes', label: 'add', summary: 'saved' });
+    const blocks = [FIXTURES.user, words('w1', plan, ['notes']), note, words('w2', 'Noted.')];
+    for (const live of [true, false]) {
+      const out = draw(blocks, { fold: true, live });
+      expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
+        'user',
+        'assistant',
+        'activity',
+        'assistant',
+      ]);
+      expect(out).toContain('<span class="activity-text">Used notes</span>');
+      const steps = out.slice(out.indexOf('<ol class="activity-steps">'), out.indexOf('</ol>'));
+      expect(steps).not.toContain('Monday: census');
+      expect(out).toContain('Monday: census');
+    }
+  });
+
+  it('shows what quail had said when an interrupted turn has no other words', () => {
+    const aside = words('w1', 'Coveys are up 12%. Let me check the rest.', ['web_search']);
+    const cut = search('s1', 'quail census', { state: 'error', summary: 'interrupted' });
+    const running = draw([FIXTURES.user, aside, { ...cut, state: 'running' } as Block], { fold: true, live: true });
+    expect(rowKinds(running.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity']);
+    const stopped = draw([FIXTURES.user, aside, cut], { fold: true, live: false });
+    expect(rowKinds(stopped.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
+      'user',
+      'assistant',
+      'activity',
+    ]);
+    expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
   });
 
   it('says "Thinking…" for a thought, without opening it', () => {

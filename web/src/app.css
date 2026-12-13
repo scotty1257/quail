@@ -1489,9 +1489,14 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
-/* A step that failed, was declined or was stopped shows in the closed line, in words and in the error colour. */
+/*
+ * A step that failed shows in the closed line, in words and in the error colour, at the weight a failed tool row's
+ * detail has: lighter than the line, so a line that is only "1 step failed" does not shout over the answer under it.
+ * A step the owner declined or stopped is his own act and is drawn like the rest of the line.
+ */
 .activity-trouble {
   color: var(--color-text-error);
+  font-weight: var(--font-weight-normal);
 }
 
 /* The opened steps: the transcript's own rows, stood in under the line's words so they read as belonging to it. */

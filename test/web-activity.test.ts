@@ -6,11 +6,13 @@ import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import {
   type Activity,
-  activityIsRunning,
+  activityPhase,
   activitySummary,
   currentStep,
   foldActivity,
   foldsActivity,
+  hasRunningActivity,
+  isNarration,
 } from '../web/src/activity';
 
 let n = 0;
@@ -188,7 +190,7 @@ describe('folding a turn into one activity line', () => {
     const streaming = [user(), said('Let me look.', { streaming: true })];
     expect(kinds(foldActivity(streaming))).toEqual(['user', 'assistant']);
     const finished = [streaming[0], said('Let me look.', { toolCalls: ['web_search'] })];
-    expect(kinds(foldActivity(finished))).toEqual(['user', 'activity']);
+    expect(kinds(foldActivity(finished, true))).toEqual(['user', 'activity']);
   });
 
   it('folds a resumed conversation the same way, though its replay has no thoughts and no tool-call lists', () => {
@@ -251,26 +253,27 @@ describe("the line's summary, once the answer has arrived", () => {
     expect(activitySummary([search('a'), ...steps])).toEqual({ text: 'Searched the web, used 3 other tools' });
   });
 
-  it('says when a step failed, was declined or was stopped, and counts only what was done as done', () => {
+  it('says when a step failed, apart from one the owner declined or stopped, and counts only what was done', () => {
     const failed = read('https://example.org/down', { state: 'error', summary: 'HTTP 503' });
-    expect(activitySummary([search('a'), failed])).toEqual({ text: 'Searched the web', trouble: '1 step failed' });
+    expect(activitySummary([search('a'), failed])).toEqual({ text: 'Searched the web', failed: '1 step failed' });
     const declined = read('https://example.org/private', { state: 'error', summary: 'declined' });
     const stopped = search('b', { state: 'error', summary: 'interrupted' });
     expect(activitySummary([read('x'), failed, { ...failed, id: 'again' }, declined, stopped])).toEqual({
       text: 'Read 1 page',
-      trouble: '2 steps failed, 1 step declined, 1 step stopped',
+      failed: '2 steps failed',
+      unrun: '1 step declined, 1 step stopped',
     });
   });
 
   it('has only the trouble to say when no step was done: a page that was never read is not "read"', () => {
     const declined = read('https://example.org/private', { state: 'error', summary: 'declined' });
-    expect(activitySummary([thought(), declined])).toEqual({ text: '', trouble: '1 step declined' });
+    expect(activitySummary([thought(), declined])).toEqual({ text: '', unrun: '1 step declined' });
   });
 
   it('counts a step still marked running after its turn ended as stopped', () => {
     expect(activitySummary([search('a'), search('b', { state: 'running', summary: undefined })])).toEqual({
       text: 'Searched the web',
-      trouble: '1 step stopped',
+      unrun: '1 step stopped',
     });
   });
 });
@@ -303,34 +306,127 @@ describe('the step the line names while the turn runs', () => {
   });
 });
 
-describe('whether the line is running', () => {
-  const line = (blocks: Block[]) => only(foldActivity(blocks));
+describe('whether the line is running, waiting or done', () => {
+  const line = (blocks: Block[], live = true) => only(foldActivity(blocks, live));
 
   it('runs while a turn is live and nothing of it follows its steps yet', () => {
     const blocks = [user(), thought(), search('a')];
-    expect(activityIsRunning(line(blocks), true)).toBe(true);
-    expect(activityIsRunning(line(blocks), false)).toBe(false);
+    expect(activityPhase(line(blocks), true)).toBe('running');
+    expect(activityPhase(line(blocks, false), false)).toBe('done');
   });
 
   it('reads as a summary as soon as the answer starts to arrive', () => {
     const blocks = [user(), thought(), search('a'), said('The count', { streaming: true })];
-    expect(activityIsRunning(line(blocks), true)).toBe(false);
+    expect(activityPhase(line(blocks), true)).toBe('done');
   });
 
-  it('still runs while a step waits for an approval, which is drawn after it', () => {
-    const blocks = [user(), read('https://example.org/private', { state: 'running' }), approval()];
-    expect(activityIsRunning(line(blocks), true)).toBe(true);
+  it('waits while an approval of its turn has no answer, and runs again once it has one', () => {
+    const asking = [user(), read('https://example.org/private', { state: 'running' }), approval()];
+    expect(activityPhase(line(asking), true)).toBe('waiting');
+    const allowed = [...asking.slice(0, 2), approval('yes')];
+    expect(activityPhase(line(allowed), true)).toBe('running');
   });
 
-  it("never runs for an earlier turn's line, whatever state its steps were left in", () => {
+  it("is done for an earlier turn's line, whatever state its steps and approvals were left in", () => {
     const blocks = [
       user('one', 't1'),
       search('a', { state: 'running' }),
+      approval(),
       user('two', 't2'),
       { ...thought(true), turnId: 't2' },
     ];
-    const [first, second] = activities(foldActivity(blocks));
-    expect(activityIsRunning(first, true)).toBe(false);
-    expect(activityIsRunning(second, true)).toBe(true);
+    const [first, second] = activities(foldActivity(blocks, true));
+    expect(activityPhase(first, true)).toBe('done');
+    expect(activityPhase(second, true)).toBe('running');
+  });
+
+  it('tells the page whether any line is running, so only one thing on it moves', () => {
+    expect(hasRunningActivity([user(), thought(true)], true)).toBe(true);
+    expect(hasRunningActivity([user(), thought(true)], false)).toBe(false);
+    // Nothing of the turn yet: no line, so the busy line is what says quail is working.
+    expect(hasRunningActivity([user()], true)).toBe(false);
+    expect(hasRunningActivity([user(), search('a'), said('The count', { streaming: true })], true)).toBe(false);
+    expect(hasRunningActivity([user(), read('x', { state: 'running' }), approval()], true)).toBe(false);
+  });
+});
+
+const PLAN = [
+  'Here is the full plan for the week.',
+  '',
+  '1. Monday: census.',
+  '2. Tuesday: hedgerows.',
+  '3. Wednesday: report.',
+].join('\n');
+const MARKER = '[Interrupted by the user — stop here unless asked to continue.]';
+
+describe('words said before a tool call: a short aside folds, an answer does not', () => {
+  it('takes one short paragraph for an aside', () => {
+    expect(isNarration('Let me look.')).toBe(true);
+    expect(isNarration('  I will check the report and the council page before I answer.\n')).toBe(true);
+    expect(isNarration('x'.repeat(240))).toBe(true);
+  });
+
+  it('takes anything longer or with structure for an answer', () => {
+    expect(isNarration('x'.repeat(241))).toBe(false);
+    expect(isNarration('First paragraph.\n\nSecond paragraph.')).toBe(false);
+    expect(isNarration('## What changed')).toBe(false);
+    expect(isNarration('Steps:\n- one\n- two')).toBe(false);
+    expect(isNarration('Steps:\n1. one\n2. two')).toBe(false);
+    expect(isNarration('Run `npm test`:\n```sh\nnpm test\n```')).toBe(false);
+    expect(isNarration('| a | b |\n| - | - |')).toBe(false);
+    expect(isNarration('')).toBe(false);
+  });
+
+  it('keeps an answer that also called a tool as a row of its own, in order', () => {
+    const blocks = [user(), said(PLAN, { toolCalls: ['notes'] }), tool('notes', 'add'), said('Noted.')];
+    const rows = foldActivity(blocks);
+    expect(kinds(rows)).toEqual(['user', 'assistant', 'activity', 'assistant']);
+    expect(rows[1]).toBe(blocks[1]);
+    expect(only(rows).steps).toEqual([blocks[2]]);
+    // While the turn runs too: the answer never disappears when its tool call starts.
+    expect(kinds(foldActivity(blocks.slice(0, 3), true))).toEqual(['user', 'assistant', 'activity']);
+  });
+
+  it('keeps the answer when the reply after its tool call was empty', () => {
+    const notice: Block = { id: id(), kind: 'notice', turnId: 't1', text: 'small sent an empty reply.', ends: true };
+    const answer = said('The answer is 42, and here is why: it is the product of six and seven.', {
+      toolCalls: ['now'],
+    });
+    const rows = foldActivity([user(), answer, tool('now', ''), notice]);
+    expect(kinds(rows)).toEqual(['user', 'assistant', 'activity', 'notice']);
+    expect(rows[1]).toBe(answer);
+  });
+
+  it('shows the last aside of a turn that ended with no other words: what quail had found is not hidden', () => {
+    const aside = said('I found the first half: coveys are up 12%. Let me check the rest.', { toolCalls: ['now'] });
+    const blocks = [user(), thought(), said('Let me look.', { toolCalls: ['web_search'] }), search('a'), aside];
+    const stopped = [...blocks, tool('now', '', { state: 'error', summary: 'interrupted' })];
+    const rows = foldActivity(stopped);
+    expect(kinds(rows)).toEqual(['user', 'activity', 'assistant']);
+    expect(rows[2]).toBe(aside);
+    // The earlier aside stays a step, and the line keeps the steps either side of the words it gave up.
+    expect(only(rows).steps.map((x) => x.kind)).toEqual(['thinking', 'assistant', 'tool', 'tool']);
+  });
+
+  it('keeps that aside folded while the turn still runs, since the answer may be on its way', () => {
+    const aside = said('Let me check the rest.', { toolCalls: ['now'] });
+    const blocks = [user(), aside, tool('now', '', { state: 'running' })];
+    expect(kinds(foldActivity(blocks, true))).toEqual(['user', 'activity']);
+    expect(kinds(foldActivity(blocks, false))).toEqual(['user', 'assistant', 'activity']);
+    // Only the newest turn can be running.
+    const later = [...blocks, user('next', 't2')];
+    expect(kinds(foldActivity(later, true))).toEqual(['user', 'assistant', 'activity', 'user']);
+  });
+
+  it("does not count the engine's interruption marker as words, in a conversation reopened from its save", () => {
+    const aside = said('I found the first half. Let me check the rest.');
+    const rows = foldActivity([user(), aside, tool('now', '', { summary: 'earlier' }), said(MARKER)]);
+    expect(kinds(rows)).toEqual(['user', 'assistant', 'activity', 'assistant']);
+    expect(rows[1]).toBe(aside);
+  });
+
+  it('still folds an aside when the answer follows', () => {
+    const rows = foldActivity([user(), said('Let me look.', { toolCalls: ['web_search'] }), search('a'), said('Yes.')]);
+    expect(kinds(rows)).toEqual(['user', 'activity', 'assistant']);
   });
 });

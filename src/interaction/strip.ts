@@ -42,3 +42,9 @@ export function isHarnessMessage(content: string): boolean {
 export function harnessNoteLine(content: string): string {
   return content.replace(LEADING_SUMMARY, '').split('\n')[0];
 }
+
+/**
+ * What the session ends an interrupted reply with, so the model knows it was cut off (see the agent loop's
+ * `finally`). A reply that is only this note says nothing of its own, which a client folding a turn needs to know.
+ */
+export const INTERRUPTED_NOTE = '[Interrupted by the user — stop here unless asked to continue.]';

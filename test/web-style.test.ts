@@ -643,6 +643,10 @@ describe('the browser stylesheet', () => {
 
     it('says trouble in the error colour, and stands the opened steps in under the words', () => {
       expect(declared('.activity-trouble', 'color')).toBe('var(--color-text-error)');
+      // Lighter than the line's own weight, as a failed tool row's detail is, so it does not read harsher than the
+      // answer under it.
+      expect(declared('.activity-trouble', 'font-weight')).toBe('var(--font-weight-normal)');
+      expect(declared('.activity > .astryx-collapsible-trigger', 'font-weight')).toBe('var(--font-weight-medium)');
       expect(declared('.activity-steps', 'list-style')).toBe('none');
       expect(declared('.activity-steps', 'padding')).toMatch(/var\(--spacing-6\)$/);
       expect(declared('.activity-steps > li', 'min-width')).toBe('0');

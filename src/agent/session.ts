@@ -17,6 +17,7 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
+import { INTERRUPTED_NOTE } from '../interaction/strip';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
@@ -852,7 +853,7 @@ export class Session {
       if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
         this.messages.push({
           role: 'assistant',
-          content: `${state.partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim(),
+          content: `${state.partial.trim()}\n\n${INTERRUPTED_NOTE}`.trim(),
         });
       }
       if (state.escalated && this.config.models.heavy !== startModel) {

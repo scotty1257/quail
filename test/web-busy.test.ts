@@ -65,8 +65,22 @@ describe('when the busy line shows', () => {
     streaming,
     toolCalls,
   });
-  const shows = (blocks: Block[], o: { busy?: boolean; approvalWaiting?: boolean; awaiting?: boolean } = {}) =>
-    showsBusyLine({ busy: true, approvalWaiting: false, awaiting: false, blocks, ...o });
+  const shows = (
+    blocks: Block[],
+    o: { busy?: boolean; approvalWaiting?: boolean; awaiting?: boolean; activityRunning?: boolean } = {},
+  ) => showsBusyLine({ busy: true, approvalWaiting: false, awaiting: false, activityRunning: false, blocks, ...o });
+
+  it('hides while an activity line is running (chat and ask): that line moves, and one moving line is enough', () => {
+    expect(shows([user, thinking], { activityRunning: true })).toBe(false);
+    expect(shows([user, thinking, tool], { activityRunning: true })).toBe(false);
+    // Also between steps, when a new model request is out: the line says "Thinking…" then.
+    expect(shows([user, thinking, tool], { activityRunning: true, awaiting: true })).toBe(false);
+  });
+
+  it('still shows before the first step of a folded turn, when no line exists yet', () => {
+    expect(shows([user], { activityRunning: false, awaiting: true })).toBe(true);
+    expect(shows([user], { activityRunning: false })).toBe(true);
+  });
 
   it('shows while quail waits for the first token, thinks or runs a tool', () => {
     expect(shows([], { awaiting: true })).toBe(true);
