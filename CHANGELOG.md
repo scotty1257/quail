@@ -61,6 +61,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- `/rewind` and `/retry` no longer delete a file that was on disk at the checkpoint but not in it (a repository with no commit whose `.git` quail removed, a file git could not read, an ignored file whose rule was removed): only files created after the checkpoint are deleted, and the report names what it kept and why.
+- Files over 50 MB stay out of checkpoints at every step of a turn, not only the first, and quail says which it left out.
+- `/rewind` and `/retry` name a nested repository only when it has work a rewind could not put back, not after every rewind; a folder renamed only in case is recognised as the same folder.
+- What `/rewind` lists after a rewind reads as separate blocks, and a file name with a backtick, a line break or an escape sequence can no longer break the report.
 - More for damaged conversations: they are marked "Its saved messages are damaged and cannot be read." wherever conversations are listed (the Conversations page, `quail sessions list`, `/resume`, `/sessions <words>`); the command the message tells you to run can be copied as it is; Continue on a project whose newest conversation is damaged names it; a conversation whose saved tool calls cannot be read counts as damaged, and a conversation the engine refuses to open gives the engine's reason instead of "No conversation has that session id".
 - Opening a running conversation by the start of its id joins it; it no longer starts a second engine and strands the first window.
 - Deleting or pruning a conversation also removes its leftover memory-capture record.
