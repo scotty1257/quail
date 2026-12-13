@@ -110,17 +110,6 @@ export function Loading({ text }: { text: string }) {
   return <Spinner label={text} aria-label={text} />;
 }
 
-/** A field with its name shown beside it, which stays visible while the owner types (a placeholder does not). */
-export function InlineField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the control is `children`, wrapped by the label, which Biome can't see
-    <label className="field-inline">
-      <span className="field-label">{label}</span>
-      {children}
-    </label>
-  );
-}
-
 /** Runs an action and says it is pending: a promise of its result, or undefined when one was already running. */
 export type RunPending = <T>(action: () => Promise<T>) => Promise<T | undefined>;
 
