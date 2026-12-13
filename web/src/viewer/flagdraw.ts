@@ -27,9 +27,11 @@ const INK = 'rgba(20, 22, 28, 0.9)';
 const HIDDEN_ALPHA = 0.55;
 
 /**
- * Paints `flags` (in layout units) at `ratio` canvas pixels per unit: boxes first, then leaders, then pins. A leader
- * that has to cross another flag's box (a crowded picture) then shows over it, rather than seeming to end at the wrong
- * box; pins stay on top so none is lost under a box laid over the part.
+ * Paints `flags` (in layout units) at `ratio` canvas pixels per unit: leaders first, then boxes, then pins. The
+ * layout keeps leaders out of other boxes whenever it has room; where a crowded picture leaves one crossing a box, it
+ * goes under the box. That is the lesser evil: a line struck through a note makes the note unreadable, while a leader
+ * that passes under a box and comes out the other side can still be followed. Pins stay on top so none is lost under
+ * a box laid over the part.
  */
 export function drawFlags(ctx: CanvasRenderingContext2D, flags: readonly FlagBox[], ratio: number): void {
   ctx.save();
@@ -37,6 +39,15 @@ export function drawFlags(ctx: CanvasRenderingContext2D, flags: readonly FlagBox
   ctx.font = flagFont(ratio);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
+  for (const f of flags) {
+    const end = leaderEnd(f);
+    style(ctx, f, ratio);
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(f.pin.x * ratio, f.pin.y * ratio);
+    ctx.lineTo(end.x * ratio, end.y * ratio);
+    ctx.stroke();
+  }
   for (const f of flags) {
     style(ctx, f, ratio);
     const { x, y, width, height } = f.box;
@@ -51,15 +62,6 @@ export function drawFlags(ctx: CanvasRenderingContext2D, flags: readonly FlagBox
       const middle = y + FLAG_PADDING + (i + 0.5) * FLAG_LINE_HEIGHT;
       ctx.fillText(line, (x + FLAG_PADDING) * ratio, middle * ratio);
     });
-  }
-  for (const f of flags) {
-    const end = leaderEnd(f);
-    style(ctx, f, ratio);
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.moveTo(f.pin.x * ratio, f.pin.y * ratio);
-    ctx.lineTo(end.x * ratio, end.y * ratio);
-    ctx.stroke();
   }
   for (const f of flags) {
     style(ctx, f, ratio);

@@ -9,12 +9,14 @@ import {
   flagBoxesToAvoid,
   flagPins,
   layoutFlags,
+  leaderCrossings,
   leaderEnd,
+  leaderOf,
   outlineOf,
   wrapFlagText,
 } from '../web/src/viewer/flaglayout';
-import { placeTags } from '../web/src/viewer/labels';
-import { FLAG_TEXT_LIMIT, FlagBar, flagSave } from '../web/src/views/FlagBar';
+import { placeTags, segmentHitsRect } from '../web/src/viewer/labels';
+import { cancelOnEscape, FLAG_TEXT_LIMIT, FlagBar, flagSave } from '../web/src/views/FlagBar';
 
 /** A monospace measure, as the canvas gives for the tags' font: 7 pixels a character. */
 const measure = (text: string) => 7 * text.length;
@@ -262,15 +264,166 @@ describe('finding and reaching a box', () => {
     box: { x: 100, y: 200, width: 80, height: 40 },
     hidden: false,
     lines: ['#7', 'x'],
+    leader: { x: 180, y: 236 },
   };
   it('names the flag whose box is under a point', () => {
     expect(flagAt([box], 120, 210)).toBe(7);
     expect(flagAt([box], 90, 210)).toBeUndefined();
   });
 
-  it('ends a leader at the side of the box that faces the pin', () => {
-    expect(leaderEnd(box)).toEqual({ x: 180, y: 220 });
-    expect(leaderEnd({ ...box, pin: { x: 10, y: 0 } })).toEqual({ x: 100, y: 220 });
+  it('ends a leader where the layout chose, on an edge facing the pin', () => {
+    expect(leaderEnd(box)).toEqual({ x: 180, y: 236 });
+    // Beside the part: the inner edge, at the pin's height when the box spans it (a level leader).
+    const [beside] = layoutFlags([pin(1, 600, 300)], FRAME, OUTLINE, measure);
+    expect(leaderEnd(beside)).toEqual({ x: beside.box.x, y: 300 });
+  });
+
+  it("finds every leader that runs through another flag's box, and not one that only touches its own", () => {
+    const other: FlagBox = {
+      ...box,
+      id: 8,
+      pin: { x: 0, y: 0 },
+      leader: { x: 0, y: 0 },
+      box: { x: 300, y: 280, width: 50, height: 40 },
+    };
+    expect(leaderCrossings([box, other])).toEqual([{ leader: 7, box: 8 }]);
+    expect(leaderCrossings([box, { ...other, box: { x: 300, y: 400, width: 50, height: 40 } }])).toEqual([]);
+    expect(segmentHitsRect(leaderOf(box), box.box)).toBe(false);
+  });
+});
+
+/** Pins from a fixed pseudo-random sequence inside `area`, so a test sees the same scatter every run. */
+function scattered(count: number, area: Rect, text = (id: number) => `note ${id} on this piece`): FlagPin[] {
+  let seed = 7;
+  const next = () => {
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  };
+  return Array.from({ length: count }, (_, i) =>
+    pin(i + 1, area.x + next() * area.width, area.y + next() * area.height, text(i + 1)),
+  );
+}
+
+/** A grid of pins spread over `area`, `columns` across. */
+function spreadOver(count: number, columns: number, area: Rect): FlagPin[] {
+  const rows = Math.ceil(count / columns);
+  return Array.from({ length: count }, (_, i) =>
+    pin(
+      i + 1,
+      area.x + ((i % columns) + 0.5) * (area.width / columns),
+      area.y + (Math.floor(i / columns) + 0.5) * (area.height / rows),
+      `note ${i + 1}: check this`,
+    ),
+  );
+}
+
+/** A part as wide as a snapshot can show without leaving a box's width beside it: boxes go above and below. */
+const WIDE = { x: 120, y: 220, width: 784, height: 330 };
+
+describe('leaders and boxes', () => {
+  it("the pane's three flags (narrow pane, part filling its width): no leader runs through another box", () => {
+    const frame = { width: 400, height: 530 };
+    const outline = { x: 77, y: 195, width: 265, height: 180 };
+    const pins = [
+      pin(1, 263, 286, 'Top face: lap to Ra 0.8 after machining'),
+      pin(2, 201, 250, 'Hole wall: ream to 10H7'),
+      pin(3, 154, 280, 'Break this edge 0.5 x 45 deg'),
+    ];
+    const boxes = layoutFlags(pins, frame, outline, measure);
+    expect(leaderCrossings(boxes)).toEqual([]);
+    expectNoOverlap(boxes);
+    expectInside(boxes, frame);
+    for (const b of boxes) expect(overlaps(b.box, outline), `#${b.id}`).toBe(false);
+  });
+
+  for (const count of [6, 12])
+    for (const [mode, outline] of [
+      ['columns', OUTLINE],
+      ['rows', WIDE],
+    ] as const)
+      it(`${count} well-spread pins in ${mode}: no leader runs through another box`, () => {
+        const pins = spreadOver(count, count === 6 ? 3 : 4, {
+          x: outline.x + 20,
+          y: outline.y + 20,
+          width: outline.width - 40,
+          height: outline.height - 40,
+        });
+        const boxes = layoutFlags(pins, FRAME, outline, measure);
+        const beside = boxes.every((b) => b.box.x + b.box.width <= outline.x || b.box.x >= outline.x + outline.width);
+        expect(beside).toBe(mode === 'columns');
+        expect(leaderCrossings(boxes)).toEqual([]);
+        for (const b of boxes) expect(b.lines.length, `#${b.id} keeps its text`).toBeGreaterThan(1);
+        expectNoOverlap(boxes);
+      });
+
+  for (const [mode, outline, ceiling] of [
+    ['columns', OUTLINE, 0],
+    ['rows', WIDE, 3],
+  ] as const)
+    it(`40 scattered pins in ${mode}: at most ${ceiling} leaders run through another box`, () => {
+      const boxes = layoutFlags(scattered(40, outline), FRAME, outline, measure);
+      expect(boxes).toHaveLength(40);
+      expectNoOverlap(boxes);
+      expect(leaderCrossings(boxes).length).toBeLessThanOrEqual(ceiling);
+    });
+
+  it('every leader meets its own box on an edge that faces its pin', () => {
+    for (const outline of [OUTLINE, WIDE])
+      for (const b of layoutFlags(scattered(20, outline), FRAME, outline, measure)) {
+        const { x, y, width, height } = b.box;
+        const end = leaderEnd(b);
+        const onEdge =
+          ((end.x === x || end.x === x + width) && end.y >= y && end.y <= y + height) ||
+          ((end.y === y || end.y === y + height) && end.x >= x && end.x <= x + width);
+        expect(onEdge, `#${b.id}`).toBe(true);
+        const faces =
+          (end.x === x && b.pin.x <= x) ||
+          (end.x === x + width && b.pin.x >= x + width) ||
+          (end.y === y && b.pin.y <= y) ||
+          (end.y === y + height && b.pin.y >= y + height);
+        expect(faces, `#${b.id}`).toBe(true);
+      }
+  });
+
+  it('rows: the same for the same input', () => {
+    const pins = scattered(15, WIDE);
+    expect(layoutFlags(pins, FRAME, WIDE, measure)).toEqual(layoutFlags(pins, FRAME, WIDE, measure));
+  });
+
+  it("rows: a band of several rows keeps the farther rows' leaders out of the nearer rows' boxes", () => {
+    // Five long notes on a part with room only below it: four boxes fit in a row, so two rows in one band, and the
+    // near row leaves a gap for the far box's leader.
+    const outline = { x: 100, y: 20, width: 824, height: 420 };
+    const pins = spreadOver(5, 3, { x: 160, y: 80, width: 704, height: 300 }).map((p) => ({
+      ...p,
+      text: `${p.text}, and its neighbour too`,
+    }));
+    const boxes = layoutFlags(pins, FRAME, outline, measure);
+    expect(new Set(boxes.map((b) => b.box.y)).size).toBe(2);
+    for (const b of boxes) expect(b.box.y).toBeGreaterThanOrEqual(outline.y + outline.height);
+    for (const b of boxes) expect(b.lines.length, `#${b.id}`).toBeGreaterThan(1);
+    expectNoOverlap(boxes);
+    expect(leaderCrossings(boxes)).toEqual([]);
+  });
+
+  it('rows: gives up text, highest ids first, rather than strike notes through with leaders', () => {
+    const boxes = layoutFlags(scattered(40, WIDE), FRAME, WIDE, measure);
+    const whole = boxes.filter((b) => b.lines.length > 1).map((b) => b.id);
+    const idOnly = boxes.filter((b) => b.lines.length === 1).map((b) => b.id);
+    if (whole.length && idOnly.length) expect(Math.max(...whole)).toBeLessThan(Math.min(...idOnly));
+    expect(leaderCrossings(boxes)).toEqual([]);
+  });
+
+  it('measures each box once with its text and once without', () => {
+    let calls = 0;
+    const counting = (text: string) => {
+      calls += 1;
+      return measure(text);
+    };
+    const pins = scattered(40, WIDE, (id) => `flag ${id} with a note long enough to wrap onto a second line`);
+    layoutFlags(pins, FRAME, WIDE, counting);
+    const lines = pins.reduce((n, p) => n + 1 + wrapFlagText(p.text).length, 0);
+    expect(calls).toBe(lines + pins.length);
   });
 });
 
@@ -299,6 +452,7 @@ describe('number tags and flag boxes share the picture', () => {
       frame.height * scale,
       scale,
       flagBoxesToAvoid(boxes, scale),
+      boxes.map((b) => leaderOf(b, scale)),
     );
     expect(tags).toHaveLength(2);
     for (const t of tags)
@@ -318,6 +472,12 @@ describe('number tags and flag boxes share the picture', () => {
     for (const t of tags)
       for (const b of boxes)
         expect(Math.abs(t.x - b.pin.x * scale) * 2 >= t.w || Math.abs(t.y - b.pin.y * scale) * 2 >= t.h).toBe(true);
+    // Nor does any leader run through a tag.
+    for (const t of tags)
+      for (const b of boxes)
+        expect(
+          segmentHitsRect(leaderOf(b, scale), { x: t.x - t.w / 2, y: t.y - t.h / 2, width: t.w, height: t.h }),
+        ).toBe(false);
     // Without the boxes to avoid, the same tags would sit on them.
     expect(placeTags(anchors, () => true, frame.width * scale, frame.height * scale, scale)[0]).toMatchObject({
       x: anchors[0].x,
@@ -364,5 +524,15 @@ describe('the flag controls', () => {
     expect(flagSave({ target: 'f3', text: '  tap M6 ' })).toEqual({ target: 'f3', text: 'tap M6' });
     expect(flagSave({ id: 2, target: 'f3', text: 'tap M8' })).toEqual({ id: 2, text: 'tap M8' });
     expect(flagSave({ target: 'f3', text: '   ' })).toBeUndefined();
+  });
+
+  it('closes the editor on Escape, and leaves other keys to the field', () => {
+    let cancelled = 0;
+    let prevented = 0;
+    const onKey = cancelOnEscape(() => cancelled++);
+    onKey({ key: 'a', preventDefault: () => prevented++ });
+    expect([cancelled, prevented]).toEqual([0, 0]);
+    onKey({ key: 'Escape', preventDefault: () => prevented++ });
+    expect([cancelled, prevented]).toEqual([1, 1]);
   });
 });

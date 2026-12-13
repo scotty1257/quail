@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PieceKind } from '../src/model3d/part';
 import { idColor, pieceOfColor } from '../web/src/viewer/idcolor';
-import { pieceAnchors, placeTags, tagSize } from '../web/src/viewer/labels';
+import { pieceAnchors, placeTags, segmentHitsRect, tagSize } from '../web/src/viewer/labels';
 
 /** An id picture `width`×`height`, top row first, painted by `paint(x, y)` (undefined: background). */
 function picture(width: number, height: number, paint: (x: number, y: number) => [PieceKind, number] | undefined) {
@@ -102,5 +102,18 @@ describe('placing tags', () => {
       1,
     );
     expect(tags.map((t) => t.name)).toEqual(['f1']);
+  });
+});
+
+describe('tags and leaders', () => {
+  it('moves a tag off a leader that would run through it', () => {
+    const anchors = [{ name: 'f1', x: 50, y: 30, share: 1 }];
+    const leader = { x1: 0, y1: 30, x2: 100, y2: 30 };
+    const [tag] = placeTags(anchors, () => true, 100, 60, 1, [], [leader]);
+    expect(tag).toBeDefined();
+    expect(segmentHitsRect(leader, { x: tag.x - tag.w / 2, y: tag.y - tag.h / 2, width: tag.w, height: tag.h })).toBe(
+      false,
+    );
+    expect(placeTags(anchors, () => true, 100, 60, 1)[0]).toMatchObject({ x: 50, y: 30 });
   });
 });

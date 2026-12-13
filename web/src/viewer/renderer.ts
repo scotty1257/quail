@@ -49,7 +49,7 @@ import {
   rgbOf,
 } from './drawlist';
 import { drawFlags, flagMeasure } from './flagdraw';
-import { type FlagBox, flagAt, flagBoxesToAvoid, flagPins, layoutFlags, outlineOf } from './flaglayout';
+import { type FlagBox, flagAt, flagBoxesToAvoid, flagPins, layoutFlags, leaderOf, outlineOf } from './flaglayout';
 import { idColor, nearestOfKind, pieceOfColor } from './idcolor';
 import { type Anchor, pieceAnchors, placeTags, TAG_FONT, type TagBox } from './labels';
 import { cameraMatrices, projectInPane } from './orbit';
@@ -292,7 +292,8 @@ export class PartRenderer {
     const aspect = width / height;
     const ids = topFirst(this.idPass(camera, width, height, idKinds(numbers, flagged(list))), width, height);
     const anchors = anchorsFor(ids, width, height, list, camera, aspect);
-    // Edges or vertices drawn only for flags are not reported: a flag must not change what a snapshot lists.
+    // Edges or vertices drawn only so that flags on them can be found are left out of `visible`. Drawing them still
+    // takes their pixels from the faces they lie on, so flagging an edge or vertex trims the faces' shares a little.
     const reported = new Set(idKinds(numbers).map((k) => k[0]));
     const visible = anchors.filter((a) => reported.has(a.name[0])).map(({ name, share }) => ({ name, share }));
 
@@ -319,8 +320,9 @@ export class PartRenderer {
     if (!ctx) throw new Error('the browser gave no 2D canvas');
     if (out !== picture) ctx.drawImage(picture, 0, 0, width, height);
 
-    const flags = flagsFor(ids, width, height, 1, anchors, list, camera, aspect, flagMeasure(ctx));
-    drawTags(ctx, tagsFor(anchors, list, ids, width, height, 1, flags), 1);
+    const idPicture = { ids, w: width, h: height, ratio: 1, anchors };
+    const flags = flagsFor(idPicture, { list, camera, aspect }, flagMeasure(ctx));
+    drawTags(ctx, tagsFor(idPicture, list, flags), 1);
     drawFlags(ctx, flags, 1);
     const hiddenFlags = flags.filter((f) => f.hidden).map((f) => f.id);
     return { png: pngBase64(out.toDataURL('image/png')), visible, hiddenFlags };
@@ -482,8 +484,9 @@ export class PartRenderer {
     const camera = this.currentCamera();
     const ids = topFirst(this.idPass(camera, w, h, idKinds(this.scene.numbers, flagged(list))), w, h);
     const anchors = anchorsFor(ids, w, h, list, camera, aspect);
-    this.paneFlags = flagsFor(ids, w, h, ratio, anchors, list, camera, aspect, flagMeasure(ctx));
-    drawTags(ctx, tagsFor(anchors, list, ids, w, h, ratio, this.paneFlags), ratio);
+    const picture = { ids, w, h, ratio, anchors };
+    this.paneFlags = flagsFor(picture, { list, camera, aspect }, flagMeasure(ctx));
+    drawTags(ctx, tagsFor(picture, list, this.paneFlags), ratio);
     drawFlags(ctx, this.paneFlags, ratio);
   }
 
@@ -531,20 +534,22 @@ function anchorsFor(ids: Uint8Array, w: number, h: number, list: DrawList, camer
   return pieceAnchors(ids, w, h, hints);
 }
 
+/** An id pass read back (top row first, w × h pixels, `ratio` pixels to a layout unit) and the anchors found in it. */
+interface IdPicture {
+  ids: Uint8Array;
+  w: number;
+  h: number;
+  ratio: number;
+  anchors: Anchor[];
+}
+
 /**
- * The scene's flags laid out over an id picture of w × h pixels, `ratio` pixels to a layout unit: pinned at their
- * pieces' anchors (hidden, at their projected points, when the picture shows no anchor), boxed beside the part's
- * outline. In layout units.
+ * The scene's flags laid out over an id picture: pinned at their pieces' anchors (hidden, at their projected points,
+ * when the picture shows no anchor), boxed around the part's outline. In layout units.
  */
 function flagsFor(
-  ids: Uint8Array,
-  w: number,
-  h: number,
-  ratio: number,
-  anchors: Anchor[],
-  list: DrawList,
-  camera: Camera,
-  aspect: number,
+  { ids, w, h, ratio, anchors }: IdPicture,
+  { list, camera, aspect }: { list: DrawList; camera: Camera; aspect: number },
   measure: (text: string) => number,
 ): FlagBox[] {
   if (list.flags.length === 0) return [];
@@ -557,16 +562,11 @@ function flagsFor(
   return layoutFlags(flagPins(projected, seen, frame), frame, outlineOf(ids, w, h, ratio), measure);
 }
 
-/** The numbered pieces' tags, placed so none overlaps another or a flag's box, and each sits on its own piece. */
-function tagsFor(
-  anchors: Anchor[],
-  list: DrawList,
-  ids: Uint8Array,
-  w: number,
-  h: number,
-  scale: number,
-  flags: FlagBox[],
-): TagBox[] {
+/**
+ * The numbered pieces' tags, placed so none overlaps another or a flag's box or pin, no leader runs through one, and
+ * each sits on its own piece.
+ */
+function tagsFor({ ids, w, h, ratio: scale, anchors }: IdPicture, list: DrawList, flags: FlagBox[]): TagBox[] {
   const numbered = new Set(list.labels.map((l) => l.name));
   const owns = (name: string, x: number, y: number) => {
     const i = 4 * (y * w + x);
@@ -579,6 +579,7 @@ function tagsFor(
     h,
     scale,
     flagBoxesToAvoid(flags, scale),
+    flags.map((f) => leaderOf(f, scale)),
   );
 }
 

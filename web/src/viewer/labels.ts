@@ -187,8 +187,8 @@ const TAG_GAP = 2;
  * tag goes centred on its anchor if it fits there, else at the nearest of a few nudged spots, kept inside the picture,
  * whose centre pixel still belongs to its piece (`owns`), so a tag never names a piece it isn't on. A tag with no such
  * spot is dropped: a missing number is better than one that reads as another piece's. Tags also keep clear of
- * `avoid` (flags' boxes, given as centred boxes like tags), which are placed first: a flag is a note someone wrote and
- * must stay readable, while a number can be asked for again.
+ * `avoid` (flags' boxes and pins, given as centred boxes like tags) and of `lines` (flags' leaders), which are placed
+ * first: a flag is a note someone wrote and must stay readable, and a leader struck through a number hides it.
  */
 export function placeTags(
   anchors: readonly Anchor[],
@@ -197,12 +197,15 @@ export function placeTags(
   height: number,
   scale: number,
   avoid: readonly TagBox[] = [],
+  lines: readonly Segment[] = [],
 ): TagBox[] {
   const placed: TagBox[] = [];
   const gap = TAG_GAP * scale;
   const apart = (p: TagBox, b: TagBox) =>
     Math.abs(p.x - b.x) * 2 >= p.w + b.w + 2 * gap || Math.abs(p.y - b.y) * 2 >= p.h + b.h + 2 * gap;
-  const clear = (b: TagBox) => placed.every((p) => apart(p, b)) && avoid.every((p) => apart(p, b));
+  const crossed = (b: TagBox) =>
+    lines.some((l) => segmentHitsRect(l, { x: b.x - b.w / 2, y: b.y - b.h / 2, width: b.w, height: b.h }));
+  const clear = (b: TagBox) => placed.every((p) => apart(p, b)) && avoid.every((p) => apart(p, b)) && !crossed(b);
   for (const a of anchors) {
     const { w, h } = tagSize(a.name, scale);
     if (w > width || h > height) continue;
@@ -232,4 +235,38 @@ function candidates(x: number, y: number, w: number, h: number): [number, number
     ])
       out.push([x + dx * k * (w + TAG_GAP), y + dy * k * (h + TAG_GAP)]);
   return out;
+}
+
+/** A straight line from (x1, y1) to (x2, y2): a flag's leader. */
+export interface Segment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * Whether a segment runs through a rectangle's inside for more than half a unit (Liang–Barsky clipping). A segment
+ * that only touches an edge, as a leader touches its own box, does not count.
+ */
+export function segmentHitsRect(s: Segment, r: { x: number; y: number; width: number; height: number }): boolean {
+  const dx = s.x2 - s.x1;
+  const dy = s.y2 - s.y1;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [
+    [-dx, s.x1 - r.x],
+    [dx, r.x + r.width - s.x1],
+    [-dy, s.y1 - r.y],
+    [dy, r.y + r.height - s.y1],
+  ]) {
+    if (p === 0) {
+      if (q <= 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+    }
+  }
+  return (t1 - t0) * Math.hypot(dx, dy) > 0.5;
 }

@@ -28,10 +28,19 @@ export function flagSave(editing: FlagEditing): Parameters<ViewerSource['sendFla
   return editing.id === undefined ? { target: editing.target, text } : { id: editing.id, text };
 }
 
+/** A key handler for the flag field: Escape closes the editor without saving, as Cancel does. */
+export function cancelOnEscape(cancel: () => void): (e: { key: string; preventDefault(): void }) => void {
+  return (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    cancel();
+  };
+}
+
 /**
  * The viewer's flag controls, under the stage. Closed, "Add flag" opens an empty editor on the one selected piece.
  * Open (from Add flag, or from a click on a flag's box), a text field limited to FLAG_TEXT_LIMIT characters with Save,
- * Remove (for a flag that exists) and Cancel. The flags drawn always come from the engine's scene; this only edits.
+ * Remove (for a flag that exists) and Cancel; Enter saves and Escape cancels. The flags drawn always come from the engine's scene; this only edits.
  */
 export function FlagBar({
   selection,
@@ -83,6 +92,7 @@ export function FlagBar({
           description={`${editing.text.length} of ${FLAG_TEXT_LIMIT} characters`}
           onChange={(text) => onEdit({ ...editing, text: text.slice(0, FLAG_TEXT_LIMIT) })}
           onEnter={save}
+          onKeyDown={cancelOnEscape(() => onEdit(undefined))}
         />
       </div>
       <div className="viewer-group">
