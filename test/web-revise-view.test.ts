@@ -16,6 +16,7 @@ interface Pressable {
   tooltip?: string;
   isDisabled?: boolean;
   onClick?: () => void;
+  ref?: (element: HTMLElement | null) => void;
 }
 const seen = vi.hoisted(() => ({ buttons: [] as Pressable[] }));
 const stand = vi.hoisted(() => (kind: string) => (props: Pressable) => {
@@ -105,6 +106,15 @@ describe("the delete's inline question", () => {
     press('Delete');
     press('Cancel');
     expect(said).toEqual(['yes', 'no']);
+  });
+
+  it('gives Cancel the focus when it opens, so Enter never deletes by accident', () => {
+    renderToStaticMarkup(createElement(DeleteConfirm, { onConfirm: () => {}, onCancel: () => {} }));
+    const named = (label: string) => seen.buttons.find((b) => b.label === label);
+    expect(named('Delete')?.ref).toBeUndefined();
+    const focus = vi.fn();
+    named('Cancel')?.ref?.({ focus } as unknown as HTMLElement);
+    expect(focus).toHaveBeenCalledOnce();
   });
 });
 

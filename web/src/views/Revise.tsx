@@ -2,22 +2,26 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Pencil, RotateCcw, SendHorizontal, Trash2 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useId, useReducer, useRef } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Connection } from '../connection';
 import { setDraft } from '../draft';
 import {
   DELETE_QUESTION,
-  editEndsOn,
   editingLine,
-  editRefusal,
+  editPlan,
+  leavesEdit,
+  type Revising,
+  type RevisingEvent,
   type Revision,
   type RevisionOffer,
   reviseParams,
+  reviseStep,
+  revising,
   revisionsFor,
   submitRevision,
 } from '../revise';
-import type { MessageAction } from './MessageActions';
+import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
 const ICONS: Record<Revision, typeof Pencil> = { edit: Pencil, retry: RotateCcw, delete: Trash2 };
@@ -39,23 +43,18 @@ export function revisionActions(offers: RevisionOffer[], act: (offer: RevisionOf
  * Enter should not delete by accident; Escape answers Cancel.
  */
 export function DeleteConfirm({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }): ReactNode {
-  const box = useRef<HTMLFieldSetElement>(null);
   const textId = useId();
-  useEffect(() => {
-    // Cancel is the last button.
-    [...(box.current?.querySelectorAll('button') ?? [])].at(-1)?.focus();
-  }, []);
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
     e.preventDefault();
     onCancel();
   };
   return (
-    <fieldset ref={box} className="message-confirm" aria-labelledby={textId} onKeyDown={onKeyDown}>
+    <fieldset className="message-confirm" aria-labelledby={textId} onKeyDown={onKeyDown}>
       <span id={textId}>{DELETE_QUESTION}</span>
       <span className="message-confirm-buttons">
         <Button size="sm" variant="destructive" label="Delete" onClick={onConfirm} />
-        <Button size="sm" variant="ghost" label="Cancel" onClick={onCancel} />
+        <Button size="sm" variant="ghost" label="Cancel" onClick={onCancel} ref={focusOnMount} />
       </span>
     </fieldset>
   );
@@ -101,16 +100,19 @@ export interface EditingComposer {
   onDraftChange: (text: string, images: string[]) => void;
 }
 
+/** Whether a step changed anything drawn: the row of buttons, the question, the bar. What the box holds is not. */
+const redrawn = (a: Revising, b: Revising) =>
+  a.editing !== b.editing || a.confirming !== b.confirming || a.pending !== b.pending;
+
 /**
  * Edit, Retry and Delete for one conversation: the buttons under its messages, the inline question before a delete,
  * and the edit in the composer. Every change goes through session.revise; when one goes ahead the engine resets the
  * transcript and replays what is left, so nothing here edits the transcript itself. A refusal is the engine's
  * sentence, handed to `onError` as it is.
  *
- * An edit puts the message's words in the composer (the engine keeps the images it was sent with) and, until it is
- * sent or left, the composer sends through `onSend` here: Enter, the composer's own Send and the bar's Resend all
- * send it in place of the old message. Escape (the bar's Cancel) leaves the message as it was and gives the composer
- * back what it held before; clearing the box leaves it too.
+ * The state and its transitions are reviseStep's (web/src/revise.ts); this hook only keeps the state, puts in the
+ * composer what a step says to, and talks to the engine. While a message is edited the composer sends through
+ * `composer.onSend`: Enter and the composer's own Send both send it in place of the old message.
  */
 export function useRevisions({
   connection,
@@ -125,109 +127,103 @@ export function useRevisions({
   busy: boolean;
   onError: (message: string) => void;
 }) {
-  const [pending, setPending] = useState(false);
-  const [confirming, setConfirming] = useState<number>();
-  const [editing, setEditingState] = useState<number>();
-  const editingRef = useRef<number>(undefined);
-  const setEditing = (turn: number | undefined) => {
-    editingRef.current = turn;
-    setEditingState(turn);
-  };
-  /** What the composer holds now, and held before the edit began. */
-  const draft = useRef({ text: '', images: [] as string[] });
-  const before = useRef('');
-  /** The composer cleared its box to send the edit; until its text comes back (a refusal), an empty box is that. */
-  const sending = useRef(false);
+  const store = useRef<Revising>(revising(sessionId));
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  // The handlers outlive the render that made them (the composer keeps onDraftChange), so they read these.
+  const latest = useRef({ connection, blocks, onError });
+  latest.current = { connection, blocks, onError };
 
-  const revise = async (action: Revision, turn: number, text?: string) => {
-    setPending(true);
-    try {
-      return await submitRevision(
-        (method, params) => connection.request(method, params),
-        reviseParams(sessionId, action, turn, text),
-      );
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const act = (offer: RevisionOffer) => {
-    if (offer.action === 'delete') return setConfirming(offer.turn);
-    setConfirming(undefined);
-    if (offer.action === 'retry') {
-      return void revise('retry', offer.turn).then((refused) => refused && onError(refused));
-    }
-    const message = blocks.find((b) => b.kind === 'user' && b.turn === offer.turn);
-    if (message?.kind !== 'user') return;
-    if (editingRef.current === undefined) before.current = draft.current.text;
-    setEditing(offer.turn);
-    setDraft(message.text, sessionId);
-  };
-
-  const sendEdit = async (text: string, images: string[]) => {
-    const turn = editingRef.current;
-    if (turn === undefined) return;
-    sending.current = true;
-    const refused = editRefusal(text, images) ?? (await revise('edit', turn, text));
-    if (refused) throw new Error(refused);
-    sending.current = false;
-    setEditing(undefined);
-  };
-
-  const cancelEdit = () => {
-    if (editingRef.current === undefined) return;
-    setEditing(undefined);
-    setDraft(before.current, sessionId);
-  };
-
-  const onDraftChange = useCallback((text: string, images: string[]) => {
-    draft.current = { text, images };
-    if (text.trim() !== '') sending.current = false;
-    if (editingRef.current !== undefined && editEndsOn(text, sending.current)) {
-      editingRef.current = undefined;
-      setEditingState(undefined);
-    }
+  const step = useCallback((event: RevisingEvent) => {
+    const before = store.current;
+    const { state, fill } = reviseStep(before, event);
+    store.current = state;
+    if (fill) setDraft(fill.text, state.sessionId, { images: fill.images });
+    if (redrawn(before, state)) redraw();
   }, []);
 
-  /** The bar's Resend: what Enter would send, cleared from the box once the engine took it. */
-  const resend = () => {
-    const { text, images } = draft.current;
-    if (text.trim() === '') return;
-    void sendEdit(text.trim(), images).then(
-      () => setDraft('', sessionId),
-      (e: Error) => {
-        sending.current = false;
-        onError(e.message);
-      },
-    );
+  const revise = async (action: Revision, turn: number, text?: string) => {
+    step({ type: 'pending', on: true });
+    try {
+      return await submitRevision(
+        (method, params) => latest.current.connection.request(method, params),
+        reviseParams(store.current.sessionId, action, turn, text),
+      );
+    } finally {
+      step({ type: 'pending', on: false });
+    }
+  };
+  const say = (refused: string | undefined) => refused && latest.current.onError(refused);
+
+  const act = (offer: RevisionOffer) => {
+    if (offer.action === 'delete') return step({ type: 'ask', id: offer.id, turn: offer.turn });
+    step({ type: 'answered' });
+    if (offer.action === 'retry') return void revise('retry', offer.turn).then(say);
+    const message = latest.current.blocks.find((b) => b.id === offer.id);
+    if (message?.kind === 'user') step({ type: 'edit', message, blocks: latest.current.blocks });
   };
 
+  /** The composer's send while a message is edited: a refusal is thrown, and the composer puts the text back. */
+  const sendEdit = async (text: string, images: string[]) => {
+    step({ type: 'sending' });
+    const plan = editPlan(store.current, text, images, latest.current.blocks);
+    const refused = 'refused' in plan ? plan.refused : await revise('edit', plan.turn, text);
+    if (refused) throw new Error(refused);
+    step({ type: 'edited' });
+  };
+
+  const onDraftChange = useCallback(
+    (text: string, images: string[]) => step({ type: 'typed', held: { text, images } }),
+    [step],
+  );
+
+  const state = store.current;
   const actionsFor = (message: MessageBlock): MessageAction[] => {
-    if (message.kind === 'user' && message.turn !== undefined && message.turn === confirming) {
+    const now = store.current;
+    if (message.kind === 'user' && message.turn !== undefined && message.turn === now.confirming) {
+      const turn = message.turn;
       return [
         {
           id: 'confirm',
           render: () => (
             <DeleteConfirm
               onConfirm={() => {
-                setConfirming(undefined);
-                void revise('delete', message.turn as number).then((refused) => refused && onError(refused));
+                step({ type: 'answered' });
+                void revise('delete', turn).then(say);
               }}
-              onCancel={() => setConfirming(undefined)}
+              onCancel={() => step({ type: 'unask' })}
             />
           ),
         },
       ];
     }
-    return revisionActions(revisionsFor(message, blocks, { busy, pending }), act);
+    return revisionActions(revisionsFor(message, latest.current.blocks, { busy, pending: now.pending }), act);
   };
 
-  const composer: EditingComposer = { onSend: editing === undefined ? undefined : sendEdit, onDraftChange };
-  const onDockKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || editingRef.current === undefined) return;
-    e.preventDefault();
-    cancelEdit();
+  /** The bar's Resend: what Enter would send, cleared from the box once the engine took it. */
+  const resend = () => {
+    const { text, images } = store.current.held;
+    if (text.trim() === '') return;
+    void sendEdit(text.trim(), images).then(
+      () => setDraft('', store.current.sessionId),
+      (e: Error) => latest.current.onError(e.message),
+    );
   };
-  const bar = editing !== undefined && <EditingBar turn={editing} onResend={resend} onCancel={cancelEdit} />;
-  return { actionsFor, composer, onDockKeyDown, bar };
+
+  const onDockKeyDown = (e: KeyboardEvent) => {
+    if (!leavesEdit(e, store.current)) return;
+    e.preventDefault();
+    step({ type: 'cancel' });
+  };
+  const bar = state.editing && (
+    <EditingBar turn={state.editing.turn} onResend={resend} onCancel={() => step({ type: 'cancel' })} />
+  );
+  return {
+    actionsFor,
+    /** Read when the page draws the composer; a getter, so a test driving the hook sees the state as it is now. */
+    get composer(): EditingComposer {
+      return { onSend: store.current.editing ? sendEdit : undefined, onDraftChange };
+    },
+    onDockKeyDown,
+    bar,
+  };
 }

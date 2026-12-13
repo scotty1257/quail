@@ -15,6 +15,20 @@ export type MessageAction =
   | { id: string; label: string; icon: IconProps['icon']; onAct: () => void; isDisabled?: boolean; reason?: string }
   | { id: string; render: () => ReactNode };
 
+const focused = new WeakSet<HTMLElement>();
+
+/**
+ * A ref that focuses its element once, when it is drawn: the control that takes over from one that went away (the
+ * Delete question's Cancel, or Delete again once the question closes). Astryx's Button merges refs, so a ref can be
+ * handed back on a later render; the element is remembered, so a redraw never takes focus back from where the owner
+ * moved it.
+ */
+export function focusOnMount(element: HTMLElement | null): void {
+  if (!element || focused.has(element)) return;
+  focused.add(element);
+  element.focus();
+}
+
 /** The Copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
 export const copyMessageLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy message');
 

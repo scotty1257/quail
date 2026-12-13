@@ -4,9 +4,13 @@ import { routeInput } from '../../src/interaction/input';
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
 
-/** A button under a message: what it does, to which message (its number), its name, and why it is off, if it is. */
+/**
+ * A button under a message: what it does, the block it is drawn under, the message it names (its number), its name,
+ * and why it is off, if it is.
+ */
 export interface RevisionOffer {
   action: Revision;
+  id: string;
   turn: number;
   label: string;
   reason?: string;
@@ -62,6 +66,7 @@ export function revisionsFor(
   const reason = o.pending ? REVISE_PENDING : o.busy ? REVISE_WHILE_BUSY : undefined;
   const offer = (action: Revision, turn: number): RevisionOffer => ({
     action,
+    id: message.id,
     turn,
     label: REVISION_LABELS[action],
     ...(reason ? { reason } : {}),
@@ -124,4 +129,126 @@ export function editingLine(turn: number): string {
  */
 export function editEndsOn(text: string, sending: boolean): boolean {
   return !sending && text.trim() === '';
+}
+
+/** What the composer holds: its words and the images attached to them. */
+export interface Held {
+  text: string;
+  images: string[];
+}
+
+const NOTHING: Held = { text: '', images: [] };
+
+/** A message being edited in the composer: its block, the number session.revise names, and what the box held before. */
+export interface Editing {
+  id: string;
+  turn: number;
+  /** What the composer held when Edit was pressed, given back when the edit ends. */
+  aside: Held;
+}
+
+/**
+ * Where Edit, Retry and Delete stand for one conversation: the message being edited, the message whose Delete
+ * question is open, whether a change this page asked for is unanswered, and what the composer holds. The page's hook
+ * keeps one of these and passes every change through reviseStep, so each transition can be tested without a browser.
+ */
+export interface Revising {
+  sessionId: string;
+  /** A session.revise this page sent is unanswered. */
+  pending: boolean;
+  /** The message whose Delete question is open, by number. */
+  confirming?: number;
+  editing?: Editing;
+  /** What the composer holds now, as it last said. */
+  held: Held;
+  /**
+   * The composer cleared its box to send the edit. Until text comes back (a refusal puts it back), an empty box is
+   * that send, not the owner leaving the edit.
+   */
+  sending: boolean;
+}
+
+/** What can happen to a conversation's revisions, from the page or the composer. */
+export type RevisingEvent =
+  /** The composer's box changed. */
+  | { type: 'typed'; held: Held }
+  /** Edit under a message; `blocks` is the transcript as the owner saw it then. */
+  | { type: 'edit'; message: Extract<Block, { kind: 'user' }>; blocks: Block[] }
+  /** Escape in the composer, or the bar's Cancel. */
+  | { type: 'cancel' }
+  /** The composer cleared its box to send the edit. */
+  | { type: 'sending' }
+  /** The engine took the edit. */
+  | { type: 'edited' }
+  /** Delete under a message: ask first. */
+  | { type: 'ask'; id: string; turn: number }
+  /** The Delete question's Cancel (or Escape). */
+  | { type: 'unask' }
+  /** The Delete question's Delete, or another revision pressed while it was open. */
+  | { type: 'answered' }
+  | { type: 'pending'; on: boolean };
+
+/** A step's new state, and what to put in the composer in place of what it holds, if anything. */
+export interface RevisingStep {
+  state: Revising;
+  fill?: Held;
+}
+
+/** A conversation's revisions before anything was pressed. */
+export function revising(sessionId: string): Revising {
+  return { sessionId, pending: false, held: NOTHING, sending: false };
+}
+
+/** The next state after `event`, and what the composer should hold now if that changes. Pure. */
+export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep {
+  switch (event.type) {
+    case 'typed': {
+      const sending = state.sending && event.held.text.trim() === '';
+      const next = { ...state, held: event.held, sending };
+      if (state.editing && editEndsOn(event.held.text, sending)) return { state: { ...next, editing: undefined } };
+      return { state: next };
+    }
+    case 'edit': {
+      const { message } = event;
+      if (message.turn === undefined) return { state };
+      const aside = state.editing?.aside ?? state.held;
+      return {
+        state: { ...state, confirming: undefined, editing: { id: message.id, turn: message.turn, aside } },
+        fill: { text: message.text, images: [] },
+      };
+    }
+    case 'cancel':
+      if (!state.editing) return { state };
+      return { state: { ...state, editing: undefined }, fill: state.editing.aside };
+    case 'sending':
+      return { state: { ...state, sending: true } };
+    case 'edited':
+      return { state: { ...state, editing: undefined, sending: false } };
+    case 'ask':
+      return { state: { ...state, confirming: event.turn } };
+    case 'unask':
+    case 'answered':
+      return { state: { ...state, confirming: undefined } };
+    case 'pending':
+      return { state: { ...state, pending: event.on } };
+  }
+}
+
+/** Whether Escape in the composer's dock leaves the edit: one is open and nothing nearer (a menu) used the key. */
+export function leavesEdit(e: { key: string; defaultPrevented: boolean }, state: Revising): boolean {
+  return e.key === 'Escape' && !e.defaultPrevented && state.editing !== undefined;
+}
+
+/** What sending the composer's line as the edit does: the message number to send it as, or why it can't go. */
+export function editPlan(
+  state: Revising,
+  text: string,
+  images: readonly string[],
+  _blocks: Block[],
+): { turn: number } | { refused: string } {
+  const editing = state.editing;
+  if (!editing) return { refused: 'There is no message being edited. Press Edit under the message first.' };
+  const refused = editRefusal(text, images);
+  if (refused) return { refused };
+  return { turn: editing.turn };
 }

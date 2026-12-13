@@ -52,7 +52,7 @@ describe('which revisions a message offers', () => {
   });
 
   it("offers Retry under quail's last answer only, naming the last message", () => {
-    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE)).toEqual([{ action: 'retry', turn: 2, label: 'Retry' }]);
+    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE)).toEqual([{ action: 'retry', id: 'a2', turn: 2, label: 'Retry' }]);
     expect(revisionsFor(at(TWO, 'a1'), TWO, IDLE)).toEqual([]);
     // An earlier reply in the same turn is not the answer.
     expect(revisionsFor(at(TWO, 'a2a'), TWO, IDLE)).toEqual([]);
