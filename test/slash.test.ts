@@ -526,7 +526,7 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
     const cutTo = vi.fn();
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
-    const checkpoints = { list: [cp], planRestore, restore };
+    const checkpoints = { list: [cp], idle: async () => {}, planRestore, restore };
     const indexAt = vi.fn(() => index);
     const host = fakeHost({}, {
       checkpoints,

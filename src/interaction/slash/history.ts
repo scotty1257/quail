@@ -240,6 +240,8 @@ export async function cmdRewind(ctx: CommandContext) {
       isProjectMode(s.mode) ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code and work mode',
       'info',
     );
+  // A reopened conversation reads its checkpoints back in the background: list them once they are all there.
+  await cps.idle();
   if (!cps.list.length)
     return notice(cps.offReason ?? 'No checkpoints yet — one is taken at the start of every turn', 'info');
   // Its checkpoints' positions may name other turns than they were taken before (#211): refuse rather than guess.

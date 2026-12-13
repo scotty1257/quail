@@ -133,6 +133,8 @@ const UNKNOWN_POSITIONS_RETRY =
  */
 async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: number; left: string[] } | Refusal> {
   const cps = s.checkpoints;
+  // A reopened conversation reads its checkpoints back in the background: wait, or there are none to restore.
+  await cps?.idle();
   if (cps?.list.length && !s.positionsKnown) return refusal('files', UNKNOWN_POSITIONS_RETRY);
   const cp = cps?.list.findLast((c) => c.messageCount === s.position(at));
   if (!cps || !cp) return { restored: 0, left: [] };
@@ -162,6 +164,7 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
 async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const at = plan.turn.index;
   const cps = s.checkpoints;
+  await cps?.idle();
   // Positions this conversation can't vouch for could name another turn's checkpoint (#211).
   const cp = s.positionsKnown ? cps?.list.findLast((c) => c.messageCount === s.position(at)) : undefined;
   let changed = calledWriteTool(s.messages.slice(at));

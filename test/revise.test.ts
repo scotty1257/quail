@@ -677,7 +677,7 @@ describe('cutting a session', () => {
        * one.txt, then two.txt, then a turn that is compacted at its start and writes three.txt (or, `third: 'answers'`,
        * only answers); saved and reopened.
        */
-      async function reopened(third: 'writes' | 'answers' = 'writes') {
+      async function reopened(third: 'writes' | 'answers' = 'writes', o: { waitForCheckpoints?: boolean } = {}) {
         const s = await session({
           checkpoints: true,
           context: { default: 6000 },
@@ -697,7 +697,7 @@ describe('cutting a session', () => {
         expect(userTurns(s.messages, s.compactedTurns)).toHaveLength(2); // the second turn and the third
         await s.checkpoints!.idle();
         const resumed = resumeSession(s, store.loadSession(s.id)!);
-        await resumed.checkpoints!.idle();
+        if (o.waitForCheckpoints !== false) await resumed.checkpoints!.idle();
         expect([resumed.position(0), resumed.position()]).toEqual([s.position(0), s.position()]);
         expect(resumed.compactedTurns).toBe(s.compactedTurns);
         return resumed;
@@ -723,6 +723,27 @@ describe('cutting a session', () => {
           expect(refused.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
         expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, true]);
         expect(s.messages).toEqual(messages);
+      });
+
+      // The saved checkpoints are read back in the background (git checks each one): a Retry or /rewind straight
+      // after the reopen must wait for them, or it finds none and puts nothing back.
+      it('/retry straight after the reopen waits for the checkpoints, and compares the last turn’s file', async () => {
+        const s = await reopened('writes', { waitForCheckpoints: false });
+        const refused = await reviseConversation(hostOf(s), { action: 'retry' });
+        expect(refused).toMatchObject({ ok: false, reason: 'files' });
+        if (!refused.ok) expect(refused.message).toMatch(/\(three\.txt\)/);
+        expect(on(s, 'three.txt')).toBe(true);
+      });
+
+      it('/rewind straight after the reopen offers the checkpoints it had', async () => {
+        const s = await reopened('writes', { waitForCheckpoints: false });
+        const pick = vi.fn(async () => undefined);
+        expect(await runCommand(hostOf(s, { pick }), '/rewind')).toBe('ran');
+        expect(pick).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: expect.arrayContaining([expect.objectContaining({ label: 'write three.txt' })]),
+          }),
+        );
       });
 
       it('/rewind to the last turn puts back only its file and cuts where that turn began', async () => {

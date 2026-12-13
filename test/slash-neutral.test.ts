@@ -82,6 +82,7 @@ describe('commands without the terminal UI', () => {
       untouched: { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] },
     }));
     const checkpoints = {
+      idle: async () => {},
       list: [cp],
       planRestore: vi.fn(async () => ({ conflicts: ['a.txt'] })),
       conflicts: vi.fn(async () => [conflict]),

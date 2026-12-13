@@ -657,4 +657,13 @@ describe('a compacted conversation the hub opens again', () => {
       [3, 'write three.txt'],
     ]);
   });
+
+  // The page's Retry right after the reopen: the last turn's checkpoint, not an earlier one's, and not none.
+  it('a Retry straight after it compares the files with the last turn’s checkpoint', async () => {
+    const { b, sessionId, cwd } = await compactedAndReopened();
+    const reply = await b.call('session.revise', { sessionId, action: 'retry' });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) expect(reply.error.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
+    expect(['one.txt', 'two.txt', 'three.txt'].map((f) => existsSync(join(cwd, f)))).toEqual([true, true, true]);
+  });
 });

@@ -186,7 +186,12 @@ describe('what /retry says', () => {
   function retryHost(plan: { conflicts: string[] }, untouched = NONE) {
     const cp = { sha: 'abc123', label: 'x', messageCount: 1, time: Date.now() };
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
-    const checkpoints = { list: [cp], planRestore: vi.fn(async () => ({ ...plan, changed: [], untouched })), restore };
+    const checkpoints = {
+      list: [cp],
+      idle: async () => {},
+      planRestore: vi.fn(async () => ({ ...plan, changed: [], untouched })),
+      restore,
+    };
     const host = fakeHost(tempDir('retry-says'), {
       checkpoints,
       messages: [
