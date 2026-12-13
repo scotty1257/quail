@@ -504,7 +504,12 @@ describe('closing the viewer', () => {
     expect(closeAction({ ...clean, doc: addOp(EMPTY_DOC, stroke) })).toBe('ask');
     expect(closeAction({ ...clean, typed: 'Gate B12' })).toBe('ask');
     expect(closeAction({ ...clean, box: { kind: 'redact', rect: SECRET } })).toBe('ask');
-    expect(closeAction({ ...clean, box: { kind: 'crop', rect: SECRET } })).toBe('ask');
+    expect(closeAction({ ...clean, box: { kind: 'crop', rect: SECRET, moved: true } })).toBe('ask');
+  });
+
+  it('just closes with the crop area Crop starts with: choosing a tool is not a mark', () => {
+    expect(closeAction({ ...clean, box: { kind: 'crop', rect: SECRET } })).toBe('close');
+    expect(closeAction({ ...clean, box: { kind: 'crop', rect: SECRET, moved: false } })).toBe('close');
   });
 
   it('never asks about a sent image, which cannot be marked', () => {

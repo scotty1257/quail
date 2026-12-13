@@ -630,7 +630,7 @@ export function ViewerPanel({
         g.rect = rectFrom(g.from, imagePoint(p), crop);
         return redraw();
       case 'crop':
-        return setBox({ kind: 'crop', rect: rectFrom(g.from, imagePoint(p), crop) });
+        return setBox({ kind: 'crop', rect: rectFrom(g.from, imagePoint(p), crop), moved: true });
       case 'moveText': {
         const at = imagePoint(p);
         g.to = { x: at.x - g.grip.x, y: at.y - g.grip.y };
@@ -744,7 +744,7 @@ export function ViewerPanel({
     // Handled here: Escape must drop the rectangle, not close the viewer, and an arrow must not move the image.
     e.preventDefault();
     e.stopPropagation();
-    if ('rect' in result) return setBox({ kind: box.kind, rect: result.rect });
+    if ('rect' in result) return setBox({ kind: box.kind, rect: result.rect, moved: true });
     if ('done' in result) return applyBox();
     cancelBox();
   }
@@ -770,6 +770,7 @@ export function ViewerPanel({
       (b) =>
         b && {
           kind: b.kind,
+          moved: true,
           rect:
             handle === 'move'
               ? nudgeRect(b.rect, dx, dy, crop)

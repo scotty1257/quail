@@ -38,6 +38,8 @@ import {
 export interface Box {
   kind: 'crop' | 'redact';
   rect: Rect;
+  /** The owner dragged, resized or nudged it. A crop area Crop starts with is not; closing need not ask about it. */
+  moved?: boolean;
 }
 
 type StrokeOp = Extract<Op, { kind: 'stroke' }>;
@@ -163,8 +165,9 @@ export function finishGesture(g: Gesture, now: { doc: Doc; scale: number; box?: 
 
 /**
  * What a request to close does (Escape, the X, a press outside, Cancel): close, ask first, or stay. It asks when
- * closing would lose something: marks, words being typed, or a rectangle still being placed. A sent image has
- * nothing to lose, and a save in progress is not interrupted.
+ * closing would lose something: marks, words being typed, an area to black out still being placed, or a crop area
+ * the owner moved or resized. The area Crop starts with is only the tool chosen, not work. A sent image has nothing
+ * to lose, and a save in progress is not interrupted.
  */
 export function closeAction(now: {
   annotating: boolean;
@@ -175,7 +178,8 @@ export function closeAction(now: {
 }): 'close' | 'ask' | 'stay' {
   if (now.saving) return 'stay';
   if (!now.annotating) return 'close';
-  return isDirty(now.doc) || now.typed.trim() !== '' || now.box !== undefined ? 'ask' : 'close';
+  const placing = now.box?.kind === 'redact' || now.box?.moved === true;
+  return isDirty(now.doc) || now.typed.trim() !== '' || placing ? 'ask' : 'close';
 }
 
 export const APPLY_CROP_FIRST = 'Apply or cancel the crop first.';
