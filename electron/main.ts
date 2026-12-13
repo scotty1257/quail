@@ -51,7 +51,7 @@ import { type EngineChild, type EngineStopped, EngineSupervisor } from './engine
 import { IPC } from './ipc';
 import { linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
-import type { EngineToMain } from './messages';
+import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { asOpenedFolder, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
 import { loginShellEnv } from './shellenv';
@@ -106,7 +106,7 @@ const inbox = new CommandInbox<DesktopCommand>((id, command) =>
 let engineEnv: Record<string, string> = {};
 
 /** ui.notify and ui.notifyAfter as the engine's latest `ready` said; no attention arrives before the first one. */
-let notifySettings: Extract<EngineToMain, { type: 'ready' }>['notify'] = { on: true, afterSeconds: 20 };
+let notifySettings: Extract<EngineToMain, { type: 'ready' }>['notify'] = DEFAULT_NOTIFY;
 
 /** The counts the Dock last showed, so the badge changes only when the waiting count does. */
 let dockCounts = { waiting: 0, running: 0 };
@@ -481,7 +481,10 @@ function tellWindowsPortsClosed(): void {
   for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(IPC.portClosed);
 }
 
-/** The engine's `ready` carries the notification settings; its attention messages feed the counts. */
+/**
+ * The engine's `ready` carries the notification settings; its attention messages feed the counts. The supervisor
+ * passes on only messages asEngineToMain has read field by field, so nothing here can throw on a malformed one.
+ */
 function engineSaid(msg: EngineToMain): void {
   if (msg.type === 'ready') notifySettings = msg.notify;
   if (msg.type === 'attention') attention.onFrame({ sessionId: msg.sessionId, controller: msg.controller }, msg.cwd);

@@ -28,6 +28,12 @@ export type EngineToMain =
   /** Shutdown finished: every conversation is saved and the database is closed, so the process may exit. */
   | { type: 'closed' };
 
+/**
+ * ui.notify and ui.notifyAfter as config.ts defaults them: what the main process uses until the engine's `ready` says,
+ * and in place of a setting a `ready` carries malformed.
+ */
+export const DEFAULT_NOTIFY: Readonly<{ on: boolean; afterSeconds: number }> = { on: true, afterSeconds: 20 };
+
 /** What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. */
 export type MainToEngine = { type: 'connect' } | { type: 'shutdown' };
 
@@ -44,4 +50,41 @@ export function asMainToEngine(data: unknown): MainToEngine | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const type = (data as { type?: unknown }).type;
   return type === 'connect' || type === 'shutdown' ? { type } : undefined;
+}
+
+/**
+ * A message from the engine, or undefined when it isn't one the main process knows. It is the one door from the
+ * engine, so every field is read by shape and only the message's own fields are kept: a malformed field must never
+ * throw in the main process, which has no handler to catch it. A `ready` is still the engine being ready, so a
+ * malformed version or notify setting takes a safe default rather than dropping it; an `attention` without a string
+ * session and folder is dropped. `controller` stays unknown, as Attention reads it.
+ */
+export function asEngineToMain(data: unknown): EngineToMain | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const msg = data as Record<string, unknown>;
+  switch (msg.type) {
+    case 'ready':
+      return {
+        type: 'ready',
+        version: typeof msg.version === 'string' ? msg.version : 'unknown',
+        notify: notifyFrom(msg.notify),
+      };
+    case 'attention':
+      if (typeof msg.sessionId !== 'string' || typeof msg.cwd !== 'string') return undefined;
+      return { type: 'attention', sessionId: msg.sessionId, cwd: msg.cwd, controller: msg.controller };
+    case 'closed':
+      return { type: 'closed' };
+    default:
+      return undefined;
+  }
+}
+
+/** The notify settings a `ready` carries, each one that isn't well formed replaced by its default. */
+function notifyFrom(value: unknown): { on: boolean; afterSeconds: number } {
+  const { on, afterSeconds } = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const validAfter = typeof afterSeconds === 'number' && Number.isFinite(afterSeconds) && afterSeconds >= 0;
+  return {
+    on: typeof on === 'boolean' ? on : DEFAULT_NOTIFY.on,
+    afterSeconds: validAfter ? afterSeconds : DEFAULT_NOTIFY.afterSeconds,
+  };
 }

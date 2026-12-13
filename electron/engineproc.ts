@@ -1,4 +1,4 @@
-import type { EngineToMain, MainToEngine } from './messages';
+import { asEngineToMain, type EngineToMain, type MainToEngine } from './messages';
 
 /**
  * The main process's side of the engine: it starts the utility process, hands it each window's port, restarts it
@@ -254,11 +254,4 @@ export class EngineSupervisor<P> {
   private now(): number {
     return this.o.now?.() ?? Date.now();
   }
-}
-
-/** A message from the engine, or undefined when it isn't one the main process knows. */
-function asEngineToMain(data: unknown): EngineToMain | undefined {
-  if (typeof data !== 'object' || data === null) return undefined;
-  const type = (data as { type?: unknown }).type;
-  return type === 'ready' || type === 'attention' || type === 'closed' ? (data as EngineToMain) : undefined;
 }

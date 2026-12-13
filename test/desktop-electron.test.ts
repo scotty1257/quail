@@ -16,7 +16,7 @@ import {
 import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs } from '../electron/engineproc';
 import { linkAction } from '../electron/links';
 import { type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
-import type { EngineToMain, MainToEngine } from '../electron/messages';
+import { asEngineToMain, DEFAULT_NOTIFY, type EngineToMain, type MainToEngine } from '../electron/messages';
 import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
 import { APP_ORIGIN, schemeTarget } from '../electron/scheme';
 import { asWindowState, CommandInbox, MAX_WINDOWS, pagePath, restorable, visibleBounds } from '../electron/windows';
@@ -290,6 +290,68 @@ class FakeChild implements EngineChild<string> {
   }
 }
 
+describe('asEngineToMain', () => {
+  it('passes well-formed messages through, keeping only their own fields', () => {
+    expect(
+      asEngineToMain({ type: 'ready', version: '1.2.3', notify: { on: false, afterSeconds: 5 }, extra: 1 }),
+    ).toEqual({ type: 'ready', version: '1.2.3', notify: { on: false, afterSeconds: 5 } });
+    const controller = { kind: 'approval.requested', decisionId: 'd1', label: 'rm -rf /' };
+    expect(asEngineToMain({ type: 'attention', sessionId: 's', cwd: '/w', controller, extra: 1 })).toEqual({
+      type: 'attention',
+      sessionId: 's',
+      cwd: '/w',
+      controller,
+    });
+    expect(asEngineToMain({ type: 'closed', extra: 1 })).toEqual({ type: 'closed' });
+  });
+
+  it('keeps a ready whose notify settings are malformed, with the defaults in their place', () => {
+    for (const notify of [undefined, null, 'on', 3, [], {}])
+      expect(asEngineToMain({ type: 'ready', version: '1', notify }), String(notify)).toEqual({
+        type: 'ready',
+        version: '1',
+        notify: DEFAULT_NOTIFY,
+      });
+    for (const afterSeconds of [-1, Number.NaN, Number.POSITIVE_INFINITY, '20', null])
+      expect(asEngineToMain({ type: 'ready', version: '1', notify: { on: false, afterSeconds } })).toEqual({
+        type: 'ready',
+        version: '1',
+        notify: { on: false, afterSeconds: DEFAULT_NOTIFY.afterSeconds },
+      });
+    for (const on of ['false', 0, 1, null])
+      expect(asEngineToMain({ type: 'ready', version: '1', notify: { on, afterSeconds: 0 } })).toEqual({
+        type: 'ready',
+        version: '1',
+        notify: { on: DEFAULT_NOTIFY.on, afterSeconds: 0 },
+      });
+    expect(DEFAULT_NOTIFY).toEqual({ on: true, afterSeconds: 20 });
+  });
+
+  it('keeps a ready whose version is not a string, since the engine is still ready', () => {
+    expect(asEngineToMain({ type: 'ready', version: 7, notify: DEFAULT_NOTIFY })).toEqual({
+      type: 'ready',
+      version: 'unknown',
+      notify: DEFAULT_NOTIFY,
+    });
+  });
+
+  it('drops an attention whose session or folder is not a string', () => {
+    for (const bad of [
+      { sessionId: 1, cwd: '/w' },
+      { cwd: '/w' },
+      { sessionId: 's', cwd: null },
+      { sessionId: 's', cwd: ['/w'] },
+      { sessionId: 's' },
+    ])
+      expect(asEngineToMain({ type: 'attention', controller: { kind: 'turn.started' }, ...bad })).toBeUndefined();
+  });
+
+  it('drops anything that is not a message the main process knows', () => {
+    for (const bad of [null, undefined, 'ready', 42, [], {}, { type: 'connect' }, { type: 'shutdown' }])
+      expect(asEngineToMain(bad)).toBeUndefined();
+  });
+});
+
 describe('EngineSupervisor', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -468,6 +530,16 @@ describe('EngineSupervisor', () => {
     expect(s.closedPorts).toEqual(['after giving up']);
     s.supervisor.start();
     expect(s.children).toHaveLength(6);
+  });
+
+  it('passes on only well-formed messages, and is ready even when the ready is malformed', () => {
+    const s = supervise();
+    s.supervisor.start();
+    s.supervisor.connect('port-a');
+    s.last().say({ type: 'ready', version: 9, notify: 'loud' } as unknown as EngineToMain);
+    expect(s.last().posted).toEqual([{ msg: { type: 'connect' }, ports: ['port-a'] }]);
+    s.last().say({ type: 'attention', sessionId: 's', cwd: 42, controller: {} } as unknown as EngineToMain);
+    expect(s.messages).toEqual([{ type: 'ready', version: 'unknown', notify: DEFAULT_NOTIFY }]);
   });
 
   it('treats an engine that cannot be forked as one that exited', () => {
