@@ -327,7 +327,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--model | flag | Home: the Model picker in the composer, before Mode |
 | flag:--no-think | flag | /think in the composer |
 | flag:--plan | flag | /plan in the composer |
-| flag:--refresh | flag | The model picker reads the current model list each time it opens |
+| flag:--refresh | flag | The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies |
 | flag:--resume | flag | Conversations page |
 | flag:--think | flag | /think in the composer |
 | flag:--version | flag | Health page: the checks name the version |

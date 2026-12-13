@@ -6,7 +6,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelLocation } from '../../../src/interaction/models';
 import type { Connection } from '../connection';
 import {
@@ -16,10 +16,15 @@ import {
   EMPTY_TEXT,
   INCOMPLETE_TEXT,
   labOptions,
+  liveLine,
   type ModelList,
+  modelsToShow,
   moveCursor,
   type PickerFilter,
   pickerRows,
+  readsList,
+  rememberedModels,
+  rememberModels,
   showsLocation,
   startCursor,
   switchLine,
@@ -37,6 +42,35 @@ export async function loadModels(request: Request): Promise<ModelList> {
   };
 }
 
+/**
+ * The model list for a page: the remembered one at once, and a fresh read when `open` turns true (a picker opened)
+ * or, with `eager` (home, which names a model before any picker opens), when nothing is remembered yet.
+ */
+export function useModels(request: Request, o: { open: boolean; eager: boolean }): Loaded<ModelList | undefined> {
+  const loaded = useLoad(async () => {
+    if (!readsList({ ...o, cached: rememberedModels() })) return undefined;
+    const list = await loadModels(request);
+    rememberModels(list);
+    return list;
+  }, [o.open]);
+  return { ...modelsToShow(rememberedModels(), loaded), reload: loaded.reload };
+}
+
+/** A touch screen: focusing the filter box there raises the keyboard over half the list before anything is read. */
+function coarsePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
+/** The line in place of the rows when the filters leave none, with the way back. */
+export function EmptyRows({ onClear }: { onClear: () => void }): ReactNode {
+  return (
+    <div className="model-empty">
+      <Text type="supporting">{EMPTY_TEXT}</Text>
+      <Button variant="ghost" size="sm" label="Clear filters" onClick={onClear} />
+    </div>
+  );
+}
+
 const LOCATIONS: { value: ModelLocation; label: string }[] = [
   { value: 'local', label: 'Local' },
   { value: 'remote', label: 'Remote' },
@@ -51,16 +85,13 @@ export function ModelPickerPanel({
   loaded,
   current,
   onPick,
-  initial = EMPTY_FILTER,
 }: {
   loaded: Loaded<ModelList | undefined>;
   /** The model to mark: the conversation's, or the one chosen on home. */
   current?: string;
   onPick: (id: string) => void;
-  /** The filters the picker opens with; none unless told otherwise. */
-  initial?: PickerFilter;
 }): ReactNode {
-  if (loaded.data) return <ModelRows list={loaded.data} current={current} onPick={onPick} initial={initial} />;
+  if (loaded.data) return <ModelRows list={loaded.data} current={current} onPick={onPick} />;
   if (loaded.error) return <LoadError what="models" error={loaded.error} onRetry={loaded.reload} />;
   return <Loading text="Loading models…" />;
 }
@@ -69,14 +100,12 @@ function ModelRows({
   list,
   current,
   onPick,
-  initial,
 }: {
   list: ModelList;
   current?: string;
   onPick: (id: string) => void;
-  initial: PickerFilter;
 }): ReactNode {
-  const [filter, setFilter] = useState(initial);
+  const [filter, setFilter] = useState(EMPTY_FILTER);
   // Until a key or a filter moves it, the highlight is on the current model.
   const [moved, setMoved] = useState<number>();
   const { rows, hidden } = pickerRows(list.models, filter, current);
@@ -90,12 +119,13 @@ function ModelRows({
   const listRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the highlight is the trigger; the effect reads the DOM.
   useEffect(() => {
-    listRef.current?.querySelector('.menu-selected')?.scrollIntoView?.({ block: 'nearest' });
+    listRef.current?.querySelector('.model-cursor')?.scrollIntoView?.({ block: 'nearest' });
   }, [cursor, rows.length]);
 
   const onKeyDown = (e: KeyboardEvent) => {
-    // Enter picks the highlighted row, unless it is confirming an input method's composition.
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+    // Enter picks the highlighted row, unless it is confirming an input method's composition (Safari reports that
+    // Enter after the composition has ended, with only the key code 229 to tell it apart).
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       if (rows[cursor]) onPick(rows[cursor].id);
       return;
@@ -113,8 +143,8 @@ function ModelRows({
         isLabelHidden
         placeholder={`${list.models.length} models: type to filter`}
         value={filter.text}
-        // The picker opened because the owner asked to choose, so typing is next.
-        hasAutoFocus
+        // The picker opened because the owner asked to choose, so typing is next; on a touch screen, reading is.
+        hasAutoFocus={!coarsePointer()}
         onChange={(text) => change({ ...filter, text })}
         onKeyDown={onKeyDown}
       />
@@ -150,12 +180,7 @@ function ModelRows({
       </div>
       {list.incomplete && <Text type="supporting">{INCOMPLETE_TEXT}</Text>}
       <div ref={listRef} className="model-rows">
-        {rows.length === 0 && (
-          <div className="model-empty">
-            <Text type="supporting">{EMPTY_TEXT}</Text>
-            <Button variant="ghost" size="sm" label="Clear filters" onClick={() => change(EMPTY_FILTER)} />
-          </div>
-        )}
+        {rows.length === 0 && <EmptyRows onClear={() => change(EMPTY_FILTER)} />}
         <List aria-label="Models">
           {rows.map((row, i) => (
             <ListItem
@@ -163,13 +188,20 @@ function ModelRows({
               label={row.label}
               description={row.hint && <Text type="supporting">{row.hint}</Text>}
               endContent={row.current ? <Badge variant="neutral" label="current" /> : undefined}
-              className={i === cursor ? 'menu-selected' : undefined}
+              className={i === cursor ? 'model-cursor' : undefined}
+              aria-current={i === cursor ? 'true' : undefined}
+              // The pointer and the arrows move one highlight, so two rows never look chosen.
+              onMouseMove={() => i !== cursor && setMoved(i)}
               onClick={() => onPick(row.id)}
             />
           ))}
         </List>
       </div>
       {hidden > 0 && <Text type="supporting">{hidden} more: type or filter to narrow the list.</Text>}
+      {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
+      <p className="sr-only" aria-live="polite">
+        {liveLine(rows.length, hidden, rows[cursor]?.label)}
+      </p>
     </div>
   );
 }
@@ -194,8 +226,8 @@ export function ModelPicker({
     if (!isOpen) onClose();
   };
   return (
-    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560} padding={4}>
-      <DialogHeader title="Model" onOpenChange={onOpenChange} />
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560}>
+      <DialogHeader title={<span className="model-title">Model</span>} onOpenChange={onOpenChange} />
       {open && <ModelPickerPanel {...panel} />}
     </Dialog>
   );
@@ -228,11 +260,9 @@ export function SessionModelPicker({
     if (open && blocked) onClose();
   }, [open, blocked, onClose]);
   const shown = open && !blocked;
-  // Read each time the picker opens: a model pulled or a key added since the last time is in the list.
-  const loaded = useLoad(
-    async () => (shown ? loadModels(connection.request.bind(connection) as Request) : undefined),
-    [shown],
-  );
+  // The remembered list shows at once; a fresh read each time the picker opens brings in a model pulled since.
+  const request = useMemo(() => connection.request.bind(connection) as Request, [connection]);
+  const loaded = useModels(request, { open: shown, eager: false });
   return (
     <ModelPicker
       open={shown}

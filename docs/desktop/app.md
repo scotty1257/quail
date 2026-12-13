@@ -73,7 +73,10 @@ folder was last opened in. Conversations run inside your home folder only: a fol
 is refused, and the window shows the refusal, which names the folder quail may use.
 
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
-control, Reminders and the sandbox all work in the app, through the same engine. The engine gets your login shell's
+control, Reminders and the sandbox all work in the app, through the same engine. One part of `/model` is the
+terminal's alone: the app's model picker (Model on the home page, or the model's name under the composer) lists,
+filters and switches between the local and hosted models, and a typed `/model` gives a plain list of them, but
+Find on Hugging Face, downloads and model details are in the terminal's `/model` and `quail pull`. The engine gets your login shell's
 environment, so PATH and the keys you export in `~/.zshrc` are there as in Terminal. If the shell doesn't answer
 within five seconds, the engine gets the app's own environment with Homebrew's and `~/.local/bin`'s folders on PATH,
 and Health says the keys exported in `~/.zshrc` are missing.

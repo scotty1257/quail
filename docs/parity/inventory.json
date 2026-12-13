@@ -1455,7 +1455,7 @@
     "web": {
       "status": "native",
       "destination": "Home: the Model picker in the composer, before Mode",
-      "test": "test/web-modelpicker.test.ts"
+      "test": "test/web-modelpicker-session.test.ts"
     }
   },
   {
@@ -1637,7 +1637,7 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "The model picker reads the current model list each time it opens",
+      "destination": "The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies",
       "test": "test/web-modelpicker.test.ts"
     }
   },
@@ -2131,7 +2131,7 @@
     "web": {
       "status": "native",
       "destination": "The model picker: the status line's model button, or /model for a plain list",
-      "test": "test/web-modelpicker.test.ts"
+      "test": "test/web-modelpicker-session.test.ts"
     }
   },
   {

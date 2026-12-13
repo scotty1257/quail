@@ -20,7 +20,33 @@ export async function cmdHeavy(ctx: CommandContext) {
   const target = on ? heavy : s.config.models[s.mode];
   if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
   s.model = target;
+  host.refresh(); // the status line names the model
   notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
+}
+
+/**
+ * Moves the session to a model, by name (`/model <id>`, which a page's picker sends) or from the list, and says so
+ * the same way for both. The status line is told, so every client's model button follows. A provider with no key
+ * is the first thing to say, since nothing works until it is connected; otherwise a hosted model says where the
+ * owner's messages now go, which matters most when a click moved a local conversation to a provider.
+ */
+function switchModel(host: CommandContext['host'], model: string): void {
+  const s = host.session();
+  s.model = model;
+  host.refresh();
+  const r = remoteModel(model);
+  if (r && missingKey(r)) {
+    host.notice(
+      `Model → ${model}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
+      'warn',
+    );
+    return;
+  }
+  const hosted = isRemote(model) && !managedLocal(s.config, model);
+  host.notice(
+    `Model → ${model}${hosted ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
+    'ok',
+  );
 }
 
 export async function cmdModel(ctx: CommandContext) {
@@ -42,11 +68,7 @@ export async function cmdModel(ctx: CommandContext) {
     return;
   }
   if (arg) {
-    s.model = arg;
-    const r = remoteModel(arg);
-    if (r && missingKey(r))
-      notice(`Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`, 'warn');
-    else notice(`Model → ${arg}`, 'ok');
+    switchModel(host, arg);
   } else {
     try {
       // The same list every surface shows (../modellist.ts), each row's hint saying lab, local or remote, and price.
@@ -67,11 +89,7 @@ export async function cmdModel(ctx: CommandContext) {
       const others: PickItem[] = [...models.filter((m) => !inFolder.has(m.id)).map(row), ...connectItems];
       const select = (v: string) => {
         if (v.startsWith('__connect:')) return host.open('connect', v.slice('__connect:'.length));
-        s.model = v;
-        notice(
-          `Model → ${v}${isRemote(v) && !managedLocal(s.config, v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
-          'ok',
-        );
+        switchModel(host, v);
       };
       if (host.browseModels) return host.browseModels({ local, others, select });
       // A plain list where the front end has no model browser: installed models first, as the browser lists them.

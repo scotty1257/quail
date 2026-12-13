@@ -1,27 +1,37 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModelChoice } from '../src/interaction/models';
+import { sendLine } from '../web/src/composer';
 import {
   COST_OPTIONS,
+  changesDefaults,
   chosenModel,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
+  liveLine,
   modelFilter,
   modelLabel,
+  modelsToShow,
   modelToOpen,
   moveCursor,
   type PickerFilter,
   pickerRows,
+  pickFor,
+  readsList,
+  rememberedModels,
+  rememberModels,
   SHOWN,
   showsLocation,
   startCursor,
   switchLine,
   toggleLocation,
 } from '../web/src/modelpicker';
-import { ModelPickerPanel } from '../web/src/views/ModelPicker';
+import { EmptyRows, ModelPickerPanel } from '../web/src/views/ModelPicker';
+import { StatusBar } from '../web/src/views/StatusBar';
 
 const local = (name: string, lab: string): ModelChoice => ({
   id: `local/${name}`,
@@ -198,6 +208,104 @@ describe("home's model", () => {
   });
 });
 
+describe("home's pick", () => {
+  const defaults = { chat: ORNITH.id, code: QWEN.id };
+
+  it("is not kept when it is the mode's default, so the button still follows the Mode picker", () => {
+    expect(pickFor('chat', defaults, ORNITH.id)).toBeUndefined();
+    expect(chosenModel('code', defaults, pickFor('chat', defaults, ORNITH.id))).toBe(QWEN.id);
+  });
+
+  it('is kept for any other model, and when the defaults are not known yet', () => {
+    expect(pickFor('chat', defaults, OPUS.id)).toBe(OPUS.id);
+    expect(pickFor('code', defaults, ORNITH.id)).toBe(ORNITH.id);
+    expect(pickFor('chat', undefined, ORNITH.id)).toBe(ORNITH.id);
+  });
+});
+
+describe('the remembered model list', () => {
+  const LIST = { models: MIXED, defaults: { chat: ORNITH.id } };
+  const NEWER = { models: REMOTE_ONLY, defaults: { chat: QWEN.id } };
+  afterEach(() => forgetModels());
+
+  it('is kept for the life of the page, until it is forgotten', () => {
+    expect(rememberedModels()).toBeUndefined();
+    rememberModels(LIST);
+    expect(rememberedModels()).toBe(LIST);
+    forgetModels();
+    expect(rememberedModels()).toBeUndefined();
+  });
+
+  it('is read when a picker opens, and on home only when nothing is remembered', () => {
+    expect(readsList({ open: true, eager: false, cached: LIST })).toBe(true);
+    expect(readsList({ open: true, eager: true, cached: undefined })).toBe(true);
+    expect(readsList({ open: false, eager: true, cached: undefined })).toBe(true);
+    // A second visit to home shows what is remembered and asks the engine nothing.
+    expect(readsList({ open: false, eager: true, cached: LIST })).toBe(false);
+    // A conversation asks only when its picker opens.
+    expect(readsList({ open: false, eager: false, cached: undefined })).toBe(false);
+  });
+
+  it('shows at once while a fresh read is on its way, then gives way to it', () => {
+    expect(modelsToShow(LIST, {})).toEqual({ data: LIST });
+    expect(modelsToShow(LIST, { data: NEWER })).toEqual({ data: NEWER });
+    expect(modelsToShow(undefined, {})).toEqual({});
+  });
+
+  it('stays on screen when a fresh read fails, and the failure shows only when there is nothing else', () => {
+    expect(modelsToShow(LIST, { error: 'The engine did not answer.' })).toEqual({ data: LIST });
+    expect(modelsToShow(undefined, { error: 'The engine did not answer.' })).toEqual({
+      error: 'The engine did not answer.',
+    });
+  });
+
+  it("is forgotten when a line changes a mode's default model, so home does not show the old one", async () => {
+    expect(changesDefaults('/model save')).toBe(true);
+    expect(changesDefaults('/model  save ')).toBe(true);
+    expect(changesDefaults('/model saved-model')).toBe(false);
+    expect(changesDefaults('/model')).toBe(false);
+    expect(changesDefaults('save the model')).toBe(false);
+    const connection = { request: async () => ({}) };
+    rememberModels(LIST);
+    await sendLine(connection as never, 's1', '/model openrouter/x');
+    expect(rememberedModels()).toBe(LIST);
+    await sendLine(connection as never, 's1', '/model save');
+    expect(rememberedModels()).toBeUndefined();
+  });
+});
+
+describe("the picker's line for a screen reader", () => {
+  it('says how many models match and which one is highlighted', () => {
+    expect(liveLine(3, 0, 'local/a')).toBe('3 models match. local/a is highlighted.');
+    expect(liveLine(1, 0, 'local/a')).toBe('1 model matches. local/a is highlighted.');
+    expect(liveLine(50, 253, 'local/a')).toBe('303 models match, the first 50 shown. local/a is highlighted.');
+    expect(liveLine(0, 0, undefined)).toBe(EMPTY_TEXT);
+  });
+});
+
+describe("the status line's model button", () => {
+  const bar = (busy: boolean) =>
+    renderToStaticMarkup(
+      createElement(StatusBar, {
+        status: { mode: 'chat', model: 'local/a', auto: false, planMode: false, busy },
+        onPickModel: () => {},
+      }),
+    );
+
+  it('is off while a turn runs, since /model waits for quail to finish, and says what to do', () => {
+    const html = bar(true);
+    expect(html).toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*local\/a/);
+    expect(html).toContain('Wait for quail to finish, or stop the turn, to change the model.');
+    expect(html).not.toContain('Change the model (/model)');
+  });
+
+  it('is on when quail is idle', () => {
+    const html = bar(false);
+    expect(html).not.toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*local\/a/);
+    expect(html).toContain('Change the model (/model)');
+  });
+});
+
 describe('switching the model in a conversation', () => {
   it('runs /model with the id, as picking a row in the terminal does', () => {
     expect(switchLine(SONNET.id)).toBe('/model openrouter/anthropic/claude-sonnet-4.5');
@@ -241,10 +349,29 @@ describe('the model picker', () => {
   });
 
   it('says what to change when nothing matches', () => {
-    const html = panel({ initial: filter({ text: 'claude', cost: 'free' }) });
+    const html = renderToStaticMarkup(createElement(EmptyRows, { onClear: () => {} }));
     expect(EMPTY_TEXT).toBe('No models match. Clear a filter.');
     expect(html).toContain(EMPTY_TEXT);
     expect(html).toContain('Clear filters');
+  });
+
+  it('marks the highlighted row for a screen reader, and reads out the count and the highlight politely', () => {
+    const html = panel({ current: SONNET.id });
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-current="true"(?:(?!<\/li>).)*claude-sonnet-4\.5/);
+    expect(html).toMatch(
+      /<p class="sr-only" aria-live="polite">7 models match\. openrouter\/anthropic\/claude-sonnet-4\.5 is highlighted\.<\/p>/,
+    );
+  });
+
+  it('puts the cursor in the filter box with a mouse, but not on a touch screen, where the keyboard would cover the list', () => {
+    expect(panel({})).toMatch(/<input[^>]*autofocus/i);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+    try {
+      expect(panel({})).not.toMatch(/<input[^>]*autofocus/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('says it is loading, and offers a retry when the list could not be read', () => {

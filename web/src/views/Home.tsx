@@ -5,12 +5,12 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { chosenModel, modelLabel, modelToOpen } from '../modelpicker';
+import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
 import { type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { Bird, ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
-import { loadModels, ModelPicker } from './ModelPicker';
+import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 
 /** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
@@ -132,8 +132,8 @@ const MODES = [
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
  * corner. The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and
- * for Code in the project) and goes to it as its first turn. A suggested prompt only fills the composer; today's briefing opens a
- * chat of its own.
+ * for Code in the project) and goes to it as its first turn. A suggested prompt only fills the composer; today's
+ * briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -151,9 +151,9 @@ export function HomePage({
   const [mode, setMode] = useState<Mode>(startMode);
   const [project, setProject] = useState('');
   // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
-  const models = useLoad(() => loadModels(request), []);
   const [pickedModel, setPickedModel] = useState<string>();
   const [pickingModel, setPickingModel] = useState(false);
+  const models = useModels(request, { open: pickingModel, eager: true });
   const model = chosenModel(mode, models.data?.defaults, pickedModel);
   const modelName = modelLabel(models.data?.models, model);
   const [error, setError] = useState<string>();
@@ -200,6 +200,8 @@ export function HomePage({
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
   };
+  // Today's briefing is its own button with its own settings: a chat in the first folder on Chat's default model,
+  // as `quail today` runs it. The pickers, the Model picker included, belong to the line typed in the box.
   const briefing = () => {
     const where = folder('');
     if ('error' in where) return setError(where.error);
@@ -271,7 +273,7 @@ export function HomePage({
             loaded={models}
             current={model}
             onPick={(id) => {
-              setPickedModel(id);
+              setPickedModel(pickFor(mode, models.data?.defaults, id));
               setPickingModel(false);
             }}
           />

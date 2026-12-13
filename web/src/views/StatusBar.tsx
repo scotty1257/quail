@@ -32,7 +32,13 @@ export function StatusBar({
           variant="ghost"
           size="sm"
           label={status.model}
-          tooltip="Change the model (/model)"
+          // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
+          isDisabled={status.busy}
+          tooltip={
+            status.busy
+              ? 'Wait for quail to finish, or stop the turn, to change the model.'
+              : 'Change the model (/model)'
+          }
           onClick={onPickModel}
         />
       ) : (

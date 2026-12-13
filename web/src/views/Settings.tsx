@@ -9,6 +9,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useRef, useState } from 'react';
 import type { DesktopBridge, EngineInfo } from '../desktop';
+import { forgetModels } from '../modelpicker';
 import type { FieldWithValue } from '../shapes';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
@@ -357,7 +358,11 @@ export function SettingsPage({
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
   const onSet = (key: string, value: string | number | boolean) =>
     request('config.set', { key, value }).then(
-      () => undefined,
+      // A setting can change a mode's model or which providers answer, so the remembered model list is read again.
+      () => {
+        forgetModels();
+        return undefined;
+      },
       (e: Error) => e.message,
     );
   return (

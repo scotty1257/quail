@@ -25,3 +25,12 @@ slash command typed in the composer, every page and every approval, is in the br
 | The shell widget | `cli:shell-init` `cli:cmd` `flag:--raw` | They put a `??` widget in your shell's prompt and print a bare command for it. A page does not own your shell. | Set it up with `eval "$(quail shell-init zsh)"` on the Mac. |
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
+
+## The model list
+
+The page's model picker (Model on the home page, or the model's name under a conversation's composer) lists the
+models the engine can use, filters them and switches to the one picked. That is all it does. A typed `/model` shows
+the engine's plain list instead: the same models (with a search box once there are more than twelve), and a
+"Connect <provider>…" row for each provider without a key, which only says where the key is set. The terminal's model browser does more: Find on
+Hugging Face, downloading a model and a model's details. None of those is in the page, in the browser or in the Mac
+app; use `/model` in the terminal, or `quail pull`, for them.

@@ -1,4 +1,5 @@
 import type { Connection } from './connection';
+import { changesDefaults, forgetModels } from './modelpicker';
 
 /** What the composer knows when a key goes down. */
 export interface ComposerState {
@@ -104,7 +105,11 @@ export function sendLine(
   line: string,
   o: { images?: string[]; queue?: boolean } = {},
 ): Promise<Record<string, unknown>> {
-  if (line.startsWith('/')) return connection.request('command.invoke', { sessionId, line });
+  if (line.startsWith('/')) {
+    // /model save moves a mode's default, so the list home remembers (with each mode's default) is read again.
+    if (changesDefaults(line)) forgetModels();
+    return connection.request('command.invoke', { sessionId, line });
+  }
   return connection.request('turn.submit', {
     sessionId,
     text: line,

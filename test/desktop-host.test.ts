@@ -603,6 +603,17 @@ describe('session host', () => {
     expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['aGVsbG8=']);
   });
 
+  it('tells the client the status changed when command.invoke runs /model <id>, so its model button follows', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const before = controllers('status.changed').length;
+    const inv = request('command.invoke', { sessionId, line: '/model some-other-model' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true } });
+    const changes = controllers('status.changed');
+    expect(changes).toHaveLength(before + 1);
+    expect(changes.at(-1)).toMatchObject({ mode: 'chat', model: 'some-other-model' });
+  });
+
   it('runs a slash command from command.invoke and sends its output as command.output', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const inv = request('command.invoke', { sessionId, line: '/help' });

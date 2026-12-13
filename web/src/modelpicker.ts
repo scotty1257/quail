@@ -163,3 +163,69 @@ export function modelLabel(models: ModelChoice[] | undefined, id: string | undef
 export function switchLine(id: string): string {
   return `/model ${id}`;
 }
+
+/**
+ * Home's pick after the owner chooses a row: the model, or nothing when it is the mode's default. Pressing Enter on
+ * the highlighted default is not a choice to hold on to; kept, it would stop the button following the Mode picker.
+ */
+export function pickFor(mode: string, defaults: Record<string, string> | undefined, id: string): string | undefined {
+  return id === defaults?.[mode] ? undefined : id;
+}
+
+/**
+ * The last model list the engine gave this page. Reading it is not cheap (on the Mac the engine asks the llama
+ * router and Ollama about each model, and a hosted catalogue is a request), so home shows this at once instead of
+ * asking on every visit, and a picker that opens reads a fresh one. It lives as long as the page: signing out
+ * replaces the document.
+ */
+let remembered: ModelList | undefined;
+
+export function rememberedModels(): ModelList | undefined {
+  return remembered;
+}
+
+export function rememberModels(list: ModelList): void {
+  remembered = list;
+}
+
+/** Drops the remembered list, so the next page that shows a model reads it again. */
+export function forgetModels(): void {
+  remembered = undefined;
+}
+
+/**
+ * Whether to ask the engine for the list now: always when a picker opens, and on home (`eager`, which shows a model
+ * before any picker opens) only when nothing is remembered.
+ */
+export function readsList(o: { open: boolean; eager: boolean; cached: ModelList | undefined }): boolean {
+  return o.open || (o.eager && !o.cached);
+}
+
+/**
+ * What a picker shows: the fresh list once it arrives, the remembered one until then. A read that failed leaves the
+ * remembered list on screen, and its error shows only when there is no list at all.
+ */
+export function modelsToShow(
+  cached: ModelList | undefined,
+  loaded: { data?: ModelList; error?: string },
+): { data?: ModelList; error?: string } {
+  const data = loaded.data ?? cached;
+  if (data) return { data };
+  return loaded.error ? { error: loaded.error } : {};
+}
+
+/**
+ * Whether a line sent to a conversation changes a mode's default model (`/model save`), which makes the remembered
+ * defaults wrong: home would show the old default while the engine opens on the new one.
+ */
+export function changesDefaults(line: string): boolean {
+  return /^\/model\s+save\s*$/.test(line);
+}
+
+/** What a screen reader hears as the list changes: how many models match, and the row the arrows are on. */
+export function liveLine(shown: number, hidden: number, highlighted: string | undefined): string {
+  if (shown === 0 || !highlighted) return EMPTY_TEXT;
+  const total = shown + hidden;
+  const count = total === 1 ? '1 model matches' : `${total} models match`;
+  return `${count}${hidden > 0 ? `, the first ${shown} shown` : ''}. ${highlighted} is highlighted.`;
+}

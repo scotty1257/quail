@@ -121,6 +121,7 @@ const T = {
   connection: 'test/web-connection.test.ts',
   server: 'test/web-server.test.ts',
   models: 'test/web-modelpicker.test.ts',
+  modelSwitch: 'test/web-modelpicker-session.test.ts',
 };
 
 const COMPOSER = 'Type it in the composer; the hub runs it and shows its output';
@@ -147,7 +148,7 @@ const WEB: Record<string, WebMapping> = {
   'slash:/settings': native('Settings page (the command opens it)', T.pages),
   'slash:/memory': native('Memory page, and /memory in the composer', T.pages),
   'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
-  'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.models),
+  'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
   'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
@@ -178,7 +179,7 @@ const WEB: Record<string, WebMapping> = {
   'session-command:today': native("Home: Today's briefing", T.commands),
   'flag:--auto': native('Auto switch in the status line', T.transcript),
   'flag:--plan': native('/plan in the composer', T.commands),
-  'flag:--model': native('Home: the Model picker in the composer, before Mode', T.models),
+  'flag:--model': native('Home: the Model picker in the composer, before Mode', T.modelSwitch),
   'flag:--think': native('/think in the composer', T.commands),
   'flag:--no-think': native('/think in the composer', T.commands),
   'flag:--continue': native('Sidebar: Recent, and the Conversations page', T.pages),
@@ -212,7 +213,10 @@ const WEB: Record<string, WebMapping> = {
   'flag:--out': notInBrowser(BENCH),
   'flag:--raw': notInBrowser('Prints the bare command for the shell widget (quail cmd).'),
   'flag:--vision': notInBrowser(LOCAL_SERVER),
-  'flag:--refresh': native('The model picker reads the current model list each time it opens', T.models),
+  'flag:--refresh': native(
+    "The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies",
+    T.models,
+  ),
   'flag:--remove': notInBrowser(PROVIDER_KEY),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),
