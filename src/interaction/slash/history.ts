@@ -156,7 +156,8 @@ export async function cmdRewind(ctx: CommandContext) {
       isProjectMode(s.mode) ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code and work mode',
       'info',
     );
-  if (!cps.list.length) return notice('No checkpoints yet — one is taken at the start of every turn', 'info');
+  if (!cps.list.length)
+    return notice(cps.offReason ?? 'No checkpoints yet — one is taken at the start of every turn', 'info');
   const sha = await host.pick({
     title: 'Rewind to before…',
     items: [...cps.list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),

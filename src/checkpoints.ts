@@ -178,6 +178,19 @@ export class Checkpoints {
     return dirname(this.cwd) !== home || existsSync(join(this.cwd, '.git'));
   }
 
+  /**
+   * Why this folder gets no checkpoints at all and what to do about it, for the owner; undefined when it gets them
+   * (see eligible). /rewind shows it in place of "No checkpoints yet", which would never stop being true here (#169).
+   */
+  get offReason(): string | undefined {
+    if (this.eligible) return undefined;
+    const underHome = dirname(this.cwd) === homedir();
+    const elsewhere = this.cwd === homedir() ? 'it is your home folder' : 'it is at the top of the disk';
+    const why = underHome ? 'it is directly under your home folder and is not a git repository' : elsewhere;
+    const instead = underHome ? 'Run git init in it, or open a subfolder.' : 'Open a project folder instead.';
+    return `Checkpoints are off in this folder: ${why}, so a snapshot would copy everything in it. /rewind and /retry can't restore files here. ${instead}`;
+  }
+
   /** Run `f` once the git work queued before it is done; a failure is the caller's and doesn't stop the queue. */
   private exclusive<T>(f: () => Promise<T>): Promise<T> {
     const result = this.queue.then(f);
@@ -410,6 +423,8 @@ export class Checkpoints {
 
   private async snapshotNow(label: string, messageCount: number): Promise<Checkpoint | undefined> {
     this.forgetRepoIfRemoved();
+    // Said once, at the first turn: files change here with nothing to rewind to.
+    this.announce('off', this.eligible ? [] : [this.cwd], () => this.offReason ?? '');
     if (!(await this.init())) return;
     try {
       await this.stage();
