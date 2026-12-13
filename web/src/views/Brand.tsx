@@ -1,7 +1,18 @@
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
+import {
+  BookOpenText,
+  Bug,
+  FileText,
+  Globe,
+  History,
+  type LucideIcon,
+  MessageSquare,
+  SpellCheck,
+  SquareSlash,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Bird } from './Bird';
+import { HomeBird } from './HomeBird';
 
 /** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
 export const SUGGESTIONS = [
@@ -21,6 +32,25 @@ export const WORK_SUGGESTIONS = [
   'research … and write it up with sources',
   '/resume',
 ];
+
+/** The icon before each suggested prompt, by its text: what the prompt is about, at a glance. */
+const SUGGESTION_ICON: Record<string, LucideIcon> = {
+  'what did we work on last week?': History,
+  'find the failing test here and fix it': Bug,
+  'search the web for … and cite what you find': Globe,
+  'summarise the documents in this folder': FileText,
+  'proofread … and keep it in my voice': SpellCheck,
+  'research … and write it up with sources': BookOpenText,
+};
+
+/**
+ * The icon that leads a suggested prompt's row, so the prompts read as a list and not as loose lines: its own from
+ * the table, a slash in a square for a command, and a speech bubble for a prompt the table does not know yet.
+ */
+export function suggestionIcon(text: string): LucideIcon {
+  if (text.startsWith('/')) return SquareSlash;
+  return SUGGESTION_ICON[text] ?? MessageSquare;
+}
 
 /** The prompts a mode suggests: work mode's own, and the general four for every other mode or none. */
 export function suggestionsFor(mode?: string): string[] {
@@ -56,7 +86,7 @@ export function EmptyConversation({
   const facts = [mode, model].filter(Boolean).join(' · ');
   return (
     <div className="empty-conversation">
-      <Bird size="lg" />
+      <HomeBird />
       <Text type="large">{version ? `Quail v${version}` : 'Quail'}</Text>
       {facts && <Text type="supporting">{facts}</Text>}
       {cwd && (
@@ -70,7 +100,10 @@ export function EmptyConversation({
   );
 }
 
-/** A mode's suggested prompts as list rows. Choosing one hands its text to `onPick`; nothing is sent. */
+/**
+ * A mode's suggested prompts as list rows, each led by a small muted icon. Choosing one hands its text to `onPick`;
+ * nothing is sent. The icons are decoration: a row is named by its words.
+ */
 export function Suggestions({
   onPick,
   disabled,
@@ -83,9 +116,18 @@ export function Suggestions({
 }): ReactNode {
   return (
     <List aria-label="Suggested prompts" className="suggestions">
-      {suggestionsFor(mode).map((text) => (
-        <ListItem key={text} label={text} isDisabled={disabled} onClick={() => onPick(text)} />
-      ))}
+      {suggestionsFor(mode).map((text) => {
+        const Glyph = suggestionIcon(text);
+        return (
+          <ListItem
+            key={text}
+            label={text}
+            startContent={<Glyph className="suggestion-icon" aria-hidden />}
+            isDisabled={disabled}
+            onClick={() => onPick(text)}
+          />
+        );
+      })}
     </List>
   );
 }

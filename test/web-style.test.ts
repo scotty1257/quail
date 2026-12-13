@@ -838,11 +838,61 @@ describe('the pixel art', () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });
 
-  it('stands the name on the belly line of the 3x heading bird, one art pixel up', () => {
+  it("stands the phone bar's name on the belly line of its 2x bird, one art pixel up", () => {
     expect(lengthPx(declared('.shell-heading > :nth-child(2)', 'padding-block-end'))).toBe(pixel('.bird-sm'));
-    expect(lengthPx(declared('.shell-heading:has(.bird-md) > :nth-child(2)', 'padding-block-end'))).toBe(
-      pixel('.bird-md'),
+  });
+});
+
+describe('the title line', () => {
+  const SHELL = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
+  const name = '.shell-heading:has(.bird-md) > :nth-child(2)';
+
+  it('is one token, 48px under the top of the window, named once', () => {
+    expect(lengthPx(declared(':root', '--quail-title-line'))).toBe(48);
+    expect(CSS.match(/--quail-title-line:/g)).toHaveLength(1);
+  });
+
+  it("stands the sidebar's name on it: a box from the header's 8px padding down to the line, the name at its foot", () => {
+    expect(declared(name, 'block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-2))');
+    expect(declared(name, 'align-self')).toBe('flex-start');
+    expect(declared(name, 'justify-content')).toBe('flex-end');
+    expect(lengthPx(declared(name, 'padding-block-end'))).toBe(0);
+    // Trimmed to its capitals and its baseline, the text's box ends on the baseline whatever the font's metrics.
+    expect(declared(`${name} span`, 'text-box')).toBe('trim-both cap alphabetic');
+  });
+
+  it("stands every page's title on it: the head ends on the line under the main area's 16px padding", () => {
+    // AppShell pads the main area by --spacing-4; the head's height is the rest of the way to the line.
+    expect(SHELL).toContain('contentPadding={4}');
+    expect(declared('.page-head', 'min-block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-4))');
+    expect(declared('.page-head', 'align-items')).toBe('flex-end');
+    expect(declared('.page-head h1', 'text-box')).toBe('trim-both cap alphabetic');
+    // Page is the one frame every page's title is in.
+    const page = readFileSync(join(ROOT, 'web', 'src', 'views', 'page.tsx'), 'utf8');
+    expect(page).toMatch(/<header className="page-head">\s*<Heading level=\{1\}>\{title\}<\/Heading>/);
+  });
+
+  it("is the line the corner egg and the collapsed rail's bird stand on too", () => {
+    const line = lengthPx(declared(':root', '--quail-title-line'));
+    const pixel = lengthPx(declared('.egg-sm', '--quail-pixel'));
+    // The egg hangs from the main area's 16px padding and is 32px tall.
+    expect(tokenPx('spacing-4') + 16 * pixel).toBe(line);
+    // The rail's 32px bird is pushed down from the header's 8px padding to end on the line, with 8px under it.
+    expect(declared('.shell-heading:has(> :only-child)', 'margin-block')).toBe(
+      'calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8)) var(--spacing-2)',
     );
+    expect(tokenPx('spacing-8')).toBe(16 * pixel);
+  });
+
+  it('gives the collapsed rail 8px more width, so the bird has room at its sides', () => {
+    expect(declared('.astryx-side-nav:has(.shell-heading > :only-child)', 'width')).toBe(
+      'calc(var(--spacing-12) + var(--spacing-2))',
+    );
+    // Astryx's own rail is --spacing-12 wide; the 40px bird had 4px a side in it.
+    expect(tokenPx('spacing-12') + tokenPx('spacing-2') - 20 * lengthPx(declared('.bird-sm', '--quail-pixel'))).toBe(
+      16,
+    );
+    expect(declared('button.shell-recent', 'align-self')).toBe('center');
   });
 });
 

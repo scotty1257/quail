@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
+import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
@@ -14,7 +15,6 @@ import { HealthPage, HealthStats } from '../web/src/views/Health';
 import {
   CHOOSE_FOLDER,
   folderChoices,
-  greeting,
   HomePage,
   leftover,
   loadHome,
@@ -29,6 +29,7 @@ import {
   LocalProjectsView,
   ProjectItem,
   ProjectsPage,
+  ProjectsView,
 } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
@@ -135,7 +136,16 @@ describe('labels, loading and empty states', () => {
       createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }),
       createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }),
       createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
-      createElement(ProjectsPage, { request: never, onOpen: async () => {} }),
+      // The clone form is shut until the page's egg is pressed; this is the page with it open.
+      createElement(ProjectsView, {
+        projects: [],
+        cloneOpen: true,
+        onToggleClone: () => {},
+        cloning: false,
+        onClone: async () => true,
+        onOpen: async () => {},
+        onRemove: async () => {},
+      }),
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
@@ -252,12 +262,13 @@ describe('the home page', () => {
       /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*><\/canvas><\/div><div class="home">/,
     );
     expect(home).not.toContain('page-frame');
-    expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    expect(home.match(/class="pixel-art pixel-quail quail-lg"/g)).toHaveLength(1);
+    expect(home).not.toContain('pixel-sprite');
     expect(home.match(/pixel-egg/g)).toHaveLength(1);
     expect(home).not.toContain('bird-and-egg');
     const order = [
       home.indexOf('pixel-egg'),
-      home.search(/pixel-sprite bird-/),
+      home.indexOf('pixel-quail'),
       home.indexOf('home-greeting'),
       home.indexOf('<textarea'),
       home.search(/Today&#x27;s briefing/),
@@ -268,41 +279,45 @@ describe('the home page', () => {
     expect(badNesting(home)).toEqual([]);
   });
 
-  it('greets the owner by the time of day, under the hidden heading that names the page as the nav does', () => {
+  it('greets the owner with a line for the hour, under the hidden heading that names the page as the nav does', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
+      const shown = (out: string) =>
+        /<p class="[^"]*\bhome-greeting\b[^"]*"[^>]*>([^<]*)<\/p>/.exec(out)?.[1].replace(/&#x27;/g, "'");
       // A local time, so the hour is 9 in any time zone.
       vi.setSystemTime(new Date(2026, 11, 12, 9, 30));
       const morning = html(createElement(HomePage, { request: never, onStart: async () => {} }));
       expect(morning.match(/<h1\b/g)).toHaveLength(1);
       expect(morning).toMatch(/<h1 class="sr-only">New conversation<\/h1>/);
-      expect(morning).toMatch(
-        /<p class="[^"]*\bhome-greeting\b[^"]*"[^>]*>Good morning. What are we working on\?<\/p>/,
-      );
+      // The line is the one greeting() picks for that moment: a morning line or one for any hour.
+      const line = GREETINGS.find((g) => g.text === shown(morning));
+      expect(line).toBeDefined();
+      expect([undefined, 'morning']).toContain(line?.when);
+      expect(shown(morning)).toBe(greeting(new Date()).text);
       // The product's name is in the sidebar; the pane no longer repeats it as a title.
       expect(morning).not.toMatch(/>Quail</);
       vi.setSystemTime(new Date(2026, 11, 12, 23, 5));
-      expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toContain(
-        'Working late? Let&#x27;s get into it.',
+      const late = GREETINGS.find(
+        (g) => g.text === shown(html(createElement(HomePage, { request: never, onStart: async () => {} }))),
       );
+      expect([undefined, 'late']).toContain(late?.when);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('says good morning, afternoon or evening by the hour, and notices a late night', () => {
-    const lines = Array.from({ length: 24 }, (_, hour) => greeting(hour));
-    const morning = 'Good morning. What are we working on?';
-    const afternoon = "Good afternoon. What's next?";
-    const evening = 'Good evening. What are we working on?';
-    const late = "Working late? Let's get into it.";
-    expect(lines).toEqual([
-      ...Array(5).fill(late), // 0 to 4
-      ...Array(7).fill(morning), // 5 to 11
-      ...Array(5).fill(afternoon), // 12 to 16
-      ...Array(5).fill(evening), // 17 to 21
-      ...Array(2).fill(late), // 22 and 23
-    ]);
+  it('chooses the greeting once when home opens, and remembers it only after showing it', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Home.tsx'), 'utf8');
+    // Held in state from a lazy initialiser: a re-render (typing, a picker, the clock) cannot pick another line.
+    expect(source).toMatch(/const \[opening\] = useState\(openingGreeting\);/);
+    expect(source.match(/greeting\(new Date\(\)/g)).toHaveLength(1);
+    // Written in an effect, never while rendering, so rendering twice (StrictMode) does not skip a line.
+    expect(source).toMatch(
+      /useEffect\(\(\) => writeLastGreeting\(opening\.index, browserStorage\(\)\), \[opening\.index\]\);/,
+    );
+    // In Node there is no page: nothing is read from storage and the line is still a greeting.
+    const out = html(createElement(HomePage, { request: never, onStart: async () => {} }));
+    expect(GREETINGS.some((g) => out.includes(g.text.replace(/'/g, '&#x27;')))).toBe(true);
   });
 
   /** The quiet pickers in the composer's footer. */
@@ -1300,7 +1315,7 @@ describe("the desktop app's pages", () => {
     expect(out.match(/>Reveal in Finder</g)).toHaveLength(2);
     expect(out.match(/>Forget</g)).toHaveLength(2);
     expect(out.match(/>Open</g)).toHaveLength(2);
-    expect(out).toContain('Open folder…');
+    expect(out).toContain('<span class="nest-label">Open a folder</span>');
     expect(badNesting(out)).toEqual([]);
     const empty = html(
       createElement(LocalProjectsView, {

@@ -2,14 +2,17 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
+import { greeting, readLastGreeting, writeLastGreeting } from '../greeting';
 import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
-import { Bird, ChatCorner } from './Bird';
+import { browserStorage } from '../theme';
+import { ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
+import { HomeBird } from './HomeBird';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 
@@ -96,14 +99,12 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
 }
 
 /**
- * The line home greets the owner with, by the browser's hour (0 to 23): morning from 5, afternoon from 12, evening
- * from 17, and a late night from 22 to 4.
+ * The greeting for this visit: one for the hour, and not the one this browser showed last. Outside a page (a test,
+ * a server render) nothing is remembered, and touching localStorage in Node would only raise a warning.
  */
-export function greeting(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good morning. What are we working on?';
-  if (hour >= 12 && hour < 17) return "Good afternoon. What's next?";
-  if (hour >= 17 && hour < 22) return 'Good evening. What are we working on?';
-  return "Working late? Let's get into it.";
+function openingGreeting(): { index: number; text: string } {
+  const last = typeof document === 'undefined' ? undefined : readLastGreeting(browserStorage());
+  return greeting(new Date(), last);
 }
 
 /** The project picker's value for its last entry, which opens the native folder dialog instead of choosing a folder. */
@@ -125,9 +126,10 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
- * corner. The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and
- * for Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and
- * the prompts follow the Mode picker; today's briefing opens a chat of its own.
+ * corner. The greeting is another line each visit and stays the same while the page is open; the bird chirps when
+ * it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
+ * composer's footer, and for Code and Work in the project) and goes to it as its first turn. A suggested prompt only
+ * fills the composer, and the prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -143,6 +145,10 @@ export function HomePage({
   startMode?: Mode;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>(startMode);
+  // Chosen once when home opens: a re-render (typing, a picker, the clock passing noon) never swaps the line.
+  const [opening] = useState(openingGreeting);
+  // Remembered after it is shown, not while rendering, so the next visit opens with another line.
+  useEffect(() => writeLastGreeting(opening.index, browserStorage()), [opening.index]);
   const [project, setProject] = useState('');
   // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
   const [pickedModel, setPickedModel] = useState<string>();
@@ -253,9 +259,9 @@ export function HomePage({
       <ChatCorner over />
       <div className="home">
         <h1 className="sr-only">New conversation</h1>
-        <Bird size="lg" />
+        <HomeBird />
         <Text as="p" type="display-3" className="home-greeting">
-          {greeting(new Date().getHours())}
+          {opening.text}
         </Text>
         <div className="home-compose">
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />

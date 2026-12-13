@@ -14,9 +14,12 @@ describe('the empty conversation', () => {
   const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
   const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
 
-  it('holds the 6x bird alone (the egg is in the corner of the chat area), and no wordmark or ground strip', () => {
-    expect(count(card, 'pixel-sprite')).toBe(1);
-    expect(card).toMatch(/<svg class="pixel-sprite bird-lg"/);
+  it('holds the large quail alone (the egg is in the corner of the chat area), and no wordmark or ground strip', () => {
+    // The start screens share one bird: the quail drawn for this size, which chirps when it is pointed at.
+    expect(count(card, 'pixel-quail')).toBe(1);
+    expect(card).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);
+    expect(card).toMatch(/<button type="button" class="home-bird-button" aria-label="Say hello to the quail">/);
+    expect(card).not.toContain('pixel-sprite');
     expect(card).not.toContain('pixel-egg');
     expect(card).not.toContain('bird-and-egg');
     for (const gone of ['pixel-wordmark', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
@@ -72,7 +75,7 @@ describe('the conversation page', () => {
 
   it('greets an empty conversation with the bird, a line and the prompts', () => {
     const out = page(emptyConversation({ mode: 'ask' }));
-    expect(count(out, 'pixel-sprite')).toBe(1);
+    expect(count(out, 'pixel-quail')).toBe(1);
     expect(count(out, 'pixel-egg')).toBe(1);
     expect(out).toContain('Quail v');
     expect(out).toContain('ask');
@@ -85,13 +88,13 @@ describe('the conversation page', () => {
   it('keeps the busy line, beside the welcome, before the first block arrives', () => {
     const out = page(emptyConversation({ busy: true }));
     expect(out).toContain('class="busy-line" role="status"');
-    expect(count(out, 'pixel-sprite')).toBe(1);
+    expect(count(out, 'pixel-quail')).toBe(1);
   });
 
   it('drops the welcome once a command has printed something', () => {
     const out = page({ ...emptyConversation(), outputs: ['The help text'] });
     expect(out).toContain('The help text');
-    expect(out).not.toContain('pixel-sprite');
+    expect(out).not.toContain('pixel-quail');
     expect(out).not.toContain('Ask Quail something');
   });
 

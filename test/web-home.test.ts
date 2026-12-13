@@ -82,13 +82,14 @@ describe('the home page', () => {
     expect(footer).toMatch(/home-model[^>]*>.*Model/);
   });
 
-  it('keeps the 6x bird over the greeting and puts the egg in the top right corner, over nothing', () => {
+  it('keeps the large quail over the greeting and puts the egg in the top right corner, over nothing', () => {
     const { html } = home();
     expect(html).toMatch(
       /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="home">/,
     );
     expect(html.match(/pixel-egg/g)).toHaveLength(1);
-    expect(html).toMatch(/<svg class="pixel-sprite bird-lg"/);
+    expect(html).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);
+    expect(html.indexOf('pixel-quail')).toBeLessThan(html.indexOf('home-greeting'));
     expect(html).not.toContain('bird-and-egg');
   });
 });

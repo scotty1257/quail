@@ -66,8 +66,8 @@ network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
 Open With all start a conversation in that folder. A folder dropped on a window (anywhere but the message box, which
-takes images) starts one there, in that window. Each of these, and Projects ▸ Open folder…, opens a folder in the mode
-it was last opened in, and a folder new to the app in code mode. To start a new folder in work mode, pick Work on Home
+takes images) starts one there, in that window. Each of these, and Projects ▸ Open a folder (the egg in the nest),
+opens a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work mode, pick Work on Home
 and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code and Work its folder
 picker lists recent folders and Choose folder…; a conversation with no folder starts in your home folder. Projects
 lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation, as `quail -c`

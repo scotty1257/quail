@@ -6,6 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { folderName } from './Home';
+import { NestAction } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
 
 interface ProjectRow {
@@ -100,7 +101,97 @@ export function ProjectItem({
   );
 }
 
-/** The repositories cloned on the server: clone by URL, open one in code or work mode, remove (which asks first). */
+/** The id of the clone form, which the page's egg opens and shuts. A page has one. */
+const CLONE_FORM_ID = 'clone-form';
+
+/**
+ * The clone form: a repository's address and, if wanted, a folder name. It opens with the address field focused,
+ * since pressing the egg was a request to type one, and empties itself once a clone has succeeded.
+ */
+function CloneForm({
+  cloning,
+  onClone,
+}: {
+  cloning: boolean;
+  /** Clones, and resolves to whether it worked. */
+  onClone: (url: string, name: string) => Promise<boolean>;
+}): ReactNode {
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  return (
+    <form
+      id={CLONE_FORM_ID}
+      className="inline-form nest-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (cloning) return;
+        void onClone(url, name).then((cloned) => {
+          if (!cloned) return;
+          setUrl('');
+          setName('');
+        });
+      }}
+    >
+      <TextInput
+        label="Repository address"
+        value={url}
+        onChange={setUrl}
+        placeholder="https://github.com/you/repo.git"
+        hasAutoFocus
+      />
+      <TextInput label="Folder name (optional)" value={name} onChange={setName} placeholder="repo-2" />
+      <Button
+        type="submit"
+        variant="primary"
+        label={cloning ? 'Cloning…' : 'Clone'}
+        isDisabled={!url.trim() || cloning}
+      />
+    </form>
+  );
+}
+
+/**
+ * The browser's Projects page once it knows what to show: the egg in the nest, which opens and shuts the clone form
+ * under it, then the page's own messages (`children`), then the clones. `projects` is undefined while they load.
+ */
+export function ProjectsView({
+  projects,
+  cloneOpen,
+  onToggleClone,
+  cloning,
+  onClone,
+  onOpen,
+  onRemove,
+  children,
+}: {
+  projects?: ProjectRow[];
+  cloneOpen: boolean;
+  onToggleClone: () => void;
+  cloning: boolean;
+  onClone: (url: string, name: string) => Promise<boolean>;
+  onOpen: (project: ProjectRow, mode: ProjectMode) => Promise<void>;
+  onRemove: (project: ProjectRow) => Promise<void>;
+  children?: ReactNode;
+}): ReactNode {
+  return (
+    <>
+      <NestAction label="Clone a repository" onPress={onToggleClone} controls={CLONE_FORM_ID} expanded={cloneOpen} />
+      {cloneOpen && <CloneForm cloning={cloning} onClone={onClone} />}
+      {children}
+      {projects?.length === 0 && <p className="nest-hint">No projects yet. Clone a repository to work on it.</p>}
+      <List hasDividers>
+        {projects?.map((p) => (
+          <ProjectItem key={p.name} project={p} onOpen={(mode) => onOpen(p, mode)} onRemove={() => onRemove(p)} />
+        ))}
+      </List>
+    </>
+  );
+}
+
+/**
+ * The repositories cloned on the server: clone by URL (the egg in the nest opens the form), open one in code or work
+ * mode, remove (which asks first). A clone that worked shuts the form, since the new row is the answer.
+ */
 export function ProjectsPage({
   request,
   onOpen,
@@ -108,57 +199,42 @@ export function ProjectsPage({
   request: Request;
   onOpen: (cwd: string, mode: ProjectMode) => Promise<void>;
 }): ReactNode {
-  const [url, setUrl] = useState('');
-  const [name, setName] = useState('');
+  const [cloneOpen, setCloneOpen] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [error, setError] = useState<string>();
   const projects = useLoad(async () => (await request('projects.list', {})).projects as ProjectRow[], []);
   const fail = (e: Error) => setError(e.message);
+  const clone = (url: string, name: string) => {
+    setCloning(true);
+    return request('projects.clone', cloneParams(url, name))
+      .then(
+        () => {
+          setCloneOpen(false);
+          projects.reload();
+          return true;
+        },
+        (e: Error) => {
+          fail(e);
+          return false;
+        },
+      )
+      .finally(() => setCloning(false));
+  };
   return (
     <Page title="Projects" width="wide">
-      <form
-        className="inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (cloning) return;
-          setCloning(true);
-          request('projects.clone', cloneParams(url, name))
-            .then(() => {
-              setUrl('');
-              setName('');
-              projects.reload();
-            }, fail)
-            .finally(() => setCloning(false));
-        }}
+      <ProjectsView
+        projects={projects.data}
+        cloneOpen={cloneOpen}
+        onToggleClone={() => setCloneOpen((open) => !open)}
+        cloning={cloning}
+        onClone={clone}
+        onOpen={(p, mode) => onOpen(p.path, mode).catch(fail)}
+        onRemove={(p) => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
       >
-        <TextInput
-          label="Repository address"
-          value={url}
-          onChange={setUrl}
-          placeholder="https://github.com/you/repo.git"
-        />
-        <TextInput label="Folder name (optional)" value={name} onChange={setName} placeholder="repo-2" />
-        <Button
-          type="submit"
-          variant="primary"
-          label={cloning ? 'Cloning…' : 'Clone'}
-          isDisabled={!url.trim() || cloning}
-        />
-      </form>
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
-      {!projects.data && !projects.error && <Loading text="Loading projects…" />}
-      {projects.data?.length === 0 && <Text type="supporting">No projects yet. Clone a repository to work on it.</Text>}
-      <List hasDividers>
-        {projects.data?.map((p) => (
-          <ProjectItem
-            key={p.name}
-            project={p}
-            onOpen={(mode) => onOpen(p.path, mode).catch(fail)}
-            onRemove={() => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
-          />
-        ))}
-      </List>
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
+        {!projects.data && !projects.error && <Loading text="Loading projects…" />}
+      </ProjectsView>
     </Page>
   );
 }
@@ -180,7 +256,7 @@ export function folderStart(folder: RecentFolder, o: { continue?: boolean }): Fo
 }
 
 /**
- * What Open folder… starts: a conversation in the folder the owner picks in the native dialog, or nothing when the
+ * What Open a folder starts: a conversation in the folder the owner picks in the native dialog, or nothing when the
  * dialog is cancelled. A folder the recent list holds opens in the mode it was last opened in, so picking a work
  * folder here does not turn it into a code one; a folder new to the list opens in code mode. The list is read when
  * the folder is picked, because another window may have opened it since this page loaded.
@@ -235,7 +311,10 @@ function LocalFolderItem({
   );
 }
 
-/** The recent folders and the button that picks another: what the app's Projects page shows once they are loaded. */
+/**
+ * The egg in the nest, which picks a folder in the native dialog, and the recent folders under it: what the app's
+ * Projects page shows once they are loaded.
+ */
 export function LocalProjectsView({
   folders,
   onOpen,
@@ -251,10 +330,8 @@ export function LocalProjectsView({
 }): ReactNode {
   return (
     <>
-      <div className="inline-form">
-        <Button variant="primary" label="Open folder…" onClick={() => void onChoose()} />
-      </div>
-      {folders.length === 0 && <Text type="supporting">No folders yet. Open a folder to work in it.</Text>}
+      <NestAction label="Open a folder" onPress={() => void onChoose()} />
+      {folders.length === 0 && <p className="nest-hint">No folders yet. Open a folder to work in it.</p>}
       <List hasDividers>
         {folders.map((f) => (
           <LocalFolderItem
@@ -272,7 +349,7 @@ export function LocalProjectsView({
 
 /**
  * The app's Projects page: the folders opened on this computer, instead of clones on a server. Opening goes through
- * `onOpen`, the same path as every other way in, so the recent list stays current. Open folder… opens a folder the
+ * `onOpen`, the same path as every other way in, so the recent list stays current. Open a folder opens a folder the
  * list holds in the mode it was last opened in, and a folder new to the list in code mode (chosenFolderStart).
  */
 export function LocalProjectsPage({

@@ -254,7 +254,7 @@ describe('opening a project in work mode', () => {
       recentFolders: async () => recent,
     });
 
-    it('Open folder… opens a folder it knows in the mode it was last opened in, not always code', async () => {
+    it('Open a folder opens a folder it knows in the mode it was last opened in, not always code', async () => {
       expect(await chosenFolderStart(bridge('/Users/me/notes'))).toEqual({ cwd: '/Users/me/notes', mode: 'work' });
       expect(await chosenFolderStart(bridge('/Users/me/src/site'))).toEqual({
         cwd: '/Users/me/src/site',
@@ -262,7 +262,7 @@ describe('opening a project in work mode', () => {
       });
     });
 
-    it('Open folder… opens a folder new to the list in code mode, and nothing when the dialog is cancelled', async () => {
+    it('Open a folder opens a folder new to the list in code mode, and nothing when the dialog is cancelled', async () => {
       expect(await chosenFolderStart(bridge('/Users/me/essays'))).toEqual({ cwd: '/Users/me/essays', mode: 'code' });
       expect(await chosenFolderStart(bridge(undefined))).toBeUndefined();
     });
