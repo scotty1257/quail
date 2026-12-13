@@ -144,9 +144,9 @@ Within Electron, there are two ways for the page to reach the engine:
 - **Closing a window** detaches its port from the hub and nothing more. The hub already keeps a conversation running
   when its last client leaves, lets an approval wait with no deadline, and closes a conversation nobody watches only
   after 30 idle minutes, never during a turn (`detach` and `scheduleIdleClose` in src/desktop/hub.ts).
-- **Quitting** closes the hub (`hub.closeAll()`, `closeDb()`) and waits at most five seconds, as the helper does; the app kills an engine still running a second after that.
-  While a turn runs in any conversation, whether or not a window shows it, Quit asks first. Closing the last window
-  doesn't quit on macOS.
+- **Quitting** closes the hub (`hub.closeAll()`, `closeDb()`) and waits at most five seconds, as the helper does;
+  the app kills an engine still running a second after that. While a turn runs in any conversation, whether or not a
+  window shows it, Quit asks first. Closing the last window doesn't quit on macOS.
 
 ### Attention: what needs the owner, across every conversation
 
