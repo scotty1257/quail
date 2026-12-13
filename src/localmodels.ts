@@ -304,8 +304,9 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? 180_000;
   // The router answers 200 only once it has marked the model as loading (llama.cpp's server_models::load), so the
-  // load counts as seen from then on. Waiting for a poll to see it missed a load that was undone within one poll
-  // (another quail asking for a different model at the same moment), and the wait then ran to the timeout (#190).
+  // load counts as seen from then on. Waiting for a poll to see it missed a model that finished loading and was
+  // evicted for another within one poll, and the wait then ran to the timeout (#190). The router never evicts a model
+  // that is still loading, so on a large model this is rare; it is what made the test miss on a busy Mac.
   let seenLoading = accepted;
   while (Date.now() - started < timeoutMs) {
     o.signal?.throwIfAborted();

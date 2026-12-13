@@ -39,7 +39,7 @@ export class FakeOpenAI {
   refuseLoads = false;
   /**
    * Router: how a load ends. 'failed': the model's server exits, as with a broken GGUF. 'unloaded': it goes back to
-   * unloaded without failing, as when another client asks for a different model meanwhile.
+   * unloaded without failing, as when it finished loading and was evicted for another model meanwhile.
    */
   loadOutcome: 'loaded' | 'failed' | 'unloaded' = 'loaded';
   /**
