@@ -41,6 +41,17 @@ export function litCells(used: number, limit: number, cells = METER_CELLS): numb
 }
 
 /**
+ * The cell of the bar the compaction point falls in, counting from zero: the count at which the engine summarises
+ * the conversation, as a share of the window. Undefined when there is no such point inside the window, and then the
+ * bar has no notch. With the default settings it is the fifteenth cell (73% of the window), so in ordinary use the
+ * fill stops there and the red end is only reached when compaction cannot keep up.
+ */
+export function compactionCell(compactAt: number | undefined, limit: number, cells = METER_CELLS): number | undefined {
+  if (compactAt === undefined || !(compactAt > 0) || !(limit > 0) || !(compactAt < limit)) return undefined;
+  return Math.floor((compactAt / limit) * cells);
+}
+
+/**
  * A cell's colour when lit, by where it stands in the bar and not by how full the bar is: the left end is always
  * green and the right end always red, so the colour of the last lit cell says how near the limit the count is.
  */
@@ -59,11 +70,14 @@ export interface MeterRect {
 }
 
 /**
- * The meter as rectangles: the frame, then the cells left to right. A lit cell is a block three pixels tall in its
- * own colour; an empty one is a dash in the track colour, so how far the bar is filled reads from the shapes alone,
- * without the colours.
+ * The meter as rectangles: the frame, then the cells left to right, then the notch. A lit cell is a block three
+ * pixels tall in its own colour; an empty one is a dash in the track colour, so how far the bar is filled reads from
+ * the shapes alone, without the colours.
+ *
+ * `notch` is the cell compaction starts in (`compactionCell`). The frame is notched at that cell's left edge: one
+ * pixel in from the top line and one from the bottom, in the column between two cells, where no cell ever draws.
  */
-export function meterRects(lit: number, theme: Theme): MeterRect[] {
+export function meterRects(lit: number, theme: Theme, notch?: number): MeterRect[] {
   const { track } = METER_PALETTE[theme];
   const frame: MeterRect[] = [
     { x: 1, y: 0, w: METER_W - 2, h: 1, fill: track },
@@ -75,5 +89,14 @@ export function meterRects(lit: number, theme: Theme): MeterRect[] {
     const x = 2 + i * 3;
     return i < lit ? { x, y: 2, w: 2, h: 3, fill: cellColour(i, theme) } : { x, y: 3, w: 2, h: 1, fill: track };
   });
-  return [...frame, ...cells];
+  return [...frame, ...cells, ...notchRects(notch, track)];
+}
+
+function notchRects(cell: number | undefined, fill: string): MeterRect[] {
+  if (cell === undefined || !Number.isInteger(cell) || cell < 0 || cell >= METER_CELLS) return [];
+  const x = 1 + cell * 3;
+  return [
+    { x, y: 1, w: 1, h: 1, fill },
+    { x, y: METER_H - 2, w: 1, h: 1, fill },
+  ];
 }

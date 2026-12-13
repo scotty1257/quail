@@ -656,10 +656,13 @@ button.shell-account:focus-visible {
  * tokens used out of the model's window. The bar is 63 by 7 art pixels at the corner egg's pixel size, 126 by 14px.
  * Its colours are in web/src/pixel/meter.ts, with the bird's and the egg's.
  *
- * The box is one line tall and wraps: where the corner has no room for both, the count wraps under the bar, a whole
- * box below it and so outside the clip, and the bar stays (the tooltip still says the count). The bar's margin makes
- * it as tall as the box, so it stands at the same height wrapped or not. Nothing here moves: the meter changes once
- * per request.
+ * The count comes first and the bar last: the box ends at Share and packs its parts to that end, so the bar keeps
+ * its place when the count gains a digit (9.9k to 10.0k) and only the count's own left edge moves.
+ *
+ * The box is one line tall and wraps in reverse: where the corner has no room for both, the bar wraps onto a line of
+ * its own, which the reversed, end-packed lines put inside the box, and the count's line lands a whole box below it,
+ * outside the clip (the tooltip still says the count). The bar's margin makes it as tall as the box, so it stands at
+ * the same height wrapped or not. Nothing here moves: the meter changes once per reply.
  */
 .meter-sm {
   --quail-pixel: var(--spacing-0-5);
@@ -676,7 +679,8 @@ button.shell-account:focus-visible {
 
 .context-meter {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
   align-items: center;
   justify-content: flex-end;
   column-gap: var(--spacing-2);
@@ -685,7 +689,7 @@ button.shell-account:focus-visible {
   min-inline-size: min-content;
   margin-inline-end: var(--spacing-1);
   overflow: hidden;
-  /* Figures of one width, so the count does not shift the bar as it ticks up. */
+  /* Figures of one width, so a digit that changes does not change the count's width; a digit more still does. */
   font-variant-numeric: tabular-nums;
 }
 

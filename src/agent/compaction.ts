@@ -160,8 +160,8 @@ export function compactionNeed(
 /**
  * The largest token count compactionNeed leaves alone in a context of `budget` usable tokens: a conversation one
  * token past it is summarized before its next request (or, inside the cooldown, soon after). It is what a client's
- * context meter is told, so "quail will compact soon" is said from the engine's own rule. Undefined when the budget
- * or the trigger gives no whole count above zero.
+ * context meter is told, so the notch on its bar and "Quail will compact the conversation soon" come from the
+ * engine's own rule. Undefined when the budget or the trigger gives no whole count above zero.
  */
 export function compactionPoint(budget: number, c: Config['compaction']): number | undefined {
   const point = Math.floor(budget * c.trigger);

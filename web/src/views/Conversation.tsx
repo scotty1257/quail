@@ -125,7 +125,11 @@ export function Conversation({
   return (
     <div className="chat-area">
       <ChatCorner>
-        <ContextMeter status={state.status} />
+        <ContextMeter
+          used={state.status.contextUsed}
+          limit={state.status.contextLimit}
+          compactAt={state.status.contextCompactAt}
+        />
         {blocks.length > 0 && (
           <ShareMenu
             what="conversation"
