@@ -231,13 +231,26 @@ function quoteWord(word: string): string {
   return `'${word.replaceAll("'", "'\\''")}'`;
 }
 
+/**
+ * The repair's name when a value stands for "I left this out": null, or "" where the argument isn't a string. Models
+ * that fill in every parameter of a tool send these for the ones they don't use. parseArgs drops such a value only
+ * for an optional argument whose schema rejects it, so the tool's default applies: read as a value, `timeout_sec: ""`
+ * became 0 and stopped the command at once. "" stays a real value for a string argument (`new_string: ""`).
+ */
+function blankRepair(v: unknown, type: string | undefined): string | undefined {
+  if (v === null) return 'null→omitted';
+  if (v === '' && type !== undefined && type !== 'string') return '""→omitted';
+  return undefined;
+}
+
 function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
 
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
- * boolFromString), arrays or objects sent as a JSON string, and a run_command argv array (see argvToCommand).
+ * boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
+ * optional argument filled with null or "" in place of leaving it out (see blankRepair).
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
@@ -267,6 +280,12 @@ export function parseArgs(
     const field = shape[k];
     if (!field) continue;
     const type = (z.toJSONSchema(field) as { type?: string }).type;
+    const blank = blankRepair(v, type);
+    if (blank && !required.has(k) && !field.safeParse(v).success) {
+      delete coerced[k];
+      if (!repairs.includes(blank)) repairs.push(blank);
+      continue;
+    }
     if (k === 'command' && type === 'string' && isNonEmptyStringArray(v)) {
       coerced[k] = argvToCommand(v);
       repairs.push('command array');
