@@ -870,6 +870,27 @@ describe('cutting a session', () => {
           reason: 'files',
         });
       });
+
+      // /clear keeps the checkpoints of the conversation before it, at positions a shorter new one never reaches: only
+      // the newest checkpoint speaks for the conversation that was saved.
+      it('saved before the count was kept, continued after /clear for fewer messages, its positions are known', async () => {
+        const s = await session({ checkpoints: true });
+        fake.script = [writes('one.txt'), { content: 'wrote one' }, { content: 'two' }, { content: 'three' }];
+        await go(s, 'write one.txt');
+        await go(s, 'say two');
+        await go(s, 'say three');
+        s.clear();
+        fake.script = [{ content: 'four' }];
+        await go(s, 'say four');
+        await s.checkpoints!.idle();
+        expect(s.checkpoints!.list.some((cp) => cp.messageCount > s.messages.length)).toBe(true);
+        store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
+        const back = resumeSession(s, store.loadSession(s.id)!);
+        expect(back.positionsKnown).toBe(true);
+        await back.checkpoints!.idle();
+        fake.script = [{ content: 'four again' }];
+        expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({ ok: true });
+      });
     });
 
     it('saving without the count keeps the one the conversation has', () => {

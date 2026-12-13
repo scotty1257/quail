@@ -17,7 +17,7 @@ import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { loadSkills } from '../skills';
-import { allMemories, listTodos, loadCheckpoints } from '../store/db';
+import { allMemories, listTodos, loadCheckpoints, type SavedCheckpoint } from '../store/db';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
@@ -419,6 +419,11 @@ async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentE
   if (warning) yield { type: 'notice', text: warning };
 }
 
+/** The checkpoint taken last, by its time; on a tie the later one in the list. Undefined for none. */
+function newestCheckpoint(list: SavedCheckpoint[]): SavedCheckpoint | undefined {
+  return list.reduce<SavedCheckpoint | undefined>((best, cp) => (!best || cp.time >= best.time ? cp : best), undefined);
+}
+
 export function createSession(o: {
   config: Config;
   mode: Mode;
@@ -554,10 +559,11 @@ export function createSession(o: {
     },
   });
   session.checkpoints = checkpoints;
-  // Saved without the count, a conversation whose checkpoints name positions past its end had its oldest turns
-  // dropped by an older quail (no summary to tell): its positions are not the ones they recorded (#211).
-  if (o.compacted === null && savedCheckpoints.some((cp) => cp.messageCount > session.messages.length))
-    session.positionsKnown = false;
+  // Saved without the count, a conversation whose newest checkpoint names a position past its end had its oldest
+  // turns dropped by an older quail (no summary to tell): its positions are not the ones they recorded (#211). Only
+  // the newest: /clear keeps the checkpoints of the conversation before it, which a shorter new one never reaches.
+  const newest = newestCheckpoint(savedCheckpoints);
+  if (o.compacted === null && newest && newest.messageCount > session.messages.length) session.positionsKnown = false;
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';
