@@ -453,6 +453,21 @@ export function renameSession(id: string, title: string): boolean {
 }
 
 /**
+ * Delete the session saved under exactly this id; whether there was one. Its capture cursor goes with it
+ * (memory_capture: how many of its messages automatic memory capture has read), since nothing reads that but a
+ * capture from the same session. Its episode stays: what a conversation was about is memory, kept and synced apart
+ * from the conversation, and the cloud holds episodes for conversations it never saved.
+ * The session goes first, so stopping between the two leaves a cursor nothing reads, never a saved session that
+ * capture would read again from its start.
+ */
+function removeSession(id: string): boolean {
+  const handle = getDb();
+  if (!handle.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) return false;
+  handle.prepare('DELETE FROM memory_capture WHERE session_id = ?').run(id);
+  return true;
+}
+
+/**
  * Delete the session each prefix (at least 4 characters) identifies. A short prefix can match several sessions, and
  * a delete can't be undone, so a prefix that matches more than one is left alone and its ids are returned instead.
  */
@@ -461,14 +476,13 @@ export function deleteSessions(prefixes: string[]): {
   ambiguous: { prefix: string; ids: string[] }[];
 } {
   const find = getDb().prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id`);
-  const remove = getDb().prepare(`DELETE FROM sessions WHERE id = ?`);
   let deleted = 0;
   const ambiguous: { prefix: string; ids: string[] }[] = [];
   for (const prefix of prefixes) {
     if (prefix.length < 4) continue;
     const ids = (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id);
     if (ids.length > 1) ambiguous.push({ prefix, ids });
-    else if (ids.length === 1) deleted += Number(remove.run(ids[0]).changes);
+    else if (ids.length === 1 && removeSession(ids[0])) deleted += 1;
   }
   return { deleted, ambiguous };
 }
@@ -489,20 +503,18 @@ export function hasSession(id: string): boolean {
  * messages are never read, so a session whose stored JSON is damaged goes like any other.
  */
 export function deleteSessionsById(ids: string[]): number {
-  const remove = getDb().prepare('DELETE FROM sessions WHERE id = ?');
   let deleted = 0;
   // An id is looked up before its delete: only one that is saved as written is handed to DELETE.
-  for (const id of ids) if (hasSession(id)) deleted += Number(remove.run(id).changes);
+  for (const id of ids) if (hasSession(id) && removeSession(id)) deleted += 1;
   return deleted;
 }
 
 /** Delete sessions not touched for `days` days; returns how many. */
 export function pruneSessions(days: number): number {
-  return Number(
-    getDb()
-      .prepare(`DELETE FROM sessions WHERE updated < ?`)
-      .run(Date.now() - days * 86_400_000).changes,
-  );
+  const old = getDb()
+    .prepare('SELECT id FROM sessions WHERE updated < ?')
+    .all(Date.now() - days * 86_400_000) as { id: string }[];
+  return old.filter((row) => removeSession(row.id)).length;
 }
 
 /** How many sessions there are, and the database size in bytes. */

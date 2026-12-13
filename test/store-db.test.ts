@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/store/db';
+import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 
 const tempDb = () => join(mkdtempSync(join(tmpdir(), 'quail-db-')), 'quail.db');
 
@@ -147,6 +148,65 @@ describe('a session is found and deleted by its whole id', () => {
     expect(store.hasSession('abcd1111')).toBe(true);
     expect(store.deleteSessionsById(['abcd1111', 'abcd1111', 'nobody'])).toBe(1);
     expect(store.listSessions(undefined, 5).map((r) => r.id)).toEqual(['abcd1111-longer']);
+  });
+});
+
+describe('deleting a session takes its capture cursor with it', () => {
+  // The cursor (how many of a session's messages automatic memory capture has read) means something only while
+  // the session is saved; nothing else reads it. The episode is memory, and stays: see the last test.
+  const cursors = () =>
+    (
+      store.getDb().prepare('SELECT session_id FROM memory_capture ORDER BY session_id').all() as {
+        session_id: string;
+      }[]
+    ).map((r) => r.session_id);
+  function saved(...ids: string[]) {
+    store.getDb(tempDb());
+    for (const id of ids) {
+      store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/tmp' }, [{ role: 'user', content: 'hi' }]);
+      setCapturedUpto(id, 1);
+    }
+  }
+
+  it('by its whole id, as the Conversations page deletes', () => {
+    saved('aaaa1111-keep', 'bbbb2222-gone', 'cccc3333-gone');
+    expect(store.deleteSessionsById(['bbbb2222-gone', 'cccc3333-gone', 'bbbb2222'])).toBe(2);
+    expect(cursors()).toEqual(['aaaa1111-keep']);
+    expect(capturedUpto('aaaa1111-keep')).toBe(1);
+  });
+
+  it('by the start of its id, as quail sessions rm deletes, and not when the start names two', () => {
+    saved('aaaa1111-keep', 'bbbb2222-gone', 'cccc3333-one', 'cccc3333-two');
+    expect(store.deleteSessions(['bbbb2222', 'cccc3333']).deleted).toBe(1);
+    expect(cursors()).toEqual(['aaaa1111-keep', 'cccc3333-one', 'cccc3333-two']);
+  });
+
+  it('when quail sessions prune deletes it for its age', () => {
+    saved('aaaa1111-keep', 'bbbb2222-old', 'cccc3333-old');
+    const tenDaysAgo = Date.now() - 10 * 86_400_000;
+    store.getDb().prepare(`UPDATE sessions SET updated = ? WHERE id LIKE '%-old'`).run(tenDaysAgo);
+    expect(store.pruneSessions(7)).toBe(2);
+    expect(cursors()).toEqual(['aaaa1111-keep']);
+    expect(store.listSessions(undefined, 10).map((r) => r.id)).toEqual(['aaaa1111-keep']);
+  });
+
+  it('when its saved messages are damaged', () => {
+    saved('aaaa1111-damaged');
+    store.getDb().prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"cut of'`).run();
+    expect(store.deleteSessionsById(['aaaa1111-damaged'])).toBe(1);
+    expect(cursors()).toEqual([]);
+  });
+
+  it('and leaves what quail remembers of the conversation: its episode', () => {
+    saved('aaaa1111-gone');
+    store
+      .getDb()
+      .prepare(
+        `INSERT INTO episodes (session_id, title, summary, topics, mode, cwd, at) VALUES (?, 't', 's', '[]', 'chat', '/tmp', 1)`,
+      )
+      .run('aaaa1111-gone');
+    expect(store.deleteSessionsById(['aaaa1111-gone'])).toBe(1);
+    expect(store.getDb().prepare('SELECT session_id FROM episodes').all()).toEqual([{ session_id: 'aaaa1111-gone' }]);
   });
 });
 
