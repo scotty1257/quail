@@ -2,8 +2,14 @@ import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import type { ReactNode } from 'react';
-import { MAX_FLAG_TEXT } from '../../../src/model3d/scene';
 import type { ViewerSource } from '../viewer/link';
+
+/**
+ * The longest flag text the field takes: the engine's MAX_FLAG_TEXT, kept equal to it by a test. It is not imported
+ * from src/model3d/scene.ts, whose zod schemas would come into the page with it and run zod's eval probe at load,
+ * which the page's Content-Security-Policy refuses.
+ */
+export const FLAG_TEXT_LIMIT = 120;
 
 /** A flag being written: a new one on `target` (no id), or flag `id`'s text being changed. */
 export interface FlagEditing {
@@ -24,7 +30,7 @@ export function flagSave(editing: FlagEditing): Parameters<ViewerSource['sendFla
 
 /**
  * The viewer's flag controls, under the stage. Closed, "Add flag" opens an empty editor on the one selected piece.
- * Open (from Add flag, or from a click on a flag's box), a text field limited to MAX_FLAG_TEXT characters with Save,
+ * Open (from Add flag, or from a click on a flag's box), a text field limited to FLAG_TEXT_LIMIT characters with Save,
  * Remove (for a flag that exists) and Cancel. The flags drawn always come from the engine's scene; this only edits.
  */
 export function FlagBar({
@@ -74,8 +80,8 @@ export function FlagBar({
           value={editing.text}
           hasAutoFocus
           placeholder="A short note"
-          description={`${editing.text.length} of ${MAX_FLAG_TEXT} characters`}
-          onChange={(text) => onEdit({ ...editing, text: text.slice(0, MAX_FLAG_TEXT) })}
+          description={`${editing.text.length} of ${FLAG_TEXT_LIMIT} characters`}
+          onChange={(text) => onEdit({ ...editing, text: text.slice(0, FLAG_TEXT_LIMIT) })}
           onEnter={save}
         />
       </div>

@@ -1,4 +1,4 @@
-import { FLAG_LINE_HEIGHT, FLAG_PADDING, type FlagBox, leaderEnd } from './flaglayout';
+import { FLAG_LINE_HEIGHT, FLAG_PADDING, type FlagBox, leaderEnd, PIN_SIZE } from './flaglayout';
 import { TAG_FONT } from './labels';
 
 /**
@@ -27,31 +27,13 @@ const INK = 'rgba(20, 22, 28, 0.9)';
 const HIDDEN_ALPHA = 0.55;
 
 /**
- * Paints `flags` (in layout units) at `ratio` canvas pixels per unit: leaders first, then pins, then boxes, so a box
- * is never crossed by another flag's leader.
+ * Paints `flags` (in layout units) at `ratio` canvas pixels per unit: boxes first, then leaders, then pins. A leader
+ * that has to cross another flag's box (a crowded picture) then shows over it, rather than seeming to end at the wrong
+ * box; pins stay on top so none is lost under a box laid over the part.
  */
 export function drawFlags(ctx: CanvasRenderingContext2D, flags: readonly FlagBox[], ratio: number): void {
   ctx.save();
   ctx.lineWidth = 1.5 * ratio;
-  for (const f of flags) {
-    const end = leaderEnd(f);
-    style(ctx, f, ratio);
-    ctx.strokeStyle = INK;
-    ctx.beginPath();
-    ctx.moveTo(f.pin.x * ratio, f.pin.y * ratio);
-    ctx.lineTo(end.x * ratio, end.y * ratio);
-    ctx.stroke();
-  }
-  for (const f of flags) {
-    style(ctx, f, ratio);
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.arc(f.pin.x * ratio, f.pin.y * ratio, 4 * ratio, 0, 2 * Math.PI);
-    ctx.fillStyle = f.hidden ? '#ffffff' : PIN;
-    ctx.fill();
-    ctx.strokeStyle = f.hidden ? PIN : '#ffffff';
-    ctx.stroke();
-  }
   ctx.font = flagFont(ratio);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -69,6 +51,25 @@ export function drawFlags(ctx: CanvasRenderingContext2D, flags: readonly FlagBox
       const middle = y + FLAG_PADDING + (i + 0.5) * FLAG_LINE_HEIGHT;
       ctx.fillText(line, (x + FLAG_PADDING) * ratio, middle * ratio);
     });
+  }
+  for (const f of flags) {
+    const end = leaderEnd(f);
+    style(ctx, f, ratio);
+    ctx.strokeStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(f.pin.x * ratio, f.pin.y * ratio);
+    ctx.lineTo(end.x * ratio, end.y * ratio);
+    ctx.stroke();
+  }
+  for (const f of flags) {
+    style(ctx, f, ratio);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(f.pin.x * ratio, f.pin.y * ratio, (PIN_SIZE / 2 - 1) * ratio, 0, 2 * Math.PI);
+    ctx.fillStyle = f.hidden ? '#ffffff' : PIN;
+    ctx.fill();
+    ctx.strokeStyle = f.hidden ? PIN : '#ffffff';
+    ctx.stroke();
   }
   ctx.restore();
 }

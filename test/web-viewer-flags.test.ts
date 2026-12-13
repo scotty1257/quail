@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { MAX_FLAG_TEXT } from '../src/model3d/scene';
 import {
   type FlagBox,
   type FlagPin,
@@ -13,7 +14,7 @@ import {
   wrapFlagText,
 } from '../web/src/viewer/flaglayout';
 import { placeTags } from '../web/src/viewer/labels';
-import { FlagBar, flagSave } from '../web/src/views/FlagBar';
+import { FLAG_TEXT_LIMIT, FlagBar, flagSave } from '../web/src/views/FlagBar';
 
 /** A monospace measure, as the canvas gives for the tags' font: 7 pixels a character. */
 const measure = (text: string) => 7 * text.length;
@@ -145,6 +146,60 @@ describe('flag layout', () => {
     expectInside(boxes, frame);
   });
 
+  it('stacks boxes above and below the part when it fills the width of a tall pane', () => {
+    const frame = { width: 400, height: 700 };
+    const outline = { x: 0, y: 250, width: 400, height: 200 };
+    const pins = [
+      pin(1, 100, 300),
+      pin(2, 300, 280, 'a longer note about this face'),
+      pin(3, 200, 420),
+      pin(4, 50, 440),
+    ];
+    const boxes = layoutFlags(pins, frame, outline, measure);
+    expect(boxes).toHaveLength(4);
+    expectInside(boxes, frame);
+    expectNoOverlap(boxes);
+    for (const b of boxes) expect(overlaps(b.box, outline), `#${b.id}`).toBe(false);
+    // Pins in the upper half go above, the rest below, in their pins' order.
+    const above = boxes.filter((b) => b.box.y + b.box.height <= outline.y).map((b) => b.id);
+    expect(above.sort()).toEqual([1, 2]);
+    const byPin = [...boxes].sort((a, b) => a.pin.y - b.pin.y).map((b) => b.id);
+    expect([...boxes].sort((a, b) => a.box.y - b.box.y).map((b) => b.id)).toEqual(byPin);
+    // A leader to a box above its pin meets the box's bottom edge, straight up from the pin.
+    const one = boxes.find((b) => b.id === 1)!;
+    expect(leaderEnd(one)).toEqual({ x: one.pin.x, y: one.box.y + one.box.height });
+  });
+
+  it("puts boxes in a band side by side in their pins' x order, so their leaders do not cross", () => {
+    // A part seen from below in a snapshot: too wide to leave a box's width beside it, room below it.
+    const outline = { x: 200, y: 100, width: 674, height: 470 };
+    const pins = [
+      pin(2, 512, 424, 'Hole wall: ream to 10H7'),
+      pin(1, 512, 352, 'Lap the whole top face flat to Ra 0.8', true),
+      pin(3, 300, 500),
+    ];
+    const boxes = layoutFlags(pins, FRAME, outline, measure);
+    expectNoOverlap(boxes);
+    expectInside(boxes, FRAME);
+    for (const b of boxes) expect(overlaps(b.box, outline), `#${b.id}`).toBe(false);
+    const below = boxes.filter((b) => b.box.y >= outline.y + outline.height);
+    expect(below.map((b) => b.id).sort()).toEqual([1, 2, 3]);
+    expect(new Set(below.map((b) => b.box.y)).size).toBe(1);
+    const byX = [...below].sort((a, b) => a.box.x - b.box.x).map((b) => b.id);
+    expect(byX).toEqual([3, 1, 2]);
+  });
+
+  it('keeps 40 flags apart in a tall pane whose part leaves too little room above and below', () => {
+    const frame = { width: 400, height: 700 };
+    const outline = { x: 0, y: 150, width: 400, height: 400 };
+    const pins = Array.from({ length: 40 }, (_, i) => pin(i + 1, 200, 350, `note ${i + 1}`));
+    const boxes = layoutFlags(pins, frame, outline, measure);
+    expect(boxes).toHaveLength(40);
+    for (const b of boxes) expect(b.lines[0]).toBe(`#${b.id}`);
+    expectInside(boxes, frame);
+    expectNoOverlap(boxes);
+  });
+
   it('keeps boxes inside the frame when the part fills it', () => {
     const frame = { width: 500, height: 400 };
     const boxes = layoutFlags(
@@ -259,6 +314,10 @@ describe('number tags and flag boxes share the picture', () => {
           `${t.name} #${b.id}`,
         ).toBe(false);
       }
+    // Nor on the pins, which sit on their pieces where the numbers would go.
+    for (const t of tags)
+      for (const b of boxes)
+        expect(Math.abs(t.x - b.pin.x * scale) * 2 >= t.w || Math.abs(t.y - b.pin.y * scale) * 2 >= t.h).toBe(true);
     // Without the boxes to avoid, the same tags would sit on them.
     expect(placeTags(anchors, () => true, frame.width * scale, frame.height * scale, scale)[0]).toMatchObject({
       x: anchors[0].x,
@@ -295,6 +354,10 @@ describe('the flag controls', () => {
     const fresh = bar({ editing: { target: 'f3', text: '' } });
     expect(fresh).toContain('New flag on f3');
     expect(fresh).not.toContain('Remove');
+  });
+
+  it("limits the field to the engine's longest flag text", () => {
+    expect(FLAG_TEXT_LIMIT).toBe(MAX_FLAG_TEXT);
   });
 
   it('saves a new flag on its target, a changed one by id, and nothing for empty text', () => {

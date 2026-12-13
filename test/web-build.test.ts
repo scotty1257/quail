@@ -47,6 +47,10 @@ describe('the browser client', () => {
     const names = (result.outputFiles ?? []).map((f) => f.path.split('/').pop());
     expect(names).toEqual(expect.arrayContaining(['app.js']));
     expect(result.errors).toEqual([]);
+    // zod's object parsers probe for eval (guarded by its `jitless` setting), which the page's script-src refuses: a
+    // value imported from a module that builds zod schemas, such as src/model3d/scene.ts, brings that probe in.
+    const app = result.outputFiles?.find((f) => f.path.endsWith('app.js'))?.text ?? '';
+    expect(app.includes('jitless'), "the page's code carries zod's eval probe").toBe(false);
   });
 
   it('imports only from src/interaction, src/desktop/protocol, src/art and src/model3d (not its readers), and the packages it needs', () => {
