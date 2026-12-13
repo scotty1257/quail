@@ -6,8 +6,12 @@ import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession, switchMode } from '../src/interaction/lifecycle';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
+import { buildPart } from '../src/model3d/part';
+import { readModel } from '../src/model3d/read';
+import { newScene } from '../src/model3d/scene';
+import { Viewer3d } from '../src/model3d/viewer';
 import { VIEW3D_GUIDE } from '../src/modes';
-import { VIEW3D_TOOL } from '../src/tools/view3d';
+import { fixView3dArgs, VIEW3D_TOOL } from '../src/tools/view3d';
 import { FakeOllama, type FakeRequest } from './fake-ollama';
 
 const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -63,7 +67,7 @@ describe('view3d', () => {
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', ask: 'small', fast: 'small', agent: 'small' },
   });
 
-  async function session(mode: 'chat' | 'code' | 'ask' = 'chat', rules?: { deny?: string[] }) {
+  async function session(mode: 'chat' | 'code' | 'ask' = 'chat', rules?: { deny?: string[]; ask?: string[] }) {
     const { createSession } = await import('../src/modes');
     return createSession({ config: config(), mode, cwd: project, model: 'small', rules });
   }
@@ -447,6 +451,248 @@ describe('view3d', () => {
     expect(await runCommand(host, '/view3d missing.stl')).toBe('ran');
     expect(notices.at(-1)).toMatch(/missing\.stl: there is no such file/);
     expect(s.viewer3d?.scene?.file.path).toBe(join(project, 'cube.stl'));
+  });
+
+  describe('read rules on the open part', () => {
+    /** Opens secret/cube.stl with no rules, saves, and resumes under `rules`. */
+    async function resumedUnder(rules: { deny?: string[]; ask?: string[] }) {
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session();
+      await turn(s, { action: 'open', path: 'secret/cube.stl' });
+      s.save();
+      const store = await import('../src/store/db');
+      const ruled = await session('chat', rules);
+      const next = resumeSession(ruled, store.loadSession(s.id)!);
+      await next.viewer3d!.settled();
+      return next;
+    }
+
+    it('a deny rule added after the part was opened refuses later actions on it', async () => {
+      const next = await resumedUnder({ deny: ['read_file(secret/**)'] });
+      const [out] = await turn(next, { action: 'info' });
+      expect(out).toMatch(/deny rule/);
+      expect(out).toMatch(/secret\/cube\.stl/);
+      expect(out).not.toMatch(/6 faces/);
+    });
+
+    it('an ask rule on the open part asks before a later action', async () => {
+      const next = await resumedUnder({ ask: ['read_file(secret/**)'] });
+      const asked: string[] = [];
+      fake.script = [call({ action: 'info' }), { content: 'ok' }];
+      await collect(
+        next.run('what is it', {
+          signal: sig(),
+          approve: async (r) => {
+            asked.push(r.label);
+            return 'no';
+          },
+        }),
+      );
+      expect(asked).toHaveLength(1);
+      expect(fake.requests.at(-1)!.messages.at(-1)!.content).not.toMatch(/6 faces/);
+    });
+
+    it('an ask rule on open asks rather than refuses', async () => {
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session('chat', { ask: ['read_file(secret/**)'] });
+      let asked = 0;
+      fake.script = [call({ action: 'open', path: 'secret/cube.stl' }), { content: 'ok' }];
+      await collect(
+        s.run('open it', {
+          signal: sig(),
+          approve: async () => {
+            asked++;
+            return 'yes';
+          },
+        }),
+      );
+      expect(asked).toBe(1);
+      expect(s.viewer3d?.part?.faces.length).toBe(6);
+    });
+
+    it('a call_tool-wrapped open on a denied path is refused', async () => {
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session('code', { deny: ['read_file(secret/**)'] });
+      fake.script = [
+        {
+          tool_calls: [
+            {
+              function: {
+                name: 'call_tool',
+                arguments: { name: VIEW3D_TOOL, arguments: { action: 'open', path: 'secret/cube.stl' } },
+              },
+            },
+          ],
+        },
+        { content: 'ok' },
+      ];
+      await collect(s.run('open it', yes));
+      expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/deny rule/);
+      expect(s.viewer3d?.part).toBeUndefined();
+    });
+
+    it('a part in a secret location asks before a later action, as read_file would', async () => {
+      const home = temp('quail-view3d-home-');
+      vi.stubEnv('HOME', home);
+      mkdirSync(join(home, '.ssh'));
+      copyFileSync(fixture('cube.stl'), join(home, '.ssh', 'cube.stl'));
+      const s = await session();
+      await s.viewer3d!.open(join(home, '.ssh', 'cube.stl'));
+      let reason: string | undefined;
+      fake.script = [call({ action: 'info' }), { content: 'ok' }];
+      await collect(
+        s.run('what is it', {
+          signal: sig(),
+          approve: async (r) => {
+            reason = r.reason;
+            return 'no';
+          },
+        }),
+      );
+      expect(reason).toBeTruthy();
+    });
+  });
+
+  describe('taint on resume', () => {
+    async function saveAndResume(s: Session) {
+      s.save();
+      const store = await import('../src/store/db');
+      return resumeSession(s, store.loadSession(s.id)!);
+    }
+
+    it('a part inside the project leaves a resumed conversation untainted', async () => {
+      const s = await session();
+      await turn(s, { action: 'open', path: 'cube.stl' }, { action: 'info' }, { action: 'view', preset: 'top' });
+      const next = await saveAndResume(s);
+      expect(next.egress.taint).toBeUndefined();
+      await next.viewer3d!.settled();
+      expect(next.egress.taint).toBeUndefined();
+    });
+
+    it('a part outside the project, opened by hand, taints the resumed conversation', async () => {
+      const elsewhere = temp('quail-view3d-elsewhere-');
+      copyFileSync(fixture('cube.stl'), join(elsewhere, 'part.stl'));
+      const s = await session();
+      await s.viewer3d!.open(join(elsewhere, 'part.stl'));
+      // A turn with no view3d call, so the saved taint is empty and only the scan can find it.
+      fake.script = [{ content: 'ok' }];
+      await collect(s.run('hello', yes));
+      s.messages.push(
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name: VIEW3D_TOOL, arguments: { action: 'info' } } }],
+        },
+        { role: 'tool', content: 'facts', tool_name: VIEW3D_TOOL },
+      );
+      s.egress.reset();
+      const next = await saveAndResume(s);
+      expect(next.egress.taint).toMatch(/part\.stl \(a file outside the project\)/);
+    });
+
+    it('view3d calls in a history with no saved scene taint', async () => {
+      const s = await session();
+      await turn(s, { action: 'open', path: 'cube.stl' }, { action: 'info' });
+      const { createSession } = await import('../src/modes');
+      const next = createSession({
+        config: config(),
+        mode: 'chat',
+        cwd: project,
+        model: 'small',
+        messages: s.messages,
+      });
+      expect(next.egress.taint).toMatch(/can't check now/);
+    });
+  });
+
+  it('a failed open leaves a restore in progress to finish', async () => {
+    const cube = await readModel(fixture('cube.stl'));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const viewer = new Viewer3d(async (path) => {
+      if (path.endsWith('missing.stl'))
+        throw new (await import('../src/model3d/mesh')).ModelError('missing.stl: gone.');
+      await gate;
+      return { mesh: cube, size: 1, mtimeMs: 1 };
+    });
+    const saved = newScene({ path: '/parts/cube.stl', size: 1, mtimeMs: 1 }, buildPart(cube));
+    const restoring = viewer.restore(saved);
+    await expect(viewer.open('/parts/missing.stl')).rejects.toThrow(/gone/);
+    release();
+    expect(await restoring).toEqual([]);
+    expect(viewer.scene).toEqual(saved);
+    // And a failed open with a part already open leaves it open.
+    await expect(viewer.open('/parts/missing.stl')).rejects.toThrow(/gone/);
+    expect(viewer.scene).toEqual(saved);
+  });
+
+  it('a missing file is reported once: the next save clears the saved scene', async () => {
+    const s = await session();
+    await turn(s, { action: 'open', path: 'cube.stl' });
+    s.save();
+    rmSync(join(project, 'cube.stl'));
+    const store = await import('../src/store/db');
+    const next = resumeSession(s, store.loadSession(s.id)!);
+    expect((await next.viewer3d!.settled()).join(' ')).toMatch(/no such file/);
+    next.save();
+    expect(store.loadSession(s.id)!.view3d).toBeNull();
+    const again = resumeSession(next, store.loadSession(s.id)!);
+    expect(await again.viewer3d!.settled()).toEqual([]);
+    expect(again.viewer3d!.takeNotices()).toEqual([]);
+  });
+
+  it('a damaged saved scene is reported once', async () => {
+    const s = await session();
+    await turn(s, { action: 'open', path: 'cube.stl' });
+    s.save();
+    const store = await import('../src/store/db');
+    const row = store.loadSession(s.id)!;
+    const next = resumeSession(s, { ...row, view3d: '{"broken":' });
+    expect((await next.viewer3d!.settled()).join(' ')).toMatch(/saved 3D view/);
+    next.save();
+    expect(store.loadSession(s.id)!.view3d).toBeNull();
+  });
+
+  it('a session that never used view3d saves no scene', async () => {
+    const s = await session();
+    fake.script = [{ content: 'ok' }];
+    await collect(s.run('hello', yes));
+    s.save();
+    const store = await import('../src/store/db');
+    expect(store.loadSession(s.id)!.view3d).toBeNull();
+  });
+
+  it('fixArgs reads a clip position as a percentage only when it certainly is one', () => {
+    const clip = (position: unknown) =>
+      (fixView3dArgs({ action: 'clip', axis: 'z', position } as never) as { position: unknown }).position;
+    expect(clip(50)).toBe(0.5);
+    expect(clip(2)).toBe(0.02);
+    expect(clip(100)).toBe(1);
+    expect(clip('30%')).toBe(0.3);
+    expect(clip('0.4')).toBe(0.4);
+    expect(clip(0.5)).toBe(0.5);
+    expect(clip(1)).toBe(1);
+    expect(clip(1.5)).toBe(1.5);
+    expect(clip(250)).toBe(250);
+  });
+
+  it('a clip position outside 0–1 that is not a percentage is refused with the range', async () => {
+    const s = await session();
+    const [, out, ok] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'clip', axis: 'z', position: 1.5 },
+      { action: 'clip', axis: 'z', position: '25%' },
+    );
+    expect(out).toMatch(/1\.5/);
+    expect(out).toMatch(/0 to 1/);
+    expect(ok).toMatch(/Clipped across z/);
+    expect(s.viewer3d?.scene?.clip).toEqual({ axis: 'z', position: 0.25, flip: false });
   });
 });
 

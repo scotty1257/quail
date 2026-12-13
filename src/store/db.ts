@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import * as journal from './memory';
@@ -201,13 +202,14 @@ export interface SessionRow {
  * `egress` is the egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts).
  * `kept` is what compaction carried forward (the pinned facts and the summary rendered from them). Without it the
  * saved row has none, which is how a session saved before this was kept looks too. `kept.view3d` is the 3D viewer's
- * scene; with none open the saved one is kept, so a part whose file went missing is tried again at the next resume.
+ * scene: undefined keeps the saved one (no part open yet, or a restore still running), null clears it (a restore
+ * dropped it as unreadable or missing, and said so once).
  */
 export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept & { view3d?: object } = {},
+  kept: SavedKept & { view3d?: Scene | null } = {},
 ) {
   const now = Date.now();
   getDb()
@@ -232,7 +234,8 @@ export function saveSession(
       kept.pinned ? JSON.stringify(kept.pinned) : null,
       kept.summary || null,
       kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
-      kept.view3d ? JSON.stringify(kept.view3d) : null,
+      // '' clears a saved scene a restore dropped (COALESCE keeps it otherwise); NULL leaves the column as it is.
+      kept.view3d ? JSON.stringify(kept.view3d) : kept.view3d === null ? '' : null,
     );
 }
 
@@ -306,7 +309,7 @@ export function loadSession(idPrefix: string):
     egress: row.egress ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
-    view3d: row.view3d ?? null,
+    view3d: row.view3d || null,
   };
 }
 

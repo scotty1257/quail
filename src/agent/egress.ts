@@ -317,9 +317,12 @@ export class EgressGuard {
   /**
    * Look at messages not seen before. User messages (attachments, `!` commands) always; the tool calls in assistant
    * messages only with `tools`, for a conversation loaded from disk, where quail can't tell which calls ran (a
-   * declined one counts too, which only ever asks more). `tools` finds a call's tool by name.
+   * declined one counts too, which only ever asks more). `tools` finds a call's tool by name. `viewer3d` is the
+   * conversation's 3D viewer: view3d calls are judged on the part it has open, or is opening again from the saved
+   * scene; with no such part, quail can't tell what they looked at, and they taint (fails closed).
    */
-  scan(messages: Message[], cwd: string, tools?: (name: string) => ToolDef | undefined) {
+  scan(messages: Message[], cwd: string, tools?: (name: string) => ToolDef | undefined, viewer3d?: Viewer3d) {
+    const viewer = viewer3d?.path ? viewer3d : undefined;
     for (const m of messages) {
       if (this.seen.has(m)) continue;
       this.seen.add(m);
@@ -327,7 +330,9 @@ export class EgressGuard {
       if (tools && m.role === 'assistant')
         for (const c of m.tool_calls ?? []) {
           const { name, args } = unwrapCall(c.function.name, c.function.arguments);
-          this.note(callTaint(name, (args ?? {}) as Record<string, unknown>, { cwd, tool: tools(name) }));
+          this.note(
+            callTaint(name, (args ?? {}) as Record<string, unknown>, { cwd, tool: tools(name), viewer3d: viewer }),
+          );
         }
     }
   }

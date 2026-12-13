@@ -1,6 +1,7 @@
 import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { decide, type Rules } from '../settings';
 import type { Risk, ToolContext, ToolDef } from '../tools/registry';
+import { displayPath } from '../tools/sensitive';
 import { egressReason, sendsOut } from './egress';
 
 /** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
@@ -43,8 +44,17 @@ export function approvalFor(
     recovered?: boolean;
   },
 ): Approval {
-  const rule = decide(s.rules, t.name, args, s.cwd);
-  if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
+  // A call that reads a file its arguments don't name is judged as if it named it (ToolDef.ruleTarget).
+  const target = t.ruleTarget?.(args as never, s.ctx);
+  const rule = decide(s.rules, t.name, target === undefined ? args : { ...args, path: target }, s.cwd);
+  if (rule === 'deny')
+    return {
+      ask: false,
+      deny:
+        target === undefined
+          ? 'a deny rule in your permissions'
+          : `a deny rule in your permissions, which covers ${displayPath(s.cwd, target)}, the file it reads`,
+    };
   if (s.recovered && risk !== 'safe') return { ask: true, reason: RECOVERED_REASON };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };

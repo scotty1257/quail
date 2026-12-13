@@ -257,7 +257,7 @@ export class Session {
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     this.egress.note(o.egress ?? undefined);
-    this.egress.scan(this.messages, o.cwd, (name) => this.tools.find((t) => t.name === name));
+    this.egress.scan(this.messages, o.cwd, (name) => this.tools.find((t) => t.name === name), this.viewer3d);
     const summarized = (m: Message) =>
       m.content.includes('<conversation_summary>') || (m.role === 'system' && m.content.startsWith('[summary]'));
     if (o.egress == null && this.messages.some(summarized)) this.egress.note(UNKNOWN_COMPACTED);
@@ -380,7 +380,7 @@ export class Session {
           pinned: this.pinned,
           summary: this.summary,
           checkpoints: this.checkpoints?.list,
-          view3d: this.viewer3d?.scene,
+          view3d: this.viewer3d?.saved,
         },
       );
     } catch {

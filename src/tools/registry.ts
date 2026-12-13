@@ -115,6 +115,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.
    */
   rereads?: (args: Record<string, unknown>) => boolean;
+  /**
+   * The file a call reads when its arguments name none (view3d's actions on the open part): the permission rules
+   * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
+   */
+  ruleTarget?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

@@ -56,7 +56,7 @@ type Args = {
   direction?: 'left' | 'right' | 'up' | 'down';
   amount?: number;
   axis?: 'x' | 'y' | 'z';
-  position?: number;
+  position?: number | string;
   flip?: boolean;
   off?: boolean;
   color?: string;
@@ -99,14 +99,27 @@ const PIECE_WORD = /\b(face|faces|edge|edges|vertex|vertices)\s+(\d+)\b/gi;
 /**
  * The usual slips in `target`, put right before anything sees the call: a number alone (a face: `12` → `f12`),
  * upper case (`F12`), a kind word before the number (`face 12`, `edge 3`), and lists written with "and" or spaces
- * (`f1 and f2` → `f1, f2`). A clip position written as a percentage (50) becomes a fraction (0.5).
+ * (`f1 and f2` → `f1, f2`). A clip position that is certainly a percentage (50, "50%") becomes a fraction.
  */
 export function fixView3dArgs(a: Args): Args {
   const out = { ...a };
   if (out.target !== undefined) out.target = fixTarget(out.target);
-  if (out.action === 'clip' && out.position !== undefined && out.position > 1 && out.position <= 100)
-    out.position /= 100;
+  if (out.position !== undefined) out.position = fixPosition(out.position);
   return out;
+}
+
+/**
+ * A clip position as a fraction, when it certainly is a percentage: "30%", or a whole number from 2 to 100 (1 is
+ * already the far end). Anything else is left as sent, for the clip action to refuse when it is outside 0–1: 1.5
+ * could mean 1.5% or a slip, and a guess would cut the part in the wrong place.
+ */
+function fixPosition(position: number | string): number | string {
+  const text = typeof position === 'string' ? position.trim() : undefined;
+  const percent = text !== undefined ? /^(\d+(?:\.\d+)?)\s*%$/.exec(text)?.[1] : undefined;
+  if (percent !== undefined) return Number(percent) / 100;
+  const n = text !== undefined && /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : position;
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 2 && n <= 100) return n / 100;
+  return n;
 }
 
 /** One target as piece names separated by ", " (see fixView3dArgs); words it can't read are left for parseTargets. */
@@ -240,7 +253,12 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
     case 'clip': {
       if (a.off) return changed(setClip(scene, undefined), 'Clip off.');
       if (!a.axis) throw new ModelError('Give axis (x, y or z) and position (0 to 1 through the part), or off.');
-      const clip = { axis: a.axis, position: a.position ?? 0.5, flip: a.flip ?? false };
+      const position = a.position ?? 0.5;
+      if (typeof position !== 'number' || !(position >= 0 && position <= 1))
+        throw new ModelError(
+          `Clip position ${position} can't be used. Give 0 to 1 through the part (0.5 is the middle), or a percentage like 50%.`,
+        );
+      const clip = { axis: a.axis, position, flip: a.flip ?? false };
       return changed(setClip(scene, clip), `Clipped across ${a.axis}.`);
     }
     case 'color': {
@@ -372,7 +390,7 @@ export function view3dReadTaint(args: Record<string, unknown>, cwd: string, view
     return read && `opened ${read} in view3d`;
   }
   if (!viewer) return "used view3d on a 3D part quail can't check now";
-  const path = viewer.scene?.file.path;
+  const path = viewer.path;
   if (!path) return undefined;
   const read = readTaintReason(path, cwd);
   return read && `looked at ${read} in view3d`;
@@ -401,7 +419,10 @@ export const view3dTool = defineTool({
     direction: z.enum(['left', 'right', 'up', 'down']).optional().describe('pan'),
     amount: z.number().optional().describe('pan: share of the view, default 0.25'),
     axis: z.enum(['x', 'y', 'z']).optional().describe('clip'),
-    position: z.number().optional().describe('clip: 0 to 1 through the part'),
+    position: z
+      .union([z.number(), z.string()])
+      .optional()
+      .describe('clip: 0 to 1 through the part, or a percentage like 50%'),
     flip: z.boolean().optional().describe('clip: keep the part above the cut'),
     off: z.boolean().optional().describe('clip off, color reset, select clear'),
     color: z.string().optional().describe('A name like red or steel, or #rrggbb'),
@@ -419,12 +440,13 @@ export const view3dTool = defineTool({
     const detail = args.action === 'open' ? args.path : args.target !== undefined ? String(args.target) : args.preset;
     return detail ? `${args.action} ${detail}` : args.action;
   },
-  // Opening a part is reading a file: a secret location asks, as read_file does. Deny and ask rules match it
-  // through READ_TOOLS (settings.ts).
-  alwaysAsk: (a, ctx) =>
-    a.action === 'open' && typeof a.path === 'string' && a.path
-      ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd)
-      : undefined,
+  // Every action reads a file, as read_file does: open its path, the rest the part the viewer has open. Deny and ask
+  // rules match that file through READ_TOOLS (settings.ts) and ruleTarget; a secret location asks.
+  ruleTarget: (a, ctx) => (a.action === 'open' ? undefined : ctx.viewer3d?.path),
+  alwaysAsk: (a, ctx) => {
+    const path = a.action === 'open' ? (a.path ? resolvePath(ctx.cwd, a.path) : undefined) : ctx.viewer3d?.path;
+    return path ? secretPathReason(path, ctx.cwd) : undefined;
+  },
   // Checking after a change is how the model sees what it did, so info and snapshot aren't a loop when repeated.
   rereads: (a) => a.action === 'info' || a.action === 'snapshot',
   run: (args, ctx) => runView3d(args as Args, ctx),

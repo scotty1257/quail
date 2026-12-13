@@ -43,8 +43,12 @@ export class Viewer3d {
   private ownerPicked?: string[];
   private notices: string[] = [];
   private restoring: Promise<string[]> = Promise.resolve([]);
-  /** Counts opens and restores, so one that finishes after a newer one started doesn't replace it. */
+  /** Counts successful opens and restores started, so a restore that finishes after a newer one doesn't win. */
   private generation = 0;
+  /** The file a restore in progress is reading: known at once, before the read finishes (see `path`). */
+  private pending?: string;
+  /** A restore reported the saved scene gone (unreadable, or its file missing): the next save clears it. */
+  private dropped = false;
 
   constructor(private readonly read: ReadPartFile) {}
 
@@ -56,12 +60,32 @@ export class Viewer3d {
     return this.current?.scene;
   }
 
-  /** Reads an absolute path, numbers its pieces and starts a fresh scene. A ModelError says what was wrong. */
+  /**
+   * The file the viewer has open, or is opening again from a saved scene. Known as soon as a saved scene is given,
+   * so permission rules and the egress guard can judge a call on it before the read has finished.
+   */
+  get path(): string | undefined {
+    return this.current?.scene.file.path ?? this.pending;
+  }
+
+  /**
+   * What a session should save: the scene; null once a restore dropped the saved one (so its notice is given once);
+   * undefined when there is nothing to change (no part was ever open, or a restore is still running).
+   */
+  get saved(): Scene | null | undefined {
+    return this.current?.scene ?? (this.dropped ? null : undefined);
+  }
+
+  /**
+   * Reads an absolute path, numbers its pieces and starts a fresh scene. A ModelError says what was wrong, and then
+   * whatever was open, or being opened again, stays as it was: only a successful open replaces it.
+   */
   async open(path: string, signal?: AbortSignal): Promise<Part> {
-    const generation = ++this.generation;
     const { mesh, size, mtimeMs } = await this.read(path, signal);
     const part = buildPart(mesh);
-    if (generation !== this.generation) throw new ModelError(`Opening ${fileName(path)} was overtaken by another.`);
+    this.generation++;
+    this.pending = undefined;
+    this.dropped = false;
     this.set({ part, scene: newScene({ path, size, mtimeMs }, part) });
     this.ownerPicked = undefined;
     return part;
@@ -74,7 +98,9 @@ export class Viewer3d {
    */
   restore(saved: Scene, signal?: AbortSignal): Promise<string[]> {
     const generation = ++this.generation;
+    this.pending = saved.file.path;
     this.restoring = this.reopen(saved, generation, signal).then((notices) => {
+      if (generation === this.generation) this.pending = undefined;
       this.notices.push(...notices);
       return notices;
     });
@@ -98,6 +124,7 @@ export class Viewer3d {
       "The saved 3D view for this conversation couldn't be read, so it was dropped. Open the part again with /view3d <path>.",
     ];
     this.notices.push(...notices);
+    this.dropped = true;
     this.restoring = Promise.resolve(notices);
     return this.restoring;
   }
@@ -111,7 +138,10 @@ export class Viewer3d {
       part = buildPart(read.mesh);
     } catch (e) {
       // Never a rejection: restore runs unawaited when a session is built, and its failure is a notice, not a crash.
-      if (generation === this.generation) this.set(undefined);
+      if (generation === this.generation) {
+        this.dropped = true;
+        this.set(undefined);
+      }
       const why = e instanceof ModelError ? e.message : `quail couldn't read ${name}: ${(e as Error).message}.`;
       return [`The 3D part this conversation had open couldn't be opened again. ${why}`];
     }
