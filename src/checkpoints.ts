@@ -733,28 +733,25 @@ export class Checkpoints {
   }
 
   /**
-   * True when nothing would be lost by deleting these paths: a rewind would put every file under them back as it is
-   * now, or the file is quail's own work of this turn. That needs a turn running with a checkpoint of its own, and
-   * then, each read from git:
+   * True when a rewind would put every file under these paths back as it is now. That needs a turn running with a
+   * checkpoint of its own, and then, each read from git:
    * - no untracked file under them: such a file is ignored or was never staged, so no snapshot holds it;
    * - none of them in, or holding, a git repository of its own. A snapshot stores a nested repository as one gitlink
    *   entry, not as files, and git lists nothing untracked inside it, which would read as "all held" (#181). The
    *   gitlinks are the ones the turn's snapshot found, the ones staged or dropped since (they show in the diff with
    *   the checkpoint, and the index keeps one after the folder's `.git` is removed), and, on disk, a repository not
    *   staged yet;
-   * - every file under them that differs from the turn's checkpoint (#199) is one the checkpoint lacks, still
-   *   exactly as quail's own tool calls left it (the turn's record, where a file the owner made or touched holds a
-   *   marker no file matches). The index is staged again around every tool call, so it knows files the checkpoint
-   *   never held (a note the owner saved mid-turn) and newer contents than it holds; a rewind brings back the
-   *   checkpoint's copy or nothing. A scratch file quail wrote and nobody else touched has nothing of the owner's
-   *   in it, so deleting it loses nothing, while a file the checkpoint holds that changed this turn still asks.
-   *   Such a file must also have been born after the checkpoint (see madeSince): one a tool call only renamed or
-   *   un-ignored is the owner's, as it was before the turn.
+   * - nothing under them made or changed since the turn's checkpoint (#199). The index is staged again around every
+   *   tool call, so it knows files the checkpoint never held (a note the owner saved mid-turn) and newer contents
+   *   than it holds; a rewind brings back the checkpoint's copy or nothing. This is the strict reading: quail's own
+   *   scratch files of this turn ask too. Telling them from the owner's by the turn's record or by birth time was
+   *   tried and undone: a rename of the owner's file by a tool call, a rename followed by `sed -i` or an edit (a
+   *   new file, so a new birth time), `rsync --remove-source-files` and `git stash pop` each made owner content
+   *   look like quail's.
    * A file that is only gone, touched, rewritten with the same bytes or chmodded does not differ in what a rewind
    * would bring back. What the last staging left out (see add) is in no snapshot.
    *
-   * At most three git processes: untracked files, the diff with the checkpoint, and, only when that shows a file
-   * the checkpoint lacks, the diff with the turn's record.
+   * At most two git processes: untracked files and the diff with the checkpoint.
    */
   private snapshotHolds(relPaths: string[]): boolean {
     const cp = this.list.at(-1);
@@ -765,18 +762,13 @@ export class Checkpoints {
       if (this.gitSync(['ls-files', '--others', '-z', '--', ...relPaths]) !== '') return false;
       // Limited to the top folders of the paths, not to the paths: a gitlink above one of them must show too.
       const tops = [...new Set(relPaths.map((p) => p.split('/')[0]))];
-      let made = false;
       for (const c of this.changedSync(cp.sha, tops)) {
         if (!touches(c.path)) continue;
         if (c.was === GITLINK_MODE || c.now === GITLINK_MODE) return false;
-        if (c.status === 'A') {
-          if (!madeSince(join(this.cwd, c.path), cp, c.path)) return false;
-          made = true;
-        } else if (c.status !== 'D' && !this.sameContent(c)) return false;
+        // A file the checkpoint lacks (status A) is in no snapshot, whoever made it: deleting it can't be undone.
+        if (c.status !== 'D' && !this.sameContent(c)) return false;
       }
-      if (!made) return true;
-      // Against the turn's record: anything but quail's own work as its tool calls left it differs from it.
-      return this.changedSync(this.turnTree, relPaths).every((c) => c.status === 'D' || this.sameContent(c));
+      return true;
     } catch {
       return false;
     }
@@ -1272,22 +1264,6 @@ function inUntouched(path: string, u: Untouched): boolean {
  * Whether a project-relative path is `folder` (a name as git gave it, perhaps with a trailing slash) or inside it.
  * Compared without case and in one Unicode form, as overlaps does.
  */
-/**
- * Whether the file at `abs` (`rel` in the project) came into being after the checkpoint was taken, outside what that
- * checkpoint left out. A tool call that only made an old file stageable did not make its content (#199): a rename
- * (of the owner's ignored file, out of a nested repository, in from outside the project) and a hard link keep the
- * file's birth time on APFS, and so does a .gitignore that stops ignoring it. Fails closed: a file system that keeps
- * no birth time reports the epoch, and anything that can't be read answers no.
- */
-function madeSince(abs: string, cp: Checkpoint, rel: string): boolean {
-  if (cp.leftOut?.some((skipped) => isUnder(rel, skipped))) return false;
-  try {
-    return lstatSync(abs).birthtimeMs > cp.time;
-  } catch {
-    return false;
-  }
-}
-
 function isUnder(path: string, folder: string): boolean {
   const [p, f] = [path, folder].map((x) => x.normalize('NFC').toLowerCase().replace(/\/+$/, ''));
   return p === f || p.startsWith(`${f}/`);
