@@ -11,6 +11,7 @@ import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
 import { addRecord, supersedeRecord } from '../src/store/memory';
+import { deleteEach, deleteReport, findSessions, totalConversations } from '../web/src/sessions';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -183,6 +184,121 @@ describe('sessions', () => {
     saveSession('live1', 'Running');
     const live = await call('sessions.delete', { sessionIds: ['live1'] });
     expect(live.ok === false && live.error.code).toBe('busy');
+  });
+
+  /** A saved conversation whose stored messages were overwritten, as a crash or a full disk can leave them. */
+  function saveDamaged(id: string, messages: string) {
+    saveSession(id, `Damaged ${id}`);
+    store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+  }
+  /** Stored messages that stop in the middle of a string, and ones that parse but are not a list of messages. */
+  const CUT = '[{"role":"user","content":"cut of';
+  const WRONG_SHAPE = '{"role":"user"}';
+  const savedIds = () =>
+    store
+      .listSessions(undefined, 50)
+      .map((r) => r.id)
+      .sort();
+
+  it('deletes a conversation whose saved messages are damaged', async () => {
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-kept', 'Kept');
+    expect(await call('sessions.delete', { sessionIds: ['s-cut'] })).toEqual({ ok: true, result: { deleted: 1 } });
+    expect(await call('sessions.delete', { sessionIds: ['s-shape'] })).toEqual({ ok: true, result: { deleted: 1 } });
+    expect(savedIds()).toEqual(['s-kept']);
+  });
+
+  it('deletes damaged conversations along with the healthy ones in one request, and counts them all', async () => {
+    saveSession('s-one', 'One');
+    saveDamaged('s-cut', CUT);
+    saveSession('s-two', 'Two');
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-kept', 'Kept');
+    expect(await result('sessions.delete', { sessionIds: ['s-one', 's-cut', 's-two', 's-shape'] })).toEqual({
+      deleted: 4,
+    });
+    expect(savedIds()).toEqual(['s-kept']);
+  });
+
+  it('keeps every refusal for a damaged conversation: a prefix, an unknown id and one that is open', async () => {
+    saveDamaged('s-cut', CUT);
+    saveSession('s-kept', 'Kept');
+    const prefix = await call('sessions.delete', { sessionIds: ['s-cu'] });
+    expect(prefix.ok === false && prefix.error).toEqual({
+      code: 'notFound',
+      message: 'No saved conversation has the id s-cu.',
+    });
+    // One id that is not saved refuses the whole request: nothing named with it is deleted.
+    const unknown = await call('sessions.delete', { sessionIds: ['s-cut', 's-nobody', 's-kept'] });
+    expect(unknown.ok === false && unknown.error).toEqual({
+      code: 'notFound',
+      message: 'No saved conversation has the id s-nobody.',
+    });
+    expect(savedIds()).toEqual(['s-cut', 's-kept']);
+    saveDamaged('live1', CUT);
+    const live = await call('sessions.delete', { sessionIds: ['s-cut', 'live1'] });
+    expect(live.ok === false && live.error).toEqual({
+      code: 'busy',
+      message: 'That conversation is open. Close it, then delete it.',
+    });
+    expect(savedIds()).toEqual(['live1', 's-cut', 's-kept']);
+  });
+
+  it('deletes the conversation an id names when another id starts with it, and counts what went', async () => {
+    saveSession('s-abc', 'Short');
+    saveSession('s-abcdef', 'Longer');
+    saveSession('ab', 'Two letters');
+    expect(await result('sessions.delete', { sessionIds: ['s-abc'] })).toEqual({ deleted: 1 });
+    expect(savedIds()).toEqual(['ab', 's-abcdef']);
+    expect(await result('sessions.delete', { sessionIds: ['ab'] })).toEqual({ deleted: 1 });
+    expect(savedIds()).toEqual(['s-abcdef']);
+    // An id is matched as it is written: no wildcard, and no other case.
+    for (const id of ['s-abc%', 's-abcde_', '%', 'S-ABCDEF', 's-abcdef ', 's-abcdef\u0000']) {
+      const refused = await call('sessions.delete', { sessionIds: [id] });
+      expect(refused.ok === false && refused.error.code).toBe('notFound');
+    }
+    expect(savedIds()).toEqual(['s-abcdef']);
+  });
+
+  it("the page's Delete selected takes a damaged conversation with the healthy ones, and reports what went", async () => {
+    saveSession('s-one', 'One');
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('live1', 'Running');
+    saveSession('s-kept', 'Kept');
+    // The page's request, as web/src/connection.ts makes it: a refusal rejects with the engine's code and sentence.
+    const request = async (method: string, params: Record<string, unknown>) => {
+      const served = await call(method, params);
+      if (!served.ok) throw Object.assign(new Error(served.error.message), { code: served.error.code });
+      return served.result;
+    };
+    expect(await findSessions(request as never, '')).toHaveLength(5);
+    const outcome = await deleteEach(request as never, ['s-one', 's-cut', 's-shape', 'live1']);
+    expect(outcome).toEqual({
+      deleted: ['s-one', 's-cut', 's-shape'],
+      gone: [],
+      failed: [{ id: 'live1', reason: 'That conversation is open. Close it, then delete it.', code: 'busy' }],
+    });
+    expect(deleteReport(outcome)).toEqual({
+      title: 'Deleted 3. 1 could not be deleted.',
+      description: 'That conversation is open. Close it, then delete it.',
+    });
+    // What the page reads back for its list and its count.
+    const left = await findSessions(request as never, '');
+    expect(left.map((s) => s.id).sort()).toEqual(['live1', 's-kept']);
+    expect(totalConversations(left, undefined)).toBe(2);
+  });
+
+  it('renames a damaged conversation, and still says it cannot be read', async () => {
+    saveDamaged('s-cut', CUT);
+    expect(await result('sessions.rename', { sessionId: 's-cut', title: 'Lost notes' })).toEqual({ renamed: true });
+    const listed = (await result('sessions.list', {})).sessions as { id: string; title: string }[];
+    expect(listed).toMatchObject([{ id: 's-cut', title: 'Lost notes' }]);
+    const inspected = await call('sessions.inspect', { sessionId: 's-cut' });
+    expect(inspected.ok === false && inspected.error.message).toBe(
+      "That conversation's saved messages are damaged and cannot be read.",
+    );
   });
 });
 

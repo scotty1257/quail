@@ -360,6 +360,29 @@ export function deleteSessions(prefixes: string[]): {
   return { deleted, ambiguous };
 }
 
+/**
+ * Whether a session is saved under exactly this id. It reads the id and nothing else, so a session whose stored
+ * messages are damaged is still found (loadSession throws on one), and it takes no prefix (loadSession does). The
+ * id that comes back is compared again here, so nothing about how SQLite compares or binds text can widen the match.
+ */
+export function hasSession(id: string): boolean {
+  const row = getDb().prepare('SELECT id FROM sessions WHERE id = ?').get(id) as { id: string } | undefined;
+  return row?.id === id;
+}
+
+/**
+ * Delete the sessions saved under exactly these ids; returns how many there were. For a caller that names whole ids
+ * (a page): no prefix, no wildcard and no minimum length, where deleteSessions is the CLI's delete by prefix. The
+ * messages are never read, so a session whose stored JSON is damaged goes like any other.
+ */
+export function deleteSessionsById(ids: string[]): number {
+  const remove = getDb().prepare('DELETE FROM sessions WHERE id = ?');
+  let deleted = 0;
+  // An id is looked up before its delete: only one that is saved as written is handed to DELETE.
+  for (const id of ids) if (hasSession(id)) deleted += Number(remove.run(id).changes);
+  return deleted;
+}
+
 /** Delete sessions not touched for `days` days; returns how many. */
 export function pruneSessions(days: number): number {
   return Number(

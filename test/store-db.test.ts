@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/store/db';
 
 const tempDb = () => join(mkdtempSync(join(tmpdir(), 'quail-db-')), 'quail.db');
@@ -77,6 +77,76 @@ describe('session id prefixes are matched literally', () => {
     save('dddd4444');
     expect(store.searchSessions('C:\\Users').map((s) => s.id)).toEqual(['cccc3333']);
     expect(store.searchSessions('\\%')).toEqual([]);
+  });
+});
+
+describe('a session whose saved messages are damaged', () => {
+  /** Stored messages that stop in the middle of a string, and ones that parse but are not a list of messages. */
+  const CUT = '[{"role":"user","content":"cut of';
+  const WRONG_SHAPE = '{"role":"user"}';
+  const save = (id: string, messages?: string) => {
+    store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);
+    if (messages !== undefined)
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+  };
+  const savedIds = () =>
+    store
+      .listSessions(undefined, 50)
+      .map((r) => r.id)
+      .sort();
+
+  it('is found and deleted by its whole id, without its messages being read', () => {
+    store.getDb(tempDb());
+    save('aaaa1111', CUT);
+    save('bbbb2222', WRONG_SHAPE);
+    save('cccc3333');
+    expect(() => store.loadSession('aaaa1111')).toThrow();
+    expect(['aaaa1111', 'bbbb2222', 'cccc3333'].map(store.hasSession)).toEqual([true, true, true]);
+    expect(store.deleteSessionsById(['aaaa1111', 'bbbb2222'])).toBe(2);
+    expect(savedIds()).toEqual(['cccc3333']);
+  });
+
+  it('is renamed, since a rename touches only the title', () => {
+    store.getDb(tempDb());
+    save('aaaa1111', CUT);
+    expect(store.renameSession('aaaa1111', 'Lost notes')).toBe(true);
+    expect(store.listSessions(undefined, 5)).toMatchObject([{ id: 'aaaa1111', title: 'Lost notes' }]);
+  });
+
+  it('is deleted by quail sessions rm, by a prefix of its id', async () => {
+    store.getDb(tempDb());
+    save('aaaa1111', CUT);
+    save('bbbb2222', WRONG_SHAPE);
+    save('cccc3333');
+    const { sessionsCommand } = await import('../src/cli/sessions');
+    const said: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((...words) => void said.push(words.join(' ')));
+    try {
+      sessionsCommand({} as never, { rest: ['rm', 'aaaa', 'bbbb2222'] } as never);
+    } finally {
+      log.mockRestore();
+    }
+    expect(said).toEqual(['Deleted 2 sessions.']);
+    expect(savedIds()).toEqual(['cccc3333']);
+  });
+});
+
+describe('a session is found and deleted by its whole id', () => {
+  const save = (id: string) =>
+    store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);
+
+  it('matches the id as it is written: no prefix, no wildcard, no other case', () => {
+    store.getDb(tempDb());
+    save('abcd1111');
+    save('abcd1111-longer');
+    const near = ['abcd', 'abcd111', 'abcd1111-', '%', 'abcd____', 'abcd1111%', 'ABCD1111', 'abcd1111 ', 'abcd1111\0'];
+    expect(near.filter(store.hasSession)).toEqual([]);
+    expect(store.deleteSessionsById(near)).toBe(0);
+    expect(store.sessionStats().count).toBe(2);
+    // The shorter id is its own session, not a prefix of the longer one.
+    expect(store.hasSession('abcd1111')).toBe(true);
+    expect(store.deleteSessionsById(['abcd1111', 'abcd1111', 'nobody'])).toBe(1);
+    expect(store.listSessions(undefined, 5).map((r) => r.id)).toEqual(['abcd1111-longer']);
   });
 });
 

@@ -223,16 +223,17 @@ function sessionsInspect(id: string): DataResult {
 }
 
 /**
- * Deletes saved conversations by their whole ids. The store's delete takes prefixes (for the CLI), so each id is
- * checked to exist exactly first: a short prefix from a page must never delete a set of conversations it didn't name.
+ * Deletes saved conversations by their whole ids. Every id must be saved exactly as written before anything is
+ * deleted: a prefix from a page must never delete a conversation it didn't name. Neither the check nor the delete
+ * reads the messages, so a conversation whose saved messages are damaged, the one that most needs deleting, goes
+ * like any other (loadSession would throw on it, and matches a prefix besides).
  */
 function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
   const running = ids.find((id) => ctx.isLive(id));
   if (running) return failure('busy', 'That conversation is open. Close it, then delete it.');
-  // loadSession also matches a prefix, so the id it finds must be the one asked for.
-  const missing = ids.find((id) => store.loadSession(id)?.id !== id);
-  if (missing) return failure('notFound', `No saved conversation has the id ${missing}.`);
-  return ok({ deleted: store.deleteSessions(ids).deleted });
+  const missing = ids.find((id) => !store.hasSession(id));
+  if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
+  return ok({ deleted: store.deleteSessionsById(ids) });
 }
 
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
