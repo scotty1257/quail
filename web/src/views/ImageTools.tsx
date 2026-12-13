@@ -48,13 +48,23 @@ const BlackOutIcon: ComponentType<SVGProps<SVGSVGElement>> = (props) => (
   </svg>
 );
 
-/** The tools, in toolbar order, each with the line that says how to use it. */
-export const TOOLS: { id: ToolId; name: string; icon: ComponentType<SVGProps<SVGSVGElement>>; hint: string }[] = [
+/**
+ * The tools, in toolbar order, each with the line that says how to use it, and where a finger uses it differently,
+ * the line a phone or tablet shows instead (`touchHint`).
+ */
+export const TOOLS: {
+  id: ToolId;
+  name: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  hint: string;
+  touchHint?: string;
+}[] = [
   {
     id: 'move',
     name: 'Move',
     icon: Hand as ComponentType<SVGProps<SVGSVGElement>>,
     hint: 'Drag to move the image when it is zoomed in. Pinch, or hold Ctrl or ⌘ and scroll, to zoom.',
+    touchHint: 'Drag to move the image when it is zoomed in. Pinch to zoom.',
   },
   {
     id: 'highlight',
@@ -230,6 +240,7 @@ export const ToolOptions = memo(function ToolOptions({
   onApplyCrop,
   onCancelCrop,
   notice,
+  coarse = false,
 }: {
   tool: ToolId;
   /** The chosen tool's colour. */
@@ -244,6 +255,8 @@ export const ToolOptions = memo(function ToolOptions({
   onCancelCrop: () => void;
   /** Said in place of the tool's hint, about what the last use of it did: an area too small to black out. */
   notice?: string;
+  /** The pointer is a finger (`pointer: coarse`): the hints name no keys or wheel. */
+  coarse?: boolean;
 }): ReactNode {
   const spec = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
   const choices =
@@ -279,7 +292,7 @@ export const ToolOptions = memo(function ToolOptions({
         <Toolbar className="viewer-choices" label={`${spec.name} options`} size="sm" startContent={choices} />
       )}
       <Text as="p" type="supporting" className="viewer-hint" data-notice={notice ? '' : undefined}>
-        {notice ?? spec.hint}
+        {notice ?? ((coarse && spec.touchHint) || spec.hint)}
       </Text>
     </div>
   );

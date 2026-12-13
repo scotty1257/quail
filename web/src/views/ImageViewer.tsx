@@ -243,6 +243,8 @@ export function ViewerPanel({
   const toolNow = useRef(tool);
   toolNow.current = tool;
   const hintId = useId();
+  /** A phone or tablet: the hints say to pinch, not to hold a key and scroll. */
+  const [coarse] = useState(() => globalThis.matchMedia?.('(pointer: coarse)').matches ?? false);
 
   const crop = base ? cropOf(doc.ops, base) : { x: 0, y: 0, width: 0, height: 0 };
   const content: Size = { width: crop.width, height: crop.height };
@@ -852,6 +854,7 @@ export function ViewerPanel({
           onLevel={setLevel}
           cropping={box?.kind === 'crop'}
           notice={tooSmall && tool === 'redact' ? TOO_SMALL_TO_BLACK_OUT : undefined}
+          coarse={coarse}
           onApplyCrop={applyCrop}
           onCancelCrop={cancelCrop}
         />

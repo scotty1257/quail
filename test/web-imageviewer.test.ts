@@ -144,6 +144,17 @@ describe("a tool's options", () => {
     expect(options({ tool: 'redact' })).not.toContain('<button');
   });
 
+  it('tell a phone to pinch to zoom, with no keys or wheel it does not have', () => {
+    const out = options({ tool: 'move', coarse: true });
+    expect(out).toContain('Drag to move the image when it is zoomed in. Pinch to zoom.');
+    expect(out).not.toMatch(/Ctrl|⌘|scroll/);
+    // A mouse or trackpad keeps the keys and the wheel.
+    expect(options({ tool: 'move' })).toContain('hold Ctrl or ⌘ and scroll');
+    // The other tools say the same on both.
+    for (const t of TOOLS.filter((t) => t.id !== 'move'))
+      expect(options({ tool: t.id, coarse: true })).toContain(t.hint);
+  });
+
   it('say in the same line that an area was too small to black out, and how to cover a small one', () => {
     const out = options({ tool: 'redact', notice: TOO_SMALL_TO_BLACK_OUT });
     expect(out).toContain(TOO_SMALL_TO_BLACK_OUT);
