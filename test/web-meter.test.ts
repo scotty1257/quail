@@ -330,12 +330,12 @@ describe('the conversation page', () => {
   };
   const frame = (seq: number, body: object) =>
     ({ kind: 'event', sessionId: 's', seq, ...body }) as unknown as Parameters<typeof applyFrame>[1];
-  /** A conversation whose first request has gone out, with one message in the transcript. */
+  /** A conversation the engine has counted 12,400 tokens in, with one message in the transcript. */
   const asked = (status: Parameters<typeof emptyConversation>[0]) =>
-    [
+    applyFrame(
+      emptyConversation({ contextUsed: 12_400, ...status }),
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
-      frame(2, { event: { type: 'request', promptTokens: 12_400, newTokens: 300 } }),
-    ].reduce(applyFrame, emptyConversation(status));
+    );
   const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
 
   it('shows the meter in the corner of the chat area: the bar and the count, then Share, then the egg', () => {
@@ -383,12 +383,25 @@ describe('the store follows how full the context is', () => {
     expect(s.status).toMatchObject({ contextUsed: 7000, contextLimit: 32_768, contextCompactAt: 19_169 });
   });
 
-  it('keeps the count a request set when a status frame carries none, and follows the next request', () => {
-    let s = applyFrame(emptyConversation(), frame(1, { event: { type: 'request', promptTokens: 900, newTokens: 9 } }));
+  it('keeps the count it has when a status frame carries none, and follows the next that does', () => {
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }));
     s = applyFrame(s, frame(2, { controller: { ...status, contextLimit: 131_072 } }));
     expect(s.status).toMatchObject({ contextUsed: 900, contextLimit: 131_072 });
-    s = applyFrame(s, frame(3, { event: { type: 'request', promptTokens: 1200, newTokens: 300 } }));
+    s = applyFrame(s, frame(3, { controller: { ...status, contextUsed: 1200, contextLimit: 131_072 } }));
     expect(s.status).toMatchObject({ contextUsed: 1200, contextLimit: 131_072 });
+  });
+
+  it("never takes a request's estimated size for the count: only the engine's own figure moves the meter", () => {
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 80_000 } }));
+    // The estimate runs high (about 1.2 times what the server counts on the development Mac).
+    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 96_000, newTokens: 300 } }));
+    expect(s.status.contextUsed).toBe(80_000);
+    // Before anything is measured there is no count at all, so no meter.
+    const first = applyFrame(
+      emptyConversation({ contextLimit: 131_072 }),
+      frame(1, { event: { type: 'request', promptTokens: 3318, newTokens: 3318 } }),
+    );
+    expect(contextMeter(first.status)).toBeUndefined();
   });
 
   it('drops the window when the model it moved to has none the engine can state', () => {
@@ -400,7 +413,8 @@ describe('the store follows how full the context is', () => {
   });
 
   it('hides the meter again when the engine says nothing is used (/clear)', () => {
-    let s = applyFrame(emptyConversation(), frame(1, { event: { type: 'request', promptTokens: 900, newTokens: 9 } }));
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }));
+    expect(contextMeter(s.status)).toBeDefined();
     s = applyFrame(s, frame(2, { controller: { ...status, contextUsed: 0, contextLimit: 131_072 } }));
     expect(contextMeter(s.status)).toBeUndefined();
   });

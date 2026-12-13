@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/desktop/hub';
 import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
@@ -438,17 +439,120 @@ describe('applyFrame', () => {
 });
 
 describe('context use', () => {
-  it('follows the prompt size of the last request', () => {
-    const s = applyFrame(emptyConversation(), {
-      kind: 'event',
-      sessionId: 's1',
-      seq: 1,
-      event: { type: 'request', promptTokens: 12000, newTokens: 300 },
-    } as EventFrame);
-    expect(s.status.contextUsed).toBe(12000);
+  afterEach(() => vi.restoreAllMocks());
+
+  const frame = (seq: number, body: object) => ({ kind: 'event', sessionId: 's1', seq, ...body }) as EventFrame;
+  const status = (contextUsed: number) => ({
+    controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'small', contextUsed },
   });
 
-  it('has the window from the engine before the first request, the count once a turn has run, and follows /model', async () => {
+  it("leaves the count alone when a request goes out: that event's size is an estimate, not what the engine counts", () => {
+    let s = applyFrame(emptyConversation(), frame(1, status(9000)));
+    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 12000, newTokens: 300 } }));
+    expect(s.status.contextUsed).toBe(9000);
+    s = applyFrame(s, frame(3, status(9400)));
+    expect(s.status.contextUsed).toBe(9400);
+  });
+
+  /**
+   * The engine's own count for the conversation a hub serves, taken from the session each time the hub sends a
+   * frame: the number the terminal's status line divides by the budget at that moment.
+   */
+  function watchEngine() {
+    let session: Session | undefined;
+    const run = Session.prototype.run;
+    vi.spyOn(Session.prototype, 'run').mockImplementation(function (this: Session, ...args) {
+      session = this;
+      return run.apply(this, args);
+    });
+    const atSeq = new Map<number, number>();
+    const attach = hub.attach.bind(hub);
+    vi.spyOn(hub, 'attach').mockImplementation((client, o) =>
+      attach(
+        {
+          ...client,
+          send: (f) => {
+            if (f.kind === 'event' && session && !atSeq.has(f.seq))
+              atSeq.set(f.seq, Math.round(session.lastPromptTokens));
+            client.send(f);
+          },
+        },
+        o,
+      ),
+    );
+    return { atSeq, now: () => Math.round(session?.lastPromptTokens ?? 0) };
+  }
+
+  /** A code project with a file worth reading, and a turn that reads it `reads` times before answering. */
+  function readingTurn(reads: number) {
+    const cwd = project();
+    writeFileSync(join(cwd, 'a.txt'), 'lorem ipsum dolor sit amet\n'.repeat(200));
+    const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
+    fake.script = [...Array.from({ length: reads }, () => read), { content: 'All read. '.repeat(100) }];
+    return cwd;
+  }
+
+  it("shows the engine's count after every step of a tool turn, the number the terminal's status line is drawn from", async () => {
+    const engine = watchEngine();
+    const cwd = readingTurn(6);
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    // What the page showed once it had folded each frame, by the frame's seq.
+    const shown = new Map<number, number | undefined>();
+    const kinds = new Map<number, string>();
+    let id = '';
+    conversations.subscribe(() => {
+      const s = conversations.get(id);
+      if (s) shown.set(s.lastSeq, s.status.contextUsed);
+    });
+    connection.onEvent((f) => kinds.set(f.seq, f.event?.type ?? f.controller?.kind ?? ''));
+    id = await conversations.open({ cwd, mode: 'code' });
+    await conversations.submit(id, 'read a.txt six times');
+    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+
+    // Seven replies, each followed by the status frame that carries what the server counted for it.
+    const replies = [...kinds].filter(([, kind]) => kind === 'assistant').map(([seq]) => seq);
+    expect(replies).toHaveLength(7);
+    const counts = replies.map((seq) => engine.atSeq.get(seq + 1));
+    for (const [i, seq] of replies.entries()) {
+      expect(kinds.get(seq + 1), `after reply ${i + 1}`).toBe('status.changed');
+      expect(shown.get(seq + 1), `after reply ${i + 1}`).toBe(counts[i]);
+    }
+    expect(new Set(counts).size).toBe(7);
+    // And at every other frame of the turn the page shows what the engine held when it sent that frame: a reply's
+    // own frame is the one moment between the two, since its status frame is the next one out.
+    for (const [seq, kind] of kinds) {
+      if (kind !== 'assistant') expect(shown.get(seq), `${kind} at seq ${seq}`).toBe(engine.atSeq.get(seq) ?? 0);
+    }
+    expect(after.status.contextUsed).toBe(engine.now());
+    expect(after.status.contextUsed).toBe(counts.at(-1));
+  });
+
+  it("keeps the engine's count through the replay when a second page attaches after the turn", async () => {
+    const engine = watchEngine();
+    const cwd = readingTurn(3);
+    const first = new Conversations(connect().connection);
+    const id = await first.open({ cwd, mode: 'code' });
+    await first.submit(id, 'read a.txt three times');
+    const live = await waitFor(() => ended(first.get(id)), 'the turn to end');
+
+    // The reply to the attach says the count; then every frame of the turn is replayed, requests included.
+    const second = new Conversations(connect().connection);
+    const seen: (number | undefined)[] = [];
+    second.subscribe(() => seen.push(second.get(id)?.status.contextUsed));
+    await second.attach(id);
+    const replayed = await waitFor(
+      () => (second.get(id)?.lastSeq === live.lastSeq ? second.get(id) : undefined),
+      'the replay to finish',
+    );
+    expect(replayed.status.contextUsed).toBe(engine.now());
+    expect(replayed.status.contextUsed).toBe(live.status.contextUsed);
+    // On the way there it only ever showed counts the engine had: nothing a request estimated.
+    const measured = new Set([0, ...engine.atSeq.values()]);
+    for (const count of seen) expect(measured.has(count ?? 0), String(count)).toBe(true);
+  });
+
+  it('has the window from the engine before the first request, the count once a reply is measured, and follows /model', async () => {
     hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
     const conversations = new Conversations(connect().connection);
     const id = await conversations.open({ cwd: project(), mode: 'chat' });

@@ -18,7 +18,11 @@ export interface StatusLine {
   title?: string | null;
   /** A turn is running. */
   busy: boolean;
-  /** Tokens the last model request sent: how full the context is. */
+  /**
+   * Tokens the conversation holds, as the engine counts them: what the server measured for the last prompt and its
+   * reply, from the open and attach replies and status frames only. A `request` event's size is an estimate made
+   * before the server counted anything, and is never taken for this.
+   */
   contextUsed?: number;
   /** The context window of the conversation's model, when the engine can state one. */
   contextLimit?: number;
@@ -90,9 +94,6 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
   if (f.event?.type === 'tool_end') {
     const { name, label, result } = f.event;
     return { ...next, lastOutput: { name, label, text: result.output } };
-  }
-  if (f.event?.type === 'request') {
-    return { ...next, status: { ...next.status, contextUsed: f.event.promptTokens } };
   }
   if (f.event?.type === 'mode') {
     return { ...next, status: { ...next.status, auto: f.event.auto, planMode: f.event.planMode } };
