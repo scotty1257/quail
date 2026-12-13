@@ -240,13 +240,16 @@ export const AMPERSAND_HINT =
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
 
 /**
- * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, and `find -delete`
- * (the same as `rm -rf`, but nothing in its words says `rm`). Reads each command's words, so the regexes stay a backstop.
+ * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, `find -delete`
+ * (the same as `rm -rf`, but nothing in its words says `rm`), and `dd` with its files in any order. Reads each
+ * command's words, so the regexes stay a backstop.
  */
 function argvDanger(line: ShellLine): string | undefined {
   for (const { argv } of line.commands) {
     if (isDestructiveGit(argv)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
+    // The `dd\s+if=` pattern needs a word character after `if=` and `if=` first: `dd if=/dev/zero of=x` passed it.
+    if (argv[0] === 'dd' && argv.some((a) => /^(if|of)=/.test(a))) return 'system-level command';
     // Any word, not only the one after the program: `npm -w pkg publish` publishes too.
     if (PACKAGE_MANAGERS.has(argv[0]) && argv.includes('publish')) return 'publishes a package';
   }

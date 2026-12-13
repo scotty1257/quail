@@ -309,3 +309,24 @@ describe('a program name in capitals is the same program (#193)', () => {
     expect(run(allow, 'LS src')).toBeUndefined();
   });
 });
+
+// The pattern `dd\s+if=` ends in \b, so it needed a word character after `if=` and missed every absolute path.
+describe('dd with an input or output file asks, however it is written (#196)', () => {
+  it.each([
+    'dd if=a.img of=b.img',
+    'dd if=/dev/zero of=x',
+    'dd if=/dev/zero of=/dev/disk2',
+    'dd of=/dev/disk2 if=/dev/zero',
+    'dd bs=1m if=/dev/zero of=x',
+    'dd of=x',
+    'sudo dd if=/dev/zero of=x',
+    "sh -c 'dd if=/dev/zero of=x'",
+    'cat a | dd of=/tmp/b',
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each(['dd --version', 'git add src/a.ts', 'cat odd.txt', 'ls add of=x'])('%j does not ask', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
