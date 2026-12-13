@@ -2,8 +2,9 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LspClient } from '../src/lsp/client';
 import { serverFor } from '../src/lsp/servers';
-import { findServer, quailTypeScript, SERVERS } from '../src/lspfind';
+import { findServer, quailTypeScript, runtimeEnv, SERVERS } from '../src/lspfind';
 
 const ts = SERVERS.find((s) => s.id === 'typescript');
 if (!ts) throw new Error('no typescript server spec');
@@ -85,10 +86,36 @@ describe('choosing a TypeScript language server', () => {
     expect(findServer(ts, dir, trustAll)).toEqual([tsls, '--stdio']);
   });
 
+  it("runs quail's own TypeScript 7 as Node inside the desktop app, whose executable is Electron's", () => {
+    const dir = tmp('quail-lspfind-proj-');
+    const electron = { execPath: process.execPath, versions: { electron: '39.2.0' } };
+    const node = { execPath: process.execPath, versions: {} };
+    const inApp = serverFor('a.ts', dir, {}, electron);
+    expect(inApp?.command[0]).toBe(process.execPath);
+    expect(inApp?.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' });
+    // Under Node, and for a server that isn't quail's own executable, nothing is added.
+    expect(serverFor('a.ts', dir, {}, node)?.env).toBeUndefined();
+    expect(runtimeEnv(['/opt/homebrew/bin/gopls'], electron)).toEqual({});
+    expect(runtimeEnv([process.execPath, 'tsc'], node)).toEqual({});
+  });
+
   it('lets an [lsp] override win over every automatic choice', () => {
     const dir = tmp('quail-lspfind-proj-');
     typescriptPackage(dir, '7.1.0');
     expect(serverFor('a.ts', dir, { typescript: 'my-server --stdio' })?.command).toEqual(['my-server', '--stdio']);
     expect(serverFor('a.ts', dir, { ts: 'off' })).toBeUndefined();
+  });
+});
+
+describe('starting a language server', () => {
+  it("adds the resolved server's own variables to its environment", async () => {
+    const script = 'process.stderr.write(String(process.env.ELECTRON_RUN_AS_NODE)); process.exit(0)';
+    const client = new LspClient(
+      { id: 'probe', command: [process.execPath, '-e', script], env: { ELECTRON_RUN_AS_NODE: '1' } },
+      tmp('quail-lsp-env-'),
+    );
+    const deadline = Date.now() + 10_000;
+    while (!(client.dead && client.stderr) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(client.stderr).toBe('1');
   });
 });

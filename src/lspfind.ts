@@ -147,6 +147,22 @@ function quailTsServer(): string[] | undefined {
   return [process.execPath, tsc, '--lsp', '--stdio'];
 }
 
+/** The part of the running process runtimeEnv reads; tests pass a fake to cover the desktop app without Electron. */
+export interface Runtime {
+  execPath: string;
+  versions: { electron?: string };
+}
+
+/**
+ * The variables a server's command line needs on top of the usual language-server environment. quailTsServer runs
+ * TypeScript's server with `process.execPath`, which in the desktop app's engine (an Electron utility process) is the
+ * app's own binary: without ELECTRON_RUN_AS_NODE=1 that binary starts as Electron, not Node, and the server dies at
+ * once. Nothing under plain Node, or for a command that runs any other binary.
+ */
+export function runtimeEnv(command: string[], runtime: Runtime = process): Record<string, string> {
+  return runtime.versions.electron && command[0] === runtime.execPath ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+}
+
 /**
  * The binaries named `bin` that exist, in the order they are tried: node_modules/.bin, then each PATH entry. `project`
  * says whether one comes from the project: node_modules/.bin, a relative PATH entry, or a PATH entry that lands inside

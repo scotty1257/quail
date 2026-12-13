@@ -1,5 +1,5 @@
 import { extname, relative } from 'node:path';
-import { findServer, projectServerBinaries, SERVERS } from '../lspfind';
+import { findServer, projectServerBinaries, type Runtime, runtimeEnv, SERVERS } from '../lspfind';
 import { isProjectTrusted, isServerTrusted } from '../settings';
 
 /**
@@ -43,28 +43,42 @@ const LANGUAGE_ID: Record<string, string> = {
 /** The languageId to open a file with `ext` (no dot, lower case) as; the extension itself when quail knows none. */
 export const languageId = (ext: string) => LANGUAGE_ID[ext] ?? ext;
 
-/** A server chosen for a file: its registry id (or the extension, for an override) and the command line to run. */
+/**
+ * A server chosen for a file: its registry id (or the extension, for an override), the command line to run, and any
+ * variables its command needs added to the language-server environment (see runtimeEnv).
+ */
 export interface ResolvedServer {
   id: string;
   command: string[];
+  env?: Record<string, string>;
 }
 
-/** Which server handles `file`. `overrides` maps an extension or server id to a command line ("off" disables). */
+/**
+ * Which server handles `file`. `overrides` maps an extension or server id to a command line ("off" disables).
+ * `runtime` is the running process; tests pass a fake one.
+ */
 export function serverFor(
   file: string,
   cwd: string,
   overrides: Record<string, string> = {},
+  runtime: Runtime = process,
 ): ResolvedServer | undefined {
   const ext = extname(file).slice(1).toLowerCase();
   const spec = SERVERS.find((s) => s.exts.includes(ext));
   const override = overrides[ext] ?? (spec ? overrides[spec.id] : undefined);
   if (override !== undefined) {
     if (!override.trim() || override === 'off') return undefined;
-    return { id: spec?.id ?? ext, command: override.trim().split(/\s+/) };
+    return withRuntimeEnv({ id: spec?.id ?? ext, command: override.trim().split(/\s+/) }, runtime);
   }
   if (!spec) return undefined;
   const command = findServer(spec, cwd, (bin) => isServerTrusted(cwd, bin));
-  return command && { id: spec.id, command };
+  return command && withRuntimeEnv({ id: spec.id, command }, runtime);
+}
+
+/** `server` with the variables runtimeEnv says its command needs, when there are any. */
+function withRuntimeEnv(server: ResolvedServer, runtime: Runtime): ResolvedServer {
+  const env = runtimeEnv(server.command, runtime);
+  return Object.keys(env).length ? { ...server, env } : server;
 }
 
 /**

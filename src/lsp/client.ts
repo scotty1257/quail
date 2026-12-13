@@ -43,8 +43,8 @@ export class LspClient {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       // A language server runs project code paths but needs no keys: the minimal environment plus where the
-      // toolchains are (see languageServerEnv).
-      env: languageServerEnv(),
+      // toolchains are (see languageServerEnv), and what its own command needs (ELECTRON_RUN_AS_NODE in the app).
+      env: { ...languageServerEnv(), ...server.env },
     });
     this.proc.stdout.on('data', (d: Buffer) => this.onData(d));
     this.proc.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));
