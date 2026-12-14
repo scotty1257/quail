@@ -132,10 +132,9 @@ describe("home's bird", () => {
 });
 
 describe("the suggested prompts' icons", () => {
-  it('gives every prompt of every mode an icon, and a slash command the same one', () => {
+  it('gives every prompt of every mode an icon', () => {
     const lists = [SUGGESTIONS, CODE_SUGGESTIONS, WORK_SUGGESTIONS];
     for (const text of lists.flat()) expect(suggestionIcon(text), text).toBeTruthy();
-    expect(suggestionIcon('/resume')).toBe(suggestionIcon('/anything'));
     // Different prompts read as different rows: each mode's prompts have an icon each.
     for (const list of lists) expect(new Set(list.map(suggestionIcon)).size).toBe(list.length);
     // A prompt written later still gets one: the plain speech bubble, which none of the built-in prompts falls to.

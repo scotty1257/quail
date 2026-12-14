@@ -60,16 +60,18 @@ describe('the suggestions', () => {
     expect(out).toMatch(/<ul aria-label="Suggested prompts"/);
     const labels = [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
     expect(labels).toEqual(SUGGESTIONS);
-    expect(SUGGESTIONS).toEqual([
-      'what did we work on last week?',
-      'search the web for … and cite what you find',
-      '/resume',
-    ]);
+    expect(SUGGESTIONS).toEqual(['what did we work on last week?', 'search the web for … and cite what you find']);
     expect(out).not.toContain('aria-disabled');
   });
 
+  it('are prompts in every mode, never a command: Recent and Conversations reopen a conversation', () => {
+    for (const mode of [undefined, 'chat', 'code', 'work', 'ask']) {
+      for (const text of suggestionsFor(mode)) expect(text, mode).not.toMatch(/^\//);
+    }
+  });
+
   it('gives Code its own prompts, as Work has, and every other mode the general ones', () => {
-    expect(CODE_SUGGESTIONS.slice(0, 3)).toEqual([
+    expect(CODE_SUGGESTIONS).toEqual([
       'find the failing test here and fix it',
       'explain how … works in this repo',
       'review my uncommitted changes',

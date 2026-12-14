@@ -12,14 +12,16 @@ import {
   MessageSquare,
   Newspaper,
   SpellCheck,
-  SquareSlash,
   TextSearch,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { HomeBird } from './HomeBird';
 
-/** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
-export const SUGGESTIONS = ['what did we work on last week?', 'search the web for … and cite what you find', '/resume'];
+/**
+ * Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. They are prompts
+ * only, never a command: the sidebar's Recent list and the Conversations page already reopen a conversation.
+ */
+export const SUGGESTIONS = ['what did we work on last week?', 'search the web for … and cite what you find'];
 
 /**
  * Prompts worth trying first in a code conversation: the code in its project, where the general ones ask about last
@@ -29,7 +31,6 @@ export const CODE_SUGGESTIONS = [
   'find the failing test here and fix it',
   'explain how … works in this repo',
   'review my uncommitted changes',
-  '/resume',
 ];
 
 /**
@@ -40,7 +41,6 @@ export const WORK_SUGGESTIONS = [
   'summarise the documents in this folder',
   'proofread … and keep it in my voice',
   'research … and write it up with sources',
-  '/resume',
 ];
 
 /** The icon before each suggested prompt, by its text: what the prompt is about, at a glance. */
@@ -56,15 +56,14 @@ const SUGGESTION_ICON: Record<string, LucideIcon> = {
 };
 
 /**
- * The icon that leads a suggested prompt's row, so the prompts read as a list and not as loose lines: its own from
- * the table, a slash in a square for a command, and a speech bubble for a prompt the table does not know yet.
+ * The icon that leads a suggested prompt's row or chip, so the prompts read as a set and not as loose lines: its own
+ * from the table, and a speech bubble for a prompt the table does not know yet.
  */
 export function suggestionIcon(text: string): LucideIcon {
-  if (text.startsWith('/')) return SquareSlash;
   return SUGGESTION_ICON[text] ?? MessageSquare;
 }
 
-/** The prompts a mode suggests: code's and work's own, and the general four for every other mode or none. */
+/** The prompts a mode suggests: code's and work's own, and the general ones for every other mode or none. */
 export function suggestionsFor(mode?: string): string[] {
   if (mode === 'code') return CODE_SUGGESTIONS;
   return mode === 'work' ? WORK_SUGGESTIONS : SUGGESTIONS;

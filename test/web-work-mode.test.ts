@@ -165,7 +165,6 @@ describe('an empty work conversation', () => {
     expect(WORK_SUGGESTIONS).toHaveLength(CODE_SUGGESTIONS.length);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/document|notes/);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/research/);
-    expect(WORK_SUGGESTIONS.at(-1)).toBe('/resume');
   });
 
   it('leaves the other modes their prompts and their line', () => {
