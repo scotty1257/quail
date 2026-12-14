@@ -368,7 +368,6 @@ function unstoppedMotion(css: string): { moving: number; unstopped: string[] } {
 /** Pixel controls that never take the focus themselves, and the part of them that does, which is ringed for them. */
 const FOCUSED_BY: Record<string, string> = {
   '.astryx-segmented-control': '.astryx-segmented-control-item',
-  '.menu': '.menu .astryx-list-item',
   // The approval's list is one tab stop, its selected answer, and the focus moves with the bar inside it.
   '.approval-answers': '.approval-answers [aria-selected="true"]',
 };
@@ -380,10 +379,11 @@ const FOCUSED_BY: Record<string, string> = {
 const ACCENT_FILLED = ['.approval-answers [aria-selected="true"]', '.view3d-slider .astryx-slider-thumb'];
 
 /**
- * Pixel rows that never take the focus at all: the arrows move a highlight while the focus stays on the button that
- * opened the list (a Selector names the highlighted row with aria-activedescendant), so the highlight is the mark.
+ * Pixel rows that never take the focus at all, and the composer's menu that holds only such rows: the arrows move a
+ * highlight while the focus stays on the button or the box that opened the list (a Selector, and the composer's
+ * message box, name the highlighted row with aria-activedescendant), so the highlight is the mark.
  */
-const MARKED_BY_HIGHLIGHT = ['.astryx-selector-option-row'];
+const MARKED_BY_HIGHLIGHT = ['.astryx-selector-option-row', '.menu', '.menu-option'];
 
 /**
  * Pixel surfaces that hold controls and never take the focus: the model picker's surface is a box inside its dialog,
@@ -424,7 +424,7 @@ const PIXEL_SELECTORS: string[] = [
   '.menu',
   '.astryx-dropdown-menu-item',
   '.astryx-selector-option-row',
-  '.menu .astryx-list-item',
+  '.menu-option',
   '.model-rows .astryx-list-item',
   // The model picker, which Covey draws as a popover: its surface, inside the dialog that casts its shadow.
   '.model-dialog > div',
@@ -883,7 +883,6 @@ describe('the browser stylesheet', () => {
       '.pix-m',
       '.pix-s',
       '.composer-pick',
-      '.menu .astryx-list-item',
       '.model-rows .astryx-list-item',
       '.view3d-slider .astryx-slider-thumb',
     ];
@@ -906,10 +905,8 @@ describe('the browser stylesheet', () => {
     // Those controls are clipped by them, and lose the outer shadow that would now show beside the box.
     expect(declared('.astryx-button', 'clip-path')).toBe('var(--quail-pix-m-hit)');
     expect(declared('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    // A row of a List with something to do when pressed is a touch target too: the command menu's and the picker's.
-    for (const rows of ['.menu .astryx-list-item', '.model-rows .astryx-list-item']) {
-      expect(declared(rows, 'clip-path'), rows).toBe('var(--quail-pix-m-hit)');
-    }
+    // A row of a List with something to do when pressed is a touch target too: the model picker's.
+    expect(declared('.model-rows .astryx-list-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
     for (const size of ['l', 'm', 's'])
       expect(declared(`.pix-${size}`, 'clip-path')).toBe(`var(--quail-pix-${size}-hit)`);
     for (const selector of ['.astryx-button', '.astryx-segmented-control-item', '.astryx-segmented-control']) {
@@ -1277,13 +1274,30 @@ describe('the browser stylesheet', () => {
     expect(declared('.menu-lift', 'filter')).toBe('var(--quail-popover-shadow)');
   });
 
+  it("floats the composer's menu over the page, above the box or below it, inside the room it was measured", () => {
+    // Out of the flow, against the composer's box: opening it moves nothing on the page (home's bird and greeting
+    // jumped 165px when it opened in the column).
+    expect(declared('.composer', 'position')).toBe('relative');
+    expect(declared('.menu-lift', 'position')).toBe('absolute');
+    expect(declared('.menu-lift', 'inset-inline')).toBe('0');
+    expect(declared('.menu-lift', 'inset-block-end')).toBe('calc(100% + var(--spacing-1))');
+    expect(declared('.menu-lift[data-side="below"]', 'inset-block-start')).toBe('calc(100% + var(--spacing-1))');
+    expect(declared('.menu-lift[data-side="below"]', 'inset-block-end')).toBe('auto');
+    expect(declared('.menu-lift', 'z-index')).toBe('1');
+    // The room the composer measured, the gaps already off (roomAround); the menu shrinks to it and scrolls.
+    expect(declared('.menu-lift', 'max-height')).toBe('var(--menu-room)');
+    expect(declared('.menu-lift', 'flex-direction')).toBe('column');
+    expect(declared('.menu', 'min-height')).toBe('0');
+    expect(declared('.menu', 'overflow-y')).toBe('auto');
+  });
+
   it("moves a list's highlight to the new row smoothly, in Covey's selected fill", () => {
     // [the rows, the highlighted row]. The menus' and pickers' highlight follows the pointer, so it keeps Astryx's
     // own quick change: stepped in, it trailed the pointer.
     const following: [string, string][] = [
       ['.astryx-dropdown-menu-item', '.astryx-dropdown-menu-item:focus'],
       ['.astryx-selector-option-row', '.astryx-selector-option-row[data-highlighted]'],
-      ['.menu .astryx-list-item', '.menu-selected'],
+      ['.menu-option', '.menu-selected'],
       ['.model-rows .astryx-list-item', '.model-cursor'],
     ];
     // The sidebar's and Settings' rows take the fill as they are chosen, and ease it in.

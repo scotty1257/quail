@@ -207,16 +207,3 @@ describe("the composer's drafts", () => {
     );
   });
 });
-
-describe('the suggestion menu', () => {
-  it('holds focus in the message box while a row is pressed, so a phone keeps its keyboard up', () => {
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
-    // A menu only renders after the engine answers, which a static render cannot reach, so the wiring is read here.
-    expect(source).toMatch(/<Card[^>]*className="menu"[^>]*onMouseDown=\{holdFocus\}/);
-  });
-
-  it('sits in a wrapper that casts its shadow, since its pixel corners would clip a shadow of its own', () => {
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
-    expect(source).toMatch(/<div className="menu-lift">\s*<Card[^>]*className="menu"/);
-  });
-});

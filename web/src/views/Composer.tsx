@@ -2,15 +2,17 @@ import { Card } from '@astryxdesign/core/Card';
 import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { Plus, X } from 'lucide-react';
 import {
   type ClipboardEvent,
+  type CSSProperties,
   type DragEvent,
   type ReactNode,
+  type Ref,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,15 +34,18 @@ import {
 import type { Connection } from '../connection';
 import { filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
+import {
+  type Edges,
+  gapBetween,
+  type MenuPlacement,
+  type MenuRow,
+  menuPlacement,
+  roomAround,
+  scrollToShow,
+} from '../slashmenu';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
 import { MicButton, VoiceAnnouncer } from './Voice';
-
-interface Suggestion {
-  value: string;
-  label: string;
-  hint?: string;
-}
 
 /** Commands are the same for every conversation; asked for once per page. */
 let commandList: Promise<CommandEntry[]> | undefined;
@@ -177,6 +182,80 @@ export const DICTATION_ANNOUNCEMENT: Record<DictationPhase, string> = {
  */
 export const sendDip = (sends: number): 'a' | 'b' | undefined => (sends === 0 ? undefined : sends % 2 ? 'a' : 'b');
 
+/** The id of the menu's row `i`, which the message box names as the highlighted one. */
+const optionId = (menuId: string, i: number) => `${menuId}-${i}`;
+
+/**
+ * The composer's menu, of commands or of paths. It floats over the page beside the message box, on the side and in
+ * the room menuPlacement gave it, so opening it moves nothing on the page. It is a listbox the box drives: the keys
+ * stay in the box, which names the highlighted row with aria-activedescendant, and a row is chosen by Enter or Tab
+ * there or by a press. A press never takes the focus from the box (holdFocus), and the pointer moves the highlight as
+ * the arrows do. The menu's pixel corners would clip a shadow of its own, so its wrapper casts it.
+ */
+export function ComposerMenu({
+  id,
+  label,
+  rows,
+  selected,
+  placement,
+  menuRef,
+  onHover,
+  onPick,
+}: {
+  /** The listbox's id; a row's is this, a dash and its place in the list. */
+  id: string;
+  label: string;
+  rows: MenuRow[];
+  selected: number;
+  /** Where it floats: above the box, with no room of its own, until it has been measured. */
+  placement?: MenuPlacement;
+  menuRef?: Ref<HTMLDivElement>;
+  onHover: (i: number) => void;
+  onPick: (row: MenuRow) => void;
+}): ReactNode {
+  const room = placement ? ({ '--menu-room': `${placement.room}px` } as CSSProperties) : undefined;
+  return (
+    <div className="menu-lift" data-side={placement?.side ?? 'above'} style={room}>
+      <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
+        <div role="listbox" id={id} aria-label={label}>
+          {rows.map((row, i) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the message box's, which names this row with aria-activedescendant.
+            <div
+              key={row.label}
+              id={optionId(id, i)}
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === selected}
+              className={i === selected ? 'menu-option menu-selected' : 'menu-option'}
+              onClick={() => onPick(row)}
+              onMouseMove={() => i !== selected && onHover(i)}
+            >
+              <span className="menu-name">{row.label}</span>
+              {row.hint && <span className="menu-hint">{row.hint}</span>}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+/**
+ * The edges of everything that would clip the floating menu: each scrolling area the composer sits in (a
+ * conversation's transcript, the main area on home) and the part of the window that shows, which a phone's keyboard
+ * shrinks.
+ */
+function clipsOf(el: HTMLElement): Edges[] {
+  const clips: Edges[] = [];
+  for (let at = el.parentElement; at; at = at.parentElement) {
+    if (window.getComputedStyle(at).overflowY !== 'visible') clips.push(at.getBoundingClientRect());
+  }
+  const view = window.visualViewport;
+  const top = view?.offsetTop ?? 0;
+  clips.push({ top, bottom: top + (view?.height ?? window.innerHeight) });
+  return clips;
+}
+
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
@@ -237,8 +316,12 @@ export function Composer({
   const viewed = attached.find((a) => a.id === viewing);
   const drawer = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<'none' | 'commands' | 'files'>('none');
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<MenuRow[]>([]);
   const [selected, setSelected] = useState(0);
+  const menuId = useId();
+  /** The composer, which the menu floats from: above it, over the page, or below it. */
+  const anchor = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState<MenuPlacement>();
   const area = useRef<HTMLTextAreaElement>(null);
   const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -308,20 +391,78 @@ export function Composer({
     onDraftChange?.(text, images);
   }, [text, images, onDraftChange]);
 
-  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection or the list alone.
+  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view. The menu scrolls
+  // itself (scrollToShow): scrollIntoView would scroll the page under the floating menu as well.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection, the list or the room.
   useEffect(() => {
-    menuRef.current?.querySelector('.menu-selected')?.scrollIntoView?.({ block: 'nearest' });
-  }, [selected, suggestions]);
+    const list = menuRef.current;
+    const row = list?.querySelector<HTMLElement>('.menu-selected');
+    if (!list || !row) return;
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    const span = { top, bottom: top + row.getBoundingClientRect().height };
+    const pad = Number.parseFloat(window.getComputedStyle(list).paddingTop) || 0;
+    list.scrollTop = scrollToShow(span, { scrollTop: list.scrollTop, height: list.clientHeight }, pad);
+  }, [selected, suggestions, placement]);
+
+  // The menu floats over the page, so it is placed where it fits in the window before it shows, and again when the
+  // composer changes height (a new line, an image attached), the window resizes, the page under it scrolls, or a
+  // phone's keyboard moves the part of the window that shows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placed when the menu opens and when its rows change.
+  useLayoutEffect(() => {
+    const box = anchor.current;
+    if (menu === 'none' || !box) return;
+    const place = () => {
+      const list = menuRef.current;
+      if (!list) return;
+      const at = box.getBoundingClientRect();
+      const lift = list.parentElement?.getBoundingClientRect();
+      const cap = Number.parseFloat(window.getComputedStyle(list).maxHeight) || Number.POSITIVE_INFINITY;
+      const room = roomAround(at, clipsOf(box), lift ? gapBetween(at, lift) : 0);
+      const next = menuPlacement(room, Math.min(list.scrollHeight, cap));
+      setPlacement((now) => (now?.side === next.side && now.room === next.room ? now : next));
+    };
+    place();
+    const resized = new ResizeObserver(place);
+    resized.observe(box);
+    const view = window.visualViewport;
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    view?.addEventListener('resize', place);
+    view?.addEventListener('scroll', place);
+    return () => {
+      resized.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      view?.removeEventListener('resize', place);
+      view?.removeEventListener('scroll', place);
+    };
+  }, [menu, suggestions]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the menu follows the text alone.
   useEffect(() => {
     void updateMenu(text, area.current?.selectionStart ?? text.length);
   }, [text]);
 
+  /**
+   * How many times the menu has been looked for. A look that waits on the engine (the first command list, a path
+   * search) is stale once a later one begins, and its answer is dropped: a pick, say, looks again for the line it put
+   * in the box.
+   */
+  const looks = useRef(0);
+
+  /**
+   * Whether the message box has the focus. The menu closes when the box loses it, so a menu that was waiting on the
+   * engine opens only if the box still has it when the answer comes.
+   */
+  const boxFocused = () => area.current !== null && area.current.ownerDocument.activeElement === area.current;
+
   async function updateMenu(value: string, caret: number) {
+    const look = ++looks.current;
     if (value.startsWith('/') && !value.includes(' ')) {
-      const list = commandMatches(await commands(connection), value);
+      const all = await commands(connection);
+      if (look !== looks.current) return;
+      if (!boxFocused()) return setMenu('none');
+      const list = commandMatches(all, value);
       setMenu(list.length ? 'commands' : 'none');
       setSuggestions(list.map((c) => ({ value: `${c.name} `, label: c.name, hint: c.help })));
       setSelected(0);
@@ -330,6 +471,8 @@ export function Composer({
     const mention = mentionAt(value, caret);
     if (!mention || !sessionId) return setMenu('none');
     const r = await connection.request('files.complete', { sessionId, prefix: mention.prefix }).catch(() => undefined);
+    if (look !== looks.current) return;
+    if (!boxFocused()) return setMenu('none');
     const paths = (r?.paths as string[] | undefined) ?? [];
     setMenu(paths.length ? 'files' : 'none');
     setSuggestions(
@@ -435,7 +578,7 @@ export function Composer({
 
   return (
     // Enter and Escape reach a recording from the box or the mic button, so the keys are caught here.
-    <div className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
+    <div ref={anchor} className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
       {queue.length > 0 && (
         <ul className="queued" aria-label="Waiting to send">
           {queue.map((q, i) => (
@@ -446,26 +589,20 @@ export function Composer({
         </ul>
       )}
       {menu !== 'none' && (
-        // The menu's pixel corners would clip a shadow of its own, so the wrapper casts it.
-        <div className="menu-lift">
-          <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
-            <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
-              {suggestions.map((s, i) => (
-                <ListItem
-                  key={s.label}
-                  label={s.label}
-                  description={s.hint && <Text type="supporting">{s.hint}</Text>}
-                  className={i === selected ? 'menu-selected' : undefined}
-                  onClick={() => {
-                    setText(s.value);
-                    setMenu('none');
-                    area.current?.focus();
-                  }}
-                />
-              ))}
-            </List>
-          </Card>
-        </div>
+        <ComposerMenu
+          id={menuId}
+          label={menu === 'commands' ? 'Commands' : 'Files'}
+          rows={suggestions}
+          selected={selected}
+          placement={placement}
+          menuRef={menuRef}
+          onHover={setSelected}
+          onPick={(row) => {
+            setText(row.value);
+            setMenu('none');
+            area.current?.focus();
+          }}
+        />
       )}
       <ChatComposer
         value={text}
@@ -520,6 +657,17 @@ export function Composer({
               placeholder={placeholder}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKeyDown}
+              // The box drives the menu: it says it may offer a list, and which row the arrows are on.
+              aria-autocomplete="list"
+              aria-controls={menu !== 'none' ? menuId : undefined}
+              aria-activedescendant={menu !== 'none' && suggestions[selected] ? optionId(menuId, selected) : undefined}
+              // The menu floats over the page, so it closes when the box loses the focus, and comes back with it. A
+              // press on a row keeps the focus in the box (holdFocus); where the focus goes to a row anyway (a screen
+              // reader), the menu stays, so the row can still be picked.
+              onBlur={(e) => {
+                if (!menuRef.current?.contains(e.relatedTarget)) setMenu('none');
+              }}
+              onFocus={(e) => void updateMenu(text, e.currentTarget.selectionStart ?? text.length)}
               onDragOver={(e: DragEvent) => e.preventDefault()}
               onDrop={(e: DragEvent) => {
                 e.preventDefault();

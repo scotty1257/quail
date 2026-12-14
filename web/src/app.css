@@ -3824,7 +3824,9 @@ button.row-title:disabled {
   }
 }
 
+/* The composer is the box its menus float from (.menu-lift), so it places them. */
 .composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -3883,16 +3885,36 @@ button.row-title:disabled {
   border-color: var(--color-accent);
 }
 
-/* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
-.menu-selected {
-  background-color: var(--color-overlay-pressed);
+/*
+ * The composer's menus float over the page, so nothing under them moves (home's bird and greeting jumped when the
+ * menu opened in the column): above the composer and as wide as it, or below it where there is more room
+ * (menuPlacement in slashmenu.ts). The composer measures the room up to the nearest edge that would clip the menu,
+ * less this gap to the composer and as much again from that edge (roomAround), and writes it as --menu-room: the menu
+ * takes that and scrolls inside. Until it is measured it has only its own cap. Its pixel corners would cut a shadow of
+ * its own, so this wrapper casts it.
+ */
+.menu-lift {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--spacing-1));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--menu-room);
+  filter: var(--quail-popover-shadow);
+}
+
+.menu-lift[data-side="below"] {
+  inset-block-start: calc(100% + var(--spacing-1));
+  inset-block-end: auto;
 }
 
 /*
- * A long menu (every command) scrolls inside itself instead of growing up past the top of the page. It is a menu, so
- * it has the large pixel corner, which would cut its hairline and a shadow of its own: its wrapper casts the shadow.
+ * A long menu (every command) scrolls inside itself, and shrinks to the room its wrapper has. It is a menu, so it has
+ * the large pixel corner, which would cut its hairline and a shadow of its own.
  */
 .menu {
+  min-height: 0;
   max-height: calc(var(--spacing-8) * 10);
   overflow-y: auto;
   border: 0;
@@ -3900,33 +3922,49 @@ button.row-title:disabled {
   clip-path: var(--quail-pix-l);
 }
 
-.menu-lift {
-  filter: var(--quail-popover-shadow);
+/*
+ * A row of the menu: the command or path, and under it what the command does, in muted type. The focus stays in the
+ * message box, so a row is never ringed: the row the arrows or the pointer are on takes the highlight, with the
+ * medium corner, so it reads as a pixel bar. The highlight follows the pointer, so it changes at once.
+ */
+.menu-option {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+  cursor: pointer;
+}
+
+/* A long path breaks rather than widening the menu past the box. */
+.menu-name {
+  overflow-wrap: anywhere;
+}
+
+.menu-hint {
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+/* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
+.menu-selected {
+  background-color: var(--color-overlay-pressed);
 }
 
 /*
- * The rows of the command menu and of the model picker are chosen as a menu's are: each has the medium corner, so the
- * highlight is a pixel bar. A finger keeps the band Astryx grows
- * round a pressable row on a phone. The focus goes to the button inside a row, whose ring Astryx draws round the
- * row: here it is drawn inside the corners. The highlight keeps Astryx's own quick fade: it follows the pointer, and
- * three steps behind it read as lag.
+ * The rows of the model picker are chosen as a menu's are: each has the medium corner, so the highlight is a pixel
+ * bar. A finger keeps the band Astryx grows round a pressable row on a phone. The focus goes to the button inside a
+ * row, whose ring Astryx draws round the row: here it is drawn inside the corners. The highlight keeps Astryx's own
+ * quick fade: it follows the pointer, and three steps behind it read as lag.
  */
-.menu .astryx-list-item,
 .model-rows .astryx-list-item {
   border-radius: 0;
   clip-path: var(--quail-pix-m-hit);
 }
 
-.menu .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible),
 .model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible) {
   outline: none;
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .menu .astryx-list-item {
-    transition: none;
-  }
 }
 
 /*

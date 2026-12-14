@@ -1,0 +1,187 @@
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+
+/*
+ * The composer's menu in a running page: React's client renderer on a fake document, with an engine whose answers the
+ * test gives. The menu floats over the page, so it must close when the message box loses the focus, come back with
+ * it, never open late over a page the owner has moved on to, and keep the box naming the row the arrows are on.
+ */
+
+const win = installFakeWindow();
+
+/** What the composer watches while its menu is open: the boxes whose size it follows, and the visible window's events. */
+const watched = { boxes: new Set<unknown>(), view: new Set<string>() };
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    seen: unknown[] = [];
+    observe(box: unknown) {
+      this.seen.push(box);
+      watched.boxes.add(box);
+    }
+    disconnect() {
+      for (const box of this.seen) watched.boxes.delete(box);
+    }
+  },
+);
+Object.assign(win, {
+  innerHeight: 800,
+  visualViewport: {
+    offsetTop: 0,
+    height: 800,
+    addEventListener: (type: string) => watched.view.add(type),
+    removeEventListener: (type: string) => watched.view.delete(type),
+  },
+});
+
+let createRoot: typeof import('react-dom/client').createRoot;
+let Composer: typeof import('../web/src/views/Composer').Composer;
+const mounted: { root: Root; nodes: FakeNode[] }[] = [];
+
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  ({ Composer } = await import('../web/src/views/Composer'));
+});
+
+afterEach(async () => {
+  for (const { root, nodes } of mounted.splice(0)) {
+    await act(async () => root.unmount());
+    for (const node of nodes) node.parentNode?.removeChild(node);
+  }
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+const COMMANDS = [
+  { name: '/help', aliases: [], help: 'show commands and shortcuts' },
+  { name: '/code', aliases: [], help: 'switch this conversation to code mode' },
+  { name: '/model', aliases: [], help: 'switch model' },
+];
+
+/**
+ * A conversation's composer on the page, beside a button the focus can go to. `files` answers each path search: by
+ * default at once, or later when the test settles it.
+ */
+async function page({ files }: { files?: () => Promise<Record<string, unknown>> } = {}) {
+  const request = async (method: string) => {
+    if (method === 'command.list') return { commands: COMMANDS };
+    if (method === 'files.complete') return files ? files() : { paths: ['src/', 'README.md'] };
+    return {};
+  };
+  const container = win.document.createElement('div');
+  const elsewhere = win.document.createElement('button');
+  win.document.body.appendChild(container);
+  win.document.body.appendChild(elsewhere);
+  const root = createRoot(container as unknown as Element);
+  mounted.push({ root, nodes: [container, elsewhere] });
+  await act(async () =>
+    root.render(createElement(Composer, { connection: { request } as never, sessionId: 's1', onError: () => {} })),
+  );
+  const box = container.querySelector('textarea');
+  if (!box) throw new Error('no message box');
+  const fire = (node: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) =>
+    act(async () => {
+      node.dispatchEvent(new FakeEvent(type, init));
+    });
+  return {
+    box,
+    elsewhere,
+    options: () => container.querySelectorAll('[role="option"]'),
+    listbox: () => container.querySelector('[role="listbox"]'),
+    focus: (node: FakeNode) => act(async () => node.focus()),
+    /** Types `text` into the box with the caret at its end, as the owner would. */
+    type: async (text: string) => {
+      Object.assign(box, { value: text, selectionStart: text.length, selectionEnd: text.length });
+      await fire(box, 'input');
+    },
+    key: (key: string) => fire(box, 'keydown', { key }),
+  };
+}
+
+describe("the composer's menu in the page", () => {
+  it('opens on / and names the highlighted row from the box, following the arrows', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/');
+    const listbox = p.listbox();
+    expect(listbox).not.toBeNull();
+    expect(p.box.getAttribute('aria-controls')).toBe(listbox?.getAttribute('id'));
+    const highlighted = () => p.options().find((o) => o.getAttribute('aria-selected') === 'true');
+    expect(p.box.getAttribute('aria-activedescendant')).toBe(highlighted()?.getAttribute('id'));
+    expect(highlighted()).toBe(p.options()[0]);
+    await p.key('ArrowDown');
+    expect(highlighted()).toBe(p.options()[1]);
+    expect(p.box.getAttribute('aria-activedescendant')).toBe(p.options()[1].getAttribute('id'));
+    await p.key('Escape');
+    expect(p.listbox()).toBeNull();
+    expect(p.box.hasAttribute('aria-activedescendant')).toBe(false);
+    expect(p.box.hasAttribute('aria-controls')).toBe(false);
+  });
+
+  it('places the menu again when the composer changes height or a phone’s keyboard moves the window, while it is open', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/');
+    expect([...watched.boxes]).toEqual([p.box.closest('.composer')]);
+    expect([...watched.view].sort()).toEqual(['resize', 'scroll']);
+    await p.key('Escape');
+    expect(watched.boxes.size).toBe(0);
+    expect(watched.view.size).toBe(0);
+  });
+
+  it('closes when the box loses the focus, and comes back with it', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/');
+    expect(p.options().length).toBeGreaterThan(0);
+    await p.focus(p.elsewhere);
+    expect(p.listbox()).toBeNull();
+    await p.focus(p.box);
+    expect(p.options().length).toBeGreaterThan(0);
+  });
+
+  it('stays open when the focus goes to one of its rows, so the row can still be picked', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/');
+    await p.focus(p.options()[2]);
+    expect(p.listbox()).not.toBeNull();
+    await act(async () => {
+      p.options()[2].dispatchEvent(new FakeEvent('click', {}));
+    });
+    expect(p.box.value).toBe('/model ');
+    expect(p.listbox()).toBeNull();
+  });
+
+  it('does not open over the page when the paths come back after the box lost the focus', async () => {
+    let answer: (r: Record<string, unknown>) => void = () => {};
+    const p = await page({ files: () => new Promise((resolve) => (answer = resolve)) });
+    await p.focus(p.box);
+    await p.type('look at @s');
+    await p.focus(p.elsewhere);
+    await act(async () => answer({ paths: ['src/'] }));
+    expect(p.listbox()).toBeNull();
+  });
+
+  it('drops the paths for what was typed before, when they come back after those for what was typed since', async () => {
+    const answers: ((r: Record<string, unknown>) => void)[] = [];
+    const p = await page({ files: () => new Promise((resolve) => answers.push(resolve)) });
+    await p.focus(p.box);
+    await p.type('look at @s');
+    await p.type('look at @sr');
+    await act(async () => answers[1]({ paths: ['src/'] }));
+    await act(async () => answers[0]({ paths: ['scripts/', 'src/'] }));
+    expect(p.options().map((o) => o.textContent)).toEqual(['src/']);
+  });
+
+  it('opens the paths that come back while the box still has the focus', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('look at @s');
+    expect(p.options().map((o) => o.textContent)).toEqual(['src/', 'README.md']);
+  });
+});
