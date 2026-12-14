@@ -398,15 +398,56 @@ describe('the browser stylesheet', () => {
       expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
     });
 
-    it('keeps the display serif to the home greeting and page titles, never a heading inside a reply', () => {
+    it('keeps the display serif to the greeting, titles, brand and section headings, never a heading inside a reply', () => {
       const users = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
         .filter((m) => m[2].includes('var(--font-family-display)'))
         .flatMap((m) => m[1].split(',').map((s) => s.trim()));
-      expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
+      expect(users.sort()).toEqual(
+        [
+          '.home-greeting',
+          '.page-head h1',
+          '.sign-in h1',
+          '.shell-heading > :nth-child(2) span',
+          '.shell-title',
+          '.settings-section > h2',
+          '.page-section > h2',
+          '.session-day',
+          '.shell-recent-group > :first-child',
+        ].sort(),
+      );
+      for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+        expect(users).not.toContain(`.md ${heading}`);
+      }
       expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
       expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
       // On a phone the line wraps; balanced, it never leaves one word alone on the last line.
       expect(rule('.home-greeting')).toContain('text-wrap: balance');
+    });
+
+    it("sets the brand, the phone's title and the section headings as Covey's type table says", () => {
+      const px = (name: string) => Number.parseFloat(raw(name)) * 16;
+      expect(px('quail-brand-size')).toBe(21);
+      expect(raw('quail-brand-leading')).toBe('1.25');
+      expect(raw('quail-tracking-brand')).toBe('-0.01em');
+      expect([px('quail-section-lg-size'), px('quail-section-md-size'), px('quail-section-sm-size')]).toEqual([
+        18, 16, 15,
+      ]);
+      for (const selector of ['.shell-heading > :nth-child(2) span', '.shell-title']) {
+        const body = rule(selector);
+        expect(body, selector).toContain('font-size: var(--quail-brand-size)');
+        expect(body, selector).toContain('line-height: var(--quail-brand-leading)');
+        expect(body, selector).toContain('font-weight: var(--quail-weight-title)');
+      }
+      const sizes: Array<[string, string]> = [
+        ['.settings-section > h2', 'lg'],
+        ['.page-section > h2', 'md'],
+        ['.session-day', 'sm'],
+        ['.shell-recent-group > :first-child', 'sm'],
+      ];
+      for (const [selector, size] of sizes) {
+        expect(rule(selector), selector).toContain(`font-size: var(--quail-section-${size}-size)`);
+        expect(rule(selector), selector).toContain('font-weight: var(--quail-weight-title)');
+      }
     });
 
     it('gives the context count figures of one width, so a changing count does not shift the corner', () => {

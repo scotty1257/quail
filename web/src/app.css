@@ -218,8 +218,12 @@
 }
 
 .shell-heading > :nth-child(2) span {
-  font-size: var(--font-size-xl);
-  line-height: 1;
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-brand-size);
+  font-weight: var(--quail-weight-title);
+  line-height: var(--quail-brand-leading);
+  letter-spacing: var(--quail-tracking-brand);
 }
 
 /*
@@ -236,7 +240,6 @@
 }
 
 .shell-heading:has(.bird-md) > :nth-child(2) span {
-  font-size: var(--font-size-2xl);
   text-box: trim-both cap alphabetic;
 }
 
@@ -534,7 +537,7 @@ button.shell-account:focus-visible {
 /*
  * The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. The
  * title sits on the bottom edge with the name's line height and bottom padding, so the two words share a baseline.
- * Its line box is one em, so the padding above gives tall glyphs (accented capitals, emoji) room inside its clip.
+ * Its line box is 1.25 em, so the padding above gives tall glyphs (accented capitals, emoji) room inside its clip.
  */
 .shell-phone-head {
   display: flex;
@@ -549,7 +552,12 @@ button.shell-account:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1;
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-brand-size);
+  font-weight: var(--quail-weight-title);
+  line-height: var(--quail-brand-leading);
+  letter-spacing: var(--quail-tracking-brand);
   padding-block: var(--spacing-1) var(--spacing-0-5);
   color: var(--color-text-secondary);
 }
@@ -1242,8 +1250,35 @@ button.row-title:disabled {
   margin: var(--spacing-5) 0 var(--spacing-1);
   padding-inline: var(--spacing-2);
   color: var(--color-text-secondary);
-  font-size: var(--text-supporting-size);
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-section-sm-size);
   font-weight: var(--quail-weight-title);
+}
+
+/* The sidebar's day labels (Today, Yesterday) are the first child of an Astryx section, set as the Conversations page's. */
+.shell-recent-group > :first-child {
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-section-sm-size);
+  font-weight: var(--quail-weight-title);
+}
+
+/* Settings' section headings (the fold button inherits them) are 18px; a memory kind's heading is 16px. */
+.settings-section > h2 {
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-section-lg-size);
+  font-weight: var(--quail-weight-title);
+  line-height: var(--quail-heading-leading);
+}
+
+.page-section > h2 {
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-section-md-size);
+  font-weight: var(--quail-weight-title);
+  line-height: var(--quail-heading-leading);
 }
 
 .session-list {

@@ -141,6 +141,14 @@
   --quail-title-size: 1.75rem;
   --quail-display-leading: 1.2;
   --quail-tracking-title: -0.015em;
+  /* The brand and the phone bar's conversation title: 21px on a 1.25 line, tracking -0.01em. */
+  --quail-brand-size: 1.3125rem;
+  --quail-brand-leading: 1.25;
+  --quail-tracking-brand: -0.01em;
+  /* Section headings in Literata: settings sections, memory kinds, then day groups. */
+  --quail-section-lg-size: 1.125rem;
+  --quail-section-md-size: 1rem;
+  --quail-section-sm-size: 0.9375rem;
 
   /*
    * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark
