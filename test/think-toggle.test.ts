@@ -64,10 +64,14 @@ describe('remembering models whose template breaks on a think toggle', () => {
   it('records each observation in the calibration file and words the notice by outcome', () => {
     resetCalibrationCache();
     const big = { evaluated: 9000, promptTokens: 10_100, prevPromptTokens: 10_000 };
-    expect(observeThinkToggle('m-obs', big, now)).toMatch(/fixed for the rest of this session/);
+    expect(observeThinkToggle('m-obs', big, now)).toBe(
+      'Switching thinking for one step made m-obs re-read the whole conversation, so thinking stays as it is for the rest of this session. If it happens again, quail keeps it fixed for this model.',
+    );
     resetCalibrationCache(); // read back from disk
     expect(calibration('m-obs').thinkToggle).toMatchObject({ breaksCache: false, hits: 1 });
-    expect(observeThinkToggle('m-obs', big, now)).toMatch(/remembers this for m-obs/);
+    expect(observeThinkToggle('m-obs', big, now)).toBe(
+      'Switching thinking for one step made m-obs re-read the whole conversation. Thinking stays fixed for this model from now on: quail remembers this for m-obs and checks again in 30 days.',
+    );
     resetCalibrationCache();
     expect(calibration('m-obs').thinkToggle).toMatchObject({ breaksCache: true, hits: 2 });
     expect(observeThinkToggle('m-clean', { ...big, evaluated: 300 }, now)).toBeUndefined();

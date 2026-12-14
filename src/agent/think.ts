@@ -95,10 +95,11 @@ export function observeThinkToggle(
   const prev = calibration(model).thinkToggle;
   if (broke || prev?.hits) updateCalibration(model, (c) => ({ ...c, thinkToggle: nextThinkToggle(prev, broke, now) }));
   if (!broke) return undefined;
-  const lead = `${model} re-read the whole conversation when thinking was switched for one step`;
+  // Opens with what happened, not the model id, so the notice reads as a sentence whatever the id's case.
+  const lead = `Switching thinking for one step made ${model} re-read the whole conversation`;
   return storedToggleUnsafe(model, now)
-    ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days`
-    : `${lead}, so thinking stays fixed for the rest of this session. If it happens again, quail will remember it for this model`;
+    ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days.`
+    : `${lead}, so thinking stays as it is for the rest of this session. If it happens again, quail keeps it fixed for this model.`;
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */
