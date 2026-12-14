@@ -17,14 +17,18 @@ import {
   findDefaultFolders,
   findSessions,
   focusesSearch,
+  GROUP_BY_KEY,
   inspectSession,
   keepShown,
+  listGroups,
   modeChoices,
   modeLabel,
   NO_FILTER,
   onlyNewest,
   pinMoved,
   projectChoices,
+  projectGroups,
+  readGroupBy,
   rowMeta,
   SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
@@ -39,6 +43,7 @@ import {
   toggleMode,
   toggleSelected,
   totalConversations,
+  writeGroupBy,
 } from '../web/src/sessions';
 import { messageTime } from '../web/src/time';
 import { Page } from '../web/src/views/page';
@@ -586,6 +591,115 @@ describe('pinned conversations', () => {
     );
     await expect(actions.pin('gone', true)).rejects.toThrow();
     expect(errors).toEqual(['No saved conversation has that id.']);
+  });
+});
+
+describe('grouping by project', () => {
+  const now = at(12, 12, 9);
+  const shape = (groups: ReturnType<typeof projectGroups>) => groups.map((g) => [g.label, g.rows.map((r) => r.id)]);
+
+  it('puts each conversation under its project, the project with the newest conversation first', () => {
+    const rows = [
+      row('a', { cwd: '/p/site', updated: at(12, 12, 8) }),
+      row('b', { cwd: '/p/docs', updated: at(12, 12, 7) }),
+      row('c', { cwd: '/p/site', updated: at(12, 10) }),
+      row('d', { cwd: '/p/garden', updated: at(12, 9) }),
+      row('e', { cwd: '/p/docs', updated: at(11, 1) }),
+    ];
+    const groups = projectGroups(rows, []);
+    expect(shape(groups)).toEqual([
+      ['site', ['a', 'c']],
+      ['docs', ['b', 'e']],
+      ['garden', ['d']],
+    ]);
+    // The heading names the folder, so a row leaves it out and says its day instead.
+    expect(groups.every((g) => g.says === 'folder')).toBe(true);
+    expect(new Set(groups.map((g) => g.key)).size).toBe(3);
+  });
+
+  it('gives the folder a conversation opens in by default a heading of its own, in the same order by newest', () => {
+    const rows = [
+      row('a', { cwd: '/data/projects', updated: at(12, 12, 8) }),
+      row('b', { cwd: '/data/projects/site', updated: at(12, 11) }),
+      row('c', { cwd: '/data/projects/', updated: at(12, 10) }),
+    ];
+    expect(shape(projectGroups(rows, ['/data/projects']))).toEqual([
+      ['No project', ['a', 'c']],
+      ['site', ['b']],
+    ]);
+  });
+
+  it('names two projects that share a folder name by their whole paths', () => {
+    const rows = [row('a', { cwd: '/home/me/site' }), row('b', { cwd: '/srv/site' }), row('c', { cwd: '/p/docs' })];
+    expect(projectGroups(rows, []).map((g) => g.label)).toEqual(['/home/me/site', '/srv/site', 'docs']);
+  });
+
+  it('keeps the pinned ones first, under Pinned', () => {
+    const rows = [row('a', { cwd: '/p/site' }), row('p', { cwd: '/p/docs', pinnedAt: 1 })];
+    expect(shape(projectGroups(rows, []))).toEqual([
+      ['Pinned', ['p']],
+      ['site', ['a']],
+    ]);
+  });
+
+  it('is one of two ways to group the list, by day being the other', () => {
+    const rows = [row('a', { cwd: '/p/site', updated: at(12, 12, 8) })];
+    expect(listGroups(rows, { by: 'day', now, defaults: [] }).map((g) => g.label)).toEqual(['Today']);
+    expect(listGroups(rows, { by: 'project', now, defaults: [] }).map((g) => g.label)).toEqual(['site']);
+  });
+
+  it('has its rows say their day and time, and no folder, since the heading names it', () => {
+    const yesterday = row('y', { cwd: '/p/site', updated: at(12, 11, 8) });
+    expect(rowMeta(yesterday, [], { says: 'folder', now })).toBe(`Yesterday, ${timeOfDay(yesterday.updated)}`);
+  });
+
+  it('is kept in this browser: day unless it says project, and a storage that refuses changes nothing', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+    };
+    expect(readGroupBy(storage)).toBe('day');
+    writeGroupBy('project', storage);
+    expect(store.get(GROUP_BY_KEY)).toBe('project');
+    expect(readGroupBy(storage)).toBe('project');
+    store.set(GROUP_BY_KEY, 'folder');
+    expect(readGroupBy(storage)).toBe('day');
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(readGroupBy(broken)).toBe('day');
+    expect(() => writeGroupBy('project', broken)).not.toThrow();
+    expect(readGroupBy(undefined)).toBe('day');
+  });
+
+  it('is chosen with a Group by selector after the filters', () => {
+    const out = (groupBy: 'day' | 'project') =>
+      renderToStaticMarkup(
+        createElement(SessionFilters, {
+          rows: [row('a', { mode: 'code' }), row('b', { mode: 'chat' })],
+          query: '',
+          filter: NO_FILTER,
+          groupBy,
+          onQuery() {},
+          onFilter() {},
+          onGroupBy() {},
+        }),
+      );
+    expect(out('day')).toMatch(/<label[^>]*>Group by<\/label>/);
+    expect(out('day')).toContain('Group by day');
+    expect(out('project')).toContain('Group by project');
+    // After the chips, outside the group of filters, which Clear filters releases.
+    expect(out('day').indexOf('Group by')).toBeGreaterThan(out('day').indexOf('aria-label="Chat 1"'));
+    // The group holds the chips alone (buttons, no divs): its first </div> is its end.
+    const chips = /aria-label="Filter conversations">(.*?)<\/div>/s.exec(out('day'))?.[1] ?? '';
+    expect(chips).toContain('aria-label="Chat 1"');
+    expect(chips).not.toContain('Group by');
   });
 });
 

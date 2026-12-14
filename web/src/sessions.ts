@@ -226,7 +226,8 @@ const folderNameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ??
  * where it would say nothing about which project; the time it was last active; and, for a search's hit, that it was
  * found in its messages. "site, 2:30 PM", or "2:30 PM" for a conversation in the projects folder itself. `says` is
  * what the heading over the row already says (ListGroup): under a day's heading the row gives only the time, and
- * under any other it says its day too ("site, Yesterday, 2:30 PM"), as of `now`.
+ * under any other it says its day too ("site, Yesterday, 2:30 PM"), as of `now`; under a project's it leaves out the
+ * folder, which the heading names.
  */
 export function rowMeta(
   session: ShownSession,
@@ -234,8 +235,9 @@ export function rowMeta(
   o: { says?: GroupSays; now?: number } = {},
 ): string {
   const inDefault = defaults.some((folder) => unslashed(folder) === unslashed(session.cwd));
-  const where = inDefault ? '' : `${folderNameOf(session.cwd)}, `;
-  const day = (o.says ?? 'day') === 'day' ? '' : shortDay(session.updated, o.now ?? Date.now());
+  const says = o.says ?? 'day';
+  const where = inDefault || says === 'folder' ? '' : `${folderNameOf(session.cwd)}, `;
+  const day = says === 'day' ? '' : shortDay(session.updated, o.now ?? Date.now());
   const when = day ? `${day}, ${timeOfDay(session.updated)}` : timeOfDay(session.updated);
   return `${where}${when}${session.inMessages ? '. Found in its messages.' : ''}`;
 }
@@ -263,11 +265,14 @@ export function pinMoved(
 }
 
 /** What a group's heading says about each row under it, which the row's meta line then leaves out (rowMeta). */
-export type GroupSays = 'day' | 'nothing';
+export type GroupSays = 'day' | 'folder' | 'nothing';
 
 /** One group of the list: its heading and its rows. */
-export interface DayGroup {
-  /** The day itself ("day-3" is three days ago), so a filter that empties one day leaves the others their keys. */
+export interface ListGroup {
+  /**
+   * What the group is, for React: the day itself ("day-3" is three days ago) or the folder, so a filter that empties
+   * one group leaves the others their keys.
+   */
   key: string;
   label: string;
   rows: ShownSession[];
@@ -278,11 +283,43 @@ export interface DayGroup {
  * The pinned conversations among `sessions`, most recently pinned first, under Pinned: a group with no day of its own,
  * so each row says its day. Undefined when none is pinned.
  */
-function pinnedGroup(sessions: ShownSession[]): DayGroup | undefined {
+function pinnedGroup(sessions: ShownSession[]): ListGroup | undefined {
   const rows = sessions.filter((s) => s.pinnedAt !== undefined);
   if (!rows.length) return undefined;
   rows.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
   return { key: 'pinned', label: 'Pinned', rows, says: 'nothing' };
+}
+
+/** How the page groups its conversations under headings: by the day each was last active, or by its project. */
+export type GroupBy = 'day' | 'project';
+
+/** The localStorage key for the page's grouping. It is kept in this browser, as the theme is. */
+export const GROUP_BY_KEY = 'quail.sessions.groupBy';
+
+/** The stored grouping: by project only when it says so; missing, unknown or blocked storage is by day. */
+export function readGroupBy(storage?: Pick<Storage, 'getItem'>): GroupBy {
+  try {
+    return storage?.getItem(GROUP_BY_KEY) === 'project' ? 'project' : 'day';
+  } catch {
+    return 'day';
+  }
+}
+
+/** Remembers the grouping. A storage that refuses only means it is not remembered. */
+export function writeGroupBy(by: GroupBy, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    storage?.setItem(GROUP_BY_KEY, by);
+  } catch {
+    // Not remembered; it still applies for this visit.
+  }
+}
+
+/** The page's list under its headings, grouped as the owner chose (GroupBy). */
+export function listGroups(
+  sessions: ShownSession[],
+  o: { by: GroupBy; now: number; defaults: readonly string[] },
+): ListGroup[] {
+  return o.by === 'project' ? projectGroups(sessions, o.defaults) : dayGroups(sessions, o.now);
 }
 
 /**
@@ -290,9 +327,9 @@ function pinnedGroup(sessions: ShownSession[]): DayGroup | undefined {
  * order given (newest first). The rows carry no number: one that ran through the list renumbered with every filter,
  * so it named no conversation, and nothing on the page referred to it.
  */
-export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
+export function dayGroups(sessions: ShownSession[], now: number): ListGroup[] {
   const pinned = pinnedGroup(sessions);
-  const groups: DayGroup[] = pinned ? [pinned] : [];
+  const groups: ListGroup[] = pinned ? [pinned] : [];
   for (const session of sessions) {
     if (session.pinnedAt !== undefined) continue;
     const key = `day-${calendarDaysAgo(session.updated, now)}`;
@@ -310,6 +347,44 @@ export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
     group.rows.push(session);
   }
   return groups;
+}
+
+/** The heading over the conversations in a folder they open in by default (findDefaultFolders). */
+const NO_PROJECT = 'No project';
+
+/**
+ * The list under a heading for each project: the pinned conversations first, under Pinned, then each folder's
+ * conversations, the folder with the newest conversation first, the rows newest first within it. The folders a
+ * conversation opens in by default (`defaults`) say nothing about a project, so their conversations share a heading
+ * of their own, No project, in the same order. A folder is headed by its name, or by its whole path when another
+ * folder in the list has the same name. Each row then says its day, and not its folder.
+ */
+export function projectGroups(sessions: ShownSession[], defaults: readonly string[]): ListGroup[] {
+  const pinned = pinnedGroup(sessions);
+  const isDefault = (cwd: string) => defaults.some((folder) => unslashed(folder) === unslashed(cwd));
+  const byFolder = new Map<string, ShownSession[]>();
+  // Newest first, so a folder's place is its newest conversation's.
+  const newest = sessions.filter((s) => s.pinnedAt === undefined).sort((a, b) => b.updated - a.updated);
+  for (const session of newest) {
+    const folder = isDefault(session.cwd) ? '' : unslashed(session.cwd);
+    const rows = byFolder.get(folder) ?? [];
+    if (!rows.length) byFolder.set(folder, rows);
+    rows.push(session);
+  }
+  const folders = [...byFolder.keys()];
+  const twice = (name: string) => folders.filter((f) => f && folderNameOf(f) === name).length > 1;
+  const label = (folder: string) => {
+    if (!folder) return NO_PROJECT;
+    const name = folderNameOf(folder);
+    return twice(name) ? folder : name;
+  };
+  const groups: ListGroup[] = folders.map((folder) => ({
+    key: `project:${folder}`,
+    label: label(folder),
+    rows: byFolder.get(folder) ?? [],
+    says: 'folder',
+  }));
+  return pinned ? [pinned, ...groups] : groups;
 }
 
 // ── filtering ───────────────────────────────────────────────────────────────

@@ -17,19 +17,20 @@ import {
   confirmText,
   conversationPool,
   countLine,
-  type DayGroup,
   type DeleteOutcome,
-  dayGroups,
   dayLabel,
   deleteEach,
   deleteReport,
   findDefaultFolders,
   findSessions,
   focusesSearch,
+  type GroupBy,
   type GroupSays,
   inspectSession,
   isFiltered,
   keepShown,
+  type ListGroup,
+  listGroups,
   modeChoices,
   modeLabel,
   NO_FILTER,
@@ -37,6 +38,7 @@ import {
   pageState,
   pinMoved,
   projectChoices,
+  readGroupBy,
   rowMeta,
   SESSIONS_LIMIT,
   type SearchAnswer,
@@ -53,7 +55,9 @@ import {
   timeOfDay,
   toggleMode,
   toggleSelected,
+  writeGroupBy,
 } from '../sessions';
+import { browserStorage } from '../theme';
 import { NothingYet } from './Nest';
 import {
   ErrorLine,
@@ -94,9 +98,16 @@ export function sessionActions(
   };
 }
 
+/** The Group by selector's choices, each worded whole, so the closed selector reads "Group by day". */
+const GROUP_BY_OPTIONS: { value: GroupBy; label: string }[] = [
+  { value: 'day', label: 'Group by day' },
+  { value: 'project', label: 'Group by project' },
+];
+
 /**
  * The search box, then the chips that narrow the list: All, pressed while no mode is, then one per mode the
- * conversations are in, each with its count, and the projects when they are in more than one folder. The box filters
+ * conversations are in, each with its count, and the projects when they are in more than one folder. After them, and
+ * outside their group since it narrows nothing, Group by (when the page passes onGroupBy). The box filters
  * the loaded rows as it is typed in and asks the engine to search the messages too (shownSessions has the rule); it
  * spans the list it filters. It is one field, a magnifier and a placeholder that says what it searches, as Settings'
  * is; its label is for a screen reader. While it is empty its end shows its key, /, which the page listens for
@@ -108,21 +119,26 @@ export function SessionFilters({
   rows,
   query,
   filter,
+  groupBy = 'day',
   searchRef,
   onQuery,
   onFilter,
+  onGroupBy,
 }: {
   /** The page's conversations before any filter or search (conversationPool): what there is to choose among. */
   rows: SessionRow[];
   query: string;
   filter: SessionFilter;
+  groupBy?: GroupBy;
   /** The search box's input, for the page's / key. */
   searchRef?: Ref<HTMLInputElement>;
   onQuery: (query: string) => void;
   onFilter: (filter: SessionFilter) => void;
+  onGroupBy?: (by: GroupBy) => void;
 }): ReactNode {
   const modes = modeChoices(rows, filter.modes);
   const projects = projectChoices(rows, filter.project);
+  const narrows = modes.length > 0 || projects.length > 0 || isFiltered(filter);
   return (
     <>
       <div className="session-search">
@@ -144,49 +160,82 @@ export function SessionFilters({
           </span>
         )}
       </div>
-      {(modes.length > 0 || projects.length > 0 || isFiltered(filter)) && (
-        // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
-        <div className="session-filters" role="group" aria-label="Filter conversations">
-          {modes.length > 0 && (
-            // Pressed, it stays pressed: it is the absence of a mode, so pressing a mode is what lets it go.
-            <ToggleButton
-              className="pix-l"
-              size="sm"
-              label={`All ${rows.length}`}
-              isPressed={filter.modes.length === 0}
-              onPressedChange={() => onFilter(allModes(filter))}
-            >
-              All <span className="filter-count">{rows.length}</span>
-            </ToggleButton>
+      {(narrows || onGroupBy) && (
+        <div className="session-filters">
+          {narrows && (
+            <SessionFilterChips rows={rows} filter={filter} modes={modes} projects={projects} onFilter={onFilter} />
           )}
-          {modes.map((mode) => (
-            <ToggleButton
-              key={mode.value}
-              className="pix-l"
-              size="sm"
-              label={`${mode.label} ${mode.count}`}
-              isPressed={filter.modes.includes(mode.value)}
-              onPressedChange={() => onFilter(toggleMode(filter, mode.value))}
-            >
-              {mode.label} <span className="filter-count">{mode.count}</span>
-            </ToggleButton>
-          ))}
-          {projects.length > 0 && (
+          {onGroupBy && (
             <Selector
-              label="Project"
+              label="Group by"
               isLabelHidden
               size="sm"
-              value={filter.project}
-              onChange={(project) => onFilter({ ...filter, project: project ?? '' })}
-              options={projects}
+              value={groupBy}
+              onChange={(by) => onGroupBy(by === 'project' ? 'project' : 'day')}
+              options={GROUP_BY_OPTIONS}
             />
-          )}
-          {isFiltered(filter) && (
-            <Button variant="ghost" size="sm" label="Clear filters" onClick={() => onFilter(NO_FILTER)} />
           )}
         </div>
       )}
     </>
+  );
+}
+
+/** The chips and the project selector, a group of their own that Clear filters releases. */
+function SessionFilterChips({
+  rows,
+  filter,
+  modes,
+  projects,
+  onFilter,
+}: {
+  rows: SessionRow[];
+  filter: SessionFilter;
+  modes: ReturnType<typeof modeChoices>;
+  projects: ReturnType<typeof projectChoices>;
+  onFilter: (filter: SessionFilter) => void;
+}): ReactNode {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
+    <div className="session-filter-group" role="group" aria-label="Filter conversations">
+      {modes.length > 0 && (
+        // Pressed, it stays pressed: it is the absence of a mode, so pressing a mode is what lets it go.
+        <ToggleButton
+          className="pix-l"
+          size="sm"
+          label={`All ${rows.length}`}
+          isPressed={filter.modes.length === 0}
+          onPressedChange={() => onFilter(allModes(filter))}
+        >
+          All <span className="filter-count">{rows.length}</span>
+        </ToggleButton>
+      )}
+      {modes.map((mode) => (
+        <ToggleButton
+          key={mode.value}
+          className="pix-l"
+          size="sm"
+          label={`${mode.label} ${mode.count}`}
+          isPressed={filter.modes.includes(mode.value)}
+          onPressedChange={() => onFilter(toggleMode(filter, mode.value))}
+        >
+          {mode.label} <span className="filter-count">{mode.count}</span>
+        </ToggleButton>
+      ))}
+      {projects.length > 0 && (
+        <Selector
+          label="Project"
+          isLabelHidden
+          size="sm"
+          value={filter.project}
+          onChange={(project) => onFilter({ ...filter, project: project ?? '' })}
+          options={projects}
+        />
+      )}
+      {isFiltered(filter) && (
+        <Button variant="ghost" size="sm" label="Clear filters" onClick={() => onFilter(NO_FILTER)} />
+      )}
+    </div>
   );
 }
 
@@ -431,8 +480,9 @@ export const SessionItem = memo(function SessionItem({
 
 /**
  * The saved conversations under their headings: the pinned ones under Pinned, then a heading for each day they were
- * last active. An empty list says how to start one, or, under a search or a filter, that nothing matched. `narrow` is
- * the phone layout, which sets a row's parts closer together so the text keeps most of it.
+ * last active, or for each project (listGroups). An empty list says how to start one, or, under a search or a filter,
+ * that nothing matched. `narrow` is the phone layout, which sets a row's parts closer together so the text keeps most
+ * of it.
  */
 export function SessionList({
   groups,
@@ -449,7 +499,7 @@ export function SessionList({
   onInspect,
   onPin = nothing,
 }: {
-  groups: DayGroup[];
+  groups: ListGroup[];
   /** The time the groups were worked out for, which a row that says its own day is worded for too. */
   now?: number;
   /** The folders a row leaves out (findDefaultFolders). */
@@ -471,13 +521,14 @@ export function SessionList({
   }
   return (
     <div className="session-days" data-narrow={narrow || undefined}>
-      {groups.map((group) => (
+      {groups.map((group, i) => (
         <section key={group.key}>
-          <h2 className="session-day" id={`${id}-${group.key}`}>
+          {/* By its place, not its key: a folder's path is no id. */}
+          <h2 className="session-day" id={`${id}-${i}`}>
             {group.label}
           </h2>
           {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a list's role once list-style is none. */}
-          <ul className="session-list" role="list" aria-labelledby={`${id}-${group.key}`}>
+          <ul className="session-list" role="list" aria-labelledby={`${id}-${i}`}>
             {group.rows.map((session) => (
               <SessionItem
                 key={session.id}
@@ -688,6 +739,15 @@ export function SessionsPage({
   const [, runDelete] = usePending();
   const [done, setDone] = useState<DeleteDone>();
   const [inspecting, setInspecting] = useState<ShownSession>();
+  // Kept in this browser, and read when the page opens. Outside a page (a test, a server render) it is by day:
+  // touching localStorage in Node would only raise a warning.
+  const [groupBy, setGroupBy] = useState<GroupBy>(() =>
+    typeof document === 'undefined' ? 'day' : readGroupBy(browserStorage()),
+  );
+  const chooseGroupBy = (by: GroupBy) => {
+    setGroupBy(by);
+    writeGroupBy(by, browserStorage());
+  };
 
   const text = query.trim();
   const loaded = useLoad(() => findSessions(request, ''), []);
@@ -734,8 +794,8 @@ export function SessionsPage({
   // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
   const [groups, now] = useMemo(() => {
     const at = Date.now();
-    return [dayGroups(shown, at), at] as const;
-  }, [shown]);
+    return [listGroups(shown, { by: groupBy, now: at, defaults: folders.data ?? NO_FOLDERS }), at] as const;
+  }, [shown, groupBy, folders.data]);
   // The rows in the order they are drawn, the pinned ones first: what a Shift-click's range runs along.
   const order = useMemo(() => groups.flatMap((g) => g.rows.map((s) => s.id)), [groups]);
   const selection = useMemo(() => keepShown(selected, order), [selected, order]);
@@ -820,9 +880,11 @@ export function SessionsPage({
           rows={pool}
           query={query}
           filter={filter}
+          groupBy={groupBy}
           searchRef={searchBox}
           onQuery={onQuery}
           onFilter={setFilter}
+          onGroupBy={chooseGroupBy}
         />
       )}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />

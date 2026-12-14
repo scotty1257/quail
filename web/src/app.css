@@ -1611,9 +1611,9 @@ button.row-title:disabled {
 }
 
 /*
- * The Conversations page (#176): the filter chips, the selection row, then a list for each day. A row is quail's
- * own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out as a grid: the checkbox,
- * the text, then the ⋯ menu's button.
+ * The Conversations page (#176): the filter chips and Group by, the selection row, then a list for each day or
+ * project. A row is quail's own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out
+ * as a grid: the checkbox, the text, then the ⋯ menu's button.
  */
 .session-filters {
   display: flex;
@@ -1621,6 +1621,14 @@ button.row-title:disabled {
   align-items: center;
   gap: var(--spacing-2);
   margin-block-end: var(--spacing-3);
+}
+
+/* The chips and the project selector are a group of their own, which Group by follows. */
+.session-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
 }
 
 /* The search box holds its key, /, at its end while it is empty: small and quiet, and not in the way of a press. */
