@@ -5,12 +5,39 @@ import { VOICE_LIMITS } from '../../../src/desktop/protocol/version';
  * to speak, each at most VOICE_LIMITS.speechChars characters so one voice.synthesize request takes it. It is a copy
  * because the client bundles only the dependency-free parts of src/ (test/web-build.test.ts), and both follow the
  * same rules: code blocks, images, tables' rules and markup go; a link becomes its words; a heading or list item is a
- * sentence of its own; a long sentence is cut at commas, then at spaces.
+ * sentence of its own; a long sentence is cut at commas, then at spaces; a long first sentence is cut after its first
+ * clause, so the first audio comes sooner; and about 2000 characters are read, the rest left on screen.
  */
 export function speechChunks(markdown: string, max: number = VOICE_LIMITS.speechChars): string[] {
-  return speakableLines(markdown)
-    .flatMap(sentences)
-    .flatMap((sentence) => fitWithin(sentence, max));
+  const chunks = capped(speakableLines(markdown).flatMap(sentences)).flatMap((sentence) => fitWithin(sentence, max));
+  return [...firstClause(chunks[0] ?? ''), ...chunks.slice(1)].filter(Boolean);
+}
+
+/** As the engine's speakable: about this much of an answer is read aloud, and the rest left on screen. */
+const SPOKEN_CHARS = 2000;
+
+/** The sentences up to SPOKEN_CHARS, and a note that the rest is on screen when there is more. */
+function capped(list: string[]): string[] {
+  let total = 0;
+  for (let i = 0; i < list.length; i++) {
+    total += list[i].length + 1;
+    if (total > SPOKEN_CHARS && i > 0) return [...list.slice(0, i), 'The rest is on screen.'];
+  }
+  return list;
+}
+
+/** A first chunk longer than this is split at its first clause, as the engine does. */
+const FIRST_CHUNK = 60;
+
+/**
+ * The first chunk, split after its first comma, semicolon or colon when it is long: nothing plays until the first
+ * chunk is made (about half real time), so a short one brings the first audio forward. A clause of fewer than 20
+ * characters ("Yes, ...") stays with what follows. The engine's speechChunks has the same rule.
+ */
+function firstClause(chunk: string): string[] {
+  if (chunk.length <= FIRST_CHUNK) return [chunk];
+  const m = /^(.{20,}?[,;:])\s+(\S.*)$/s.exec(chunk);
+  return m ? [m[1], m[2]] : [chunk];
 }
 
 /** The Markdown as plain text, one block (a paragraph, heading, list item or table row) per entry. */

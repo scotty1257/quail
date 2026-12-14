@@ -66,4 +66,21 @@ describe('speechChunks: an answer as sentences to speak', () => {
   it('says nothing for an answer that is all code', () => {
     expect(speechChunks('```\nls\n```')).toEqual([]);
   });
+
+  it('cuts a long first sentence after its first clause, so the first audio comes sooner', () => {
+    const first = 'The quail that lives in the hedge, which is very shy, comes out only at dawn to eat the seeds.';
+    expect(speechChunks(`${first} Then it hides.`)).toEqual([
+      'The quail that lives in the hedge,',
+      'which is very shy, comes out only at dawn to eat the seeds.',
+      'Then it hides.',
+    ]);
+    expect(speechChunks('Yes, that is right and it is exactly what the quail wanted all along today.')).toHaveLength(1);
+  });
+
+  it('reads about 2000 characters and says the rest is on screen', () => {
+    const sentence = 'This sentence is here to make the answer long enough to stop reading it aloud.';
+    const chunks = speechChunks(Array(60).fill(sentence).join(' '));
+    expect(chunks.at(-1)).toBe('The rest is on screen.');
+    expect(chunks.slice(0, -1).join(' ').length).toBeLessThanOrEqual(2000);
+  });
 });
