@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
-import { replayedCall, storedMaps } from '../interaction/replay';
+import { replayedCall, replayedResults } from '../interaction/replay';
 import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
@@ -34,7 +34,7 @@ let nextId = 1;
 /**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept (a place
- * result's map is, so its Maps link shows again).
+ * result's map is, so its Maps link shows again; a call that was declined or interrupted shows so, as it did live).
  */
 export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: number): NewItem[] {
   const out: NewItem[] = [];
@@ -46,17 +46,10 @@ export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: numbe
     else if (m.role === 'assistant') {
       if (m.content.trim())
         out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
-      const maps = storedMaps(s.messages, index);
+      const results = replayedResults(s.messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         const call = replayedCall(raw, byName);
-        out.push({
-          kind: 'tool',
-          name: call.name,
-          label: call.label,
-          risk: call.risk,
-          result: { output: '', summary: 'earlier', ...(maps[k] ? { map: maps[k] } : {}) },
-          ms: 0,
-        });
+        out.push({ kind: 'tool', name: call.name, label: call.label, risk: call.risk, result: results[k], ms: 0 });
       }
     }
   }

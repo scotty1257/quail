@@ -2,10 +2,10 @@ import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { saidAt, shownMap } from '../agent/request';
 import { isOwnerMessage } from '../agent/revise';
+import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { isHarnessMessage } from '../attachments';
-import type { Risk, ToolDef } from '../tools/registry';
+import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
-import type { MapDisplay } from './map';
 
 /**
  * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
@@ -44,18 +44,34 @@ export function replayedCall(
 }
 
 /**
- * The map each call of the assistant message at `index` found, in the order of its calls, read from the tool results
- * saved after it. The session writes one result per call, in order, so the k-th result answers the k-th call; a
+ * The saved tool result of each call of the assistant message at `index`, in the order of its calls. Messages carry
+ * no call ids, but the session writes one result per call, in order, so the k-th result answers the k-th call. A
  * result is taken only when every call has one and its tool name is the call's, so a conversation cut off between
- * the two (or edited) shows no map rather than one under the wrong call.
+ * the two (or edited) gives none rather than another call's.
  */
-export function storedMaps(messages: Message[], index: number): (MapDisplay | undefined)[] {
+function storedResults(messages: Message[], index: number): (Message | undefined)[] {
   const calls = messages[index]?.tool_calls ?? [];
   const results = messages.slice(index + 1, index + 1 + calls.length);
   const answered = results.length === calls.length && results.every((m) => m.role === 'tool');
-  return calls.map((call, k) =>
-    answered && results[k].tool_name === call.function.name ? shownMap(results[k]) : undefined,
-  );
+  return calls.map((call, k) => (answered && results[k].tool_name === call.function.name ? results[k] : undefined));
+}
+
+/**
+ * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call
+ * that never ran ends as it did live (Session.runToolCall's refusals: a failed call that says "declined" or
+ * "interrupted"), since its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the
+ * session gave a result when it was repaired, reads as interrupted too. Every other call ends as "earlier", with no
+ * output, because what a tool printed is not kept, and with the map a place result found. A call whose result is
+ * missing ends as "earlier" too.
+ */
+export function replayedResults(messages: Message[], index: number): ToolResult[] {
+  return storedResults(messages, index).map((result): ToolResult => {
+    if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
+    if (result && wasInterrupted(result.content))
+      return { output: asAnswered(result.content), isError: true, summary: 'interrupted' };
+    const map = result ? shownMap(result) : undefined;
+    return { output: '', summary: 'earlier', ...(map ? { map } : {}) };
+  });
 }
 
 /**
@@ -75,9 +91,10 @@ const NOTICE_MAX = 160;
  * A stored conversation as the event lines the app folds into its transcript, so a resumed session shows what was
  * said before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls
  * replay as a start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep
- * what a tool printed; the one thing it does keep for the transcript is a place result's map (see storedMaps), which
- * rides on the end. Tool-role messages are skipped: the calls already stand for them. The owner's message and
- * quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
+ * what a tool printed; what it does keep for the transcript rides on the end: a place result's map, and that the
+ * call never ran because the owner declined it or it was interrupted (see replayedResults). Tool-role messages are
+ * not replayed on their own: the calls stand for them. The owner's message and quail's text carry the time their
+ * message was saved with; a message saved without one gets none, never a guess.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn
  * says it too), counted on from `turnsBefore`, the messages compaction already summarised away
@@ -104,9 +121,9 @@ export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore 
       out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
     } else if (m.role === 'assistant') {
       if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
-      const maps = storedMaps(messages, index);
+      const results = replayedResults(messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
-        out.push(...replayedToolCall(raw, byName, turnId, k, index, maps[k]));
+        out.push(...replayedToolCall(raw, byName, turnId, k, index, results[k]));
       }
     }
   });
@@ -136,7 +153,7 @@ function replayedToolCall(
   turnId: string | undefined,
   k: number,
   index: number,
-  map: MapDisplay | undefined,
+  result: ToolResult,
 ): ReplayBody[] {
   const call = replayedCall(raw, byName);
   const id = `${turnId ?? 'saved'}-${k}-${index}`;
@@ -147,7 +164,7 @@ function replayedToolCall(
     name: call.name,
     label: call.label,
     risk: call.risk,
-    result: { output: '', summary: 'earlier', ...(map ? { map } : {}) },
+    result,
     ms: 0,
   };
   return [

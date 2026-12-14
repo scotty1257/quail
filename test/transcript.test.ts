@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { declinedResult } from '../src/agent/toolcall';
 import { type Item, lastToolOutput, replayItems } from '../src/ui/transcript';
 
 const tools = [
@@ -43,6 +44,30 @@ describe('replayItems', () => {
       ['gone', '', 'exec'],
     ]);
     expect(toolItems[0].result).toEqual({ output: '', summary: 'earlier' });
+  });
+
+  it('shows a call that never ran (declined, interrupted) as it showed when it happened, and the rest as earlier', () => {
+    const messages = [
+      { role: 'user', content: 'tidy up' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+          { function: { name: 'run_command', arguments: { command: 'rm -rf build' } } },
+        ],
+      },
+      { role: 'tool', content: 'file body', tool_name: 'read_file' },
+      { role: 'tool', content: declinedResult('run_command', 'not that folder'), tool_name: 'run_command' },
+      { role: 'tool', content: 'Interrupted before it ran.', tool_name: 'read_file' },
+    ] as Session['messages'];
+    messages[1].tool_calls?.push({ function: { name: 'read_file', arguments: { path: 'b.ts' } } });
+    const results = replayItems({ messages, tools }, 80).flatMap((i) => (i.kind === 'tool' ? [i.result] : []));
+    expect(results).toEqual([
+      { output: '', summary: 'earlier' },
+      { output: 'declined', isError: true, summary: 'declined' },
+      { output: 'Interrupted before it ran.', isError: true, summary: 'interrupted' },
+    ]);
   });
 });
 

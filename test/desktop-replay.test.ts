@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
+import { declinedResult } from '../src/agent/toolcall';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { reduce, replay } from '../src/interaction/reduce';
 import { type ReplayBody, replayFrames } from '../src/interaction/replay';
@@ -57,6 +58,79 @@ describe('replayFrames', () => {
 
   it('gives no items for an empty conversation', () => {
     expect(replayFrames([], [])).toEqual([]);
+  });
+});
+
+describe('a reopened call that never ran: declined, or interrupted', () => {
+  const run = { function: { name: 'run_command', arguments: { command: 'npm test -- --run context-bar' } } };
+  /** A turn whose one call has `result` saved after it, or none when `result` is undefined. */
+  const turn = (result?: Message, call = run): Message[] => [
+    { role: 'user', content: 'run the tests' },
+    { role: 'assistant', content: '', tool_calls: [call] },
+    ...(result ? [result] : []),
+    { role: 'assistant', content: 'Understood.' },
+  ];
+  const saved = (content: string, name = 'run_command'): Message => ({ role: 'tool', content, tool_name: name });
+  const ends = (messages: Message[]) =>
+    replayFrames(messages, []).flatMap((f) =>
+      'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event.result] : [],
+    );
+  const tool = (messages: Message[]) =>
+    replay(framesOf(replayFrames(messages, []))).blocks.find((b) => b.kind === 'tool');
+  const DECLINED = { output: 'declined', isError: true, summary: 'declined' };
+
+  it('ends as a live declined call ends, not as one that ran', () => {
+    const messages = turn(saved(declinedResult('run_command')));
+    expect(ends(messages)).toEqual([DECLINED]);
+    expect(tool(messages)).toMatchObject({ kind: 'tool', name: 'run_command', state: 'error', summary: 'declined' });
+  });
+
+  it('ends the same when the owner declined with a note', () => {
+    expect(ends(turn(saved(declinedResult('run_command', 'use vitest directly'))))).toEqual([DECLINED]);
+  });
+
+  it('knows a declined call that was made under another harness’s name', () => {
+    const bash = { function: { name: 'bash', arguments: { command: 'rm -rf build' } } };
+    const messages = turn(saved(`(ran as run_command)\n${declinedResult('run_command')}`, 'bash'), bash);
+    expect(ends(messages)).toEqual([DECLINED]);
+  });
+
+  it('ends as a live interrupted call ends when it was stopped before it ran', () => {
+    const messages = turn(saved('Interrupted before it ran.'));
+    expect(ends(messages)).toEqual([{ output: 'Interrupted before it ran.', isError: true, summary: 'interrupted' }]);
+    expect(tool(messages)).toMatchObject({ kind: 'tool', state: 'error', summary: 'interrupted' });
+  });
+
+  it('ends as interrupted when the session gave it a result because it was cut off mid-call', () => {
+    expect(ends(turn(saved('Interrupted by the user.')))).toEqual([
+      { output: 'Interrupted by the user.', isError: true, summary: 'interrupted' },
+    ]);
+    // Made under another harness's name, its result says first which quail tool it was.
+    const bash = { function: { name: 'bash', arguments: { command: 'rm -rf build' } } };
+    expect(ends(turn(saved('(ran as run_command)\nInterrupted before it ran.', 'bash'), bash))).toEqual([
+      { output: 'Interrupted before it ran.', isError: true, summary: 'interrupted' },
+    ]);
+  });
+
+  it("keeps a call that ran and printed the word as one that ran: only the session's own result counts", () => {
+    expect(ends(turn(saved('exit 130\nInterrupted by the user.')))).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+
+  it('keeps "earlier" for a call that ran, and for one whose result is missing or is not its own', () => {
+    expect(ends(turn(saved('exit 0\n12 passed')))).toEqual([{ output: '', summary: 'earlier' }]);
+    expect(tool(turn(saved('exit 0')))).toMatchObject({ state: 'done', summary: 'earlier' });
+    expect(ends(turn())).toEqual([{ output: '', summary: 'earlier' }]);
+    // A result saved under another tool's name answers some other call: it is not taken for this one.
+    expect(ends(turn(saved(declinedResult('edit_file'), 'edit_file')))).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+
+  it('numbers the turn as before, so /retry and a revision still name the right message', () => {
+    const numbers = (messages: Message[]) =>
+      replayFrames(messages, [], 3).flatMap((f) =>
+        'controller' in f.body && f.body.controller.kind === 'turn.ended' ? [f.body.controller.turn] : [],
+      );
+    expect(numbers(turn(saved(declinedResult('run_command'))))).toEqual(numbers(turn(saved('exit 0'))));
+    expect(numbers(turn(saved(declinedResult('run_command'))))).toEqual([4]);
   });
 
   it("carries each stored message's time, and none for a message saved without one", () => {

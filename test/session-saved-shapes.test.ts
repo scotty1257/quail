@@ -15,6 +15,7 @@ import type { AgentEvent, Session } from '../src/agent/session';
 import { shellContext } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession } from '../src/interaction/lifecycle';
+import { replayFrames } from '../src/interaction/replay';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
@@ -286,10 +287,16 @@ describe('what was saved outside a turn, or by an older quail, loads again', () 
     expectLoads(s, { roundTrip: false });
     const saved = store.loadSessionById(s.id);
     if (!saved) throw new Error('the session was not saved');
-    expect(resumeSession(s, saved).messages.at(-1)).toMatchObject({
+    const resumed = resumeSession(s, saved);
+    expect(resumed.messages.at(-1)).toMatchObject({
       role: 'tool',
       content: 'Interrupted by the user.',
     });
+    // Reopened, the call reads as interrupted, not as one that ran.
+    const end = replayFrames(resumed.messages, resumed.tools).find(
+      (f) => 'event' in f.body && f.body.event.type === 'tool_end',
+    );
+    expect(end?.body).toMatchObject({ event: { result: { isError: true, summary: 'interrupted' } } });
   });
 
   // Shapes earlier versions wrote, from the history of src/agent/session.ts and src/llm/client.ts.

@@ -22,9 +22,32 @@ export function declinedResult(name: string, feedback?: string): string {
   return `The user declined this ${name} call.${feedback ? ` The user said: ${feedback}` : ''} Do not retry it unchanged.`;
 }
 
+/** What the model is told of a call stopped before it ran: Esc while a hook ran or the approval was open. */
+export const INTERRUPTED_BEFORE_RUN = 'Interrupted before it ran.';
+
+/** The result a call with none is given (Session.repairDanglingCalls): the turn stopped, or quail quit, mid-call. */
+export const INTERRUPTED_BY_USER = 'Interrupted by the user.';
+
+/**
+ * A stored tool result as the call's answer wrote it: a call made under another harness's name (bash for
+ * run_command) has its result led by a line saying which quail tool it was, "(ran as run_command)".
+ */
+export function asAnswered(result: string): string {
+  return result.replace(/^\(ran as \S+\)\n/, '');
+}
+
 /** Whether a stored tool result is declinedResult's: the call never ran. */
 export function wasDeclined(result: string): boolean {
-  return /^The user declined this \S+ call\./.test(result);
+  return /^The user declined this \S+ call\./.test(asAnswered(result));
+}
+
+/**
+ * Whether a stored tool result is one quail wrote for a call it interrupted (INTERRUPTED_BEFORE_RUN,
+ * INTERRUPTED_BY_USER). Only the whole result counts: a command that printed the words ran.
+ */
+export function wasInterrupted(result: string): boolean {
+  const said = asAnswered(result);
+  return said === INTERRUPTED_BEFORE_RUN || said === INTERRUPTED_BY_USER;
 }
 
 type Refused = NonNullable<FinishedCall['refused']>;

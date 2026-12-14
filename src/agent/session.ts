@@ -98,7 +98,16 @@ import { withSpokenContext } from './spoken';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
-import { admitCall, approvedPathFor, CallAnswer, declinedResult, runWithProgress, WRITE_TOOLS } from './toolcall';
+import {
+  admitCall,
+  approvedPathFor,
+  CallAnswer,
+  declinedResult,
+  INTERRUPTED_BEFORE_RUN,
+  INTERRUPTED_BY_USER,
+  runWithProgress,
+  WRITE_TOOLS,
+} from './toolcall';
 import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
@@ -1707,7 +1716,7 @@ export class Session {
     }
     // Esc while the hook ran: the hook was killed, so it couldn't block, and the call must not go ahead.
     if (opts.signal.aborted) {
-      yield answer.refuse('Interrupted before it ran.', 'interrupted');
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
     let editedNote = '';
@@ -1729,7 +1738,7 @@ export class Session {
     }
     // Esc while the approval was open: the call must not run after the user asked to stop.
     if (opts.signal.aborted) {
-      yield answer.refuse('Interrupted before it ran.', 'interrupted');
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
 
@@ -2028,7 +2037,7 @@ export class Session {
         for (let k = results; k < m.tool_calls.length; k++)
           this.messages.push({
             role: 'tool',
-            content: 'Interrupted by the user.',
+            content: INTERRUPTED_BY_USER,
             tool_name: m.tool_calls[k].function.name,
           });
         return;
