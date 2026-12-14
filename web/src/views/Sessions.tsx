@@ -113,7 +113,7 @@ export function SessionFilters({
           {modes.map((mode) => (
             <ToggleButton
               key={mode.value}
-              className="session-chip"
+              className="pix-l"
               size="sm"
               label={mode.label}
               isPressed={filter.modes.includes(mode.value)}

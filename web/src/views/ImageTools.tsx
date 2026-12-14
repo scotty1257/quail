@@ -160,13 +160,13 @@ export const AnnotateTools = memo(function AnnotateTools({
 });
 
 /**
- * A colour as a dot. Drawn as SVG with a fill attribute: the colours are the inks' own, not theme tokens, and the
- * page's policy has no room for a style attribute in markup.
+ * A colour as a square, a pixel of ink: in Covey only the avatar is round. Drawn as SVG with a fill attribute: the
+ * colours are the inks' own, not theme tokens, and the page's policy has no room for a style attribute in markup.
  */
 function Swatch({ color }: { color: string }): ReactNode {
   return (
     <svg className="viewer-swatch" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r="7" fill={color} />
+      <rect x="2" y="2" width="12" height="12" fill={color} />
     </svg>
   );
 }

@@ -120,6 +120,12 @@ describe("a tool's options", () => {
     expect(pressed(out)).toEqual([HIGHLIGHT_INKS[0].name, STROKE_WIDTHS[1].name]);
   });
 
+  it('show each colour as a square, a pixel of ink, not a round dot', () => {
+    const out = options();
+    expect(out.match(/<svg class="viewer-swatch"[^>]*><rect /g)).toHaveLength(HIGHLIGHT_INKS.length);
+    expect(out).not.toContain('<circle');
+  });
+
   it('give text its colours and two sizes', () => {
     const out = options({ tool: 'text', ink: TEXT_INKS[2].color, level: 0 });
     expect(out).toMatch(/role="toolbar" aria-label="Text options"/);

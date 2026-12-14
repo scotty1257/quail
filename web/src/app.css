@@ -162,6 +162,55 @@
 }
 
 /*
+ * Covey's shape rule: anything you press or choose has stepped pixel corners. The pix-* classes cut an element to one
+ * of the three polygons in astryx.css; Astryx's own controls are cut by their class names (every button, icon
+ * buttons, send and attach included, here; switches, tick boxes and segmented controls on the Pages section). A clip
+ * cuts a rounded fill, a border and an outline alike, so a pixel control is square under its corners, filled and never
+ * outlined. The pix-* rules come after the button's, so a button given a larger corner takes it.
+ */
+.astryx-button {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+}
+
+.pix-l {
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+}
+
+.pix-m {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+}
+
+.pix-s {
+  border-radius: 0;
+  clip-path: var(--quail-pix-s);
+}
+
+/*
+ * The focus ring on a pixel control is inside its corners, which would cut an outline: Astryx's own focus outline
+ * width, as an inset shadow. On an accent fill an accent ring would not show, so there it is drawn in the colour that
+ * goes on the accent (7.8:1 or more).
+ */
+.astryx-button:focus-visible,
+.pix-l:focus-visible,
+.pix-m:focus-visible,
+.pix-s:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+.astryx-button[data-variant="primary"]:focus-visible {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
+}
+
+/* Astryx draws a status dot as a disc; a Covey dot is a square, one pixel of the art. */
+.astryx-status-dot {
+  border-radius: 0;
+}
+
+/*
  * The art's sizes, always a whole multiple of its grid: the small bird is 2x (an art pixel is --spacing-0-5, 2px) in
  * the collapsed rail and the phone bar, as is the chat area's corner egg, and 3x in the sidebar heading.
  */
@@ -372,6 +421,12 @@ button.shell-recent {
 @media (hover: none) {
   .shell-recent-chevron {
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-recent-chevron {
+    transition: none;
   }
 }
 
@@ -926,12 +981,130 @@ button.row-title:disabled {
 }
 
 /*
- * An on switch is grey, not purple: Astryx paints the on track with the accent. This rule is unlayered, so it beats
- * Astryx's layered one. --quail-switch-on is a charcoal (light) or a pale grey (dark), softer than the text colour,
- * and the thumb is the surface colour, white or dark grey, so the thumb stands out from the track in both themes.
+ * A switch is a pixel control: its track has the medium corner and its thumb is square. Astryx moves the thumb by
+ * its transform as it grows it; here that move takes four whole steps, as pixel things move. On, the track is the
+ * accent and the thumb the surface colour. Off, the track is Covey's line, too faint to show the control on its own,
+ * so the thumb is muted and shows it (4.5:1 on the track, 5.6:1 or more on the surface and the page). These rules
+ * are unlayered, so they beat Astryx's layered ones.
  */
+.astryx-switch {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+}
+
 .astryx-switch[data-checked] {
   background-color: var(--quail-switch-on);
+}
+
+.astryx-switch-thumb {
+  border-radius: 0;
+  transition-duration: var(--quail-switch);
+  transition-timing-function: steps(4);
+}
+
+.astryx-switch:not([data-checked]) .astryx-switch-thumb {
+  background-color: var(--quail-switch-thumb-off);
+}
+
+/* The switch's input takes the focus; the ring goes on the track beside it, inside its corners. */
+:focus-visible + .astryx-switch {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+:focus-visible + .astryx-switch[data-checked] {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
+}
+
+/*
+ * A tick box has the small corner, one 2px notch. A clip would cut its border, so the border is a filled shape, muted
+ * (5.6:1 or more on the surface and the page), with the surface colour in a square 2px inside it; ticked, both are the
+ * accent. The tick and the dash sit above that square. The tick draws in two steps from the end of its path, the short
+ * arm first: a dash as long as the path hides all of it, and the animation moves the dash back into place.
+ */
+.astryx-checkbox-indicator {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--color-icon-secondary);
+  clip-path: var(--quail-pix-s);
+}
+
+.astryx-checkbox-indicator::before {
+  content: "";
+  position: absolute;
+  inset: var(--spacing-0-5);
+  background-color: var(--color-background-surface);
+}
+
+.astryx-checkbox-indicator[data-checked],
+.astryx-checkbox-indicator[data-checked]::before {
+  background-color: var(--color-accent);
+}
+
+.astryx-checkbox-indicator-check,
+.astryx-checkbox-indicator-dash {
+  position: relative;
+}
+
+.astryx-checkbox-indicator[data-checked="checked"] path {
+  stroke-dasharray: var(--quail-tick-path);
+  animation: quail-tick var(--quail-tick) steps(2);
+}
+
+@keyframes quail-tick {
+  from {
+    stroke-dashoffset: calc(var(--quail-tick-path) * -1);
+  }
+}
+
+/*
+ * The box's input takes the focus. Astryx rings the box with an outline, which its corner clips away, so the ring is
+ * drawn inside the box, on the square within it.
+ */
+:focus-visible + * > .astryx-checkbox-indicator::before {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+:focus-visible + * > .astryx-checkbox-indicator[data-checked]::before {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
+}
+
+/*
+ * A segmented control (the 3D viewer's Face, Edge and Vertex) has the large corner and its choices the medium one.
+ * The bar that moves to a new choice is the control's ::before, which copies the chosen item's fill and is timed by
+ * the item's own transition, so the item's snap moves the bar in three whole steps.
+ */
+.astryx-segmented-control {
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+}
+
+.astryx-segmented-control::before,
+.astryx-segmented-control-item {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+}
+
+.astryx-segmented-control-item {
+  transition-duration: var(--quail-snap);
+  transition-timing-function: steps(3);
+}
+
+.astryx-segmented-control-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-switch-thumb,
+  .astryx-segmented-control-item {
+    transition: none;
+  }
+
+  .astryx-checkbox-indicator[data-checked="checked"] path {
+    animation: none;
+  }
 }
 
 /* -- The settings page: the search box and the section list, beside the form (wide) or above it (narrow). -- */
@@ -1190,11 +1363,28 @@ button.row-title:disabled {
 }
 
 /*
- * A mode chip is Astryx's ghost toggle, which is bare text until it is pressed. A hairline says it can be pressed;
- * a shadow draws it, so the chip is the same size pressed (filled) and not.
+ * A toggle chip, a ToggleButton cut at the large corner (the mode chips on Conversations, Local and Remote in the
+ * model picker), is filled in Covey's code colour when it is off, so it reads as something to press without an
+ * outline. On, it is a selected choice: the accent, so on and off differ by more than the weight of the label.
  */
-.session-chip[aria-pressed="false"] {
-  box-shadow: inset 0 0 0 1px var(--color-border);
+.astryx-toggle-button.pix-l[aria-pressed="false"] {
+  background-color: var(--color-background-muted);
+}
+
+/* Only a real pointer hovers: on a touch screen a tapped chip would keep the hover fill. */
+@media (hover: hover) {
+  .astryx-toggle-button.pix-l[aria-pressed="false"]:hover {
+    background-color: var(--color-overlay-pressed);
+  }
+}
+
+.astryx-toggle-button.pix-l[aria-pressed="true"] {
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.astryx-toggle-button.pix-l[aria-pressed="true"]:focus-visible {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
 }
 
 /* Select all, the count and Delete selected stay in reach while a long list scrolls under them. */
@@ -3039,26 +3229,36 @@ li:hover > .message-meta > .message-actions {
   opacity: 0.85;
 }
 
-/* The remove button rides the thumbnail's corner: a 24px circle in the surface colour, so the mark reads over any
-   picture, with a hairline so the circle reads over a picture of the surface colour. */
+/* The remove button rides the thumbnail's corner: a 24px pixel-cornered square in the surface colour, so the mark
+   reads over any picture. The square is the button's ::before, which takes the corners; the button itself is not
+   clipped, since a clip would also cut the press area its ::after reaches out to. */
 .attachment-remove {
   position: absolute;
   inset-block-start: calc(var(--spacing-2) * -1);
   inset-inline-end: calc(var(--spacing-2) * -1);
+  isolation: isolate;
   display: grid;
   place-items: center;
   inline-size: var(--spacing-6);
   block-size: var(--spacing-6);
   padding: 0;
-  border: 1px solid var(--color-border-emphasized);
-  border-radius: var(--radius-full);
-  background-color: var(--color-background-surface);
+  border: 0;
+  background-color: transparent;
   color: var(--color-text-primary);
   cursor: pointer;
+}
+
+.attachment-remove::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: "";
+  background-color: var(--color-background-surface);
+  clip-path: var(--quail-pix-m);
   transition: background-color var(--duration-fast);
 }
 
-.attachment-remove:hover {
+.attachment-remove:hover::before {
   background-color: var(--color-background-gray);
 }
 
@@ -3163,7 +3363,7 @@ li:hover > .message-meta > .message-actions {
   background-color: var(--color-border-emphasized);
 }
 
-/* A colour's dot, with a hairline so white shows on a light toolbar and black on a dark one. */
+/* A colour's square, with a hairline so white shows on a light toolbar and black on a dark one. */
 .viewer-swatch,
 .viewer-weight {
   display: block;
@@ -3171,7 +3371,7 @@ li:hover > .message-meta > .message-actions {
   block-size: var(--spacing-5);
 }
 
-.viewer-swatch circle {
+.viewer-swatch rect {
   stroke: var(--color-border-control);
   stroke-width: 1;
 }
@@ -3262,12 +3462,11 @@ li:hover > .message-meta > .message-actions {
   block-size: var(--spacing-3);
   margin: calc(var(--spacing-3) / -2);
   border: 1px solid var(--color-on-light);
-  border-radius: var(--radius-full);
   background-color: var(--color-on-dark);
   touch-action: none;
 }
 
-/* A handle's press area is larger than its dot, and larger again for a finger (below). */
+/* A handle's press area is larger than its square, and larger again for a finger (below). */
 .viewer-handle::after {
   position: absolute;
   inset: calc(var(--spacing-1) * -1);
@@ -3445,7 +3644,6 @@ li:hover > .message-meta > .message-actions {
 
 /* Astryx's reset leaves a button bare, so the focus ring is added here. */
 .attachment-open:focus-visible,
-.attachment-remove:focus-visible,
 .sent-image:focus-visible,
 .viewer-box:focus-visible,
 .viewer-grip:focus-visible {
@@ -3453,8 +3651,13 @@ li:hover > .message-meta > .message-actions {
   outline-offset: var(--focus-outline-offset);
 }
 
+/* The remove button is a pixel control: its ring is inside its corners, on the square that draws it. */
 .attachment-remove:focus-visible {
-  outline-offset: 1px;
+  outline: none;
+}
+
+.attachment-remove:focus-visible::before {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 /* A zoomed image runs past the stage, which would clip a ring outside it. */
@@ -3463,7 +3666,7 @@ li:hover > .message-meta > .message-actions {
   outline-offset: calc(var(--focus-outline-width) * -1);
 }
 
-/* A finger needs more than a 24px circle or a 12px dot: the press areas grow, the marks stay the size they are. */
+/* A finger needs more than a 24px button or a 12px handle: the press areas grow, the marks stay the size they are. */
 @media (pointer: coarse) {
   .attachment-remove::after {
     inset: calc(var(--spacing-2) * -1);
@@ -3496,7 +3699,7 @@ li:hover > .message-meta > .message-actions {
 @media (prefers-reduced-motion: reduce) {
   .attachment-open img,
   .sent-image img,
-  .attachment-remove {
+  .attachment-remove::before {
     transition: none;
   }
 }

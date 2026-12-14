@@ -81,15 +81,96 @@
   --color-syntax-punctuation: light-dark(#5d564e, #a29889);
 
   /*
-   * Tighter corners than the neutral theme's soft ones (10px rows and buttons, a 28px composer): rows, buttons and
-   * fields at 6px, cards and menus at 8px, the composer and page panels at 12px. Every Astryx component reads these
-   * tokens, so this is the whole change. --radius-full stays, so switches and round buttons keep their shape.
+   * Covey's shape rule: anything that holds words is round, anything you press or choose has stepped pixel corners.
+   * The round sizes: text fields at 10px, cards at 18px, the composer and page panels at 22px, inline code and tags
+   * at 6px. Every Astryx component reads these tokens. --radius-full keeps Astryx's value, but nothing of quail's is
+   * a pill: only the avatar is fully round.
    */
-  --radius-inner: 0.25rem;
-  --radius-element: 0.375rem;
-  --radius-container: 0.5rem;
-  --radius-page: 0.75rem;
-  --radius-chat: 0.75rem;
+  --radius-inner: 0.375rem;
+  --radius-element: 0.625rem;
+  --radius-container: 1.125rem;
+  --radius-page: 1.375rem;
+  --radius-chat: 1.375rem;
+
+  /*
+   * The three pixel corners, as clip-path polygons (copied from the Covey mockup, screens.html). Large, 3px steps
+   * 6px deep, for controls 28px tall or more (chips, segmented controls, menus); medium, 2px steps 4px deep, for
+   * buttons, switches and rows; small, one 2px notch, for a tick box and anything 18px or smaller, where a deeper
+   * step would read as a circle. app.css applies them through its pix-* classes and Astryx's own class names.
+   */
+  --quail-pix-l: polygon(
+    0 6px,
+    3px 6px,
+    3px 3px,
+    6px 3px,
+    6px 0,
+    calc(100% - 6px) 0,
+    calc(100% - 6px) 3px,
+    calc(100% - 3px) 3px,
+    calc(100% - 3px) 6px,
+    100% 6px,
+    100% calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px),
+    calc(100% - 6px) 100%,
+    6px 100%,
+    6px calc(100% - 3px),
+    3px calc(100% - 3px),
+    3px calc(100% - 6px),
+    0 calc(100% - 6px)
+  );
+  --quail-pix-m: polygon(
+    0 4px,
+    2px 4px,
+    2px 2px,
+    4px 2px,
+    4px 0,
+    calc(100% - 4px) 0,
+    calc(100% - 4px) 2px,
+    calc(100% - 2px) 2px,
+    calc(100% - 2px) 4px,
+    100% 4px,
+    100% calc(100% - 4px),
+    calc(100% - 2px) calc(100% - 4px),
+    calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 4px) calc(100% - 2px),
+    calc(100% - 4px) 100%,
+    4px 100%,
+    4px calc(100% - 2px),
+    2px calc(100% - 2px),
+    2px calc(100% - 4px),
+    0 calc(100% - 4px)
+  );
+  --quail-pix-s: polygon(
+    0 2px,
+    2px 2px,
+    2px 0,
+    calc(100% - 2px) 0,
+    calc(100% - 2px) 2px,
+    100% 2px,
+    100% calc(100% - 2px),
+    calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 2px) 100%,
+    2px 100%,
+    2px calc(100% - 2px),
+    0 calc(100% - 2px)
+  );
+
+  /*
+   * Covey's motion: round things glide on the soft ease, pixel things move in whole steps (steps(n)), and under
+   * Reduce Motion nothing moves. A glide takes --quail-glide, a pixel jump --quail-snap, a fade out --quail-fade-out.
+   * A moment with a timing of its own adds a --quail-<moment> token here: a switch's thumb crosses in four steps, a
+   * tick draws in two.
+   */
+  --quail-ease-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --quail-glide: 280ms;
+  --quail-snap: 150ms;
+  --quail-fade-out: 160ms;
+  --quail-switch: 140ms;
+  --quail-tick: 160ms;
+  /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
+  --quail-tick-path: 11;
 
   /*
    * The Covey ramp, light then dark: bands(rampStops(palette), 10) from src/art/colour.ts, slate-blue through
@@ -152,18 +233,23 @@
 
   /*
    * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark
-   * chestnut in the dark one; quail's is the plain surface, a step off the page. Both share one radius; the corner on
-   * the speaker's side is sharp.
+   * chestnut in the dark one; quail's is the plain surface, a step off the page. Both share one radius, 20px; the
+   * corner on the speaker's side is sharp.
    */
-  --quail-bubble-radius: 1.125rem;
+  --quail-bubble-radius: 1.25rem;
 
   /* The icons in the row under a message (Copy, Share, Edit…): a step under Astryx's 16px, so they stay in the
      background of the conversation. */
   --quail-message-icon: 0.875rem;
   --quail-bubble-user: light-dark(#f0dccd, #4a3128);
 
-  /* An on switch is the accent; app.css reads it. */
+  /*
+   * An on switch's track is the accent. An off switch's thumb is muted: its track is Covey's line, only 1.4:1 on the
+   * surface, so the thumb is what shows the control and its state (4.5:1 on that track, 5.6:1 or more on the
+   * surface and the page). app.css reads both.
+   */
   --quail-switch-on: light-dark(#2f5288, #9ab6e0);
+  --quail-switch-thumb-off: light-dark(#5d564e, #a29889);
 }
 
 /*

@@ -891,8 +891,8 @@ describe('the sessions page', () => {
     expect(out).toContain('Project');
     expect(out).toContain('Clear filters');
     expect(badNesting(out)).toEqual([]);
-    // A chip carries the class its outline hangs on.
-    expect(out.match(/<button[^>]*session-chip[^>]*aria-pressed=/g)).toHaveLength(2);
+    // A chip is cut at the large pixel corner, which its fill hangs on.
+    expect(out.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(2);
     // One mode, one folder and nothing pressed: only the box.
     const plain = html(
       createElement(SessionFilters, {

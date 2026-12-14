@@ -622,8 +622,14 @@ describe("the page's styles", () => {
     expect(rule('.session-count')).not.toMatch(/nowrap/);
   });
 
-  it('outlines a chip that is not pressed, so it reads as something to press', () => {
-    expect(rule('.session-chip[aria-pressed="false"]')).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--color-border\)/);
+  it('fills a mode chip, off in the code colour and on in the accent, with no outline its corners would cut', () => {
+    // A toggle chip is a ToggleButton cut at the large pixel corner, the mode chips' and the model picker's alike.
+    const off = rule('.astryx-toggle-button.pix-l[aria-pressed="false"]');
+    expect(off).toMatch(/background-color:\s*var\(--color-background-muted\)/);
+    const on = rule('.astryx-toggle-button.pix-l[aria-pressed="true"]');
+    expect(on).toMatch(/background-color:\s*var\(--color-accent\)/);
+    expect(on).toMatch(/(?<![-\w])color:\s*var\(--color-on-accent\)/);
+    expect(css).not.toContain('.session-chip');
   });
 
   it('gives the text of a row most of a phone: the number goes under the checkbox and the buttons stack', () => {
