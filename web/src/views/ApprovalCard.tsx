@@ -18,6 +18,7 @@ import {
   approvalButtons,
   approvalKey,
   type ButtonAnswer,
+  keysHint,
   listKey,
   riskLine,
 } from '../approval';
@@ -45,6 +46,9 @@ interface Given {
 /** The button an answer was given with: its own, or Edit or the note for one that carries words. */
 const shownAs = (answer: Answer): ButtonAnswer =>
   typeof answer === 'string' ? answer : 'edit' in answer ? 'edit' : 'feedback';
+
+/** The page's platform, which the keys' hint is worded for; none where there is no navigator. */
+const platform = (): string => (typeof navigator === 'undefined' ? '' : navigator.platform);
 
 /** Whether the owner asked for reduced motion: then there is no blink and no fold to wait for. */
 const holdsStill = (): boolean =>
@@ -200,7 +204,7 @@ export function ApprovalCard({
             ) : (
               <AnswerList buttons={approvalButtons(block)} given={mine?.answer} labelledBy={whatId} onChoose={choose} />
             )}
-            {!open && autoFocus && <p className="approval-keys">Ctrl+Enter allows once. Esc declines.</p>}
+            {!open && autoFocus && <p className="approval-keys">{keysHint(platform())}</p>}
           </div>
         </div>
       )}

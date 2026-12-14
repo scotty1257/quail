@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { acceptedAnswers } from '../src/interaction/approvals';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
-import { answerError, approvalButtons, approvalKey, listKey, riskLine } from '../web/src/approval';
+import { answerError, approvalButtons, approvalKey, keysHint, listKey, riskLine } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
@@ -173,6 +173,18 @@ describe('the approval card', () => {
     expect(key('ArrowDown')).toBeUndefined();
     expect(key('ArrowUp')).toBeUndefined();
     expect(key(' ')).toBeUndefined();
+  });
+
+  it('names the keys as the keyboard labels them: ⌘↩ on a Mac, Ctrl+Enter elsewhere', () => {
+    expect(keysHint('MacIntel')).toBe('⌘↩ allows once. Esc declines.');
+    expect(keysHint('iPad')).toBe('⌘↩ allows once. Esc declines.');
+    expect(keysHint('Win32')).toBe('Ctrl+Enter allows once. Esc declines.');
+    expect(keysHint('Linux x86_64')).toBe('Ctrl+Enter allows once. Esc declines.');
+    expect(keysHint('')).toBe('Ctrl+Enter allows once. Esc declines.');
+    // Both keys allow on either, so the hint can't name one that doesn't work.
+    const block = approval();
+    expect(approvalKey({ key: 'Enter', ctrlKey: false, metaKey: true }, block)).toBe('yes');
+    expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, block)).toBe('yes');
   });
 
   it('never allows on Ctrl or Cmd+Enter while the Edit or the note form is open', () => {

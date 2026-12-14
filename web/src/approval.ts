@@ -105,6 +105,16 @@ export function approvalKey(
   return undefined;
 }
 
+/**
+ * The card's line about its keys, in the names the keyboard prints on them: ⌘↩ on an Apple keyboard, Ctrl+Enter
+ * elsewhere. approvalKey takes either on any keyboard, so the hint never names a key that doesn't work.
+ * `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
+ */
+export function keysHint(platform: string): string {
+  const allow = /^(Mac|iPhone|iPad|iPod)/.test(platform) ? '⌘↩' : 'Ctrl+Enter';
+  return `${allow} allows once. Esc declines.`;
+}
+
 const RISK_TEXT: Record<string, string> = {
   read: 'Reads',
   write: 'Changes files',
