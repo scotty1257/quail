@@ -81,10 +81,14 @@ async function page(
     if (!found) throw new Error(`no answer ${label} in ${options().map((o) => o.textContent)}`);
     return found;
   };
-  const fire = (node: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) =>
-    act(async () => {
-      node.dispatchEvent(new FakeEvent(type, init));
+  /** Dispatches an event on `node` and returns it, to see whether a listener took it. */
+  const fire = async (node: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) => {
+    const e = new FakeEvent(type, init);
+    await act(async () => {
+      node.dispatchEvent(e);
     });
+    return e;
+  };
   return {
     answers,
     composer,
@@ -265,6 +269,28 @@ describe('the window’s keys and the list’s', () => {
       await p.key('Enter', mods);
       expect(p.answers).toEqual(['yes']);
     }
+  });
+
+  it('leave the window’s keys alone once this card has sent its answer, until it is lost', async () => {
+    const link = pending();
+    const p = await page(approval(), { send: link.send });
+    await p.click(p.option('Yes'));
+    // The engine's frame has not come yet: the keys go on to the composer, untouched.
+    for (const [key, mods] of [
+      ['Escape', {}],
+      ['Enter', { ctrlKey: true }],
+      ['Enter', { metaKey: true }],
+    ] as const) {
+      const e = await p.key(key, mods);
+      expect(e.defaultPrevented, key).toBe(false);
+      expect(e.stopped, key).toBe(false);
+    }
+    expect(p.answers).toEqual(['yes']);
+    // Lost, the card asks again, and owns its keys again.
+    await link.drop();
+    const declined = await p.key('Escape');
+    expect(declined.defaultPrevented).toBe(true);
+    expect(p.answers).toEqual(['yes', 'no']);
   });
 
   it('leave Ctrl+Enter alone in a card that does not own the window’s keys', async () => {

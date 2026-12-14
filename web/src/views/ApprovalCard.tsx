@@ -103,6 +103,8 @@ export function ApprovalCard({
   useEffect(() => {
     if (!autoFocus || !waiting) return;
     const onKey = (e: KeyboardEvent) => {
+      // Sent from here, the card has nothing more to say until the engine's frame comes: the keys go on untouched.
+      if (sentFor.current === decisionId) return;
       const answer = approvalKey(e, block, open);
       if (!answer) return;
       // Taken here, in the capture phase, the key never reaches the list's own keydown as well.
@@ -112,7 +114,7 @@ export function ApprovalCard({
     };
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
-  }, [autoFocus, waiting, open, block, send]);
+  }, [autoFocus, waiting, open, block, decisionId, send]);
 
   /**
    * Hears the fold finish: when it ends, and when it is cut short (Reduce Motion turned on mid-fold, or the card
