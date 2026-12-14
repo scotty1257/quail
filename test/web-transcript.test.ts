@@ -619,7 +619,7 @@ describe('tool rows, plan steps and thinking', () => {
     expect(renderWith([FIXTURES.tool], output)).not.toContain('LEXER BODY');
   });
 
-  it('shows plan steps with a status dot each and the state in words for a screen reader', () => {
+  it("marks plan steps with the terminal's tick, arrow and circle, and the state in words for a screen reader", () => {
     const out = render([
       {
         ...FIXTURES.plan,
@@ -630,16 +630,16 @@ describe('tool rows, plan steps and thinking', () => {
         ],
       } as Block,
     ]);
-    expect(out).toContain('<span class="sr-only">Done: </span>a');
-    expect(out).toContain('<span class="sr-only">In progress: </span>b');
-    expect(out).toContain('<span class="sr-only">To do: </span>c');
-    expect(out).toMatch(/data-variant="success"[^>]*><\/span><\/span><span class="sr-only">Done: /);
-    expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">In progress: /);
-    // The in-progress dot is neutral like the to-do one but pulses, so its markup differs from the to-do dot's.
-    const dot = (word: string) =>
-      out.match(new RegExp(`<span role="img"[^>]*></span></span><span class="sr-only">${word}`))?.[0];
-    expect(dot('In progress')).not.toBe(dot('To do'));
-    expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">To do: /);
+    // A dot told the states apart by colour alone, and the current one only by a pulse that stops under Reduce Motion.
+    expect(out).not.toContain('astryx-status-dot');
+    // Each step is on the rows' grid: an empty chevron slot, its mark, then its words.
+    const step = (status: string, mark: string, word: string, text: string) =>
+      `<li class="mark-line step step-${status}"><span class="chevron-slot" aria-hidden="true"></span>` +
+      `<span class="mark-slot" aria-hidden="true">${mark}</span>` +
+      `<span class="mark-line-text"><span class="sr-only">${word}: </span>${text}</span></li>`;
+    expect(out).toContain(step('done', '✓', 'Done', 'a'));
+    expect(out).toContain(step('in_progress', '▸', 'In progress', 'b'));
+    expect(out).toContain(step('pending', '○', 'To do', 'c'));
   });
 
   it('opens a thinking row with the twinkling star and a shimmering "Thinking…" while it streams', () => {

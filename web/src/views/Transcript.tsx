@@ -540,10 +540,11 @@ function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | unde
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
 
 /**
- * In progress is a pulsing neutral dot, not the accent: the plan stays quiet beside the shimmer of the live rows, and
- * the step's text colour marks it too.
+ * A plan step's mark, the terminal's (src/ui/turn.tsx PlanView): a tick for done, an arrow for the step at work and a
+ * circle for the rest. The shapes tell the states apart without their colours, and nothing pulses, so the step at
+ * work still shows under Reduce Motion. They are drawn for the eye; a screen reader hears STEP_WORDS.
  */
-const STEP_DOT = { done: 'success', in_progress: 'neutral', pending: 'neutral' } as const;
+const STEP_MARK = { done: '✓', in_progress: '▸', pending: '○' } as const;
 
 /**
  * A streaming thought's title, as the terminal draws it: the twinkling star in the row's mark slot and "Thinking…"
@@ -646,19 +647,19 @@ function BlockView({
         </Collapsible>
       );
     case 'plan':
+      // Each step is on the tool rows' grid: an empty chevron slot, its mark, then its words.
       return (
         <ul className="plan" aria-label="Plan">
           {block.steps.map((step, i) => (
-            <li key={i} className={`step step-${step.status}`}>
-              <span aria-hidden="true">
-                <StatusDot
-                  variant={STEP_DOT[step.status]}
-                  label={STEP_WORDS[step.status]}
-                  isPulsing={step.status === 'in_progress'}
-                />
+            <li key={i} className={`mark-line step step-${step.status}`}>
+              <span className="chevron-slot" aria-hidden="true" />
+              <span className="mark-slot" aria-hidden="true">
+                {STEP_MARK[step.status]}
               </span>
-              <span className="sr-only">{STEP_WORDS[step.status]}: </span>
-              {step.text}
+              <span className="mark-line-text">
+                <span className="sr-only">{STEP_WORDS[step.status]}: </span>
+                {step.text}
+              </span>
             </li>
           ))}
         </ul>

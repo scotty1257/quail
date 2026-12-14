@@ -2260,6 +2260,32 @@ describe('the browser stylesheet', () => {
       expect(declared('.mark-slot', 'justify-content')).toBe('center');
       expect(declared('.chevron-slot', 'flex')).toBe('none');
     });
+
+    it('sets a line that leads with a mark (a plan step) on the grid, its mark on its first line as it wraps', () => {
+      expect(declared('.mark-line', 'display')).toBe('flex');
+      expect(declared('.mark-line', 'gap')).toBe(declared('.tool-row', 'gap'));
+      expect(declared('.mark-line', 'align-items')).toBe('baseline');
+      // Small type on Astryx's line for it, as the rows' own text is: only the answer is at reading size.
+      expect(declared('.mark-line', 'font-size')).toBe('var(--font-size-sm)');
+      expect(declared('.mark-line', 'line-height')).toBe('var(--text-supporting-leading)');
+      expect(declared('.mark-line-text', 'min-width')).toBe('0');
+      expect(declared('.mark-line-text', 'overflow-wrap')).toBe('anywhere');
+      expect(declared('.plan', 'padding')).toBe('0');
+    });
+
+    it('tells plan steps apart by more than colour: a done one is ticked and struck through, the current one is ink', () => {
+      expect(declared('.plan .step', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.plan .step-in_progress', 'color')).toBe('var(--color-text-primary)');
+      expect(declared('.plan .step-done .mark-slot', 'color')).toBe('var(--color-text-success)');
+      expect(declared('.plan .step-done .mark-line-text', 'text-decoration')).toBe('line-through');
+      // Nothing in the plan pulses any more.
+      expect(CSS).not.toMatch(/\.plan[^{]*\{[^}]*animation/);
+    });
+
+    it.each(THEMES)("reads a done step's tick on the page (%s)", (theme) => {
+      const page = token('color-background-surface')[theme];
+      expect(contrast(paintToken('color-text-success', theme, page), page)).toBeGreaterThanOrEqual(4.5);
+    });
   });
 
   describe('the activity line of a chat turn', () => {
