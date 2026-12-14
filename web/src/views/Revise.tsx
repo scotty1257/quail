@@ -7,7 +7,7 @@ import type { Connection } from '../connection';
 import { setDraft } from '../draft';
 import {
   deleteQuestion,
-  EDITING_LINE,
+  editingLine,
   editPlan,
   leavesEdit,
   type Revising,
@@ -20,7 +20,7 @@ import {
   revisionsFor,
   submitRevision,
 } from '../revise';
-import { resendingSent } from '../sent';
+import { resendingSent, sentImages } from '../sent';
 import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
@@ -82,16 +82,17 @@ export function DeleteConfirm({
 
 /**
  * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: what Send
- * and Cancel do. Send is the composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which
- * message it is shows in the transcript, where its bubble is marked.
+ * and Cancel do, and that the message's images stay attached when it has any this page knows of. Send is the
+ * composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which message it is shows in the
+ * transcript, where its bubble is marked.
  */
-export function EditingBar({ onCancel }: { onCancel: () => void }): ReactNode {
+export function EditingBar({ onCancel, images = 0 }: { onCancel: () => void; images?: number }): ReactNode {
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
         <Icon icon={Pencil} />
       </span>
-      <span className="editing-bar-text">{EDITING_LINE}</span>
+      <span className="editing-bar-text">{editingLine(images)}</span>
       <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>
         Cancel
       </Button>
@@ -224,7 +225,13 @@ export function useRevisions({
     e.preventDefault();
     step({ type: 'cancel' });
   };
-  const bar = state.editing && <EditingBar onCancel={() => step({ type: 'cancel' })} />;
+  /** The editing bar, saying the message's images stay attached when this page sent it with some. */
+  const editingBar = () => {
+    const { editing, sessionId: id } = store.current;
+    if (!editing) return undefined;
+    const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
+    return <EditingBar images={images} onCancel={() => step({ type: 'cancel' })} />;
+  };
   return {
     actionsFor,
     /** Read when the page draws the composer; a getter, so a test driving the hook sees the state as it is now. */
@@ -232,7 +239,10 @@ export function useRevisions({
       return { onSend: store.current.editing ? sendEdit : undefined, onDraftChange };
     },
     onDockKeyDown,
-    bar,
+    /** Read when the page draws the dock; a getter, like `composer`. */
+    get bar() {
+      return editingBar();
+    },
     /** The block of the message being edited, which the transcript marks. */
     editing: state.editing?.id,
   };

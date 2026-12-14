@@ -162,6 +162,14 @@ describe('the line above the composer while a message is edited', () => {
     press('Cancel edit');
     expect(said).toEqual(['cancel']);
   });
+
+  it('says the message’s image stays attached when the page sent it with one', () => {
+    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {}, images: 1 }) as ReactNode);
+    expect(html).toContain('Its image stays attached.');
+    expect(renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {} }) as ReactNode)).not.toContain(
+      'attached',
+    );
+  });
 });
 
 describe('the bubble of the message being edited', () => {

@@ -7,6 +7,7 @@ import {
   EDIT_NO_IMAGES,
   EDITING_LINE,
   editEndsOn,
+  editingLine,
   editRefusal,
   REVISE_PENDING,
   REVISE_WHILE_BUSY,
@@ -134,6 +135,12 @@ describe('an edit in the composer', () => {
 
   it('says a message is being edited and what Send and Cancel do, without its number', () => {
     expect(EDITING_LINE).toBe('Editing your message. Send replaces it and what follows; Cancel leaves it as it was.');
+  });
+
+  it('says the message’s images stay attached, as the terminal’s /edit title does, when the page knows of any', () => {
+    expect(editingLine(0)).toBe(EDITING_LINE);
+    expect(editingLine(1)).toBe(`${EDITING_LINE} Its image stays attached.`);
+    expect(editingLine(3)).toBe(`${EDITING_LINE} Its images stay attached.`);
   });
 
   it('ends when the owner clears the box, but not when sending cleared it', () => {

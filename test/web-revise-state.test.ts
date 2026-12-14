@@ -480,6 +480,17 @@ describe('the revisions hook', () => {
       expect(afterReset('Fix the lexer')).toEqual(['PARSER']);
     });
 
+    it('says in the editing bar that the message’s image stays attached', () => {
+      withImage();
+      const d = drive();
+      expect(d.revisions.bar).toBeFalsy();
+      d.press('u1', 'edit');
+      expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).toContain('Its image stays attached.');
+      d.key('Escape');
+      d.press('u2', 'edit');
+      expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).not.toContain('attached');
+    });
+
     it('shows the image under a retried message', async () => {
       forgetSentImages('s1');
       rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });

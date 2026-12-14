@@ -141,6 +141,16 @@ export function editRefusal(text: string, images: readonly string[]): string | u
 export const EDITING_LINE = 'Editing your message. Send replaces it and what follows; Cancel leaves it as it was.';
 
 /**
+ * The editing line for a message with `images` attached, as the terminal's /edit title says it: the engine sends the
+ * edited message with the images it was first sent with. The page knows them only when it sent them itself; for a
+ * message sent from elsewhere it says nothing about images rather than guess.
+ */
+export function editingLine(images: number): string {
+  if (images <= 0) return EDITING_LINE;
+  return `${EDITING_LINE} Its image${images === 1 ? ' stays' : 's stay'} attached.`;
+}
+
+/**
  * Whether the composer's text ends the edit: the owner cleared the box. Sending clears it too, but that is the edit
  * going ahead, and a refused send puts the text back.
  */
