@@ -26,6 +26,7 @@ import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
 import { Shell } from './views/Shell';
 import { Enroll, SignIn } from './views/SignIn';
+import { useVoiceAvailable } from './voice/available';
 
 /** Defined only in the desktop app, where the page reaches the engine over a port and there is no sign-in. */
 const bridge = desktopBridge();
@@ -297,6 +298,7 @@ function Body({
   /** The Conversations page renamed or deleted a saved conversation. */
   savedChanged: () => void;
 }) {
+  const voice = useVoiceAvailable(connection);
   switch (route.page) {
     case 'conversation':
       return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
@@ -318,7 +320,7 @@ function Body({
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
-      return <SettingsPage request={request} desktop={bridge} />;
+      return <SettingsPage request={request} desktop={bridge} voice={voice} />;
     case 'health':
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':
@@ -332,7 +334,7 @@ function Body({
         </Page>
       );
     default:
-      return <HomePage request={request} onStart={open} desktop={bridge} />;
+      return <HomePage request={request} onStart={open} desktop={bridge} voice={voice} />;
   }
 }
 

@@ -126,6 +126,7 @@ export function HomePage({
   onStart,
   desktop,
   startMode = 'chat',
+  voice = false,
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
@@ -133,6 +134,8 @@ export function HomePage({
   desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
   /** The mode the picker starts on: a chat unless told otherwise. */
   startMode?: Mode;
+  /** The engine offers voice: the composer has its mic button (Talk needs a conversation, so it is not here). */
+  voice?: boolean;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>(startMode);
   const opening = useGreeting();
@@ -273,6 +276,7 @@ export function HomePage({
             footer={pickers}
             held={starting}
             onDraftChange={onDraftChange}
+            voice={voice}
           />
         </div>
         <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />

@@ -35,6 +35,7 @@ import {
 import type { FieldWithValue } from '../shapes';
 import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
+import { setReadAloud, useReadAloud } from '../voice/readaloud';
 import { ErrorLine, LoadError, type Loaded, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
@@ -631,6 +632,26 @@ export function ThemeSelector({ theme }: { theme: ThemeChoice }): ReactNode {
   );
 }
 
+/** What a search reads of the Read answers aloud switch. It has no config key: the choice is kept on this device. */
+export const READ_ALOUD_SETTING: Searchable = {
+  label: 'Read answers aloud',
+  key: '',
+  help: "Quail speaks each finished answer on this device, even outside Talk. Kept in this browser; the terminal's voice.speak is its own.",
+};
+
+/** The Read answers aloud switch, showing `on`; a change is stored on this device. */
+export function ReadAloudSwitch({ on }: { on: boolean }): ReactNode {
+  return (
+    <Switch
+      label={READ_ALOUD_SETTING.label}
+      description={READ_ALOUD_SETTING.help}
+      size="sm"
+      value={on}
+      onChange={(checked) => setReadAloud(checked)}
+    />
+  );
+}
+
 interface Devices {
   passkeys: { id: string; device: string; created: number; lastUsed: number | null }[];
   devices: { device: string; sessions: number; tokens: number; current: boolean }[];
@@ -792,13 +813,17 @@ export function SettingsPage({
   request,
   desktop,
   startQuery,
+  voice = false,
 }: {
   request: Request;
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo'>;
   startQuery?: string;
+  /** The engine offers voice: the Voice section, with Read answers aloud, shows. */
+  voice?: boolean;
 }): ReactNode {
   const [error, setError] = useState<string>();
   const theme = useThemeChoice();
+  const readAloud = useReadAloud();
   const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
   // The app has no passkeys or signed-in devices, so it asks /auth for nothing.
@@ -824,6 +849,16 @@ export function SettingsPage({
       </div>
     ),
   };
+  const voiceSection: PageSection = {
+    title: 'Voice',
+    items: [READ_ALOUD_SETTING],
+    keywords: 'speech speak read aloud talk microphone',
+    body: () => (
+      <div className="field-row field-block">
+        <ReadAloudSwitch on={readAloud} />
+      </div>
+    ),
+  };
   const engineSection: PageSection | undefined = desktop && {
     title: 'Engine',
     items: [],
@@ -843,7 +878,7 @@ export function SettingsPage({
         fields={fields.data ?? []}
         onSet={onSet}
         startQuery={startQuery}
-        before={[appearance]}
+        before={voice ? [appearance, voiceSection] : [appearance]}
         after={engineSection ? [engineSection] : deviceSections(devices, setError)}
         notice={
           <>

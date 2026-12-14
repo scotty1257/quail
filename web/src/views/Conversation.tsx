@@ -15,6 +15,9 @@ import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
+import { useVoiceAvailable } from '../voice/available';
+import { stopSpeaking, useSpeaking } from '../voice/speaker';
+import { useTalk } from '../voice/useTalk';
 import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
@@ -30,6 +33,7 @@ import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
 import { ViewerPane } from './Viewer';
+import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
  * One conversation: the egg in the corner, then the transcript, the composer and the status line. ChatLayout follows
@@ -99,6 +103,31 @@ export function Conversation({
     },
     Date.now(),
   );
+  const voice = useVoiceAvailable(connection);
+  const blocksNow = state?.transcript.blocks ?? [];
+  const talk = useTalk({
+    request: connection.request.bind(connection),
+    sessionId,
+    available: voice,
+    busy: state?.status.busy ?? false,
+    approvalWaiting: blocksNow.some((b) => b.kind === 'approval' && b.answer === undefined),
+    ended: state?.ended,
+    blocks: blocksNow,
+    caughtUp: state?.caughtUp ?? false,
+    onError: setError,
+  });
+  const speaking = useSpeaking();
+  // Escape stops speech wherever the focus is: in Talk it then listens, outside it just goes quiet.
+  useEffect(() => {
+    if (!speaking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (talk.phase === 'speaking') talk.interrupt();
+      else stopSpeaking();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [speaking, talk.phase, talk.interrupt]);
   const [hatched, setHatched] = useState<string>();
   const endedKey = state?.ended ? hatchKey(sessionId, state.ended.turnId) : undefined;
   const dropHatch = useCallback(() => setHatched(endedKey), [endedKey]);
@@ -214,6 +243,9 @@ export function Conversation({
                 onError={setError}
               />
               {revisions.bar}
+              <TalkStatus phase={talk.phase} level={talk.level} onInterrupt={talk.interrupt} />
+              {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
+              {voice && <VoiceAnnouncer text={talk.announcement} />}
               <Composer
                 connection={connection}
                 sessionId={sessionId}
@@ -222,6 +254,8 @@ export function Conversation({
                 onError={setError}
                 onSend={revisions.composer.onSend}
                 onDraftChange={revisions.composer.onDraftChange}
+                voice={voice}
+                talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
                 footer={
                   <StatusBar
                     status={state.status}

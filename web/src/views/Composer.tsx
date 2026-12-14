@@ -23,14 +23,18 @@ import {
   composerKey,
   composerPlaceholder,
   deliverLine,
+  dictationKey,
   holdFocus,
+  insertSpoken,
   mentionAt,
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
 import { filledImages, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
+import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
+import { MicButton, VoiceAnnouncer } from './Voice';
 
 interface Suggestion {
   value: string;
@@ -159,6 +163,14 @@ export function Attachments({
   );
 }
 
+/** What a screen reader hears as the mic button changes. */
+export const DICTATION_ANNOUNCEMENT: Record<DictationPhase, string> = {
+  idle: '',
+  starting: 'Opening the microphone.',
+  recording: 'Recording. Press Enter to stop, Escape to cancel.',
+  transcribing: 'Writing down what you said.',
+};
+
 /**
  * The send button's dip after `sends` sends: none before the first, then "a" and "b" by turns. The stylesheet gives
  * the two names one dip each, so a send restarts it even while the last one runs.
@@ -185,6 +197,8 @@ export function Composer({
   onSend,
   held = false,
   onDraftChange,
+  voice = false,
+  talk,
 }: {
   connection: Pick<Connection, 'request'>;
   /** The conversation it writes to; none on the home page. */
@@ -200,6 +214,10 @@ export function Composer({
   held?: boolean;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
   onDraftChange?: (text: string, images: string[]) => void;
+  /** The engine offers voice: the mic button shows. */
+  voice?: boolean;
+  /** The Talk switch, beside the mic, in a conversation. */
+  talk?: ReactNode;
 }): ReactNode {
   const [text, setText] = useState('');
   // What is attached, with each image's name and type; `images` is the same list as the bare base64 the engine takes.
@@ -225,6 +243,35 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   /** How many lines this composer has sent: the send button dips on each (see sendDip). */
   const [sends, setSends] = useState(0);
+  const dictation = useDictation({ request: connection.request, onText: insertWords, onError });
+
+  /** Dictated words go in at the caret, for editing before they are sent. */
+  function insertWords(words: string) {
+    const box = area.current;
+    setText((now) => {
+      const start = box?.selectionStart ?? now.length;
+      const end = box?.selectionEnd ?? now.length;
+      const next = insertSpoken(now, { start, end }, words);
+      requestAnimationFrame(() => {
+        box?.focus();
+        box?.setSelectionRange(next.caret, next.caret);
+      });
+      return next.value;
+    });
+  }
+
+  /** Enter and Escape belong to the recording while there is one, wherever the focus is in the composer. */
+  function onDictationKey(e: React.KeyboardEvent) {
+    const action = dictationKey(
+      { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
+      dictation.phase,
+    );
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (action === 'stop') dictation.stop();
+    else dictation.cancel();
+  }
 
   // A draft waiting for this composer: a suggested prompt is shown in the box, unsent; the first message home handed
   // to this conversation is sent at once, by the same path as Enter, so a failure leaves it here with this
@@ -384,7 +431,8 @@ export function Composer({
   }
 
   return (
-    <div className="composer">
+    // Enter and Escape reach a recording from the box or the mic button, so the keys are caught here.
+    <div className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
       {queue.length > 0 && (
         <ul className="queued" aria-label="Waiting to send">
           {queue.map((q, i) => (
@@ -482,10 +530,21 @@ export function Composer({
                 }
               }}
             />
+            {voice && (
+              <MicButton
+                phase={dictation.phase}
+                level={dictation.level}
+                seconds={dictation.seconds}
+                disabled={held}
+                onToggle={dictation.toggle}
+              />
+            )}
+            {voice && talk}
           </div>
         }
         footerActions={footer}
       />
+      {voice && <VoiceAnnouncer text={DICTATION_ANNOUNCEMENT[dictation.phase]} />}
       {viewed && (
         <ImageViewer
           image={viewed}

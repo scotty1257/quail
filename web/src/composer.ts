@@ -183,3 +183,36 @@ export function recalledFrom(
   const images = Array.isArray(reply.images) ? reply.images.filter((i): i is string => typeof i === 'string') : [];
   return { text: reply.text, images };
 }
+
+/**
+ * The box after dictated words land at the caret (or replace the selection), with a space on either side where they
+ * would otherwise run into a word, and where the caret goes: just after them, ready for editing.
+ */
+export function insertSpoken(
+  value: string,
+  selection: { start: number; end: number },
+  words: string,
+): { value: string; caret: number } {
+  const spoken = words.trim();
+  if (!spoken) return { value, caret: selection.end };
+  const before = value.slice(0, selection.start);
+  const after = value.slice(selection.end);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  const trail = after && !/^\s/.test(after) ? ' ' : '';
+  const inserted = `${lead}${spoken}${trail}`;
+  return { value: before + inserted + after, caret: before.length + lead.length + spoken.length };
+}
+
+/**
+ * What a key does while the mic button records: Enter stops and writes the words into the box, Escape throws the
+ * recording away. Nothing while the words are being written down, or with no recording.
+ */
+export function dictationKey(
+  e: { key: string; shiftKey: boolean; composing: boolean },
+  phase: 'idle' | 'starting' | 'recording' | 'transcribing',
+): 'stop' | 'cancel' | undefined {
+  if (e.composing || (phase !== 'recording' && phase !== 'starting')) return undefined;
+  if (e.key === 'Escape') return 'cancel';
+  if (e.key === 'Enter' && !e.shiftKey && phase === 'recording') return 'stop';
+  return undefined;
+}

@@ -4591,3 +4591,77 @@ li:hover > .message-meta > .message-actions {
 .view3d-window > .view3d {
   border-inline-start: none;
 }
+
+/*
+ * -- Voice: the composer's mic button and Talk switch, and the strip that says what Talk is doing.
+ *
+ * Recording, the mic button shows the live level as five pixel bars and a timer, in the accent so it reads as on.
+ * The Talk switch, when on, is filled in Covey's selected fill and drawn in the accent.
+ */
+.mic-recording {
+  color: var(--color-accent);
+}
+
+.mic-time {
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: var(--spacing-1);
+}
+
+.voice-level {
+  --quail-pixel: var(--spacing-0-5);
+  width: calc(var(--quail-pixel) * 9);
+  height: calc(var(--quail-pixel) * 8);
+  flex: none;
+}
+
+/* The mic button keeps Astryx's ghost look; its class is what the keyboard and the tests find it by. */
+.mic-button {
+  flex: none;
+}
+
+.talk-words {
+  min-width: 0;
+}
+
+.voice-level-lit {
+  fill: currentColor;
+}
+
+.voice-level-dim {
+  fill: currentColor;
+  opacity: 0.25;
+}
+
+.talk-on {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-accent);
+}
+
+/* The Talk strip above the composer: the small quail, the phase in words, and the level while it listens. */
+.talk-status {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2);
+  color: var(--color-text-secondary);
+  font: inherit;
+}
+
+.talk-listening {
+  color: var(--color-accent);
+}
+
+/* Speaking, the strip is a button that stops the speech: filled like a chip, so it reads as pressable. */
+button.talk-speaking {
+  border: 0;
+  background-color: var(--color-background-muted);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: start;
+}
+
+@media (hover: hover) {
+  button.talk-speaking:hover {
+    background-color: var(--color-overlay-pressed);
+  }
+}
