@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type { Config } from '../config';
 import { resolveVoice } from '../voice/dictate';
+import { resolveSpeech } from '../voice/tts';
 import type { Check } from './check';
 
 /**
@@ -24,5 +25,27 @@ export function voiceCheck(config: Pick<Config, 'voice'>): Check {
     name: 'Voice input',
     status: 'ok',
     detail: `ctrl+t · ${recorder} · ${basename(r.plan.whisper)} · ${basename(r.plan.model)}`,
+  };
+}
+
+/**
+ * Voice output (/say): the Kokoro model and voice. Informational when the model isn't downloaded, since `say` reads
+ * answers instead on a Mac, and the line gives the download. A wrong voice name or a ttsModel folder that isn't a
+ * Kokoro model is a warning: someone set it up and it never works.
+ */
+export function voiceOutputCheck(config: Pick<Config, 'voice'>): Check {
+  const v = config.voice;
+  if (v.engine === 'say') return { name: 'Voice output', status: 'ok', detail: 'macOS say ([voice] engine = "say")' };
+  const r = resolveSpeech(v);
+  if (r.ok) {
+    const speed = r.plan.speed === 1 ? '' : ` · speed ${r.plan.speed}`;
+    return { name: 'Voice output', status: 'ok', detail: `kokoro · ${r.plan.voice}${speed}` };
+  }
+  const fallback = process.platform === 'darwin' ? ', answers are read with macOS say' : '';
+  const configured = Boolean(v.ttsModel) || r.message.startsWith('[voice] name');
+  return {
+    name: 'Voice output',
+    status: configured ? 'warn' : 'ok',
+    detail: configured ? r.message : `not set up${fallback} — ${r.message}`,
   };
 }

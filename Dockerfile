@@ -29,8 +29,8 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NAT
   && strip build/bin/whisper-cli
 
 # The voice models, each checked against its SHA-256: whisper's English base model (speech to text) and Kokoro int8
-# (text to speech). Kokoro keeps only what sherpa-onnx 2.x reads for English: it ignores espeak-ng-data and dataDir,
-# and the zh lexicon, fst rules and dict are for Chinese.
+# (text to speech). Kokoro keeps what sherpa-onnx 1.x reads for English: the lexicons, and espeak-ng-data for the
+# words they lack (numbers, plurals, names); the zh lexicon, fst rules and dict are for Chinese.
 FROM node:22-slim AS voice
 ARG WHISPER_MODEL_SHA256=a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
 ARG KOKORO_SHA256=72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653
@@ -47,6 +47,7 @@ RUN curl -fL -o ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/re
     kokoro-int8-multi-lang-v1_0/model.int8.onnx kokoro-int8-multi-lang-v1_0/voices.bin \
     kokoro-int8-multi-lang-v1_0/tokens.txt kokoro-int8-multi-lang-v1_0/lexicon-us-en.txt \
     kokoro-int8-multi-lang-v1_0/lexicon-gb-en.txt kokoro-int8-multi-lang-v1_0/LICENSE \
+    kokoro-int8-multi-lang-v1_0/espeak-ng-data \
   && rm kokoro.tar.bz2
 
 # Run: production dependencies, the built dist/ and the entry script, as a user that owns nothing but /data.

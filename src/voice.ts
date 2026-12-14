@@ -1,57 +1,196 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Config } from './config';
+import { shutdown as quailShutdown, type Shutdown } from './shutdown';
+import { findExecutable } from './voice/dictate';
+import { speakable } from './voice/speakable';
+import {
+  KOKORO_VOICES,
+  kokoroSpeed,
+  resolveSpeech,
+  type Speech,
+  type SpeechPlan,
+  speechChunks,
+  synthesize,
+  warmSpeech,
+  wavBytes,
+} from './voice/tts';
 
-/** Turn a Markdown answer into something worth hearing: no code, links read as their text, no markup. */
-export function speakable(md: string, max = 2000): string {
-  let t = md
-    .replace(/```[\s\S]*?```/g, ' (code omitted) ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, 'a link')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '')
-    .replace(/^\s*\d+\.\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/^\s*\|?[-:| ]+\|[-:| ]*$/gm, '')
-    .replace(/\|/g, ', ')
-    .replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, '$2')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{2,}/g, '\n')
-    .trim();
-  if (t.length > max) {
-    const cut = t.slice(0, max);
-    const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
-    t = (end > max / 2 ? cut.slice(0, end + 1) : cut) + ' … The rest is on screen.';
-  }
-  return t;
+export { speakable };
+
+type VoiceConfig = Config['voice'];
+
+/** What `speak` uses; tests pass a fake synthesizer so they never load the model. */
+export interface SpeakDeps {
+  synthesize?: (plan: SpeechPlan, text: string, o: { signal?: AbortSignal }) => Promise<Speech>;
+  platform?: NodeJS.Platform;
+  shutdown?: Shutdown;
 }
 
-let current: ChildProcess | undefined;
+/** sox `play` reading raw 16-bit mono PCM from stdin, so nothing touches the disk. */
+export function playArgs(sampleRate: number): string[] {
+  return ['-q', '-t', 'raw', '-r', String(sampleRate), '-e', 'signed-integer', '-b', '16', '-c', '1', '-'];
+}
 
-/** Stop whatever is being read out. */
+/** say's default rate in words per minute, which a Kokoro speed of 1 matches. */
+const SAY_WPM = 175;
+
+/**
+ * Arguments for macOS `say`. With engine = say, name is a say voice and rate words per minute (below 50 means the
+ * system rate, since the default rate of 1 is a Kokoro speed). Falling back from Kokoro, its voice names mean nothing
+ * to say, and the speed becomes words per minute.
+ */
+export function sayArgs(v: VoiceConfig): string[] {
+  if (v.engine === 'say') {
+    const voice = v.name && !KOKORO_VOICES.includes(v.name) ? ['-v', v.name] : [];
+    return [...voice, ...(v.rate >= 50 ? ['-r', String(Math.round(v.rate))] : [])];
+  }
+  const speed = kokoroSpeed(v.rate);
+  return speed === 1 || speed > 4 ? [] : ['-r', String(Math.round(SAY_WPM * speed))];
+}
+
+/** The answer being read: stopping aborts it, and `done` settles once its player has exited. */
+interface Reading {
+  stop: AbortController;
+  done: Promise<void>;
+}
+
+let reading: Reading | undefined;
+
+/** Stop whatever is being read out: the player at once, and the chunks still to come. */
 export function stopSpeaking() {
-  current?.kill();
-  current = undefined;
+  reading?.stop.abort();
+  reading = undefined;
 }
 
-/** Read text aloud with macOS `say` (a new answer interrupts the previous one). Returns false where it can't. */
-export function speak(text: string, o: { voice?: string; rate?: number } = {}): boolean {
-  if (process.platform !== 'darwin' || !text.trim()) return false;
-  stopSpeaking();
-  const args = [...(o.voice ? ['-v', o.voice] : []), ...(o.rate ? ['-r', String(o.rate)] : [])];
-  try {
-    const child = spawn('say', args, { stdio: ['pipe', 'ignore', 'ignore'] });
-    child.on('error', () => {});
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(text);
+/** Settles when the answer being read has finished or stopped (for tests and scripts). */
+export function speechSettled(): Promise<void> {
+  return reading?.done ?? Promise.resolve();
+}
+
+/** Run `bin` and settle when it exits; `signal` kills it. stdin gets `input` when given. */
+function run(bin: string, args: string[], signal: AbortSignal, input?: Buffer | string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    let child: ChildProcess;
+    try {
+      child = spawn(bin, args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'ignore', 'ignore'] });
+    } catch {
+      return resolve();
+    }
+    const kill = () => child.kill('SIGTERM');
+    signal.addEventListener('abort', kill, { once: true });
+    child.on('error', () => resolve());
     child.on('exit', () => {
-      if (current === child) current = undefined;
+      signal.removeEventListener('abort', kill);
+      resolve();
     });
-    current = child;
-    return true;
-  } catch {
-    return false;
+    child.stdin?.on('error', () => {});
+    if (input !== undefined) child.stdin?.end(input);
+  });
+}
+
+/** A way to play one chunk, or undefined when there is none: sox `play` from stdin, else `afplay` from a temp WAV. */
+function player(sd: Shutdown): ((s: Speech, signal: AbortSignal) => Promise<void>) | undefined {
+  const play = findExecutable('play');
+  if (play) {
+    return (s, signal) =>
+      run(play, playArgs(s.sampleRate), signal, Buffer.from(s.pcm.buffer, s.pcm.byteOffset, s.pcm.byteLength));
   }
+  const afplay = findExecutable('afplay');
+  if (!afplay) return undefined;
+  return async (s, signal) => {
+    if (signal.aborted) return;
+    // A temp WAV holds speech made from the user's answer: removed when played, or at shutdown if quail quits first.
+    const dir = mkdtempSync(join(tmpdir(), 'quail-speech-'));
+    const remove = () => rmSync(dir, { recursive: true, force: true });
+    const unguard = sd.onShutdown(remove);
+    try {
+      const wav = join(dir, 'chunk.wav');
+      writeFileSync(wav, wavBytes(s.pcm, s.sampleRate));
+      await run(afplay, [wav], signal);
+    } finally {
+      unguard();
+      remove();
+    }
+  };
+}
+
+/** Read `text` with macOS `say`; false where there is no `say`. */
+function sayAloud(text: string, v: VoiceConfig, signal: AbortSignal, platform: NodeJS.Platform): Promise<void> | false {
+  const say = platform === 'darwin' ? findExecutable('say') : undefined;
+  if (!say || !text.trim()) return false;
+  return run(say, sayArgs(v), signal, text);
+}
+
+/**
+ * Read the chunks with Kokoro: chunk N+1 is made while chunk N plays. When the first chunk can't be made (the model
+ * failed to load), the answer is read with `say` instead.
+ */
+async function readWithKokoro(
+  plan: SpeechPlan,
+  markdown: string,
+  v: VoiceConfig,
+  play: (s: Speech, signal: AbortSignal) => Promise<void>,
+  make: NonNullable<SpeakDeps['synthesize']>,
+  signal: AbortSignal,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  const chunks = speechChunks(markdown);
+  const made = (i: number) => {
+    const p = make(plan, chunks[i], { signal });
+    p.catch(() => {}); // a chunk made ahead and then not needed must not be an unhandled rejection
+    return p;
+  };
+  let next: Promise<Speech> | undefined = made(0);
+  for (let i = 0; next && !signal.aborted; i++) {
+    let speech: Speech;
+    try {
+      speech = await next;
+    } catch {
+      if (i === 0 && !signal.aborted) await (sayAloud(speakable(markdown), v, signal, platform) || undefined);
+      return;
+    }
+    if (signal.aborted) return;
+    next = i + 1 < chunks.length ? made(i + 1) : undefined;
+    if (speech.pcm.length) await play(speech, signal);
+  }
+}
+
+/** Start loading the Kokoro voice in the background when it resolves (about half a second, once). */
+export function prepareSpeech(v: VoiceConfig): void {
+  const r = resolveSpeech(v);
+  if (r.ok) warmSpeech(r.plan);
+}
+
+/**
+ * Read an answer aloud: with the Kokoro voice when its model resolves (and there is a player), else with macOS `say`.
+ * A new answer interrupts the previous one. Returns false where nothing can speak, or for an answer with nothing to
+ * say. It never throws: speech is best-effort and must not stop a turn.
+ */
+export function speak(markdown: string, v: VoiceConfig, deps: SpeakDeps = {}): boolean {
+  const platform = deps.platform ?? process.platform;
+  stopSpeaking();
+  const chunks = speechChunks(markdown);
+  if (!chunks.length) return false;
+  const stop = new AbortController();
+  const resolved = resolveSpeech(v);
+  const play = resolved.ok ? player(deps.shutdown ?? quailShutdown) : undefined;
+  let done: Promise<void> | false;
+  if (resolved.ok && play) {
+    done = readWithKokoro(resolved.plan, markdown, v, play, deps.synthesize ?? synthesize, stop.signal, platform);
+  } else {
+    done = sayAloud(speakable(markdown), v, stop.signal, platform);
+  }
+  if (!done) return false;
+  const r: Reading = { stop, done: done.catch(() => {}) };
+  reading = r;
+  void r.done.then(() => {
+    if (reading === r) reading = undefined;
+  });
+  return true;
 }
 
 /** AppleScript string literal. */

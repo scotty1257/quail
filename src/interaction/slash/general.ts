@@ -10,7 +10,8 @@ import { renderPlan } from '../../tools/plan';
 import { killJob, listJobs } from '../../tools/shell';
 import { searchProvider } from '../../tools/web';
 import { tildify } from '../../util/format';
-import { stopSpeaking } from '../../voice';
+import { prepareSpeech, stopSpeaking } from '../../voice';
+import { resolveSpeech } from '../../voice/tts';
 import { sessionTitle } from '../text';
 
 import { type CommandContext, wantedOn } from './host';
@@ -58,15 +59,22 @@ export function cmdSay(ctx: CommandContext) {
     stopSpeaking();
     return;
   }
-  if (process.platform !== 'darwin') return notice('/say uses macOS `say`, which is not available here', 'warn');
+  const speech = resolveSpeech(s.config.voice);
+  if (!speech.ok && process.platform !== 'darwin') return notice(speech.message, 'warn');
   s.config.voice.speak = !s.config.voice.speak;
-  if (!s.config.voice.speak) stopSpeaking();
-  notice(
-    s.config.voice.speak
-      ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off`
-      : 'Stopped reading answers aloud',
-    'ok',
-  );
+  if (!s.config.voice.speak) {
+    stopSpeaking();
+    return notice('Stopped reading answers aloud', 'ok');
+  }
+  // Load Kokoro now (about half a second), so the first answer read aloud doesn't wait for it.
+  prepareSpeech(s.config.voice);
+  const controls = '/say stop silences one, /say turns it off';
+  if (speech.ok) return notice(`Reading answers aloud with Kokoro (${speech.plan.voice}) — ${controls}`, 'ok');
+  if (s.config.voice.engine === 'say') {
+    const voice = s.config.voice.name ? ` (${s.config.voice.name})` : '';
+    return notice(`Reading answers aloud with macOS say${voice} — ${controls}`, 'ok');
+  }
+  notice(`Reading answers aloud with macOS say — ${controls}. For the Kokoro voice: ${speech.message}`, 'ok');
 }
 
 export function cmdOutput(ctx: CommandContext) {

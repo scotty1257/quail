@@ -24,12 +24,13 @@ The image carries everything voice needs, so the browser's mic button and Talk m
 
 - `/usr/local/bin/whisper-cli`: whisper.cpp v1.9.6 built for a generic x86-64 CPU (AVX2), one static binary.
 - `/app/voice/ggml-base.en.bin`: whisper's English base model (148 MB), for speech to text.
-- `/app/voice/kokoro-int8-multi-lang-v1_0/`: the Kokoro int8 voice (155 MB, English lexicons only), for text to
-  speech through `sherpa-onnx-node`, whose linux-x64 package (36 MB) ships its own onnxruntime.
+- `/app/voice/kokoro-int8-multi-lang-v1_0/`: the Kokoro int8 voice (174 MB: the English lexicons and
+  espeak-ng-data for words they lack), for text to speech through `sherpa-onnx-node`, whose linux-x64 package (33 MB)
+  ships its own onnxruntime.
 - `QUAIL_VOICE_DIR=/app/voice` points quail there, off the volume: a deploy updates the models and they take no
   volume space.
 
-Together they add about 340 MB to the image (estimated from the file sizes: the image hasn't been built on the
+Together they add about 355 MB to the image (estimated from the file sizes: the image hasn't been built on the
 Mac, which has no Docker). Both model downloads are checked against a SHA-256 in the Dockerfile, so a changed or
 failed download fails the build.
 

@@ -115,15 +115,21 @@ export interface Config {
     preserveScrollback: boolean;
   };
   /**
-   * Read answers aloud with macOS `say` (toggle with /say). name: a `say -v` voice (empty = system voice); rate: words
-   * per minute (0 = default). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and transcribes locally
+   * Read answers aloud (toggle with /say). engine: kokoro (the neural Kokoro voice, made on this machine with
+   * sherpa-onnx from the model in ttsModel, empty = kokoro-int8-multi-lang-v1_0 in the voice folder, on `threads` CPU
+   * threads) or say (macOS `say`, also the fallback when Kokoro isn't installed). With kokoro, name is a Kokoro voice
+   * (af_heart) and rate a speed (1 = normal); with say, name is a `say -v` voice and rate words per minute (below 50 =
+   * the system rate). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and transcribes locally
    * with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or whisper-cpp on PATH),
    * model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops itself after maxSeconds.
    */
   voice: {
     speak: boolean;
+    engine: 'kokoro' | 'say';
     name: string;
     rate: number;
+    ttsModel: string;
+    threads: number;
     input: boolean;
     recorder: 'auto' | 'sox' | 'ffmpeg';
     whisper: string;
@@ -307,8 +313,11 @@ export const DEFAULTS: Config = {
   },
   voice: {
     speak: false,
-    name: '',
-    rate: 0,
+    engine: 'kokoro',
+    name: 'af_heart',
+    rate: 1,
+    ttsModel: '',
+    threads: 4,
     input: true,
     recorder: 'auto',
     whisper: '',
@@ -590,10 +599,13 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # background = "auto"  # auto (ask the terminal) | dark | light: picks a readable palette
 # preserveScrollback = true # inline mode: a resize keeps your earlier scrollback (false = wipe it, no repeated transcript)
 
-[voice]                        # macOS: read answers aloud (/say toggles it)
+[voice]                        # read answers aloud (/say toggles it)
 # speak = false
-# name = ""            # a voice from: say -v '?'  (empty = the system voice)
-# rate = 0             # words per minute; 0 = default
+# engine = "kokoro"    # kokoro (a neural voice made on this machine) | say (macOS say; also the fallback)
+# name = "af_heart"    # kokoro: af_heart, am_adam, bf_emma, bm_george… (a wrong name lists them) | say: say -v '?'
+# rate = 1             # kokoro: speed, 0.5–2 (1 = normal) | say: words per minute (below 50 = the system rate)
+# ttsModel = ""        # Kokoro model folder (empty = ~/.local/share/quail/voice/kokoro-int8-multi-lang-v1_0)
+# threads = 4          # CPU threads Kokoro uses (try 2 on a small shared CPU)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)
 # input = true         # false turns ctrl+t off
 # recorder = "auto"    # auto | sox (rec) | ffmpeg

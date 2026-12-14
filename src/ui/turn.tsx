@@ -5,7 +5,7 @@ import { shellContext } from '../attachments';
 import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import type { PlanStep, Risk } from '../tools/registry';
-import { speak, speakable } from '../voice';
+import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, ToolLine } from './components';
 import { truncateEnd } from './graphemes';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
@@ -169,6 +169,8 @@ export function useTurn({
 
     let text$ = '';
     let spoken = ''; // this turn's last answer, for /say
+    // Load the voice while the model thinks, so reading the answer doesn't wait for it (once per session).
+    if (s.config.voice.speak) prepareSpeech(s.config.voice);
     let thinking$ = '';
     let thinkStart = 0;
     let thoughtCommitted = false;
@@ -305,8 +307,7 @@ export function useTurn({
             break;
         }
       }
-      if (s.config.voice.speak && spoken)
-        speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
+      if (s.config.voice.speak && spoken) speak(spoken, s.config.voice);
       const wall = (Date.now() - turnStarted) / 1000;
       setLastStats((p) => ({ tps: p?.tps ?? 0, wall }));
       if (tokens)

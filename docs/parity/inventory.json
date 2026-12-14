@@ -947,6 +947,20 @@
     }
   },
   {
+    "id": "config:voice.engine",
+    "kind": "config",
+    "label": "voice.engine",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:voice.input",
     "kind": "config",
     "label": "voice.input",
@@ -996,6 +1010,34 @@
     "web": {
       "status": "not-in-browser",
       "reason": "Reads answers aloud with macOS say."
+    }
+  },
+  {
+    "id": "config:voice.threads",
+    "kind": "config",
+    "label": "voice.threads",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:voice.ttsModel",
+    "kind": "config",
+    "label": "voice.ttsModel",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
     }
   },
   {

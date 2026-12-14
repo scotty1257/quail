@@ -1,3 +1,5 @@
+import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from './voice/tts';
+
 /**
  * Config validation: unknown keys (with a "did you mean"), wrong types and bad enum values. Problems are
  * reported, and a value of the wrong type is dropped so the default applies instead of crashing later.
@@ -25,6 +27,7 @@ const ENUMS: Record<string, string[]> = {
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],
   'voice.recorder': ['auto', 'sox', 'ffmpeg'],
+  'voice.engine': ['kokoro', 'say'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };
@@ -35,12 +38,14 @@ const RANGES: Record<string, [number, number]> = {
   'compaction.cooldownSteps': [0, 1000],
   'ui.notifyAfter': [0, 86_400],
   'voice.maxSeconds': [1, 600],
+  'voice.threads': [1, 16],
+  'voice.rate': [0, 500],
   maxSteps: [1, 10_000],
   'local.port': [1, 65_535],
 };
 
 /** Numbers that count something, so 2.5 steps is as wrong as -2. */
-const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port']);
+const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port', 'voice.threads']);
 
 /** Lists that become command-line arguments, so every item must be a string. */
 const STRING_LISTS = new Set(['local.args']);
@@ -203,6 +208,7 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
   };
   walk(raw, defaults, '');
   checkCompactionThresholds(raw, defaults, issues);
+  checkVoiceOutput(raw, defaults, issues);
   return issues;
 }
 
@@ -237,4 +243,43 @@ function checkCompactionThresholds(
     message: `must be above compaction.target (${target}); using the default (${def.trigger})`,
   });
   delete user.trigger;
+}
+
+/**
+ * `[voice] name` and `rate` mean different things for each engine, so they are checked after the walk, against the
+ * effective engine. With kokoro, rate is a speed (0.5–2, or 0 for normal) and name must be a Kokoro voice; with say,
+ * name is any say voice and rate is words per minute, where a value below 50 is taken as "the system rate" (so the
+ * Kokoro default of 1 works too), but one that looks meant as words per minute and is far too slow is reported.
+ */
+function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string, unknown>, issues: ConfigIssue[]) {
+  const user = raw.voice;
+  if (!isObj(user)) return;
+  const def = defaults.voice as { engine: string; rate: number; name: string };
+  const engine = (user.engine ?? def.engine) as string;
+  const rate = user.rate as number | undefined;
+  if (engine === 'kokoro') {
+    if (rate !== undefined && rate !== 0 && (rate < 0.5 || rate > 2)) {
+      issues.push({
+        path: 'voice.rate',
+        message: `${rate} is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal); using ${def.rate}`,
+      });
+      delete user.rate;
+    }
+    const name = user.name as string | undefined;
+    if (name && !KOKORO_VOICES.includes(name)) {
+      issues.push({
+        path: 'voice.name',
+        message: `"${name}" is not a Kokoro voice: use one of ${KOKORO_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_KOKORO_VOICE}"`,
+      });
+      delete user.name;
+    }
+    return;
+  }
+  if (rate !== undefined && rate > 2 && rate < 50) {
+    issues.push({
+      path: 'voice.rate',
+      message: `${rate} is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate; using the system rate`,
+    });
+    delete user.rate;
+  }
 }

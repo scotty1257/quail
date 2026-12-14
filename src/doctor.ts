@@ -9,7 +9,7 @@ import { screenCheck } from './doctor/screen';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
 import { skillsCheck } from './doctor/skills';
 import { cloudChecks, gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
-import { voiceCheck } from './doctor/voice';
+import { voiceCheck, voiceOutputCheck } from './doctor/voice';
 
 /**
  * `quail doctor` and /doctor: everything quail depends on, one check per line. Each group of checks is a module under
@@ -39,6 +39,7 @@ export async function runDoctor(
     ...sandboxChecks(config),
     webSearchCheck(config),
     voiceCheck(config),
+    voiceOutputCheck(config),
     ...[desktopEnvCheck()].filter((c) => c !== undefined),
     await screenCheck(process.platform, o.progress),
     terminalCheck(config, o.tty ?? process.stdout),
