@@ -75,7 +75,16 @@ export const methodSchemas = {
   'turn.interrupt': z.strictObject({ sessionId }),
   /** Auto mode on or off, the terminal's shift+tab. */
   'session.setAuto': z.strictObject({ sessionId, auto: z.boolean() }),
-  'queue.recall': z.strictObject({ sessionId }),
+  /**
+   * A queued message back to the composer: the newest (↑), or the one named by both its place (`index`, oldest first)
+   * and its words (`text`, what the client saw there), to edit or drop. The queue moves as turns start, so the engine
+   * takes that message where it went, or nothing once it is no longer queued. Half a name is refused: a place alone
+   * would take whichever message sits there now, and words alone the newest.
+   */
+  'queue.recall': z.union([
+    z.strictObject({ sessionId }),
+    z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
+  ]),
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   'command.list': z.strictObject({}),
   'command.invoke': z.strictObject({ sessionId, line: z.string() }),

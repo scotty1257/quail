@@ -303,7 +303,7 @@ export class SessionHost {
       case 'decision.answer':
         return this.decide(live.session.id, frame.params);
       case 'queue.recall':
-        return this.recall(live);
+        return this.recall(live, 'index' in frame.params ? frame.params : undefined);
       case 'command.invoke':
         return this.invoke(live, frame.params.line);
       case 'prompt.answer':
@@ -503,10 +503,19 @@ export class SessionHost {
     turn.done = this.runTurn(live, turn, input);
   }
 
-  /** The newest queued message comes back to the composer (the terminal's ↑ on a queued message). */
-  private recall(live: Live): Served {
-    const input = live.queue.pop();
-    if (input === undefined) return ok({ text: null });
+  /**
+   * A queued message comes back to the composer: the newest (the terminal's ↑ on a queued message), or the one the
+   * client names by its place and its words, to edit or to drop. The queue only loses messages from its front (a turn
+   * starts) or by a recall, so a message the client saw at `index` is there or before it; the nearest with its words
+   * is the one, and none at all means it has gone to quail already.
+   */
+  private recall(live: Live, at?: QueuedName): Served {
+    const index = queuedAt(
+      live.queue.map((q) => q.text),
+      at,
+    );
+    if (index === undefined) return ok({ text: null });
+    const [input] = live.queue.splice(index, 1);
     return ok({ text: input.text, ...(input.images ? { images: input.images } : {}) }, () => this.queueChanged(live));
   }
 
@@ -1018,6 +1027,21 @@ function mustWait(live: Live, cmd: string): string {
   const wait = 'Wait for it to finish, or press Stop.';
   if (cmd === command) return `quail is already ${doing}. ${wait}`;
   return `${cmd} has to wait until quail has ${done}. ${wait}`;
+}
+
+/** A queued message as a client names it: its place in the queue when the client saw it, and its words. */
+type QueuedName = { index: number; text: string };
+
+/**
+ * Where in the queue `queue.recall` takes from: the newest message when the client names none; else the message
+ * with the words it saw at `index`, at that place or the nearest before it, since the queue only shrinks from the
+ * front or by a recall. Undefined when there is no such message: it has gone to quail, or was taken already. Never
+ * another message that has come to sit at the place.
+ */
+export function queuedAt(queue: readonly string[], at?: QueuedName): number | undefined {
+  if (!at) return queue.length > 0 ? queue.length - 1 : undefined;
+  for (let i = Math.min(at.index, queue.length - 1); i >= 0; i--) if (queue[i] === at.text) return i;
+  return undefined;
 }
 
 /** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */

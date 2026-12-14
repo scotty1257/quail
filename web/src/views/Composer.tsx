@@ -2,7 +2,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Text } from '@astryxdesign/core/Text';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Plus, X } from 'lucide-react';
 import {
   type ClipboardEvent,
@@ -28,6 +28,7 @@ import {
   holdFocus,
   insertSpoken,
   mentionAt,
+  queuedRecall,
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
@@ -166,6 +167,50 @@ export function Attachments({
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The messages queued while quail works, above the box under a small label, first to go at the top. Pressing one
+ * puts it back in the box to edit; its ✕ drops it.
+ */
+export function QueuedMessages({
+  queue,
+  onEdit,
+  onRemove,
+}: {
+  queue: string[];
+  onEdit: (index: number) => void;
+  onRemove: (index: number) => void;
+}): ReactNode {
+  const labelId = useId();
+  if (!queue.length) return null;
+  return (
+    <div className="queued">
+      <p id={labelId} className="queued-label">
+        Queued, sends when quail is done
+      </p>
+      <ul className="queued-list" aria-labelledby={labelId}>
+        {queue.map((q, i) => (
+          // The queue holds words only, and the same words can wait twice: the place is the key.
+          <li key={i} className="queued-item">
+            <Tooltip content="Edit it in the box" hasHoverIndication={false}>
+              <button type="button" className="queued-edit pix-s" onClick={() => onEdit(i)}>
+                {q}
+              </button>
+            </Tooltip>
+            <IconButton
+              className="queued-remove"
+              variant="ghost"
+              size="sm"
+              label="Remove from the queue"
+              icon={<Icon icon={X} />}
+              onClick={() => onRemove(i)}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -546,6 +591,22 @@ export function Composer({
     if (back.images.length) addData(back.images, 'start');
   }
 
+  /**
+   * Takes back the queued message at `index`: to the box after anything already there, to edit and send again, or
+   * (`drop`) away with its images. The keyboard goes on in the box, since the pressed row leaves the page.
+   */
+  async function takeQueued(index: number, o: { drop?: boolean } = {}) {
+    const params = sessionId ? queuedRecall(sessionId, queue, index) : undefined;
+    if (!sessionId || !params) return;
+    const back = recalledFrom(await connection.request('queue.recall', params).catch(() => undefined));
+    area.current?.focus();
+    if (!back) return;
+    recalledSent(sessionId, back.text, back.images);
+    if (o.drop) return;
+    setText((now) => filledText(now, { text: back.text, append: true }));
+    if (back.images.length) addData(back.images, 'end');
+  }
+
   async function addImages(files: Iterable<File>) {
     const pictures = [...files].filter((f) => f.type.startsWith('image/'));
     if (!pictures.length || held) return;
@@ -613,15 +674,11 @@ export function Composer({
   return (
     // Enter and Escape reach a recording from the box or the mic button, so the keys are caught here.
     <div ref={anchor} className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
-      {queue.length > 0 && (
-        <ul className="queued" aria-label="Waiting to send">
-          {queue.map((q, i) => (
-            <li key={i}>
-              <Text type="supporting">{q}</Text>
-            </li>
-          ))}
-        </ul>
-      )}
+      <QueuedMessages
+        queue={queue}
+        onEdit={(i) => void takeQueued(i)}
+        onRemove={(i) => void takeQueued(i, { drop: true })}
+      />
       {menu !== 'none' && (
         <ComposerMenu
           id={menuId}

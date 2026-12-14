@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
-import { projectEvent, SessionHost } from '../src/desktop/host';
+import { projectEvent, queuedAt, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import { FrameTransport } from '../src/desktop/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
@@ -557,6 +557,31 @@ describe('session host', () => {
     await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
     expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'next']);
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
+  });
+
+  it('takes a queued message back by its place, finding it where it went, and nothing once it is not queued', async () => {
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    fake.script = [{ content: 'one two three four five', delayMs: 40 }, { content: 'second' }];
+    await submit(sessionId, 'first');
+    for (const text of ['next', 'later', 'last'])
+      await host.handle(request('turn.submit', { sessionId, text, queue: true }));
+    const recall = async (params: { index: number; text: string }) => {
+      const r = request('queue.recall', { sessionId, ...params });
+      await host.handle(r);
+      return replyFor(r.requestId);
+    };
+    // The middle one, named by its place and its words.
+    expect(await recall({ index: 1, text: 'later' })).toMatchObject({ ok: true, result: { text: 'later' } });
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['next', 'last'] });
+    // The queue moved since the client read it: the message named is found where it went, never the one now there.
+    expect(await recall({ index: 1, text: 'next' })).toMatchObject({ ok: true, result: { text: 'next' } });
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['last'] });
+    // One that is no longer queued takes nothing.
+    expect(await recall({ index: 0, text: 'later' })).toMatchObject({ ok: true, result: { text: null } });
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['last'] });
+    await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
+    expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'last']);
   });
 
   describe('a spoken message (turn.submit spoken, 1.5)', () => {
@@ -1339,5 +1364,27 @@ describe('session host: MCP prompts', () => {
     expect(reply).toMatchObject({ ok: false, error: { code: 'invalid' } });
     if (!reply.ok) expect(reply.error.message).toContain('Usage: /fake:greet <name> [style]');
     expect(controllers('turn.started')).toEqual([]);
+  });
+});
+
+describe('which queued message queue.recall takes', () => {
+  it('is the newest when none is named', () => {
+    expect(queuedAt(['a', 'b'])).toBe(1);
+    expect(queuedAt([])).toBeUndefined();
+  });
+
+  it('is the one named, where it went: at its place, or before it once messages ahead of it have gone to quail', () => {
+    expect(queuedAt(['a', 'b', 'c'], { index: 1, text: 'b' })).toBe(1);
+    expect(queuedAt(['b', 'c'], { index: 1, text: 'b' })).toBe(0);
+    expect(queuedAt(['c'], { index: 2, text: 'c' })).toBe(0);
+    // The same words twice: the nearest at or before the place, never a later one.
+    expect(queuedAt(['x', 'y', 'x'], { index: 1, text: 'x' })).toBe(0);
+  });
+
+  it('is none once the message named is no longer queued, never another in its place', () => {
+    expect(queuedAt(['c'], { index: 0, text: 'b' })).toBeUndefined();
+    expect(queuedAt(['a', 'c'], { index: 1, text: 'b' })).toBeUndefined();
+    expect(queuedAt([], { index: 0, text: 'b' })).toBeUndefined();
+    expect(queuedAt(['a'], { index: 3, text: 'b' })).toBeUndefined();
   });
 });

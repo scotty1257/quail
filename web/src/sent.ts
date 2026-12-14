@@ -135,8 +135,9 @@ export function forgetSend(state: SentState, id: number): SentState {
 }
 
 /**
- * Drops the queued send the engine handed back to the composer (`queue.recall`, the newest queued message): it will
- * not show, and its images are in the box again. The newest queued send with the same words and images is the one.
+ * Drops the queued send the engine handed back (`queue.recall`: the newest queued message, or one the owner pressed to
+ * edit or remove): it will not show, and its images are in the box again or gone with it. The newest queued send with
+ * the same words and images is the one.
  */
 export function recallSend(state: SentState, text: string, images: string[]): SentState {
   const same = (s: Send) => s.queued && s.text === text && s.images.join('\n') === images.join('\n');
@@ -302,7 +303,7 @@ export function rememberSent(sessionId: string, text: string, images: string[]):
   };
 }
 
-/** A queued message came back to the composer: its images are no longer on their way to a message. */
+/** A queued message came back to the composer or was removed: its images are no longer on their way to a message. */
 export function recalledSent(sessionId: string, text: string, images: string[]): void {
   update(sessionId, (state) => recallSend(state, text, images));
 }

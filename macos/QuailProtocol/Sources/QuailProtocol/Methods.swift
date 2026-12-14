@@ -36,7 +36,9 @@ enum Methods {
         "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],
         "turn.interrupt": [sessionId],
         "session.setAuto": [sessionId, req("auto", .bool)],
-        "queue.recall": [sessionId],
+        // The newest queued message, or the one at `index` (oldest first) whose words the client saw as `text`.
+        // Send both or neither: the zod schema refuses half a name, which this flat field list can't say.
+        "queue.recall": [sessionId, opt("index", .count), opt("text", .string)],
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         "command.list": [],
         "command.invoke": [sessionId, req("line", .string)],

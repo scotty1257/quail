@@ -129,7 +129,7 @@ describe('the composer markup', () => {
     expect(html).toContain('placeholder="Message Quail, / for commands"');
     expect(html).toContain('Mode and Project');
     expect(html).toMatch(/aria-label="Send/);
-    expect(html).not.toContain('Waiting to send');
+    expect(html).not.toContain('Queued, sends when quail is done');
   });
 
   it('holds while a conversation opens: the box is read-only, and send and attach are off', () => {
@@ -147,11 +147,25 @@ describe('the composer markup', () => {
     expect(free).not.toMatch(/<textarea[^>]*\sreadonly/i);
   });
 
-  it('lists the messages waiting to send', () => {
+  it('lists the messages waiting to send under a small label, each to press to edit, with a ✕ to remove it', () => {
     const html = composer({ queue: ['first', 'second'] });
-    expect(html).toContain('aria-label="Waiting to send"');
-    expect(html).toContain('first');
-    expect(html).toContain('second');
+    const label = /<p id="([^"]+)" class="queued-label">Queued, sends when quail is done<\/p>/.exec(html);
+    expect(label, html).not.toBeNull();
+    expect(html).toContain(`<ul class="queued-list" aria-labelledby="${label?.[1]}">`);
+    for (const text of ['first', 'second']) {
+      expect(html).toMatch(new RegExp(`<button type="button" class="queued-edit pix-s"[^>]*>${text}</button>`));
+    }
+    expect(
+      html.match(/<button [^>]*class="[^"]*\bqueued-remove\b[^"]*"[^>]*aria-label="Remove from the queue"/g),
+    ).toHaveLength(2);
+    expect(html).toContain('Edit it in the box');
+    // Above the box, as the queue runs: first to go at the top.
+    expect(html.indexOf('first')).toBeLessThan(html.indexOf('second'));
+    expect(html.indexOf('queued-list')).toBeLessThan(html.indexOf('<textarea'));
+  });
+
+  it('shows no queue when nothing waits', () => {
+    expect(composer({ queue: [] })).not.toContain('queued');
   });
 });
 

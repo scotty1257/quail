@@ -1136,6 +1136,17 @@ describe('the browser stylesheet', () => {
     expect(themeValue('quail-switch')).toBe('140ms');
   });
 
+  it('lists queued messages under a small muted label, each a pixel-cornered row on one line, cut with …', () => {
+    expect(declared('.queued-label', 'color')).toBe('var(--color-text-secondary)');
+    expect(declared('.queued-label', 'font-size')).toBe('var(--font-size-sm)');
+    expect(declared('.queued-edit', 'background-color')).toBe('var(--color-background-muted)');
+    expect(declared('.queued-edit', 'text-overflow')).toBe('ellipsis');
+    expect(declared('.queued-edit', 'white-space')).toBe('nowrap');
+    expect(declared('.queued-edit', 'min-width')).toBe('0');
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
+    expect(source).toContain('className="queued-edit pix-s"');
+  });
+
   it("labels the status line's auto switch in the muted type of the line's other words", () => {
     expect(declared('.auto-switch .astryx-switch-label', 'color')).toBe('var(--color-text-secondary)');
     expect(declared('.auto-switch .astryx-switch-label', 'font-weight')).toBe('var(--font-weight-normal)');

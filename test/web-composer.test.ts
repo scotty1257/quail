@@ -7,6 +7,7 @@ import {
   deliverLine,
   holdFocus,
   mentionAt,
+  queuedRecall,
   recalledFrom,
   sendLine,
   submitLine,
@@ -234,6 +235,16 @@ describe('a queued message recalled to the composer', () => {
       images: ['aGk=', 'aGkh'],
     });
     expect(recalledFrom({ text: 'plain' })).toEqual({ text: 'plain', images: [] });
+  });
+
+  it('is asked for by its place and its words when pressed, so the engine takes that one or none', () => {
+    expect(queuedRecall('s1', ['first', 'second', 'first'], 2)).toEqual({ sessionId: 's1', index: 2, text: 'first' });
+  });
+
+  it('is not asked for at a place the page shows nothing, which would name no message', () => {
+    expect(queuedRecall('s1', ['first'], 1)).toBeUndefined();
+    expect(queuedRecall('s1', [], 0)).toBeUndefined();
+    expect(queuedRecall('s1', ['first'], -1)).toBeUndefined();
   });
 
   it('is nothing when the queue was empty or the request failed', () => {

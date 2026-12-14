@@ -4306,14 +4306,64 @@ button.row-title:disabled {
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
+/*
+ * The messages queued while quail works, above the box: a small muted label, then each message as a row to press,
+ * which puts it back in the box, with a ✕ that drops it. A message shows on one line, cut with …; pressed, it is whole
+ * in the box. The row is a thing you press, so it has the small pixel corner (pix-s, which rings it inside its
+ * corners under the keyboard) on the chips' code-colour fill, a step up under a pointer.
+ */
 .queued {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.queued-label {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.queued-list {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-wrap: anywhere;
+}
+
+.queued-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.queued-edit {
+  flex: 1;
+  min-width: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border: 0;
+  background-color: var(--color-background-muted);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .queued-edit:hover {
+    background-color: var(--color-overlay-pressed);
+  }
+}
+
+.queued-remove {
+  flex: none;
 }
 
 /* The status line under the box: mode, model, auto and plan in a wrapping row. */

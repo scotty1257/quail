@@ -192,6 +192,21 @@ export function recalledFrom(
 }
 
 /**
+ * The `queue.recall` params for the queued message the owner pressed, to edit or to drop: its place and the words
+ * shown there. The queue moves as turns start, so the engine takes that message where it went, or none once it has
+ * gone to quail; never the one that happens to be at that place now. Undefined for a place the page shows no message
+ * at: a place without words would name no message, and the engine refuses it.
+ */
+export function queuedRecall(
+  sessionId: string,
+  queue: readonly string[],
+  index: number,
+): { sessionId: string; index: number; text: string } | undefined {
+  const text = queue[index];
+  return Number.isInteger(index) && index >= 0 && text !== undefined ? { sessionId, index, text } : undefined;
+}
+
+/**
  * The box after dictated words land at the caret (or replace the selection), with a space on either side where they
  * would otherwise run into a word, and where the caret goes: just after them, ready for editing.
  */

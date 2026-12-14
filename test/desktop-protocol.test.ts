@@ -201,6 +201,26 @@ describe('version', () => {
   });
 });
 
+describe('taking a queued message back', () => {
+  const ok = (params: unknown) =>
+    decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'queue.recall', params })).ok;
+
+  it('takes the newest, or one named by its place in the queue and its words', () => {
+    expect(ok({ sessionId: 's1' })).toBe(true);
+    expect(ok({ sessionId: 's1', index: 2, text: 'then commit it' })).toBe(true);
+    expect(ok({ sessionId: 's1', index: 0, text: '' })).toBe(true);
+    expect(ok({ sessionId: 's1', index: -1, text: 'x' })).toBe(false);
+    expect(ok({ sessionId: 's1', index: 1.5, text: 'x' })).toBe(false);
+    expect(ok({ sessionId: 's1', index: 0, text: 7 })).toBe(false);
+    expect(ok({ sessionId: 's1', index: 0, text: 'x', images: [] })).toBe(false);
+  });
+
+  it('refuses half a name: a place alone could take whichever message sits there now, words alone the newest', () => {
+    expect(ok({ sessionId: 's1', index: 1 })).toBe(false);
+    expect(ok({ sessionId: 's1', text: 'then commit it' })).toBe(false);
+  });
+});
+
 describe('the voice methods (1.5)', () => {
   const line = (method: string, params: unknown) =>
     JSON.stringify({ kind: 'request', requestId: 'r1', method, params });
