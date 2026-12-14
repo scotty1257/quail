@@ -19,6 +19,7 @@ import {
   activitySummary,
   asideIds,
   currentStep,
+  echoesPlan,
   foldActivity,
   turnMaps,
 } from '../activity';
@@ -53,14 +54,14 @@ export type { Answer } from './ApprovalCard';
  * neither leave an empty row nor part the tool calls either side of them:
  *
  * - a reply with no words (a step that only called tools), whose row would leave a gap under the message before it;
- * - a call of the plan tool that has not failed, whose row ("plan 4 steps · 0/4 done") only repeats the plan list
- *   drawn for it. A failed call stays, since the list shows nothing of a failure.
+ * - a call of the plan tool that only echoes the plan list drawn for its turn (see echoesPlan). A folded transcript
+ *   has left these out already, so here `blocks` is the whole transcript, which holds the turn's list.
  */
 export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   const out: (Block | ToolBlock[])[] = [];
   for (const block of blocks) {
     if (block.kind === 'assistant' && block.text.trim() === '') continue;
-    if (block.kind === 'tool' && block.name === 'plan' && block.state !== 'error') continue;
+    if (echoesPlan(block, blocks)) continue;
     const last = out.at(-1);
     if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
     else out.push(block.kind === 'tool' ? [block] : block);

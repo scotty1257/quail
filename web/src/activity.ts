@@ -48,6 +48,30 @@ type Reply = Extract<Block, { kind: 'assistant' }>;
 const isReply = (block: Block): block is Reply => block.kind === 'assistant';
 
 /**
+ * Whether a block is a call of the plan tool that only echoes the plan list drawn for its turn: a call named `plan`
+ * that has not failed, in a turn that has a plan block among `blocks` (the turn's, or the whole transcript's). Its
+ * row ("plan 4 steps · 0/4 done") would only repeat the list, so it is neither a row of the transcript nor a step of
+ * a folded line. A failed call stays, since the list shows nothing of a failure, and so does a call in a turn with no
+ * plan list: there it may be an MCP server's tool of that name, in a mode with no plan tool of quail's own.
+ */
+export function echoesPlan(block: Block, blocks: readonly Block[]): boolean {
+  if (block.kind !== 'tool' || block.name !== 'plan' || block.state === 'error') return false;
+  return blocks.some((b) => b.kind === 'plan' && b.turnId === block.turnId);
+}
+
+/**
+ * A reply with no words whose only calls were of the plan tool, in a turn with a plan list: it led to nothing but
+ * calls that echo the list (echoesPlan), so it is no step either. A live reply that only calls tools is a block of
+ * its own, and as a step it would give a turn that only planned a line with nothing in it.
+ */
+const onlyPlans = (block: Block, turn: readonly Block[]): boolean =>
+  isReply(block) &&
+  block.text.trim() === '' &&
+  block.toolCalls.length > 0 &&
+  block.toolCalls.every((name) => name === 'plan') &&
+  turn.some((b) => b.kind === 'plan');
+
+/**
  * A reply with something of its own to read. The note the engine ends an interrupted reply with does not count: a
  * conversation reopened from its save has that note as a reply of its own after the tool call that was cut off.
  */
@@ -102,17 +126,20 @@ export function asideIds(blocks: Block[], live = false): Set<string> {
  * The transcript with each turn's steps folded into one activity line, placed where the turn's first step was.
  * Thoughts and tool calls are always steps; a reply is one when it is an aside before a tool call (see asidesOf).
  * Everything else keeps its place: the owner's message, the answer (also one that called a tool), and the rows that
- * are never folded (an approval card, a notice, the plan, compaction, an escalation). A turn with no steps is
- * returned as it is. `live` says a turn is running, which can only be the newest.
+ * are never folded (an approval card, a notice, the plan, compaction, an escalation). A call that only echoes the
+ * plan list is left out altogether (see echoesPlan), with the reply that made it when that reply did nothing else.
+ * A turn with no steps is returned as it is. `live` says a turn is running, which can only be the newest.
  */
 export function foldActivity(blocks: Block[], live = false): (Block | Activity)[] {
   const all = turns(blocks);
   return all.flatMap((turn, t) => {
     const latest = t === all.length - 1;
     const asides = asidesOf(turn, live && latest);
-    const isStep = (b: Block): b is Step => b.kind === 'thinking' || b.kind === 'tool' || asides.includes(b as Reply);
+    const leftOut = (b: Block) => echoesPlan(b, turn) || onlyPlans(b, turn);
+    const isStep = (b: Block): b is Step =>
+      !leftOut(b) && (b.kind === 'thinking' || b.kind === 'tool' || asides.includes(b as Reply));
     const steps = turn.filter(isStep);
-    if (steps.length === 0) return turn;
+    if (steps.length === 0) return turn.filter((b) => !leftOut(b));
     const lastStep = turn.lastIndexOf(steps[steps.length - 1]);
     const activity: Activity = {
       kind: 'activity',
@@ -126,7 +153,7 @@ export function foldActivity(blocks: Block[], live = false): (Block | Activity)[
     const rows: (Block | Activity)[] = [];
     for (const block of turn) {
       if (block === steps[0]) rows.push(activity);
-      else if (!isStep(block)) rows.push(block);
+      else if (!isStep(block) && !leftOut(block)) rows.push(block);
     }
     return rows;
   });

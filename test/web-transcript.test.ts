@@ -104,12 +104,29 @@ describe('the transcript', () => {
     }
     // Left out, it does not part the tool calls either side of it.
     const second = { ...FIXTURES.tool, id: 'd2', callId: 'c2', label: 'src/lexer.ts' } as Block;
-    const groups = groupBlocks([FIXTURES.tool, planCall({}), second]);
-    expect(groups.map((g) => (Array.isArray(g) ? g.map((b) => b.id) : g.kind))).toEqual([['d', 'd2']]);
+    const groups = groupBlocks([FIXTURES.tool, planCall({}), second, FIXTURES.plan]);
+    expect(groups.map((g) => (Array.isArray(g) ? g.map((b) => b.id) : g.kind))).toEqual([['d', 'd2'], 'plan']);
     // A failure is not in the plan list, so its row stays.
-    const failed = render([planCall({ state: 'error', summary: 'step 9 does not exist' })]);
+    const failed = render([planCall({ state: 'error', summary: 'step 9 does not exist' }), FIXTURES.plan]);
     expect(failed).toContain('data-kind="tool"');
     expect(failed).toContain('step 9 does not exist');
+    // With no plan list in its turn there is nothing it echoes: an MCP server's tool named plan keeps its row.
+    expect(render([FIXTURES.user, planCall({ label: 'trip to Skye' })])).toContain('trip to Skye');
+  });
+
+  it('draws no activity line for a folded turn whose only calls were plan, so nothing opens to an empty list', () => {
+    const reply = { ...FIXTURES.assistant, id: 'r', text: '', toolCalls: ['plan'] } as Block;
+    const planCall = tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done' });
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, reply, planCall, FIXTURES.plan, FIXTURES.assistant],
+        onAnswer: async () => true,
+        fold: true,
+      }),
+    );
+    expect(out).not.toContain('activity');
+    expect(out).not.toContain('data-kind="tool"');
+    expect(out).toContain('data-kind="plan"');
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {

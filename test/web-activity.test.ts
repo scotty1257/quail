@@ -10,6 +10,7 @@ import {
   activitySummary,
   asideIds,
   currentStep,
+  echoesPlan,
   foldActivity,
   foldsActivity,
   hasRunningActivity,
@@ -169,6 +170,56 @@ describe('folding a turn into one activity line', () => {
     const compaction: Block = { id: id(), kind: 'compaction', turnId: 't1', state: 'done' };
     const rows = foldActivity([user(), search('a'), notice, compaction, said('Done.')]);
     expect(kinds(rows)).toEqual(['user', 'activity', 'notice', 'compaction', 'assistant']);
+  });
+
+  describe('a call of the plan tool, which the plan list already shows', () => {
+    const planList = (turnId = 't1'): Block => ({
+      id: id(),
+      kind: 'plan',
+      turnId,
+      steps: [{ text: 'Count the coveys', status: 'in_progress' }],
+    });
+    const planCall = (o: Partial<Tool> = {}) => tool('plan', '4 steps', { summary: '0/4 done', ...o });
+
+    it('is no step, so a turn whose only calls were plan gets no line at all', () => {
+      // Its line read "Used plan" and opened to an empty list.
+      const call = planCall();
+      expect(echoesPlan(call, [call, planList()])).toBe(true);
+      expect(kinds(foldActivity([user(), call, planList(), said('Done.')]))).toEqual(['user', 'plan', 'assistant']);
+      // Live, the reply that called it is a block of its own with no words: it is no step either.
+      const reply = said('', { toolCalls: ['plan'] });
+      const rows = foldActivity([user(), reply, planCall(), planList(), said('Done.')]);
+      expect(kinds(rows)).toEqual(['user', 'plan', 'assistant']);
+      expect(rows.at(-1)).toMatchObject({ text: 'Done.' });
+    });
+
+    it('is left out of a mixed turn: neither counted in its summary nor listed when it is opened', () => {
+      const blocks = [
+        user(),
+        thought(),
+        planCall(),
+        planList(),
+        search('a'),
+        planCall({ label: '→ 1' }),
+        said('Done.'),
+      ];
+      const line = only(foldActivity(blocks));
+      expect(line.steps.map((s) => s.kind)).toEqual(['thinking', 'tool']);
+      expect(activitySummary(line.steps)).toEqual({ text: 'Searched the web' });
+    });
+
+    it('stays when it failed, since the list shows nothing of a failure', () => {
+      const failed = planCall({ state: 'error', summary: 'no step 9' });
+      expect(echoesPlan(failed, [failed, planList()])).toBe(false);
+      expect(only(foldActivity([user(), failed, planList(), said('Done.')])).steps).toEqual([failed]);
+    });
+
+    it('stays in a turn with no plan list: an MCP server may have a tool named plan', () => {
+      const mcp = planCall({ label: 'trip to Skye', summary: '3 days' });
+      expect(echoesPlan(mcp, [mcp, planList('t0')])).toBe(false);
+      expect(only(foldActivity([user(), mcp, said('Done.')])).steps).toEqual([mcp]);
+      expect(echoesPlan(search('a'), [planList()])).toBe(false);
+    });
   });
 
   it('shows words that no tool call follows: an interrupted turn keeps what quail had said', () => {
