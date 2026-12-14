@@ -14,8 +14,11 @@ export const answerSchema = z.union(
   { error: 'must be yes, always, project, no, {"feedback": text} or {"edit": object}' },
 );
 
-/** The session modes a client can open: code, chat (the personal assistant) and ask (one-shot answers). */
-export const modeSchema = z.enum(['code', 'chat', 'ask']);
+/**
+ * The session modes a client can open: code, work (documents and research in a project folder, with code mode's
+ * approvals), chat (the personal assistant) and ask (one-shot answers).
+ */
+export const modeSchema = z.enum(['code', 'work', 'chat', 'ask']);
 
 const sessionId = z.string().min(1);
 const decisionId = z.string().min(1);
@@ -38,7 +41,24 @@ export const methodSchemas = {
     today: z.boolean().optional(),
   }),
   'session.snapshot': z.strictObject({ sessionId }),
+  /**
+   * The whole conversation as a document to send to someone: the file `/export` writes, as a web page or Markdown.
+   * Read-only. The reply is `{ name, mime, text }`, or `tooLarge` when the document would not fit in one frame.
+   */
+  'session.share': z.strictObject({ sessionId, format: z.enum(['html', 'markdown']) }),
   'session.close': z.strictObject({ sessionId }),
+  /**
+   * 1.3: change an idle conversation at a message the owner typed, named by the `turn` number its turn.ended
+   * carried. `retry` runs the last message again (`turn`, when given, must be the last); `edit` sends `text` in the
+   * message's place; `delete` removes it. Each takes everything after the message with it. The reply is
+   * `{ action, turn, later }`; a transcript.reset and the conversation that is left follow as events.
+   */
+  'session.revise': z.strictObject({
+    sessionId,
+    action: z.enum(['retry', 'edit', 'delete']),
+    turn: z.number().int().positive().optional(),
+    text: z.string().optional(),
+  }),
   'turn.submit': z.strictObject({
     sessionId,
     text: z.string(),
@@ -80,6 +100,8 @@ function dataMethodSchemas() {
       query: z.string().optional(),
       limit: z.number().int().min(1).max(500).optional(),
     }),
+    /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
+    'sessions.inspect': z.strictObject({ sessionId }),
     'sessions.rename': z.strictObject({ sessionId, title: z.string().min(1).max(200) }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
     'memory.list': z.strictObject({
@@ -109,7 +131,7 @@ function dataMethodSchemas() {
 }
 
 /**
- * The 3D viewer's methods (1.2, hub only). A client may call them only for a conversation it follows (the hub checks),
+ * The 3D viewer's methods (1.4, hub only). A client may call them only for a conversation it follows (the hub checks),
  * and the engine checks every piece name against the open part before the scene changes, so these schemas bound only
  * the sizes. viewer.mesh is answered with a reply and then one binary message to that client alone.
  */

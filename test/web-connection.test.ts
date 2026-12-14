@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/desktop/hub';
 import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
@@ -128,7 +129,8 @@ function project(): string {
 
 const slowReply = () => ({ content: 'one two three four five six seven eight nine ten', delayMs: 15 });
 const ended = (s: ConversationState | undefined) => (s?.transcript.outcome ? s : undefined);
-const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, id: undefined }));
+/** The blocks without what differs between two runs of the same turn: their ids and the time they were said. */
+const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, id: undefined, at: undefined }));
 
 describe('Connection', () => {
   it('request resolves with its reply and rejects on an error reply', async () => {
@@ -231,6 +233,104 @@ describe('Connection', () => {
   });
 });
 
+describe('signing out', () => {
+  it('closes the socket for good, fails what was waiting and says signed out, with no reconnect', async () => {
+    const retries: number[] = [];
+    const { connection, sockets, states } = connect((ms, fn) => {
+      retries.push(ms);
+      setTimeout(fn, 0);
+    });
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    // A request the hub never answers: an attach is not one of them, so the socket is cut from under a real one.
+    const waiting = connection.request('session.live', {});
+    connection.signedOut();
+    await expect(waiting).rejects.toThrow('The connection dropped.');
+    expect(states.at(-1)).toBe('signedOut');
+    // The socket's own close arrives a tick later and changes nothing.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(states.at(-1)).toBe('signedOut');
+    expect(states.filter((s) => s === 'signedOut')).toHaveLength(1);
+    expect(states.slice(states.indexOf('ready') + 1)).toEqual(['signedOut']);
+    expect(sockets).toHaveLength(1);
+    expect(retries).toEqual([]);
+  });
+
+  /** A socket the test drives by hand. */
+  const manual = (): WebSocketLike => ({
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send() {},
+    close() {},
+  });
+  const READY = JSON.stringify({
+    kind: 'ready',
+    protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+    engine: { version: 'test' },
+    capabilities: [...CAPABILITIES],
+    limits: { maxFrameBytes: MAX_FRAME_BYTES },
+  });
+
+  it('lets go of the socket, so a frame or a close that arrives late cannot bring the page back', () => {
+    const socket = manual();
+    const states: ConnectionState[] = [];
+    const retries: number[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => socket,
+      schedule: (ms) => retries.push(ms),
+    });
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    expect(states.at(-1)).toBe('ready');
+    // What the browser may still hold a reference to and call after the page signed out.
+    const late = { message: socket.onmessage, close: socket.onclose };
+    connection.signedOut();
+    expect(socket.onmessage).toBeNull();
+    expect(socket.onclose).toBeNull();
+    late.message?.({ data: READY });
+    late.close?.({ code: 1006 });
+    expect(states.at(-1)).toBe('signedOut');
+    expect(states.filter((s) => s === 'ready')).toHaveLength(1);
+    expect(retries).toEqual([]);
+  });
+
+  it('cancels a reconnect that was already waiting, so a quick sign-in opens one socket, not two', () => {
+    const sockets: WebSocketLike[] = [];
+    const timers: (() => void)[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        sockets.push(manual());
+        return sockets[sockets.length - 1];
+      },
+      schedule: (_ms, fn) => timers.push(fn),
+    });
+    connection.connect();
+    sockets[0].onopen?.();
+    // The network drops: a reconnect is armed.
+    sockets[0].onclose?.({ code: 1006 });
+    expect(timers).toHaveLength(1);
+    connection.signedOut();
+    connection.connect();
+    expect(sockets).toHaveLength(2);
+    // The old timer fires after the new sign-in has its own socket.
+    timers[0]();
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('connects again after the next sign-in', async () => {
+    const { connection, sockets, states } = connect();
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    connection.signedOut();
+    connection.connect();
+    await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'ready again');
+  });
+});
+
 describe('signing in before the socket opens', () => {
   it('asks /auth/me first, and a signed-out visit never opens a socket the server would refuse', async () => {
     let sockets = 0;
@@ -289,6 +389,21 @@ describe('applyFrame', () => {
     expect(JSON.parse(JSON.stringify(state.transcript.blocks))).toEqual(golden.blocks);
   });
 
+  it("keeps a frame's time on the message it makes, and shows none for a frame without one", () => {
+    const frame = (seq: number, at: number | undefined, body: object) =>
+      ({ kind: 'event', sessionId: 's1', seq, ...(at === undefined ? {} : { at }), ...body }) as EventFrame;
+    let s = emptyConversation();
+    s = applyFrame(s, frame(1, 1000, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }));
+    s = applyFrame(s, frame(2, 2000, { event: { type: 'text', text: 'Hello.' } }));
+    s = applyFrame(s, frame(3, undefined, { controller: { kind: 'turn.started', turnId: 't2', input: 'again' } }));
+    expect(s.transcript.blocks).toMatchObject([
+      { kind: 'user', at: 1000 },
+      { kind: 'assistant', at: 2000 },
+      { kind: 'user', text: 'again' },
+    ]);
+    expect(s.transcript.blocks[2]).not.toHaveProperty('at');
+  });
+
   it('tracks approvals, prompts, the queue and the status line', () => {
     let s = emptyConversation();
     const at = (seq: number, controller: unknown) =>
@@ -324,14 +439,203 @@ describe('applyFrame', () => {
 });
 
 describe('context use', () => {
-  it('follows the prompt size of the last request', () => {
-    const s = applyFrame(emptyConversation(), {
-      kind: 'event',
-      sessionId: 's1',
-      seq: 1,
-      event: { type: 'request', promptTokens: 12000, newTokens: 300 },
-    } as EventFrame);
-    expect(s.status.contextUsed).toBe(12000);
+  afterEach(() => vi.restoreAllMocks());
+
+  const frame = (seq: number, body: object) => ({ kind: 'event', sessionId: 's1', seq, ...body }) as EventFrame;
+  const status = (contextUsed: number) => ({
+    controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'small', contextUsed },
+  });
+
+  it("leaves the count alone when a request goes out: that event's size is an estimate, not what the engine counts", () => {
+    let s = applyFrame(emptyConversation(), frame(1, status(9000)));
+    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 12000, newTokens: 300 } }));
+    expect(s.status.contextUsed).toBe(9000);
+    s = applyFrame(s, frame(3, status(9400)));
+    expect(s.status.contextUsed).toBe(9400);
+  });
+
+  /**
+   * The engine's own count for the conversation a hub serves, taken from the session each time the hub sends a
+   * frame: the number the terminal's status line divides by the budget at that moment.
+   */
+  function watchEngine() {
+    let session: Session | undefined;
+    const run = Session.prototype.run;
+    vi.spyOn(Session.prototype, 'run').mockImplementation(function (this: Session, ...args) {
+      session = this;
+      return run.apply(this, args);
+    });
+    const atSeq = new Map<number, number>();
+    const attach = hub.attach.bind(hub);
+    vi.spyOn(hub, 'attach').mockImplementation((client, o) =>
+      attach(
+        {
+          ...client,
+          send: (f) => {
+            if (f.kind === 'event' && session && !atSeq.has(f.seq))
+              atSeq.set(f.seq, Math.round(session.lastPromptTokens));
+            client.send(f);
+          },
+        },
+        o,
+      ),
+    );
+    return { atSeq, now: () => Math.round(session?.lastPromptTokens ?? 0) };
+  }
+
+  /** A code project with a file worth reading, and a turn that reads it `reads` times before answering. */
+  function readingTurn(reads: number) {
+    const cwd = project();
+    writeFileSync(join(cwd, 'a.txt'), 'lorem ipsum dolor sit amet\n'.repeat(200));
+    const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
+    fake.script = [...Array.from({ length: reads }, () => read), { content: 'All read. '.repeat(100) }];
+    return cwd;
+  }
+
+  it("shows the engine's count after every step of a tool turn, the number the terminal's status line is drawn from", async () => {
+    const engine = watchEngine();
+    const cwd = readingTurn(6);
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    // What the page showed once it had folded each frame, by the frame's seq.
+    const shown = new Map<number, number | undefined>();
+    const kinds = new Map<number, string>();
+    let id = '';
+    conversations.subscribe(() => {
+      const s = conversations.get(id);
+      if (s) shown.set(s.lastSeq, s.status.contextUsed);
+    });
+    connection.onEvent((f) => kinds.set(f.seq, f.event?.type ?? f.controller?.kind ?? ''));
+    id = await conversations.open({ cwd, mode: 'code' });
+    await conversations.submit(id, 'read a.txt six times');
+    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+
+    // Seven replies, each followed by the status frame that carries what the server counted for it.
+    const replies = [...kinds].filter(([, kind]) => kind === 'assistant').map(([seq]) => seq);
+    expect(replies).toHaveLength(7);
+    const counts = replies.map((seq) => engine.atSeq.get(seq + 1));
+    for (const [i, seq] of replies.entries()) {
+      expect(kinds.get(seq + 1), `after reply ${i + 1}`).toBe('status.changed');
+      expect(shown.get(seq + 1), `after reply ${i + 1}`).toBe(counts[i]);
+    }
+    expect(new Set(counts).size).toBe(7);
+    // And at every other frame of the turn the page shows what the engine held when it sent that frame: a reply's
+    // own frame is the one moment between the two, since its status frame is the next one out.
+    for (const [seq, kind] of kinds) {
+      if (kind !== 'assistant') expect(shown.get(seq), `${kind} at seq ${seq}`).toBe(engine.atSeq.get(seq) ?? 0);
+    }
+    expect(after.status.contextUsed).toBe(engine.now());
+    expect(after.status.contextUsed).toBe(counts.at(-1));
+  });
+
+  it("keeps the engine's count through the replay when a second page attaches after the turn", async () => {
+    const engine = watchEngine();
+    const cwd = readingTurn(3);
+    const first = new Conversations(connect().connection);
+    const id = await first.open({ cwd, mode: 'code' });
+    await first.submit(id, 'read a.txt three times');
+    const live = await waitFor(() => ended(first.get(id)), 'the turn to end');
+
+    // The reply to the attach says the count; then every frame of the turn is replayed, requests included.
+    const second = new Conversations(connect().connection);
+    const seen: (number | undefined)[] = [];
+    second.subscribe(() => seen.push(second.get(id)?.status.contextUsed));
+    await second.attach(id);
+    const replayed = await waitFor(
+      () => (second.get(id)?.lastSeq === live.lastSeq ? second.get(id) : undefined),
+      'the replay to finish',
+    );
+    expect(replayed.status.contextUsed).toBe(engine.now());
+    expect(replayed.status.contextUsed).toBe(live.status.contextUsed);
+    // On the way there it only ever showed counts the engine had: nothing a request estimated.
+    const measured = new Set([0, ...engine.atSeq.values()]);
+    for (const count of seen) expect(measured.has(count ?? 0), String(count)).toBe(true);
+  });
+
+  it('has the window from the engine before the first request, the count once a reply is measured, and follows /model', async () => {
+    hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
+    const conversations = new Conversations(connect().connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    expect(conversations.get(id)?.status).toMatchObject({
+      contextUsed: 0,
+      contextLimit: 131_072,
+      contextCompactAt: 95_846,
+    });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await conversations.submit(id, 'What is a covey?');
+    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+    expect(after.status.contextUsed).toBeGreaterThan(0);
+    expect(after.status.contextLimit).toBe(131_072);
+
+    // Another tab changes the model: this one hears of the new window in a status frame.
+    const other = connect().connection;
+    await other.request('session.attach', { sessionId: id, afterSeq: 0 });
+    await other.request('command.invoke', { sessionId: id, line: '/model big' });
+    const moved = await waitFor(
+      () => (conversations.get(id)?.status.model === 'big' ? conversations.get(id) : undefined),
+      'the status frame',
+    );
+    expect(moved.status).toMatchObject({ contextLimit: 32_768, contextCompactAt: 19_169 });
+    expect(moved.status.contextUsed).toBeGreaterThan(0);
+  });
+});
+
+describe('waiting for the first token', () => {
+  const frame = (seq: number, body: object) => ({ kind: 'event', sessionId: 's1', seq, ...body }) as EventFrame;
+  const request = { event: { type: 'request', promptTokens: 900, newTokens: 100 } };
+
+  it('begins when a model request starts and ends when any of its output arrives', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    expect(s.awaiting).toBe(false);
+    s = applyFrame(s, frame(2, request));
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(s, frame(3, { event: { type: 'thinking', text: 'hm' } }));
+    expect(s.awaiting).toBe(false);
+    s = applyFrame(s, frame(4, request));
+    s = applyFrame(s, frame(5, { event: { type: 'text', text: 'Hello.' } }));
+    expect(s.awaiting).toBe(false);
+  });
+
+  it('lasts through frames that say nothing came back: the queue, the status line, a context count', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    s = applyFrame(s, frame(2, request));
+    s = applyFrame(s, frame(3, { controller: { kind: 'queue.updated', items: ['next'] } }));
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(
+      s,
+      frame(4, {
+        controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false },
+      }),
+    );
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(s, frame(5, { event: { type: 'mode', auto: true, planMode: false } }));
+    expect(s.awaiting).toBe(true);
+    // What the request produced ends the wait: a thought, a word, the reply, a tool call, or a notice about it.
+    for (const event of [
+      { type: 'thinking', text: 'hm' },
+      { type: 'text', text: 'Hello.' },
+      { type: 'assistant', message: { role: 'assistant', content: 'Hello.' }, stats: {} },
+      { type: 'tool_start', id: 'c1', name: 'now', label: '', risk: 'safe' },
+      { type: 'notice', text: 'The model sent an empty reply.' },
+    ]) {
+      expect(applyFrame(s, frame(6, { event })).awaiting, event.type).toBe(false);
+    }
+  });
+
+  it('ends with the turn, whatever was pending (an interrupt before the first token)', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    s = applyFrame(s, frame(2, request));
+    s = applyFrame(s, frame(3, { controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } }));
+    expect(s.awaiting).toBe(false);
   });
 });
 
@@ -353,10 +657,99 @@ describe('what a page keeps for commands', () => {
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
   });
 
+  it("keeps a work conversation's mode from the open reply, so the page does not draw it as a chat", async () => {
+    const conversations = new Conversations(connect().connection);
+    const id = await conversations.open({ cwd: project(), mode: 'work' });
+    expect(conversations.get(id)?.status.mode).toBe('work');
+  });
+
   it('keeps whether the owner wants notifications (ui.notify) from the open reply', async () => {
     const { connection } = connect();
     const conversations = new Conversations(connection);
     const id = await conversations.open({ cwd: root, mode: 'chat' });
     expect(conversations.get(id)?.status).toMatchObject({ notify: true, notifyAfter: 20 });
+  });
+});
+
+describe('a command that holds the conversation (/compact) on a page', () => {
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
+  const busy = (c: Conversations, id: string) => c.get(id)?.status.busy;
+
+  /** A page with a chat of three finished turns. */
+  async function threeTurns(connection = connect().connection) {
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+    for (const [k, text] of ['first', 'second', 'third'].entries()) {
+      await conversations.submit(id, text);
+      await waitFor(
+        () =>
+          conversations.get(id)?.transcript.blocks.filter((b) => b.kind === 'assistant').length === k + 1
+            ? 1
+            : undefined,
+        `turn ${k + 1}`,
+      );
+      await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), `turn ${k + 1} to end`);
+    }
+    return { conversations, id, connection };
+  }
+
+  it('the page that typed /compact shows quail working until the summary is written, then idle', async () => {
+    const { conversations, id, connection } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 300 } : undefined);
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the page to show quail working');
+    await compacting;
+    await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), 'the page to show quail idle');
+  });
+
+  // A page attaching mid-compact gets the attach reply (busy) and then the frames it missed, which end with the last
+  // turn's turn.ended: the command is still running, so the page must still show it.
+  it.each([
+    ['the frames it missed', undefined],
+    ['a replay of the saved conversation', 3],
+  ])('a page that attaches while it runs stays busy through %s until the command ends', async (_how, eventBuffer) => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
+    const { conversations, id, connection } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the first page to show quail working');
+    const seq = conversations.get(id)!.lastSeq;
+    const second = new Conversations(connect().connection);
+    await second.attach(id);
+    await waitFor(() => (second.get(id)?.lastSeq === seq ? 1 : undefined), 'the replay to finish');
+    expect(busy(second, id)).toBe(true);
+    // Stop ends it, and the second page goes idle.
+    await connection.request('turn.interrupt', { sessionId: id });
+    await compacting;
+    await waitFor(() => (busy(second, id) === false ? 1 : undefined), 'the second page to show quail idle');
+  });
+
+  it('a page that reconnects while it runs is not left busy once it ends', async () => {
+    let reconnect: (() => void) | undefined;
+    const { connection, sockets } = connect((_ms, fn) => {
+      reconnect = fn;
+    });
+    const { conversations, id } = await threeTurns(connection);
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    // Its reply is lost with the socket.
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' }).catch(() => undefined);
+    await waitFor(() => (fake.requests.some(isCompaction) ? 1 : undefined), 'the summary request');
+    sockets[0].drop();
+    await waitFor(() => reconnect, 'the retry to be scheduled');
+    reconnect?.();
+    await waitFor(() => (sockets.length === 2 ? 1 : undefined), 'the reconnect');
+    // The attach reply says busy: the command is still running.
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the page to show quail working');
+    // Its Stop button ends the command (once the page follows the conversation again), and it must hear that it did.
+    await waitFor(
+      () => (hub.live().find((c) => c.sessionId === id)?.clients === 1 ? 1 : undefined),
+      'the page to attach again',
+    );
+    await connection.request('turn.interrupt', { sessionId: id });
+    await compacting;
+    await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), 'the page to show quail idle');
   });
 });

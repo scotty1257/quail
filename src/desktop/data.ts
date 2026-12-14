@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs';
-import type { Config } from '../config';
+import { type Config, routeModel } from '../config';
 import type { TomlScalar } from '../configedit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
+import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
-import { listModels } from '../llm/client';
+import { listModelChoices } from '../interaction/modellist';
 import { saveMemory } from '../memory';
 import { entitiesWithCounts, recordsAbout } from '../memory/classify';
 import { runMemoryCommand } from '../memory/commands';
@@ -28,12 +29,14 @@ import { isInside } from '../tools/fs';
 import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import { modeSchema } from './protocol/intents';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 
 /** The methods this module serves: the pages' data, as opposed to a conversation's turns. */
 export const DATA_METHODS = [
   'sessions.list',
+  'sessions.inspect',
   'sessions.rename',
   'sessions.delete',
   'memory.list',
@@ -81,6 +84,8 @@ export interface DataContext {
    * may change the machine settings in OPERATOR_ONLY; absent means a browser client, which may not.
    */
   operator?: boolean;
+  /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
+  catalogFetch?: typeof fetch;
 }
 
 export type DataResult =
@@ -111,6 +116,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
   switch (frame.method) {
     case 'sessions.list':
       return sessionsList(frame.params);
+    case 'sessions.inspect':
+      return sessionsInspect(frame.params.sessionId);
     case 'sessions.rename':
       return store.renameSession(frame.params.sessionId, frame.params.title)
         ? ok({ renamed: true })
@@ -152,7 +159,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok({ days, models: statsByModel(readTelemetry({ days })) });
     }
     case 'models.list':
-      return ok({ models: await listModels(ctx.config.host).catch(() => []) });
+      return modelsList(ctx);
     case 'projects.list':
       return ok({ projects: listProjects() });
     case 'projects.clone':
@@ -167,25 +174,65 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
   }
 }
 
+/**
+ * The models a conversation on this engine can run on, with the facts the pickers filter on (lab, local or remote,
+ * price), and the model each mode starts on unless session.open names another. `incomplete: true` is added when a
+ * hosted catalogue could not be read, so a picker can say the list may be missing models.
+ */
+async function modelsList(ctx: DataContext): Promise<DataResult> {
+  const { models, incomplete } = await listModelChoices(ctx.config, { fetchImpl: ctx.catalogFetch });
+  const defaults = Object.fromEntries(
+    modeSchema.options.map((mode) => [mode, routeModel(ctx.config, ctx.config.models[mode])]),
+  );
+  // Only the mark: which catalogue failed, and how, stays on the engine.
+  return ok({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
+}
+
+/**
+ * The saved conversations, newest first, each with its optional one-sentence `description`. Only the rows that are
+ * sent are described, after the limit and the mode filter (see describeSessions for what a description costs).
+ */
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const rows = query ? store.searchSessions(query, limit) : store.listSessions(params.mode, limit);
   const sessions = query && params.mode ? rows.filter((r) => r.mode === params.mode) : rows;
-  return ok({ sessions });
+  return ok({ sessions: store.describeSessions(sessions) });
 }
 
 /**
- * Deletes saved conversations by their whole ids. The store's delete takes prefixes (for the CLI), so each id is
- * checked to exist exactly first: a short prefix from a page must never delete a set of conversations it didn't name.
+ * One saved conversation at a glance, for a list's Quick inspect: the row sessions.list sends, how many messages
+ * there are to read, and the first and last of them, each cut short. It reads the saved row and opens nothing, so
+ * the conversation does not start running. The id must be whole: a page must never be shown a conversation it did
+ * not name. A row whose saved messages cannot be read is refused with the sentence every surface says about it
+ * (store.damagedSessionText), not the parser's own words.
+ */
+function sessionsInspect(id: string): DataResult {
+  let saved: ReturnType<typeof store.loadSessionById>;
+  try {
+    saved = store.loadSessionById(id);
+  } catch (e) {
+    if (!(e instanceof store.DamagedSession)) throw e;
+    return failure('unavailable', e.message);
+  }
+  if (!saved) return failure('notFound', 'No saved conversation has that id.');
+  const { mode, model, title, cwd, created, updated } = saved;
+  const [session] = store.describeSessions([{ id, mode, model, title, cwd, created, updated }]);
+  return ok({ session, ...inspectConversation(saved.messages) });
+}
+
+/**
+ * Deletes saved conversations by their whole ids. Every id must be saved exactly as written before anything is
+ * deleted: a prefix from a page must never delete a conversation it didn't name. Neither the check nor the delete
+ * reads the messages, so a conversation whose saved messages are damaged, the one that most needs deleting, goes
+ * like any other (loadSession would throw on it, and matches a prefix besides).
  */
 function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
   const running = ids.find((id) => ctx.isLive(id));
   if (running) return failure('busy', 'That conversation is open. Close it, then delete it.');
-  // loadSession also matches a prefix, so the id it finds must be the one asked for.
-  const missing = ids.find((id) => store.loadSession(id)?.id !== id);
-  if (missing) return failure('notFound', `No saved conversation has the id ${missing}.`);
-  return ok({ deleted: store.deleteSessions(ids).deleted });
+  const missing = ids.find((id) => !store.hasSession(id));
+  if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
+  return ok({ deleted: store.deleteSessionsById(ids) });
 }
 
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {

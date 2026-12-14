@@ -4,41 +4,50 @@ import { browserStorage } from './theme';
 /** The parts of the sidebar the owner can fold away: the whole sidebar (into an icon rail) and Recent's list. */
 export type SidebarPart = 'sidebar' | 'recent';
 
+/** A section of the settings page, by the slug of its name: each folds on its own. */
+export type SettingsPart = `settings.${string}`;
+
+/** Anything that folds and is found folded on the next visit. */
+export type FoldablePart = SidebarPart | SettingsPart;
+
 /** Kept in this browser: a narrow window and a wide one want different sidebars, so the server does not hold it. */
-const KEY: Record<SidebarPart, string> = {
-  sidebar: 'quail.sidebar.collapsed',
-  recent: 'quail.sidebar.recentCollapsed',
-};
+export function storageKey(part: FoldablePart): string {
+  if (part === 'sidebar') return 'quail.sidebar.collapsed';
+  if (part === 'recent') return 'quail.sidebar.recentCollapsed';
+  return `quail.${part}.collapsed`;
+}
 
 /** Whether the part was left collapsed. Anything but 'true' (missing, unknown, blocked storage) is open. */
-export function readCollapsed(part: SidebarPart, storage?: Pick<Storage, 'getItem'>): boolean {
+export function readCollapsed(part: FoldablePart, storage?: Pick<Storage, 'getItem'>): boolean {
   try {
-    return storage?.getItem(KEY[part]) === 'true';
+    return storage?.getItem(storageKey(part)) === 'true';
   } catch {
     return false;
   }
 }
 
 /** Remembers the part's state. A storage that refuses only means it is not remembered. */
-export function writeCollapsed(part: SidebarPart, isCollapsed: boolean, storage?: Pick<Storage, 'setItem'>): void {
+export function writeCollapsed(part: FoldablePart, isCollapsed: boolean, storage?: Pick<Storage, 'setItem'>): void {
   try {
-    storage?.setItem(KEY[part], String(isCollapsed));
+    storage?.setItem(storageKey(part), String(isCollapsed));
   } catch {
     // Not remembered; the change still applies for this visit.
   }
 }
 
-const collapsed: Record<SidebarPart, boolean> = { sidebar: false, recent: false };
+/** Each part's state in this visit, read from `stored` the first time it is asked for. */
+const collapsed = new Map<FoldablePart, boolean>();
+let stored: Pick<Storage, 'getItem'> | undefined;
 const listeners = new Set<() => void>();
 
 const notify = (): void => {
   for (const fn of [...listeners]) fn();
 };
 
-/** Reads both parts' remembered state from `storage` into the sidebar: once when the page loads. */
+/** Takes every part's remembered state from `storage`: once when the page loads. */
 export function loadSidebar(storage?: Pick<Storage, 'getItem'>): void {
-  collapsed.sidebar = readCollapsed('sidebar', storage);
-  collapsed.recent = readCollapsed('recent', storage);
+  stored = storage;
+  collapsed.clear();
   notify();
 }
 
@@ -46,16 +55,22 @@ export function loadSidebar(storage?: Pick<Storage, 'getItem'>): void {
 if (typeof document !== 'undefined') loadSidebar(browserStorage());
 
 /** Whether the part is collapsed now, in this visit. */
-export const getCollapsed = (part: SidebarPart): boolean => collapsed[part];
+export function getCollapsed(part: FoldablePart): boolean {
+  const known = collapsed.get(part);
+  if (known !== undefined) return known;
+  const remembered = readCollapsed(part, stored);
+  collapsed.set(part, remembered);
+  return remembered;
+}
 
 /** Collapses or opens a part and remembers it in this browser. */
-export function setCollapsed(part: SidebarPart, isCollapsed: boolean): void {
-  collapsed[part] = isCollapsed;
+export function setCollapsed(part: FoldablePart, isCollapsed: boolean): void {
+  collapsed.set(part, isCollapsed);
   writeCollapsed(part, isCollapsed, browserStorage());
   notify();
 }
 
-/** Calls `fn` whenever either part opens or collapses; returns the way to stop. */
+/** Calls `fn` whenever a part opens or collapses; returns the way to stop. */
 export function subscribeSidebar(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
@@ -68,11 +83,11 @@ export function subscribeSidebar(fn: () => void): () => void {
  * re-renders when it changes. The server snapshot is the same state: the app never hydrates, and a test renders what
  * it loaded.
  */
-export function useCollapsible(part: SidebarPart): {
+export function useCollapsible(part: FoldablePart): {
   isCollapsed: boolean;
   onCollapsedChange: (isCollapsed: boolean) => void;
 } {
-  const snapshot = useCallback(() => collapsed[part], [part]);
+  const snapshot = useCallback(() => getCollapsed(part), [part]);
   const isCollapsed = useSyncExternalStore(subscribeSidebar, snapshot, snapshot);
   const onCollapsedChange = useCallback((next: boolean) => setCollapsed(part, next), [part]);
   return { isCollapsed, onCollapsedChange };

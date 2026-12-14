@@ -41,6 +41,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 |---|---|
 | `quail` | Coding agent inside a git repo; personal assistant (memory, notes, todos, web) anywhere else |
 | `quail code` / `quail chat` | Pick the coding agent or the personal assistant outright |
+| `quail work [prompt]` | Documents and research in the current folder: notes, drafts, reports. quail reads, edits and creates files, runs commands (pandoc, git, a script) and reads the web. Edits and commands ask first, as in code mode; shift+tab turns auto mode on. It has no repo map, test checks or plan mode. `quail work -c` continues the newest work conversation here |
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather |
 | `quail cmd "…"` | Suggest a shell command. Better: the `??` widget (below) |
@@ -59,13 +60,16 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail settings` | Change settings with the arrow keys: models, approvals, interface, voice (the same page as `/settings`) |
 | `quail config [list\|get\|set]` | Create the config file and print its path; `list`, `get <key>` and `set <key> <value>` read and change settings from a script (`quail config set maxSteps 60`) |
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
-| `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
+| `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions; the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
-**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/edit [n]`, `/delete [n]`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/export [html] [path]`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
 
-- `/code` and `/chat` move the conversation you're in to the other mode. Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
+`/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every message has a small Copy button under it, with the time it was said, every answer has a Share menu beside that, and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal. A pixel bar beside the egg in the chat area's top corner shows how full the model's context is, green through amber to red, with the tokens the last request used out of the window (`[context]` for the conversation's model); a notch marks where quail starts summarising, and it appears after a conversation's first reply.
+
+- `/code`, `/work` and `/chat` move the conversation you're in to that mode (work mode is for documents and research in this folder; switching says when it turns plan mode off). Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again.
+- `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it. With no number they offer the messages to pick from. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, messages are numbered the same way.
 - `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` shows what fills the context: system prompt, tool schemas, your messages, replies and tool results, and the largest items.
 
@@ -109,7 +113,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve that tool for the rest of the session, edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
 
 **Auto mode** (`shift+tab`, `/auto` or `--auto`) approves edits and commands automatically. Some things still ask first, even in auto mode:
-- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made since the turn started, globs, and any delete with `checkpoints = false` still ask.
+- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included; a file only touched, chmodded or saved with the same contents counts as unchanged), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask.
 - `sudo`
 - `git push`, `git reset --hard`, and other destructive git commands
 - piping `curl` into a shell
@@ -119,7 +123,7 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 
 In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work. If the sandbox blocks a command (it tried to write somewhere else, say `npm install -g`), quail asks whether to run it again without the sandbox: once, or, for a package-manager install with plain package names (`npm install -g node-gyp`, `brew install jq`), for every command starting the same way this session. Deny rules, hooks and the network-after-secrets check still apply, and headless runs never rerun. Command output also carries short hints for common setup snags: npm install scripts that need approving, `npx` refusing to install, pip's externally-managed environment, and a missing tool's Homebrew formula.
 
-**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then; it then lists every file it deleted and the first 15 it restored. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed. If a file changed outside quail since (in your editor, by a formatter or git), `/undo` and `/rewind` show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. `/retry` won't overwrite such changes and points you to `/rewind`. A file you save while a turn is running counts as yours too, even if quail edits it again afterwards: only what quail's own tool calls changed is restored without asking. (A file saved while a command or subagent is running can't be told apart from what the command did, so it counts as quail's.) Files your `.gitignore` covers are left out of snapshots, except ones quail's file tools (`write_file`, `edit_file`) wrote, up to 50 MB each; ignored files a command changes (build output, caches) are never restored. Snapshots are full copies of those files, kept in `~/.local/share/quail/checkpoints/` (readable only by you): a secret file in a snapshot, such as a `.env` your `.gitignore` misses or one quail wrote, stays there after you delete or rotate it in the project, until `checkpointDays` removes that project's checkpoints (30 days without use by default; set `checkpoints = false` to keep none).
+**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then (a file that was already on disk at that checkpoint but not in it, such as one git could not add or an ignore rule covered, is kept and named); it then lists every file it deleted and the first 15 it restored. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed. If a file changed outside quail since (in your editor, by a formatter or git), `/undo` and `/rewind` show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. `/retry` won't overwrite such changes and points you to `/rewind`. A file you save while a turn is running counts as yours too, even if quail edits it again afterwards: only what quail's own tool calls changed is restored without asking. (A file saved while a command or subagent is running can't be told apart from what the command did, so it counts as quail's.) Files your `.gitignore` covers are left out of snapshots, except ones quail's file tools (`write_file`, `edit_file`) wrote, up to 50 MB each; ignored files a command changes (build output, caches) are never restored. Snapshots are full copies of those files, kept in `~/.local/share/quail/checkpoints/` (readable only by you): a secret file in a snapshot, such as a `.env` your `.gitignore` misses or one quail wrote, stays there after you delete or rotate it in the project, until `checkpointDays` removes that project's checkpoints (30 days without use by default; set `checkpoints = false` to keep none).
 
 **The heavy model takes over.** If the small model keeps failing within one turn (tool errors, failing commands, repeated calls, empty replies), quail unloads it, hands the turn to `models.heavy`, then switches back for the next turn. Set how many failures it takes with `escalateAfter`. Use `/heavy` to switch manually.
 
@@ -233,7 +237,7 @@ quail also reads `QUAIL.md`, `AGENTS.md`, `CLAUDE.md` and `.quail/instructions.m
 
 Assistant mode has memory, notes, todos and **Apple Reminders**. "Remind me at 5pm to call mom" creates a real reminder that syncs to your phone.
 
-quail saves lasting facts you tell it ("I prefer metric units") to long-term memory and brings them into every new chat. It saves them as you talk, without asking, and says so in one line; `/memory undo` takes the last change back. Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. Memory search uses meaning, not just keywords (`embeddinggemma`, combined with keyword search). quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto").
+quail remembers lasting things you tell it about yourself (who you are, a standing preference such as "I prefer metric units", a relationship, a routine, a goal, a long-running project) and anything you ask it to remember ("remember that the bins go out on Thursdays"), and brings them into every new chat. It does not remember questions you ask, facts it looks up, the task at hand, or anything it said itself. In code, work and ask mode it saves only what you ask it to remember. It saves as you talk, without asking, and says so in one line ("Remembered 1 thing about you", or "Updated…" when a fact replaced an older one); `/memory undo` takes the last change back. Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). Memory recalls by keyword; with `models.embed` set it also searches by meaning.
 
 Each memory has a kind (identity, preference, relationship, routine, goal, project, fact) and the people it mentions. `/memory` lists them by kind; `/memory edit <id> <text>`, `forget <id>`, `history <id>`, `undo`, `people` and `profile` look after them, and `quail memory export` writes the whole journal. quail also keeps a short summary of each longer conversation, so "what did we decide about the trip?" finds it, and a short profile of you that rides with every message. Notes and todos live in the same local SQLite database (`~/.local/share/quail/quail.db`). Write free-form instructions for its personality in `~/.config/quail/persona.md`.
 
@@ -243,15 +247,14 @@ Each memory has a kind (identity, preference, relationship, routine, goal, proje
 cloned onto the server), memory, settings and health. You sign in with a passkey; `quail web enroll`, run on the
 server, prints a one-time link that adds a device. Try it on the Mac with `quail web --origin http://localhost:4318`;
 anywhere else the address must be https. Set `web.origin` and `web.port` under `[web]`, or pass `--origin` and
-`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To change the
-model, click its name under the composer: the list holds every model quail can reach (all of OpenRouter, in the
-cloud) with a search box, and `/model save` keeps the choice for that mode.
+`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To choose the model, use the Model picker: it is first in the home page's composer, and in a conversation it opens from the model's name under the composer. It lists every model quail can reach, each with its lab, local or remote, and price, and narrows by typing, by Local or Remote, by lab, and by cost (Free, input under $1/M, input under $5/M). Escape or a click outside closes it. Typing `/model` still gives a plain list, which closes the same way, and `/model save` keeps the choice for that mode.
 
 The page is built on Meta's Astryx design system: neutral greys with quail's purple and the terminal's pixel quail.
-The home page is a start screen: pick Chat, Code or Ask and a project in the composer, type your first message and
-press Enter. The sidebar has an icon for each page and collapses to a rail of icons (the button at its foot). Recent
-lists your latest conversations by day; click its label to fold it. The browser remembers both. On a phone, open the
-menu. It is dark by default; choose Light under Settings, Appearance, Theme. The choice is kept in that browser and does not change the terminal's `ui.background`.
+The home page is a start screen: pick Chat, Code, Work or Ask in the composer (Code and Work also offer a project), type your first message and
+press Enter; the + at the left of the box attaches an image. Press an attached image to open it: you can zoom, highlight, write on, black out and crop it before you send it. What you see is what is sent (a black-out is solid black in the image itself); a photo is saved as a JPEG, and a screenshot too large for a PNG shows its slightly wider black-outs before you send it. Home greets you with a different line each visit, and the quail there chirps when you point at it or press it. On Projects, the egg in the nest is the main action: Clone a repository in the browser, Open a folder in the desktop app. The sidebar has an icon for each page and collapses to a
+rail of icons (the button at its foot). At its foot, the account row signs you out and the gear opens Settings and
+Health. Recent lists your latest conversations by day; click its label to fold it. In chat and ask, what quail did on the way to an answer (searches, pages read, tool calls, thoughts) folds into one line such as "Searched the web 3 times, read 2 pages"; open it to see every step. Code and work conversations show every step. The Conversations page numbers every saved conversation under the day it was last active, with a sentence about each; a search box, mode chips and a project selector narrow the list; the three-dot menu on a row renames it, continues it or shows a quick look at it, the trash can deletes it, and ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers both. On a phone, open the
+menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The typefaces (Instrument Sans, Besley and JetBrains Mono) ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`. Settings lists its sections beside the form (a selector above it on a phone), has a search box that finds a setting by name, config key or description, and lets you fold a section from its heading; folds are kept in that browser.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
 the cloud `quail doctor` checks the volume, the address and the passkeys.
@@ -302,6 +305,8 @@ In `ask` and `chat` modes quail can answer questions about where you are and whe
 | `weather` | Current conditions and up to 7 days of forecast | Open-Meteo |
 
 Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
+
+Places and routes are drawn on a map in the page (quail web and the desktop app): numbered markers, the route's line, and a legend with each place's distance and direction that opens it in Apple Maps. Pan and zoom by dragging, with two fingers, Ctrl and the wheel, or the arrow and plus/minus keys. It shows positions only, with no street map under it yet, and it fetches nothing from another site. In the terminal, a place or route result ends with an "Open in Maps" link.
 
 ### Shell: `??`
 
@@ -595,6 +600,7 @@ userName = "Scott"
 [models]
 chat  = "local/ornith-35b-gguf"
 code  = "local/ornith-35b-gguf"
+# work = "local/ornith-35b-gguf"   # the model for `quail work`; left out, it follows code
 [think]
 code = true
 [context]
@@ -664,6 +670,14 @@ GGUF's header and turns it off for just those models, through the preset file `~
 It can't go in `args`, because a flag there wins over the preset for every model. Put `-fa` in `[local] args` to
 choose for all models yourself.
 
+Qwen4 models (a GGUF whose architecture starts with `qwen4`, such as Unsloth's Qwen4-35B-A3B) run with Unsloth's
+recommended settings. The same preset file loads them with `--load-mode mmap --lazy-mode on -ot
+per_layer_token_embd=CPU`, which reads the per-layer token embeddings from the SSD on demand, and makes the
+thinking-mode sampling the server's default. Each request quail's agent sends then carries the sampling for how it
+answers, in place of `[temperature]`: temperature 1.0, top-p 0.95, top-k 20 and min-p 0 when it thinks; temperature
+0.7, top-p 0.8, top-k 20, min-p 0 and a presence penalty of 1.5 when it doesn't. Restart a running server
+(`pkill llama-server`) to pick up the load settings.
+
 When the server isn't running, quail starts it in the background, waits up to 180 s for it, and starts it again if it
 stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its output goes
 to `~/.local/share/quail/llama-server.log`. A llama-server started with `-m` (one model) on the port is refused: stop
@@ -688,6 +702,9 @@ Hugging Face…**: search GGUF repos, read a model's summary, size, context and 
 and download one (`v` adds the vision projector; esc stops and keeps what was downloaded). Then enter switches to it,
 loading it first. → on an installed model shows its details, including its Hugging Face page when quail downloaded
 it. quail asks Hugging Face only when you use Find or details, and keeps a repo's details for a day.
+
+Each row of `/model` shows the model's lab, `local` or `remote`, and its price (`free`, or `$input/$output per M`
+tokens). Type to filter: `local`, `remote`, `free` or a lab name (`qwen`, `anthropic`…) narrows the list.
 
 **Images.** A model sees images when its folder also holds its vision projector (`mmproj-….gguf`, from the model's
 Hugging Face repo, or `quail pull --vision`): llama-server loads it with the model. Restart llama-server after adding

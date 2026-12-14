@@ -1,5 +1,13 @@
 import type { Message, Tool, ToolCall } from 'ollama';
-import { abortError, type Backend, BackendError, isAbort, type RequestMetrics, type Think } from './backend';
+import {
+  abortError,
+  type Backend,
+  BackendError,
+  isAbort,
+  type RequestMetrics,
+  type Sampling,
+  type Think,
+} from './backend';
 import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
@@ -37,6 +45,8 @@ export interface ChatOptions {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
+  /** Sampler settings beyond the temperature (top-p, top-k, min-p, presence penalty), sent only when set. */
+  sampling?: Sampling;
   /** Sampling seed, sent only when set: `quail eval --runs` gives each repeat its own. */
   seed?: number;
   format?: object;
@@ -97,6 +107,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       numCtx: o.numCtx,
       keepAlive: o.keepAlive,
       temperature: o.temperature,
+      sampling: o.sampling,
       seed: o.seed,
       format: o.format,
       maxTokens: o.maxTokens,

@@ -4,12 +4,15 @@ import {
   commandMatches,
   composerKey,
   composerPlaceholder,
+  deliverLine,
   holdFocus,
   mentionAt,
+  recalledFrom,
   sendLine,
   submitLine,
 } from '../web/src/composer';
 import type { Connection } from '../web/src/connection';
+import { rememberSent, sentImages } from '../web/src/sent';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
 const key = (k: string, o: { shiftKey?: boolean; composing?: boolean } = {}) => ({
@@ -158,12 +161,84 @@ describe('sending a line', () => {
     expect(failed).toEqual([[{ text: 'look at this', images: ['aGk=', 'aGkh'] }, 'The engine is busy.']]);
   });
 
+  it("resolves with the engine's reply, which names the turn a message started or says it was queued", async () => {
+    const connection = {
+      request: async (_: string, params: { queue?: boolean }) => (params.queue ? { queued: true } : { turnId: 't7' }),
+    } as unknown as Pick<Connection, 'request'>;
+    const target = { connection, sessionId: 's1' };
+    expect(await submitLine(target, 'now', { images: ['aGk='], queue: false }, () => {})).toEqual({ turnId: 't7' });
+    expect(await submitLine(target, 'later', { images: ['aGk='], queue: true }, () => {})).toEqual({ queued: true });
+    expect(
+      await submitLine(
+        { connection: recording('busy').connection, sessionId: 's1' },
+        'x',
+        { images: [], queue: false },
+        () => {},
+      ),
+    ).toBeUndefined();
+  });
+
   it('keeps the text when there is neither a conversation nor onSend, rather than dropping it', async () => {
     const { sent, connection } = recording();
     const failed: string[] = [];
     await submitLine({ connection }, 'hello', { images: [], queue: false }, (back) => failed.push(back.text));
     expect(failed).toEqual(['hello']);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("a message's images on their way to the transcript", () => {
+  const user = (id: string, text: string, turnId: string) => ({ id, kind: 'user', text, turnId });
+  const answering = (reply: Record<string, unknown>) =>
+    ({ request: async () => reply }) as unknown as Pick<Connection, 'request'>;
+
+  it('are bound to the turn the reply names, so they show under that message', async () => {
+    const target = { connection: answering({ turnId: 't7' }), sessionId: 'c-bind' };
+    await deliverLine(target, 'what is this?', { images: ['AAA'], queue: false }, () => {});
+    expect(sentImages('c-bind', [user('t7:1', 'what is this?', 't7')]).get('t7:1')).toEqual(['AAA']);
+  });
+
+  it('are let go when the send fails, so a later queued message with the same words does not lend them', async () => {
+    const failed: string[] = [];
+    const target = { connection: recording('The engine is busy.').connection, sessionId: 'c-fail' };
+    await deliverLine(target, 'look', { images: ['OLD'], queue: false }, (back) => failed.push(back.text));
+    expect(failed).toEqual(['look']);
+    // An earlier message with the same words is looked at now; a send still waiting would have kept it unlooked at.
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).size).toBe(0);
+    rememberSent('c-fail', 'look', ['QUEUED']).answered({ queued: true });
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).get('a:1')).toBeUndefined();
+  });
+
+  it('are not remembered for a command, or when the page sends in place of a conversation', async () => {
+    await deliverLine(
+      { connection: answering({ turnId: 't1' }), sessionId: 'c-cmd' },
+      '/model',
+      { images: ['AAA'], queue: false },
+      () => {},
+    );
+    expect(sentImages('c-cmd', [user('t1:1', '/model', 't1')]).size).toBe(0);
+    await deliverLine(
+      { connection: answering({ turnId: 't1' }), sessionId: 'c-home', onSend: async () => {} },
+      'hi',
+      { images: ['AAA'], queue: false },
+      () => {},
+    );
+    expect(sentImages('c-home', [user('t1:1', 'hi', 't1')]).size).toBe(0);
+  });
+});
+
+describe('a queued message recalled to the composer', () => {
+  it('comes back with its words and the images that went with it', () => {
+    expect(recalledFrom({ text: 'look', images: ['aGk=', 3, 'aGkh'] })).toEqual({
+      text: 'look',
+      images: ['aGk=', 'aGkh'],
+    });
+    expect(recalledFrom({ text: 'plain' })).toEqual({ text: 'plain', images: [] });
+  });
+
+  it('is nothing when the queue was empty or the request failed', () => {
+    expect(recalledFrom({ text: null })).toBeUndefined();
+    expect(recalledFrom(undefined)).toBeUndefined();
   });
 });
 

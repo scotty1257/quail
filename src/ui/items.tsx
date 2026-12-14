@@ -1,12 +1,13 @@
 import { useRef } from 'react';
 import type { Session } from '../agent/session';
+import { isProjectMode } from '../config';
 import { AssistantBlock, Banner, Inset, Notice, StatsLine, ThoughtLine, ToolLine, UserMessage } from './components';
 import { renderMarkdown } from './markdown';
 import type { Item } from './transcript';
 
-/** The banner's hint line: the code-mode keys, or how to get help elsewhere. */
-const bannerTip = (mode: string) =>
-  mode === 'code' ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt';
+/** The banner's hint line: the keys of the project modes (code and work), or how to get help elsewhere. */
+export const bannerTip = (mode: string) =>
+  isProjectMode(mode) ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt';
 
 /**
  * Whether an item animates in fullscreen and so stays a mounted component while in view, instead of being cached as

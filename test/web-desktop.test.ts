@@ -168,6 +168,16 @@ describe('commandAction', () => {
     });
   });
 
+  it('exports the open conversation with the command the composer would send, and nothing without one', () => {
+    expect(commandAction({ kind: 'export', format: 'html' }, view)).toEqual({
+      request: ['command.invoke', { sessionId: 's1', line: '/export html' }],
+    });
+    expect(commandAction({ kind: 'export', format: 'markdown' }, view)).toEqual({
+      request: ['command.invoke', { sessionId: 's1', line: '/export' }],
+    });
+    expect(commandAction({ kind: 'export', format: 'html' }, {})).toBeUndefined();
+  });
+
   it('routes to Settings in place, so the page keeps an unsent draft', () => {
     expect(commandAction({ kind: 'settings' }, {})).toEqual({ go: { page: 'settings' } });
   });

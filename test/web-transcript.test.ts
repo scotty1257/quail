@@ -1,12 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { RotateCcw } from 'lucide-react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
+import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
-import { DETAIL_FITS, groupBlocks, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
+import {
+  clickOffersCopy,
+  DETAIL_FITS,
+  groupBlocks,
+  hasActions,
+  LABEL_FITS,
+  markAfterClick,
+  Transcript,
+  toolHasMore,
+} from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -34,7 +45,7 @@ const FIXTURES: Record<Block['kind'], Block> = {
     ],
   },
   notice: { id: 'f', kind: 'notice', turnId: t, text: 'Remembered 2 things about you.', ends: false },
-  compaction: { id: 'g', kind: 'compaction', turnId: t, state: 'done', before: 41000 },
+  compaction: { id: 'g', kind: 'compaction', turnId: t, state: 'done', before: 0.867 },
   escalation: { id: 'h', kind: 'escalation', turnId: t, from: 'small', to: 'big', reason: 'two failed edits' },
   approval: {
     id: 'i',
@@ -49,6 +60,8 @@ const FIXTURES: Record<Block['kind'], Block> = {
 };
 
 const render = (blocks: Block[]) => renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {} }));
+const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
+const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 describe('the transcript', () => {
   it.each(Object.entries(FIXTURES))('each block kind renders: %s', (kind, block) => {
@@ -61,7 +74,7 @@ describe('the transcript', () => {
       tool: 'src/parser.ts',
       plan: 'Write the test',
       notice: 'Remembered 2 things',
-      compaction: '41',
+      compaction: '87% full',
       escalation: 'two failed edits',
       approval: 'npm test',
     };
@@ -93,11 +106,431 @@ describe('the transcript', () => {
   });
 });
 
+describe('the row under a message', () => {
+  const now = new Date(2026, 11, 13, 16, 30).getTime();
+  const share = (text: string): MessageAction => ({
+    id: 'share',
+    render: () => createElement('button', { type: 'button', className: 'share' }, `share:${text}`),
+  });
+  const withActions = (blocks: Block[]) =>
+    renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks,
+        onAnswer: () => {},
+        now,
+        locale: 'en-GB',
+        actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
+      }),
+    );
+  /** Each message's row, cut out of the markup. */
+  const rows = (out: string) =>
+    out
+      .split('<div class="message-meta')
+      .slice(1)
+      .map((part) => part.split('</li>')[0]);
+
+  it("gives every message a Copy button, the owner's own included", () => {
+    const out = render([FIXTURES.user, FIXTURES.assistant]);
+    expect(rows(out)).toHaveLength(2);
+    expect(count(out, 'aria-label="Copy message"')).toBe(2);
+    expect(out).toMatch(/<div class="message-meta message-meta-user">/);
+    expect(out).toMatch(/<div class="message-meta message-meta-assistant">/);
+  });
+
+  it('puts Copy first, then the actions the conversation adds, given the message they act on', () => {
+    const out = withActions([FIXTURES.user, FIXTURES.assistant, FIXTURES.thinking, FIXTURES.tool]);
+    const [user, answer] = rows(out);
+    expect(user).not.toContain('share:');
+    expect(answer).toContain('share:Done: **all green**.');
+    expect(answer.indexOf('aria-label="Copy message"')).toBeGreaterThan(0);
+    expect(answer.indexOf('aria-label="Copy message"')).toBeLessThan(answer.indexOf('share:'));
+  });
+
+  it('draws a plain action as a small ghost icon button with its name', () => {
+    const retry: MessageAction = { id: 'retry', label: 'Try again', icon: RotateCcw, onAct: () => {} };
+    const out = renderToStaticMarkup(
+      createElement(MessageActions, { side: 'assistant', copy: 'x', actions: [retry], now, locale: 'en-GB' }),
+    );
+    expect(out).toMatch(/<button[^>]*aria-label="Try again"/);
+    expect(count(out, '<button')).toBe(2);
+  });
+
+  it('is always in the markup: nothing waits for a hover', () => {
+    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const hidden = [...css.matchAll(/([^{}]*message-(?:actions|meta)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
+      /opacity:\s*0(?:\.0*)?\s*(?:;|$)|visibility:\s*hidden|display:\s*none/.test(m[2]),
+    );
+    expect(hidden.map((m) => m[1].trim())).toEqual([]);
+  });
+
+  it('leaves the row off an answer that is still streaming or has no words', () => {
+    expect(rows(render([{ ...FIXTURES.assistant, streaming: true } as Block]))).toEqual([]);
+    expect(rows(render([{ ...FIXTURES.assistant, text: ' \n' } as Block]))).toEqual([]);
+    expect(hasActions({ streaming: false, text: 'x' })).toBe(true);
+  });
+
+  it('draws no row at all for a reply with no words: a step that only called tools', () => {
+    const silent = { ...FIXTURES.assistant, id: 'b0', text: '', toolCalls: ['read_file'] } as Block;
+    const out = render([FIXTURES.user, silent, FIXTURES.tool, FIXTURES.assistant]);
+    expect(count(out, 'data-kind="assistant"')).toBe(1);
+    // With no empty row between them, the two tool calls either side of a silent step are one group.
+    const two = render([FIXTURES.tool, silent, tool({ id: 'd2', callId: 'c2' })]);
+    expect(count(two, 'class="tools"')).toBe(1);
+  });
+
+  it('shows when each message was said: the time alone today, the date too before that', () => {
+    const today = new Date(2026, 11, 13, 14, 5).getTime();
+    const yesterday = new Date(2026, 11, 12, 9, 15).getTime();
+    const out = withActions([
+      { ...FIXTURES.user, at: yesterday } as Block,
+      { ...FIXTURES.assistant, at: today } as Block,
+    ]);
+    const [user, answer] = rows(out);
+    expect(user).toContain(`<time class="message-time" dateTime="${new Date(yesterday).toISOString()}"`);
+    expect(user).toContain('>12 Dec, 09:15</time>');
+    expect(answer).toContain('>14:05</time>');
+  });
+
+  it('shows no time for a message that has none, and makes none up', () => {
+    const out = withActions([FIXTURES.user, FIXTURES.assistant]);
+    expect(out).not.toContain('<time');
+    expect(rows(out)).toHaveLength(2);
+  });
+
+  it('names each message so a click on it can light its Copy button', () => {
+    const out = render([FIXTURES.user, FIXTURES.assistant, FIXTURES.notice]);
+    expect(out).toContain('data-message="a"');
+    expect(out).toContain('data-message="b"');
+    expect(count(out, 'data-message=')).toBe(2);
+    expect(count(out, 'copy-button')).toBe(2);
+    expect(out).not.toContain('data-marked');
+  });
+
+  it('lights the Copy button of the message that was clicked, and of no other', () => {
+    const out = renderToStaticMarkup(
+      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, marked: 'b' }),
+    );
+    expect(out).toMatch(/<li[^>]*data-message="b"[^>]*data-marked=""/);
+    expect(count(out, 'data-marked')).toBe(1);
+  });
+
+  it('gives a message with no words (attachments only) no Copy, and no empty row', () => {
+    const out = withActions([{ ...FIXTURES.user, text: '  ' } as Block]);
+    expect(out).not.toContain('copy-button');
+    expect(rows(out)).toEqual([]);
+    // With a time to show, the row is the time alone.
+    const timed = withActions([{ ...FIXTURES.user, text: '', at: now } as Block]);
+    expect(timed).not.toContain('copy-button');
+    expect(rows(timed)).toHaveLength(1);
+  });
+
+  describe('an aside before a tool call', () => {
+    const aside = (id: string, text: string) =>
+      ({ ...FIXTURES.assistant, id, text, toolCalls: ['read_file'], at: now }) as Block;
+    const TURN: Block[] = [
+      FIXTURES.user,
+      aside('n1', 'Let me read the parser first.'),
+      tool({ id: 'd1', callId: 'c1' }),
+      aside('n2', 'Now the tests.'),
+      tool({ id: 'd2', callId: 'c2' }),
+      { ...FIXTURES.assistant, at: now } as Block,
+    ];
+
+    it('gets Copy only: no Share and no time, so each step of a code turn does not grow a full row', () => {
+      const [, first, second, answer] = rows(withActions(TURN));
+      for (const row of [first, second]) {
+        expect(row).toContain('aria-label="Copy message"');
+        expect(row).not.toContain('share:');
+        expect(row).not.toContain('<time');
+      }
+      // The answer of the turn keeps everything.
+      expect(answer).toContain('share:Done: **all green**.');
+      expect(answer).toContain('<time');
+    });
+
+    it('keeps everything when it is all the turn said: an answer that came with a tool call', () => {
+      const [, only] = rows(withActions(TURN.slice(0, 3)));
+      expect(only).toContain('share:Let me read the parser first.');
+      expect(only).toContain('<time');
+    });
+
+    it('is not taken for an answer while its turn still runs', () => {
+      const live = renderToStaticMarkup(
+        createElement(Transcript, {
+          blocks: TURN.slice(0, 3),
+          onAnswer: () => {},
+          live: true,
+          now,
+          locale: 'en-GB',
+          actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
+        }),
+      );
+      const [, only] = rows(live);
+      expect(only).toContain('aria-label="Copy message"');
+      expect(only).not.toContain('share:');
+      expect(only).not.toContain('<time');
+    });
+  });
+});
+
+describe('which message is marked after a click', () => {
+  const plain = { message: 'm1', clicks: 1, selecting: false, onControl: false };
+
+  it('is the one clicked', () => {
+    expect(markAfterClick(undefined, plain)).toBe('m1');
+    expect(markAfterClick('m0', plain)).toBe('m1');
+  });
+
+  it('is none after a click anywhere else', () => {
+    expect(markAfterClick('m1', { ...plain, message: undefined })).toBeUndefined();
+  });
+
+  it('does not change for a click that selects text or lands on a control, so Copy can be pressed', () => {
+    expect(markAfterClick('m1', { ...plain, selecting: true })).toBe('m1');
+    expect(markAfterClick('m1', { ...plain, message: 'm2', clicks: 2 })).toBe('m1');
+    expect(markAfterClick('m1', { ...plain, onControl: true })).toBe('m1');
+    expect(markAfterClick(undefined, { ...plain, onControl: true })).toBeUndefined();
+  });
+});
+
+describe('a click on a message', () => {
+  const click = { clicks: 1, selecting: false, onControl: false };
+
+  it('offers Copy', () => {
+    expect(clickOffersCopy(click)).toBe(true);
+  });
+
+  it('does not when it ends a drag that selected text, so selecting still works', () => {
+    expect(clickOffersCopy({ ...click, selecting: true })).toBe(false);
+  });
+
+  it('does not on the second click of a double click, which selects a word', () => {
+    expect(clickOffersCopy({ ...click, clicks: 2 })).toBe(false);
+  });
+
+  it('does not when the click was on a link, a button or another control', () => {
+    expect(clickOffersCopy({ ...click, onControl: true })).toBe(false);
+  });
+});
+
 type LastOutput = { name: string; label: string; text: string };
 const renderWith = (blocks: Block[], lastOutput?: LastOutput) =>
   renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, lastOutput }));
-const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
-const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+
+describe("a turn's steps folded into one line (chat and ask)", () => {
+  const step = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
+  const search = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    step({ id, callId: id, name: 'web_search', label, summary: '5 results', ...over });
+  const page = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    step({ id, callId: id, name: 'fetch_url', label, summary: 'Census · 6,112 chars', ...over });
+  const thought = (id: string, streaming = false) => ({ ...FIXTURES.thinking, id, streaming }) as Block;
+  const words = (id: string, text: string, toolCalls: string[] = []) =>
+    ({ ...FIXTURES.assistant, id, text, toolCalls }) as Block;
+  const TURN: Block[] = [
+    FIXTURES.user,
+    thought('k1'),
+    words('w1', '', ['web_search']),
+    search('s1', 'quail census 2026'),
+    thought('k2'),
+    words('w2', 'Let me read the report.', ['web_search', 'web_search', 'fetch_url', 'fetch_url']),
+    search('s2', 'bobwhite covey count'),
+    search('s3', 'hedgerow scheme funding'),
+    page('p1', 'https://example.org/report'),
+    page('p2', 'https://example.org/news'),
+    thought('k3'),
+    words('w3', 'The count found **12% more coveys**.'),
+  ];
+  const draw = (blocks: Block[], o: { fold?: boolean; live?: boolean } = { fold: true }) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, ...o }));
+  const rowKinds = (out: string) =>
+    [...out.matchAll(/<li[^>]*class="(?:row row-(\w+)|(tools))"/g)].map((m) => m[1] ?? m[2]);
+
+  it('draws the whole turn as the message, one line and the answer', () => {
+    const out = draw(TURN);
+    expect(count(out, 'data-kind="activity"')).toBe(1);
+    expect(out).toContain('<span class="activity-text">Searched the web 3 times, read 2 pages</span>');
+    // Only the answer's words are outside the line.
+    const [before, after] = out.split('</ol></div></div></div></li>');
+    expect(before).toContain('data-kind="activity"');
+    expect(after).toContain('<strong>12% more coveys</strong>');
+    expect(after).not.toMatch(/data-kind="(tool|thinking)"/);
+    expect(out.indexOf('data-kind="user"')).toBeLessThan(out.indexOf('data-kind="activity"'));
+  });
+
+  it('is a disclosure like a tool row: closed, a button that says so, and the steps as they were drawn', () => {
+    const out = draw(TURN);
+    const line = out.slice(out.indexOf('data-kind="activity"'));
+    expect(line).toMatch(
+      /^[^>]*>\s*<div class="astryx-collapsible[^"]* activity activity-done"><button type="button" aria-expanded="false"/,
+    );
+    const steps = line.slice(line.indexOf('<ol class="activity-steps">'), line.indexOf('</ol>'));
+    // The same rows as code mode draws for these blocks, in the same order.
+    const plain = draw(TURN.slice(1, 11), { fold: false });
+    expect(rowKinds(steps)).toEqual(rowKinds(plain));
+    expect(rowKinds(steps)).toEqual(['thinking', 'tools', 'thinking', 'assistant', 'tools', 'thinking']);
+    expect(count(steps, 'data-kind="tool"')).toBe(5);
+    expect(steps).toContain('Let me read the report.');
+    expect(steps).toContain('quail census 2026');
+  });
+
+  it('shows every step, unfolded, when the conversation does not fold (code and work)', () => {
+    for (const o of [{}, { fold: false }]) {
+      const out = draw(TURN, o);
+      expect(out).not.toContain('activity');
+      expect(rowKinds(out)).toEqual([
+        'user',
+        'thinking',
+        'tools',
+        'thinking',
+        'assistant',
+        'tools',
+        'thinking',
+        'assistant',
+      ]);
+    }
+  });
+
+  it('names the step at work while the turn runs, twinkling and shimmering like a live thought', () => {
+    const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
+    const out = draw(running, { fold: true, live: true });
+    expect(out).toContain('activity activity-running');
+    expect(out).toContain(
+      `<span class="activity-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span><span class="activity-text"><span class="shimmer"><span class="sr-only">Searching the web: quail census 2026</span>`,
+    );
+    expect(out).toContain('aria-expanded="false"');
+    // The same blocks with no turn running are a summary, with the cut-off step said.
+    const stopped = draw(running, { fold: true, live: false });
+    expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
+    expect(stopped).not.toMatch(/activity-title[^/]*twinkle/);
+  });
+
+  it("draws the owner's own acts (declined, stopped) like the rest of the line, and only a failure as an error", () => {
+    const failed = page('p9', 'https://council.example.org', { state: 'error', summary: 'HTTP 503' });
+    const declined = page('p8', 'https://example.org/private', { state: 'error', summary: 'declined' });
+    const out = draw([
+      FIXTURES.user,
+      search('s9', 'hedgerows'),
+      failed,
+      declined,
+      words('w9', 'Two pages I could not read.'),
+    ]);
+    expect(out).toContain(
+      '<span class="activity-text">Searched the web, <span class="activity-trouble">1 step failed</span>, 1 step declined</span>',
+    );
+    expect(count(out, 'activity-trouble')).toBe(1);
+  });
+
+  it('stands still and says it is waiting while an approval has no answer, then runs again', () => {
+    const fetching = page('p1', 'https://example.org/private', { state: 'running', summary: undefined });
+    const card = { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block;
+    const asking = draw([FIXTURES.user, fetching, card], { fold: true, live: true });
+    expect(asking).toContain('activity activity-waiting');
+    expect(asking).toContain(
+      '<span class="activity-title"><span class="activity-text">Waiting for your answer</span></span>',
+    );
+    // The line itself is still; the step inside it (closed) is the one still running.
+    expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toMatch(/twinkle|shimmer/);
+    const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { fold: true, live: true });
+    expect(allowed).toContain('activity activity-running');
+    expect(allowed).toContain('<span class="sr-only">Reading https://example.org/private</span>');
+  });
+
+  it('keeps an answer that also called a tool outside the line, with its Copy, while the turn runs and after', () => {
+    const plan = 'Here is the plan.\n\n1. Monday: census.\n2. Tuesday: hedgerows.';
+    const note = step({ id: 'n1', callId: 'n1', name: 'notes', label: 'add', summary: 'saved' });
+    const blocks = [FIXTURES.user, words('w1', plan, ['notes']), note, words('w2', 'Noted.')];
+    for (const live of [true, false]) {
+      const out = draw(blocks, { fold: true, live });
+      expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
+        'user',
+        'assistant',
+        'activity',
+        'assistant',
+      ]);
+      expect(out).toContain('<span class="activity-text">Used notes</span>');
+      const steps = out.slice(out.indexOf('<ol class="activity-steps">'), out.indexOf('</ol>'));
+      expect(steps).not.toContain('Monday: census');
+      expect(out).toContain('Monday: census');
+    }
+  });
+
+  it('shows what quail had said when an interrupted turn has no other words', () => {
+    const aside = words('w1', 'Coveys are up 12%. Let me check the rest.', ['web_search']);
+    const cut = search('s1', 'quail census', { state: 'error', summary: 'interrupted' });
+    const running = draw([FIXTURES.user, aside, { ...cut, state: 'running' } as Block], { fold: true, live: true });
+    expect(rowKinds(running.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity']);
+    const stopped = draw([FIXTURES.user, aside, cut], { fold: true, live: false });
+    expect(rowKinds(stopped.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
+      'user',
+      'assistant',
+      'activity',
+    ]);
+    expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
+  });
+
+  it('says "Thinking…" for a thought, without opening it', () => {
+    const out = draw([FIXTURES.user, thought('k1', true)], { fold: true, live: true });
+    expect(out).toContain('<span class="sr-only">Thinking…</span>');
+    expect(out).toContain('aria-expanded="false"');
+  });
+
+  it('opens a turn that only thought straight to the thought, with no second row to open', () => {
+    const out = draw([FIXTURES.user, thought('k1'), words('w9', 'A covey is a small flock.')]);
+    expect(out).toContain('<span class="activity-text">Thought for a moment</span>');
+    expect(count(out, 'aria-expanded')).toBe(1);
+    expect(out).toContain('<p class="thinking-text">Weighing two fixes</p>');
+    expect(out).not.toContain('activity-steps');
+  });
+
+  it('marks a failed step in the summary, in words and in the error colour', () => {
+    const failed = page('p9', 'https://council.example.org', { state: 'error', summary: 'HTTP 503' });
+    const out = draw([
+      FIXTURES.user,
+      search('s9', 'council hedgerows'),
+      failed,
+      words('w9', 'The council page is down.'),
+    ]);
+    expect(out).toContain(
+      '<span class="activity-text">Searched the web, <span class="activity-trouble">1 step failed</span></span>',
+    );
+    const css = readFileSync(join(import.meta.dirname, '..', 'web', 'src', 'app.css'), 'utf8');
+    expect(css).toMatch(/\.activity-trouble\s*\{[^}]*color:\s*var\(--color-text-error\)/);
+  });
+
+  it('never folds an approval card: it is a row of its own after the line, with its buttons', () => {
+    const asking = [
+      FIXTURES.user,
+      search('s1', 'quail census 2026'),
+      page('p1', 'https://example.org/private', { state: 'running', summary: undefined }),
+      { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block,
+    ];
+    const out = draw(asking, { fold: true, live: true });
+    expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity', 'approval']);
+    const card = out.slice(out.indexOf('data-kind="approval"'));
+    expect(card).toContain('Approve fetch_url');
+    expect(card).toMatch(/<button[^>]*>.*Yes.*<\/button>/);
+    expect(out.indexOf('</ol>')).toBeLessThan(out.indexOf('data-kind="approval"'));
+  });
+
+  it('leaves a turn with no steps alone', () => {
+    const out = draw([FIXTURES.user, FIXTURES.assistant]);
+    expect(out).not.toContain('activity');
+    expect(rowKinds(out)).toEqual(['user', 'assistant']);
+  });
+
+  it("keeps the newest tool's full output reachable inside the line", () => {
+    const blocks = [FIXTURES.user, search('s1', 'quail census 2026'), words('w9', 'Here.')];
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks,
+        onAnswer: () => {},
+        fold: true,
+        lastOutput: { name: 'web_search', label: 'quail census 2026', text: '1. Quail count 2026 report' },
+      }),
+    );
+    expect(out).toContain('1. Quail count 2026 report');
+  });
+});
 
 describe('tool rows, plan steps and thinking', () => {
   it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
@@ -228,6 +661,20 @@ describe('tool rows, plan steps and thinking', () => {
     expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
   });
 
+  it('says how full the context was before a compaction as a share, as the terminal does', () => {
+    const line = (block: object) => render([{ ...FIXTURES.compaction, ...block } as Block]);
+    expect(line({ before: 0.867 })).toContain('Summarised the earlier conversation. The context was 87% full.');
+    expect(line({ before: 1.04 })).toContain('The context was 104% full.');
+    // Never as a count of tokens, which is what a share printed as it comes would look like.
+    expect(line({ before: 0.867 })).not.toContain('tokens');
+    expect(line({ before: 0.867 })).not.toContain('0.867');
+    expect(line({ before: undefined })).toContain('Summarised the earlier conversation.');
+    expect(line({ before: undefined })).not.toContain('full');
+    expect(line({ state: 'running', before: undefined })).toContain(
+      'Making room: summarising the earlier conversation…',
+    );
+  });
+
   it('sets no inline style of quail’s own', () => {
     const everything = render([...Object.values(FIXTURES), tool({ state: 'running' })]);
     const styled = everything.match(/<[^>]*\sstyle=[^>]*>/g) ?? [];
@@ -309,14 +756,22 @@ function badNesting(markup: string): string[] {
 }
 
 describe('the status bar', () => {
-  it('shows mode, model, auto, plan mode and context use', () => {
+  it('shows mode, model, auto and plan mode, and leaves the context count to the meter in the corner', () => {
     const out = renderToStaticMarkup(
       createElement(StatusBar, {
-        status: { mode: 'code', model: 'ornith', auto: true, planMode: true, busy: false },
-        context: { used: 12000, limit: 32768 },
+        status: {
+          mode: 'code',
+          model: 'ornith',
+          auto: true,
+          planMode: true,
+          busy: false,
+          contextUsed: 12000,
+          contextLimit: 32768,
+        },
       }),
     );
-    for (const text of ['code', 'ornith', 'auto', 'plan', '37%']) expect(out).toContain(text);
+    for (const text of ['code', 'ornith', 'auto', 'plan']) expect(out).toContain(text);
+    for (const gone of ['37%', '12k', 'tokens', 'context']) expect(out).not.toContain(gone);
   });
 
   it('wears the mode as a badge the stylesheet tints purple', () => {
@@ -339,5 +794,31 @@ describe('the status bar', () => {
     expect(bar(true)).toMatch(
       /<button[^>]*aria-pressed="false"[^>]*(disabled=""|aria-disabled="true")[^>]*>.*?>auto<\/span>/,
     );
+  });
+});
+
+describe('the images sent with a message', () => {
+  const withImages = (sentImages: ReadonlyMap<string, string[]>) =>
+    renderToStaticMarkup(
+      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, sentImages }),
+    );
+
+  it('draws each one under the message as a button that opens it', () => {
+    const out = withImages(new Map([['a', ['iVBORw0KGgo=', '/9j/4AAQSkZJRg==']]]));
+    expect(out.match(/<button type="button" class="sent-image"/g)).toHaveLength(2);
+    expect(out).toContain('aria-label="Open image 1 of 2"');
+    expect(out).toContain('aria-label="Open image 2 of 2"');
+    expect(out).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt=""/>');
+    expect(out).toContain('<img src="data:image/jpeg;base64,/9j/4AAQSkZJRg==" alt=""/>');
+    // In the owner's row, after the bubble with their words.
+    expect(out.indexOf('sent-image')).toBeGreaterThan(out.indexOf('Fix the parser'));
+    expect(out.indexOf('sent-image')).toBeLessThan(out.indexOf('all green'));
+  });
+
+  it('names a lone image without a count, and draws nothing for a message sent without one', () => {
+    expect(withImages(new Map([['a', ['iVBORw0KGgo=']]]))).toContain('aria-label="Open image"');
+    expect(withImages(new Map())).not.toContain('sent-image');
+    expect(withImages(new Map([['zz', ['iVBORw0KGgo=']]]))).not.toContain('sent-image');
+    expect(render([FIXTURES.user])).not.toContain('sent-image');
   });
 });

@@ -8,6 +8,8 @@ import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
 import { completeFast } from '../util/llm';
 import { classifyFact, linkEntities } from './classify';
+import { dropSubject, sameWording, topicMatch } from './similar';
+import { NEVER_SAID, REVIEW_FACTS, soundsOneOff, WORTH_SAVING, worthReading } from './worth';
 
 /** How long to wait before trying the embedding model again after a call failed for a passing reason. */
 const EMBED_RETRY_MS = 60_000;
@@ -71,16 +73,6 @@ function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number | undefined 
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
-/** Remove a leading "the user", "user" or the user's own name (taken literally, never as a pattern). */
-function dropSubject(s: string, name: string): string {
-  const prefixes = ['the user', 'user', ...(name ? [name.toLowerCase()] : [])];
-  for (const p of prefixes) {
-    const m = s.startsWith(p) ? /^\s+/.exec(s.slice(p.length)) : null;
-    if (m) return s.slice(p.length + m[0].length);
-  }
-  return s;
-}
-
 /**
  * Normalise for comparison: drop a leading name/"The user", punctuation and case. `#` and `+` are kept ("C#" is not
  * "C"), and so is a `.` or `,` between two digits ("7.5 kg" is not "75 kg"); other punctuation goes.
@@ -91,9 +83,42 @@ const norm = (s: string, name = '') =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** Whether two facts say the same in the same words, give or take case, punctuation, the subject, an article or "is". */
+const sameFact = (a: string, b: string, name = '') => norm(a, name) === norm(b, name) || sameWording(a, b, name);
+
+/** How much of a fact's topic a memory must share before the fast model is asked whether they are the same. */
+const SHARED_TOPIC = 0.5;
+
+type Stored = ReturnType<typeof store.memoriesWithEmbeddings>[number];
+
 /**
- * Compare a new fact with what's remembered. Embeddings shortlist candidates (cosine is fooled by
- * "metric" vs "imperial"), then the fast model judges: same fact, an update of it, or unrelated.
+ * The up-to-three memories a new fact might repeat. With an embedding it is the nearest by meaning (cosine is fooled
+ * by "metric" vs "imperial", hence the judge). Without one, the default, it is the memories sharing at least half
+ * their topic words, the one sharing most words first, so a true rewording is not pushed out of the three by short
+ * memories that share a single word. Before this, no embedding meant only an exact repeat was ever recognised, and
+ * the journal filled with rewordings.
+ */
+function shortlist(c: Config, all: Stored[], text: string, v?: number[]): Stored[] {
+  if (v) {
+    return all
+      .map((m) => ({ m, score: m.embedding ? cosine(v, m.embedding) : undefined }))
+      .filter((x): x is { m: Stored; score: number } => x.score !== undefined && x.score >= 0.55)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((x) => x.m);
+  }
+  return all
+    .map((m) => ({ m, ...topicMatch(text, m.text, c.userName) }))
+    .filter((x) => x.coverage >= SHARED_TOPIC)
+    .sort((a, b) => b.shared - a.shared || b.jaccard - a.jaccard)
+    .slice(0, 3)
+    .map((x) => x.m);
+}
+
+/**
+ * Compare a new fact with what's remembered. The same words (give or take an article or "is") are a duplicate
+ * without asking anyone. Otherwise a shortlist goes to the fast model, which judges: same fact, an update of it, or
+ * unrelated.
  */
 async function findDuplicate(
   c: Config,
@@ -101,16 +126,10 @@ async function findDuplicate(
   vec?: number[],
 ): Promise<{ memory: store.Memory; relation: 'duplicate' | 'update' } | undefined> {
   const all = store.memoriesWithEmbeddings();
-  const n = norm(text, c.userName);
-  for (const m of all) if (norm(m.text, c.userName) === n) return { memory: m, relation: 'duplicate' };
+  const same = all.find((m) => sameFact(text, m.text, c.userName));
+  if (same) return { memory: same, relation: 'duplicate' };
 
-  const v = vec ?? (await embedOne(c, text));
-  if (!v) return;
-  const candidates = all
-    .map((m) => ({ m, score: m.embedding ? cosine(v, m.embedding) : undefined }))
-    .filter((x): x is { m: (typeof all)[number]; score: number } => x.score !== undefined && x.score >= 0.55)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text)));
   if (!candidates.length) return;
 
   const raw = await completeFast(c, {
@@ -133,11 +152,12 @@ async function findDuplicate(
           'different = the new fact is about something else, or adds new detail.\n' +
           'match = the number of the related existing fact (0 if different).\n' +
           'Examples: "Lives in Porto." vs NEW "Moved to Lisbon." → update. "Prefers metric units." vs NEW "Prefers imperial units." → update. ' +
-          '"Has a beagle named Pepper." vs NEW "Has a dog called Pepper." → duplicate. "Has a beagle." vs NEW "Is vegetarian." → different.',
+          '"Has a beagle named Pepper." vs NEW "Has a dog called Pepper." → duplicate. "Has a beagle." vs NEW "Is vegetarian." → different. ' +
+          '"Lives in Leeds." vs NEW "Sister lives in Leeds." → different.',
       },
       {
         role: 'user',
-        content: `EXISTING:\n${candidates.map((x, i) => `${i + 1}. ${x.m.text}`).join('\n')}\n\nNEW: ${text}`,
+        content: `EXISTING:\n${candidates.map((m, i) => `${i + 1}. ${m.text}`).join('\n')}\n\nNEW: ${text}`,
       },
     ],
   }).catch(() => '');
@@ -148,27 +168,37 @@ async function findDuplicate(
     // duplicate is recoverable, so the closest candidate is used for a bad index only when it is the sole one.
     const hit = candidates[j.match - 1] ?? (candidates.length === 1 ? candidates[0] : undefined);
     if (!hit) return;
-    const { embedding: _e, ...memory } = hit.m;
+    const { embedding: _e, ...memory } = hit;
     return { memory, relation: j.relation };
   } catch {
     return;
   }
 }
 
+/** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
+export interface Remembered {
+  /** The memory that now says it: the new one, or for a duplicate the one already there. */
+  record: MemoryRecord;
+  outcome: 'added' | 'updated' | 'duplicate';
+  /** The memory an update replaced (it stays in history). */
+  replaced?: MemoryRecord;
+}
+
 /**
- * Save a fact. A duplicate returns the memory that already says it; an update supersedes the fact it changes (the
- * old one stays in history). A new fact is classified (kind, sensitivity, who it names) before it is saved.
+ * Save a fact and say what that did. A duplicate changes nothing; an update supersedes the fact it changes (the old
+ * one stays in history). A new fact is classified (kind, sensitivity, who it names) before it is saved. This is the
+ * one place a fact is compared with what is remembered, so each fact costs at most one call to the judge.
  */
-export async function saveMemory(
+export async function rememberFact(
   c: Config,
   text: string,
   opts: { source?: MemorySource; sessionId?: string } = {},
-): Promise<MemoryRecord> {
+): Promise<Remembered> {
   const v = await embedOne(c, text);
   const found = await findDuplicate(c, text, v);
   if (found?.relation === 'duplicate') {
     const existing = journal.recordById(found.memory.id);
-    if (existing) return existing;
+    if (existing) return { record: existing, outcome: 'duplicate' };
   }
   const shape = await classifyFact(c, text);
   const input = {
@@ -182,7 +212,16 @@ export async function saveMemory(
   const record = old ? journal.supersedeRecord(old.uid, input) : journal.addRecord(input);
   if (v) store.setMemoryEmbedding(record.id, v);
   linkEntities(record.uid, shape.entities);
-  return record;
+  return old ? { record, outcome: 'updated', replaced: old } : { record, outcome: 'added' };
+}
+
+/** Save a fact (rememberFact) and return the memory that now says it. */
+export async function saveMemory(
+  c: Config,
+  text: string,
+  opts: { source?: MemorySource; sessionId?: string } = {},
+): Promise<MemoryRecord> {
+  return (await rememberFact(c, text, opts)).record;
 }
 
 /** Embed any memories saved before the embedding model was available. */
@@ -244,43 +283,67 @@ async function chooseForPrompt(c: Config, userText: string): Promise<store.Memor
 }
 
 /**
- * The instructions for picking memories out of a chat. Facts about the person only: memories ride on every later
- * chat's <context>, and saved coding notes ("has an NVIDIA API key in .zshrc") once sent a model reading ~/.zshrc for
- * a key while it built an unrelated web page.
+ * The instructions for picking memories out of what the person said. Short and concrete for a small model: what
+ * earns a memory (the wording in worth.ts), what never does, and one example of each mistake the journal was full
+ * of (a question turned into an interest, a task turned into a habit). It names only what the model is shown: the
+ * person's own words, never a lookup or a reply. Facts about the person only: memories ride on every later chat's
+ * <context>, and saved coding notes ("has an NVIDIA API key in .zshrc") once sent a model reading ~/.zshrc for a key
+ * while it built an unrelated web page.
  */
-const suggestPrompt = (known: string) =>
+const suggestPrompt = (known: string, limit: number) =>
   [
-    'Extract durable facts about the USER from this conversation that would help a personal assistant in future chats: identity, preferences, relationships, routines, goals.',
-    'Write each as one short third-person sentence ("Prefers metric units.").',
-    'Only facts the user stated or clearly implied about themselves.',
-    'Skip technical details of the work in the conversation: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
-    'Skip anything temporary, trivial, about the assistant, or already known.',
-    'Return at most 8; return an empty list if nothing qualifies.',
+    'You decide what a personal assistant should remember about its USER. Below are things the user said.',
+    'Usually nothing qualifies: then return an empty list.',
+    `Save only something lasting the user says about themselves: ${WORTH_SAVING}.`,
+    'Also save what they ask to be remembered ("remember that…").',
+    `Never save ${NEVER_SAID}.`,
+    '"How long do I boil an egg?" does not mean "Interested in cooking eggs."',
+    '"I need a login page by Friday" does not mean "Is building a login page."',
+    'Never guess from how they write or what they ask about: save only what they state directly.',
+    'Skip technical details of the work: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
+    'Skip anything under "Already known", even in other words.',
+    `Write each as one short third-person sentence ("Prefers metric units."). At most ${limit}.`,
     '',
     'Already known:',
     known,
   ].join('\n');
 
 /**
- * A message's text for the transcript. The <context> block the harness puts in front of a user message can be longer
- * than the cap, so it is stripped first; otherwise the cap would keep the block and cut off what the user typed.
+ * What the person said about themselves, as the transcript the extraction model reads: their own messages only,
+ * without the <context> block the harness puts in front, and of those only the part worth reading for this mode
+ * (worthReading: in chat a statement about themselves, elsewhere only a request to remember). quail's replies are
+ * left out on purpose: they repeat what it already remembers and what it looked up, and a model reading them saved
+ * both as new facts.
  */
-function transcriptText(m: Message): string {
-  const text = m.role === 'user' ? stripContext(m.content) : m.content;
-  return text.slice(0, 1500);
+function saidAboutSelf(messages: Message[], mode: string): string[] {
+  return messages
+    .filter((m) => m.role === 'user' && !isHarnessMessage(m.content))
+    .flatMap((m) => worthReading(stripContext(m.content).trim(), mode) ?? []);
 }
 
-/** Look back over a conversation and propose facts worth remembering (the user approves them). */
-export async function suggestMemories(c: Config, messages: Message[]): Promise<string[]> {
-  const transcript = messages
-    .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content))
-    .filter((m) => m.role !== 'user' || !isHarnessMessage(m.content))
-    .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${transcriptText(m)}`)
+/**
+ * Look back over a conversation and propose facts worth remembering: automatic capture saves them, and with
+ * `memory.capture = "ask"` the owner approves them at exit. `mode` is the session's (chat when left out) and decides
+ * how much is read; `limit` is the most facts to return. Nothing worth reading means no model call and nothing
+ * proposed. A fact already remembered in the same words is left out here; whether a rewording repeats a memory is
+ * judged once, when the fact is saved (rememberFact).
+ */
+export async function suggestMemories(
+  c: Config,
+  messages: Message[],
+  opts: { mode?: string; limit?: number } = {},
+): Promise<string[]> {
+  const limit = opts.limit ?? REVIEW_FACTS;
+  const said = saidAboutSelf(messages, opts.mode ?? 'chat');
+  if (!said.length) return [];
+  const transcript = said
+    .map((text) => `USER: ${text}`)
     .join('\n')
     .slice(-12000);
+  const remembered = store.allMemories(500);
   const known =
-    store
-      .allMemories(200)
+    remembered
+      .slice(0, 200)
       .map((m) => `- ${m.text}`)
       .join('\n') || '(none)';
   const raw = await completeFast(c, {
@@ -293,7 +356,7 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
     messages: [
       {
         role: 'system',
-        content: suggestPrompt(known),
+        content: suggestPrompt(known, limit),
       },
       { role: 'user', content: transcript },
     ],
@@ -303,12 +366,14 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
     if (!Array.isArray(facts)) return [];
     const out: string[] = [];
     for (const f of facts) {
-      if (typeof f !== 'string' || f.trim().length <= 3) continue;
-      if ((await findDuplicate(c, f.trim()))?.relation === 'duplicate') continue;
-      if (out.some((o) => norm(o) === norm(f))) continue;
-      out.push(f.trim());
+      if (out.length === limit) break;
+      const fact = typeof f === 'string' ? f.trim() : '';
+      if (fact.length <= 3 || soundsOneOff(fact, c.userName)) continue;
+      if (out.some((o) => sameFact(o, fact, c.userName))) continue;
+      if (remembered.some((m) => sameFact(m.text, fact, c.userName))) continue;
+      out.push(fact);
     }
-    return out.slice(0, 8);
+    return out;
   } catch {
     return [];
   }

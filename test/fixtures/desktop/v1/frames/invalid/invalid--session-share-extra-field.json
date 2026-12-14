@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r18","method":"session.share","params":{"sessionId":"s1","format":"html","path":"/etc/passwd"}}

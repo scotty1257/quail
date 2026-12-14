@@ -14,8 +14,8 @@ const JSON_PATH = join(PARITY_DIR, 'inventory.json');
 const MD_PATH = join(PARITY_DIR, 'inventory.md');
 
 /** Slash commands with `waitsForIdle` set, counted in src/ui/slash.ts. Change this when a command gains or loses it. */
-const WAITS_FOR_IDLE_COUNT = 13;
-const SLASH_COUNT = 37;
+const WAITS_FOR_IDLE_COUNT = 16;
+const SLASH_COUNT = 40;
 const ALIAS_COUNT = 4;
 const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'];
 
@@ -97,6 +97,14 @@ describe('what the browser does', () => {
   it('no inventory id is unmapped for the web', () => {
     const unmapped = entries.filter((e) => !WEB_STATUSES.includes(e.web?.status)).map((e) => e.id);
     expect(unmapped).toEqual([]);
+  });
+
+  it("starts every mode from home's Mode picker, work included", () => {
+    for (const mode of ['chat', 'code', 'work', 'ask']) {
+      const web = entries.find((e) => e.id === `session-command:${mode}`)?.web;
+      expect(web?.status, mode).toBe('native');
+      expect(web?.destination, mode).toMatch(/^Home: /);
+    }
   });
 
   it('names a place in the web app and a test that exists for each native item, and a reason for the rest', () => {

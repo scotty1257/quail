@@ -1,10 +1,23 @@
 import { statSync } from 'node:fs';
-import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import { compactionPoint } from '../agent/compaction';
+import { type RefusalReason, userTurns } from '../agent/revise';
+import {
+  type AgentEvent,
+  type ApprovalAnswer,
+  type ApprovalRequest,
+  blockedByHook,
+  type PromptHook,
+  type Session,
+} from '../agent/session';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
-import { type Config, type Mode, routeModel } from '../config';
+import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
-import { replayFrames } from '../interaction/replay';
+import { savedConversation } from '../interaction/lifecycle';
+import { type OfferedModels, offeredModels } from '../interaction/modellist';
+import { type ReplayBody, replayFrames } from '../interaction/replay';
+import { reviseConversation } from '../interaction/revise';
+import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -20,6 +33,7 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import { MAX_FRAME_BYTES } from './protocol/version';
 import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -50,7 +64,21 @@ export interface HostOptions {
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
    */
   viewers?: () => number;
+  /**
+   * The ids of the models this engine offers, for checking the model a session.open names (`wanted`: that model and
+   * the name a profile routes it to). Defaults to the shared list (src/interaction/modellist.ts); the tests pass
+   * their own.
+   */
+  offeredModels?: (config: Config, wanted: string[]) => Promise<OfferedModels>;
+  /** How long an open waits for that list before it is refused. Defaults to MODEL_CHECK_MS. */
+  modelCheckMs?: number;
 }
+
+/**
+ * How long session.open waits for the model list. Reading it can mean two catalogue requests of up to 15 s each; an
+ * open that hangs that long looks broken, so past this it is refused with a sentence that says to try again.
+ */
+export const MODEL_CHECK_MS = 5000;
 
 type ErrorBody = { code: ErrorCode; message: string };
 
@@ -72,18 +100,74 @@ interface Live {
   /** Turns started so far; the next turn is `t${turns + 1}`. */
   turns: number;
   turn?: RunningTurn;
+  /**
+   * Commands that are changing the conversation right now (/compact while its summary is written): the controller
+   * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
+   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   */
+  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<string, { offered: Set<string>; resolve: (value: string | undefined) => void }>;
   /** Prompts asked so far; the next is `p${prompts + 1}`. */
   promptCount: number;
+  /** The model and context figures the clients have: from the open reply or the last status.changed frame. */
+  told: ToldStatus;
 }
+
+/**
+ * How full the context is, for a client's meter: the tokens the conversation holds as the engine counts them (what
+ * the terminal's status bar divides), the window it budgets for the session's model, and the count past which it
+ * compacts before the next request.
+ */
+export interface ContextFigures {
+  contextUsed: number;
+  contextLimit?: number;
+  contextCompactAt?: number;
+}
+
+type ToldStatus = ContextFigures & { model: string };
+
+/**
+ * A session's context figures. The window is `[context]` for the session's model, the number every budget and
+ * compaction decision is made from; the engine asks no server for another. One that is not a whole number above
+ * zero is not a window a meter can draw, so it is left out with the compaction point, never replaced by a default.
+ */
+export function contextFigures(
+  session: Pick<Session, 'lastPromptTokens' | 'numCtx' | 'contextBudget' | 'config'>,
+): ContextFigures {
+  const used = Math.round(session.lastPromptTokens);
+  const contextUsed = Number.isSafeInteger(used) && used > 0 ? used : 0;
+  const limit = session.numCtx;
+  if (!Number.isSafeInteger(limit) || limit <= 0) return { contextUsed };
+  const compactAt = compactionPoint(session.contextBudget, session.config.compaction);
+  return { contextUsed, contextLimit: limit, ...(compactAt === undefined ? {} : { contextCompactAt: compactAt }) };
+}
+
+const toldStatus = (session: Session): ToldStatus => ({ model: session.model, ...contextFigures(session) });
+
+const sameStatus = (a: ToldStatus, b: ToldStatus): boolean =>
+  a.model === b.model &&
+  a.contextUsed === b.contextUsed &&
+  a.contextLimit === b.contextLimit &&
+  a.contextCompactAt === b.contextCompactAt;
+
+/**
+ * The events of a turn after which the context figures may differ from what the clients were told. A `request` is
+ * sent after anything the engine dropped to make room for it; an `assistant` event follows the server's count of
+ * the prompt and the reply; `compacted` follows a summary; `escalated` moves the turn to a model with another
+ * window. A `request` event's own `promptTokens` is an estimate made before the server counted anything, and is
+ * never the count: on the development Mac it runs about 1.2 times the measured one.
+ */
+const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 'assistant', 'compacted', 'escalated']);
 
 /** What the owner sent: the text, and any images (base64) that go with it. */
 interface Input {
   text: string;
   images?: string[];
+  /** The UserPromptSubmit hooks already ran for it (a retry or an edit asks before it cuts): the turn does not ask again. */
+  hooked?: PromptHook;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -113,6 +197,10 @@ export class SessionHost {
   private readonly speak?: (markdown: string) => void;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
   private readonly viewer?: ViewerBridge;
+  private readonly offeredModels: (config: Config, wanted: string[]) => Promise<OfferedModels>;
+  private readonly modelCheckMs: number;
+  /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
+  private opening = false;
   private live?: Live;
 
   constructor(o: HostOptions) {
@@ -129,6 +217,8 @@ export class SessionHost {
         session: () => this.live?.session,
         viewers,
       });
+    this.offeredModels = o.offeredModels ?? offeredModels;
+    this.modelCheckMs = o.modelCheckMs ?? MODEL_CHECK_MS;
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -143,10 +233,11 @@ export class SessionHost {
     try {
       served = await this.serve(frame);
     } catch (e) {
-      served = {
-        ok: false,
-        error: { code: 'unavailable', message: `The helper could not finish that: ${messageOf(e)}` },
-      };
+      // A session.open that names a conversation whose saved messages cannot be read is answered with the store's
+      // own sentence, alone: the conversation is not opened, and the open's slot is free again.
+      const message =
+        e instanceof store.DamagedSession ? e.message : `The helper could not finish that: ${messageOf(e)}`;
+      served = { ok: false, error: { code: 'unavailable', message } };
     }
     try {
       this.reply(frame.requestId, served);
@@ -195,8 +286,14 @@ export class SessionHost {
     switch (frame.method) {
       case 'session.snapshot':
         return this.snapshot(live);
+      case 'session.share':
+        // As /export, which waits for idle: mid-turn the document would stop before the answer being written.
+        if (live.turn) return busy('Wait for the answer to finish, then share.');
+        return shared(live.session, frame.params.format);
       case 'session.close':
         return this.close(live);
+      case 'session.revise':
+        return this.revise(live, frame.params);
       case 'turn.submit':
         return this.submit(live, { text: frame.params.text, images: frame.params.images }, frame.params.queue);
       case 'turn.interrupt':
@@ -232,8 +329,24 @@ export class SessionHost {
     return this.viewer.mesh(maxBytes);
   }
 
-  private open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Served {
-    if (this.live) return busy('A conversation is already open in this helper. Close it before opening another.');
+  /**
+   * Opens the one conversation. Checking the model waits on the model list, so the slot is claimed before that
+   * wait: a second open arriving meanwhile is answered busy, where it would otherwise open a second session and
+   * orphan the first.
+   */
+  private async open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Promise<Served> {
+    if (this.live || this.opening) {
+      return busy('A conversation is already open in this helper. Close it before opening another.');
+    }
+    this.opening = true;
+    try {
+      return await this.openClaimed(params);
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  private async openClaimed(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Promise<Served> {
     if (!isDirectory(params.cwd)) {
       return failure('notFound', `The folder ${params.cwd} does not exist. Choose an existing folder.`);
     }
@@ -242,21 +355,27 @@ export class SessionHost {
       return failure('notFound', `No session matches ${params.resume}. Check the id and try again.`);
 
     const mode: Mode = params.today ? 'chat' : (params.mode ?? savedMode(resumed?.mode) ?? 'chat');
-    const model = routeModel(this.config, params.model ?? resumed?.model ?? this.config.models[mode]);
+    const modeDefault = routeModel(this.config, this.config.models[mode]);
+    const refusal = params.model === undefined ? undefined : await this.modelRefusal(params.model, modeDefault);
+    if (refusal) return refusal;
+    const model = routeModel(this.config, params.model ?? resumed?.model ?? modeDefault);
     const session = createSession({
       config: this.config,
       mode,
       cwd: params.cwd,
       model,
-      id: resumed?.id,
-      messages: resumed?.messages,
-      title: resumed?.title,
-      egress: resumed?.egress,
-      pinned: resumed?.pinned,
-      summary: resumed?.summary,
-      view3d: resumed?.view3d,
+      ...savedConversation(resumed),
     });
-    const live: Live = { session, seq: 0, turns: 0, queue: [], prompts: new Map(), promptCount: 0 };
+    const live: Live = {
+      session,
+      seq: 0,
+      turns: 0,
+      working: new Map(),
+      queue: [],
+      prompts: new Map(),
+      promptCount: 0,
+      told: toldStatus(session),
+    };
     this.live = live;
     // The briefing answers from the data it gathers, so it does not search the web to ground its answer.
     if (params.today) session.grounding = 'off';
@@ -270,6 +389,8 @@ export class SessionHost {
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
+      // The context meter's window from the start; the count follows with each request (see ContextFigures).
+      ...contextFigures(session),
       // The app posts its own notifications; these say when it should (see the app's NotifyPrefs).
       notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
     };
@@ -285,12 +406,39 @@ export class SessionHost {
     // reply, which the app needs first to know the session id.
     return ok({ ...reply, resumed: true }, () => {
       linkViewer();
-      for (const item of replayFrames(session.messages, session.tools)) {
-        // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its
-        // approval lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
-        this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
+      for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
+        this.sendReplayed(live, item);
       }
     });
+  }
+
+  /**
+   * Why a conversation can't open on the model a client named, or undefined when it can: the mode's own default, or
+   * a model the list offers (by its name or the name a profile routes it to).
+   *
+   * This is an early, clear refusal for a mistyped or unavailable model, in place of a failure on the first message.
+   * It is not a boundary: `/model <name>` takes any name and a resumed conversation keeps its saved one, both
+   * unchecked. That is safe because a model name only routes: to a provider in config.toml, or to Ollama. It cannot
+   * name a host, a path or a command.
+   *
+   * It fails closed all the same. A list that can't be read, in time or in full, refuses the open with a sentence
+   * that says so, where "does not offer" would be wrong about a model in a catalogue that was offline.
+   */
+  private async modelRefusal(model: string, modeDefault: string): Promise<Served | undefined> {
+    const routed = routeModel(this.config, model);
+    if (routed === modeDefault) return undefined;
+    const unread = (how: string) =>
+      failure('unavailable', `The model list could not be read ${how}, so ${model} could not be checked. Try again.`);
+    let offered: OfferedModels | undefined;
+    try {
+      offered = await within(this.modelCheckMs, this.offeredModels(this.config, [model, routed]));
+    } catch {
+      return unread('in full');
+    }
+    if (!offered) return unread('in time');
+    if (offered.ids.includes(model) || offered.ids.includes(routed)) return undefined;
+    if (offered.incomplete) return unread('in full');
+    return failure('invalid', `This engine does not offer the model ${model}. Choose one from the model list.`);
   }
 
   /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
@@ -315,19 +463,21 @@ export class SessionHost {
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
-      busy: live.turn !== undefined,
+      ...contextFigures(session),
+      busy: held(live),
       pendingDecisions: this.broker.pending(session.id),
-      // 1.2: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
+      // 1.4: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
       ...(this.viewer ? { viewer: this.viewer.state() } : {}),
     });
   }
 
   private submit(live: Live, input: Input, queue = false): Served {
-    if (live.turn && queue) {
+    if (held(live) && queue) {
       live.queue.push(input);
       return ok({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
+    if (live.working.size) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok({ turnId: turn.turnId }, () => {
@@ -344,7 +494,7 @@ export class SessionHost {
 
   /** Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. */
   private startTurn(live: Live, input: Input): void {
-    if (live.turn) {
+    if (held(live)) {
       live.queue.push(input);
       this.queueChanged(live);
       return;
@@ -375,8 +525,9 @@ export class SessionHost {
     if (cmd === '/resume' || cmd === '/sessions')
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     const outcome = await runCommand(this.commandHost(live), line);
+    this.contextChanged(live);
     if (outcome === 'ran') return ok({ ran: true });
-    if (outcome === 'busy') return busy(`${cmd} has to wait until quail is done. Stop the turn first.`);
+    if (outcome === 'busy') return busy(mustWait(live, cmd));
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
     const skill = custom
@@ -452,7 +603,7 @@ export class SessionHost {
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
     return {
       session: () => live.session,
-      busy: () => live.turn !== undefined,
+      busy: () => held(live),
       commands: () => COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
@@ -472,6 +623,12 @@ export class SessionHost {
       },
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
+      prepare: async (text, o) => {
+        // What can refuse a message here: the project's UserPromptSubmit hooks. A page attaches files itself.
+        const hooked = await live.session.promptHook(text);
+        if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
+        return { send: () => this.startTurn(live, { text, images: o?.images, hooked }) };
+      },
       setAuto: (on) => {
         live.session.auto = on;
         if (on) live.session.planMode = false;
@@ -489,30 +646,96 @@ export class SessionHost {
         effect({ effect: 'copy', text });
         return true;
       },
-      save: (name, text, mime) => effect({ effect: 'save', name, text, ...optional({ mime }) }),
+      save: (name, text, mime) => {
+        const refusal = tooLargeToSend({ name, text, ...optional({ mime }) });
+        if (refusal) return this.emitEvent(live, live.turn?.turnId, { type: 'notice', text: refusal });
+        effect({ effect: 'save', name, text, ...optional({ mime }) });
+      },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
-      working: (_phase, run) => run(),
+      working: async (phase, run) => {
+        const stop = new AbortController();
+        let ended = () => {};
+        live.working.set(stop, {
+          phase,
+          ended: new Promise<void>((resolve) => {
+            ended = resolve;
+          }),
+        });
+        // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
+        this.statusChanged(live, { busy: true });
+        try {
+          return await run(stop.signal);
+        } finally {
+          live.working.delete(stop);
+          ended();
+          this.statusChanged(live, { busy: held(live) });
+          // As after a turn: what was queued runs next, unless the owner stopped the command (Stop keeps the queue).
+          if (!stop.signal.aborted) this.runQueued(live);
+        }
+      },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
     };
   }
 
-  private statusChanged(live: Live): void {
-    const { session } = live;
-    this.emitController(live, live.turn?.turnId, {
-      kind: 'status.changed',
-      mode: session.mode,
-      auto: session.auto,
-      planMode: session.planMode,
-      model: session.model,
-      think: session.think,
+  /** Send the status line to every client; `busy` only when a command that holds the conversation starts or ends. */
+  private statusChanged(live: Live, o: { busy?: boolean } = {}): void {
+    live.told = toldStatus(live.session);
+    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy));
+  }
+
+  /**
+   * Tell the clients how full the context is now, when that differs from what they were last told (a status frame
+   * a command sent itself, as /model does, already told them).
+   *
+   * Every path that changes the conversation, its model or its window must end here. A client draws its meter from
+   * these frames and the open, snapshot and attach replies alone, so a change that skips this leaves the meter on
+   * the old count until something else sends a status frame. Today those paths are a turn (after each of
+   * `MAY_CHANGE_CONTEXT` and at its end), a slash command (`invoke`: /compact, /clear, /rewind, /retry) and
+   * `session.revise` (retry, edit, delete). A new request that cuts or rewrites messages outside a turn calls this
+   * before it replies.
+   */
+  private contextChanged(live: Live): void {
+    if (!sameStatus(toldStatus(live.session), live.told)) this.statusChanged(live);
+  }
+
+  /**
+   * Retry, edit or delete at a message the owner typed, for a client's buttons: the same operation the slash
+   * commands run (src/interaction/revise.ts), so the cut, the notice and the reset every client gets are theirs
+   * too. Nothing asks here: a client that deletes asks its owner first. A refusal is the reply, with the sentence.
+   */
+  private async revise(
+    live: Live,
+    params: Extract<RequestFrame, { method: 'session.revise' }>['params'],
+  ): Promise<Served> {
+    const outcome = await reviseConversation(this.commandHost(live), {
+      action: params.action,
+      ...optional({ turn: params.turn, text: params.text }),
     });
+    // A cut changes the count. After a refusal nothing changed and this sends nothing, so it need not ask which.
+    this.contextChanged(live);
+    if (outcome.ok) return ok({ action: outcome.action, turn: outcome.turn, later: outcome.later });
+    // The engine's sentence names the terminal's key; a page has a Stop button.
+    if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
+    return failure(REFUSAL_CODES[outcome.reason], outcome.message);
   }
 
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
   private replayInto(live: Live): void {
-    for (const item of replayFrames(live.session.messages, live.session.tools)) {
-      this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
+    const { session } = live;
+    for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
+      this.sendReplayed(live, item);
     }
+  }
+
+  /**
+   * One line of the saved conversation as an event frame. It says the time its message was saved with, or none:
+   * a replayed line happened earlier, so it is never stamped with now.
+   */
+  private sendReplayed(live: Live, item: ReplayBody): void {
+    // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its approval
+    // lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
+    const body = item.body as { event: AgentEvent } | { controller: Controller };
+    this.sendEvent(live, body, item.turnId, { at: item.at });
   }
 
   /** The conversation this host serves, for the hub; undefined before session.open. */
@@ -526,7 +749,7 @@ export class SessionHost {
       model: session.model,
       title: session.title,
       cwd: session.cwd,
-      busy: live.turn !== undefined,
+      busy: held(live),
     };
   }
 
@@ -552,7 +775,14 @@ export class SessionHost {
   replayForReset(): EventFrame[] {
     const live = this.live;
     if (!live) return [];
-    const bodies = replayFrames(live.session.messages, live.session.tools).slice(-live.seq || undefined);
+    const { session } = live;
+    // The replay ends with the last turn's turn.ended: a command still holding the conversation says so after it.
+    const holding = live.working.size ? [{ body: { controller: statusFrame(session, true) } }] : [];
+    const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
+      ...replayFrames(session.messages, session.tools, session.compactedTurns),
+      ...holding,
+    ];
+    const bodies = replayed.slice(-live.seq || undefined);
     const first = live.seq - bodies.length + 1;
     return bodies.map(
       (item, i) =>
@@ -561,6 +791,7 @@ export class SessionHost {
           sessionId: live.session.id,
           seq: first + i,
           ...(item.turnId === undefined ? {} : { turnId: item.turnId }),
+          ...(item.at === undefined ? {} : { at: item.at }),
           ...(item.body as object),
         }) as EventFrame,
     );
@@ -572,11 +803,15 @@ export class SessionHost {
     if (live) this.emitEvent(live, undefined, { type: 'notice', text });
   }
 
+  /** Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. */
   private interrupt(live: Live): Served {
     const turn = live.turn;
-    if (!turn) return ok({ interrupted: false });
-    turn.controller.abort();
-    this.broker.cancelAll(live.session.id);
+    if (!turn && !live.working.size) return ok({ interrupted: false });
+    for (const stop of live.working.keys()) stop.abort();
+    if (turn) {
+      turn.controller.abort();
+      this.broker.cancelAll(live.session.id);
+    }
     return ok({ interrupted: true });
   }
 
@@ -613,9 +848,11 @@ export class SessionHost {
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, { text, images }: Input): Promise<void> {
+  private async runTurn(live: Live, turn: RunningTurn, { text, images, hooked }: Input): Promise<void> {
     const { turnId } = turn;
-    cancelCapture(live.session.id);
+    const { session } = live;
+    cancelCapture(session.id);
+    const typedBefore = lastTyped(session);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     let answer = ''; // this turn's last non-empty assistant message, as the terminal keeps it for /say
@@ -625,18 +862,29 @@ export class SessionHost {
         approve: (req) => this.approve(live, turn, req),
         interactive: true,
         ...(images?.length ? { images } : {}),
+        ...(hooked ? { hooked } : {}),
       });
       for await (const event of events) {
         if (event.type === 'assistant' && event.message.content.trim()) answer = event.message.content;
         this.emitEvent(live, turnId, projectEvent(event));
+        if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
-      outcome = 'error';
+      // An interrupt that lands while the model answers makes the request throw. The owner stopped that turn: it
+      // ends as interrupted, as one stopped at an approval does, so the queue waits for them.
+      outcome = turn.controller.signal.aborted ? 'interrupted' : 'error';
       this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e) });
     }
     if (live.turn === turn) live.turn = undefined;
-    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
+    // The number of the message the turn stored, said only now that it is in the conversation: a message a hook
+    // blocked was never stored and gets none, so the next one is not numbered one too high on the page.
+    const typed = lastTyped(session);
+    const stored = typed > typedBefore ? { turn: typed } : {};
+    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored });
+    // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
+    // output without another request to follow.
+    this.contextChanged(live);
     if (outcome === 'done' && answer && live.session.config.voice.speak) {
       try {
         this.speak?.(answer);
@@ -646,14 +894,19 @@ export class SessionHost {
     }
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
     scheduleCapture(live.session.config, live.session, (saved) =>
-      this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved.length) }),
+      this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved) }),
     );
     // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
-    const next = outcome === 'interrupted' ? undefined : live.queue.shift();
-    if (next !== undefined && this.live === live) {
-      this.queueChanged(live);
-      this.startTurn(live, next);
-    }
+    if (outcome !== 'interrupted') this.runQueued(live);
+  }
+
+  /** Start the oldest waiting message, when nothing holds the conversation any more. */
+  private runQueued(live: Live): void {
+    if (held(live) || this.live !== live) return;
+    const next = live.queue.shift();
+    if (next === undefined) return;
+    this.queueChanged(live);
+    this.startTurn(live, next);
   }
 
   /**
@@ -684,14 +937,20 @@ export class SessionHost {
     return settled;
   }
 
-  /** Stops a running turn, settles its decisions 'no', and waits for it to end, so the session can be saved. */
+  /**
+   * Stops a running turn and any command changing the conversation (/compact), settles the turn's decisions 'no',
+   * and waits for them to end, so the session can be saved as they left it.
+   */
   private async retire(live: Live): Promise<void> {
     live.queue = [];
     this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
+    const commands = [...live.working];
+    for (const [stop] of commands) stop.abort();
     this.broker.cancelAll(live.session.id);
     await running?.done;
+    await Promise.all(commands.map(([, { ended }]) => ended));
     live.session.save();
   }
 
@@ -718,13 +977,24 @@ export class SessionHost {
     if (live) this.emitController(live, undefined, controller);
   }
 
-  private sendEvent(live: Live, body: { event: AgentEvent } | { controller: Controller }, turnId?: string): void {
+  /**
+   * Sends one event frame. A live frame is stamped with the time now; a replayed line passes `replayed` with the time
+   * its saved message has, which may be none.
+   */
+  private sendEvent(
+    live: Live,
+    body: { event: AgentEvent } | { controller: Controller },
+    turnId?: string,
+    replayed?: { at: number | undefined },
+  ): void {
     live.seq += 1;
+    const at = replayed ? replayed.at : Date.now();
     const frame = {
       kind: 'event' as const,
       sessionId: live.session.id,
       seq: live.seq,
       ...(turnId === undefined ? {} : { turnId }),
+      ...(at === undefined ? {} : { at }),
       ...body,
     };
     this.send(frame as EventFrame);
@@ -735,6 +1005,70 @@ export class SessionHost {
     else this.send({ kind: 'reply', requestId, ok: false, error: served.error });
   }
 }
+
+/** What a command that changes the conversation (CommandHost.working) can be doing. */
+type WorkingPhase = Parameters<CommandHost['working']>[0];
+
+/** Each phase in words: the command that starts it, and what quail is doing and will have done. */
+const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
+  compacting: { command: '/compact', doing: 'summarising this conversation', done: 'summarised this conversation' },
+};
+
+/**
+ * Why `cmd` was refused for running into a turn or a command that holds the conversation. With no turn running,
+ * "Stop the turn first" would point at nothing: name what is running instead.
+ */
+function mustWait(live: Live, cmd: string): string {
+  const running = [...live.working.values()][0];
+  if (live.turn || !running) return `${cmd} has to wait until quail is done. Stop the turn first.`;
+  const { command, doing, done } = PHASES[running.phase];
+  const wait = 'Wait for it to finish, or press Stop.';
+  if (cmd === command) return `quail is already ${doing}. ${wait}`;
+  return `${cmd} has to wait until quail has ${done}. ${wait}`;
+}
+
+/** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
+function held(live: Live): boolean {
+  return live.turn !== undefined || live.working.size > 0;
+}
+
+/** A status.changed frame for the session as it is now, saying `busy` when given. */
+function statusFrame(session: Session, busy?: boolean): Extract<Controller, { kind: 'status.changed' }> {
+  return {
+    kind: 'status.changed',
+    mode: session.mode,
+    auto: session.auto,
+    planMode: session.planMode,
+    model: session.model,
+    think: session.think,
+    ...contextFigures(session),
+    ...optional({ busy }),
+  };
+}
+
+/** The number of the newest message the owner typed in the conversation, 0 when there is none. */
+function lastTyped(session: Session): number {
+  return session.compactedTurns + userTurns(session.messages).length;
+}
+
+/**
+ * The protocol's code for each reason a revision is refused. A number that names no message is `notFound`; a retry
+ * of a message that is no longer the last, or a conversation someone else changed meanwhile, means the client's view
+ * is out of date (`stale`); a message that can no longer be changed or would not be sent (a hook blocks it), or
+ * files that could not be put back, is `unavailable`.
+ */
+const REFUSAL_CODES: Record<RefusalReason, ErrorCode> = {
+  busy: 'busy',
+  changed: 'stale',
+  send: 'unavailable',
+  nothing: 'notFound',
+  unknown: 'notFound',
+  empty: 'invalid',
+  notLast: 'stale',
+  compacted: 'unavailable',
+  shape: 'unavailable',
+  files: 'unavailable',
+};
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output
@@ -754,7 +1088,8 @@ export function projectEvent(event: AgentEvent): AgentEvent {
 
 /**
  * The saved session a session.open names, or undefined when it names none. `null` means it named one that doesn't
- * exist. `continue` is looked up only when `resume` is absent, as the CLI does.
+ * exist. `continue` is looked up only when `resume` is absent, as the CLI does. Throws the store's DamagedSession
+ * for one whose saved messages cannot be read; `continue` then does not go on to an older conversation.
  */
 function resumedSession(params: Extract<RequestFrame, { method: 'session.open' }>['params']) {
   if (params.resume !== undefined) return store.loadSession(params.resume) ?? null;
@@ -764,7 +1099,7 @@ function resumedSession(params: Extract<RequestFrame, { method: 'session.open' }
 
 /** The saved mode when it is one a client can open; anything else falls back to chat. */
 function savedMode(mode: string | undefined): Mode | undefined {
-  return mode === 'code' || mode === 'chat' || mode === 'ask' ? mode : undefined;
+  return isMode(mode) ? mode : undefined;
 }
 
 function isDirectory(path: string): boolean {
@@ -783,6 +1118,38 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * Room left in a frame that carries a document for everything but the document: the frame's own fields, and a
+ * request id the hub lengthens with the client's number.
+ */
+const DOCUMENT_FRAME_OVERHEAD_BYTES = 1024;
+
+/**
+ * Why a document can't go to the client in one frame, or undefined when it fits. A frame over the limit is dropped
+ * by the transport (the stdio helper logs it and the client hears nothing), and a document cut to fit would be sent
+ * on as if it were whole, so both session.share and /export's save refuse with this sentence instead.
+ */
+export function tooLargeToSend(file: { name: string; text: string; mime?: string }): string | undefined {
+  const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
+  if (bytes + DOCUMENT_FRAME_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
+  const size = (bytes / MAX_FRAME_BYTES).toFixed(1);
+  return [
+    `This conversation is too large to send to the page whole (${size} MB; the limit is 1 MB).`,
+    'Share one answer from its own menu instead.',
+  ].join(' ');
+}
+
+/**
+ * What session.share replies: the conversation as the file `/export` writes, for a client to save, copy or pass to
+ * the system's share sheet. It reads the session and changes nothing.
+ */
+function shared(session: Session, format: ShareFormat): Served {
+  if (!session.messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
+  const file = conversationFile(session.messages, session, format);
+  const refusal = tooLargeToSend(file);
+  return refusal ? failure('tooLarge', refusal) : ok({ ...file });
+}
+
 function ok(result: Record<string, unknown>, after?: () => void): Served {
   return { ok: true, result, after };
 }
@@ -797,4 +1164,14 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
+}
+
+/** `work`'s result, or undefined when it has not settled within `ms`. The timer never keeps the process alive. */
+function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+    timer.unref();
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

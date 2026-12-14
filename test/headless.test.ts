@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -106,6 +107,94 @@ describe('quail -p', () => {
     expect(stdout).toContain('hello there');
     expect(lstatSync(data).mode & 0o777).toBe(0o700);
     expect(lstatSync(join(data, 'old-notes.json')).mode & 0o777).toBe(0o600);
+  }, 60_000);
+});
+
+describe('quail -c when the newest conversation in the folder is damaged', () => {
+  const CUT = '[{"role":"user","content":"cut of';
+  /** A git repository with one commit, made without the developer's git identity or config. */
+  async function repository(home: string, cwd: string) {
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (...args: string[]) =>
+      run('git', ['-c', 'user.name=quail test', '-c', 'user.email=test@quail.invalid', ...args], { cwd, env });
+    await git('init', '-q');
+    writeFileSync(join(cwd, 'a.txt'), 'alpha\n');
+    await git('add', 'a.txt');
+    await git('commit', '-q', '-m', 'first');
+    return git;
+  }
+  /** The saved sessions in a home's database, read and changed the way damage would: behind quail's back. */
+  function savedSessions(home: string) {
+    const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'));
+    const rows = db.prepare('SELECT id, cwd, title FROM sessions').all() as {
+      id: string;
+      cwd: string;
+      title: string;
+    }[];
+    return {
+      rows,
+      damage: () => db.prepare('UPDATE sessions SET messages = ?').run(CUT),
+      moveTo: (mode: string, cwd: string) => db.prepare('UPDATE sessions SET mode = ?, cwd = ?').run(mode, cwd),
+      close: () => db.close(),
+    };
+  }
+  const failed = (child: ReturnType<typeof quail>) =>
+    child.then(
+      () => ({ code: 0, stderr: '', stdout: '' }),
+      (e: { code: number; stderr: string; stdout: string }) => e,
+    );
+
+  it('says which conversation it is and how to delete it, and asks no model', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'hello there' }];
+    await quail(home, cwd, ['chat', '-m', 'small', '-p', 'say hello']);
+    const saved = savedSessions(home);
+    const [{ id }] = saved.rows;
+    saved.damage();
+    saved.close();
+    const asked = fake.requests.length;
+
+    const error = await failed(quail(home, cwd, ['-c', '-m', 'small', '-p', 'and again']));
+
+    expect(error.code).toBe(1);
+    expect(error.stderr).toContain(
+      `The newest conversation in this folder is “say hello” (${id.slice(0, 8)}). That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm ${id.slice(0, 8)}`,
+    );
+    expect(error.stderr).not.toMatch(/SyntaxError|JSON|\n\s+at /);
+    expect(fake.requests.length).toBe(asked);
+    // The command the message gives deletes it, and -c then has nothing to stop on.
+    const removed = await quail(home, cwd, ['sessions', 'rm', id.slice(0, 8)]);
+    expect(removed.stdout).toContain('Deleted 1 session.');
+  }, 60_000);
+
+  it('with --worktree, stops the same way and leaves no worktree behind', async () => {
+    const { home, cwd } = dirs();
+    const git = await repository(home, cwd);
+    const worktree = join(realpathSync(cwd), '.quail', 'worktrees', 'lost');
+    fake.script = [{ content: 'hello there' }];
+    await quail(home, cwd, ['chat', '-m', 'small', '-p', 'say hello']);
+    const saved = savedSessions(home);
+    const [{ id }] = saved.rows;
+    // Made the code conversation that worktree would hold: a code turn here costs the 15 s its first turn waits
+    // for the repo map, which the bundle under test never builds.
+    saved.moveTo('code', worktree);
+    saved.damage();
+    saved.close();
+    const asked = fake.requests.length;
+
+    const error = await failed(quail(home, cwd, ['code', '-c', '--worktree=lost', '-m', 'small', '-p', 'again']));
+
+    expect(error.code).toBe(1);
+    expect(error.stderr).toContain(
+      `The newest code conversation in this folder is “say hello” (${id.slice(0, 8)}). That conversation's saved messages are damaged and cannot be read.`,
+    );
+    expect(error.stderr).not.toMatch(/SyntaxError|\n\s+at /);
+    expect(fake.requests.length).toBe(asked);
+    // quail made the worktree before it looked for the conversation; it is gone again, with its registration in git.
+    expect(error.stderr).toContain('removed worktree quail/lost');
+    expect(existsSync(worktree)).toBe(false);
+    expect((await git('worktree', 'list')).stdout.trim().split('\n')).toHaveLength(1);
+    expect((await git('branch', '--list', 'quail/*')).stdout.trim()).toBe('');
   }, 60_000);
 });
 

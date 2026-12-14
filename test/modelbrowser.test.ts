@@ -207,7 +207,7 @@ describe('the /model picker against Hugging Face', () => {
     mkdirSync(join(folder, 'mine'));
     writeFileSync(join(folder, 'mine', 'Mine-Q6_K.gguf'), 'x');
     const t = await open(config());
-    expect(t.screen()).toContain('local/mine Q6_K');
+    expect(t.screen()).toContain('local/mine local · free · Q6_K');
     t.keys(RIGHT);
     expect(t.screen()).toContain("Not downloaded by quail, so its Hugging Face page isn't known.");
     expect(hub.requests).toEqual([]);

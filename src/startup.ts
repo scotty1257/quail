@@ -1,4 +1,4 @@
-import type { Mode } from './config';
+import { isMode, type Mode } from './config';
 import { canSandbox, sandboxRootProblem } from './sandbox';
 
 /** How a run talks to the person: Ink's UI, headless (like -p), or not at all (with the reason). */
@@ -25,17 +25,15 @@ export function chooseFrontEnd(o: {
   if (o.stdinTTY && o.stdoutTTY) return { kind: 'ui' };
   if (o.prompt) return { kind: 'headless' };
   const which = !o.stdinTTY && !o.stdoutTTY ? "stdin and stdout aren't" : !o.stdinTTY ? "stdin isn't" : "stdout isn't";
-  const cmd = o.mode === 'code' ? 'quail code' : 'quail';
+  const cmd = o.mode === 'chat' ? 'quail' : `quail ${o.mode}`;
   return {
     kind: 'error',
     message: `quail's interactive UI needs a terminal, and ${which} one. To run one turn without it, pass the prompt with -p: ${cmd} -p "your request"`,
   };
 }
 
-const isMode = (m: string | undefined): m is Mode => m === 'chat' || m === 'code' || m === 'ask';
-
 /**
- * The mode a session starts in. A subcommand (`quail chat|code|ask`) decides. Otherwise a resumed session (-c,
+ * The mode a session starts in. A subcommand (`quail chat|code|work|ask`) decides. Otherwise a resumed session (-c,
  * --resume) keeps the mode it was saved in, and an interactive run inside a git work tree starts in code mode,
  * because someone who runs plain `quail` in a project folder usually wants it to build something, and chat mode has
  * no tools to edit files. The home folder is often a dotfiles repo, so it stays chat. Headless runs (-p, or no

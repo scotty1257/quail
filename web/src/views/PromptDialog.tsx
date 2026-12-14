@@ -4,7 +4,8 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type KeyboardEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { watchDismiss } from '../dismiss';
 import type { PromptRequest } from '../store';
 
 type PickItem = PromptRequest['items'][number];
@@ -30,10 +31,21 @@ export function filterPickItems(items: readonly PickItem[], query: string): Pick
 }
 
 /**
+ * Whether a press outside the card cancels this question. A list to pick from (/model, /resume) does: leaving it is
+ * its Cancel, and the card is not a modal, so the page behind it looks pressable. A confirm does not: it stands
+ * before files are overwritten (/undo, /rewind) and the owner may select or scroll the transcript while reading its
+ * patch, so it waits for one of its own answers or for Escape.
+ */
+export function cancelsOnOutsidePress(prompt: PromptRequest): boolean {
+  return prompt.type === 'pick';
+}
+
+/**
  * A slash command's question. A pick lists its items with a Cancel, and a long one (every model /model can switch to)
  * has a search box where Enter takes the first match; a confirm shows what it is about (and the patch,
  * for /rewind) with its answers as buttons. The answer goes to whichever tab asked; every tab closes the dialog when
- * prompt.closed arrives. `null` cancels.
+ * prompt.closed arrives. `null` cancels, and so does Escape wherever the focus is; a press on the page outside a pick
+ * cancels it too (`cancelsOnOutsidePress`).
  */
 export function PromptDialog({
   prompt,
@@ -46,15 +58,24 @@ export function PromptDialog({
   const [query, setQuery] = useState('');
   const searchable = !confirm && prompt.items.length > SEARCH_FROM;
   const shown = searchable ? filterPickItems(prompt.items, query) : prompt.items;
+  const card = useRef<HTMLDivElement>(null);
+  // The caller passes a new function on every render, and the transcript renders as a reply streams: the watching
+  // must outlive those renders, or a press would lose its start between going down and coming up.
+  const answer = useRef(onAnswer);
+  answer.current = onAnswer;
+  const presses = cancelsOnOutsidePress(prompt);
+  useEffect(
+    () =>
+      watchDismiss({
+        target: window,
+        inside: (node) => node instanceof Node && (card.current?.contains(node) ?? false),
+        presses,
+        onDismiss: () => answer.current(null),
+      }),
+    [presses],
+  );
   return (
-    <Card
-      className="prompt"
-      role="dialog"
-      aria-label={prompt.title}
-      onKeyDown={(e: KeyboardEvent) => {
-        if (e.key === 'Escape') onAnswer(null);
-      }}
-    >
+    <Card ref={card} className="prompt" role="dialog" aria-label={prompt.title}>
       <Heading level={2}>{prompt.title}</Heading>
       {prompt.body && <Text>{prompt.body}</Text>}
       {prompt.patch && <pre className="code">{prompt.patch}</pre>}

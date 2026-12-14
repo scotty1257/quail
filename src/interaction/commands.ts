@@ -69,6 +69,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Conversation → Mode',
   }),
+  command('/work', {
+    help: 'switch this conversation to work mode (documents and research in this folder)',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation → Mode',
+  }),
   command('/chat', {
     help: 'switch this conversation to chat mode (the personal assistant)',
     waitsForIdle: true,
@@ -170,6 +177,20 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Conversation → Restore',
   }),
+  command('/edit', {
+    help: 'put a message you sent back in the prompt to change and send again: /edit [n]',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'words',
+    destination: 'Conversation → Restore',
+  }),
+  command('/delete', {
+    help: 'delete a message you sent, its answer and everything after it: /delete [n]',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'words',
+    destination: 'Conversation → Restore',
+  }),
   command('/rewind', {
     help: 'restore files + conversation to an earlier turn',
     waitsForIdle: true,
@@ -247,7 +268,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     waitsForIdle: true,
     category: 'output',
     args: 'path',
-    destination: 'File → Export Conversation',
+    destination: 'File → Export as Markdown… and Export as HTML…',
   }),
   command('/memory', {
     aliases: ['/memories'],

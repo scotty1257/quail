@@ -3,9 +3,13 @@ import { stripContext } from '../attachments';
 import type { Config } from '../config';
 import * as store from '../store/db';
 import { theme } from '../style';
+import { truncateEnd } from '../ui/graphemes';
 import { tildify } from '../util/format';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+
+/** Where a listed row's title starts: two spaces, the 8-character id, the mode, and the two spaces after each. */
+const TITLE_COLUMN = 18;
 
 /** `quail sessions [list [n] | search <words> | rm <id…> | prune <days>]`. */
 export function sessionsCommand(_config: Config, { rest }: CliArgs) {
@@ -22,16 +26,22 @@ function sessions(args: string[]) {
   store.repairTitles(stripContext);
   if (action === 'list' || /^\d+$/.test(action)) {
     const n = Number(/^\d+$/.test(action) ? action : (rest[0] ?? 20)) || 20;
-    const rows =
+    const rows = store.describeSessions(
       rest.length && !/^\d+$/.test(rest[0])
         ? store.searchSessions(rest.join(' '), n)
-        : store.listSessions(undefined, n);
+        : store.listSessions(undefined, n),
+    );
     if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
-    for (const r of rows)
+    // A terminal cuts the description at its width, counted in columns (a CJK character or an emoji takes two);
+    // piped output keeps the whole sentence.
+    const room = process.stdout.columns ? process.stdout.columns - TITLE_COLUMN - 1 : Number.POSITIVE_INFINITY;
+    for (const r of rows) {
       console.log(
         `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`,
       );
+      if (r.description) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(r.description, room)}`));
+    }
     console.log(
       dim(
         `\n  ${rows.length} of ${count} · resume with quail -r <id> · quail sessions rm <id> · quail sessions prune <days>`,

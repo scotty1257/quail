@@ -1,10 +1,11 @@
-import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
-import { createElement } from 'react';
+import { MobileNav } from '@astryxdesign/core/MobileNav';
+import { SideNav, SideNavRenderContext, SideNavSection } from '@astryxdesign/core/SideNav';
+import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar } from '../web/src/sidebar';
 import { viewportHeight } from '../web/src/viewport';
-import { Shell, ShellHeading } from '../web/src/views/Shell';
+import { Shell, ShellFoot, ShellHeading } from '../web/src/views/Shell';
 
 const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
   renderToStaticMarkup(
@@ -64,24 +65,16 @@ describe('the app shell', () => {
     expect(render({ current: 'home' })).toMatch(/<div[^>]*class="[^"]*\bastryx-app-shell\b/);
   });
 
-  it('lists the six pages as links, the current one selected', () => {
+  it('lists the four pages as links, the current one selected, with Settings and Health left to the gear', () => {
     const html = render({ current: 'memory' });
-    const pages = links(html).filter((l) =>
-      ['/', '/sessions', '/projects', '/memory', '/settings', '/health'].includes(l.href),
-    );
-    expect(pages.filter((l) => l.href !== '/' || l.tag.includes('astryx-side-nav-item')).map((l) => l.href)).toEqual([
-      '/',
-      '/sessions',
-      '/projects',
-      '/memory',
-      '/settings',
-      '/health',
-    ]);
+    expect(navItems(html).map((i) => i.href)).toEqual(['/', '/sessions', '/projects', '/memory']);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(links(html).find((l) => l.current)?.href).toBe('/memory');
-    for (const label of ['New', 'Conversations', 'Projects', 'Memory', 'Settings', 'Health']) {
-      expect(html).toContain(label);
+    for (const label of ['New', 'Conversations', 'Projects', 'Memory']) {
+      expect(html).toContain(`>${label}<`);
     }
+    expect(links(html).map((l) => l.href)).not.toContain('/settings');
+    expect(links(html).map((l) => l.href)).not.toContain('/health');
   });
 
   it('gives every page an icon beside its label', () => {
@@ -91,8 +84,6 @@ describe('the app shell', () => {
       '/sessions': 'Conversations',
       '/projects': 'Projects',
       '/memory': 'Memory',
-      '/settings': 'Settings',
-      '/health': 'Health',
     };
     for (const [href, label] of Object.entries(labels)) {
       const item = items.find((i) => i.href === href);
@@ -157,9 +148,9 @@ describe('the app shell', () => {
     expect(toggle).toContain('aria-expanded="false"');
     // Each page is its icon alone, named by its label (which Astryx shows as a tooltip); the open page is still marked.
     const items = navItems(html);
-    expect(items).toHaveLength(6);
+    expect(items).toHaveLength(4);
     for (const item of items) {
-      expect(item.tag).toMatch(/aria-label="(New|Conversations|Projects|Memory|Settings|Health)"/);
+      expect(item.tag).toMatch(/aria-label="(New|Conversations|Projects|Memory)"/);
       expect(item.inner).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
     }
     expect(links(html).find((l) => l.current)?.href).toBe('/memory');
@@ -205,7 +196,7 @@ describe('the app shell', () => {
       expect(label).not.toContain('aria-current');
     });
 
-    it('lists the conversations under date labels, each title flush and without an icon', () => {
+    it('lists the conversations under date labels, each led by one small icon that is not part of its name', () => {
       const list = recentList(render(conversation)) ?? '';
       // Each date group is one of Astryx's sections, named by its label, which is plain text, not a link.
       const groups = [...list.matchAll(/role="group" aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
@@ -215,9 +206,14 @@ describe('the app shell', () => {
       const titles = navItems(list);
       expect(titles.map((t) => t.href)).toEqual(['/c/a', '/c/b', '/c/c']);
       for (const title of titles) {
-        expect(title.inner).not.toContain('<svg');
+        // One speech bubble, hidden from readers, before the title: the row is still named by its title alone.
+        expect(title.inner.match(/<svg\b/g)).toHaveLength(1);
+        expect(title.inner).toMatch(/<svg[^>]*\blucide-message-square\b[^>]*aria-hidden="true"/);
+        expect(title.inner.indexOf('<svg')).toBeLessThan(title.inner.search(/>[^<]+</));
+        expect(title.tag).not.toContain('aria-label');
         expect(title.tag).toMatch(/class="astryx-side-nav-item[^"]*\bshell-recent-title\b/);
       }
+      expect(titles.map((t) => t.inner.replace(/<[^>]*>/g, ''))).toEqual(conversation.recent.map((c) => c.title));
       expect(
         links(list)
           .filter((l) => l.current)
@@ -245,7 +241,12 @@ describe('the app shell', () => {
       expect(recentList(html)).toMatch(/^<div id="[^"]+"[^>]*hidden=""[^>]*><\/div>/);
       const conversations = links(html).filter((l) => l.href.startsWith('/c/'));
       expect(conversations.map((l) => [l.href, l.current])).toEqual([['/c/b', true]]);
-      expect(navItems(html).find((i) => i.href === '/c/b')?.inner).not.toContain('<svg');
+      // It keeps its speech bubble, as every conversation's row has.
+      expect(
+        navItems(html)
+          .find((i) => i.href === '/c/b')
+          ?.inner.match(/<svg\b/g),
+      ).toHaveLength(1);
     });
 
     it('when folded on another page, shows no conversation at all', () => {
@@ -300,6 +301,19 @@ describe('the app shell', () => {
     expect(rail).toMatch(/class="[^"]*\bshell-recent\b/);
   });
 
+  it('rules a line above Recent, in the sidebar and the rail, so it does not run on from the pages', () => {
+    const recent = [{ id: 'a', title: 'Alpha', updated: NOW }];
+    const wide = render({ current: 'home', recent });
+    expect(wide).toMatch(/<hr class="shell-divider"\/><div class="shell-recent"/);
+    stored({ 'quail.sidebar.collapsed': 'true' });
+    const rail = render({ current: 'home', recent });
+    expect(rail.match(/<hr class="shell-divider"\/>/g)).toHaveLength(1);
+    expect(rail.indexOf('shell-divider')).toBeLessThan(rail.indexOf('aria-label="Recent"'));
+    expect(rail.indexOf('shell-divider')).toBeGreaterThan(rail.indexOf('href="/memory"'));
+    // No conversations, no line.
+    expect(render({ current: 'home' })).not.toContain('shell-divider');
+  });
+
   it('leaves Recent out when there are none', () => {
     expect(render({ current: 'home' })).not.toContain('Recent');
     expect(render({ current: 'home', recent: [] })).not.toContain('Recent');
@@ -323,6 +337,132 @@ describe('the app shell', () => {
     );
     expect(html).toContain(title);
     expect(html).toContain('class="shell-title"');
+  });
+});
+
+describe("the sidebar's foot", () => {
+  /** The foot as the sidebar holds it: everything from its wrapper to the end of the nav. */
+  const foot = (html: string) => html.slice(html.indexOf('<div class="shell-foot'), html.indexOf('</nav>'));
+  const button = (html: string, mark: RegExp) =>
+    [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => mark.test(b));
+  const account = (html: string) => button(html, /^<button[^>]*class="[^"]*\bshell-account\b/);
+  const gear = (html: string) => button(html, /^<button[^>]*aria-label="Settings and Health"/);
+
+  it('sits at the bottom of the sidebar, after the pages and Recent', () => {
+    const html = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: NOW }] });
+    expect(foot(html)).toContain('shell-account');
+    expect(html.indexOf('shell-foot')).toBeGreaterThan(html.indexOf('shell-recent'));
+  });
+
+  it('has an account row: the initial in a circle and the name, opening a menu', () => {
+    const row = account(foot(render({ current: 'home' })));
+    expect(row).toBeDefined();
+    expect(row).toMatch(/^<button type="button"/);
+    expect(row).toContain('aria-haspopup="menu"');
+    expect(row).toContain('aria-expanded="false"');
+    expect(row).toContain('aria-label="Account: Owner"');
+    // A person in the circle: the initial of "Owner" would read as an empty ring.
+    expect(row).toMatch(
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-user\b[^>]*\bshell-avatar-icon\b/,
+    );
+    expect(row).not.toContain('>O<');
+    expect(row).toMatch(/<span class="shell-account-name">Owner<\/span>/);
+  });
+
+  it('has a gear that opens a menu, named for what is in it', () => {
+    const cog = gear(foot(render({ current: 'home' })));
+    expect(cog).toBeDefined();
+    expect(cog).toContain('aria-haspopup="menu"');
+    expect(cog).toContain('lucide-settings');
+    expect(cog).not.toContain('aria-current');
+  });
+
+  it('marks the gear as the current page on Settings and on Health, and nothing else is marked', () => {
+    for (const current of ['settings', 'health'] as const) {
+      const html = render({ current });
+      expect(gear(html), current).toContain('aria-current="page"');
+      expect(html.match(/aria-current="page"/g), current).toHaveLength(1);
+    }
+    expect(render({ current: 'memory' }).match(/aria-current="page"/g)).toHaveLength(1);
+  });
+
+  it('says This Mac in the desktop app, with no menu and no Sign out, and keeps the gear', () => {
+    const html = foot(render({ current: 'home', client: 'desktop' }));
+    expect(account(html)).toBeUndefined();
+    expect(html).toMatch(/<div class="shell-account"[^>]*>/);
+    expect(html).toMatch(
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-laptop\b[^>]*\bshell-avatar-icon\b/,
+    );
+    expect(html).toMatch(/<span class="shell-account-name">This Mac<\/span>/);
+    expect(html).not.toContain('Sign out');
+    expect(html).not.toContain('Owner');
+    expect(gear(html)).toBeDefined();
+  });
+
+  it('shows both as icons in the collapsed rail: the avatar alone, still named, and the gear', () => {
+    stored({ 'quail.sidebar.collapsed': 'true' });
+    const html = foot(render({ current: 'settings' }));
+    expect(html).toMatch(/^<div class="shell-foot shell-foot-rail"/);
+    const row = account(html);
+    expect(row).toContain('aria-label="Account: Owner"');
+    expect(row).toContain('lucide-user');
+    expect(row).not.toContain('shell-account-name');
+    expect(gear(html)).toContain('aria-current="page"');
+    // The app's row is not a button, so the name is kept for a screen reader.
+    const mac = foot(render({ current: 'home', client: 'desktop' }));
+    expect(mac).toMatch(/<span class="sr-only">This Mac<\/span>/);
+    expect(mac).not.toContain('shell-account-name');
+  });
+
+  it("shows both in the phone drawer, name and all, and neither on the phone's top bar", () => {
+    const inMode = (mode: 'topbar' | 'drawer') =>
+      renderToStaticMarkup(
+        createElement(
+          SideNavRenderContext,
+          { value: mode },
+          createElement(ShellFoot, { current: 'health', client: 'browser' }),
+        ),
+      );
+    const drawer = inMode('drawer');
+    expect(account(drawer)).toContain('shell-account-name');
+    expect(gear(drawer)).toContain('aria-current="page"');
+    // Whatever the wide window chose, the drawer never shows the rail.
+    stored({ 'quail.sidebar.collapsed': 'true' });
+    expect(inMode('drawer')).not.toContain('shell-foot-rail');
+    expect(inMode('topbar')).toBe('');
+  });
+
+  it("is held by a direct child of the drawer's nav, which the stylesheet's rule for the drawer relies on", () => {
+    // app.css pins the foot with `.astryx-mobile-nav-drawer nav > :has(> .shell-foot)`: Astryx's wrapper has no
+    // class, so an upgrade that nests it differently must fail here and not silently unpin the foot.
+    // Astryx loads the drawer only in a browser, so a static render cannot go through AppShell. This composes
+    // the same two parts: MobileNav, the drawer itself, around what SideNav hands a drawer (its `drawer-content`
+    // mode, which lists the same children as its `drawer` mode).
+    // createElement's types want Astryx's required `children` in the props object; they are passed as arguments.
+    const h = createElement as (type: unknown, props: object, ...children: ReactNode[]) => ReactElement;
+    const foot = createElement(ShellFoot, { current: 'home', client: 'browser' });
+    const sideNav = h(SideNav, { footer: foot }, h(SideNavSection, { title: 'Pages', isHeaderHidden: true }));
+    const html = renderToStaticMarkup(
+      h(
+        MobileNav,
+        { isOpen: true, onOpenChange: () => {}, header: 'Quail' },
+        h(SideNavRenderContext, { value: 'drawer-content' }, sideNav),
+      ),
+    );
+    expect(html).toMatch(/class="[^"]*\bastryx-mobile-nav-drawer\b/);
+    const nav = html.slice(html.indexOf('<nav'));
+    const footAt = nav.indexOf('<div class="shell-foot');
+    expect(footAt).toBeGreaterThan(-1);
+    // The tags still open where the foot starts, from the nav inwards.
+    const open: string[] = [];
+    for (const tag of nav.slice(0, footAt).matchAll(/<(\/?)([a-z][\w-]*)[^>]*?(\/?)>/g)) {
+      if (tag[3]) continue;
+      if (tag[1]) open.pop();
+      else open.push(tag[2]);
+    }
+    expect(open).toEqual(['nav', 'div']);
+    // And the wrapper opens right before the foot: the foot is its child, not a deeper descendant.
+    expect(nav.slice(0, footAt)).toMatch(/<div[^>]*>$/);
   });
 });
 

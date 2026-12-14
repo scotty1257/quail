@@ -34,7 +34,7 @@ private func decodes(_ line: String) -> Bool {
 struct FixtureTests {
     @Test func everyValidFrameFixtureDecodes() throws {
         let files = try fixtureFiles("frames/valid", extensions: ["json"])
-        #expect(files.count == 30)
+        #expect(files.count == 51)
         for file in files {
             let line = try text(of: file)
             #expect(decodes(line), "\(file.lastPathComponent) should decode")
@@ -43,7 +43,7 @@ struct FixtureTests {
 
     @Test func everyInvalidFrameFixtureFailsWithTheCodeInItsName() throws {
         let files = try fixtureFiles("frames/invalid", extensions: ["json"])
-        #expect(files.count == 16)
+        #expect(files.count == 38)
         for file in files {
             let expected = file.lastPathComponent.components(separatedBy: "--")[0]
             let line = try text(of: file)
@@ -61,6 +61,18 @@ struct FixtureTests {
                 let wrapped = try String(decoding: JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
                 #expect(decodes(wrapped), "\(file.lastPathComponent): \(wrapped)")
             }
+        }
+    }
+
+    @Test func aCompactionSaysHowFullTheContextWasAsAShare() {
+        func compacted(_ before: String) -> String {
+            #"{"kind":"event","sessionId":"s1","seq":3,"event":{"type":"compacted","before":\#(before)}}"#
+        }
+        for before in ["0", "0.5", "0.867", "1", "1.04"] {
+            #expect(decodes(compacted(before)), "\(before) should decode")
+        }
+        for before in ["-0.1", #""0.867""#, "null"] {
+            #expect(failureCode(compacted(before)) == .invalid, "\(before) should be refused")
         }
     }
 

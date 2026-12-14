@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 /**
@@ -86,6 +86,7 @@ export class FakeOllama {
       req.on('data', (c) => (body += c));
       req.on('end', async () => {
         const j = body ? JSON.parse(body) : {};
+        if (req.url === '/idle') return res.end();
         if (req.url === '/api/tags')
           return res.end(
             JSON.stringify({
@@ -179,6 +180,23 @@ export class FakeOllama {
   /** Forget every cached prompt, as a server does when it evicts its slots. */
   evict() {
     this.lastPrompt.clear();
+  }
+
+  /**
+   * Resolves once the server has handled every request sent to it before this call. Await it before reset() between
+   * tests: a turn that a test aborts can leave its request on the way, written by the client and not yet read here.
+   * Handled after the next test has set its script, that request takes the test's first reply (#123: the model's
+   * first edit never arrived, and the file it should have changed still read v1).
+   *
+   * It goes by order, not by a pause. Its own request opens a new connection, which the server accepts after every
+   * connection opened before it, and client and server share one event loop, so the answer can't be read here until
+   * the requests that came first have been handled.
+   */
+  idle(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      // agent: false: a kept-alive connection is already accepted, so its request could be read before an older one.
+      get(`${this.host}/idle`, { agent: false }, (res) => res.resume().on('end', resolve)).on('error', reject);
+    });
   }
 
   reset() {

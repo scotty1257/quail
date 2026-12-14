@@ -69,6 +69,11 @@ export class Connection {
   private retryMs = FIRST_RETRY_MS;
   private nextId = 0;
   private stopped = false;
+  /**
+   * Counts sign-outs. A reconnect timer or a sign-in probe started before one belongs to the session that ended, and
+   * does nothing when it comes back to a later count.
+   */
+  private epoch = 0;
   /** The engine's version, from the last ready frame. */
   engineVersion?: string;
   private readonly pending = new Map<
@@ -114,6 +119,27 @@ export class Connection {
   close(): void {
     this.stopped = true;
     this.socket?.close();
+  }
+
+  /**
+   * The owner signed out here. The socket is let go of and its handlers taken off before it is closed, so neither
+   * its close (which arrives later) nor a frame still on its way is heard: nothing retries, what was waiting fails,
+   * and the page hears 'signedOut' without an 'offline' before it. A reconnect already waiting on its timer is
+   * cancelled too, so it cannot open a second socket after a quick sign-in. `connect()` starts again after that.
+   */
+  signedOut(): void {
+    this.stopped = true;
+    this.epoch += 1;
+    const socket = this.socket;
+    this.socket = undefined;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.close();
+    }
+    this.failWaiting();
+    this.setState('signedOut');
   }
 
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<Record<string, unknown>> {
@@ -175,6 +201,7 @@ export class Connection {
     this.socket = socket;
     let opened = false;
     socket.onopen = () => {
+      if (this.socket !== socket) return;
       opened = true;
       socket.send(
         JSON.stringify({
@@ -185,8 +212,12 @@ export class Connection {
         }),
       );
     };
-    socket.onmessage = (ev) =>
-      ev.data instanceof ArrayBuffer ? this.receiveBinary(ev.data) : this.receive(String(ev.data));
+    // A frame from a socket the connection has let go of (signed out, or replaced) is not this session's.
+    socket.onmessage = (ev) => {
+      if (this.socket !== socket) return;
+      if (ev.data instanceof ArrayBuffer) this.receiveBinary(ev.data);
+      else this.receive(String(ev.data));
+    };
     socket.onerror = () => {};
     socket.onclose = () => {
       if (this.socket !== socket) return;
@@ -255,18 +286,28 @@ export class Connection {
    * they started, so the page shows the error and the attach brings back what happened.
    */
   private lost(): void {
+    this.failWaiting();
+    this.setState('offline');
+  }
+
+  /**
+   * Fails every request in flight, a part awaited as binary included, and drops the ones not yet sent: no reply can
+   * reach them now.
+   */
+  private failWaiting(): void {
     const dropped = new RequestError('offline', 'The connection dropped.');
     for (const [, waiting] of this.pending) waiting.reject(dropped);
     for (const waiting of this.awaitingBinary.splice(0)) waiting.reject(dropped);
     this.pending.clear();
     this.binaryReplies.clear();
     this.queued.length = 0;
-    this.setState('offline');
   }
 
   /** Asks the probe; a probe that fails to answer at all lets the socket try, since the server checks it anyway. */
-  private async signedIn(): Promise<boolean> {
+  private async signedIn(epoch: number): Promise<boolean> {
     const signedIn = await (this.o.probeSignedIn?.() ?? Promise.resolve(true)).catch(() => true);
+    // An answer about a session the owner has since signed out of says nothing about the one that followed.
+    if (epoch !== this.epoch) return signedIn;
     if (!signedIn) {
       this.stopped = true;
       this.setState('signedOut');
@@ -275,18 +316,22 @@ export class Connection {
   }
 
   private async openIfSignedIn(): Promise<void> {
-    if ((await this.signedIn()) && !this.stopped) this.open();
+    const epoch = this.epoch;
+    if ((await this.signedIn(epoch)) && !this.stopped && epoch === this.epoch) this.open();
   }
 
   private async afterRefusal(): Promise<void> {
-    if (await this.signedIn()) this.retry();
+    const epoch = this.epoch;
+    if ((await this.signedIn(epoch)) && epoch === this.epoch) this.retry();
   }
 
+  /** Opens again after the backoff, unless the owner signed out meanwhile: the timer is then the old session's. */
   private retry(): void {
     const wait = this.retryMs;
+    const epoch = this.epoch;
     this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
     (this.o.schedule ?? ((ms, fn) => void setTimeout(fn, ms)))(wait, () => {
-      if (!this.stopped) this.open();
+      if (!this.stopped && epoch === this.epoch) this.open();
     });
   }
 

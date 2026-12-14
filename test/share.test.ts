@@ -1,7 +1,14 @@
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
 import { toMarkdown } from '../src/attachments';
-import { markdownToHtml, SHARE_MIME, shareDocument, shareFileName } from '../src/interaction/share';
+import {
+  answerFile,
+  conversationFile,
+  markdownToHtml,
+  SHARE_MIME,
+  shareDocument,
+  shareFileName,
+} from '../src/interaction/share';
 
 const DATE = new Date(2026, 11, 13, 9, 30);
 
@@ -297,5 +304,73 @@ describe('shareFileName and SHARE_MIME', () => {
     expect(SHARE_MIME).toEqual({ html: 'text/html', markdown: 'text/markdown' });
     expect(shareFileName('html', DATE)).toMatch(/^quail-\d{4}-\d\d-\d\d-\d\d-\d\d\.html$/);
     expect(shareFileName('markdown', DATE)).toMatch(/^quail-\d{4}-\d\d-\d\d-\d\d-\d\d\.md$/);
+  });
+});
+
+describe("the page's stylesheet", () => {
+  it("styles only a section's first h2 as its label, so a ## heading in an answer reads as a heading", () => {
+    const page = html([{ role: 'assistant', content: '## Why it flaked\n\nIt raced.' }]);
+    expect(body(page)).toContain('<h2>quail</h2>\n<h2>Why it flaked</h2>');
+    const style = page.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    const label = style.match(/([^{}]*)\{[^{}]*text-transform: uppercase[^{}]*\}/)?.[1].trim();
+    expect(label).toBe('section > h2:first-child');
+    expect(style).toContain('section > h2:not(:first-child)');
+  });
+
+  it('keeps heading margins on a ## that opens a quote or a list item, where it is a first child too', () => {
+    const page = html([{ role: 'assistant', content: '> ## Quoted\n\n- ## Listed' }]);
+    expect(body(page)).toContain('<blockquote>\n<h2>Quoted</h2>');
+    expect(body(page)).toContain('<li><h2>Listed</h2></li>');
+    const style = page.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    const margins = style.match(/([^{}]*)\{\s*margin: 1\.2em 0 0\.4em;[^{}]*\}/)?.[1] ?? '';
+    expect(margins.split(',').map((sel) => sel.trim())).toContain('section :not(section) > h2');
+  });
+});
+
+describe('conversationFile and answerFile', () => {
+  const messages: Message[] = [
+    { role: 'user', content: 'What is 2 + 2?' },
+    { role: 'assistant', content: 'It is **4**.', tool_calls: [{ function: { name: 'calc', arguments: { a: 2 } } }] },
+    { role: 'tool', content: 'RAW TOOL OUTPUT' },
+  ];
+
+  it('makes the whole conversation the document shareDocument writes, named and typed by format', () => {
+    for (const format of ['html', 'markdown'] as const) {
+      const file = conversationFile(messages, { title: 'Sums', model: 'small' }, format, DATE);
+      expect(file).toEqual({
+        name: shareFileName(format, DATE),
+        mime: SHARE_MIME[format],
+        text: shareDocument(messages, { format, title: 'Sums', model: 'small', date: DATE }),
+      });
+    }
+  });
+
+  it('titles an untitled conversation and an untitled answer', () => {
+    expect(conversationFile(messages, { title: null }, 'html', DATE).text).toContain('<h1>quail conversation</h1>');
+    expect(answerFile('Hi.', {}, 'html', DATE).text).toContain('<h1>quail answer</h1>');
+  });
+
+  it('makes one answer a page of that answer only: no question, tool call, tool output or thinking', () => {
+    const file = answerFile('<think>secret</think>It is **4**.', { title: 'Sums', model: 'small' }, 'html', DATE);
+    expect(file.name).toBe(shareFileName('html', DATE));
+    expect(file.mime).toBe('text/html');
+    const page = body(file.text);
+    expect(page).toContain('<p>It is <strong>4</strong>.</p>');
+    expect(page).toContain('<h1>Sums</h1>');
+    expect(page).not.toContain('secret');
+    expect(page).not.toContain('class="you"');
+    expect(page).not.toContain('class="tool"');
+  });
+
+  it('makes one answer as Markdown the same document, under the same heading', () => {
+    const file = answerFile('It is **4**.', { title: 'Sums' }, 'markdown', DATE);
+    expect(file.name).toMatch(/\.md$/);
+    expect(file.text).toBe(
+      shareDocument([{ role: 'assistant', content: 'It is **4**.' }], {
+        format: 'markdown',
+        title: 'Sums',
+        date: DATE,
+      }),
+    );
   });
 });

@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
+import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
 
 const count = z.number().int().nonnegative();
+const positive = z.number().int().positive();
 const riskSchema = z.enum(['safe', 'network', 'write', 'exec']);
 const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
 const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit']);
@@ -48,8 +50,49 @@ const statsSchema = z.looseObject({
   recoveredCalls: count,
 });
 
-/** What a tool returned to the model (tools/registry.ts ToolResult). */
-const toolResultSchema = z.looseObject({ output: z.string(), summary: z.string().optional() });
+const latitude = z.number().min(-90).max(90);
+const longitude = z.number().min(-180).max(180);
+/**
+ * One line of plain text: no control characters, so nothing a tool found can steer a terminal or break a row, and
+ * none of the marks that turn the reading direction round (see BIDI in src/interaction/map.ts), so a name reads as it
+ * is written. zod's `.max()` counts code points, which would let 41 to 80 emoji through; the cap is in UTF-16 units,
+ * as readMapDisplay and the Swift decoder measure it, so the three never disagree about one label.
+ */
+const mapLabel = z
+  .string()
+  .refine((text) => text.length <= MAP_MAX_LABEL)
+  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/);
+/** A route's length in metres or its time in seconds. */
+const mapMeasure = z.number().min(0).max(MAP_MAX_MEASURE);
+const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
+
+/**
+ * The map a place or route result carries for the clients (src/interaction/map.ts MapDisplay, whose readMapDisplay
+ * applies the same rules by hand for the page). Strict all the way down, unlike the rest of a tool result: a client
+ * draws this, so a coordinate out of range, an unknown key or a list over its cap refuses the frame.
+ */
+const mapDisplaySchema = z
+  .strictObject({
+    kind: z.literal('map'),
+    points: z.array(z.strictObject(mapPoint)).max(MAP_MAX_POINTS),
+    origin: z.strictObject({ ...mapPoint, you: z.boolean() }).optional(),
+    route: z
+      .array(z.tuple([latitude, longitude]))
+      .min(2)
+      .max(MAP_MAX_ROUTE)
+      .optional(),
+    travel: z.enum(['car', 'bike', 'foot']).optional(),
+    distance: mapMeasure.optional(),
+    duration: mapMeasure.optional(),
+  })
+  .refine((map) => map.points.length > 0 || map.origin !== undefined);
+
+/** What a tool returned to the model (tools/registry.ts ToolResult), and the map it found for the clients. */
+const toolResultSchema = z.looseObject({
+  output: z.string(),
+  summary: z.string().optional(),
+  map: mapDisplaySchema.optional(),
+});
 
 /**
  * One schema per AgentEvent type. The `satisfies` clause is the compile-time check: adding a type to AgentEvent without
@@ -76,7 +119,12 @@ const agentEventSchemas = {
     risk: riskSchema.optional(),
   }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
-  compacted: z.strictObject({ type: z.literal('compacted'), before: count }),
+  /**
+   * `before` is how full the usable context was when the summary started, as a share: `Session.contextUsage`, so
+   * 0.867 is 87% and a context that overflowed is above 1. It was declared a whole count, which refused every real
+   * one: the stdio transport dropped the frame and a client never heard the compaction finish.
+   */
+  compacted: z.strictObject({ type: z.literal('compacted'), before: z.number().nonnegative() }),
   escalated: z.strictObject({
     type: z.literal('escalated'),
     from: z.string(),
@@ -119,11 +167,20 @@ export const agentEventSchema = z.discriminatedUnion('type', [
  * approvals, the queue, the status line and session lifecycle.
  */
 export const controllerSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('turn.started'), turnId: z.string(), input: z.string() }),
+  z.strictObject({
+    kind: z.literal('turn.started'),
+    turnId: z.string(),
+    input: z.string(),
+  }),
   z.strictObject({
     kind: z.literal('turn.ended'),
     turnId: z.string(),
     outcome: z.enum(['done', 'interrupted', 'error']),
+    /**
+     * 1.3: the number of the message this turn stored, among the ones the owner typed (1 first); session.revise
+     * names a message by it. Absent when the turn stored none: a message a hook blocked, a `!` shell run.
+     */
+    turn: z.number().int().positive().optional(),
   }),
   z.strictObject({
     kind: z.literal('approval.requested'),
@@ -142,6 +199,17 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),
+  /**
+   * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the
+   * conversation holds as the engine counts them: the server's measure of the last prompt and its reply, 0 until a
+   * first reply is measured and after /clear. `contextLimit` is the window the engine budgets for the session's
+   * model, and `contextCompactAt` the count past which it summarises before the next request. A limit the engine
+   * cannot state is left out, and a client then shows the count alone.
+   *
+   * `busy` (1.3) comes when a command that holds the conversation (/compact) starts, and again when it ends or is
+   * stopped: true while it runs, as a turn's turn.started and turn.ended say for a turn. Absent, the frame says
+   * nothing about it.
+   */
   z.strictObject({
     kind: z.literal('status.changed'),
     mode: modeSchema,
@@ -149,6 +217,10 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     planMode: z.boolean(),
     model: z.string(),
     think: thinkSchema,
+    contextUsed: count.optional(),
+    contextLimit: positive.optional(),
+    contextCompactAt: positive.optional(),
+    busy: z.boolean().optional(),
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),
@@ -183,13 +255,13 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     arg: z.string().optional(),
   }),
   /**
-   * 1.2: the 3D viewer's scene, whole, whenever it changes (null: no part, or one a deny rule keeps from clients).
+   * 1.4: the 3D viewer's scene, whole, whenever it changes (null: no part, or one a deny rule keeps from clients).
    * meshId is the part file's fingerprint: a viewer that doesn't hold that mesh fetches it with viewer.mesh. The
    * attach snapshot carries the current one, so the hub keeps no history of these.
    */
   z.strictObject({ kind: z.literal('viewer.scene'), scene: sceneSchema.nullable(), meshId: z.string().nullable() }),
   /**
-   * 1.2: draw the scene off screen and answer with viewer.snapshot under this id. Never replayed: a client that
+   * 1.4: draw the scene off screen and answer with viewer.snapshot under this id. Never replayed: a client that
    * attaches later must not answer a request that may be long over.
    */
   z.strictObject({

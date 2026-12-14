@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
@@ -9,6 +9,7 @@ import {
   type Config,
   DEFAULTS,
   type HookEvent,
+  isProjectMode,
   keepAlive,
   type Mode,
   numCtx,
@@ -16,16 +17,19 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
+import type { MapDisplay } from '../interaction/map';
+import { INTERRUPTED_NOTE } from '../interaction/strip';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
+import { localSampling } from '../localmodels';
 import { stopLspIn } from '../lsp';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
-import { saveSession } from '../store/db';
+import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
 import { pruneImages } from '../tools/images';
@@ -85,13 +89,15 @@ import {
   type FrozenPrefix,
   freezeTools,
   type ReasoningReplay,
+  type StoredMessage,
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { restartableServer } from './restart';
+import { ownerTurnCount, titleFrom, touchedPlan } from './revise';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
-import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
+import { admitCall, approvedPathFor, CallAnswer, declinedResult, runWithProgress, WRITE_TOOLS } from './toolcall';
 import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
@@ -123,6 +129,11 @@ export interface SessionInit {
   /** The pinned facts and summary a saved session carried (see saveSession); absent for one saved before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
+  /**
+   * What compaction had taken from the front of a saved session; null when it was saved before quail kept that, and
+   * absent for a new conversation.
+   */
+  compacted?: CompactedCount | null;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -140,7 +151,20 @@ interface TurnOptions {
    * sandbox blocked; headless runs and the server return the sandbox hint instead (fail closed).
    */
   interactive?: boolean;
+  /**
+   * What the UserPromptSubmit hooks said about this message when they were run ahead of the turn (Session.promptHook),
+   * so they run once. /retry and /edit ask first: they cut the conversation before the message is sent again.
+   */
+  hooked?: PromptHook;
 }
+
+/** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
+export interface PromptHook {
+  outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
+}
+
+/** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
+export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
 
 export class Session {
   /** Models seen re-reading the prompt on a think toggle this session: the router leaves them alone. */
@@ -160,6 +184,16 @@ export class Session {
   messages: Message[];
   /** Messages compaction has removed from the front of this conversation (see position). */
   private compactedAway = 0;
+  /**
+   * How many of the owner's messages compaction has summarised away. Message numbers (/edit, /delete, the page's
+   * buttons) count from the conversation's first message, so they stay the same across a compaction.
+   */
+  compactedTurns = 0;
+  /**
+   * False for a conversation saved compacted by a quail that did not keep compactedAway: its positions may not be
+   * the ones its checkpoints recorded, so /retry and /rewind refuse rather than put back another turn's files (#211).
+   */
+  positionsKnown = true;
   summary = '';
   title: string | null;
   lastPromptTokens = 0;
@@ -194,7 +228,7 @@ export class Session {
   /** Permission rules, hooks and checks for this project. */
   settings: Settings;
   ephemeral: boolean;
-  /** Git branch and the last status the model was shown (code mode sends it again when it changes). */
+  /** Git branch and the last status the model was shown (code and work mode send it again when it changes). */
   gitBranch = '';
   /** Files with uncommitted changes at the last snapshot (the fullscreen header shows it). */
   gitChanges = 0;
@@ -240,7 +274,7 @@ export class Session {
     this.cwd = o.cwd;
     this.model = routeModel(o.config, o.model);
     this.think = o.config.think[o.mode];
-    this.auto = o.mode === 'code' && o.config.autoApprove;
+    this.auto = isProjectMode(o.mode) && o.config.autoApprove;
     this.tools = o.tools;
     this.messages = o.messages ?? [];
     // A session saved while a tool ran (quit or the terminal closed mid-call) ends in a call with no result, which
@@ -249,6 +283,13 @@ export class Session {
     this.title = o.title ?? null;
     if (o.pinned) this.pinned = o.pinned;
     if (o.summary) this.summary = o.summary;
+    if (o.compacted) {
+      this.compactedAway = o.compacted.away;
+      this.compactedTurns = o.compacted.turns;
+    } else if (o.compacted === null) {
+      // Saved without the count: one that never compacted has none to lose, and one that did holds a summary.
+      this.positionsKnown = !this.summary && !this.messages.some((m) => LEADING_SUMMARY.test(m.content));
+    }
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -263,7 +304,8 @@ export class Session {
     const summarized = (m: Message) =>
       m.content.includes('<conversation_summary>') || (m.role === 'system' && m.content.startsWith('[summary]'));
     if (o.egress == null && this.messages.some(summarized)) this.egress.note(UNKNOWN_COMPACTED);
-    this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
+    // Code and work call the web tools themselves; automatic grounding is for ask and chat.
+    this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
     // Sessions saved before summaries moved into history kept them as a leading system message.
@@ -366,13 +408,13 @@ export class Session {
 
   save() {
     if (!this.messages.length || this.ephemeral) return;
-    if (!this.title) {
-      // What you typed, without the context quail added to it.
-      const firstUser = stripContext(
-        this.messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '',
-      );
-      this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
-    }
+    // What you typed, without the context quail added to it.
+    if (!this.title) this.title = titleFrom(this.messages);
+    this.store();
+  }
+
+  /** Write the conversation to the database as it is now. Best-effort: persistence never breaks the conversation. */
+  private store() {
     try {
       saveSession(
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
@@ -382,12 +424,12 @@ export class Session {
           pinned: this.pinned,
           summary: this.summary,
           checkpoints: this.checkpoints?.list,
+          // Unknown stays unknown: saving 0 would claim positions this conversation can't vouch for.
+          compacted: this.positionsKnown ? { away: this.compactedAway, turns: this.compactedTurns } : null,
           view3d: this.viewer3d?.saved,
         },
       );
-    } catch {
-      // Persistence is best-effort; never break the conversation over it.
-    }
+    } catch {}
   }
 
   /**
@@ -404,8 +446,11 @@ export class Session {
   clear() {
     this.egress.reset();
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     this.messages = [];
     this.compactedAway = 0;
+    this.compactedTurns = 0;
+    this.positionsKnown = true;
     this.recorder.markRewritten();
     this.perf = new SessionPerf();
     this.turns = 0;
@@ -496,10 +541,13 @@ export class Session {
     if (cut <= 0) return 0;
     const turns = this.messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
     const tail = this.messages.slice(cut);
+    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
     this.messages = this.summary ? keptTurns(tail, this.summary, tokensOf) : tail;
     this.compactedAway += cut;
     this.recorder.markRewritten();
+    // The dropped turns may have carried the reminder and the git status: the next message carries them again.
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
@@ -529,8 +577,8 @@ export class Session {
   async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
     if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
-    // The cooldown starts with the attempt: a failed summary must not be retried on every step.
-    this.sinceCompaction = 0;
+    // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
+    // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
@@ -540,13 +588,20 @@ export class Session {
         1500,
     );
     const cut = keepFrom(this.messages, allowance, tokensOf);
+    const asked = { count: this.messages.length, first: this.messages[0], last: this.messages.at(-1) };
     const raw = await this.continuation(compactionPrompt(this.pinned), {
       step: 'compaction',
       format: PINNED_SCHEMA,
       maxTokens: 2048,
       signal,
     });
-    // The server stalled or cut the reply off; the cooldown above keeps it from retrying every step.
+    // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
+    // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
+    // so nothing is kept from it: no summary, no pinned facts.
+    const same =
+      this.messages.length === asked.count && this.messages[0] === asked.first && this.messages.at(-1) === asked.last;
+    if (!same) return 'changed';
+    // The server stalled or cut the reply off; the turn loop's cooldown keeps it from retrying every step.
     if (raw === undefined) return 'unfinished';
     const facts = parsePinned(raw);
     if (!facts && !raw.trim()) return 'unfinished';
@@ -556,12 +611,15 @@ export class Session {
     );
     this.summary = renderPinned(this.pinned);
     const trimmed = keptTurns(this.messages.slice(cut), this.summary, tokensOf);
+    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
     this.messages = trimmed;
     this.compactedAway += cut;
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
     if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
     this.recorder.markRewritten();
+    // The summarised turns may have carried the reminder and the git status: the next message carries them again.
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
@@ -576,6 +634,15 @@ export class Session {
    */
   position(index = this.messages.length): number {
     return index + this.compactedAway;
+  }
+
+  /**
+   * Count positions as `from` does. For a session that carries the same conversation on (a mode switch): the
+   * checkpoints it takes over recorded positions there, and each must go on naming the same message here.
+   */
+  continuePositions(from: Session) {
+    this.compactedAway = from.compactedAway;
+    this.positionsKnown = from.positionsKnown;
   }
 
   /**
@@ -594,6 +661,66 @@ export class Session {
   truncate(count: number) {
     this.messages = this.messages.slice(0, count);
     this.recorder.markRewritten();
+  }
+
+  /**
+   * Cut the conversation back to its first `count` messages (/retry, /edit, /delete, /rewind) and bring everything
+   * that points into it into line, so the next request and the saved copy describe the same conversation:
+   *
+   * - The request stays a prefix of the old one: nothing before the cut is touched.
+   * - A title taken from a dropped first message is taken again from what is left; a title from /rename is kept.
+   * - Checkpoints of dropped turns are kept, so /rewind can still put their files back, but they now point at the
+   *   cut: left pointing past it, a later /rewind would truncate a regrown conversation in the middle of a turn.
+   * - The plan goes when a dropped turn wrote or ticked it: its steps describe work the model can no longer see.
+   * - The context count goes to 0 until the next reply is measured, as after /clear: it is the server's measurement
+   *   (docs/desktop/helper.md), and an estimate here would read about a fifth high on a client's meter.
+   * - The saved copy is rewritten. With nothing left the saved conversation is removed, as a new one is not saved
+   *   before its first message; one that still has a compaction summary is kept, empty, with the summary, and so
+   *   is one whose first message is about to be sent again (`resending`: /retry, /edit), which keeps its row, id
+   *   and creation time.
+   *
+   * What the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The
+   * files dropped turns changed are not touched; the caller says so.
+   */
+  cutTo(count: number, o: { resending?: boolean } = {}) {
+    const derivedTitle = this.title !== null && this.title === titleFrom(this.messages);
+    const dropped = this.messages.slice(count);
+    this.truncate(count);
+    // The message that carried the reminder or the current git status may be gone, so the next message carries
+    // them again. They are the only "already sent" memos: the time, memories and API notes are built per message.
+    this.lastReminder = '';
+    this.lastGitStatus = undefined;
+    if (touchedPlan(dropped)) this.plan = [];
+    if (derivedTitle) this.title = titleFrom(this.messages);
+    const end = this.position();
+    for (const cp of this.checkpoints?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
+    this.lastPromptTokens = 0;
+    if (this.ephemeral) return;
+    if (this.messages.length || this.summary || o.resending) return this.store();
+    try {
+      deleteSessions([this.id]);
+    } catch {}
+  }
+
+  /**
+   * `content` for a message about to be stored, with the compaction summary in front when no message carries it any
+   * more: a cut took the message that did (/delete, /edit or /rewind back to the first kept turn), or the
+   * conversation was saved empty and resumed. Whatever is stored next carries it, a `!` shell run included, so the
+   * summary is on the first message again and there is never more than one.
+   */
+  private carryingSummary(content: string): string {
+    if (!this.summary || this.messages.some((m) => LEADING_SUMMARY.test(m.content))) return content;
+    return withSummary(this.summary, content);
+  }
+
+  /**
+   * Add a `!` shell run to the conversation: its output in the user's role (`context`, from shellContext) and the
+   * short acknowledgement that keeps the roles alternating. Not a turn: no model call, and never a numbered message.
+   */
+  addShellRun(context: string, acknowledgement: string) {
+    this.messages.push({ role: 'user', content: this.carryingSummary(context) });
+    this.messages.push({ role: 'assistant', content: acknowledgement });
+    this.save();
   }
 
   private needsApproval(
@@ -673,7 +800,9 @@ export class Session {
       );
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
-    if (this.mode === 'code' || this.ephemeral) parts.push(...takeJobNotices());
+    // Not a subagent: it shares its parent's folder, and a notice taken there is used up in a conversation that never
+    // started the job, so the parent would not hear that its server died (#194). It is told after the task instead.
+    if (isProjectMode(this.mode) && !this.ephemeral) parts.push(...takeJobNotices(this.cwd));
     // The date in the frozen system prompt went stale (a session running past midnight).
     if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);
@@ -782,8 +911,21 @@ export class Session {
     return { outcome: 'approved' };
   }
 
-  /** Run one user turn: model → tools → model … until the model answers without tool calls. */
+  /**
+   * Run one user turn: model → tools → model … until the model answers without tool calls. However the turn ends
+   * (answered, failed, interrupted, blocked by a hook), the checkpoint taken before it is settled: what the turn's
+   * tool calls changed is noted as quail's, so a later /rewind or /retry can tell it from changes made outside
+   * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
+   */
   async *run(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
+    try {
+      yield* this.turnEvents(input, opts);
+    } finally {
+      void this.checkpoints?.settle();
+    }
+  }
+
+  private async *turnEvents(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
@@ -793,6 +935,8 @@ export class Session {
     this.nextStep = 'user';
 
     let extra: string | undefined;
+    // beforeTurn records the git status it put in `extra` as told; a message a hook blocks never reaches the model.
+    const toldGitStatus = this.lastGitStatus;
     if (this.beforeTurn) {
       const gen = this.beforeTurn(this, input, opts.signal);
       for (;;) {
@@ -805,18 +949,21 @@ export class Session {
       }
     }
 
-    const h = this.ephemeral ? undefined : await this.runHook('UserPromptSubmit', opts.signal, { prompt: input });
+    const h = (opts.hooked ?? (await this.promptHook(input, opts.signal))).outcome;
     if (h) {
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
-        yield { type: 'notice', text: `A UserPromptSubmit hook blocked this message: ${h.block}` };
+        this.lastGitStatus = toldGitStatus;
+        yield { type: 'notice', text: blockedByHook(h.block) };
         return;
       }
       if (h.context.length)
         extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
 
-    const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
+    // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
+    const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
+    userMsg.content = this.carryingSummary(userMsg.content);
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
@@ -832,6 +979,8 @@ export class Session {
           yield { type: 'compacting' };
           const before = this.contextUsage;
           if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
+          // A summary that did not come back waits out the cooldown too, so a stalled server isn't asked every step.
+          else this.sinceCompaction = 0;
         } else if (compaction === 'trim') {
           let dropped = 0;
           if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
@@ -872,10 +1021,13 @@ export class Session {
       this.repairDanglingCalls();
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
       if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
-        this.messages.push({
+        // Stamped like every other stored reply, so a reopened conversation shows when it was cut off.
+        const cut: StoredMessage = {
           role: 'assistant',
-          content: `${state.partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim(),
-        });
+          content: `${state.partial.trim()}\n\n${INTERRUPTED_NOTE}`.trim(),
+          at: Date.now(),
+        };
+        this.messages.push(cut);
       }
       if (state.escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
@@ -933,6 +1085,11 @@ export class Session {
           toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
         });
     state.noThinkOnce = false;
+    // A model with recommended sampling (Qwen4) gets it in place of the mode's temperature. Sampling is not part of
+    // the prompt, so the cached prefix is unaffected when thinking, and so the sampling, changes between steps.
+    const { temperature, ...sampling } = localSampling(this.config, this.model, !!stepThink) ?? {
+      temperature: this.config.temperature[this.mode],
+    };
     yield this.requestEvent(req);
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
@@ -950,7 +1107,8 @@ export class Session {
         think: stepThink,
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
-        temperature: this.config.temperature[this.mode],
+        temperature,
+        sampling,
         // A retry (after a rejected tool call or a reply cut off mid-stream) goes without the seed: the same seed on
         // the same prompt tends to reproduce the same reply. The seed is a sampling option, not part of the prompt,
         // so the cached prefix is unaffected.
@@ -1158,8 +1316,10 @@ export class Session {
     const thinkTokens =
       thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
-    // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
-    this.messages.push(canonicalMessage(m, 'preserve'));
+    // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
+    // complete, for the transcript a client draws; it is never sent back.
+    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
+    this.messages.push(stored);
     yield { type: 'assistant', message: m, stats };
   }
 
@@ -1398,6 +1558,8 @@ export class Session {
     const before = this.contextUsage;
     if ((await this.compact(signal, { budget: this.budgetFor(model) })) === 'compacted')
       yield { type: 'compacted', before };
+    // As in the turn loop: a summary that did not come back is not asked for again at the next step.
+    else this.sinceCompaction = 0;
     if (this.fitsModel(model)) return true;
     if (this.trimToolOutput(1)) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
     if (this.fitsModel(model)) return true;
@@ -1464,11 +1626,17 @@ export class Session {
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     const admitted = admitCall(call, state.byName, this.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
-    const write = (content: string, images?: string[]) => {
+    const write = (content: string, images?: string[], map?: MapDisplay) => {
       // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
       const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
-      const message: Message = { role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name };
+      const message: StoredMessage = {
+        role: 'tool',
+        content: normalizeText(ran + content),
+        tool_name: call.function.name,
+      };
       if (images?.length) message.images = images;
+      // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
+      if (map) message.map = map;
       this.messages.push(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, so not
       // a prefix break.
@@ -1536,16 +1704,10 @@ export class Session {
     if (need.ask) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
-        const fb =
-          typeof asked.declined === 'object' && 'feedback' in asked.declined
-            ? ` The user said: ${asked.declined.feedback}`
-            : '';
+        const feedback =
+          typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
         state.stepFailed = true;
-        yield answer.refuse(
-          `The user declined this ${name} call.${fb} Do not retry it unchanged.`,
-          'declined',
-          'declined',
-        );
+        yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
@@ -1568,75 +1730,83 @@ export class Session {
     if (WRITE_TOOLS.has(name) && typeof args.path === 'string')
       await this.checkpoints?.adoptIgnored(resolve(this.cwd, args.path));
     const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
-    yield answer.start();
-    const started = Date.now();
-    const ctx: ToolContext = {
-      ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
-      // Commands that ran without a human looking at them are sandboxed.
-      sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
-      // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-      offline: this.policy.offline(taint),
-      spawnAgent: (agent, task, signal, progress) =>
-        this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
-    };
-    let result = yield* runWithProgress(
-      (progress) => tool.run(args as never, { ...ctx, progress }),
-      answer.id,
-      opts.signal,
-    );
+    let started = 0;
+    let result: ToolResult;
+    let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
-    if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
-      const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
-      result = r.result;
-      stopAfter = r.stop;
+    try {
+      yield answer.start();
+      started = Date.now();
+      const ctx: ToolContext = {
+        ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
+        // Commands that ran without a human looking at them are sandboxed.
+        sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
+        // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
+        offline: this.policy.offline(taint),
+        spawnAgent: (agent, task, signal, progress) =>
+          this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
+      };
+      result = yield* runWithProgress(
+        (progress) => tool.run(args as never, { ...ctx, progress }),
+        answer.id,
+        opts.signal,
+      );
+      if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+        result = r.result;
+        stopAfter = r.stop;
+      }
+      this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
+      if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
+      if (!result.isError) this.egress.wrote(name, args, this.cwd);
+      state.repeats.ran(
+        name,
+        admitted.args,
+        !result.isError && (risk === 'write' || risk === 'exec'),
+        tool.rereads?.(args) ?? false,
+      );
+      // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
+      outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
+      if (WRITE_TOOLS.has(name) && !result.isError) {
+        this.turn.edited = true;
+        state.edited = true;
+        // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
+        if (typeof args.path === 'string' && isUiPath(relative(this.cwd, resolve(this.cwd, args.path))))
+          state.uiEdited = true;
+        const fed = await editFeedback(result, {
+          config: this.config,
+          cwd: this.cwd,
+          mode: this.mode,
+          checks: this.settings.checks,
+          path: args.path,
+          signal: opts.signal,
+          ...this.policy.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
+        });
+        if (fed.notice) yield { type: 'notice', text: fed.notice };
+        result = fed.result;
+      }
+      // A subagent's edits get the same automatic check as the parent's own.
+      if (result.edited) {
+        this.turn.edited = true;
+        state.edited = true;
+      }
+      const post =
+        !opts.signal.aborted &&
+        (await this.runHook('PostToolUse', opts.signal, {
+          tool: name,
+          args,
+          result: result.output,
+          isError: result.isError,
+        }));
+      if (post) {
+        for (const w of post.warnings) yield { type: 'notice', text: w };
+        if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
+      }
+    } finally {
+      // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
+      // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
+      if (changesFiles) await this.checkpoints?.endTool(mark);
     }
-    this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
-    if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
-    if (!result.isError) this.egress.wrote(name, args, this.cwd);
-    state.repeats.ran(
-      name,
-      admitted.args,
-      !result.isError && (risk === 'write' || risk === 'exec'),
-      tool.rereads?.(args) ?? false,
-    );
-    // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
-    const outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
-    if (WRITE_TOOLS.has(name) && !result.isError) {
-      this.turn.edited = true;
-      state.edited = true;
-      // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
-      if (typeof args.path === 'string' && isUiPath(relative(this.cwd, resolve(this.cwd, args.path))))
-        state.uiEdited = true;
-      const fed = await editFeedback(result, {
-        config: this.config,
-        cwd: this.cwd,
-        mode: this.mode,
-        checks: this.settings.checks,
-        path: args.path,
-        signal: opts.signal,
-        ...this.policy.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
-      });
-      if (fed.notice) yield { type: 'notice', text: fed.notice };
-      result = fed.result;
-    }
-    // A subagent's edits get the same automatic check as the parent's own.
-    if (result.edited) {
-      this.turn.edited = true;
-      state.edited = true;
-    }
-    const post =
-      !opts.signal.aborted &&
-      (await this.runHook('PostToolUse', opts.signal, {
-        tool: name,
-        args,
-        result: result.output,
-        isError: result.isError,
-      }));
-    if (post) {
-      for (const w of post.warnings) yield { type: 'notice', text: w };
-      if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
-    }
-    if (changesFiles) await this.checkpoints?.endTool(mark);
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.
     const capped = capOutput(result.output, {
       tool: name,
@@ -1659,7 +1829,9 @@ export class Session {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    answer.answer(editedNote + result.output, result.images);
+    // A failed call has no places to show, whatever it attached.
+    if (result.isError && result.map) result = { ...result, map: undefined };
+    answer.answer(editedNote + result.output, result.images, result.map);
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
@@ -1802,6 +1974,16 @@ export class Session {
       sandbox: this.sandboxesProjectCommands(),
       offline: this.policy.offline(),
     });
+  }
+
+  /**
+   * Run the UserPromptSubmit hooks for a message. A turn does this itself; a front end calls it ahead of a turn
+   * when it must know the message will be accepted before it does something it cannot take back (/retry and /edit
+   * cut the conversation first), and passes the answer to run() as `hooked`.
+   */
+  async promptHook(input: string, signal: AbortSignal = new AbortController().signal): Promise<PromptHook> {
+    if (this.ephemeral) return { outcome: undefined };
+    return { outcome: await this.runHook('UserPromptSubmit', signal, { prompt: input }) };
   }
 
   /**

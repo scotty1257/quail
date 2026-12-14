@@ -22,7 +22,7 @@ export interface InteractiveOptions {
   config: Config;
   /** Sent as the first turn when not empty. */
   prompt: string;
-  /** A conversation (chat or code). False for ask mode and `quail today`: one answer, no banner, no resume hint. */
+  /** A conversation (chat, code or work). False for ask mode and `quail today`: one answer, no banner, no resume hint. */
   interactive: boolean;
   /** --inline: draw below the prompt instead of on the alternate screen. */
   inline: boolean;

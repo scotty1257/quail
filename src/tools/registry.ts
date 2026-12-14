@@ -1,8 +1,10 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { MapDisplay } from '../interaction/map';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
+import { headText, tailText } from '../util/text';
 
 /**
  * safe    — read-only, local: always runs
@@ -77,6 +79,11 @@ export interface ToolResult {
   sandboxBlocked?: { path?: string };
   /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
+  /**
+   * The places or route the result is about, for the clients to show (the terminal's Maps link, the page's map),
+   * built with buildMapDisplay. The model never sees it: `output` is all that goes into the conversation.
+   */
+  map?: MapDisplay;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
@@ -239,13 +246,27 @@ function quoteWord(word: string): string {
   return `'${word.replaceAll("'", "'\\''")}'`;
 }
 
+/**
+ * The repair's name when a value stands for "I left this out": null, or "" (or only whitespace) where the argument
+ * isn't a string. Models that fill in every parameter of a tool send these for the ones they don't use. parseArgs
+ * drops such a value only for an optional argument whose schema rejects it, so the tool's default applies: read as a
+ * value, `timeout_sec: ""` became 0 (as `Number(" ")` does) and stopped the command at once. "" stays a real value
+ * for a string argument (`new_string: ""`).
+ */
+function blankRepair(v: unknown, type: string | undefined): string | undefined {
+  if (v === null) return 'null→omitted';
+  if (typeof v === 'string' && v.trim() === '' && type !== undefined && type !== 'string') return '""→omitted';
+  return undefined;
+}
+
 function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
 
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
- * boolFromString), arrays or objects sent as a JSON string, and a run_command argv array (see argvToCommand).
+ * boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
+ * optional argument filled with null or "" in place of leaving it out (see blankRepair).
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
@@ -275,6 +296,12 @@ export function parseArgs(
     const field = shape[k];
     if (!field) continue;
     const type = (z.toJSONSchema(field) as { type?: string }).type;
+    const blank = blankRepair(v, type);
+    if (blank && !required.has(k) && !field.safeParse(v).success) {
+      delete coerced[k];
+      if (!repairs.includes(blank)) repairs.push(blank);
+      continue;
+    }
     if (k === 'command' && type === 'string' && isNonEmptyStringArray(v)) {
       coerced[k] = argvToCommand(v);
       repairs.push('command array');
@@ -322,9 +349,11 @@ export function signature(t: ToolDef): string {
   return `${t.name}(${params.join(', ')})`;
 }
 
+/** `s` shortened to about `max` characters: its start and its end, with a note of how much was left out between. */
 export function truncate(s: string, max = 12000): string {
   if (s.length <= max) return s;
-  const head = s.slice(0, Math.floor(max * 0.6));
-  const tail = s.slice(-Math.floor(max * 0.35));
+  // Cut between characters: half an emoji at either cut would go into the conversation as it is (#195).
+  const head = headText(s, Math.floor(max * 0.6));
+  const tail = tailText(s, Math.floor(max * 0.35));
   return `${head}\n\n… [${s.length - head.length - tail.length} characters omitted] …\n\n${tail}`;
 }

@@ -31,7 +31,7 @@ function replies(episode: object = EPISODE, facts: string[] = []) {
   client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
     const system = String(req.messages[0].content);
     if (/Summarise this conversation/.test(system)) return JSON.stringify(episode);
-    if (/Extract durable facts/.test(system)) return JSON.stringify({ facts });
+    if (/what a personal assistant should remember/.test(system)) return JSON.stringify({ facts });
     if (/sort facts/.test(system)) return JSON.stringify({ kind: 'fact', sensitive: false, entities: [] });
     return '';
   });

@@ -1,10 +1,11 @@
 import { saveModelChoice } from '../../configedit';
 import { managedLocal } from '../../llamastart';
-import { listModels, makeRoomFor, modelCapabilities } from '../../llm/client';
+import { makeRoomFor } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
-import { listLocalModels } from '../../localmodels';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
+import { listModelChoices } from '../modellist';
+import { type ModelChoice, modelHint } from '../models';
 import { type CommandContext, type PickItem, wantedOn } from './host';
 
 export async function cmdHeavy(ctx: CommandContext) {
@@ -19,7 +20,33 @@ export async function cmdHeavy(ctx: CommandContext) {
   const target = on ? heavy : s.config.models[s.mode];
   if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
   s.model = target;
+  host.refresh(); // the status line names the model
   notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
+}
+
+/**
+ * Moves the session to a model, by name (`/model <id>`, which a page's picker sends) or from the list, and says so
+ * the same way for both. The status line is told, so every client's model button follows. A provider with no key
+ * is the first thing to say, since nothing works until it is connected; otherwise a hosted model says where the
+ * owner's messages now go, which matters most when a click moved a local conversation to a provider.
+ */
+function switchModel(host: CommandContext['host'], model: string): void {
+  const s = host.session();
+  s.model = model;
+  host.refresh();
+  const r = remoteModel(model);
+  if (r && missingKey(r)) {
+    host.notice(
+      `Model → ${model}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
+      'warn',
+    );
+    return;
+  }
+  const hosted = isRemote(model) && !managedLocal(s.config, model);
+  host.notice(
+    `Model → ${model}${hosted ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
+    'ok',
+  );
 }
 
 export async function cmdModel(ctx: CommandContext) {
@@ -41,63 +68,14 @@ export async function cmdModel(ctx: CommandContext) {
     return;
   }
   if (arg) {
-    s.model = arg;
-    const r = remoteModel(arg);
-    if (r && missingKey(r))
-      notice(`Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`, 'warn');
-    else notice(`Model → ${arg}`, 'ok');
+    switchModel(host, arg);
   } else {
     try {
-      const providers = listProviders().filter((p) => p.ready);
-      // quail's llama-server: every model in its folder (asking the router, on this machine, which is loaded).
-      const managed = !!managedLocal(s.config, 'local/x');
-      const local = managed
-        ? await listLocalModels(s.config).catch((e: Error) => {
-            notice(e.message, 'warn');
-            return [];
-          })
-        : [];
-      // With a hosted provider set up, a stopped Ollama shouldn't block the picker.
-      const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
-      const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
-      const models = all
-        .map((m, i) => ({ ...m, caps: caps[i] }))
-        .filter((m) => !m.caps.length || m.caps.includes('completion'));
-      const remote = providers.flatMap((p) =>
-        [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map(
-          (name) => ({ name, provider: p.name, hint: 'hosted' }),
-        ),
-      );
-      // OpenRouter and NVIDIA: the whole catalog once connected (tool callers first); otherwise a way to connect.
-      const catalogItems = async (
-        provider: string,
-        label: string,
-        load: () => Promise<{ id: string; hint: string }[]>,
-      ): Promise<{ label: string; value: string; hint: string }[]> => {
-        if (!providers.some((p) => p.name === provider)) return [];
-        try {
-          const items = (await load()).map((m) => ({
-            label: `${provider}/${m.id}`,
-            value: `${provider}/${m.id}`,
-            hint: `${m.hint}${`${provider}/${m.id}` === s.model ? ' · (current)' : ''}`,
-          }));
-          // Configured models that are in the catalog are listed from it, with its details.
-          const listed = new Set(items.map((i) => i.value));
-          for (let i = remote.length - 1; i >= 0; i--) if (listed.has(remote[i].name)) remote.splice(i, 1);
-          return items;
-        } catch (e) {
-          notice(`${(e as Error).message} — showing the configured ${label} models only`, 'warn');
-          return [];
-        }
-      };
-      const orItems = await catalogItems('openrouter', 'OpenRouter', async () => {
-        const { openRouterModels, modelHint, sortForPicker } = await import('../../llm/openrouter');
-        return sortForPicker(await openRouterModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
-      });
-      const nvItems = await catalogItems('nvidia', 'NVIDIA', async () => {
-        const { nvidiaModels, modelHint, sortForPicker } = await import('../../llm/nvidia');
-        return sortForPicker(await nvidiaModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
-      });
+      // The same list every surface shows (../modellist.ts), each row's hint saying lab, local or remote, and price.
+      const { models, local, warnings } = await listModelChoices(s.config, { current: s.model });
+      for (const warning of warnings) notice(warning, 'warn');
+      const row = (m: ModelChoice): PickItem => ({ label: m.label, value: m.id, hint: modelHint(m, s.model) });
+      const inFolder = new Set(local.map((m) => `local/${m.id}`));
       const connectItems = listProviders()
         .filter((p) => !p.ready && KEY_PAGES[p.name])
         .map((p) => ({
@@ -108,53 +86,14 @@ export async function cmdModel(ctx: CommandContext) {
               ? 'hosted NIM models, free quota — paste an API key'
               : 'hosted models — paste an API key',
         }));
-      const others: PickItem[] = [
-        ...models.map((m) => ({
-          label: m.name,
-          value: m.name,
-          hint: [
-            m.params,
-            `${(m.size / 1e9).toFixed(1)} GB`,
-            m.caps.includes('vision') ? 'vision' : '',
-            m.caps.includes('tools') ? '' : 'no tools',
-            m.name === s.model ? '(current)' : '',
-          ]
-            .filter(Boolean)
-            .join(' · '),
-        })),
-        // The installed local models are listed above these, from the folder.
-        ...remote
-          .filter((m) => !(managed && m.provider === 'local'))
-          .map((m) => ({
-            label: m.name,
-            value: m.name,
-            hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
-          })),
-        ...orItems,
-        ...nvItems,
-        ...connectItems,
-      ];
+      const others: PickItem[] = [...models.filter((m) => !inFolder.has(m.id)).map(row), ...connectItems];
       const select = (v: string) => {
         if (v.startsWith('__connect:')) return host.open('connect', v.slice('__connect:'.length));
-        s.model = v;
-        notice(
-          `Model → ${v}${isRemote(v) && !managedLocal(s.config, v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
-          'ok',
-        );
+        switchModel(host, v);
       };
       if (host.browseModels) return host.browseModels({ local, others, select });
       // A plain list where the front end has no model browser: installed models first, as the browser lists them.
-      const installed = local.map((m) => {
-        const name = `local/${m.id}`;
-        const hint = [
-          m.status === 'loaded' ? 'loaded' : '',
-          m.vision ? 'vision' : '',
-          name === s.model ? '(current)' : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        return { label: name, value: name, hint };
-      });
+      const installed = models.filter((m) => inFolder.has(m.id)).map(row);
       const chosen = await host.pick({ title: 'Model', items: [...installed, ...others] });
       if (chosen !== undefined) select(chosen);
     } catch (e) {

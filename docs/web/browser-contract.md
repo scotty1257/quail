@@ -11,7 +11,7 @@ slash command typed in the composer, every page and every approval, is in the br
 
 | Behaviour | Inventory ids | Why the browser leaves it out | Instead |
 |---|---|---|---|
-| The local llama-server: downloading, pinning and tuning models, and starting the server | `cli:pull` `cli:profile` `config:local.models` `config:local.port` `config:local.start` `config:startOllama` `config:warmup` `flag:--vision` `flag:--ctx` `flag:--kv` `flag:--parallel` `flag:--keep-alive` `flag:--no-draft` `flag:--url` `flag:--id` | They run or tune the local model server on the Mac. The cloud engine uses a remote model and has no local server. | Run `quail pull`, `quail profile` and the `local.*` settings on the Mac. In the browser, `/model` switches between the models the cloud engine can use. |
+| The local llama-server: downloading, pinning and tuning models, and starting the server | `cli:pull` `cli:profile` `config:local.models` `config:local.port` `config:local.start` `config:startOllama` `config:warmup` `flag:--vision` `flag:--ctx` `flag:--kv` `flag:--parallel` `flag:--keep-alive` `flag:--no-draft` `flag:--url` `flag:--id` | They run or tune the local model server on the Mac. The cloud engine uses a remote model and has no local server. | Run `quail pull`, `quail profile` and the `local.*` settings on the Mac. In the browser, the model picker (Model on the home page, the model's name under a conversation's composer, or `/model`) lists the models the cloud engine can use. |
 | Benchmarks and evals | `cli:bench` `cli:eval` `flag:--suite` `flag:--runs` `flag:--models` `flag:--suggest` `flag:--label` `flag:--fixtures` `flag:--reasoning` `flag:--tasks` `flag:--record` `flag:--metric` `flag:--depths` `flag:--out` | They measure local models from the command line. There is nothing to measure from a page. | Run `quail bench` and `quail eval` on the Mac. The Health page shows the cloud engine's last week of requests. |
 | Model provider keys | `cli:setup` `flag:--remove` `slash:/connect` | On the cloud engine a model key is a server secret. A stolen session cookie must not be enough to swap it. | Set it on the server with `fly secrets set OPENROUTER_API_KEY=…`. On the Mac, `quail setup openrouter`. `/connect` in the browser says this too. |
 | macOS tools: screen control and Apple Reminders | `tool:chat:screen` `tool:code:screen` `tool:chat:reminders` | They drive macOS apps. The cloud engine runs on Linux, so the model doesn't get them there. | Use the terminal or the Mac app for them. Todos and notes work in the browser. |
@@ -25,3 +25,13 @@ slash command typed in the composer, every page and every approval, is in the br
 | The shell widget | `cli:shell-init` `cli:cmd` `flag:--raw` | They put a `??` widget in your shell's prompt and print a bare command for it. A page does not own your shell. | Set it up with `eval "$(quail shell-init zsh)"` on the Mac. |
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
+| Editing a sent message (temporary, until issue #172's web item) | `slash:/edit` | `/edit` puts the message back in the terminal's prompt box. The page has no button for that yet; the engine side is there (`session.revise`). | Send the changed message as a new one, or type `/delete` in the composer first to drop the old one and everything after it. `/retry` and `/delete` work in the composer. |
+
+## The model list
+
+The page's model picker (Model on the home page, or the model's name under a conversation's composer) lists the
+models the engine can use, filters them and switches to the one picked. That is all it does. A typed `/model` shows
+the engine's plain list instead: the same models (with a search box once there are more than twelve), and a
+"Connect <provider>…" row for each provider without a key, which only says where the key is set. The terminal's model browser does more: Find on
+Hugging Face, downloading a model and a model's details. None of those is in the page, in the browser or in the Mac
+app; use `/model` in the terminal, or `quail pull`, for them.

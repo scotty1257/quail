@@ -85,6 +85,52 @@ describe('rm -rf stays a danger when it is not clearly recoverable', () => {
   });
 });
 
+// The Mac's volume finds /bin/rm for RM (#193). A capital RM behind a wrapper must keep its danger exactly as `rm`
+// does there: the reader can't say which folder the wrapper runs it in, so the paths it would check are not the ones
+// that get deleted (`find app -execdir RM -rf src ;` deletes app/src, not src).
+describe('RM in capitals keeps its danger wherever rm does, though the paths are recoverable', () => {
+  const danger = (command: string) => classifyCommand(command, project, { deleteRecoverable: yes }).danger;
+
+  it.each([
+    'find src -type d -execdir RM -rf types ;',
+    'find src -type d -exec RM -rf {} ;',
+    'env -C src RM -rf types',
+    'ssh mac RM -rf src/types',
+    'command RM -rf src/types',
+    "sh -c 'RM -rf src/types'",
+    'SH -c "RM -rf src/types"',
+    '/BIN/RM -rf src/types',
+    '/bin/RM -rf src/types',
+    'sudo RM -rf src/types',
+    'echo src/types | xargs RM -rf',
+    'nohup RM -rf src/types',
+    'ls && command RM -rf src/types',
+    // Wrappers the reader does not know: only the whole line shows that an rm is in there.
+    'arch -arm64 RM -rf src/types',
+    'script -q /dev/null RM -rf src/types',
+    'caffeinate -i RM -rf src/types',
+  ])('%j', (command) => {
+    expect(danger(command)).toBe(RM_REASON);
+    // The same line in lower case is the reference: it asked before, and still does.
+    expect(
+      danger(
+        command
+          .replace(/\bRM\b/g, 'rm')
+          .replace(/\bSH\b/g, 'sh')
+          .replace('/BIN/', '/bin/'),
+      ),
+    ).toBe(RM_REASON);
+  });
+
+  it('a plain RM of recoverable project files runs like rm', () => {
+    expect(danger('RM -rf src/types')).toBeUndefined();
+    expect(danger('Rm -f src/db.ts')).toBeUndefined();
+    expect(classifyCommand('RM -rf src/types', project, { deleteRecoverable: no }).danger).toBe(RM_REASON);
+    expect(classifyCommand('RM -rf src/types', project).danger).toBe(RM_REASON);
+    expect(danger('RM -rf ../other')).toBe(RM_REASON);
+  });
+});
+
 describe('run_command alwaysAsk follows the context field', () => {
   // Built inside each test: `project` is only set by beforeAll.
   const ctxBase = () => ({ cwd: project, config: {}, signal: new AbortController().signal });

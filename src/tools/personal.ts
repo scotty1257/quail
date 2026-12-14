@@ -4,6 +4,7 @@ import { nowString } from '../clock';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
+import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { defineTool } from './registry';
 
@@ -34,8 +35,9 @@ export const nowTool = defineTool({
 
 export const memoryTool = defineTool({
   name: 'memory',
-  description:
-    'Long-term memory about the user. action=save stores a lasting fact or preference (one short sentence). action=search finds saved facts and past conversations about the text. action=delete removes one by id.',
+  // The save rule is the shared wording in src/memory/worth.ts, so the tool, the chat prompt and automatic capture
+  // can't drift apart.
+  description: `Long-term memory about the user. action=save stores one short sentence, only for something lasting the user told you about themselves (${WORTH_SAVING}) or asked you to remember; never ${NEVER_SAVED}. action=search finds saved facts and past conversations about the text. action=delete removes one by id.`,
   schema: z.object({
     action: z.enum(['save', 'search', 'delete']),
     text: z.string().optional().describe('Fact to save, or search query'),

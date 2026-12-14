@@ -1,0 +1,275 @@
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/checkpoints';
+import { tempDir } from './helpers';
+
+/**
+ * A rewind deletes what was "made since the checkpoint": every path staged now that the checkpoint lacks. A file can
+ * be on disk when a checkpoint is taken and still not be in it (git could not add it, or an ignore rule covered it).
+ * Once one of quail's own commands makes such a file stageable, it looks made since, and the rewind deleted it
+ * (#205). A rewind now deletes a file only when quail can show the checkpoint is not missing it.
+ */
+
+function git(cwd: string, ...args: string[]) {
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
+    cwd,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    stdio: 'ignore',
+  });
+}
+
+const read = (...parts: string[]) => (existsSync(join(...parts)) ? readFileSync(join(...parts), 'utf8') : 'MISSING');
+const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
+const notRoot = process.getuid?.() !== 0;
+
+/** One tool call of quail's, which stages the work tree before and after it. */
+async function toolCall(cps: Checkpoints, run: () => void) {
+  const before = await cps.beginTool();
+  run();
+  await cps.endTool(before);
+}
+
+/** A project with `a.txt` = one, set up further by `prepare`, then snapshotted once. */
+async function project(name: string, prepare: (cwd: string) => void = () => {}) {
+  const cwd = tempDir(name);
+  writeFileSync(join(cwd, 'a.txt'), 'one');
+  prepare(cwd);
+  const cps = new Checkpoints(cwd);
+  const first = await cps.snapshot('t', 0);
+  expect(first).toBeDefined();
+  cps.takeWarning();
+  return { cwd, cps, first: first! };
+}
+
+/** A repository at `project/name` with `src/f.txt` = v1, committed or not. */
+function nestedRepo(project: string, name: string, commit: boolean) {
+  const repo = join(project, name);
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  writeFileSync(join(repo, 'src', 'f.txt'), 'v1');
+  git(repo, 'init', '--quiet');
+  if (!commit) return;
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '--quiet', '-m', 'init');
+}
+
+describe('a rewind keeps a file that was on disk at the checkpoint but not in it (#205)', () => {
+  it('a repository with no commit, whose .git quail then removes', async () => {
+    const { cwd, cps, first } = await project('lo-nocommit', (cwd) => nestedRepo(cwd, 'app', false));
+    expect(first.leftOut).toEqual(['app/']);
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+      writeFileSync(join(cwd, 'a.txt'), 'two');
+    });
+    await cps.settle();
+    const plan = await cps.planRestore(first);
+    expect(plan.changed).toEqual(['M\ta.txt']);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.untouched).toEqual({ ...NONE, leftOut: ['app/'] });
+    const done = await cps.restore(first);
+    expect(done.changed).toEqual(['M\ta.txt']);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['app/'] });
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v1');
+    expect(read(cwd, 'a.txt')).toBe('one');
+  });
+
+  it('a repository quail renames and then strips of its .git', async () => {
+    const { cwd, cps, first } = await project('lo-renamed', (cwd) => nestedRepo(cwd, 'app', true));
+    await toolCall(cps, () => {
+      renameSync(join(cwd, 'app'), join(cwd, 'web'));
+      rmSync(join(cwd, 'web', '.git'), { recursive: true, force: true });
+    });
+    await cps.settle();
+    const plan = await cps.planRestore(first);
+    expect(plan.changed).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.untouched).toEqual({ ...NONE, lost: ['app'], older: ['web/src/f.txt'] });
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual({ ...NONE, lost: ['app'], older: ['web/src/f.txt'] });
+    expect(read(cwd, 'web', 'src', 'f.txt')).toBe('v1');
+  });
+
+  it.skipIf(!notRoot)('an unreadable file quail then makes readable', async () => {
+    const { cwd, cps, first } = await project('lo-locked', (cwd) => {
+      writeFileSync(join(cwd, 'locked.txt'), 'was here all along');
+      chmodSync(join(cwd, 'locked.txt'), 0o000);
+    });
+    try {
+      expect(first.leftOut).toEqual(['locked.txt']);
+      await toolCall(cps, () => chmodSync(join(cwd, 'locked.txt'), 0o644));
+      await cps.settle();
+      expect((await cps.planRestore(first)).conflicts).toEqual([]);
+      const done = await cps.restore(first);
+      expect(done.changed).toEqual([]);
+      expect(done.untouched).toEqual({ ...NONE, leftOut: ['locked.txt'] });
+      expect(read(cwd, 'locked.txt')).toBe('was here all along');
+    } finally {
+      if (existsSync(join(cwd, 'locked.txt'))) chmodSync(join(cwd, 'locked.txt'), 0o644);
+    }
+  });
+
+  // The file's creation time is new here, so only the name the checkpoint recorded shows it was there.
+  it.skipIf(!notRoot)('an unreadable file quail then replaces with a new one of the same name', async () => {
+    const { cwd, cps, first } = await project('lo-replaced', (cwd) => {
+      writeFileSync(join(cwd, 'locked.txt'), 'old');
+      chmodSync(join(cwd, 'locked.txt'), 0o000);
+    });
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, 'locked.tmp'), 'rewritten');
+      renameSync(join(cwd, 'locked.tmp'), join(cwd, 'locked.txt'));
+    });
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['locked.txt'] });
+    expect(read(cwd, 'locked.txt')).toBe('rewritten');
+  });
+
+  it('a file the project ignored, once quail removes the ignore rule', async () => {
+    const { cwd, cps, first } = await project('lo-ignored', (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), 'notes/\n');
+      mkdirSync(join(cwd, 'notes'));
+      writeFileSync(join(cwd, 'notes', 'diary.md'), 'dear diary');
+    });
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, '.gitignore'), '');
+      writeFileSync(join(cwd, 'notes', 'made.md'), 'made by quail');
+      writeFileSync(join(cwd, 'made.txt'), 'made by quail');
+    });
+    await cps.settle();
+    const plan = await cps.planRestore(first);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.untouched).toEqual({ ...NONE, older: ['notes/diary.md'] });
+    const done = await cps.restore(first);
+    // What quail really made since the checkpoint goes, as it always did.
+    expect(done.changed.sort()).toEqual(['A\tmade.txt', 'A\tnotes/made.md', 'M\t.gitignore']);
+    expect(done.untouched).toEqual({ ...NONE, older: ['notes/diary.md'] });
+    expect(read(cwd, 'notes', 'diary.md')).toBe('dear diary');
+    expect(read(cwd, 'notes', 'made.md')).toBe('MISSING');
+    expect(read(cwd, 'made.txt')).toBe('MISSING');
+    expect(read(cwd, '.gitignore')).toBe('notes/\n');
+  });
+
+  it('holds for a checkpoint a resumed session took over', async () => {
+    const { cwd, first } = await project('lo-resumed', (cwd) => nestedRepo(cwd, 'app', false));
+    const later = new Checkpoints(cwd);
+    await later.resume(JSON.parse(JSON.stringify([first])));
+    rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+    const done = await later.restore(later.list[0]);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['app/'] });
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v1');
+  });
+});
+
+describe('a rewind still removes what was made since the checkpoint', () => {
+  it('a file quail created', async () => {
+    const { cwd, cps, first } = await project('lo-made');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'made.txt'), 'made by quail'));
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done).toEqual({ changed: ['A\tmade.txt'], untouched: NONE });
+    expect(read(cwd, 'made.txt')).toBe('MISSING');
+  });
+
+  // A renamed file keeps its creation time, so it looks older than the checkpoint. The checkpoint holds it under
+  // its old name, which the record of the files it held (by inode) shows.
+  it('a file the checkpoint holds that quail renamed, and edited in place', async () => {
+    const { cwd, cps, first } = await project('lo-moved', (cwd) => {
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src', 'old.ts'), 'export const a = 1;\n');
+    });
+    await toolCall(cps, () => {
+      renameSync(join(cwd, 'src', 'old.ts'), join(cwd, 'src', 'new.ts'));
+      writeFileSync(join(cwd, 'src', 'new.ts'), 'export const a = 2;\n// and much more\n');
+      renameSync(join(cwd, 'a.txt'), join(cwd, 'b.txt'));
+    });
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.changed.sort()).toEqual(['A\tb.txt', 'A\tsrc/new.ts', 'D\ta.txt', 'D\tsrc/old.ts']);
+    expect(done.untouched).toEqual(NONE);
+    expect(read(cwd, 'src', 'new.ts')).toBe('MISSING');
+    expect(read(cwd, 'src', 'old.ts')).toBe('export const a = 1;\n');
+    expect(read(cwd, 'b.txt')).toBe('MISSING');
+  });
+
+  // Fail closed: with no record of what the checkpoint held, an older file is not shown to be in it.
+  it('but keeps a renamed file when the record of what the checkpoint held is gone', async () => {
+    const { cwd, cps, first } = await project('lo-norecord');
+    rmSync(join((cps as unknown as { gitDir: string }).gitDir, 'held'), { recursive: true, force: true });
+    await toolCall(cps, () => renameSync(join(cwd, 'a.txt'), join(cwd, 'b.txt')));
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.changed).toEqual(['D\ta.txt']);
+    expect(done.untouched).toEqual({ ...NONE, older: ['b.txt'] });
+    expect(read(cwd, 'a.txt')).toBe('one');
+    expect(read(cwd, 'b.txt')).toBe('one');
+  });
+});
+
+describe('the record of what a checkpoint held', () => {
+  it('is kept for the newest thirty checkpoints of a project, and dropped with a checkpoint a rewind drops', async () => {
+    const { cwd, cps, first } = await project('lo-records');
+    const held = join((cps as unknown as { gitDir: string }).gitDir, 'held');
+    expect(readdirSync(held)).toEqual([`${first.time}.index`]);
+    for (let i = 1; i <= 30; i++) writeFileSync(join(held, `${i}.index`), '');
+    await cps.settle();
+    const second = await cps.snapshot('t2', 1);
+    const names = readdirSync(held);
+    expect(names).toHaveLength(30);
+    expect(names).toContain(`${first.time}.index`);
+    expect(names).toContain(`${second!.time}.index`);
+    expect(names).not.toContain('1.index');
+    expect(names).not.toContain('2.index');
+    writeFileSync(join(cwd, 'a.txt'), 'two');
+    await cps.restore(first);
+    expect(readdirSync(held)).not.toContain(`${second!.time}.index`);
+  });
+});
+
+describe('a rewind that keeps a file never restores over it', () => {
+  it('stops before touching anything when a kept file stands inside a path that would go back to a file', async () => {
+    const outside = tempDir('lo-outside');
+    writeFileSync(join(outside, 'o.txt'), 'older than the checkpoint');
+    const { cwd, cps, first } = await project('lo-collide', (cwd) => writeFileSync(join(cwd, 'data'), 'a file'));
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'data'));
+      mkdirSync(join(cwd, 'data'));
+      renameSync(join(outside, 'o.txt'), join(cwd, 'data', 'o.txt'));
+      writeFileSync(join(cwd, 'a.txt'), 'two');
+    });
+    await cps.settle();
+    const err = await cps.restore(first).catch((e) => e);
+    expect(err).toBeInstanceOf(RestoreError);
+    expect((err as Error).message).toMatch(/^Nothing was rewound: data can't be restored while data\/o\.txt/);
+    expect(read(cwd, 'data', 'o.txt')).toBe('older than the checkpoint');
+    expect(read(cwd, 'a.txt')).toBe('two');
+    expect(cps.list).toHaveLength(1);
+  });
+});
+
+describe('what /rewind says about files it kept', () => {
+  it('names what the checkpoint left out, and what is older than it', () => {
+    const r = rewindReport(['M\ta.txt'], { ...NONE, leftOut: ['app/', 'locked.txt'], older: ['notes/diary.md'] });
+    expect(r.summary).toBe('restored 1 file, kept 3 paths that checkpoint does not hold');
+    expect(r.lines).toContain(
+      '/rewind kept `app/` and `locked.txt` as they are: that checkpoint left them out, so it holds no copy of them.',
+    );
+    expect(r.lines).toContain(
+      '/rewind kept `notes/diary.md` as it is: it is older than that checkpoint, which does not hold it.',
+    );
+  });
+
+  it('counts folders and kept paths apart', () => {
+    const r = rewindReport([], { ...NONE, nested: ['app'], older: ['x'] });
+    expect(r.summary).toBe('no file changes, left 1 folder as it is, kept 1 path that checkpoint does not hold');
+  });
+});

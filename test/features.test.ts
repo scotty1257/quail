@@ -122,6 +122,11 @@ describe('stripContext leading blocks', () => {
       'fix it',
     );
   });
+
+  it('shows a ! run as its command when the compaction summary rides on it', () => {
+    const shell = '<user_shell command="ls -a" exit="0">\na.txt\n</user_shell>';
+    expect(stripContext(withSummary('Task: list the files', shell))).toBe('! ls -a');
+  });
 });
 
 import { withSummary } from '../src/agent/compaction';

@@ -65,6 +65,30 @@ describe('the approval card', () => {
     expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, approval({ answer: 'no' }))).toBeUndefined();
   });
 
+  it('leaves Escape to a map that has the focus, and to a field with text in it', () => {
+    const block = approval();
+    /** A stand-in for a DOM element: its tag, its value, and whether it sits inside one matching a selector. */
+    const element = (tagName: string, inside: string[] = [], value = '') => ({
+      tagName,
+      value,
+      closest: (selector: string) => (inside.includes(selector) ? {} : null),
+    });
+    const pressEscape = (target: unknown) =>
+      approvalKey({ key: 'Escape', ctrlKey: false, metaKey: false, target }, block);
+    // The map's drawing uses Escape to hand the keyboard back; a waiting approval must not take it as a no.
+    expect(pressEscape(element('svg', ['[data-keeps-escape]']))).toBeUndefined();
+    expect(pressEscape(element('path', ['[data-keeps-escape]']))).toBeUndefined();
+    expect(pressEscape(element('TEXTAREA', [], 'stop'))).toBeUndefined();
+    // Anywhere else, Escape declines, an empty field and the page itself included.
+    expect(pressEscape(element('TEXTAREA'))).toBe('no');
+    expect(pressEscape(element('BUTTON'))).toBe('no');
+    expect(pressEscape(null)).toBe('no');
+    expect(pressEscape(undefined)).toBe('no');
+    // Ctrl+Enter still allows from the map.
+    const allow = { key: 'Enter', ctrlKey: true, metaKey: false, target: element('svg', ['[data-keeps-escape]']) };
+    expect(approvalKey(allow, block)).toBe('yes');
+  });
+
   it('an approval answered in another tab shows as answered', () => {
     let state = emptyConversation();
     const frames = [

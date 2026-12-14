@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
+import { canonicalMessage } from '../agent/request';
 import type { Config } from '../config';
 import type { Task } from '../eval';
 import { onTelemetry, type TelemetryRecord } from '../telemetry';
@@ -130,9 +131,12 @@ export function sessionFixture(
   source: string,
   assistantEvents: Message[] = [],
 ): Fixture {
-  // Stored history may have dropped reasoning: put it back from the streamed assistant messages, in order.
+  // Stored history may have dropped reasoning: put it back from the streamed assistant messages, in order. A stored
+  // message also carries what only a client reads (when it was said): a fixture holds the fields a request sends,
+  // because the forced replay hands its messages to the backend as they are and Ollama is sent them whole.
   const queue = [...assistantEvents];
-  const messages = s.messages.map((m) => {
+  const messages = s.messages.map((stored) => {
+    const m = canonicalMessage(stored, 'preserve');
     if (m.role !== 'assistant') return m;
     const i = queue.findIndex(
       (e) => e.content === m.content && JSON.stringify(e.tool_calls ?? []) === JSON.stringify(m.tool_calls ?? []),

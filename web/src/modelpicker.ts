@@ -1,0 +1,231 @@
+/**
+ * The model picker's own state, kept out of React so tests can call it: which chips show, what each chip asks
+ * `filterModels` for, the rows and the cursor, and which model a conversation started from home opens on. The
+ * matching itself is `filterModels` (src/interaction/models.ts), the same one the terminal's /model list uses.
+ */
+import {
+  factsHint,
+  filterModels,
+  type ModelChoice,
+  type ModelFilter,
+  type ModelLocation,
+  modelLabs,
+} from '../../src/interaction/models';
+
+/** What `models.list` answers with. */
+export interface ModelList {
+  models: ModelChoice[];
+  /** The model each mode starts on unless `session.open` names another. */
+  defaults: Record<string, string>;
+  /** A hosted catalogue could not be read, so the list may be missing models. */
+  incomplete?: boolean;
+}
+
+/** A choice in the cost selector. */
+export type CostChoice = 'any' | 'free' | 'under1' | 'under5';
+
+/**
+ * The cost selector's choices. `maxCost` is the most a million input tokens may cost, in US$, as `filterModels`
+ * takes it: 0 keeps the free models only, and the labels say "input" because the output price is not compared.
+ */
+export const COST_OPTIONS: { value: CostChoice; label: string; maxCost?: number }[] = [
+  { value: 'any', label: 'Any cost' },
+  { value: 'free', label: 'Free', maxCost: 0 },
+  { value: 'under1', label: 'Input under $1/M', maxCost: 1 },
+  { value: 'under5', label: 'Input under $5/M', maxCost: 5 },
+];
+
+/** What the picker's controls hold. */
+export interface PickerFilter {
+  text: string;
+  /** The pressed location chip; neither pressed is every model. */
+  location?: ModelLocation;
+  /** A lab as `ModelChoice.lab` names it; '' is any lab. */
+  lab: string;
+  cost: CostChoice;
+}
+
+/** The picker as it opens: nothing typed and every model listed. */
+export const EMPTY_FILTER: PickerFilter = { text: '', lab: '', cost: 'any' };
+
+/** The line under the filters when a catalogue could not be read. */
+export const INCOMPLETE_TEXT = "Some models may be missing: a provider's list could not be read.";
+
+/** The line in place of the rows when the filters leave none. */
+export const EMPTY_TEXT = 'No models match. Clear a filter.';
+
+/** The most rows shown at once: OpenRouter alone lists several hundred models, and typing narrows the rest. */
+export const SHOWN = 50;
+
+/** Whether the Local and Remote chips show: only when the list has both, since one alone would filter nothing. */
+export function showsLocation(models: ModelChoice[]): boolean {
+  return models.some((m) => m.location === 'local') && models.some((m) => m.location === 'remote');
+}
+
+/** The filter after a location chip is pressed: that location alone, or every model when it was already pressed. */
+export function toggleLocation(filter: PickerFilter, location: ModelLocation): PickerFilter {
+  return { ...filter, location: filter.location === location ? undefined : location };
+}
+
+/** The Lab selector's options: any lab, then each lab the list holds. */
+export function labOptions(models: ModelChoice[]): { value: string; label: string }[] {
+  return [{ value: '', label: 'Any lab' }, ...modelLabs(models).map((lab) => ({ value: lab, label: lab }))];
+}
+
+/**
+ * The controls as `filterModels` takes them. A location or lab the list has no control for is left out: a reloaded
+ * list that lost its local models, or the lab that was chosen, must not leave a filter on that nothing shows.
+ */
+export function modelFilter(models: ModelChoice[], filter: PickerFilter): ModelFilter {
+  const maxCost = COST_OPTIONS.find((o) => o.value === filter.cost)?.maxCost;
+  return {
+    text: filter.text,
+    ...(filter.location && showsLocation(models) ? { location: filter.location } : {}),
+    ...(filter.lab && models.some((m) => m.lab === filter.lab) ? { lab: filter.lab } : {}),
+    ...(maxCost === undefined ? {} : { maxCost }),
+  };
+}
+
+/** One row of the picker. */
+export interface PickerRow {
+  id: string;
+  label: string;
+  /** The model's facts and details: "qwen · remote · $0.20/$0.80 per M · 262k context". */
+  hint: string;
+  /** The model the conversation is on, or the one chosen on home. */
+  current: boolean;
+}
+
+/** The rows that pass the filter, at most SHOWN of them, and how many more matched. */
+export function pickerRows(
+  models: ModelChoice[],
+  filter: PickerFilter,
+  current?: string,
+): { rows: PickerRow[]; hidden: number } {
+  const matches = filterModels(models, modelFilter(models, filter));
+  const rows = matches.slice(0, SHOWN).map((m) => ({
+    id: m.id,
+    label: m.label,
+    hint: [factsHint(m), m.detail].filter(Boolean).join(' · '),
+    current: m.id === current,
+  }));
+  return { rows, hidden: matches.length - rows.length };
+}
+
+/** Where the cursor starts: on the current model when it is listed, else on the first row. */
+export function startCursor(rows: PickerRow[]): number {
+  return Math.max(
+    0,
+    rows.findIndex((r) => r.current),
+  );
+}
+
+/** The cursor after an arrow key, kept inside a list of `count` rows (which typing may have just shortened). */
+export function moveCursor(cursor: number, key: 'ArrowDown' | 'ArrowUp', count: number): number {
+  const next = Math.min(cursor, count - 1) + (key === 'ArrowDown' ? 1 : -1);
+  return Math.max(0, Math.min(next, count - 1));
+}
+
+/**
+ * The model home's picker shows for a mode: the one the owner picked for this start, else the mode's default, so
+ * changing the mode moves it. Unknown until the list loads, and for a mode the engine names no default for.
+ */
+export function chosenModel(
+  mode: string,
+  defaults: Record<string, string> | undefined,
+  picked?: string,
+): string | undefined {
+  return picked ?? defaults?.[mode];
+}
+
+/**
+ * The `model` a conversation started from home names in `session.open`: the owner's pick, or nothing when there is
+ * none or it is the mode's default, which the engine opens without reading the model list.
+ */
+export function modelToOpen(
+  mode: string,
+  defaults: Record<string, string> | undefined,
+  picked?: string,
+): string | undefined {
+  return picked !== undefined && picked !== defaults?.[mode] ? picked : undefined;
+}
+
+/** What a model button shows: the model's label, its id when the list does not hold it, "Model" before it is known. */
+export function modelLabel(models: ModelChoice[] | undefined, id: string | undefined): string {
+  if (!id) return 'Model';
+  return models?.find((m) => m.id === id)?.label ?? id;
+}
+
+/**
+ * The command that moves a running conversation to a model, sent through `command.invoke`: `/model <id>`, which sets
+ * the session's model exactly as picking a row in the terminal's /model list does.
+ */
+export function switchLine(id: string): string {
+  return `/model ${id}`;
+}
+
+/**
+ * Home's pick after the owner chooses a row: the model, or nothing when it is the mode's default. Pressing Enter on
+ * the highlighted default is not a choice to hold on to; kept, it would stop the button following the Mode picker.
+ */
+export function pickFor(mode: string, defaults: Record<string, string> | undefined, id: string): string | undefined {
+  return id === defaults?.[mode] ? undefined : id;
+}
+
+/**
+ * The last model list the engine gave this page. Reading it is not cheap (on the Mac the engine asks the llama
+ * router and Ollama about each model, and a hosted catalogue is a request), so home shows this at once instead of
+ * asking on every visit, and a picker that opens reads a fresh one. It lives as long as the page: signing out
+ * replaces the document.
+ */
+let remembered: ModelList | undefined;
+
+export function rememberedModels(): ModelList | undefined {
+  return remembered;
+}
+
+export function rememberModels(list: ModelList): void {
+  remembered = list;
+}
+
+/** Drops the remembered list, so the next page that shows a model reads it again. */
+export function forgetModels(): void {
+  remembered = undefined;
+}
+
+/**
+ * Whether to ask the engine for the list now: always when a picker opens, and on home (`eager`, which shows a model
+ * before any picker opens) only when nothing is remembered.
+ */
+export function readsList(o: { open: boolean; eager: boolean; cached: ModelList | undefined }): boolean {
+  return o.open || (o.eager && !o.cached);
+}
+
+/**
+ * What a picker shows: the fresh list once it arrives, the remembered one until then. A read that failed leaves the
+ * remembered list on screen, and its error shows only when there is no list at all.
+ */
+export function modelsToShow(
+  cached: ModelList | undefined,
+  loaded: { data?: ModelList; error?: string },
+): { data?: ModelList; error?: string } {
+  const data = loaded.data ?? cached;
+  if (data) return { data };
+  return loaded.error ? { error: loaded.error } : {};
+}
+
+/**
+ * Whether a line sent to a conversation changes a mode's default model (`/model save`), which makes the remembered
+ * defaults wrong: home would show the old default while the engine opens on the new one.
+ */
+export function changesDefaults(line: string): boolean {
+  return /^\/model\s+save\s*$/.test(line);
+}
+
+/** What a screen reader hears as the list changes: how many models match, and the row the arrows are on. */
+export function liveLine(shown: number, hidden: number, highlighted: string | undefined): string {
+  if (shown === 0 || !highlighted) return EMPTY_TEXT;
+  const total = shown + hidden;
+  const count = total === 1 ? '1 model matches' : `${total} models match`;
+  return `${count}${hidden > 0 ? `, the first ${shown} shown` : ''}. ${highlighted} is highlighted.`;
+}

@@ -19,9 +19,10 @@ const localImportsOf = (file: string) =>
 /**
  * The modules outside src/ui allowed to load the UI. interactive.tsx starts Ink, and cli/settings.tsx mounts the
  * settings page on its own. cli/setup.ts and cli/memory.ts print Markdown through the UI's terminal renderer, which
- * also needs the UI's gradient and grapheme helpers.
+ * also needs the UI's gradient and grapheme helpers. cli/sessions.ts cuts a description to the terminal's width with
+ * the grapheme helpers, so a CJK or emoji sentence is measured in columns as the interface measures it.
  */
-const UI_IMPORTERS = ['cli/memory.ts', 'cli/settings.tsx', 'cli/setup.ts', 'interactive.tsx'];
+const UI_IMPORTERS = ['cli/memory.ts', 'cli/sessions.ts', 'cli/settings.tsx', 'cli/setup.ts', 'interactive.tsx'];
 
 describe('module layering', () => {
   it('keeps src/ui to itself: code outside it uses src/style.ts for colours', () => {
@@ -30,6 +31,18 @@ describe('module layering', () => {
     );
     const importers = sources.filter((f) => localImportsOf(f).some((m) => m.startsWith('ui/')));
     expect(importers.sort()).toEqual(UI_IMPORTERS);
+  });
+
+  // `quail -r` and `-c`, the hub's open and reopen, and /resume each made a Session from a saved one field by field,
+  // and one of them leaving out a new field (the compaction count, #211) went unseen. They share one function now.
+  it('builds every conversation opened from its saved copy with savedConversation', () => {
+    for (const [file, from] of [
+      ['cli/session.ts', 'resumed'],
+      ['desktop/host.ts', 'resumed'],
+      ['interaction/lifecycle.ts', 'saved'],
+    ]) {
+      expect(readFileSync(join(SRC, file), 'utf8'), file).toContain(`...savedConversation(${from}),`);
+    }
   });
 
   it('keeps the front-end-neutral layers (src/interaction, src/desktop) free of Ink, React and src/ui', () => {

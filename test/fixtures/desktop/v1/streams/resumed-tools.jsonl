@@ -1,0 +1,6 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"saved-1","input":"The parser drops the last token. Fix it."}}
+{"seq":2,"event":{"type":"text","text":"Looking at the loop."}}
+{"seq":3,"event":{"type":"tool_start","id":"saved-1-0-1","name":"edit_file","label":"src/parser.ts","risk":"write"}}
+{"seq":4,"event":{"type":"tool_end","id":"saved-1-0-1","name":"edit_file","label":"src/parser.ts","risk":"write","result":{"output":"","summary":"earlier"},"ms":0}}
+{"seq":5,"event":{"type":"text","text":"Fixed: the loop stopped one token short."}}
+{"seq":6,"controller":{"kind":"turn.ended","turnId":"saved-1","outcome":"done"}}

@@ -59,7 +59,7 @@ private func approvalAnswer(_ answer: JSONValue) -> DecisionAnswer? {
 struct TypedEventTests {
     @Test func everyStreamLineHasATypedModel() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: streamRoot.path).filter { $0.hasSuffix(".jsonl") }
-        #expect(names.count == 8)
+        #expect(names.count == 10)
         for name in names {
             for body in try streamBodies(name) {
                 #expect(body.typed != nil, "\(name) has a body with no typed model")

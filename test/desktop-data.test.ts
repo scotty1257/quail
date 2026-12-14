@@ -1,14 +1,17 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/desktop/data';
 import { type HubConnection, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
 import { addRecord, supersedeRecord } from '../src/store/memory';
+import { deleteEach, deleteReport, findSessions, totalConversations } from '../web/src/sessions';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -72,6 +75,153 @@ describe('sessions', () => {
     expect(store.loadSession('s-two')).toBeUndefined();
   });
 
+  it('lists each conversation with one sentence about it, when there is more to say than its title', async () => {
+    saveSession('s-episode', 'Lisbon', 'hi');
+    storeEpisode({
+      sessionId: 's-episode',
+      title: 'Lisbon',
+      summary: 'The user planned four days in Lisbon. Flights were booked.',
+      topics: ['lisbon'],
+      mode: 'chat',
+      cwd: project,
+      at: 1,
+    });
+    const typed = 'Compare the ferry and the bridge for getting from Lisbon to Almada with two bicycles on a Sunday';
+    saveSession('s-first', 'Renamed', `<context>\nnow\n</context>\n\n${typed}`);
+    saveSession('s-same', 'hello', 'hello');
+    type Row = { id: string; title: string; description?: string };
+    const byId = (rows: Row[]) => Object.fromEntries(rows.map((r) => [r.id, r.description]));
+    expect(byId((await result('sessions.list', {})).sessions as Row[])).toEqual({
+      's-episode': 'The user planned four days in Lisbon.',
+      's-first': typed,
+      's-same': undefined,
+    });
+    // A search's rows are described the same way.
+    expect(byId((await result('sessions.list', { query: 'almada' })).sessions as Row[])).toEqual({ 's-first': typed });
+  });
+
+  it('inspects one saved conversation by its whole id, without opening it', async () => {
+    store.saveSession({ id: 's-look', mode: 'code', model: 'small', title: 'Parser', cwd: project }, [
+      { role: 'user', content: 'Why does the parser drop the last token of a file that has no final newline?' },
+      { role: 'assistant', content: 'It stops at the final newline.' },
+      { role: 'user', content: '[automatic check] npm test failed' },
+      { role: 'assistant', content: 'Fixed: the loop now runs to the end of the input.' },
+    ]);
+    expect(await result('sessions.inspect', { sessionId: 's-look' })).toEqual({
+      session: expect.objectContaining({
+        id: 's-look',
+        mode: 'code',
+        model: 'small',
+        title: 'Parser',
+        cwd: project,
+        description: 'Why does the parser drop the last token of a file that has no final newline?',
+      }),
+      messages: 3,
+      first: 'Why does the parser drop the last token of a file that has no final newline?',
+      last: { role: 'assistant', text: 'Fixed: the loop now runs to the end of the input.' },
+    });
+    // Only what the dialog shows is sent: never the messages themselves, the egress mark or the checkpoints.
+    const sent = (await result('sessions.inspect', { sessionId: 's-look' })).session as Record<string, unknown>;
+    expect(Object.keys(sent).sort()).toEqual([
+      'created',
+      'cwd',
+      'description',
+      'id',
+      'mode',
+      'model',
+      'title',
+      'updated',
+    ]);
+    // A prefix names no conversation here, as with delete; nor does an id that is not saved.
+    for (const sessionId of ['s-lo', 'nope']) {
+      const refused = await call('sessions.inspect', { sessionId });
+      expect(refused.ok === false && refused.error.code).toBe('notFound');
+    }
+    // It opened nothing: the conversation is not running afterwards.
+    expect(ctx.isLive('s-look')).toBe(false);
+  });
+
+  it('says a conversation is damaged instead of passing on a JavaScript error', async () => {
+    saveSession('s-cut', 'Cut short');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"cut of' WHERE id = 's-cut'`)
+      .run();
+    const cut = await call('sessions.inspect', { sessionId: 's-cut' });
+    expect(cut.ok === false && cut.error).toEqual({
+      code: 'unavailable',
+      message:
+        "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm s-cut",
+    });
+    // Messages that parse but are not a list of messages are damaged too.
+    saveSession('s-shape', 'Wrong shape');
+    store.getDb().prepare(`UPDATE sessions SET messages = '{"role":"user"}' WHERE id = 's-shape'`).run();
+    const shape = await call('sessions.inspect', { sessionId: 's-shape' });
+    expect(shape.ok === false && shape.error).toEqual({
+      code: 'unavailable',
+      message: store.damagedSessionText('s-shape'),
+    });
+    // So is a list with one entry that is not a message. Continue conversation does not open it, so Quick inspect
+    // does not show what is left of it as if it could be carried on.
+    saveSession('s-null', 'One bad message');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = ? WHERE id = 's-null'`)
+      .run(
+        JSON.stringify([
+          { role: 'user', content: null },
+          { role: 'user', content: 'What is left?' },
+        ]),
+      );
+    const partly = await call('sessions.inspect', { sessionId: 's-null' });
+    expect(partly.ok === false && partly.error).toEqual({
+      code: 'unavailable',
+      message: store.damagedSessionText('s-null'),
+    });
+  });
+
+  it('inspects the conversation an id names, whatever a longer id that starts with it holds', async () => {
+    saveSession('s-abc', 'Short', 'the short one');
+    saveSession('s-abcdef', 'Longer');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = 'not json', updated = updated + 1000 WHERE id = 's-abcdef'`)
+      .run();
+    expect(await result('sessions.inspect', { sessionId: 's-abc' })).toMatchObject({
+      session: { id: 's-abc' },
+      first: 'the short one',
+    });
+    // A prefix of a damaged conversation's id names no conversation.
+    const prefix = await call('sessions.inspect', { sessionId: 's-abcd' });
+    expect(prefix.ok === false && prefix.error.code).toBe('notFound');
+  });
+
+  it('lists conversations whose saved messages have the wrong shape, each marked as damaged', async () => {
+    const shapes = [
+      '',
+      'null',
+      '7',
+      '"hello"',
+      '{"role":"user","content":"hello"}',
+      '[null, "hello", [], {"role":"user"}]',
+    ];
+    for (const [n, messages] of shapes.entries()) {
+      saveSession(`s-shape-${n}`, `Shape ${n}`);
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, `s-shape-${n}`);
+    }
+    const listed = (await result('sessions.list', {})).sessions as { id: string; description?: string }[];
+    expect(listed.map((s) => s.id).sort()).toEqual(shapes.map((_, n) => `s-shape-${n}`));
+    expect(listed.map((s) => s.description)).toEqual(
+      shapes.map(() => 'Its saved messages are damaged and cannot be read.'),
+    );
+    // A search that finds one by its title marks it too, and a healthy conversation is described as before.
+    saveSession('s-fine', 'Fine', 'What is the capital of Peru?');
+    const found = (await result('sessions.list', { query: 'Shape 3' })).sessions as { description?: string }[];
+    expect(found.map((s) => s.description)).toEqual(['Its saved messages are damaged and cannot be read.']);
+    const fine = (await result('sessions.list', { query: 'Fine' })).sessions as { description?: string }[];
+    expect(fine.map((s) => s.description)).toEqual(['What is the capital of Peru?']);
+  });
+
   it('deletes only whole ids, and never a conversation that is running', async () => {
     saveSession('s-abc', 'One');
     const prefix = await call('sessions.delete', { sessionIds: ['s-a'] });
@@ -80,6 +230,132 @@ describe('sessions', () => {
     saveSession('live1', 'Running');
     const live = await call('sessions.delete', { sessionIds: ['live1'] });
     expect(live.ok === false && live.error.code).toBe('busy');
+  });
+
+  /** A saved conversation whose stored messages were overwritten, as a crash or a full disk can leave them. */
+  function saveDamaged(id: string, messages: string) {
+    saveSession(id, `Damaged ${id}`);
+    store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+  }
+  /** Stored messages that stop in the middle of a string, and ones that parse but are not a list of messages. */
+  const CUT = '[{"role":"user","content":"cut of';
+  const WRONG_SHAPE = '{"role":"user"}';
+  const savedIds = () =>
+    store
+      .listSessions(undefined, 50)
+      .map((r) => r.id)
+      .sort();
+
+  it('deletes a conversation whose saved messages are damaged', async () => {
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-kept', 'Kept');
+    expect(await call('sessions.delete', { sessionIds: ['s-cut'] })).toEqual({ ok: true, result: { deleted: 1 } });
+    expect(await call('sessions.delete', { sessionIds: ['s-shape'] })).toEqual({ ok: true, result: { deleted: 1 } });
+    expect(savedIds()).toEqual(['s-kept']);
+  });
+
+  it('deletes damaged conversations along with the healthy ones in one request, and counts them all', async () => {
+    saveSession('s-one', 'One');
+    saveDamaged('s-cut', CUT);
+    saveSession('s-two', 'Two');
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-kept', 'Kept');
+    expect(await result('sessions.delete', { sessionIds: ['s-one', 's-cut', 's-two', 's-shape'] })).toEqual({
+      deleted: 4,
+    });
+    expect(savedIds()).toEqual(['s-kept']);
+  });
+
+  it('keeps every refusal for a damaged conversation: a prefix, an unknown id and one that is open', async () => {
+    saveDamaged('s-cut', CUT);
+    saveSession('s-kept', 'Kept');
+    const prefix = await call('sessions.delete', { sessionIds: ['s-cu'] });
+    expect(prefix.ok === false && prefix.error).toEqual({
+      code: 'notFound',
+      message: 'No saved conversation has the id s-cu.',
+    });
+    // One id that is not saved refuses the whole request: nothing named with it is deleted.
+    const unknown = await call('sessions.delete', { sessionIds: ['s-cut', 's-nobody', 's-kept'] });
+    expect(unknown.ok === false && unknown.error).toEqual({
+      code: 'notFound',
+      message: 'No saved conversation has the id s-nobody.',
+    });
+    expect(savedIds()).toEqual(['s-cut', 's-kept']);
+    saveDamaged('live1', CUT);
+    const live = await call('sessions.delete', { sessionIds: ['s-cut', 'live1'] });
+    expect(live.ok === false && live.error).toEqual({
+      code: 'busy',
+      message: 'That conversation is open. Close it, then delete it.',
+    });
+    expect(savedIds()).toEqual(['live1', 's-cut', 's-kept']);
+  });
+
+  it('deletes the conversation an id names when another id starts with it, and counts what went', async () => {
+    saveSession('s-abc', 'Short');
+    saveSession('s-abcdef', 'Longer');
+    saveSession('ab', 'Two letters');
+    expect(await result('sessions.delete', { sessionIds: ['s-abc'] })).toEqual({ deleted: 1 });
+    expect(savedIds()).toEqual(['ab', 's-abcdef']);
+    expect(await result('sessions.delete', { sessionIds: ['ab'] })).toEqual({ deleted: 1 });
+    expect(savedIds()).toEqual(['s-abcdef']);
+    // An id is matched as it is written: no wildcard, and no other case.
+    for (const id of ['s-abc%', 's-abcde_', '%', 'S-ABCDEF', 's-abcdef ', 's-abcdef\u0000']) {
+      const refused = await call('sessions.delete', { sessionIds: [id] });
+      expect(refused.ok === false && refused.error.code).toBe('notFound');
+    }
+    expect(savedIds()).toEqual(['s-abcdef']);
+  });
+
+  it("the page's Delete selected takes a damaged conversation with the healthy ones, and reports what went", async () => {
+    saveSession('s-one', 'One');
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('live1', 'Running');
+    saveSession('s-kept', 'Kept');
+    // The page's request, as web/src/connection.ts makes it: a refusal rejects with the engine's code and sentence.
+    const request = async (method: string, params: Record<string, unknown>) => {
+      const served = await call(method, params);
+      if (!served.ok) throw Object.assign(new Error(served.error.message), { code: served.error.code });
+      return served.result;
+    };
+    expect(await findSessions(request as never, '')).toHaveLength(5);
+    const outcome = await deleteEach(request as never, ['s-one', 's-cut', 's-shape', 'live1']);
+    expect(outcome).toEqual({
+      deleted: ['s-one', 's-cut', 's-shape'],
+      gone: [],
+      failed: [{ id: 'live1', reason: 'That conversation is open. Close it, then delete it.', code: 'busy' }],
+    });
+    expect(deleteReport(outcome)).toEqual({
+      title: 'Deleted 3. 1 could not be deleted.',
+      description: 'That conversation is open. Close it, then delete it.',
+    });
+    // What the page reads back for its list and its count.
+    const left = await findSessions(request as never, '');
+    expect(left.map((s) => s.id).sort()).toEqual(['live1', 's-kept']);
+    expect(totalConversations(left, undefined)).toBe(2);
+  });
+
+  it('searches the messages past a damaged conversation, and finds the damaged one by its title', async () => {
+    saveSession('s-one', 'First', 'about porto');
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-two', 'Second', 'about lisbon');
+    const found = async (query: string) =>
+      ((await result('sessions.list', { query })).sessions as { id: string }[]).map((s) => s.id).sort();
+    expect(await found('lisbon')).toEqual(['s-two']);
+    expect(await found('about')).toEqual(['s-one', 's-two']);
+    expect(await found('damaged s-cut')).toEqual(['s-cut']);
+    expect(await found('damaged')).toEqual(['s-cut', 's-shape']);
+  });
+
+  it('renames a damaged conversation, and still says it cannot be read', async () => {
+    saveDamaged('s-cut', CUT);
+    expect(await result('sessions.rename', { sessionId: 's-cut', title: 'Lost notes' })).toEqual({ renamed: true });
+    const listed = (await result('sessions.list', {})).sessions as { id: string; title: string }[];
+    expect(listed).toMatchObject([{ id: 's-cut', title: 'Lost notes' }]);
+    const inspected = await call('sessions.inspect', { sessionId: 's-cut' });
+    expect(inspected.ok === false && inspected.error.message).toBe(store.damagedSessionText('s-cut'));
   });
 });
 
@@ -168,13 +444,74 @@ describe('settings', () => {
 });
 
 describe('diagnostics', () => {
-  it('runs the doctor, reads stats and lists models', async () => {
+  it('runs the doctor and reads stats', async () => {
     ctx.doctor = async () => [{ name: 'Node', status: 'ok', detail: '22' } as never];
     const doctor = await result('doctor.run', {});
     expect(String(doctor.markdown)).toMatch(/Node/);
     expect(await result('stats.get', { days: 3 })).toEqual({ days: 3, models: [] });
-    const models = (await result('models.list', {})).models as { name: string }[];
-    expect(Array.isArray(models)).toBe(true);
+  });
+});
+
+describe('models.list', () => {
+  const CATALOGUE = {
+    data: [
+      { id: 'qwen/qwen3-coder', context_length: 262_000, pricing: { prompt: '0.0000002', completion: '0.0000006' } },
+    ],
+  };
+
+  beforeEach(() => {
+    // A key exported in the shell must not add a provider; nothing of the developer's llama-server is asked.
+    for (const key of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    ctx.config.local = { ...ctx.config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    ctx.config.providers = { ...ctx.config.providers, local: localProvider(1) };
+    setProviders(ctx.config.providers);
+    ctx.catalogFetch = (async () => new Response(JSON.stringify(CATALOGUE), { status: 200 })) as typeof fetch;
+  });
+  afterEach(() => setProviders(DEFAULT_PROVIDERS));
+
+  it('answers with each model the engine can run, its lab, where it runs and what it costs', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const { models, defaults } = await result('models.list', {});
+    expect(models).toEqual([
+      { id: 'small', label: 'small', lab: 'unknown', location: 'local', cost: 'free', detail: '0.0 GB' },
+      { id: 'big', label: 'big', lab: 'unknown', location: 'local', cost: 'free', detail: '0.0 GB' },
+      {
+        id: 'openrouter/nousresearch/hermes-4-405b',
+        label: 'openrouter/nousresearch/hermes-4-405b',
+        lab: 'nousresearch',
+        location: 'remote',
+        cost: 'unknown',
+      },
+      {
+        id: 'openrouter/qwen/qwen3-coder',
+        label: 'openrouter/qwen/qwen3-coder',
+        lab: 'qwen',
+        location: 'remote',
+        cost: { prompt: 0.2, completion: 0.6 },
+        detail: '262k ctx · chat only (no tools)',
+      },
+    ]);
+    // The model each mode opens on, for a picker's default.
+    expect(defaults).toEqual({ code: 'small', work: 'small', chat: 'small', ask: 'small' });
+  });
+
+  it('says the list is incomplete when a catalogue could not be read, and leaves the mark out otherwise', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    expect(await result('models.list', {})).not.toHaveProperty('incomplete');
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-data-')));
+    ctx.catalogFetch = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    const reply = await result('models.list', {});
+    expect(reply.incomplete).toBe(true);
+    // Only the mark: the reply names no host and carries no error text.
+    expect(Object.keys(reply).sort()).toEqual(['defaults', 'incomplete', 'models']);
+  });
+
+  it('lists only hosted models when the engine has none of its own (the cloud engine)', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    ctx.config.host = 'http://127.0.0.1:1';
+    const models = (await result('models.list', {})).models as { location: string }[];
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((m) => m.location === 'remote')).toBe(true);
   });
 });
 

@@ -1,21 +1,29 @@
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { BirdAndEgg } from './Bird';
+import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
+import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
+import { useGreeting } from '../useGreeting';
+import { ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
+import { HomeBird } from './HomeBird';
+import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 
-/** A conversation's kind, as the Mode picker offers it. */
-export type Mode = 'chat' | 'code' | 'ask';
+/** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
+export type { Mode };
 
 /** What a new conversation opens with: its folder, its mode, and whether its first turn is today's briefing. */
 export interface StartOptions {
   cwd: string;
   mode: Mode;
+  /** The model to open on; left out for the mode's own default. */
+  model?: string;
   today?: boolean;
   /** Open the folder's latest conversation instead of a new one (the app's Projects page). */
   continue?: boolean;
@@ -89,17 +97,6 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   steps.show(sessionId);
 }
 
-/**
- * The line home greets the owner with, by the browser's hour (0 to 23): morning from 5, afternoon from 12, evening
- * from 17, and a late night from 22 to 4.
- */
-export function greeting(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good morning. What are we working on?';
-  if (hour >= 12 && hour < 17) return "Good afternoon. What's next?";
-  if (hour >= 17 && hour < 22) return 'Good evening. What are we working on?';
-  return "Working late? Let's get into it.";
-}
-
 /** The project picker's value for its last entry, which opens the native folder dialog instead of choosing a folder. */
 export const CHOOSE_FOLDER = '\0choose-folder';
 
@@ -116,30 +113,36 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
   ];
 }
 
-const MODES = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'code', label: 'Code' },
-  { value: 'ask', label: 'Ask' },
-];
-
 /**
- * Where a visit starts, like a chat app's start screen: the bird with its spinning egg and a greeting over the
- * composer, in a column centred in the main area with its contents on the column's left edge. The first line sent
- * opens a conversation (with the mode and project picked in the composer's footer) and goes to it as its first turn.
- * A suggested prompt only fills the composer; today's briefing opens a chat of its own.
+ * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
+ * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
+ * corner. The greeting is another line each visit and holds while the page is open (useGreeting); the bird chirps
+ * when it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
+ * composer's footer, and for Code and Work in the project) and goes to it as its first turn. A suggested prompt only
+ * fills the composer, and the prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
   onStart,
   desktop,
+  startMode = 'chat',
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
   /** In the desktop app: the picker lists recent folders and the folder dialog, not the server's projects. */
   desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
+  /** The mode the picker starts on: a chat unless told otherwise. */
+  startMode?: Mode;
 }): ReactNode {
-  const [mode, setMode] = useState<Mode>('chat');
+  const [mode, setMode] = useState<Mode>(startMode);
+  const opening = useGreeting();
   const [project, setProject] = useState('');
+  // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
+  const [pickedModel, setPickedModel] = useState<string>();
+  const [pickingModel, setPickingModel] = useState(false);
+  const models = useModels(request, { open: pickingModel, eager: true });
+  const model = chosenModel(mode, models.data?.defaults, pickedModel);
+  const modelName = modelLabel(models.data?.models, model);
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
   const data = loaded.data;
@@ -155,6 +158,12 @@ export function HomePage({
     setPicked((now) => [path, ...now.filter((p) => p !== path)]);
     setProject(path);
   };
+  // A chat or a question has no project: leaving Code and Work drops the one chosen, with its picker.
+  const chooseMode = (next: Mode) => {
+    const picked = pickMode({ mode, project }, next);
+    setMode(picked.mode);
+    setProject(picked.project);
+  };
   const [starting, run] = usePending();
   const connection = useMemo(() => ({ request }), [request]);
   const folder = (chosen: string) => startFolder(chosen, data?.roots, loaded.error !== undefined);
@@ -167,14 +176,19 @@ export function HomePage({
   // A rejection here puts the text back in the composer and shows the sentence above it. While a start is pending
   // the composer is held, so this is not called again until the conversation opens or fails to.
   const send = async (text: string, images: string[]) => {
-    const where = folder(project);
+    const chosen = projectFor({ mode, project });
+    const where = folder(chosen);
     if ('error' in where) throw new Error(where.error);
     const started = await run(async () => {
-      await onStart({ cwd: where.cwd, mode, fromRoot: !project }, { text, images, send: true });
+      const opensOn = modelToOpen(mode, models.data?.defaults, pickedModel);
+      const options = { cwd: where.cwd, mode, fromRoot: !chosen, ...(opensOn ? { model: opensOn } : {}) };
+      await onStart(options, { text, images, send: true });
       return true;
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
   };
+  // Today's briefing is its own button with its own settings: a chat in the first folder on Chat's default model,
+  // as `quail today` runs it. The pickers, the Model picker included, belong to the line typed in the box.
   const briefing = () => {
     const where = folder('');
     if ('error' in where) return setError(where.error);
@@ -186,57 +200,82 @@ export function HomePage({
 
   const pickers = (
     <>
+      <Button
+        className="home-model"
+        variant="ghost"
+        size="sm"
+        label={model ? `Model: ${modelName}` : 'Model'}
+        endContent={<Icon icon="chevronDown" size="sm" />}
+        onClick={() => setPickingModel(true)}
+      >
+        <span className="home-model-name">{modelName}</span>
+      </Button>
       <Selector
         label="Mode"
         isLabelHidden
         size="sm"
         variant="ghost"
         value={mode}
-        onChange={(v) => v && setMode(v as Mode)}
+        onChange={(v) => v && chooseMode(v as Mode)}
         options={MODES}
       />
-      <Selector
-        label="Project"
-        isLabelHidden
-        size="sm"
-        variant="ghost"
-        value={project}
-        onChange={(v) =>
-          desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')
-        }
-        options={[
-          { value: '', label: 'No project' },
-          ...(desktop
-            ? folderChoices(folders.map((path) => ({ path })))
-            : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
-        ]}
-      />
-      {!data && !loaded.error && <Loading text="Loading projects…" />}
+      {showsProject(mode) && (
+        <Selector
+          label="Project"
+          isLabelHidden
+          size="sm"
+          variant="ghost"
+          value={project}
+          onChange={(v) =>
+            desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')
+          }
+          options={[
+            { value: '', label: 'No project' },
+            ...(desktop
+              ? folderChoices(folders.map((path) => ({ path })))
+              : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
+          ]}
+        />
+      )}
+      {showsProject(mode) && !data && !loaded.error && <Loading text="Loading projects…" />}
     </>
   );
 
   return (
-    <div className="home">
-      <h1 className="sr-only">New conversation</h1>
-      <BirdAndEgg />
-      <Text as="p" type="display-3" className="home-greeting">
-        {greeting(new Date().getHours())}
-      </Text>
-      <div className="home-compose">
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-        <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-        <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
-        <Composer
-          connection={connection}
-          onSend={send}
-          onError={setError}
-          footer={pickers}
-          held={starting}
-          onDraftChange={onDraftChange}
-        />
+    <>
+      <ChatCorner over />
+      <div className="home">
+        <h1 className="sr-only">New conversation</h1>
+        <HomeBird />
+        <Text as="p" type="display-3" className="home-greeting">
+          {opening}
+        </Text>
+        <div className="home-compose">
+          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
+          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+          <ModelPicker
+            open={pickingModel}
+            onClose={() => setPickingModel(false)}
+            loaded={models}
+            current={model}
+            onPick={(id) => {
+              setPickedModel(pickFor(mode, models.data?.defaults, id));
+              setPickingModel(false);
+            }}
+          />
+          <Composer
+            connection={connection}
+            onSend={send}
+            onError={setError}
+            footer={pickers}
+            held={starting}
+            onDraftChange={onDraftChange}
+          />
+        </div>
+        <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
+        <Suggestions mode={mode} disabled={!data || starting} onPick={(text) => setDraft(text)} />
       </div>
-      <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
-      <Suggestions disabled={!data || starting} onPick={(text) => setDraft(text)} />
-    </div>
+    </>
   );
 }

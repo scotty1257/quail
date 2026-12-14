@@ -7,6 +7,7 @@ import { DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { commandsDir, configDir, configPath } from '../src/paths';
 import type { ModelBrowser } from '../src/ui/modelbrowser';
+import { pickerScreen } from '../src/ui/modelpicker';
 import { BUILTIN, findCommand, helpList, runSlash, SLASH_COMMANDS, type SlashHost } from '../src/ui/slash';
 
 import { FakeOpenAI } from './fake-openai';
@@ -29,6 +30,8 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    setEditing: vi.fn(),
+    prepareSend: vi.fn(async () => ({ send: vi.fn() })),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
@@ -40,6 +43,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     rerender: vi.fn(),
     setBusy: vi.fn(),
     setPhase: vi.fn(),
+    abortRef: { current: null },
     drainQueue: vi.fn(),
     enqueue: vi.fn(),
     runTurn: vi.fn(async () => {}),
@@ -95,6 +99,8 @@ describe('the slash-command registry', () => {
     expect(waiting.sort()).toEqual(
       [
         '/retry',
+        '/edit',
+        '/delete',
         '/rewind',
         '/undo',
         '/clear',
@@ -105,6 +111,7 @@ describe('the slash-command registry', () => {
         '/heavy',
         '/export',
         '/code',
+        '/work',
         '/chat',
         '/view3d',
       ].sort(),
@@ -137,6 +144,26 @@ describe('the slash-command registry', () => {
     expect(host.notice).toHaveBeenCalledWith('Thinking on', 'ok');
     await runSlash('/exit', host);
     expect(host.requestExit).toHaveBeenCalled();
+  });
+});
+
+describe('/compact', () => {
+  it('stops when Esc aborts it, and says the conversation is unchanged', async () => {
+    const compact = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('This operation was aborted'))),
+        ),
+    );
+    const host = fakeHost({}, { compact } as unknown as Partial<Session>);
+    const running = runSlash('/compact', host);
+    await vi.waitFor(() => expect(compact).toHaveBeenCalled());
+    expect(host.setBusy).toHaveBeenLastCalledWith(true);
+    host.abortRef.current?.abort(); // what Esc does while quail is busy (src/ui/keys.ts)
+    await running;
+    expect(host.notice).toHaveBeenLastCalledWith('Stopped the summary, so the conversation is unchanged.', 'info');
+    expect(host.setBusy).toHaveBeenLastCalledWith(false);
+    expect(host.abortRef.current).toBeNull();
   });
 });
 
@@ -377,7 +404,7 @@ describe('/model', () => {
     expect(labels.at(-1)).toBe('Find a model on Hugging Face…');
     // The current model isn't listed twice (once as the provider's).
     expect(labels.filter((l) => l === 'local/a')).toHaveLength(1);
-    expect(browser.state.entries[0].hint).toBe('Q4_K_M · 1 MB · loaded · (current)');
+    expect(browser.state.entries[0].hint).toBe('local · free · Q4_K_M · 1 MB · loaded · (current)');
     browser.onClose = vi.fn();
     browser.key({ input: '', down: true });
     browser.key({ input: '', enter: true });
@@ -387,6 +414,59 @@ describe('/model', () => {
     expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Model → local\/b/), 'ok');
     // quail's own llama-server is on this Mac, not a hosted provider.
     expect(host.notice).not.toHaveBeenCalledWith(expect.stringContaining('hosted'), 'ok');
+  });
+
+  it('shows lab, local or remote and price on every row, and the filter narrows on them', async () => {
+    for (const key of ['NVIDIA_API_KEY', 'NOUS_API_KEY', 'HF_TOKEN']) vi.stubEnv(key, '');
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    // The catalogue comes from quail's day-old cache, so nothing is asked of the network.
+    const data = mkdtempSync(join(tmpdir(), 'quail-slash-data-'));
+    vi.stubEnv('QUAIL_DATA_DIR', data);
+    const priced = { contextLength: 200_000, tools: true, vision: false };
+    writeFileSync(
+      join(data, 'openrouter-models.json'),
+      JSON.stringify([
+        { id: 'anthropic/claude-sonnet-5', name: 'Claude', promptPrice: 3, completionPrice: 15, ...priced },
+        { id: 'qwen/qwen3-coder:free', name: 'Qwen', promptPrice: 0, completionPrice: 0, ...priced },
+      ]),
+    );
+    const folder = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    mkdirSync(join(folder, 'a'));
+    writeFileSync(join(folder, 'a', 'Gemma-4-12B-Q4_K_M.gguf'), 'x');
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.local = { ...config.local, port: 1, models: folder, start: false };
+    config.providers = { ...config.providers, local: localProvider(1) };
+    setProviders(config.providers);
+    const opened: ModelBrowser[] = [];
+    const host = fakeHost({ openModelBrowser: (b) => opened.push(b) }, {
+      mode: 'code',
+      model: 'openrouter/anthropic/claude-sonnet-5',
+      config,
+    } as never);
+    await runSlash('/model', host);
+    const browser = opened[0];
+    const hints = Object.fromEntries(browser.state.entries.map((e) => [e.label, e.hint]));
+    expect(hints['local/a']).toBe('google · local · free · Q4_K_M · 1 MB');
+    expect(hints['openrouter/anthropic/claude-sonnet-5']).toBe(
+      'anthropic · remote · $3.00/$15.00 per M · 200k ctx · (current)',
+    );
+    expect(hints['openrouter/qwen/qwen3-coder:free']).toBe('qwen · remote · free · 200k ctx');
+    const shown = (filter: string) => {
+      for (const input of filter) browser.key({ input });
+      const labels = pickerScreen(browser.state, { width: 200, visible: 20 }).lines.map((l) => l.text);
+      browser.key({ input: '', escape: true });
+      return labels.filter((l) => l.includes('/'));
+    };
+    expect(shown('remote')).toEqual([
+      'openrouter/nousresearch/hermes-4-405b',
+      'openrouter/anthropic/claude-sonnet-5',
+      'openrouter/qwen/qwen3-coder:free',
+    ]);
+    expect(shown('local')).toEqual(['local/a']);
+    expect(shown('free')).toEqual(['local/a', 'openrouter/qwen/qwen3-coder:free']);
+    expect(shown('anthropic')).toEqual(['openrouter/anthropic/claude-sonnet-5']);
+    expect(shown('google')).toEqual(['local/a']);
   });
 
   it('keeps the current local model in the list once, even when its folder is gone', async () => {
@@ -403,7 +483,7 @@ describe('/model', () => {
     } as never);
     await runSlash('/model', host);
     const rows = opened[0].state.entries.filter((e) => e.label === 'local/gone');
-    expect(rows.map((e) => e.hint)).toEqual(['not in the models folder · (current)']);
+    expect(rows.map((e) => e.hint)).toEqual(['local · free · not in the models folder · (current)']);
   });
 });
 
@@ -441,33 +521,58 @@ describe('/export', () => {
 
 describe('/rewind to a turn that a compaction summarised away', () => {
   /** A session whose checkpoint's position maps (through indexAt) to `index`, or to nothing once it was summarised. */
-  function rewindHost(index: number | undefined) {
+  function rewindHost(index: number | undefined, nested: string[] = []) {
     const cp = { sha: 'abc123', label: 'first question', messageCount: 0, time: Date.now() };
-    const restore = vi.fn(async () => ['a.txt\tmodified']);
-    const truncate = vi.fn();
-    const checkpoints = { list: [cp], planRestore: vi.fn(async () => ({ conflicts: [], changed: [] })), restore };
+    const untouched = { nested, former: [], lost: [], leftOut: [], older: [], tooBig: [] };
+    const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
+    const cutTo = vi.fn();
+    const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
+    const checkpoints = { list: [cp], idle: async () => {}, planRestore, restore };
     const indexAt = vi.fn(() => index);
-    const host = fakeHost({}, { checkpoints, indexAt, truncate, save: vi.fn(), messages: [] } as never);
-    return { host, cp, restore, truncate };
+    const host = fakeHost({}, {
+      checkpoints,
+      indexAt,
+      cutTo,
+      save: vi.fn(),
+      messages: [],
+      positionsKnown: true,
+    } as never);
+    return { host, cp, restore, cutTo };
   }
 
   it('restores the files but leaves the conversation as it is', async () => {
-    const { host, cp, restore, truncate } = rewindHost(undefined);
+    const { host, cp, restore, cutTo } = rewindHost(undefined);
     await runSlash('/rewind', host);
     await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
     await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
     expect(restore).toHaveBeenCalledOnce();
-    expect(truncate).not.toHaveBeenCalled();
+    expect(cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toContain(
       'the conversation from before that turn was already summarised, so it was left as it is',
     );
   });
 
-  it('trims the conversation to the turn’s position when the turn is still there', async () => {
-    const { host, cp, truncate } = rewindHost(1);
+  // A nested repository's files are not restored, and a plain "restored 1 file" would read as a clean rewind (#191).
+  it('names the nested repositories it left alone', async () => {
+    const { host, cp } = rewindHost(1, ['app']);
     await runSlash('/rewind', host);
     await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
     await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
-    expect(truncate).toHaveBeenCalledWith(1);
+    expect(vi.mocked(host.notice).mock.calls[0][0]).toBe(
+      'Rewound to before “first question” — restored 1 file, left 1 folder as it is, conversation trimmed',
+    );
+    const said = vi
+      .mocked(host.md)
+      .mock.calls.map((c) => c[0])
+      .join('\n');
+    expect(said).toContain('/rewind left `app/` as it is: it is a git repository of its own.');
+  });
+
+  it('trims the conversation to the turn’s position when the turn is still there', async () => {
+    const { host, cp, cutTo } = rewindHost(1);
+    await runSlash('/rewind', host);
+    await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
+    await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
+    expect(cutTo).toHaveBeenCalledWith(1, {});
   });
 });

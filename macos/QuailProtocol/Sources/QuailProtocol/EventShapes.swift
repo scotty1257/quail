@@ -19,7 +19,30 @@ private let stats: Rule = .loose([
     req("seconds", .number), req("metrics", requestMetrics), req("recoveredCalls", .count),
 ])
 
-private let toolResult: Rule = .loose([req("output", .string), opt("summary", .string)])
+private let latitude: Rule = .numberIn(-90...90)
+private let longitude: Rule = .numberIn(-180...180)
+private let mapPoint: [Field] = [req("lat", latitude), req("lon", longitude), req("label", .plainText(max: 80))]
+
+/// A route's length in metres or its time in seconds: from nothing to past any road.
+private let measure: Rule = .numberIn(0...100_000_000)
+
+/// The map a place or route result carries (src/interaction/map.ts MapDisplay). Strict all the way down, unlike the
+/// rest of a tool result: at most 50 points and 500 route vertices, every coordinate in range.
+private let mapFields: [Field] = [
+    req("kind", .literal("map")), req("points", .arrayOf(.strict(mapPoint), min: 0, max: 50)),
+    opt("origin", .strict(mapPoint + [req("you", .bool)])),
+    opt("route", .arrayOf(.tuple([latitude, longitude]), min: 2, max: 500)),
+    opt("travel", .oneOf(["car", "bike", "foot"])),
+    opt("distance", measure), opt("duration", measure),
+]
+
+/// Whether an object is a map: its fields, and at least one place to show.
+func isMapDisplay(_ object: [String: JSONValue]) -> Bool {
+    guard matchesObject(object, mapFields, strict: true) else { return false }
+    return !(object["points"]?.arrayValue ?? []).isEmpty || object["origin"] != nil
+}
+
+private let toolResult: Rule = .loose([req("output", .string), opt("summary", .string), opt("map", .mapDisplay)])
 
 private let planStep: Rule = .strict([req("text", .string), req("status", .oneOf(["pending", "in_progress", "done"]))])
 
@@ -37,7 +60,8 @@ let agentEventFields: [String: [Field]] = [
         req("result", toolResult), req("ms", .number), opt("risk", .oneOf(risks)),
     ],
     "compacting": [req("type", .literal("compacting"))],
-    "compacted": [req("type", .literal("compacted")), req("before", .count)],
+    // `before` is how full the usable context was, as a share (0.867 is 87%; above 1 when it overflowed).
+    "compacted": [req("type", .literal("compacted")), req("before", .share)],
     "escalated": [
         req("type", .literal("escalated")), req("from", .string), req("to", .string), req("reason", .string),
     ],
@@ -55,9 +79,12 @@ let agentEventFields: [String: [Field]] = [
 /// The fields of each controller change, keyed by `kind`. The approval answer uses the same answer shape as a request.
 let controllerFields: [String: [Field]] = [
     "turn.started": [req("kind", .literal("turn.started")), req("turnId", .string), req("input", .string)],
+    // `turn` (1.3) is the number of the message the turn stored, among the ones the owner typed, 1 first: what
+    // session.revise names. Absent when the turn stored none (a blocked message, a `!` shell run).
     "turn.ended": [
         req("kind", .literal("turn.ended")), req("turnId", .string),
         req("outcome", .oneOf(["done", "interrupted", "error"])),
+        opt("turn", .sequence),
     ],
     "approval.requested": [
         req("kind", .literal("approval.requested")), req("decisionId", .string), req("tool", .string),
@@ -74,6 +101,10 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("status.changed")), req("mode", .oneOf(modes)), req("auto", .bool),
         req("planMode", .bool), req("model", .string),
         req("think", .anyOf([.bool, .oneOf(["low", "medium", "high"])])),
+        // 1.3: how full the context is. A window or a compaction point is a whole number above zero, or left out.
+        opt("contextUsed", .count), opt("contextLimit", .sequence), opt("contextCompactAt", .sequence),
+        // 1.3: a command that holds the conversation (/compact) started (true) or ended (false).
+        opt("busy", .bool),
     ],
     "session.saved": [req("kind", .literal("session.saved")), req("sessionId", .string)],
     "session.closed": [
@@ -90,7 +121,7 @@ let controllerFields: [String: [Field]] = [
     "command.output": [req("kind", .literal("command.output")), req("markdown", .string)],
     "client.effect": [
         req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
-        opt("name", .string), opt("surface", .string), opt("arg", .string),
+        opt("name", .string), opt("mime", .string), opt("surface", .string), opt("arg", .string),
     ],
 ]
 

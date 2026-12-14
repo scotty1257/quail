@@ -799,7 +799,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 /**
  * The forms a command takes on its way to the program that really runs: `sudo FOO=1 /bin/rm x` gives
  * `sudo FOO=1 /bin/rm x`, `FOO=1 /bin/rm x` and `rm x`. Each step strips leading `NAME=value` assignments,
- * reduces the program to its basename, and removes one wrapper with its options. When a wrapper has an option the
+ * reduces the program to its basename in lower case, and removes one wrapper with its options. When a wrapper has an option the
  * reader doesn't know (`env -iu X curl`), it can't tell where the command starts, so every later word becomes a
  * form of its own. Deny and ask rules are matched against every form.
  */
@@ -823,6 +823,20 @@ export function unwrapCommand(argv: string[]): string[][] {
   return forms.filter((form) => form.length > 0);
 }
 
+/**
+ * What a wrapper written as `argv` runs, split from the wrapper's own options and positional arguments: for
+ * `timeout -s KILL 30 npm test`, `own` is `-s KILL 30` and `command` is `npm test`. Undefined when the first word is
+ * no wrapper, an option is one the reader doesn't know (it can't tell where the command starts), or no command
+ * follows.
+ */
+export function wrappedCommand(argv: string[]): { own: string[]; command: string[] } | undefined {
+  const wrapper = WRAPPERS.get(argv[0]);
+  if (!wrapper) return undefined;
+  const { rest, certain } = skipWrapper(wrapper, argv.slice(1));
+  if (!certain || !rest.length) return undefined;
+  return { own: argv.slice(1, argv.length - rest.length), command: rest };
+}
+
 /** `[a, b, c]` → `[a, b, c]`, `[b, c]`, `[c]`. */
 const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
 
@@ -839,8 +853,12 @@ function programFirst(argv: string[]): string[] {
   return [basename(first), ...extra, ...args];
 }
 
-/** `/bin/rm` → `rm`; zsh's `=rm` → `rm`. */
-const basename = (program: string) => program.replace(/^=/, '').split('/').at(-1) || program;
+/**
+ * `/bin/rm` → `rm`; zsh's `=rm` → `rm`; `RM` and `/BIN/Rm` → `rm`. The Mac's volume is case-insensitive, so the shell
+ * finds /bin/rm for `RM`, and a name in capitals would otherwise match no danger pattern, wrapper or deny rule (#193).
+ * Only the program word is lower-cased: arguments are paths and patterns, and stay as typed.
+ */
+const basename = (program: string) => (program.replace(/^=/, '').split('/').at(-1) || program).toLowerCase();
 
 /**
  * The command after a wrapper's options (`-u root`, `-n5`, `--signal=KILL`, `--`) and positional arguments.

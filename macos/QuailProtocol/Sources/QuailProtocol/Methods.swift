@@ -23,6 +23,16 @@ enum Methods {
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
+        // 1.3: retry the last message, send one again with new text, or delete one, named by the `turn` number its
+        // turn.ended carried. Each takes everything after the message with it.
+        "session.revise": [
+            sessionId,
+            req("action", .oneOf(["retry", "edit", "delete"])),
+            opt("turn", .sequence),
+            opt("text", .string),
+        ],
+        // 1.2: the whole conversation as the file /export writes, for a client's Share menu. Read-only.
+        "session.share": [sessionId, req("format", .oneOf(["html", "markdown"]))],
         "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],
         "turn.interrupt": [sessionId],
         "session.setAuto": [sessionId, req("auto", .bool)],
@@ -37,6 +47,8 @@ enum Methods {
         // Data methods (1.1, hub only): the web pages' sessions, memory, settings and diagnostics. The engine also
         // checks the numeric ranges and list lengths; the app only needs the shapes.
         "sessions.list": [opt("mode", .nonEmptyString), opt("query", .string), opt("limit", .count)],
+        // 1.3: one saved conversation at a glance, for a list's Quick inspect. Read-only.
+        "sessions.inspect": [sessionId],
         "sessions.rename": [sessionId, req("title", .nonEmptyString)],
         "sessions.delete": [req("sessionIds", .array(.nonEmptyString))],
         "memory.list": [opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count)],

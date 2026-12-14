@@ -1,0 +1,263 @@
+import type { Block } from '../../src/interaction/blocks';
+import type { MapDisplay } from '../../src/interaction/map';
+import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
+
+/**
+ * What a turn does on the way to its answer: a thought, a tool call, or an aside said before a tool call ("Let me
+ * look.").
+ */
+export type Step = Extract<Block, { kind: 'thinking' | 'tool' | 'assistant' }>;
+
+/**
+ * One turn's steps, folded into a single line of the transcript. `id` comes from the first step, so the line is the
+ * same row as the turn grows and stays open if the owner opened it.
+ */
+export interface Activity {
+  kind: 'activity';
+  id: string;
+  turnId: string;
+  steps: Step[];
+  /** The turn is the newest in the transcript: only its line can be running. */
+  latest: boolean;
+  /** Words that are shown follow the last step: the answer has started to arrive. */
+  answered: boolean;
+  /** An approval of the turn has no answer yet: quail is waiting for the owner. */
+  waiting: boolean;
+}
+
+/**
+ * Whether a conversation in this mode folds each turn's steps into one line. Chat and ask are for reading the
+ * answer; in code and work the steps are the work, so every one is shown.
+ */
+export function foldsActivity(mode: string): boolean {
+  return mode === 'chat' || mode === 'ask';
+}
+
+/** The blocks of one turn, from the owner's message (or the turn's first block) up to the next one. */
+function turns(blocks: Block[]): Block[][] {
+  const out: Block[][] = [];
+  for (const block of blocks) {
+    const turn = out.at(-1);
+    if (!turn || block.kind === 'user' || block.turnId !== turn[0].turnId) out.push([block]);
+    else turn.push(block);
+  }
+  return out;
+}
+
+type Reply = Extract<Block, { kind: 'assistant' }>;
+const isReply = (block: Block): block is Reply => block.kind === 'assistant';
+
+/**
+ * A reply with something of its own to read. The note the engine ends an interrupted reply with does not count: a
+ * conversation reopened from its save has that note as a reply of its own after the tool call that was cut off.
+ */
+const saysSomething = (block: Block): block is Reply =>
+  isReply(block) && block.text.trim() !== '' && block.text.trim() !== INTERRUPTED_NOTE;
+
+/** The longest aside: about three lines of the reading column. Longer than this, a reply is worth reading. */
+const ASIDE_MAX = 240;
+
+/** A blank line, a heading, a list item, a code fence or a table row: the marks of a reply with structure. */
+const STRUCTURE = /\n[ \t]*\n|^[ \t]*(#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|```|~~~|\|)/m;
+
+/**
+ * Whether words said before a tool call are an aside ("Let me look at the report.") and not an answer: one short
+ * paragraph with no heading, list, code block or table. A model can answer in full and call a tool in the same
+ * message (the answer, then "save a note"), and that answer must never be folded away as a step.
+ */
+export function isNarration(text: string): boolean {
+  const words = text.trim();
+  return words !== '' && words.length <= ASIDE_MAX && !STRUCTURE.test(words);
+}
+
+/**
+ * The replies of one turn that are steps on the way to its answer. A reply is one when it led to a tool call (it
+ * says so itself: a live reply lists its calls; or a tool call follows it in the turn: a conversation reopened from
+ * its save has no lists, only the order) and has no words or only an aside. When the turn is over and nothing else
+ * of it says anything, its last aside is what quail had to say (the turn was interrupted, or the reply after the
+ * tool call was empty), so that one is not a step. While the turn runs, the answer may still be on its way.
+ */
+function asidesOf(turn: Block[], running: boolean): Reply[] {
+  const lastTool = turn.findLastIndex((b) => b.kind === 'tool');
+  const asides = turn.filter(
+    (b, i): b is Reply =>
+      isReply(b) && (b.toolCalls.length > 0 || i < lastTool) && (b.text.trim() === '' || isNarration(b.text)),
+  );
+  if (running || turn.some((b) => saysSomething(b) && !asides.includes(b))) return asides;
+  const last = asides.findLast(saysSomething);
+  return asides.filter((b) => b !== last);
+}
+
+/**
+ * The ids of the replies that are asides before a tool call, by the rule the fold uses (see asidesOf). The
+ * transcript draws these with less under them than an answer gets, folded or not.
+ */
+export function asideIds(blocks: Block[], live = false): Set<string> {
+  const all = turns(blocks);
+  const asides = all.flatMap((turn, t) => asidesOf(turn, live && t === all.length - 1));
+  return new Set(asides.filter(saysSomething).map((b) => b.id));
+}
+
+/**
+ * The transcript with each turn's steps folded into one activity line, placed where the turn's first step was.
+ * Thoughts and tool calls are always steps; a reply is one when it is an aside before a tool call (see asidesOf).
+ * Everything else keeps its place: the owner's message, the answer (also one that called a tool), and the rows that
+ * are never folded (an approval card, a notice, the plan, compaction, an escalation). A turn with no steps is
+ * returned as it is. `live` says a turn is running, which can only be the newest.
+ */
+export function foldActivity(blocks: Block[], live = false): (Block | Activity)[] {
+  const all = turns(blocks);
+  return all.flatMap((turn, t) => {
+    const latest = t === all.length - 1;
+    const asides = asidesOf(turn, live && latest);
+    const isStep = (b: Block): b is Step => b.kind === 'thinking' || b.kind === 'tool' || asides.includes(b as Reply);
+    const steps = turn.filter(isStep);
+    if (steps.length === 0) return turn;
+    const lastStep = turn.lastIndexOf(steps[steps.length - 1]);
+    const activity: Activity = {
+      kind: 'activity',
+      id: `activity:${steps[0].id}`,
+      turnId: steps[0].turnId,
+      steps,
+      latest,
+      answered: turn.slice(lastStep + 1).some(saysSomething),
+      waiting: turn.some((b) => b.kind === 'approval' && b.answer === undefined),
+    };
+    const rows: (Block | Activity)[] = [];
+    for (const block of turn) {
+      if (block === steps[0]) rows.push(activity);
+      else if (!isStep(block)) rows.push(block);
+    }
+    return rows;
+  });
+}
+
+type ToolStep = Extract<Step, { kind: 'tool' }>;
+const isTool = (step: Step): step is ToolStep => step.kind === 'tool';
+
+/**
+ * What an activity line is doing. Only the newest turn's line, while a turn is live, is anything but done:
+ * `waiting` while an approval of the turn has no answer (quail is not working then, the owner is deciding), and
+ * `running` until the answer starts to arrive. A line that is done reads as a summary.
+ */
+export function activityPhase(activity: Activity, live: boolean): 'running' | 'waiting' | 'done' {
+  if (!live || !activity.latest) return 'done';
+  if (activity.waiting) return 'waiting';
+  return activity.answered ? 'done' : 'running';
+}
+
+/**
+ * Whether a folded transcript has a running activity line. That line is animated, so the page hides its busy line
+ * then: one thing moves, not two.
+ */
+export function hasRunningActivity(blocks: Block[], live: boolean): boolean {
+  if (!live) return false;
+  return foldActivity(blocks, live).some((row) => row.kind === 'activity' && activityPhase(row, live) === 'running');
+}
+
+/**
+ * What the line names while it runs: the tool at work, or "Thinking…" while a thought streams and between steps,
+ * when the model is deciding what to do next.
+ */
+export function currentStep(steps: Step[]): string {
+  const running = steps.find((s): s is ToolStep => isTool(s) && s.state === 'running');
+  if (!running) return 'Thinking…';
+  const given = running.label.trim();
+  if (running.name === 'web_search') return given ? `Searching the web: ${given}` : 'Searching the web';
+  if (running.name === 'fetch_url') return given ? `Reading ${given}` : 'Reading a page';
+  return given ? `Using ${running.name}: ${given}` : `Using ${running.name}`;
+}
+
+const times = (n: number): string => (n === 1 ? '' : ` ${n} times`);
+
+/** What the tools did, most telling first: searches, pages read, then the other tools by name. */
+function deeds(tools: ToolStep[]): string[] {
+  const searches = tools.filter((t) => t.name === 'web_search').length;
+  const pages = tools.filter((t) => t.name === 'fetch_url').length;
+  const others = new Map<string, number>();
+  for (const t of tools) {
+    if (t.name !== 'web_search' && t.name !== 'fetch_url') others.set(t.name, (others.get(t.name) ?? 0) + 1);
+  }
+  const out: string[] = [];
+  if (searches > 0) out.push(`searched the web${times(searches)}`);
+  if (pages > 0) out.push(`read ${pages} ${pages === 1 ? 'page' : 'pages'}`);
+  // More than two other kinds would not fit the line, so they are counted.
+  if (others.size > 2) out.push(`used ${others.size} ${out.length > 0 ? 'other ' : ''}tools`);
+  else for (const [name, n] of others) out.push(`used ${name}${times(n)}`);
+  return out;
+}
+
+const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
+
+/**
+ * The line's words once the turn has its answer: what the steps did ("Searched the web 3 times, read 2 pages"), or
+ * "Thought for a moment" when no tool was called. Only a step that finished counts as done: a page that failed to
+ * load or was declined was not read, so `text` is empty when nothing finished.
+ *
+ * What did not finish is said beside it, so the closed line shows it. `failed` is what went wrong on its own and is
+ * drawn as an error. `unrun` is what the owner did: a declined approval ends its tool call with the summary
+ * "declined", and a call stopped before it ran with "interrupted" (a step still marked running in a line that is no
+ * longer running was cut off with its turn); those are no error, so they are drawn like the rest of the line.
+ */
+export function activitySummary(steps: Step[]): { text: string; failed?: string; unrun?: string } {
+  const tools = steps.filter(isTool);
+  if (tools.length === 0) return { text: 'Thought for a moment' };
+  const said = deeds(tools.filter((t) => t.state === 'done')).join(', ');
+  const count = (test: (t: ToolStep) => boolean) => tools.filter(test).length;
+  const failed = stepsThat(
+    count((t) => t.state === 'error' && t.summary !== 'declined' && t.summary !== 'interrupted'),
+    'failed',
+  );
+  const unrun = [
+    stepsThat(
+      count((t) => t.state === 'error' && t.summary === 'declined'),
+      'declined',
+    ),
+    stepsThat(
+      count((t) => t.state === 'running' || (t.state === 'error' && t.summary === 'interrupted')),
+      'stopped',
+    ),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return {
+    text: said === '' ? '' : said[0].toUpperCase() + said.slice(1),
+    ...(failed ? { failed } : {}),
+    ...(unrun ? { unrun } : {}),
+  };
+}
+
+/** A map a turn shows: the tool row it came from, whose id keys the drawing, and the map. */
+export interface TurnMap {
+  id: string;
+  map: MapDisplay;
+}
+
+/** Every place a map marks: its points and where it measured from. */
+const placesOf = (map: MapDisplay) => [...map.points, ...(map.origin ? [map.origin] : [])];
+
+/** Two places within about a metre of each other are one place. */
+const samePlace = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+  Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
+
+/**
+ * The maps a folded turn shows under its activity line, in the order the tools returned them. A map is never hidden
+ * in the fold: the line is closed, and a map is part of the answer. Each place or route result is a map of its own,
+ * stacked, because their numbers follow each tool's own list and two searches can be a continent apart. The one
+ * thing left out is a map with no route whose every place is on another map of the same turn: "where am I" beside
+ * "cafés near me" would be the same drawing twice, once with less on it. Of two maps with the same places the one
+ * with the route is kept, else the later.
+ */
+export function turnMaps(steps: Step[]): TurnMap[] {
+  const found = steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.map ? [{ id: step.id, map: step.map }] : [],
+  );
+  /** Whether every place of `inner` is on `outer`. */
+  const covers = (outer: MapDisplay, inner: MapDisplay) =>
+    placesOf(inner).every((p) => placesOf(outer).some((q) => samePlace(p, q)));
+  return found.filter(({ map }, i) => {
+    if (map.route) return true;
+    const more = (other: MapDisplay, j: number) => j > i || other.route !== undefined || !covers(map, other);
+    return !found.some((other, j) => j !== i && covers(other.map, map) && more(other.map, j));
+  });
+}

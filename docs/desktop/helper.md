@@ -49,7 +49,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
-  can do them. `/retry` and `/rewind` send `transcript.reset` before the rewritten conversation.
+  can do them. `/retry`, `/delete` and `/rewind` send `transcript.reset` before the rewritten conversation.
 - The capability `hub` belongs to the session hub behind `quail web` (`src/desktop/hub.ts`), not to this helper. The hub
   runs many conversations in one process and keeps the last 5000 event frames of each. `session.attach` follows a
   conversation from a given seq: the reply is a snapshot, and the missed frames follow it. When the hub no longer holds
@@ -59,8 +59,106 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 
 ## Protocol 1.2
 
-1.2 adds the 3D viewer, capability `viewer3d`. Only the hub offers it; this helper does not, and answers its methods
-`unavailable`.
+1.2 adds to 1.1 without changing any earlier shape.
+
+- `session.share` takes a `format` (`html` or `markdown`) and replies with the whole conversation as the file `/export`
+  writes: `{ name, mime, text }`. It changes nothing. While a turn runs it answers `busy`, as `/export` waits for the
+  turn to end. A document that would not fit in one frame is refused with `tooLarge`, never cut short.
+- A `client.effect` that saves a file carries an optional `mime` (`text/html` for `/export html`). A save that would
+  not fit in one frame is not sent: the conversation gets a notice that says so instead.
+
+## Protocol 1.3
+
+1.3 adds to 1.2 without changing any earlier shape.
+
+- Each row of `sessions.list` carries an optional `description`: one sentence about the conversation, taken from its
+  saved episode summary or else from the first message the owner typed. A title is the start of that same message
+  until the owner renames the conversation, so under such a title the description is what follows it, behind an
+  ellipsis ("… without a trailing newline? Fix it and add a test"). A row with nothing to add to its title has
+  none. It costs no model call. A conversation whose saved messages are damaged has "Its saved messages are damaged
+  and cannot be read." as its description, whatever its episode says: `session.attach` and `session.open` refuse
+  it with `unavailable`, and `sessions.delete` deletes it.
+- `sessions.inspect` takes a `sessionId` and replies with that row as `session`, the number of `messages` there are
+  to read, and the `first` message the owner typed and the `last` message of either side, each cut to 600 characters.
+  It reads the saved conversation and opens nothing. The id must be whole, as for `sessions.delete`. A conversation
+  whose saved messages cannot be read is refused with `unavailable`.
+- An `event` frame carries an optional `at`: when its body happened, in whole milliseconds since 1970. The engine
+  stamps every live frame. A line replayed from a saved conversation carries the time its message was saved with
+  (the owner's message and quail's reply each keep one), and none for a message saved before times were kept. A client
+  shows it beside the message and makes none up.
+- `status.changed`, and the replies to `session.open`, `session.snapshot` and `session.attach`, carry how full the
+  context is: `contextUsed` (the tokens the conversation holds as the engine counts them: what the server measured
+  for the last prompt and its reply, the number the terminal's status line is drawn from; 0 until the first reply of
+  a new or resumed conversation is measured, and after `/clear`, `/retry`, `/edit`, `/delete` (or `session.revise`)
+  and a `/rewind` that trims the conversation), `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and
+  `contextCompactAt` (the count past which it summarises before the next request). These are a client's only source
+  for its meter: a `status.changed` follows every change, so during a turn one comes after each `assistant` event
+  and each `compacted` event, when a turn moves to the heavy model and back, and after a command that changes the
+  conversation or its model. A `request` event's `promptTokens` is an estimate made before the server has counted
+  anything (about 1.2 times the measured count on the development Mac) and is not the count. A window that is not a
+  whole number above zero is left out with the compaction point, and a client then shows the count alone.
+- A `compacted` event's `before` is how full the usable context was when the summary started, as a share: 0.867 is
+  87%, and a context that overflowed is above 1. A client prints it as a percentage. (It was declared a whole count,
+  which no real value met, so the stdio transport refused the frame.) A `compacting` with no `compacted` before the
+  next `request` or the end of the turn is a summary that did not finish: nothing was summarised.
+- A `tool_end` event's `result` carries an optional `map` when the tool found places or a route:
+  `{ kind: "map", points: [{ lat, lon, label }], origin?, route?, travel?, distance?, duration? }`. It has at least
+  one point or an `origin` (a point with `you: boolean`, where the tool measured from), at most 50 points, and a
+  `route` of 2 to 500 vertices (`[lat, lon]` pairs). Every coordinate is in range. Every `label` is one line of plain
+  text of at most 80 UTF-16 units, with no control character and none of the marks that turn the reading direction
+  round (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069). `travel` is `car`, `bike` or `foot`;
+  `distance` (metres) and `duration` (seconds) are the route's own, each from 0 to 100,000,000. Unlike the rest of a
+  tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
+  sees it. A line replayed from a saved conversation carries the map its result was saved with.
+- `turn.ended` carries an optional `turn`: the number of the message that turn stored, among the ones the owner
+  typed, 1 for the first. It comes when the turn ends, live or replayed, because only then is the message known to be
+  in the conversation: a turn whose message a `UserPromptSubmit` hook blocked ends with no `turn`, and so does a `!`
+  shell run. Messages quail sends itself (plan feedback, automatic checks) are never counted. The number does not
+  change when older turns are summarised to save context, and a replayed conversation carries the same numbers as
+  the live turns did, so a client keeps the number with the message that started the turn (the shared reducer puts
+  it on the user block). The numbers stay the same when the conversation is closed and opened again, except in one
+  an older quail summarised, which counts from the first message it still holds; so read the number from the events
+  and never work it out from a position on the screen.
+- `session.revise` takes a `sessionId`, an `action` and optionally a `turn` number and a `text`, and changes an idle
+  conversation at that message:
+
+  | `action` | `turn`                        | `text`          | What happens                                             |
+  | -------- | ----------------------------- | --------------- | -------------------------------------------------------- |
+  | `retry`  | the last message, or left out | ignored         | the last answer goes, the turn's files are put back, and it runs again |
+  | `edit`   | any; left out means the last  | the new message | the message and all after it go, and `text` runs in its place |
+  | `delete` | any; left out means the last  | ignored         | the message, its answer and all after it go              |
+
+  The reply is `{ action, turn, later }`, where `later` counts the owner's messages after `turn` that went with it.
+  Before the reply every attached client receives `transcript.reset`, the conversation that is left as replayed
+  turns, and a notice that says what happened ("Deleted message 2 and the message after it."); for `retry` and
+  `edit` the new turn follows as usual. `delete` never asks: a client asks its owner first (the `/delete` command
+  does, through a prompt). Only `retry` puts files back. `edit` and `delete` leave the files the dropped turns
+  changed as they are, and the notice says so and names `/rewind`.
+
+  A refusal changes nothing and its `message` is a sentence to show as it is:
+
+  | Code          | When                                                                                          |
+  | ------------- | --------------------------------------------------------------------------------------------- |
+  | `busy`        | a turn is running, or a command that changes the conversation (`/compact`) has not finished   |
+  | `invalid`     | an `edit` with no text                                                                        |
+  | `notFound`    | a number that names no message                                                                |
+  | `stale`       | a `retry` of a message that is no longer the last, or a conversation that someone else changed while this request was being prepared |
+  | `unavailable` | a message that was summarised away; a conversation quail cannot cut cleanly there; a message that would not be sent (a `UserPromptSubmit` hook blocks it); a `retry` whose files changed outside quail |
+
+  Whatever can refuse the new message is asked before anything is cut, so a refused `edit` or `retry` leaves the
+  conversation and its saved copy as they were. While a command that changes the conversation runs, `turn.submit`
+  is refused with `busy` too, or waits with `queue: true`, as during a turn.
+- `status.changed` carries an optional `busy` when a command that holds the conversation (`/compact` while it writes
+  its summary) starts, `true`, and when it ends or is stopped, `false`. A turn says the same with `turn.started` and
+  `turn.ended`; a frame without `busy` says nothing about it. A client attaching while such a command runs gets
+  `busy: true` in the reply, and the frames that follow end with a `status.changed` that says so after the last
+  turn's `turn.ended`. `turn.interrupt` stops the command as it stops a turn, and as after a stopped turn a message
+  waiting with `queue: true` does not start on its own.
+
+## Protocol 1.4
+
+1.4 adds to 1.3 without changing any earlier shape: the 3D viewer, capability `viewer3d`. Only the hub offers it;
+this helper does not, and answers its methods `unavailable`.
 
 - `viewer.scene` (event) carries the whole scene whenever it changes, with `meshId`, the part file's fingerprint. Both
   are null with no part open, or when a deny rule covers the part. The attach snapshot carries the current one as

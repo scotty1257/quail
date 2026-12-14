@@ -2,7 +2,8 @@ import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
-import { fileLink } from '../links';
+import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
+import { fileLink, webLink } from '../links';
 import type { Risk, ToolResult } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
@@ -90,7 +91,7 @@ export function Banner({
 }
 
 /** The mode as the banner names it. */
-const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code' })[mode] ?? mode;
+const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code', work: 'work' })[mode] ?? mode;
 
 // ── transcript items ────────────────────────────────────────────────────────
 
@@ -298,9 +299,25 @@ export function ToolLine({
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
           </Text>
+          <MapsLink result={result} />
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
+    </Box>
+  );
+}
+
+/**
+ * The line under a place or route result that opens it in Apple Maps: a terminal cannot draw the map the page does.
+ * It follows `ui.links` as file links do (see webLink). The map is read again here, so a result replayed from a
+ * saved conversation is checked like a live one, and a failed call has no line.
+ */
+function MapsLink({ result }: { result: ToolResult }) {
+  const map = result.isError ? undefined : readMapDisplay(result.map);
+  if (!map) return null;
+  return (
+    <Box paddingLeft={2}>
+      <Text color={theme.faint}>{webLink(mapsTarget(map).url, mapsLinkText(map))}</Text>
     </Box>
   );
 }
@@ -391,6 +408,8 @@ export interface SelectItem<T> {
   label: string;
   value: T;
   hint?: string;
+  /** A sentence about the row, shown dimmed on the line under it and cut at the panel's width. */
+  detail?: string;
 }
 
 /**
@@ -402,12 +421,26 @@ export function digitPrefix(index: number, filter: string): string {
   return index < 9 ? `${index + 1}. ` : '   ';
 }
 
-/** Items whose label or hint contains every word of `filter` (any case), in their original order. */
+/**
+ * The index of the row a typed digit picks, if any. A digit picks only while no filter is typed, and only a row the
+ * picker is showing: with two-line rows six fit, and 8 must not resume a conversation that is not on screen.
+ */
+export function digitPick(
+  input: string,
+  window: { filter: string; offset: number; visible: number; count: number },
+): number | undefined {
+  if (window.filter || !/^[1-9]$/.test(input)) return undefined;
+  const index = Number(input) - 1;
+  const end = Math.min(window.count, window.offset + window.visible);
+  return index >= window.offset && index < end ? index : undefined;
+}
+
+/** Items whose label, hint or detail contains every word of `filter` (any case), in their original order. */
 export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return items;
   return items.filter((it) => {
-    const hay = `${it.label} ${it.hint ?? ''}`.toLowerCase();
+    const hay = `${it.label} ${it.hint ?? ''} ${it.detail ?? ''}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }
@@ -429,11 +462,13 @@ export function Select<T>({
   // Typing narrows the list. Digits pick an item by number until you start typing a filter.
   const [filter, setFilter] = useState('');
   const shown = filterItems(items, filter);
-  const visible = 12;
+  // A row with a detail is two lines tall, so half as many fit in the same height.
+  const visible = shown.some((it) => it.detail) ? 6 : 12;
   const cur = Math.min(i, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
   useInput((input, key) => {
     const n = shown.length;
+    const digit = digitPick(input, { filter, offset, visible, count: n });
     if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
     else if (key.downArrow || (key.ctrl && input === 'n')) setI(n ? (cur + 1) % n : 0);
     else if (key.return) {
@@ -446,7 +481,7 @@ export function Select<T>({
     } else if (key.backspace || key.delete) {
       setFilter((f) => f.slice(0, -1));
       setI(0);
-    } else if (!filter && /^[1-9]$/.test(input) && Number(input) <= n) onSelect(shown[Number(input) - 1].value);
+    } else if (digit !== undefined) onSelect(shown[digit].value);
     else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
       setFilter((f) => f + input);
       setI(0);
@@ -468,13 +503,22 @@ export function Select<T>({
       {shown.slice(offset, offset + visible).map((it, k) => {
         const idx = offset + k;
         const sel = idx === cur;
+        const prefix = digitPrefix(idx, filter);
         return (
-          <Text key={idx}>
-            <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
-            <Text color={theme.faint}>{digitPrefix(idx, filter)}</Text>
-            <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
-            {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
-          </Text>
+          <Box key={idx} flexDirection="column">
+            <Text>
+              <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
+              <Text color={theme.faint}>{prefix}</Text>
+              <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
+              {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
+            </Text>
+            {it.detail ? (
+              <Text color={theme.faint} wrap="truncate-end">
+                {' '.repeat(2 + prefix.length)}
+                {it.detail}
+              </Text>
+            ) : null}
+          </Box>
         );
       })}
       <Text color={theme.faint}>

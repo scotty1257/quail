@@ -9,6 +9,14 @@ import type { Message, Tool, ToolCall } from 'ollama';
 /** Thinking control: on/off, or a named level for models that define levels (gpt-oss style). */
 export type Think = boolean | 'low' | 'medium' | 'high';
 
+/** Sampler settings a request can carry besides its temperature. Each is sent only when set. */
+export interface Sampling {
+  topP?: number;
+  topK?: number;
+  minP?: number;
+  presencePenalty?: number;
+}
+
 export interface Capabilities {
   /** The server reports how many prompt tokens came from its KV cache (otherwise quail estimates from timing). */
   cachedTokenCount: boolean;
@@ -49,6 +57,8 @@ export interface ChatRequest {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
+  /** Sampler settings beyond the temperature, for a model with recommended ones. Omitted: the server's defaults. */
+  sampling?: Sampling;
   /** Sampling seed (Ollama options.seed, OpenAI `seed`). Only sent when set, so normal requests are unchanged. */
   seed?: number;
   /** JSON schema the reply must follow. */

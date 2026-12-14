@@ -3,7 +3,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Bird } from './Bird';
+import { Quail } from '../pixel/Art';
 import { ErrorLine } from './page';
 
 /** The device a `quail remote login` link is for, and the letters its terminal printed. */
@@ -41,7 +41,7 @@ export function ApproveView({ link, onApprove }: { link: PendingDevice; onApprov
   return (
     <div className="sign-in sign-in-inline">
       <Card className="sign-in-card" padding={6}>
-        <Bird size="lg" />
+        <Quail className="quail-lg" />
         <Heading level={1}>Link a device</Heading>
         <Text>
           <strong>{link.device}</strong> wants to sync memory with this Quail. Approve it only if its terminal shows{' '}

@@ -62,7 +62,7 @@ import { IPC } from './ipc';
 import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
-import { asOpenedFolder, recentFrom, withOpened, withoutFolder } from './recent';
+import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
 import { loginShellEnv } from './shellenv';
 import { type SmokeResult, smokeLine, smokePortFrom, smokeTurn } from './smoke';
@@ -453,7 +453,7 @@ function guardNavigation(contents: WebContents): void {
     if (linkAction(event.url) === 'internal') return;
     event.preventDefault();
     const folder = droppedFolder(event.url, isFolder);
-    if (folder) inbox.send(contents.id, { kind: 'openFolder', path: folder });
+    if (folder) inbox.send(contents.id, folderCommand(recentFolders(), folder));
     else openOutside(event.url);
   });
 }
@@ -693,7 +693,7 @@ function sendToFocusedWindow(command: DesktopCommand): void {
 
 async function openFolderFromDialog(): Promise<void> {
   const path = await pickFolder(BrowserWindow.getFocusedWindow() ?? undefined);
-  if (path) openInFrontWindow({ kind: 'openFolder', path });
+  if (path) openInFrontWindow(folderCommand(recentFolders(), path));
 }
 
 /** File ▸ Open File…: the native file dialog, for Markdown files, each chosen one in a window of its own. */
@@ -728,7 +728,7 @@ function openInFrontWindow(command: Extract<DesktopCommand, { kind: 'openFolder'
  * file opens in a document window, and anything else is ignored.
  */
 function openHandedFolder(path: string): void {
-  if (isFolder(path)) openInFrontWindow({ kind: 'openFolder', path });
+  if (isFolder(path)) openInFrontWindow(folderCommand(recentFolders(), path));
   else if (isMarkdownFile(path)) openDocument(path);
 }
 

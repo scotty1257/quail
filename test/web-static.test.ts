@@ -12,6 +12,13 @@ beforeAll(() => {
   mkdirSync(root);
   writeFileSync(join(root, 'index.html'), '<html></html>');
   writeFileSync(join(root, 'app.js'), 'x');
+  writeFileSync(join(root, 'theme.js'), 'x');
+  mkdirSync(join(root, 'fonts'));
+  writeFileSync(join(root, 'fonts', 'a.woff2'), 'wOF2');
+  writeFileSync(join(root, 'fonts', 'OFL-a.txt'), 'licence');
+  writeFileSync(join(root, 'stray.woff2'), 'wOF2');
+  mkdirSync(join(root, 'fonts', 'deep'));
+  writeFileSync(join(root, 'fonts', 'deep', 'b.woff2'), 'wOF2');
   writeFileSync(join(base, 'secret.txt'), 'secret');
   symlinkSync(join(base, 'secret.txt'), join(root, 'leak.txt'));
 });
@@ -43,6 +50,39 @@ describe('resolveStatic', () => {
       file: join(root, 'app.js'),
       contentType: 'text/javascript; charset=utf-8',
       cacheControl: 'public, max-age=300',
+    });
+  });
+
+  it('lets a browser keep a font for a day, since its unhashed name can change but its bytes rarely do', () => {
+    expect(resolveStatic(root, '/fonts/a.woff2')).toEqual({
+      ok: true,
+      file: join(root, 'fonts', 'a.woff2'),
+      contentType: 'font/woff2',
+      cacheControl: 'public, max-age=86400',
+    });
+  });
+
+  it('keeps every other file on its own header: the page, the theme script, a licence, a font elsewhere', () => {
+    const cache = (path: string) => {
+      const t = resolveStatic(root, path);
+      return t.ok ? t.cacheControl : t.status;
+    };
+    expect(cache('/index.html')).toBe('no-cache');
+    expect(cache('/')).toBe('no-cache');
+    expect(cache('/fonts')).toBe('no-cache');
+    expect(cache('/theme.js')).toBe('public, max-age=300');
+    expect(cache('/app.js')).toBe('public, max-age=300');
+    expect(cache('/fonts/OFL-a.txt')).toBe('public, max-age=300');
+    expect(cache('/stray.woff2')).toBe('public, max-age=300');
+    expect(cache('/fonts/deep/b.woff2')).toBe('public, max-age=300');
+    expect(cache('/fonts/missing.woff2')).toBe(404);
+    expect(cache('/fonts/../a.woff2')).toBe(400);
+  });
+
+  it('shows a licence as plain text', () => {
+    expect(resolveStatic(root, '/fonts/OFL-a.txt')).toMatchObject({
+      ok: true,
+      contentType: 'text/plain; charset=utf-8',
     });
   });
 

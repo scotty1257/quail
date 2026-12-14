@@ -18,6 +18,16 @@ export function routeInput(value: string): InputRoute {
   return { kind: 'message' };
 }
 
+/**
+ * Why the text in /edit's box can't replace a message, or undefined when it can. The box sends a message to the
+ * model; a line the prompt would run as a command or a shell command is refused there, never sent as text and never
+ * run in place of the message.
+ */
+export function editRefusal(text: string): string | undefined {
+  if (routeInput(text).kind === 'message') return undefined;
+  return 'An edited message is sent to the model as text, so it can’t start with / or !. Change it, or press esc to leave the message as it was.';
+}
+
 /** A paste this many lines or more shows as a chip in the input; the full text is sent. */
 export const PASTE_LINES = 8;
 /** A paste this many characters or more shows as a chip in the input. */

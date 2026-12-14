@@ -17,6 +17,20 @@ struct DecisionSplitTests {
     }
 }
 
+/// A compaction says how full the context was as a share of it, never as a count.
+struct CompactionTextTests {
+    @Test func aFinishedCompactionSaysThePercentageTheEngineSent() {
+        #expect(CompactionText.line(state: .done, before: 0.867) == "Compacted the conversation: the context was 87% full")
+        #expect(CompactionText.line(state: .done, before: 1.04) == "Compacted the conversation: the context was 104% full")
+    }
+
+    @Test func withoutAShareItSaysOnlyThatItHappened() {
+        #expect(CompactionText.line(state: .done, before: nil) == "Compacted the conversation")
+        #expect(CompactionText.line(state: .done, before: 0) == "Compacted the conversation")
+        #expect(CompactionText.line(state: .running, before: nil) == "Compacting the conversation…")
+    }
+}
+
 struct ComposerStatusTests {
     @Test func aWaitingApprovalOutranksWorking() {
         #expect(ComposerStatus.state(busy: true, waiting: true) == .waiting)

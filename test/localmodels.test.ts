@@ -219,8 +219,28 @@ describe('loadLocalModel', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
     const { f, port } = await router(dir, { b: 'unloaded' });
     f.loadOutcome = 'unloaded';
+    f.loadPolls = 1; // one poll sees it loading, the next sees it unloaded
     await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 })).rejects.toThrow(
       /b was unloaded while loading \(another quail may have switched models\)/,
+    );
+  });
+
+  it('says so when the model is unloaded before any poll saw it loading (#190)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.loadOutcome = 'unloaded';
+    f.loadPolls = 0; // the router took the load and dropped it again before the first poll
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 })).rejects.toThrow(
+      /b was unloaded while loading \(another quail may have switched models\)/,
+    );
+  });
+
+  it('keeps waiting when the router refused the load and the model is not loading', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.refuseLoads = true;
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10, timeoutMs: 100 })).rejects.toThrow(
+      /b didn't finish loading within 0 s/,
     );
   });
 

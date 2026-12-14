@@ -1,17 +1,32 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
+import {
+  type Activity,
+  activityPhase,
+  activitySummary,
+  asideIds,
+  currentStep,
+  foldActivity,
+  turnMaps,
+} from '../activity';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
+import { MapView } from './MapView';
+import { type MessageAction, MessageActions } from './MessageActions';
+import { SentImages } from './SentImages';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
+
+/** A message: the owner's own words, or one of quail's replies. */
+export type MessageBlock = Extract<Block, { kind: 'user' | 'assistant' }>;
 
 /** The newest tool result in full, as the store keeps it. The last tool row it belongs to can expand to show it. */
 export interface LastOutput {
@@ -24,11 +39,14 @@ export type { Answer } from './ApprovalCard';
 
 /**
  * The transcript's rows with each run of tool calls folded into one group, as the Mac app draws them: a turn that
- * reads six files is one card of six lines, not six cards.
+ * reads six files is one card of six lines, not six cards. A reply with no words (a step that only called tools) has
+ * nothing to draw, so it is left out: an empty row would part the tool calls either side of it and leave a gap under
+ * the message before them.
  */
 export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   const out: (Block | ToolBlock[])[] = [];
   for (const block of blocks) {
+    if (block.kind === 'assistant' && block.text.trim() === '') continue;
     const last = out.at(-1);
     if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
     else out.push(block.kind === 'tool' ? [block] : block);
@@ -36,34 +54,301 @@ export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   return out;
 }
 
+/** What the transcript needs to draw the row under a message; the same for every message. */
+interface MessageRow {
+  /** What a message offers after Copy (the Share menu today), given the message. */
+  actionsFor?: (message: MessageBlock) => MessageAction[];
+  /** The reader's clock and locale for the times; the browser's own when left out (the tests pass both). */
+  now?: number;
+  locale?: string;
+  /** Where a refused copy is reported. */
+  onError?: (message: string) => void;
+}
+
+/** What every row needs from the transcript, whether it is drawn at the top or inside an activity line. */
+interface Drawing {
+  onAnswer: (decisionId: string, answer: Answer) => void;
+  /** The newest tool call, which can open to its full output. */
+  lastToolId?: string;
+  lastOutput?: LastOutput;
+  /** The approval waiting for an answer, which takes focus. */
+  waiting?: string;
+  /** A turn is running, so the newest turn's activity line may be. */
+  live: boolean;
+  /** The message the owner last clicked, whose Copy button is lit. */
+  marked?: string;
+  /** The replies that are asides before a tool call: they get Copy and nothing else under them. */
+  asides: ReadonlySet<string>;
+  /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
+  sentImages?: ReadonlyMap<string, string[]>;
+  row: MessageRow;
+}
+
 export function Transcript({
   blocks,
   onAnswer,
   lastOutput,
+  fold = false,
+  live = false,
+  marked: startsMarked,
+  sentImages,
+  actionsFor,
+  now,
+  locale,
+  onError,
 }: {
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
   lastOutput?: LastOutput;
-}): ReactNode {
-  const lastToolId = blocks.findLast((b) => b.kind === 'tool')?.id;
-  const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
+  /**
+   * Fold each turn's thoughts and tool calls into one activity line (chat and ask; see foldsActivity). Left out,
+   * every step is a row, as code and work show them.
+   */
+  fold?: boolean;
+  /** A turn is running: the newest turn's activity line names the step at work. */
+  live?: boolean;
+  /** The message that starts out marked; a click sets it from then on (the tests pass one). */
+  marked?: string;
+  sentImages?: Drawing['sentImages'];
+} & MessageRow): ReactNode {
+  const list = useRef<HTMLOListElement>(null);
+  const [marked, setMarked] = useState(startsMarked);
+  useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
+  const drawing: Drawing = {
+    onAnswer,
+    lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
+    lastOutput,
+    waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
+    live,
+    marked,
+    asides: asideIds(blocks, live),
+    sentImages,
+    row: { actionsFor, now, locale, onError },
+  };
   return (
-    <ol className="transcript">
-      {groupBlocks(blocks).map((g) =>
-        Array.isArray(g) ? (
-          <li key={g[0].id} className="tools">
-            {g.map((b) => (
-              <ToolLine key={b.id} block={b} output={b.id === lastToolId ? lastOutput : undefined} />
-            ))}
-          </li>
-        ) : (
-          <li key={g.id} className={`row row-${g.kind}`} data-kind={g.kind}>
-            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} />
-          </li>
-        ),
-      )}
+    <ol className="transcript" ref={list}>
+      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} />
     </ol>
   );
+}
+
+/**
+ * The list items for a run of rows: each tool group, each activity line and each other block.
+ *
+ * A tool result that found places or a route has a map (see MapView). Where every step is a row, the map is drawn
+ * under its tool row. Where a turn's steps fold into an activity line, the map is a row of its own after the line
+ * and so directly above the answer: the line is closed, and a map hidden in it would never be seen. `maps` is false
+ * for the steps inside an opened line, so those maps are not drawn a second time. Either way turnMaps chooses: a
+ * map whose places are all on another map beside it is drawn once, on the one that has more.
+ */
+function Rows({
+  rows,
+  drawing,
+  maps = true,
+}: {
+  rows: (Block | Activity)[];
+  drawing: Drawing;
+  maps?: boolean;
+}): ReactNode {
+  return groupRows(rows).map((g) => {
+    if (Array.isArray(g)) {
+      const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
+      return (
+        <li key={g[0].id} className="tools">
+          {g.map((b) => {
+            const map = shown.get(b.id);
+            return (
+              <Fragment key={b.id}>
+                <ToolLine block={b} output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined} />
+                {map && <MapView map={map} locale={drawing.row.locale} />}
+              </Fragment>
+            );
+          })}
+        </li>
+      );
+    }
+    const row = (
+      <li
+        key={g.id}
+        className={`row row-${g.kind}`}
+        data-kind={g.kind}
+        data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
+        data-marked={g.id === drawing.marked ? '' : undefined}
+      >
+        {g.kind === 'activity' ? (
+          <ActivityLine activity={g} drawing={drawing} />
+        ) : (
+          <BlockView
+            block={g}
+            onAnswer={drawing.onAnswer}
+            focused={g.id === drawing.waiting}
+            row={drawing.row}
+            aside={drawing.asides.has(g.id)}
+            sent={drawing.sentImages?.get(g.id)}
+          />
+        )}
+      </li>
+    );
+    if (g.kind !== 'activity') return row;
+    return (
+      <Fragment key={g.id}>
+        {row}
+        {turnMaps(g.steps).map(({ id, map }) => (
+          <li key={`map-${id}`} className="row-map" data-kind="map">
+            <MapView map={map} locale={drawing.row.locale} />
+          </li>
+        ))}
+      </Fragment>
+    );
+  });
+}
+
+/** groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped. */
+function groupRows(rows: (Block | Activity)[]): (Block | ToolBlock[] | Activity)[] {
+  const out: (Block | ToolBlock[] | Activity)[] = [];
+  let run: Block[] = [];
+  const flush = () => {
+    out.push(...groupBlocks(run));
+    run = [];
+  };
+  for (const row of rows) {
+    if (row.kind !== 'activity') run.push(row);
+    else {
+      flush();
+      out.push(row);
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * A running activity line's words, as a live thought draws its own: the twinkling star, then the step at work with
+ * a bright band sweeping across it. Split out so only a running line listens to the page clock.
+ */
+function LiveActivity({ text }: { text: string }): ReactNode {
+  const frame = useFrame(FRAME_MS);
+  return (
+    <>
+      <Twinkle frame={frame} />
+      <span className="activity-text">
+        <Shimmer text={text} frame={frame} />
+      </span>
+    </>
+  );
+}
+
+/** A done line's words: what the steps did, then what failed (as an error), then what the owner declined or stopped. */
+function ActivitySummary({ steps }: { steps: Activity['steps'] }): ReactNode {
+  const { text, failed, unrun } = activitySummary(steps);
+  return (
+    <span className="activity-text">
+      {text}
+      {text && failed ? ', ' : ''}
+      {failed && <span className="activity-trouble">{failed}</span>}
+      {(text || failed) && unrun ? ', ' : ''}
+      {unrun}
+    </span>
+  );
+}
+
+/**
+ * One turn's steps as a single line (chat and ask). While the turn runs it names the step at work; while an approval
+ * waits it stands still and says so, since then it is the owner who is deciding; once the answer arrives it is a
+ * summary of what was done, with anything that failed in the error colour. It is a disclosure like a tool row,
+ * closed until the owner opens it, and opened it shows the steps as the transcript draws them unfolded (a lone
+ * thought as its text).
+ */
+function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Drawing }): ReactNode {
+  const phase = activityPhase(activity, drawing.live);
+  const title =
+    phase === 'running' ? (
+      <LiveActivity text={currentStep(activity.steps)} />
+    ) : phase === 'waiting' ? (
+      <span className="activity-text">Waiting for your answer</span>
+    ) : (
+      <ActivitySummary steps={activity.steps} />
+    );
+  // A turn that only thought opens straight to the thought: a "Thought" row inside would be a second thing to open.
+  const only = activity.steps.length === 1 ? activity.steps[0] : undefined;
+  return (
+    <Collapsible
+      className={`activity activity-${phase}`}
+      chevronPosition="start"
+      defaultIsOpen={false}
+      trigger={<span className="activity-title">{title}</span>}
+    >
+      {only?.kind === 'thinking' ? (
+        <p className="thinking-text">{only.text}</p>
+      ) : (
+        <ol className="activity-steps">
+          <Rows rows={activity.steps} drawing={drawing} maps={false} />
+        </ol>
+      )}
+    </Collapsible>
+  );
+}
+
+/**
+ * Whether an answer has its row yet: only once it has finished and has words, so a half-written one is never
+ * copied or shared.
+ */
+export function hasActions(block: { streaming: boolean; text: string }): boolean {
+  return !block.streaming && block.text.trim() !== '';
+}
+
+/**
+ * Whether a click on a message offers its Copy button. A click that ends a drag across the text leaves a selection,
+ * and the second click of a double click selects a word: neither offers, so selecting text works as it always did. A
+ * click on a link, a button or another control is that control's own.
+ */
+export function clickOffersCopy(click: { clicks: number; selecting: boolean; onControl: boolean }): boolean {
+  return click.clicks === 1 && !click.selecting && !click.onControl;
+}
+
+/** What a click may land on inside a message that already does something of its own. */
+const CONTROLS = 'a, button, input, textarea, select, summary, [role="button"], [role="menuitem"], [contenteditable]';
+
+/**
+ * Which message is marked after a click. A click on a message marks it; a click anywhere else marks none. A click
+ * that does not offer Copy (it ended a selection, or landed on a control such as the Copy button itself) leaves the
+ * mark where it was, so the owner can select text or press the button he was just shown.
+ */
+export function markAfterClick(
+  marked: string | undefined,
+  click: { message: string | undefined; clicks: number; selecting: boolean; onControl: boolean },
+): string | undefined {
+  if (click.message === undefined && !click.onControl) return undefined;
+  return click.message !== undefined && clickOffersCopy(click) ? click.message : marked;
+}
+
+/**
+ * Makes a click or tap on a message offer Copy: the message is marked, and the stylesheet lights the Copy button of a
+ * marked message. Focus stays where it was: a button that took focus could be off screen, and Space would then copy
+ * when the owner meant to scroll. A click elsewhere or Escape clears the mark. The listeners are on the document, so
+ * one pair serves every message and "elsewhere" includes the rest of the page. Returns the undo.
+ */
+function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | undefined) => string | undefined) => void) {
+  const onClick = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : undefined;
+    const row = target && list.contains(target) ? target.closest<HTMLElement>('[data-message]') : null;
+    const click = {
+      message: row?.dataset.message,
+      clicks: event.detail,
+      selecting: !(document.getSelection()?.isCollapsed ?? true),
+      onControl: target?.closest(CONTROLS) != null,
+    };
+    setMarked((marked) => markAfterClick(marked, click));
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') setMarked(() => undefined);
+  };
+  document.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKey);
+  return () => {
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('keydown', onKey);
+  };
 }
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
@@ -87,29 +372,62 @@ function LiveThinking(): ReactNode {
   );
 }
 
+/**
+ * The row under one message: Copy, what the conversation adds for it, and its time. An aside before a tool call
+ * gets Copy alone, so each step of a turn does not grow a full row; the turn's answer keeps everything.
+ */
+function MessageRowView({ block, row, aside }: { block: MessageBlock; row: MessageRow; aside: boolean }): ReactNode {
+  return (
+    <MessageActions
+      side={block.kind}
+      copy={block.text}
+      actions={aside ? undefined : row.actionsFor?.(block)}
+      at={aside ? undefined : block.at}
+      now={row.now}
+      locale={row.locale}
+      onError={row.onError}
+    />
+  );
+}
+
 function BlockView({
   block,
   onAnswer,
   focused,
+  row,
+  aside,
+  sent,
 }: {
   block: Block;
   onAnswer: (id: string, a: Answer) => void;
   focused: boolean;
+  row: MessageRow;
+  /** The block is an aside before a tool call (see asideIds). */
+  aside: boolean;
+  /** The images sent with this message, when this page sent it. */
+  sent?: string[];
 }): ReactNode {
   switch (block.kind) {
     case 'user':
       return (
-        <ChatMessage sender="user">
-          <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
-        </ChatMessage>
+        <>
+          <ChatMessage sender="user">
+            <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
+          </ChatMessage>
+          <SentImages images={sent} />
+          <MessageRowView block={block} row={row} aside={aside} />
+        </>
       );
     case 'assistant':
       return (
-        <ChatMessage sender="assistant">
-          <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
-            <Markdown text={block.text} />
-          </div>
-        </ChatMessage>
+        <>
+          <ChatMessage sender="assistant">
+            <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
+              <Markdown text={block.text} />
+            </div>
+          </ChatMessage>
+          {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} />}
+        </>
       );
     case 'thinking':
       // Keyed on streaming so the row opens while it streams and folds once, when the thought is done.
@@ -145,13 +463,7 @@ function BlockView({
     case 'notice':
       return <ChatSystemMessage>{block.text}</ChatSystemMessage>;
     case 'compaction':
-      return (
-        <ChatSystemMessage>
-          {block.state === 'running'
-            ? 'Making room: summarising the earlier conversation…'
-            : `Summarised the earlier conversation${block.before ? ` (${block.before.toLocaleString('en')} tokens)` : ''}.`}
-        </ChatSystemMessage>
-      );
+      return <ChatSystemMessage>{compactionLine(block.state, block.before)}</ChatSystemMessage>;
     case 'escalation':
       return (
         <ChatSystemMessage>
@@ -168,6 +480,18 @@ function BlockView({
 /** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
 export const LABEL_FITS = 48;
 export const DETAIL_FITS = 40;
+
+/**
+ * The line for a compaction. `before` is the share of the usable context that was in use when the summary started
+ * (0.867, or above 1 for a context that overflowed), so it is said as the terminal says it: a percentage, never a
+ * count of tokens. A finished compaction with no share says only that it happened.
+ */
+function compactionLine(state: 'running' | 'done', before: number | undefined): string {
+  if (state === 'running') return 'Making room: summarising the earlier conversation…';
+  const share = before !== undefined && Number.isFinite(before) && before > 0 ? Math.round(before * 100) : undefined;
+  const was = share === undefined ? '' : ` The context was ${share}% full.`;
+  return `Summarised the earlier conversation.${was}`;
+}
 
 const isMine = (block: { name: string; label: string }, output: LastOutput | undefined): output is LastOutput =>
   output !== undefined && output.name === block.name && output.label === block.label;

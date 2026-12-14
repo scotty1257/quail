@@ -7,9 +7,10 @@ export const HELP = `
 ${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
 
 ${chalk.bold('Usage')}
-  quail [prompt]                 code mode inside a git repo, otherwise chat (/code and /chat switch)
+  quail [prompt]                 code mode inside a git repo, otherwise chat (/code, /work and /chat switch)
   quail chat [prompt]            chat with your assistant (memory, notes, todos, web)
   quail code [prompt]            coding agent in the current directory
+  quail work [prompt]            documents and research in the current directory (edits files, runs commands)
   quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
@@ -49,7 +50,7 @@ ${chalk.bold('Options')}
   -c, --continue                 continue the latest session here
   -r, --resume <id>              resume a session by id
   -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
-      --auto                     code mode: approve edits & commands automatically; serve: allow auto: true sessions
+      --auto                     code and work mode: approve edits & commands automatically; serve: allow auto: true sessions
       --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)
       --plan                     code mode: start in plan mode (read-only, then approve a plan)
   -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>

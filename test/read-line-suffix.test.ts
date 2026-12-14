@@ -39,4 +39,18 @@ describe('read_file with a line suffix', () => {
     const r = (await readFileTool.run(args, ctx as never)) as ToolResult;
     expect(r.output.split('\n')[0].startsWith('32')).toBe(true);
   });
+
+  // A stale stack trace names a line the file no longer has: the answer names that line, not the offset ten above it.
+  it('names the line the location named when the file is shorter than that', async () => {
+    const d = tempDir('read-line-suffix');
+    writeFileSync(join(d, 'big.txt'), Array.from({ length: 1200 }, (_, i) => `line ${i + 1}`).join('\n'));
+    const ctx = { cwd: d, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const args = splitLineSuffix({ path: 'big.txt:1300' });
+    expect(args).toEqual({ path: 'big.txt', offset: 1290 });
+    const r = (await readFileTool.run(args as never, ctx as never)) as ToolResult;
+    expect(r.output).toBe('big.txt has 1200 lines, so there is nothing at line 1300. Read it from an earlier offset.');
+    // An explicit offset is the line the model asked for.
+    const direct = (await readFileTool.run({ path: 'big.txt', offset: 1290 } as never, ctx as never)) as ToolResult;
+    expect(direct.output).toMatch(/nothing at line 1290\./);
+  });
 });

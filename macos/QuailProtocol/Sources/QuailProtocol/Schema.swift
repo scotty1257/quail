@@ -29,6 +29,8 @@ indirect enum Rule: Sendable {
     case count
     case sequence
     case number
+    /// A number from zero up, fraction or not, as zod's `z.number().nonnegative()`: a share such as 0.867.
+    case share
     case literal(String)
     case oneOf([String])
     case absolutePath
@@ -42,6 +44,18 @@ indirect enum Rule: Sendable {
     case null
     case agentEvent
     case controllerEvent
+    /// A JSON number within a closed range, as zod's `z.number().min(a).max(b)`.
+    case numberIn(ClosedRange<Double>)
+    /// An array of `min` to `max` items that each meet the rule (zod's `.min()` and `.max()` on an array).
+    case arrayOf(Rule, min: Int, max: Int)
+    /// An array of exactly these items in order (zod's tuple).
+    case tuple([Rule])
+    /// One line of plain text: at most `max` UTF-16 code units (a JavaScript string's `length`, which the schema's
+    /// own check and `readMapDisplay` measure; zod's `.max()` would count code points), no control characters, and
+    /// none of the marks that turn the reading direction round.
+    case plainText(max: Int)
+    /// The map a place or route result carries (isMapDisplay).
+    case mapDisplay
 }
 
 /// Whether `value` meets `rule`. Only the rules the protocol uses are handled; the engine-shaped payloads are checked
@@ -67,6 +81,8 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return (wholeNumber(value) ?? 0) >= 1
     case .number:
         return value.numberValue != nil
+    case .share:
+        return (value.numberValue ?? -1) >= 0
     case .literal(let expected):
         return value.stringValue == expected
     case .oneOf(let allowed):
@@ -89,7 +105,30 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return value.objectValue.map(isAgentEvent) ?? false
     case .controllerEvent:
         return value.objectValue.map(isControllerEvent) ?? false
+    case .numberIn(let range):
+        return value.numberValue.map(range.contains) ?? false
+    case .arrayOf(let itemRule, let min, let max):
+        guard let items = value.arrayValue, (min...max).contains(items.count) else { return false }
+        return items.allSatisfy { satisfies($0, itemRule) }
+    case .tuple(let rules):
+        guard let items = value.arrayValue, items.count == rules.count else { return false }
+        return zip(items, rules).allSatisfy { satisfies($0, $1) }
+    case .plainText(let max):
+        guard let text = value.stringValue, text.utf16.count <= max else { return false }
+        return !text.unicodeScalars.contains(where: isControlScalar)
+    case .mapDisplay:
+        return value.objectValue.map(isMapDisplay) ?? false
     }
+}
+
+/// What a map label may not hold: a C0 or C1 control character, DEL, a Unicode line or paragraph separator, or a
+/// mark that turns the reading direction round (the Arabic letter mark, the left-to-right and right-to-left marks,
+/// the embeddings and overrides, the isolates), with which a name can display as other than it is written.
+private func isControlScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let value = scalar.value
+    if value <= 0x1F || (0x7F...0x9F).contains(value) || value == 0x2028 || value == 0x2029 { return true }
+    return value == 0x061C || value == 0x200E || value == 0x200F || (0x202A...0x202E).contains(value)
+        || (0x2066...0x2069).contains(value)
 }
 
 /// Whether an object has the listed keys, and no others when `optional` lists every allowed one. Used on its own for

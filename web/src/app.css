@@ -36,6 +36,50 @@
 }
 
 /*
+ * Home's quail (40 by 32) and the nest (48 by 20) are drawn by PixelArt, on the same --quail-pixel. An svg is an
+ * inline box by default, which would leave a text line's gap under it.
+ */
+.pixel-art {
+  display: block;
+  flex: none;
+  image-rendering: pixelated;
+}
+
+.pixel-quail {
+  width: calc(var(--quail-pixel) * 40);
+  height: calc(var(--quail-pixel) * 32);
+}
+
+.pixel-nest {
+  width: calc(var(--quail-pixel) * 48);
+  height: calc(var(--quail-pixel) * 20);
+}
+
+/*
+ * The nest with the egg in it, three layers on the nest's grid: the far rim in the flow, the egg hung from the top
+ * (it stands five rows above the nest, so the box is padded by that much), and the near wall over the egg's foot.
+ * The wall hides the egg's two lowest rows; they are cut off as well, so a see-through wall does not show them.
+ */
+.nest-with-egg {
+  position: relative;
+  display: block;
+  padding-block-start: calc(var(--quail-pixel) * 5);
+}
+
+.nest-egg {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(var(--quail-pixel) * 17);
+  clip-path: inset(0 0 calc(var(--quail-pixel) * 2) 0);
+}
+
+.nest-front {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+}
+
+/*
  * The twilight gradient and the shimmer, a character at a time as the terminal draws them. A tw-N class colours one
  * character with the Nth of the ten bands (astryx.css sets --tw-0 to --tw-9). A shim-N class lights a character N
  * steps from the shimmer's head, fading from --quail-shimmer-bright, which the row sets, back to the text's colour.
@@ -100,6 +144,15 @@
 }
 
 /*
+ * The title line: how far under the top of the window the sidebar's name and a page's title both stand, so the two
+ * read as one line of type across the sidebar's edge. It is 48px: the main area's 16px padding and the 32px corner
+ * egg, which therefore stands on the same line, as does the bird in the collapsed rail.
+ */
+:root {
+  --quail-title-line: var(--spacing-12);
+}
+
+/*
  * The shell's root is Astryx's fill height, 100dvh, which iOS Safari does not shrink for the on-screen keyboard.
  * trackViewport() writes the visual viewport's height to --viewport-height, so the composer stays above the keys. The
  * rule is unlayered, so it beats Astryx's own.
@@ -109,10 +162,11 @@
 }
 
 /*
- * The art's sizes, always a whole multiple of its grid: 2x (an art pixel is --spacing-0-5, 2px) in the collapsed rail
- * and the phone bar, 3x in the sidebar heading, and 6x on the start screens, where the egg matches the bird.
+ * The art's sizes, always a whole multiple of its grid: the small bird is 2x (an art pixel is --spacing-0-5, 2px) in
+ * the collapsed rail and the phone bar, as is the chat area's corner egg, and 3x in the sidebar heading.
  */
-.bird-sm {
+.bird-sm,
+.egg-sm {
   --quail-pixel: var(--spacing-0-5);
 }
 
@@ -120,27 +174,39 @@
   --quail-pixel: calc(var(--spacing-0-5) * 1.5);
 }
 
-.bird-lg,
-.egg-lg {
-  --quail-pixel: calc(var(--spacing-0-5) * 3);
+/*
+ * The large quail of the start screens and the sign-in card is drawn at 4px an art pixel, 160 by 128: its grid is
+ * twice as fine as the small bird's, so it is larger and sharper at once. The sign-in card's egg stands beside it at
+ * the same pixel, and the class on the bird's box gives the speech bubble that pixel to be placed by.
+ */
+.quail-lg,
+.egg-md,
+.home-bird {
+  --quail-pixel: calc(var(--spacing-0-5) * 2);
+}
+
+/* The small empty nest of an empty page, 144 by 60: the sidebar bird's own pixel. */
+.nest-sm {
+  --quail-pixel: calc(var(--spacing-0-5) * 1.5);
 }
 
 /*
- * The 6x bird with the egg beside it, both standing on one line as on the terminal's header card. The bird's art ends
- * in two empty columns and the egg's begins with one, so they need only a small gap.
+ * The large quail with the egg beside it, both standing on one line as on the terminal's header card. The quail's
+ * art ends in three empty columns and the egg's begins with one, so they need only a small gap.
  */
 .bird-and-egg {
   display: flex;
   align-items: flex-end;
-  gap: var(--spacing-3);
+  gap: var(--spacing-1);
 }
 
 /*
- * The sidebar heading: the name stands on the bird's belly line, one art pixel up from the bottom of the box, instead
- * of centring on the whole box (which put it level with the crest), one size up, and close beside it, since the art
- * already ends in two empty pixel columns. Astryx gives the name's spans no class of their own (StyleX generates
- * them), so the name is reached by position: the heading's second child holds it. The collapsed rail's heading is the
- * bird alone, so these rules leave it be.
+ * The sidebar heading: the name stands beside the bird, close to it, since the art already ends in two empty pixel
+ * columns. Astryx gives the name's spans no class of their own (StyleX generates them), so the name is reached by
+ * position: the heading's second child holds it. The collapsed rail's heading is the bird alone.
+ *
+ * In the phone bar, beside the 2x bird, the name stands on the bird's belly line, one art pixel up from the bottom of
+ * the box, instead of centring on the whole box (which put it level with the crest).
  */
 .shell-heading {
   align-items: flex-end;
@@ -156,13 +222,22 @@
   line-height: 1;
 }
 
-/* Beside the 3x bird of the wide sidebar and the drawer, the name is a step larger and its art pixel is 3px. */
+/*
+ * Beside the 3x bird of the wide sidebar and the drawer, the name is a step larger and stands on the title line, the
+ * line every page's title stands on. Its box (a column, in Astryx's markup) starts at the header's own 8px padding
+ * and ends on the line, with the name at its foot; the text's box is trimmed to its capitals and its baseline, so the
+ * box's bottom edge is the baseline whatever the font.
+ */
 .shell-heading:has(.bird-md) > :nth-child(2) {
-  padding-block-end: calc(var(--spacing-0-5) * 1.5);
+  align-self: flex-start;
+  justify-content: flex-end;
+  block-size: calc(var(--quail-title-line) - var(--spacing-2));
+  padding-block-end: 0;
 }
 
 .shell-heading:has(.bird-md) > :nth-child(2) span {
   font-size: var(--font-size-2xl);
+  text-box: trim-both cap alphabetic;
 }
 
 /*
@@ -176,30 +251,76 @@
 /*
  * In the collapsed rail the heading link holds the bird alone. Astryx centres its 40px box in the 48px rail, but the
  * art's two right-hand columns are empty, so the bird looks 2px left of the icons below; this moves it by that much.
+ *
+ * Astryx also puts the 32px bird hard under the header's 8px padding, with the first icon 16px below it: it sat
+ * cramped against the top of the window. The margins stand it on the title line, with the same room above it as the
+ * main area leaves above a page, and keep the header as tall as the wide sidebar's (64px), so the icons under it do
+ * not jump when the sidebar folds.
  */
 .shell-heading > :only-child {
   translate: var(--spacing-0-5) 0;
 }
 
 /*
- * Recent sits apart from the pages by the gap Astryx puts between two sections (8px: each pads its block by
- * --spacing-1, and the pages' section already gives one), so it does not read as a seventh page. In the wide sidebar
- * the class is on Recent's own wrapper; in the rail Astryx puts it on the row's button, which comes before its list.
+ * The rail itself is 8px wider than Astryx draws it (56px for 48px), so the 40px bird has 8px on each side where it
+ * had 4px, and the icons under it a little more air too.
  */
-.shell-recent {
-  margin-block-start: var(--spacing-1);
+.astryx-side-nav:has(.shell-heading > :only-child) {
+  width: calc(var(--spacing-12) + var(--spacing-2));
+}
+
+.shell-heading:has(> :only-child) {
+  margin-block: calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8)) var(--spacing-2);
 }
 
 /*
- * Recent's label, its date labels and its titles start where the pages' icons do, after a row's own 8px padding, as
- * the lists in the app the owner modelled this on do: a title gets the icon's width back before its ellipsis. A date
- * label is the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class
- * of its own.
+ * A hairline in the border colour parts Recent from the pages, with 8px on each side, in the wide sidebar, the rail
+ * and the drawer: a gap alone still read as one list. It is inset by a row's own padding, so it is as wide as the
+ * rows' fills. The rail centres its rows, so the line stretches itself. Astryx's reset leaves an hr its border.
+ */
+.shell-divider {
+  align-self: stretch;
+  block-size: 1px;
+  margin-block: var(--spacing-2);
+  margin-inline: var(--spacing-2);
+  border: none;
+  background-color: var(--color-border);
+}
+
+/*
+ * Recent: in the wide sidebar the class is on its own wrapper; in the rail Astryx puts it on the row's button, which
+ * comes before its list. The divider above it carries the space between it and the pages.
+ */
+.shell-recent {
+  min-width: 0;
+}
+
+/* The rail's Recent button is 32px in a row as wide as the rail's inside, which is now 40px: centre it on the icons. */
+button.shell-recent {
+  align-self: center;
+}
+
+/*
+ * Recent's label and its date labels start where the pages' icons do, after a row's own 8px padding. A date label is
+ * the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class of its
+ * own.
  */
 .shell-recent-label,
-.shell-recent-group > :first-child,
-.shell-recent-title {
+.shell-recent-group > :first-child {
   padding-inline-start: var(--spacing-2);
+}
+
+/*
+ * A conversation's row is one of Astryx's own, like a page's, so its speech bubble stands in the pages' icon column
+ * and its title on their text line; without the icon the titles read as loose text under the pages. The bubble is
+ * quieter than a page's icon, since eight of them repeat, and the open conversation's follows its row.
+ */
+.shell-recent-title svg {
+  color: var(--color-text-secondary);
+}
+
+.shell-recent-title[aria-current="page"] svg {
+  color: inherit;
 }
 
 /*
@@ -252,6 +373,157 @@
 }
 
 /*
+ * The sidebar's foot: the account (avatar and name) takes the row and the gear sits at its end. In the collapsed rail
+ * the two stack, centred on the icons above.
+ */
+.shell-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.shell-foot-rail {
+  flex-direction: column;
+}
+
+/*
+ * In the phone's drawer Astryx puts the foot's wrapper after the list with a top margin of auto, but the drawer's
+ * nav is a block, where that margin does nothing, so the foot sat right under Recent. Making the nav a column sends
+ * the foot to the bottom of a short list; under a long one it stays in view, on the drawer's own background. The
+ * rows keep their height (Astryx lets them shrink). The wrapper has no class, so it is found by what it holds.
+ */
+.astryx-mobile-nav-drawer nav:has(.shell-foot) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. */
+:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > * {
+  flex: none;
+}
+
+.astryx-mobile-nav-drawer nav > :has(> .shell-foot) {
+  position: sticky;
+  inset-block-end: 0;
+  background-color: var(--color-background-surface);
+  /* The nav pads its end by 8px, where the list would show under the foot as it scrolls; this covers that strip. */
+  box-shadow: 0 var(--spacing-2) 0 var(--color-background-surface);
+}
+
+/* The account row: a row's padding and radius, so the avatar starts on the pages' icon line. */
+.shell-account {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  color: var(--color-text-primary);
+  text-align: start;
+}
+
+.shell-foot-rail .shell-account {
+  flex: none;
+  padding: var(--spacing-1);
+}
+
+/*
+ * In a browser the row is a button (it opens Sign out). Astryx's reset leaves a button bare, so it gets a row's
+ * hover, the open menu's fill and Astryx's own focus ring.
+ */
+button.shell-account {
+  cursor: pointer;
+}
+
+button.shell-account:hover,
+button.shell-account[aria-expanded="true"] {
+  background-color: var(--color-overlay-hover);
+}
+
+button.shell-account:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/*
+ * The avatar: a circle a step up from the sidebar, the size of a small icon button (24px), holding one initial or a
+ * 16px icon (a person for the owner, a laptop for the desktop app).
+ */
+.shell-avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-6);
+  height: var(--spacing-6);
+  border-radius: 50%;
+  background-color: var(--color-overlay-pressed);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+
+.shell-avatar-icon {
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+}
+
+.shell-account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On Settings and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
+.shell-gear[aria-current="page"] {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+}
+
+/*
+ * The chat area's corner: the spinning egg at the top right, in a row of its own so nothing scrolls under it. In a
+ * conversation the row is the egg's height, above the conversation's column and as wide as the main area. On home it
+ * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks
+ * through.
+ */
+.chat-area {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.chat-corner {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+
+/*
+ * The conversation's Share button sits before the egg, centred on it. The row ends on the title line, which is the
+ * egg's own height under the main area's padding, so the egg stands on the line the page titles stand on.
+ */
+.chat-corner {
+  align-items: center;
+  gap: var(--spacing-1);
+  min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
+}
+
+/*
+ * On home the row has no height, and what is in it hangs down from its top edge. It used to centre on the row, which
+ * lifted the egg half its height above it: to the very top of the window, where it touched the frame.
+ */
+.chat-corner-over {
+  align-items: flex-start;
+  block-size: 0;
+  min-block-size: 0;
+  pointer-events: none;
+}
+
+/*
  * A 1px line parts the sidebar from the main area, in the border colour, as Astryx's `section` shell draws it. That
  * variant would also take away the sidebar's own background, so the line is drawn here instead.
  */
@@ -299,17 +571,65 @@
   max-width: calc(var(--spacing-8) * 36);
 }
 
+/*
+ * A page's head: the title, and any buttons beside it, standing on the row's bottom edge. The title's box ends on the
+ * title line (the main area pads 16px above it) and the title's own text box is trimmed to its capitals and its
+ * baseline, so that edge is the baseline. The height is on the title's box and not on the row: on a phone a page's
+ * buttons wrap under the title, and a row-high rule then left that page's title higher than every other's.
+ */
 .page-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: var(--spacing-3);
+  /* Buttons that wrap under the title on a phone clear its descenders, which the trimmed box no longer holds. */
+  row-gap: var(--spacing-5);
+  /* What follows starts a row's gap under the baseline, where it used to start under the title's whole line box. */
+  margin-block-end: var(--spacing-2);
+}
+
+.page-title {
+  display: flex;
+  align-items: flex-end;
+  min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
+}
+
+/* A long title wraps inside its box instead of widening the row. */
+.page-title > * {
+  min-width: 0;
 }
 
 .page-head > :first-child {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/*
+ * A page's title is set in the display serif, Besley, like the home greeting: the two places a page introduces
+ * itself. Large type tracks tighter. Section headings and a reply's own headings stay in the interface face.
+ */
+.page-head h1,
+.sign-in h1,
+.home-greeting {
+  font-family: var(--font-family-display);
+  letter-spacing: var(--quail-tracking-display);
+}
+
+/*
+ * Besley is a wide slab with tall capitals (three quarters of its size), so a title is set between Astryx's two
+ * largest heading sizes, at 27px: its capitals then stand as tall as the 30px serif it replaced, above the section
+ * headings under it. At that size it takes medium, to hold its own beside the semibold name in the sidebar.
+ */
+.page-head h1,
+.sign-in h1 {
+  font-size: calc(var(--font-size-2xl) * 1.125);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--quail-heading-leading);
+}
+
+.page-head h1 {
+  text-box: trim-both cap alphabetic;
 }
 
 .page-actions {
@@ -331,6 +651,59 @@
   }
 }
 
+/*
+ * The context meter (issue #175): before Share and the egg in the chat area's corner, the pixel bar and then the
+ * tokens used out of the model's window. The bar is 63 by 7 art pixels at the corner egg's pixel size, 126 by 14px.
+ * Its colours are in web/src/pixel/meter.ts, with the bird's and the egg's.
+ *
+ * The count comes first and the bar last: the box ends at Share and packs its parts to that end, so the bar keeps
+ * its place when the count gains a digit (9.9k to 10.0k) and only the count's own left edge moves.
+ *
+ * The box is one line tall and wraps in reverse: where the corner has no room for both, the bar wraps onto a line of
+ * its own, which the reversed, end-packed lines put inside the box, and the count's line lands a whole box below it,
+ * outside the clip (the tooltip still says the count). The bar's margin makes it as tall as the box, so it stands at
+ * the same height wrapped or not. Nothing here moves: the meter changes once per reply.
+ */
+.meter-sm {
+  --quail-pixel: var(--spacing-0-5);
+}
+
+.pixel-meter {
+  display: block;
+  flex: none;
+  width: calc(var(--quail-pixel) * 63);
+  height: calc(var(--quail-pixel) * 7);
+  margin-block: calc((var(--spacing-6) - var(--quail-pixel) * 7) / 2);
+  image-rendering: pixelated;
+}
+
+.context-meter {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: var(--spacing-2);
+  row-gap: var(--spacing-6);
+  block-size: var(--spacing-6);
+  min-inline-size: min-content;
+  margin-inline-end: var(--spacing-1);
+  overflow: hidden;
+  /* Figures of one width, so a digit that changes does not change the count's width; a digit more still does. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* The meter takes keyboard focus for its tooltip: the ring stands off it, so it does not touch the bar or the count. */
+.context-meter:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-inner);
+}
+
+.context-count {
+  white-space: nowrap;
+}
+
 /* == Pages == */
 
 .page-section {
@@ -346,6 +719,117 @@
 .inline-form > :where(div, label) {
   flex: 1 1 calc(var(--spacing-8) * 6);
   min-width: 0;
+}
+
+/*
+ * The egg in the nest: a page's main action, centred over its list. The drawing scales with the window in whole art
+ * pixels, from 3px to 8px: by the page's width (the nest is 48 wide, and 100cqi / 88 leaves it a little over half the
+ * page: 4px on a 390px phone) and by the window's height (25 rows of art at a 120th of it are about a fifth),
+ * whichever is tighter, so a wide, short window does not give the nest half its height. The height is the shell's
+ * own, which follows a phone's keyboard. The nest is see-through, a backdrop; the egg and the words under it are not.
+ */
+.nest-action {
+  display: flex;
+  justify-content: center;
+  container-type: inline-size;
+  margin-block: var(--spacing-4) var(--spacing-2);
+}
+
+.nest-button {
+  --quail-pixel: clamp(
+    calc(var(--spacing-0-5) * 1.5),
+    round(down, min(calc(100cqi / 88), calc(var(--viewport-height, 100dvh) / 120)), 1px),
+    var(--spacing-2)
+  );
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-container);
+  cursor: pointer;
+}
+
+.nest-button:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* Solid under the pointer or the keyboard's focus, and only then: an open clone form does not hold it lit. */
+.nest-button .pixel-nest {
+  opacity: 0.6;
+  transition: opacity var(--duration-fast);
+}
+
+.nest-button:focus-visible .pixel-nest {
+  opacity: 1;
+}
+
+/* Only where there is a pointer to hover with: on a touch screen a tap would leave the nest and the words lit. */
+@media (hover: hover) {
+  .nest-button:hover .pixel-nest {
+    opacity: 1;
+  }
+
+  .nest-button:hover .nest-label {
+    background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover));
+  }
+}
+
+/*
+ * The words are drawn as Astryx draws a primary button, so the egg reads as a button and not as a picture, and they
+ * answer the pointer as one does: Astryx's hover and pressed overlays laid over the accent.
+ */
+.nest-label {
+  padding: var(--spacing-1-5) var(--spacing-4);
+  border-radius: var(--radius-element);
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: var(--font-weight-medium);
+  transition: background-image var(--duration-fast);
+}
+
+.nest-button:active .nest-label {
+  background-image: linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed));
+}
+
+/* The clone form opens under the egg, centred like it. */
+.nest-form {
+  align-self: center;
+  width: 100%;
+}
+
+.nest-hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+/*
+ * An empty page: a small empty nest over the sentence that says what to do, with room around it. It is centred on
+ * the reading width, the column a page's fields use, not on the whole of a wide page.
+ */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-3);
+  max-width: var(--quail-page-width);
+  padding-block: var(--spacing-8);
+  text-align: center;
+}
+
+.empty-state-text {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nest-button .pixel-nest,
+  .nest-label {
+    transition: none;
+  }
 }
 
 /* A settings field: its control, then the badge and the save result, one under the other. */
@@ -389,6 +873,24 @@
 }
 
 /*
+ * A project row's three actions (open in code mode, open in work mode, remove) are wider together than a phone. The
+ * row wraps there: the name keeps a share of the line, which sends the actions under it, where they wrap among
+ * themselves. Unlayered, so the actions may shrink though Astryx's layered rule for a row's end says they do not.
+ */
+.project-row {
+  flex-wrap: wrap;
+}
+
+.project-row > :first-child {
+  min-width: 40%;
+}
+
+.project-row > :last-child {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+
+/*
  * Links are one of the few places quail's purple accent shows (the twilight on the live rows is a gradient of its
  * own). Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
  * a class: the row titles, and `page-link` for the rest. A bare `a` rule would beat the sidebar items' own colour. A
@@ -416,11 +918,236 @@ button.row-title:disabled {
 
 /*
  * An on switch is grey, not purple: Astryx paints the on track with the accent. This rule is unlayered, so it beats
- * Astryx's layered one. text-primary is black (light) or white (dark) and the thumb is the surface colour, white or
- * dark grey, so the thumb stands out from the track in both themes.
+ * Astryx's layered one. --quail-switch-on is a charcoal (light) or a pale grey (dark), softer than the text colour,
+ * and the thumb is the surface colour, white or dark grey, so the thumb stands out from the track in both themes.
  */
 .astryx-switch[data-checked] {
-  background-color: var(--color-text-primary);
+  background-color: var(--quail-switch-on);
+}
+
+/* -- The settings page: the search box and the section list, beside the form (wide) or above it (narrow). -- */
+
+.settings {
+  min-width: 0;
+}
+
+/* A wide window: the section list in a narrow column, then the form at one reading width. */
+.settings-wide {
+  display: grid;
+  grid-template-columns: calc(var(--spacing-8) * 6) minmax(0, var(--quail-page-width));
+  gap: var(--spacing-8);
+  align-items: start;
+}
+
+/* The search box and the section list stay in view while the form scrolls under or beside them. */
+.settings-tools {
+  position: sticky;
+  display: flex;
+  gap: var(--spacing-3);
+}
+
+/* Beside the form they are a column, which scrolls itself when the window is too short for every section. */
+.settings-wide .settings-tools {
+  inset-block-start: 0;
+  flex-direction: column;
+  max-block-size: calc(var(--viewport-height, 100dvh) - var(--spacing-8));
+  overflow-y: auto;
+}
+
+/*
+ * Above the form they are one row, the search box taking the room, on the page's colour so the form passes under,
+ * with a hairline where it does. The main area pads its top and the row sticks below that padding, so a shadow in
+ * the same colour covers the strip.
+ */
+.settings-narrow .settings-tools {
+  inset-block-start: 0;
+  z-index: 1;
+  align-items: center;
+  margin-block-end: var(--spacing-2);
+  padding-block: var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  box-shadow: 0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface);
+}
+
+/*
+ * What scrolls into view under that bar would be hidden by it: a section jumped to, or a field Shift+Tab reaches.
+ * The scrolling area is the shell's main area, so while this layout is in it, it keeps the bar's room clear: its own
+ * top padding, the bar's height and a little air.
+ */
+[role="main"]:has(.settings-narrow) {
+  scroll-padding-block-start: calc(var(--spacing-6) * 3);
+}
+
+.settings-narrow .settings-tools > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The section selector keeps one width, so the search box does not change size as the section in view changes. */
+.settings-narrow .settings-tools > :nth-child(2) {
+  flex: none;
+  width: calc(var(--spacing-8) * 5);
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A section's row in the list: quiet until it is hovered or is the section in view. */
+.settings-nav-item {
+  display: block;
+  width: 100%;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  color: var(--color-text-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background-color: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+/* The section in view takes the fill of the shell's selected page. */
+.settings-nav-item[aria-current] {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: var(--quail-page-width);
+}
+
+/* Sections are parted by a hairline, so a run of folded ones reads as a list of headings. The space is under each
+   section, so the first heading starts level with the search box. A section jumped to stops at the top of the
+   scrolling area, and below the bar on a narrow window. */
+.settings-section {
+  margin-block-end: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+  border-block-end: 1px solid var(--color-border);
+  /* The main area's own top padding, so the heading lands level with the search box beside it. */
+  scroll-margin-block-start: var(--spacing-4);
+}
+
+/* The narrow layout's scrolling area already keeps the bar's room clear. */
+.settings-narrow .settings-section {
+  scroll-margin-block-start: 0;
+}
+
+/* The last section showing (a search hides the others) ends the form, so it has no line under it. */
+.settings-section:not(:has(~ .settings-section:not([hidden]))) {
+  margin-block-end: 0;
+  border-block-end: none;
+}
+
+/* A section's heading is the button that folds it: the heading's own type, with a chevron after the name. It is as
+   wide as those two, so its focus ring and the area that takes a click are what looks like the control. */
+.settings-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-element);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+/* A section pinned open (the engine's, while it shows why it stopped) keeps its heading but does not fold. */
+.settings-fold[aria-disabled="true"] {
+  cursor: default;
+}
+
+.settings-chevron {
+  flex-shrink: 0;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  color: var(--color-text-secondary);
+}
+
+/* Astryx's reset leaves a button bare, so its focus ring is added here. */
+.settings-nav-item:focus-visible,
+.settings-fold:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+
+.settings-fold:focus-visible {
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* The list scrolls itself in a short window, which clips anything drawn outside it, so a row's ring is inside it. */
+.settings-nav-item:focus-visible {
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+.settings-body {
+  padding-block-start: var(--spacing-4);
+}
+
+.settings-body > .field-block:last-child {
+  margin-block-end: 0;
+}
+
+/* The rows and sections set their own display, which would otherwise show what the hidden attribute hides. */
+.settings-section[hidden],
+.settings-body[hidden],
+.field-block[hidden] {
+  display: none;
+}
+
+/* The line a search with no match leaves, level with the search box beside it. It is always in the page and takes
+   no room while it has nothing to say. */
+.settings-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.settings-status {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* Astryx centres a switch on its whole label block and has no prop for it. A description that wraps (a phone)
+   leaves the switch beside its middle, so the row, which is the field's first element (a status line may follow
+   it), lines the switch up with the label's first line instead. */
+.settings .astryx-switch-field > :first-child {
+  align-items: flex-start;
+}
+
+/* A setting's dropdown is as wide as the choice it shows, from a least width so short ones line up, to the row. */
+.field-select {
+  width: fit-content;
+  min-width: calc(var(--spacing-8) * 5);
+  max-width: 100%;
+}
+
+/* A text field for a short value (a model id, a name, a colour) is one middle width; a path or an address keeps
+   the row (web/src/settingspage.ts textFieldWidth). */
+.field-text {
+  width: calc(var(--spacing-8) * 12);
+  max-width: 100%;
+}
+
+/* A number field holds a few digits, so it takes the dropdown's least width instead of the row. */
+.field-number {
+  width: calc(var(--spacing-8) * 5);
+  max-width: 100%;
 }
 
 /* The memory profile: each part's name over its text. */
@@ -438,6 +1165,240 @@ button.row-title:disabled {
   margin: var(--spacing-2) 0 0;
   padding-inline-start: var(--spacing-5);
   color: var(--color-text-secondary);
+}
+
+/*
+ * The Conversations page (#176): the filter chips, the selection row, then a list for each day. A row is quail's
+ * own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out as a grid: the checkbox
+ * and the number, the text, then the two icon buttons.
+ */
+.session-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-3);
+}
+
+/*
+ * A mode chip is Astryx's ghost toggle, which is bare text until it is pressed. A hairline says it can be pressed;
+ * a shadow draws it, so the chip is the same size pressed (filled) and not.
+ */
+.session-chip[aria-pressed="false"] {
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+/* Select all, the count and Delete selected stay in reach while a long list scrolls under them. */
+.session-select {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+}
+
+/*
+ * The page's scroller keeps its own padding above a stuck row, and the list would show through that strip. The row
+ * paints it too; before the row sticks, the same strip is the empty gap under the filters.
+ */
+.session-select::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  height: var(--spacing-4);
+  background-color: inherit;
+}
+
+/*
+ * The count takes the room between Select all and the button, which so sits at the row's end, over the trash cans.
+ * On a phone a long count breaks onto a second line of its own before it pushes the button under the row.
+ */
+.session-count {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The button keeps its width; the count beside it is what gives way. */
+.session-delete {
+  flex: none;
+}
+
+.session-days {
+  min-width: 0;
+}
+
+/* A day's heading: small and quiet, as the sidebar draws Recent's date labels, on the rows' own inset. */
+.session-day {
+  margin: var(--spacing-5) 0 var(--spacing-1);
+  padding-inline: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.session-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.session-row:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+/* A selected row takes the neutral fill of a selected sidebar row, not the accent. */
+.session-row[data-selected] {
+  background-color: var(--color-overlay-pressed);
+}
+
+/* Shift-click selects a range of rows; it must not also select the text between them. */
+.session-lead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  user-select: none;
+}
+
+/* Figures of one width, in a column wide enough for three of them, so the titles line up down the list. */
+.session-number {
+  min-width: var(--spacing-6);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.session-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  min-width: 0;
+}
+
+/* The sentence about the conversation: two lines at most, so a narrow screen's rows stay a glance tall. */
+.session-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.session-meta {
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+.session-actions {
+  flex-wrap: nowrap;
+  gap: var(--spacing-1);
+}
+
+/* Under a finger each button's touch band reaches past its 28px box; the gap keeps the menu's off the trash can's. */
+@media (pointer: coarse) {
+  .session-actions {
+    gap: var(--spacing-4);
+  }
+}
+
+/*
+ * A phone (the shell's own narrow layout, which the page marks with data-narrow). Side by side, the checkbox, the
+ * number and the two buttons left the text about half of a 390px row. The number goes under the checkbox and the
+ * buttons stack, which a row three lines tall has the height for, and the text gets three quarters.
+ */
+.session-days[data-narrow] .session-row {
+  gap: var(--spacing-2);
+}
+
+.session-days[data-narrow] .session-lead {
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.session-days[data-narrow] .session-number {
+  min-width: 0;
+  text-align: center;
+}
+
+.session-days[data-narrow] .session-actions {
+  flex-direction: column;
+}
+
+/* Quick inspect: the sentence, the facts in two columns, then the first and last messages in boxes that scroll. */
+.session-glance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-width: 0;
+  /* The dialog's header insets its title this far; the contents start on the same line. */
+  padding-inline: var(--spacing-4);
+}
+
+.session-glance-title {
+  overflow-wrap: anywhere;
+}
+
+.session-glance-about {
+  margin: 0;
+}
+
+.session-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-4);
+  margin: 0;
+}
+
+.session-facts dt {
+  color: var(--color-text-secondary);
+}
+
+.session-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.session-quote-title {
+  margin: 0 0 var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.session-quote {
+  max-block-size: calc(var(--spacing-8) * 5);
+  margin: 0;
+  padding: var(--spacing-3);
+  overflow-y: auto;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-gray);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.session-glance-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 /* A Markdown document window in the desktop app: a bar with the file and its buttons, then the rendered page, or an
@@ -545,12 +1506,138 @@ button.row-title:disabled {
   min-width: 0;
   min-block-size: 100%;
   margin-inline: auto;
+  /* The speech bubble measures the room beside the bird from the column's width. */
+  container-type: inline-size;
 }
 
-/* The greeting: large type in the primary colour, under the bird. */
+/*
+ * The greeting: large type in the primary colour, under the bird. It is a sentence, not a label, so it takes Besley's
+ * regular weight at the full display size; medium read as shouting at this width.
+ */
 .home-greeting {
   margin: 0;
+  font-weight: var(--font-weight-normal);
   overflow-wrap: anywhere;
+  /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
+  text-wrap: balance;
+}
+
+/*
+ * Home's bird is a button: point at it, reach it with the keyboard or tap it and it hops and says a line. The box is
+ * the bird's own size, so the bubble can be placed from it. Astryx's reset leaves a button bare, so the focus ring is
+ * Astryx's own, added here.
+ */
+.home-bird {
+  position: relative;
+  display: flex;
+}
+
+.home-bird-button {
+  display: block;
+  border-radius: var(--radius-element);
+  cursor: pointer;
+}
+
+.home-bird-button:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.home-bird-hop {
+  display: block;
+}
+
+/*
+ * The hop: up two art pixels and down again, a whole art pixel at a time, as a sprite moves. Only the transform
+ * changes, so nothing under the bird shifts.
+ */
+@keyframes quail-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  20%,
+  70% {
+    transform: translateY(calc(var(--quail-pixel) * -1));
+  }
+
+  35% {
+    transform: translateY(calc(var(--quail-pixel) * -2));
+  }
+}
+
+.home-bird-hop .pixel-quail {
+  animation: quail-hop var(--duration-medium) step-end;
+}
+
+/*
+ * The speech bubble: beside the bird's head, level with its bill, with a tail pointing back at it. It is always in
+ * the page and shows only while the bird is speaking; it keeps its last line as it fades, so it never shows as an
+ * empty pill. It takes no room, and clicks pass through it. It is wide enough for the longest line (192px), and never
+ * wider than the room beside the bird, so on a narrow phone the line wraps instead of running off the screen.
+ */
+.chirp {
+  position: absolute;
+  inset-block-start: calc(var(--quail-pixel) * 7);
+  inset-inline-start: calc(100% + var(--spacing-1));
+  inline-size: max-content;
+  max-inline-size: min(calc(var(--spacing-8) * 6), calc(100cqi - var(--quail-pixel) * 40 - var(--spacing-1)));
+  margin: 0;
+  padding: var(--spacing-1-5) var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-card);
+  box-shadow: var(--shadow-low);
+  color: var(--color-text-primary);
+  opacity: 0;
+  pointer-events: none;
+  text-wrap: balance;
+  transition: opacity var(--duration-fast);
+}
+
+.chirp-shown {
+  opacity: 1;
+}
+
+/*
+ * In an empty conversation the bird is centred, so the bubble has only half the column less half the bird to fit in:
+ * on a phone it narrows to that and its line wraps.
+ */
+.empty-conversation {
+  container-type: inline-size;
+}
+
+.empty-conversation .chirp {
+  max-inline-size: min(calc(var(--spacing-8) * 6), calc(50cqi - var(--quail-pixel) * 20 - var(--spacing-1)));
+  text-align: start;
+}
+
+/*
+ * The tail: a square turned on its corner, half out of the bubble's left edge, wearing two of its borders. It keeps
+ * its place near the top, level with the bill, when a long line wraps and the bubble grows downward.
+ */
+.chirp::before {
+  content: "";
+  position: absolute;
+  inset-block-start: var(--spacing-3);
+  inset-inline-start: calc(var(--spacing-1) * -1 - 1px);
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
+  border-inline-start: 1px solid var(--color-border);
+  background-color: inherit;
+  rotate: 45deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-bird-hop .pixel-quail {
+    animation: none;
+  }
+
+  .chirp {
+    transition: none;
+  }
 }
 
 /* The composer and the error lines above it take the column's full width. */
@@ -564,20 +1651,40 @@ button.row-title:disabled {
 
 /* == Conversation == */
 
-/* The conversation: a centred column the height of the main area. ChatLayout scrolls inside it and docks the composer. */
+/*
+ * The conversation fills the chat area under the corner's row; ChatLayout scrolls inside it and docks the composer.
+ *
+ * The element that scrolls is as wide as the main area and reaches into the main area's own padding (Shell sets
+ * contentPadding to spacing-4), so its scrollbar is at the window's edge. The reading column is the two parts inside
+ * it (the messages and the docked composer): centred, capped at the reading width, and inset by the padding the
+ * scroller reached into. When the scroller was the column itself, with no inset, an overlay scrollbar (the Mac's
+ * default) was drawn on top of the ends of full lines, code blocks and the owner's bubbles.
+ */
 .conversation {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  width: 100%;
-  max-width: calc(var(--spacing-8) * 26);
   min-width: 0;
-  height: 100%;
-  margin-inline: auto;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--spacing-4));
 }
 
 .conversation > * {
   flex: 1;
   min-height: 0;
+}
+
+/* A scrollbar that takes room (a mouse, or "always show") has it kept, so the column does not shift when one appears. */
+.conversation > .astryx-chat-layout {
+  scrollbar-gutter: stable;
+}
+
+.conversation > .astryx-chat-layout > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--spacing-8) * 26 + var(--spacing-4) * 2);
+  margin-inline: auto;
+  padding-inline: var(--spacing-4);
 }
 
 /* The mode badge is one of the few places quail's purple accent shows. */
@@ -604,6 +1711,14 @@ button.row-title:disabled {
   white-space: nowrap;
   /* Right to left puts the ellipsis at the start, so the project's own name stays; the bdi keeps the text itself left to right. */
   direction: rtl;
+}
+
+/* A suggested prompt's icon: small and quiet before the words, so the rows read as a list. */
+.suggestion-icon {
+  flex: none;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  color: var(--color-text-secondary);
 }
 
 /* The rows size to the longest prompt; the text inside stays left-aligned. */
@@ -639,13 +1754,16 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The transcript: one column of rows with room between them. */
+/*
+ * The transcript: one column of rows with room between them. The room above the first row keeps the first message
+ * clear of the Share button and the egg in the corner, and scrolls away with it.
+ */
 .transcript {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
   margin: 0;
-  padding: 0;
+  padding: var(--spacing-4) 0 0;
   list-style: none;
 }
 
@@ -653,8 +1771,21 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/*
+ * A turn starts at the owner's message. The rows of one turn are a gap apart; a new turn stands off by as much
+ * again, so the eye finds where each exchange begins.
+ */
+.transcript > .row-user:not(:first-child) {
+  margin-block-start: var(--spacing-3);
+}
+
 /* The owner's turns carry quail's purple as a tint; the text keeps its line breaks and breaks long words. */
+/* The user's own message is set in the reply's reading type (see .md), so question and answer match. */
 .user-bubble {
+  --text-body-size: var(--quail-reading-size);
+  --text-body-leading: var(--quail-reading-leading);
+  font-size: var(--quail-reading-size);
+  line-height: var(--quail-reading-leading);
   background-color: var(--color-accent-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -664,6 +1795,89 @@ button.row-title:disabled {
   width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/*
+ * The row under a message: its actions and its time. Quail's has the actions at the start and the time at the far
+ * end. It is always shown and only as tall as its buttons, so the row that follows a message sits right under it.
+ */
+.message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin-block-start: var(--spacing-1);
+}
+
+/*
+ * The owner's bubble is at the end of the line, so his row is packed there too: the time, then Copy under the
+ * bubble's corner. At the far start the time read as the heading of quail's turn below it.
+ */
+.message-meta-user {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+/*
+ * The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row.
+ * They are as quiet as the time beside them, so a long conversation is not a column of icons, and come to full
+ * strength when the row can be acted on: its message is under the pointer, something in it has focus, a click marked
+ * it, or its Share menu is open.
+ */
+.message-actions {
+  --size-element-sm: var(--spacing-6);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-0-5);
+  opacity: 0.7;
+}
+
+/*
+ * Under an answer the first icon lines up with the answer's text, not the button's box, which is wider than its icon
+ * by this much each side. The column's own inset leaves the focus ring room.
+ */
+.message-meta-assistant .message-actions {
+  margin-inline-start: calc(-1 * var(--spacing-1));
+}
+
+/* Where nothing can hover (a phone), there is no pointing at a row first, so the icons are always at full strength. */
+@media (hover: none) {
+  .message-meta > .message-actions {
+    opacity: 1;
+  }
+}
+
+/* Lowest specificity first, as the linter asks; all four say the same thing. */
+.message-actions:has([aria-expanded="true"]),
+.message-meta:focus-within > .message-actions,
+[data-marked] > .message-meta > .message-actions,
+li:hover > .message-meta > .message-actions {
+  opacity: 1;
+}
+
+.message-action,
+.share-button {
+  color: var(--color-text-secondary);
+}
+
+/*
+ * A click on a message marks it (Transcript's markOnClick) and the mark lights its Copy button, as a hover would:
+ * that is how the click offers Copy. Focus does not move, and the keyboard's ring stays Astryx's own.
+ */
+[data-marked] > .message-meta .copy-button {
+  background-color: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+/* When the message was said: small, quiet and translucent, in figures of one width. */
+.message-time {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.7;
 }
 
 /* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */
@@ -696,6 +1910,72 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/*
+ * An activity line (chat and ask): one turn's thoughts and tool calls folded into a single disclosure. It is set like
+ * a thought's title, small and grey, so the answer under it is what the eye lands on. Its words stay on one line and
+ * are cut when they do not fit (a long address being read), and its steps open under it as the rows they are.
+ */
+.activity > .astryx-collapsible-trigger {
+  min-width: 0;
+  max-width: 100%;
+  min-block-size: var(--size-element-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.activity > .astryx-collapsible-trigger > :last-child {
+  min-width: 0;
+}
+
+/* While the turn runs, the words shimmer from their grey to the primary text, after the twilight's star. */
+.activity-title {
+  --quail-shimmer-bright: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  color: var(--color-text-secondary);
+}
+
+/* The star's frames differ in width; a fixed box keeps the words from shuffling sideways as it twinkles. */
+.activity-title .twinkle {
+  flex: none;
+  width: var(--spacing-3);
+  color: var(--tw-4);
+  text-align: center;
+}
+
+.activity-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * A step that failed shows in the closed line, in words and in the error colour, at the weight a failed tool row's
+ * detail has: lighter than the line, so a line that is only "1 step failed" does not shout over the answer under it.
+ * A step the owner declined or stopped is his own act and is drawn like the rest of the line.
+ */
+.activity-trouble {
+  color: var(--color-text-error);
+  font-weight: var(--font-weight-normal);
+}
+
+/* The opened steps: the transcript's own rows, stood in under the line's words so they read as belonging to it. */
+.activity-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: var(--spacing-1) 0 var(--spacing-1) var(--spacing-6);
+  list-style: none;
+}
+
+.activity-steps > li {
+  min-width: 0;
 }
 
 /* The plan: a dot per step, the words only for a screen reader. */
@@ -963,9 +2243,17 @@ button.row-title:disabled {
   color: var(--color-syntax-diff-header);
 }
 
-/* Markdown replies: Astryx's body type, headings and spacing, with links in the accent text colour. */
+/*
+ * Markdown replies: reading type (a step larger than the interface, on a looser line), Astryx's headings and
+ * spacing, with links in the accent text colour. The neutral theme sizes every <p> from its two body tokens rather
+ * than by inheritance, so they are re-pointed here too; otherwise a paragraph stays at the interface size beside
+ * list items and table cells at the reading size. A view can set --quail-md-size to size its Markdown differently.
+ */
 .md {
-  font-size: var(--quail-md-size, var(--font-size-base));
+  --text-body-size: var(--quail-md-size, var(--quail-reading-size));
+  --text-body-leading: var(--quail-reading-leading);
+  font-size: var(--quail-md-size, var(--quail-reading-size));
+  line-height: var(--quail-reading-leading);
   overflow-wrap: anywhere;
 }
 
@@ -1008,6 +2296,7 @@ button.row-title:disabled {
   margin-block: var(--spacing-4) var(--spacing-2);
   font-family: var(--font-family-heading);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--quail-heading-leading);
 }
 
 .md h1 {
@@ -1020,7 +2309,7 @@ button.row-title:disabled {
 
 .md h3,
 .md h4 {
-  font-size: var(--font-size-base);
+  font-size: var(--quail-reading-size);
 }
 
 .md a {
@@ -1057,6 +2346,297 @@ button.row-title:disabled {
   text-align: start;
 }
 
+/*
+ * The map of a place or route result (MapView): a drawing in a frame, then its legend and a line of notes. It is
+ * drawn in tokens only, so light and dark follow the theme, and nothing in it moves by itself: there is no
+ * transition or animation, so reduced motion has nothing to turn off. The ground is a quiet land colour (the theme's
+ * muted background with a little of its green), so the frame reads as a map and not as a chart.
+ *
+ * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (the
+ * reading column would make it taller than a laptop's window has room for under an answer).
+ */
+.map {
+  /* A hairline, from the spacing scale as every length in the conversation is. */
+  --map-hairline: calc(var(--spacing-0-5) / 2);
+  --map-land: color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted));
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin: 0;
+}
+
+/* Under a tool row (code and work) the map stands a little clear of the rows above and below it. */
+.tools > .map {
+  margin-block: var(--spacing-2);
+}
+
+.row-map {
+  min-width: 0;
+}
+
+.map-frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  min-block-size: calc(var(--spacing-8) * 7);
+  max-block-size: calc(var(--spacing-8) * 12);
+  border: var(--map-hairline) solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+/*
+ * One finger on the drawing scrolls the page, as it does anywhere else in a conversation; two fingers move and
+ * pinch the map (MapView listens for them). A mouse drags it, and the cursor says so.
+ */
+.map-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.map-view[data-dragging] {
+  cursor: grabbing;
+}
+
+/*
+ * A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue. The drawing
+ * shows the keyboard's focus itself, in the focus colour, and a click shows none.
+ */
+.map-view:focus {
+  outline: none;
+}
+
+.map-view:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+  border-radius: var(--radius-container);
+}
+
+/* The layers a pointer passes through: only the drawing itself (to drag) and the markers (to pick) take it. */
+.map-grid,
+.map-route-layer,
+.map-labels,
+.map-furniture,
+.map-origin {
+  pointer-events: none;
+}
+
+.map-ground {
+  fill: var(--map-land);
+}
+
+/* The grid is barely there: it shows the drawing moving and scaling, and nothing more. */
+.map-grid-line {
+  stroke: var(--color-border);
+  stroke-opacity: 0.6;
+  stroke-width: 1;
+}
+
+.map-scale-label,
+.map-north-label {
+  fill: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+/* The route: a line in the twilight's blue, cased in the surface colour so it reads over the grid. */
+.map-route,
+.map-route-casing {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.map-route-casing {
+  stroke: var(--color-background-surface);
+  stroke-width: 7;
+}
+
+.map-route {
+  stroke: var(--tw-1);
+  stroke-width: 4;
+}
+
+/* Where the owner is (or the place a search measured from): a dot in the twilight's sky blue with a soft ring. */
+.map-origin-halo {
+  fill: var(--tw-0);
+  fill-opacity: 0.2;
+}
+
+.map-origin-disc {
+  fill: var(--tw-0);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+/* A numbered marker: the text colour with the surface colour's number, so it is the strongest thing on the map. */
+.map-markers {
+  cursor: pointer;
+}
+
+.map-marker-ring {
+  fill: none;
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.map-marker-disc {
+  fill: var(--color-text-primary);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.map-marker-number {
+  fill: var(--color-background-surface);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+/*
+ * A marker and its legend row light together, whichever of the two is pointed at, focused or picked. The lit marker
+ * is drawn once more over the others (map-marker-lit), so one under a neighbour can be seen when its row is pointed at.
+ */
+.map-marker-lit .map-marker-disc,
+.map-marker[data-active] .map-marker-disc {
+  fill: var(--tw-2);
+}
+
+/* A name is outlined in the ground's colour, so it stays legible where a grid line or the route passes under it. */
+.map-label {
+  fill: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  paint-order: stroke;
+  stroke: var(--map-land);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.map-label-back {
+  fill: var(--color-background-surface);
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.map-scale-bar {
+  fill: none;
+  stroke: var(--color-text-secondary);
+  stroke-width: 1.5;
+}
+
+.map-north-arrow {
+  fill: var(--color-text-secondary);
+}
+
+.map-north-label {
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Zoom in, zoom out and reset, in the frame's top corner on the surface colour so they read over the drawing. */
+.map-controls {
+  position: absolute;
+  inset-block-start: var(--spacing-2);
+  inset-inline-end: var(--spacing-2);
+  display: flex;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-0-5);
+  border: var(--map-hairline) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-surface);
+}
+
+.map-caption {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* The legend: every place as a row, in columns where the page has room for them and one on a phone. */
+.map-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--spacing-8) * 8)), 1fr));
+  gap: var(--spacing-0-5) var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+
+.map-legend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  min-block-size: var(--size-element-sm);
+  padding-inline: var(--spacing-1);
+  border-radius: var(--radius-inner);
+}
+
+.map-legend-row[data-active] {
+  background-color: var(--color-overlay-hover);
+}
+
+.map-legend-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-5);
+  height: var(--spacing-5);
+  border-radius: 50%;
+  background-color: var(--color-text-primary);
+  color: var(--color-background-surface);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.map-legend-row[data-active] .map-legend-mark {
+  background-color: var(--tw-2);
+}
+
+/* The owner's row has the map's blue dot where the others have a number, centred in the same column. */
+.map-legend-mark[data-origin] {
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  margin-inline: var(--spacing-1);
+  background-color: var(--tw-0);
+}
+
+.map-legend-row .page-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-legend-detail {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Show all 50 places", under the first rows of a long legend. */
+.map-more {
+  display: flex;
+}
+
+.map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.map-note {
+  color: var(--color-text-secondary);
+}
+
 /* == Composer == */
 
 .composer {
@@ -1079,6 +2659,22 @@ button.row-title:disabled {
   font: inherit;
   /* The box grows with its text where the browser can, and scrolls past its maximum. */
   field-sizing: content;
+}
+
+/*
+ * The message row: the plus at the left edge, then the box, which takes the rest. The plus stays on the box's last
+ * line as the box grows, level with Send below it.
+ */
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.composer-row .composer-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .composer-text::placeholder {
@@ -1124,27 +2720,7 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-.attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
-}
-
-.attachment {
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-.attachment img {
-  display: block;
-  max-height: calc(var(--spacing-8) * 2);
-  border-radius: var(--radius-container);
-}
-
-/* The status line under the box: mode, model, auto, plan and context use in a wrapping row. */
+/* The status line under the box: mode, model, auto and plan in a wrapping row. */
 .status {
   display: flex;
   flex-wrap: wrap;
@@ -1158,6 +2734,618 @@ button.row-title:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* -- The model picker: the button in home's footer, and the dialog it and the status line's model button open. -- */
+
+/* The weight of the Mode and Project pickers beside it. */
+.home-model {
+  font-weight: var(--font-weight-normal);
+}
+
+/* A long model name cuts with an ellipsis before it pushes Mode and Project off the row. The padding gives the
+   clipped box room for descenders; the margin takes the same room back from the row. */
+.home-model-name {
+  /* A fixed width, so Mode and Project do not shift when the model's name arrives or changes. */
+  width: calc(var(--spacing-8) * 7);
+  overflow: hidden;
+  text-align: start;
+  padding-block: var(--spacing-1);
+  margin-block: calc(var(--spacing-1) * -1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Astryx insets a dialog's header a step further than its body; the title comes back to the filter box's edge. */
+.model-title {
+  margin-inline-start: calc(var(--spacing-4) * -1);
+}
+
+/* The search box, the filter row and the list each stand clear of the next, and the search box of the title. */
+/* The picker fills the height the dialog has, which a short window caps, and gives way only in its list. The room
+   between the title, the filter box, the chips and the list is its full size in a window 600px tall or more, and
+   follows the height down from there: in the app's smallest window it is what leaves the list one whole row. */
+.model-picker {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: clamp(var(--spacing-2), 3dvh, var(--spacing-4));
+  min-width: 0;
+  min-height: 0;
+  padding-block-start: clamp(var(--spacing-1), 2dvh, var(--spacing-3));
+}
+
+.model-filters,
+.model-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* The chips are one group and the two selectors another, so a narrow dialog breaks the row between them. */
+.model-filter-group {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* The rows scroll inside the dialog, so the filter box and the chips stay in reach above them. The height does not
+   follow the rows: a filter that leaves three must not shrink the dialog and move the chips from under the pointer.
+   It does give way to a short window, so the title, the filter box and the chips stay in it. It has no least
+   height: Astryx's dialog clips what does not fit and cannot be scrolled by hand. */
+.model-rows {
+  flex: 0 1 calc(var(--spacing-8) * 11);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+/* The row the arrows (or the pointer) are on: a stronger fill than a hovered row's, with a hairline, so it reads
+   as the one Enter picks. */
+.model-cursor {
+  background-color: var(--color-overlay-pressed);
+  box-shadow: inset 0 0 0 1px var(--color-border-emphasized);
+}
+
+/* -- The image viewer: the thumbnails that open it (attached in the composer, or under a sent message), and the
+   dialog with its canvas, tools and zoom. Its colours for marks are the inks' own and live in annotate.ts. -- */
+
+/* The composer's drawer: a wrapping row of thumbnails, with room above for the remove buttons on their corners. */
+.attachment-drawer {
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-1);
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachment {
+  position: relative;
+}
+
+/* A thumbnail is a button that opens the image, so the pointer says it zooms. */
+.attachment-open,
+.sent-image {
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-container);
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.attachment-open img,
+.sent-image img {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: var(--radius-container);
+  /* A hairline, so a white screenshot has an edge on a white composer. */
+  box-shadow: 0 0 0 1px var(--color-border);
+  transition: opacity var(--duration-fast);
+}
+
+.attachment-open img {
+  max-block-size: calc(var(--spacing-8) * 2);
+}
+
+/* A thumbnail the browser cannot draw (a HEIC photo in Chrome) shows the file's name in a tile of a thumbnail's
+   height, so it still reads and presses as one. A long name breaks anywhere and is cut at the tile's edge. */
+.attachment-name {
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--spacing-8) * 3);
+  block-size: calc(var(--spacing-8) * 2);
+  padding: var(--spacing-2);
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  box-shadow: 0 0 0 1px var(--color-border);
+  background-color: var(--color-background-gray);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* Under a message an image is a preview, not the picture at full size: the viewer is a press away. The width is a
+   length, not a share of the row: a percentage here leaves the button wider than its picture, which shows as an
+   uneven gap between two previews. It is narrower than the column on a phone. */
+.sent-image img {
+  max-inline-size: calc(var(--spacing-8) * 9);
+  max-block-size: calc(var(--spacing-8) * 5);
+}
+
+.attachment-open:hover img,
+.sent-image:hover img {
+  opacity: 0.85;
+}
+
+/* The remove button rides the thumbnail's corner: a 24px circle in the surface colour, so the mark reads over any
+   picture, with a hairline so the circle reads over a picture of the surface colour. */
+.attachment-remove {
+  position: absolute;
+  inset-block-start: calc(var(--spacing-2) * -1);
+  inset-inline-end: calc(var(--spacing-2) * -1);
+  display: grid;
+  place-items: center;
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  padding: 0;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast);
+}
+
+.attachment-remove:hover {
+  background-color: var(--color-background-gray);
+}
+
+.attachment-remove .lucide {
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+}
+
+/* The press area, which a finger gets more of (below). */
+.attachment-remove::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* An image marked up in the viewer says so at the bottom corner of its thumbnail, in small type on the surface
+   colour so it reads over any picture. The thumbnail button is described by it. */
+.attachment-edited {
+  position: absolute;
+  inset-block-end: var(--spacing-1);
+  inset-inline-start: var(--spacing-1);
+  padding: 0 var(--spacing-1);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--spacing-4);
+  pointer-events: none;
+}
+
+/* The images sent with a message, under its bubble at the owner's side of the column. */
+.sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  margin-block-start: var(--spacing-2);
+}
+
+/* A long file name cuts with an ellipsis instead of pushing the close button out of the dialog. The header insets
+   its title a step further than the dialog's own padding; the margin takes that back, so the name starts on the
+   image's left edge. */
+.viewer-title {
+  display: block;
+  margin-inline-start: calc(var(--spacing-4) * -1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The dialog's body: the tools, their options, the image, and the foot. Only the image's stage gives way. */
+.viewer {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-block-size: 0;
+}
+
+/* Astryx's Toolbar is a padded section that bleeds past its container's edge, for a bar across a page. Here the two
+   bars are rows inside the dialog's own padding, so both the bleed and the padding come off. */
+.viewer-tools,
+.viewer-choices {
+  flex: none;
+  margin: 0;
+}
+
+.viewer-tools > .astryx-section,
+.viewer-choices > .astryx-section {
+  padding: 0;
+}
+
+/* The chosen tool's choices and the line that says how it is used. The row keeps one height, so choosing a tool
+   does not move the image; in a narrow window the line wraps under the choices. */
+.viewer-options {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  min-block-size: var(--size-element-md);
+}
+
+.viewer-hint {
+  flex: 1 1 calc(var(--spacing-8) * 6);
+  min-inline-size: 0;
+  margin: 0;
+}
+
+/* What the last use of the tool did (an area too small to black out) reads in the body colour, not as a hint. */
+.viewer-hint[data-notice] {
+  color: var(--color-text-primary);
+}
+
+/* Parts the colours from the sizes. */
+.viewer-divider {
+  align-self: center;
+  inline-size: 1px;
+  block-size: var(--spacing-5);
+  margin-inline: var(--spacing-1);
+  background-color: var(--color-border-emphasized);
+}
+
+/* A colour's dot, with a hairline so white shows on a light toolbar and black on a dark one. */
+.viewer-swatch,
+.viewer-weight {
+  display: block;
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+}
+
+.viewer-swatch circle {
+  stroke: var(--color-border-control);
+  stroke-width: 1;
+}
+
+/* The two text sizes, as a small and a large letter. */
+.viewer-letter {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+
+.viewer-letter-small {
+  font-size: var(--font-size-sm);
+}
+
+/* The stage: the image's window. It asks for the whole height and shrinks to what the dialog has, clips a zoomed
+   image, and is the body colour so the image's own edge shows in both themes. The spinner and a failure centre. */
+.viewer-stage {
+  position: relative;
+  display: grid;
+  flex: 1 1 100dvh;
+  place-items: center;
+  min-block-size: calc(var(--spacing-8) * 5);
+  overflow: hidden;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-body);
+  user-select: none;
+}
+
+.viewer-stage[data-cursor="grab"] {
+  cursor: grab;
+}
+
+.viewer-stage[data-cursor="crosshair"] {
+  cursor: crosshair;
+}
+
+.viewer-stage[data-cursor="text"] {
+  cursor: text;
+}
+
+/* The canvas, the rectangle being placed and the text being typed are each put where the image is by the script,
+   measured from the stage's corner. Only they stop the browser's own touch gestures: a finger on them draws, drags
+   or pinches the image, and everywhere else the page scrolls and zooms as it always does. */
+.viewer-canvas,
+.viewer-box,
+.viewer-draft {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.viewer-canvas {
+  display: block;
+  touch-action: none;
+}
+
+.viewer-canvas[hidden] {
+  display: none;
+}
+
+/* Past 100% each pixel of the image is a square, as an image editor shows it: the edge of a blacked-out area and
+   the pixels beside it stay sharp instead of being blurred into each other. */
+.viewer-canvas[data-magnified] {
+  image-rendering: pixelated;
+}
+
+/* A rectangle being placed. White with a dark edge shows on any picture; an area to black out is already drawn
+   black on the canvas under it, so its line is dashed to say it is not kept yet. */
+.viewer-box {
+  box-sizing: border-box;
+  border: 1px dashed var(--color-on-dark);
+  cursor: move;
+  touch-action: none;
+}
+
+/* A crop dims everything it will remove. The shadow is far larger than any stage, which clips it. */
+.viewer-box[data-kind="crop"] {
+  border-style: solid;
+  box-shadow: 0 0 0 calc(var(--spacing-8) * 300) var(--color-overlay);
+}
+
+.viewer-handle {
+  position: absolute;
+  box-sizing: border-box;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  margin: calc(var(--spacing-3) / -2);
+  border: 1px solid var(--color-on-light);
+  border-radius: var(--radius-full);
+  background-color: var(--color-on-dark);
+  touch-action: none;
+}
+
+/* A handle's press area is larger than its dot, and larger again for a finger (below). */
+.viewer-handle::after {
+  position: absolute;
+  inset: calc(var(--spacing-1) * -1);
+  content: "";
+}
+
+.viewer-handle[data-handle="nw"] {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.viewer-handle[data-handle="n"] {
+  top: 0;
+  left: 50%;
+  cursor: ns-resize;
+}
+
+.viewer-handle[data-handle="ne"] {
+  top: 0;
+  left: 100%;
+  cursor: nesw-resize;
+}
+
+.viewer-handle[data-handle="e"] {
+  top: 50%;
+  left: 100%;
+  cursor: ew-resize;
+}
+
+.viewer-handle[data-handle="se"] {
+  top: 100%;
+  left: 100%;
+  cursor: nwse-resize;
+}
+
+.viewer-handle[data-handle="s"] {
+  top: 100%;
+  left: 50%;
+  cursor: ns-resize;
+}
+
+.viewer-handle[data-handle="sw"] {
+  top: 100%;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.viewer-handle[data-handle="w"] {
+  top: 50%;
+  left: 0;
+  cursor: ew-resize;
+}
+
+/* Text being typed: a bare box in the mark's own font, colour and size, with a dashed line round it, and a grip
+   before it to drag it by. */
+.viewer-draft-input {
+  display: block;
+  box-sizing: content-box;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  outline: 1px dashed var(--color-accent);
+  outline-offset: var(--spacing-0-5);
+  transform-origin: 0 0;
+}
+
+.viewer-draft-input::placeholder {
+  color: inherit;
+  opacity: 0.5;
+}
+
+.viewer-grip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 100%;
+  display: grid;
+  place-items: center;
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  margin-inline-end: var(--spacing-2);
+  padding: 0;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  cursor: move;
+  touch-action: none;
+}
+
+.viewer-grip .lucide {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+}
+
+.viewer-failed {
+  max-inline-size: calc(var(--spacing-8) * 12);
+  margin: 0;
+  padding: var(--spacing-4);
+  text-align: center;
+}
+
+.viewer-note,
+.viewer-notice,
+.viewer-error {
+  flex: none;
+  margin: 0;
+}
+
+.viewer-error {
+  color: var(--color-text-error);
+}
+
+/* What Done found to check before it sends (wider black-outs): read in the body colour, since nothing went wrong, and
+   wrapped so a phone's narrow line does not end on one word. */
+.viewer-notice {
+  color: var(--color-text-primary);
+  text-wrap: pretty;
+}
+
+/* The foot: zoom at the start, Cancel and Done at the end; in a narrow window the two wrap onto two rows. */
+.viewer-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.viewer-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+/* Figures of one width, in a box that holds "800%", so the buttons beside it do not shift as the zoom changes. */
+.viewer-zoom-label {
+  min-inline-size: calc(var(--spacing-8) + var(--spacing-3));
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  margin-inline-start: auto;
+}
+
+/* The question before marks are dropped takes the whole foot: the question, then its two answers at the end. In a
+   narrow window the answers go under the question together, never one under the other, so the foot is no taller
+   than with the zoom and Cancel and Done in it. */
+.viewer-ask {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.viewer-ask > .viewer-actions {
+  flex-wrap: nowrap;
+}
+
+.viewer-question {
+  white-space: nowrap;
+}
+
+/* Astryx's reset leaves a button bare, so the focus ring is added here. */
+.attachment-open:focus-visible,
+.attachment-remove:focus-visible,
+.sent-image:focus-visible,
+.viewer-box:focus-visible,
+.viewer-grip:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.attachment-remove:focus-visible {
+  outline-offset: 1px;
+}
+
+/* A zoomed image runs past the stage, which would clip a ring outside it. */
+.viewer-canvas:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+/* A finger needs more than a 24px circle or a 12px dot: the press areas grow, the marks stay the size they are. */
+@media (pointer: coarse) {
+  .attachment-remove::after {
+    inset: calc(var(--spacing-2) * -1);
+  }
+
+  .viewer-handle::after {
+    inset: calc(var(--spacing-4) * -1);
+  }
+
+  .viewer-grip {
+    inline-size: var(--spacing-8);
+    block-size: var(--spacing-8);
+  }
+
+  /* The tools and the zoom are pressed with a finger: 40px each way at least. Eight tools that size fill a phone's
+     row, so the toolbar's own gaps go: each button's press area is its gap. */
+  .viewer-tools button,
+  .viewer-choices button,
+  .viewer-zoom button {
+    min-inline-size: var(--spacing-10);
+    min-block-size: var(--spacing-10);
+  }
+
+  .viewer-tools .astryx-toolbar,
+  .viewer-tools .astryx-toolbar > div {
+    gap: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachment-open img,
+  .sent-image img,
+  .attachment-remove {
+    transition: none;
+  }
 }
 
 /* == Sign in == */
@@ -1210,8 +3398,11 @@ button.row-title:disabled {
   min-width: 0;
 }
 
-.conversation-row > .conversation {
+.conversation-row > .chat-area {
   flex: 1 1 0;
+}
+/* Beside the pane the conversation keeps to its own column, so it does not reach under the pane's edge. */
+.conversation-row .conversation {
   margin-inline: 0;
 }
 

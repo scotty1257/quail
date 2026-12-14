@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js', import.meta.url);
@@ -9,9 +9,9 @@ const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Laye
  * src/web/termviewer.ts), a second entry so that page loads only its own script and styles. The client imports only
  * src/interaction, src/desktop/protocol, src/art (the dependency-free art and motion data) and src/model3d (the 3D
  * part and scene, but not src/model3d/read, the file readers) from the engine (test/web-build.test.ts holds it to
- * that), so it bundles for the browser with no Node built-ins. It also bundles
- * Astryx: its stylesheets are inlined into app.css, and the neutral theme's Figtree fonts (.woff2) are emitted
- * beside it as files the stylesheet links to.
+ * that), so it bundles for the browser with no Node built-ins. It also bundles Astryx: its stylesheets are inlined
+ * into app.css. quail's fonts are not bundled: web/src/fonts.css names them by their served paths (/fonts/…), which
+ * stay as written (`external`), and copyWebStatic copies the files there.
  */
 export function webBuildOptions(outdir) {
   return {
@@ -24,7 +24,8 @@ export function webBuildOptions(outdir) {
     jsx: 'automatic',
     minify: true,
     sourcemap: 'linked',
-    loader: { '.css': 'css', '.woff2': 'file' },
+    loader: { '.css': 'css' },
+    external: ['/fonts/*'],
     logLevel: 'warning',
   };
 }
@@ -49,12 +50,57 @@ async function layerRulesCss() {
 }
 
 /**
- * The files the client serves as they are (the page, the terminal's viewer page, the web app manifest and the icon),
- * and the popover rules sheet.
+ * The vendored font files in web/fonts, by name: the only files copied to the client's fonts/ folder. Each is a
+ * variable woff2 (the family's latin or latin-ext subset), committed with its family's Open Font License, so the
+ * build needs no font package and the page fetches nothing from another origin. Instrument Sans and JetBrains Mono
+ * are from the Fontsource CDN; Besley is the latin subset Google Fonts serves of ofl/besley in google/fonts
+ * (version 2.001), with the OFL.txt from that folder.
+ */
+export const FONT_FILES = [
+  'instrument-sans-latin-wght-normal.woff2',
+  'instrument-sans-latin-wght-italic.woff2',
+  'instrument-sans-latin-ext-wght-normal.woff2',
+  'instrument-sans-latin-ext-wght-italic.woff2',
+  'besley-latin-wght-normal.woff2',
+  'jetbrains-mono-latin-wght-normal.woff2',
+  'jetbrains-mono-latin-ext-wght-normal.woff2',
+];
+
+/** The licence texts that travel with the fonts wherever they are copied, as the Open Font License asks. */
+export const FONT_LICENSES = ['OFL-instrument-sans.txt', 'OFL-besley.txt', 'OFL-jetbrains-mono.txt'];
+
+/** Copies one vendored font, stopping the build if the file is not a woff2 (a truncated or replaced download). */
+function copyFont(file, outdir) {
+  const bytes = readFileSync(join('web', 'fonts', file));
+  if (bytes.subarray(0, 4).toString('latin1') !== 'wOF2') throw new Error(`web/fonts/${file} is not a woff2 font.`);
+  writeFileSync(join(outdir, 'fonts', file), bytes);
+}
+
+/**
+ * Removes font files an earlier build left in the client's folder: the neutral theme's Figtree, which esbuild used
+ * to emit beside app.css, or a face since dropped from FONT_FILES. dist/web is shipped whole in the packaged app, so
+ * a stale font would travel with it. Only regular files named *.woff2, directly in `outdir` or its fonts/ folder.
+ */
+function removeStaleFonts(outdir) {
+  for (const dir of [outdir, join(outdir, 'fonts')]) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.woff2')) continue;
+      if (dir !== outdir && FONT_FILES.includes(entry.name)) continue;
+      rmSync(join(dir, entry.name));
+    }
+  }
+}
+
+/**
+ * The files the client serves as they are (the page, the terminal's viewer page, the script that sets the theme
+ * before the first paint, the web app manifest, the icon and the fonts), and the popover rules sheet.
  */
 export async function copyWebStatic(outdir) {
-  mkdirSync(outdir, { recursive: true });
-  for (const file of ['index.html', 'viewer.html', 'manifest.webmanifest', 'icon.svg'])
+  mkdirSync(join(outdir, 'fonts'), { recursive: true });
+  removeStaleFonts(outdir);
+  for (const file of ['index.html', 'viewer.html', 'theme.js', 'manifest.webmanifest', 'icon.svg'])
     copyFileSync(join('web', file), join(outdir, file));
+  for (const file of FONT_FILES) copyFont(file, outdir);
+  for (const file of FONT_LICENSES) copyFileSync(join('web', 'fonts', file), join(outdir, 'fonts', file));
   writeFileSync(join(outdir, 'layer-rules.css'), (await layerRulesCss()).css);
 }

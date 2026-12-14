@@ -15,7 +15,17 @@ import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
 
-export { onOff, type Picker, type SlashCommand, type SlashContext, type SlashHost } from './slash/context';
+export {
+  type EditPrompt,
+  onOff,
+  type Picker,
+  type SlashCommand,
+  type SlashContext,
+  type SlashHost,
+} from './slash/context';
+
+/** How many times an edit box has been opened; each opening gets its own number (EditPrompt.id). */
+let editBoxes = 0;
 
 /**
  * The Ink app as a CommandHost, for one command run. A pick or a confirm opens the App's picker or conflict dialog
@@ -68,6 +78,19 @@ export function commandHostFor(
           },
         });
       }),
+    prepare: (text, o) => h.prepareSend(text, o?.images),
+    compose: (p) =>
+      new Promise((resolve) => {
+        settle();
+        h.setEditing({
+          id: ++editBoxes,
+          ...p,
+          onDone: (text) => {
+            resolve(text);
+            return afterChoice();
+          },
+        });
+      }),
     open: (surface, arg) => {
       if (surface === 'settings') h.openSettings();
       else if (surface === 'connect') h.setConnect({ provider: arg ?? 'openrouter' });
@@ -113,11 +136,14 @@ export function commandHostFor(
     },
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
     working: async (phase, run) => {
+      const stop = new AbortController();
+      h.abortRef.current = stop;
       h.setBusy(true);
       h.setPhase(phase);
       try {
-        return await run();
+        return await run(stop.signal);
       } finally {
+        if (h.abortRef.current === stop) h.abortRef.current = null;
         h.setBusy(false);
         h.drainQueue();
       }

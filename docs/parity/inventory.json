@@ -258,8 +258,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model lists the models the engine can use",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker lists the models the engine can use, with lab, place and price",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {
@@ -675,6 +675,20 @@
     }
   },
   {
+    "id": "config:models.work",
+    "kind": "config",
+    "label": "models.work",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:permissions.askNetworkAfterSecrets",
     "kind": "config",
     "label": "permissions.askNetworkAfterSecrets",
@@ -800,6 +814,20 @@
     "id": "config:think.code",
     "kind": "config",
     "label": "think.code",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:think.work",
+    "kind": "config",
+    "label": "think.work",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -1454,8 +1482,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model in the composer",
-      "test": "test/web-approval.test.ts"
+      "destination": "Home: the Model picker in the composer, before Mode",
+      "test": "test/web-modelpicker-session.test.ts"
     }
   },
   {
@@ -1637,8 +1665,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model fetches the current model list each time",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {
@@ -1856,6 +1884,20 @@
     }
   },
   {
+    "id": "session-command:work",
+    "kind": "session-command",
+    "label": "work",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Home: Work",
+      "test": "test/web-work-mode.test.ts"
+    }
+  },
+  {
     "id": "slash:/agents",
     "kind": "slash",
     "label": "list subagents (add your own in .quail/agents/)",
@@ -1995,6 +2037,20 @@
     }
   },
   {
+    "id": "slash:/delete",
+    "kind": "slash",
+    "label": "delete a message you sent, its answer and everything after it: /delete [n]",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
     "id": "slash:/diff",
     "kind": "slash",
     "label": "what changed this session (/diff turn: last turn · /diff git: vs. HEAD)",
@@ -2020,6 +2076,19 @@
       "status": "native",
       "destination": "Health page, and /doctor in the composer",
       "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "slash:/edit",
+    "kind": "slash",
+    "label": "put a message you sent back in the prompt to change and send again: /edit [n]",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "issue #172's web item"
     }
   },
   {
@@ -2130,8 +2199,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model opens a pick list of models",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker: the status line's model button, or /model for a plain list",
+      "test": "test/web-modelpicker-session.test.ts"
     }
   },
   {
@@ -2361,6 +2430,20 @@
     "id": "slash:/web",
     "kind": "slash",
     "label": "web grounding: off → auto → always",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/work",
+    "kind": "slash",
+    "label": "switch this conversation to work mode (documents and research in this folder)",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -2856,6 +2939,138 @@
   },
   {
     "id": "tool:code:write_file",
+    "kind": "tool",
+    "label": "write_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:calculate",
+    "kind": "tool",
+    "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:edit_file",
+    "kind": "tool",
+    "label": "edit_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:fetch_url",
+    "kind": "tool",
+    "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:grep",
+    "kind": "tool",
+    "label": "grep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:jobs",
+    "kind": "tool",
+    "label": "jobs",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:list_dir",
+    "kind": "tool",
+    "label": "list_dir",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:now",
+    "kind": "tool",
+    "label": "now",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:read_file",
+    "kind": "tool",
+    "label": "read_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:run_command",
+    "kind": "tool",
+    "label": "run_command",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:web_search",
+    "kind": "tool",
+    "label": "web_search",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:write_file",
     "kind": "tool",
     "label": "write_file",
     "classification": "not-yet-mapped",

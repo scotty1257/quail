@@ -30,7 +30,7 @@ const config = (mode: Capture = 'auto', embed = '') => {
 function replies(r: { facts?: string[]; compare?: object }) {
   client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
     const system = String(req.messages[0].content);
-    if (/Extract durable facts/.test(system)) return JSON.stringify({ facts: r.facts ?? [] });
+    if (/what a personal assistant should remember/.test(system)) return JSON.stringify({ facts: r.facts ?? [] });
     if (/maintain a list of facts/.test(system))
       return JSON.stringify(r.compare ?? { match: 0, relation: 'different' });
     if (/sort facts/.test(system)) return JSON.stringify({ kind: 'fact', sensitive: false, entities: [] });
@@ -49,7 +49,9 @@ const chat = (id: string, ...userLines: string[]) => ({
 });
 
 const askedToExtract = () =>
-  client.complete.mock.calls.filter((call) => /Extract durable facts/.test(String(call[1].messages[0].content))).length;
+  client.complete.mock.calls.filter((call) =>
+    /what a personal assistant should remember/.test(String(call[1].messages[0].content)),
+  ).length;
 
 beforeEach(() => {
   store.closeDb();
@@ -65,6 +67,31 @@ afterEach(() => {
 });
 
 describe('captureFromSession', () => {
+  it('does not put its cursor back past a cut made while it was reading', async () => {
+    const s = chat('cut-under', 'I am a nurse in Leeds.', 'I moved to York.', 'And I like tea.');
+    let release = () => {};
+    const reading = new Promise<void>((r) => {
+      release = r;
+    });
+    client.complete.mockImplementation(async () => {
+      await reading;
+      return JSON.stringify({ facts: [] });
+    });
+    const capturing = capture.captureFromSession(config(), s);
+    await vi.waitFor(() => expect(client.complete).toHaveBeenCalled());
+    // /delete 2 lands while the fast model reads the six messages: two are left.
+    s.messages.splice(2);
+    capture.trimCapture(s.id, 2);
+    release();
+    await capturing;
+    expect(journal.capturedUpto(s.id)).toBe(2);
+    // A cut that drops nothing the capture read changes nothing.
+    const whole = chat('not-cut', 'I am a nurse in Leeds.');
+    replies({ facts: [] });
+    await capture.captureFromSession(config(), whole);
+    expect(journal.capturedUpto(whole.id)).toBe(2);
+  });
+
   it('captures new facts once', async () => {
     replies({ facts: ['Lives in Leeds.', 'Is a nurse.'] });
     const s = chat('s1', 'I am a nurse in Leeds.');
@@ -120,9 +147,9 @@ describe('captureFromSession', () => {
     expect(transcript).not.toContain('automatic check');
   });
 
-  it('runs in code mode too', async () => {
+  it('in code mode, saves what it is asked to remember', async () => {
     replies({ facts: ['Prefers tabs.'] });
-    const s = { ...chat('s7', 'I prefer tabs.'), mode: 'code' as const };
+    const s = { ...chat('s7', 'Remember that I prefer tabs.'), mode: 'code' as const };
     expect((await capture.captureFromSession(config(), s)).map((r) => r.text)).toEqual(['Prefers tabs.']);
   });
 });
@@ -189,8 +216,8 @@ describe('looksSecret', () => {
 
 describe('the notice and the exit review', () => {
   it('says how many and how to undo', () => {
-    expect(capture.captureNotice(2)).toBe('Remembered 2 things about you. /memory undo takes them back.');
-    expect(capture.captureNotice(1)).toBe('Remembered 1 thing about you. /memory undo takes it back.');
+    expect(capture.captureNotice([{}, {}])).toBe('Remembered 2 things about you. /memory undo takes them back.');
+    expect(capture.captureNotice([{}])).toBe('Remembered 1 thing about you. /memory undo takes it back.');
   });
 
   it('ask keeps the exit review', () => {

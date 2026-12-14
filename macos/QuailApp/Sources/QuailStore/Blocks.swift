@@ -7,7 +7,7 @@ public enum ToolState: String, Equatable, Sendable {
     case error
 }
 
-/// The state of a context compaction: under way, or finished and showing how much it removed.
+/// The state of a context compaction: under way, or finished and showing how full the context was.
 public enum CompactionState: String, Equatable, Sendable {
     case running
     case done
@@ -23,7 +23,8 @@ public enum BlockKind: Equatable, Sendable {
         summary: String?)
     case plan(steps: [PlanStepModel])
     case notice(text: String, ends: Bool)
-    case compaction(state: CompactionState, before: Int?)
+    /// `before` is the share of the usable context in use when the summary started (0.867 is 87%), not a count.
+    case compaction(state: CompactionState, before: Double?)
     case escalation(from: String, to: String, reason: String)
     case approval(
         decisionId: String, tool: String, label: String, risk: Risk, preview: String?, choices: [String],
@@ -150,7 +151,7 @@ extension Block {
         case .compaction(let state, let before):
             members["kind"] = .string("compaction")
             members["state"] = .string(state.rawValue)
-            setIfPresent(&members, "before", before.map { .number(Double($0)) })
+            setIfPresent(&members, "before", before.map { .number($0) })
         case .escalation(let from, let to, let reason):
             members["kind"] = .string("escalation")
             members["from"] = .string(from)

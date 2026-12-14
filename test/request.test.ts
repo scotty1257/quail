@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildRequest, canonicalMessage, freezeTools, stableStringify } from '../src/agent/request';
+import { buildRequest, canonicalMessage, freezeTools, saidAt, stableStringify } from '../src/agent/request';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { normalizeText } from '../src/util/text';
@@ -78,6 +78,16 @@ describe('canonical serialization', () => {
     expect(Object.keys(once.tool_calls![0].function.arguments)).toEqual(['path', 'old', 'new']);
   });
 
+  it('never sends when a stored message was said: the time is for the transcript, not the model', () => {
+    const stored = { role: 'user', content: 'hi', at: 1_797_170_700_000 } as Message;
+    expect(JSON.stringify(canonicalMessage(stored))).toBe('{"role":"user","content":"hi"}');
+    expect(saidAt(stored)).toBe(1_797_170_700_000);
+    expect(saidAt({ role: 'user', content: 'hi' })).toBeUndefined();
+    expect(saidAt({ role: 'user', content: 'hi', at: 'noon' } as unknown as Message)).toBeUndefined();
+    const sent = buildRequest({ prefix: { system: 's', tools: [] }, history: [stored], reasoning: 'preserve' });
+    expect(JSON.stringify(sent.messages)).not.toContain('"at"');
+  });
+
   it('uses a fixed key order and drops empty fields', () => {
     const m = canonicalMessage({ tool_name: 'x', content: 'c', role: 'tool', thinking: '', images: [] } as Message);
     expect(JSON.stringify(m)).toBe('{"role":"tool","content":"c","tool_name":"x"}');
@@ -149,6 +159,38 @@ describe('session prefix stability', () => {
       expect(render(i).slice(0, render(i - 1).length)).toEqual(render(i - 1));
     expect(fake.requests[1].messages[2].thinking).toBe('look ');
     expect(s.perf.prefixBreaks).toBe(0);
+    // The session keeps when each message was said, and no request holds that key anywhere.
+    expect(s.messages.filter((m) => saidAt(m) !== undefined).map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    const holdsAt = (v: unknown): boolean =>
+      Array.isArray(v)
+        ? v.some(holdsAt)
+        : !!v && typeof v === 'object' && ('at' in v || Object.values(v as object).some(holdsAt));
+    expect(fake.requests).toHaveLength(3);
+    expect(holdsAt(fake.requests)).toBe(false);
+  });
+
+  it('stamps the reply an interruption cut off, like any other reply', async () => {
+    const s = await session();
+    fake.script = [{ content: 'Parsers are programs that read text, one token after another.' }];
+    const before = Date.now();
+    const stop = new AbortController();
+    const cutOff = async () => {
+      for await (const e of s.run('tell me about parsers', { signal: stop.signal, approve: async () => 'yes' })) {
+        if (e.type === 'text') stop.abort();
+      }
+    };
+    // The run ends by throwing the interruption; the reply is recorded on the way out.
+    await expect(cutOff()).rejects.toThrow('Interrupted');
+    const cut = s.messages.at(-1);
+    expect(cut?.role).toBe('assistant');
+    expect(cut?.content).toContain('[Interrupted by the user');
+    expect(saidAt(cut as Message)).toBeGreaterThanOrEqual(before);
   });
 
   it('drops reasoning from requests by default but keeps it in history', async () => {

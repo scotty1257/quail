@@ -46,15 +46,28 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
 }
 
 /**
+ * Whether Escape pressed on `target` is someone else's: a text field the owner is typing in, or anything inside an
+ * element marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The card's listener
+ * runs first, in the capture phase, so without this it would decline the approval before the map ever saw the key.
+ */
+function escapeIsTaken(target: unknown): boolean {
+  if (typeof target !== 'object' || target === null) return false;
+  const el = target as { tagName?: string; value?: unknown; closest?: (selector: string) => unknown };
+  if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && el.value) return true;
+  return typeof el.closest === 'function' && el.closest('[data-keeps-escape]') != null;
+}
+
+/**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
- * command; Cmd/Ctrl+Enter allows once and Escape declines. Undefined when the key does nothing.
+ * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
+ * (escapeIsTaken). Undefined when the key does nothing.
  */
 export function approvalKey(
-  e: { key: string; ctrlKey: boolean; metaKey: boolean },
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; target?: unknown },
   block: Approval,
 ): 'yes' | 'no' | undefined {
   if (block.answer !== undefined) return undefined;
-  if (e.key === 'Escape' && block.choices.includes('no')) return 'no';
+  if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && block.choices.includes('yes')) return 'yes';
   return undefined;
 }

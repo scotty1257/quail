@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'nod
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { shareDocument } from './interaction/share';
-import { isHarnessMessage, stripContext } from './interaction/strip';
+import { isHarnessMessage, LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { resolvePath } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
 
@@ -203,7 +203,7 @@ export function shellContext(command: string, output: string, code: number | nul
   return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
 }
 
-export { isHarnessMessage, stripContext };
+export { isHarnessMessage, LEADING_SUMMARY, stripContext };
 
 /**
  * Why an image can't go to `model`, and what to do. A `local/…` model on llama-server sees images once its folder has

@@ -8,25 +8,32 @@ import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
-import { SHARE_MIME, type ShareFormat, shareDocument, shareFileName } from '../share';
+import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import type { CommandContext } from './host';
 
-/** /code and /chat: carry on this conversation in the other mode, with its prompt, tools and default model. */
+/** What each switch says once it is done; `model` is the " Model → x." part, empty when the model stayed. */
+const SWITCHED: Record<'code' | 'work' | 'chat', (model: string) => string> = {
+  code: (model) =>
+    `Code mode: quail can now edit files and run commands in this folder.${model} Type /chat to go back.`,
+  work: (model) =>
+    `Work mode: quail can now edit documents and run commands in this folder.${model} Type /chat to go back.`,
+  chat: (model) =>
+    `Chat mode: the personal assistant, with no file edits or commands.${model} Type /code or /work to go back.`,
+};
+
+/** /code, /work and /chat: carry on this conversation in that mode, with its prompt, tools and default model. */
 export function cmdSwitchMode(ctx: CommandContext) {
   const { host, cmd } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const mode = cmd === '/code' ? 'code' : 'chat';
+  const mode = cmd === '/code' ? 'code' : cmd === '/work' ? 'work' : 'chat';
   if (s.mode === mode) return notice(`Already in ${mode} mode`, 'info');
   const next = switchMode(s, mode);
   host.replaceSession(next);
   const model = next.model === s.model ? '' : ` Model → ${next.model}.`;
-  notice(
-    mode === 'code'
-      ? `Code mode: quail can now edit files and run commands in this folder.${model} Type /chat to go back.`
-      : `Chat mode: the personal assistant, with no file edits or commands.${model} Type /code to go back.`,
-    'ok',
-  );
+  // Auto mode carries over; plan mode exists only in code mode, so say when the switch turned it off.
+  const plan = s.planMode && !next.planMode ? ' Plan mode is off.' : '';
+  notice(`${SWITCHED[mode](model)}${plan}`, 'ok');
   host.refresh();
 }
 
@@ -35,12 +42,21 @@ export async function cmdResume(ctx: CommandContext) {
   const s = host.session();
   const notice = host.notice;
   store.repairTitles(stripContext);
-  const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
-    (x) => x.id !== s.id,
+  const sessions = store.describeSessions(
+    (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
+      (x) => x.id !== s.id,
+    ),
   );
   if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
   const load = async (id: string) => {
-    const row = store.loadSession(id);
+    let row: ReturnType<typeof store.loadSession>;
+    try {
+      row = store.loadSession(id);
+    } catch (e) {
+      if (!(e instanceof store.DamagedSession)) throw e;
+      // Its saved messages cannot be read: say so and stay in this conversation, which nothing has touched yet.
+      return notice(e.message, 'error');
+    }
     if (!row) return notice('Session not found', 'error');
     const next = resumeSession(s, row);
     host.replaceSession(next);
@@ -54,6 +70,7 @@ export async function cmdResume(ctx: CommandContext) {
       label: x.title ?? '(untitled)',
       value: x.id,
       hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
+      detail: x.description,
     })),
   });
   if (id !== undefined) await load(id);
@@ -67,8 +84,7 @@ export function cmdCopy(ctx: CommandContext) {
   if (!last) return notice('Nothing to copy yet', 'info');
   if (arg === 'html') {
     // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
-    const answer = { role: 'assistant', content: last.content };
-    const page = shareDocument([answer], { format: 'html', title: s.title ?? 'quail answer', model: s.model });
+    const page = answerFile(last.content, s, 'html').text;
     const copied = host.copy(page);
     return notice(
       copied ? `Copied answer as HTML (${page.length.toLocaleString()} chars)` : 'Clipboard unavailable',
@@ -112,8 +128,8 @@ export function cmdExport(ctx: CommandContext) {
   const s = host.session();
   if (!s.messages.length) return host.notice('Nothing to export yet', 'info');
   const { format, name } = exportTarget(args);
-  const title = s.title ?? 'quail conversation';
-  host.save(name, shareDocument(s.messages, { format, title, model: s.model }), SHARE_MIME[format]);
+  const file = conversationFile(s.messages, s, format);
+  host.save(name, file.text, file.mime);
 }
 
 /** /memory and its subcommands (src/memory/commands.ts). */

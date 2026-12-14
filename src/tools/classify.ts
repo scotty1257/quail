@@ -18,7 +18,7 @@ import {
   secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
-import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
+import { type Command, parseShellLine, type Redirect, type ShellLine, wrappedCommand } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
 
@@ -142,8 +142,10 @@ const DANGEROUS: [RegExp, string][] = [
   [/\b(mkfs|dd\s+if=|shutdown|reboot|launchctl|diskutil)\b/, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
-  [/>\s*\/(etc|usr|System|Library)\//, 'writes to a system path'],
-  [/\bkill(all)?\b/, 'kills processes'],
+  // Without case: the Mac's volume finds /etc for /ETC.
+  [/>\s*\/(etc|usr|System|Library)\//i, 'writes to a system path'],
+  // pkill by name: `\bkill` has no word boundary inside it, and `pkill -f node` stops far more than one process.
+  [/\b(p?kill|killall)\b/, 'kills processes'],
 ];
 
 /**
@@ -238,13 +240,16 @@ export const AMPERSAND_HINT =
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
 
 /**
- * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, and `find -delete`
- * (the same as `rm -rf`, but nothing in its words says `rm`). Reads each command's words, so the regexes stay a backstop.
+ * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, `find -delete`
+ * (the same as `rm -rf`, but nothing in its words says `rm`), and `dd` with its files in any order. Reads each
+ * command's words, so the regexes stay a backstop.
  */
 function argvDanger(line: ShellLine): string | undefined {
   for (const { argv } of line.commands) {
     if (isDestructiveGit(argv)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
+    // The `dd\s+if=` pattern needs a word character after `if=` and `if=` first: `dd if=/dev/zero of=x` passed it.
+    if (argv[0] === 'dd' && argv.some((a) => /^(if|of)=/.test(a))) return 'system-level command';
     // Any word, not only the one after the program: `npm -w pkg publish` publishes too.
     if (PACKAGE_MANAGERS.has(argv[0]) && argv.includes('publish')) return 'publishes a package';
   }
@@ -253,8 +258,188 @@ function argvDanger(line: ShellLine): string | undefined {
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
   ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
-  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall'],
+  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
+
+/**
+ * `text` with the names the DANGEROUS patterns look for written in lower case wherever they stand as a word: the
+ * DANGER_PROGRAMS, and the shells a download is piped into. The Mac's volume finds /bin/rm for `RM` (#193). The
+ * reader lower-cases a program word it can find, but behind a wrapper it doesn't know (`arch -arm64 RM -rf src`), or
+ * on a line it can't read, only the whole-line patterns are left, and they match exactly. Only the names change:
+ * an option keeps its case (`git branch -D` deletes by force, `-d` does not), and so does every path.
+ */
+function namesInLowerCase(text: string): string {
+  return text.replace(DANGER_NAME, (name) => name.toLowerCase());
+}
+
+const DANGER_NAME = new RegExp(`\\b(?:${[...DANGER_PROGRAMS, 'sh', 'bash', 'zsh'].join('|')})\\b`, 'gi');
+
+/** Whether a DANGEROUS pattern matches `text` as typed, or with its program names in capitals read as the programs. */
+const matchesDanger = (pattern: RegExp, text: string) => pattern.test(text) || pattern.test(namesInLowerCase(text));
+
+/** The connectors that hand one statement's output to the next as its input. */
+const PIPES = new Set(['|', '|&']);
+
+/** `timeout`'s duration: a number, with a unit or without. */
+const DURATION = /^\d+(\.\d+)?[smhd]?$/;
+
+/**
+ * Programs whose arguments are only mentioned: they print, list or search them and never run them (#207). Short on
+ * purpose: a program earns a place only when none of its options runs a program, and each must still pass its
+ * READ_ONLY check (`rg --pre` runs one, `git log --output` writes a file). Wrappers (`timeout`, `xargs`, `env`,
+ * `nohup`, `ssh`, `watch`), shells, `npm run`, `find` and the rest of READ_ONLY keep every word.
+ */
+const ONLY_MENTION = new Set(['cat', 'echo', 'grep', 'head', 'ls', 'rg', 'tail', 'wc']);
+
+/** The git subcommands among them, written right after `git`: `git -c core.pager=… log` runs the pager it names. */
+const GIT_ONLY_MENTION = new Set(['log', 'diff', 'show']);
+
+/**
+ * Whether a command's arguments are only mentioned (see ONLY_MENTION). `printf` is not READ_ONLY (a line that runs it
+ * still isn't safe to run unasked), but it only prints its arguments too, unless `-v NAME` makes it set a variable
+ * (see changesWhatNamesRun).
+ */
+function onlyMentions(argv: string[]): boolean {
+  const [program, subcommand] = argv;
+  if (program === 'printf') return !setsVariable(argv);
+  if (program === 'git') return GIT_ONLY_MENTION.has(subcommand) && isReadOnly(argv);
+  return ONLY_MENTION.has(program) && isReadOnly(argv);
+}
+
+/**
+ * Builtins after which a name may not run what it says: an alias (bash expands one defined on an earlier line once
+ * `shopt -s expand_aliases` is on), a function from a sourced file, a hashed path, the shell's options, or PATH.
+ * With one on the line, `echo rm -rf src` could be `rm -rf src`, so no word on it is set aside (#207).
+ */
+const RENAMES_PROGRAMS = new Set([
+  ...['alias', 'unalias', 'hash', 'unhash', 'rehash', 'enable', 'disable', 'source', '.', 'autoload', 'zmodload'],
+  ...['functions', 'unfunction', 'shopt', 'set', 'setopt', 'unsetopt', 'emulate', 'export', 'declare', 'typeset'],
+  ...['local', 'readonly', 'integer', 'float', 'unset', 'let'],
+  // Builtins that store into a variable named by an argument, so they can set PATH (`echo b | read PATH`).
+  ...['read', 'getopts', 'print', 'vared', 'zparseopts', 'sysread', 'zstat', 'strftime', 'zformat', 'zregexparse'],
+  ...['mapfile', 'readarray'],
+]);
+
+/** `NAME=value` before a program, or as a statement of its own (`PATH=/tmp/x; cat x`). */
+const ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+
+/**
+ * A word that names PATH (zsh's `path` array too) or one of zsh's tables of what a name runs (`commands[cat]=…`,
+ * `functions`, `aliases`, `builtins`). The backstop for a builtin RENAMES_PROGRAMS misses: a line with such a word is
+ * read whole. Case is ignored, so `cat Path.md` is read whole too, which costs at most a question.
+ */
+const NAMES_WHAT_RUNS = /^(?:path|commands|functions|aliases|builtins)/i;
+
+/**
+ * Whether `printf` is given `-v NAME` (alone, as `-vNAME`, or in a cluster), which stores its output in a variable.
+ * Options end, in bash and zsh alike, at `--`, at a lone `-` and at the first word that doesn't start with `-` (the
+ * format), so `printf -- "-v %s" x` and `printf '%s\n' -v` only print. Any option word with a `v` in it counts.
+ */
+function setsVariable(argv: string[]): boolean {
+  if (argv[0] !== 'printf') return false;
+  for (const arg of argv.slice(1)) {
+    if (arg === '--' || arg === '-' || !arg.startsWith('-')) return false;
+    if (arg.includes('v')) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a command can change what a name on the line runs (#207): a RENAMES_PROGRAMS builtin, an assignment,
+ * `printf -v`, or any word that names PATH or zsh's tables (see NAMES_WHAT_RUNS).
+ */
+function changesWhatNamesRun(argv: string[]): boolean {
+  if (RENAMES_PROGRAMS.has(argv[0]) || ASSIGNS.test(argv[0]) || setsVariable(argv)) return true;
+  return argv.some((word) => NAMES_WHAT_RUNS.test(word));
+}
+
+/** `git commit` options that take no value and may share a cluster with `-m` (`-am`, `-qam`). */
+const COMMIT_MESSAGE_CLUSTER = /^-[aqvsn]*m$/;
+
+/**
+ * `git commit …` with its messages taken out: the word after `-m` (alone or last in a cluster of options that take
+ * no value) or `--message`, and the value of `--message=`. Every other word stays, so an author, a file or a path
+ * is still read. Undefined unless the words are `git commit` exactly: options before the subcommand
+ * (`git -c core.editor=… commit`) are never read as harmless.
+ */
+function commitWithoutMessages(argv: string[]): string[] | undefined {
+  if (argv[0] !== 'git' || argv[1] !== 'commit') return undefined;
+  const kept = ['git', 'commit'];
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--message=')) kept.push('--message=');
+    else {
+      kept.push(arg);
+      if (arg === '--message' || COMMIT_MESSAGE_CLUSTER.test(arg)) i++;
+    }
+  }
+  return kept;
+}
+
+/**
+ * A command's words without the ones that only mention something (#207), for the DANGEROUS patterns:
+ * - `timeout`'s own options and duration go: a signal's name (`-s KILL`) is an option's value, and the command it
+ *   runs is read like any other;
+ * - with `printed` (what the command writes goes nowhere but to programs that only read), the arguments of a
+ *   command that only mentions them go (see onlyMentions), and so do the messages of a `git commit`.
+ * The program must be written as itself: `GREP`, `/usr/bin/grep`, `FOO=1 grep` and `env grep` keep every word.
+ */
+function withoutMentions(argv: string[], printed: boolean): string[] {
+  if (argv[0] === 'timeout') {
+    const wrapped = wrappedCommand(argv);
+    // The word skipped as the duration must be one, or it is the program (`timeout -s KILL kill 1`).
+    if (!wrapped || !DURATION.test(wrapped.own.at(-1) ?? '')) return argv;
+    return ['timeout', ...withoutMentions(wrapped.command, printed)];
+  }
+  if (!printed) return argv;
+  if (onlyMentions(argv)) return [argv[0]];
+  return commitWithoutMessages(argv) ?? argv;
+}
+
+/**
+ * What the DANGEROUS patterns are matched against. They look for a program's name anywhere in a text, which is the
+ * backstop for a line the reader can't see through, and on a line it can it made `grep kill log.txt`,
+ * `cat src/shutdown.ts` and `git commit -m "kill the old parser"` ask (#207): every needless question teaches the
+ * owner to approve without reading. So on a line the reader reads in full, each statement is matched without the
+ * words that only mention (see withoutMentions), and the name still counts wherever it is a command's program.
+ *
+ * Fails closed to `line.texts`, every word of the line, unless all of this holds:
+ * - nothing is opaque but a quiet redirection: no expansion, substitution, group, control flow, glob that could be
+ *   an option, comment, here-doc, or redirection to or from a file;
+ * - every command the reader found is a top-level statement: nothing nested in `sh -c`, `eval` or `find -exec`;
+ * - nothing on the line can change what a name runs (see changesWhatNamesRun).
+ * A statement's printed words are dropped only when every statement its output is piped on to is READ_ONLY, so
+ * `echo "rm -rf src" | xargs -I{} sh -c {}` keeps them. Rules in the settings are matched against `line.texts` as
+ * before.
+ */
+function dangerTexts(line: ShellLine): string[] {
+  const { statements, connectors } = line;
+  const forms = invocations(line.commands);
+  if (line.opaqueOther || !statements.length || connectors.length !== statements.length - 1) return line.texts;
+  // With as many invocations as statements nothing is nested, and they come in the statements' order.
+  if (forms.length !== statements.length || forms.some(([first], i) => !sameWords(first, statements[i].argv)))
+    return line.texts;
+  if (line.commands.some((c) => c.unresolved)) return line.texts;
+  // Every form, so `builtin alias` and `ALIAS` count too.
+  if (line.commands.some(({ argv }) => changesWhatNamesRun(argv))) return line.texts;
+  const printed = statements.map((_, i) => {
+    for (let next = i; next < connectors.length && PIPES.has(connectors[next]); next++)
+      if (!isReadOnly(statements[next + 1].argv)) return false;
+    return true;
+  });
+  const said = statements.map((s, i) => {
+    const words = withoutMentions(s.argv, printed[i]);
+    return sameWords(words, s.argv) ? s.raw : words.join(' ');
+  });
+  if (said.every((text, i) => text === statements[i].raw)) return line.texts;
+  const texts = new Set([said.map((text, i) => (i ? `${connectors[i - 1]} ${text}` : text)).join(' ')]);
+  forms.forEach((argvs, i) => {
+    for (const argv of argvs) texts.add(said[i]).add(withoutMentions(argv, printed[i]).join(' '));
+  });
+  return [...texts];
+}
+
+const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
 
 /** Why a command with a variable in it may be dangerous: the variable could be the program, or the flag. */
 function unresolvedDanger(line: ShellLine): string | undefined {
@@ -462,8 +647,10 @@ function recoverableDelete(
   recoverable: (paths: string[]) => boolean,
 ): boolean {
   if (line.opaqueOther) return false;
-  const forced = line.commands.filter((c) => RM_FORCED.test(c.raw) || RM_FORCED.test(c.argv.join(' ')));
-  if (!forced.length || forced.some((c) => c.argv[0] !== 'rm')) return false;
+  // In any case: `find app -execdir RM -rf src ;` is the same wrapper around the same rm, and its raw text must name
+  // it, or only the unwrapped `rm -rf src` is seen and the wrapper's danger is explained away with the wrong folder.
+  const forced = line.commands.filter((c) => matchesDanger(RM_FORCED, c.raw) || RM_FORCED.test(c.argv.join(' ')));
+  if (!forced.length || forced.some((c) => c.argv[0].toLowerCase() !== 'rm')) return false;
   const paths: string[] = [];
   for (const { argv, unresolved } of line.commands) {
     if (argv[0] !== 'rm') continue;
@@ -487,9 +674,10 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     cwd !== undefined &&
     root !== undefined &&
     recoverableDelete(line, cwd, root, o.deleteRecoverable);
+  const texts = dangerTexts(line);
   const danger =
     DANGEROUS.find(
-      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && line.texts.some((text) => pattern.test(text)),
+      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && texts.some((text) => matchesDanger(pattern, text)),
     )?.[1] ??
     argvDanger(line) ??
     unresolvedDanger(line) ??
@@ -969,8 +1157,8 @@ const NETWORK_SUBCOMMANDS = subcommandMap([
 /** Programs that run inline code (`python -c`, `node -e`), which can open a connection as easily as curl. */
 const INLINE_CODE = new Set(['python', 'python3', 'node', 'perl', 'ruby', 'deno', 'bun', 'php']);
 
-/** A program's name without its folder (`/usr/bin/curl` is curl). */
-const programName = (path: string) => path.split('/').pop() ?? path;
+/** A program's name without its folder, in lower case as the reader's own forms have it (`/usr/bin/CURL` is curl). */
+const programName = (path: string) => (path.split('/').pop() ?? path).toLowerCase();
 
 /** Whether one command runs code given on its command line (`python -c`, `node -e`, `perl -e`). */
 function runsInlineCode([path, ...args]: string[]): boolean {

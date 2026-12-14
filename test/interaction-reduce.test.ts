@@ -72,7 +72,12 @@ const EXPECTED: Record<string, Array<[string, string | number]>> = {
   ],
   compaction: [
     ['user', 'Keep going.'],
-    ['compaction', 'done:42'],
+    ['compaction', 'done:0.867'],
+    ['assistant', 'Picking up where we left off: the parser is ready.'],
+  ],
+  // The summary did not finish, so nothing was summarised and no row says it was.
+  'compaction-unfinished': [
+    ['user', 'Keep going.'],
     ['assistant', 'Picking up where we left off: the parser is ready.'],
   ],
   escalation: [
@@ -83,6 +88,14 @@ const EXPECTED: Record<string, Array<[string, string | number]>> = {
   interrupt: [
     ['user', 'Write a long essay on parsers.'],
     ['assistant', 'Parsers are programs that '],
+  ],
+  // A turn as a reopened conversation replays it: no `assistant` event, so the tool call is what ends the words
+  // before it, and the answer after the tool is a block of its own.
+  'resumed-tools': [
+    ['user', 'The parser drops the last token. Fix it.'],
+    ['assistant', 'Looking at the loop.'],
+    ['tool', 'edit_file:done'],
+    ['assistant', 'Fixed: the loop stopped one token short.'],
   ],
   'watchdog-discard': [
     ['user', "List the parser's error cases."],
@@ -147,6 +160,53 @@ describe('transcript reducer over the desktop stream fixtures', () => {
   });
 });
 
+describe('a compaction the engine never reported finished', () => {
+  const started: Frame[] = [
+    { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'Keep going.' } },
+    { seq: 2, event: { type: 'compacting' } },
+  ];
+  const kinds = (state: TranscriptState) => summarise(state).map(([kind, key]) => `${kind} ${key}`);
+
+  it('shows the summary under way until the engine moves on', () => {
+    expect(kinds(replay(started))).toEqual(['user Keep going.', 'compaction running:']);
+  });
+
+  it('keeps how full the context was when the engine says it compacted: a share, not a count', () => {
+    const state = replay([...started, { seq: 3, event: { type: 'compacted', before: 0.867 } }]);
+    expect(state.blocks[1]).toMatchObject({ kind: 'compaction', state: 'done', before: 0.867 });
+  });
+
+  it('drops the row at the next request: a summary that did not finish summarised nothing', () => {
+    const state = replay([...started, { seq: 3, event: { type: 'request', promptTokens: 900, newTokens: 900 } }]);
+    expect(kinds(state)).toEqual(['user Keep going.']);
+  });
+
+  it('drops the row when the turn ends first, as when it is stopped during the summary', () => {
+    const state = replay([
+      ...started,
+      { seq: 3, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } },
+    ]);
+    expect(kinds(state)).toEqual(['user Keep going.']);
+    expect(state.outcome).toBe('interrupted');
+  });
+
+  it('leaves a finished compaction where it is, at the next request and at the end of the turn', () => {
+    const state = replay([
+      ...started,
+      { seq: 3, event: { type: 'compacted', before: 0.867 } },
+      { seq: 4, event: { type: 'request', promptTokens: 900, newTokens: 900 } },
+      { seq: 5, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done' } },
+    ]);
+    expect(kinds(state)).toEqual(['user Keep going.', 'compaction done:0.867']);
+  });
+
+  it('gives back the same blocks at a request when no compaction is under way', () => {
+    const before = replay([started[0] as Frame]);
+    const after = reduce(before, { seq: 2, event: { type: 'request', promptTokens: 900, newTokens: 900 } });
+    expect(after.blocks).toBe(before.blocks);
+  });
+});
+
 describe('transcript reducer rules', () => {
   it('ignores a duplicate frame', () => {
     const frames = load('text-commit');
@@ -172,6 +232,55 @@ describe('transcript reducer rules', () => {
     const state = replay([frame]);
     expect(state.blocks[0]).toMatchObject({ kind: 'user', text: 'hello' });
     expect(state.hiddenDropped).toBe(1);
+  });
+
+  it('keeps when a message was said: the frame that opened the turn, and the one that finished the answer', () => {
+    const stats = {} as never;
+    const state = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'text', text: 'Hel' } },
+      { seq: 3, at: 3000, event: { type: 'text', text: 'lo.' } },
+      { seq: 4, at: 4000, event: { type: 'assistant', message: { role: 'assistant', content: 'Hello.' }, stats } },
+    ]);
+    expect(state.blocks).toMatchObject([
+      { kind: 'user', text: 'hi', at: 1000 },
+      { kind: 'assistant', text: 'Hello.', at: 4000 },
+    ]);
+    // While the answer streams it carries the time its first words arrived.
+    const streaming = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'text', text: 'Hel' } },
+      { seq: 3, at: 3000, event: { type: 'text', text: 'lo.' } },
+    ]);
+    expect(streaming.blocks[1]).toMatchObject({ kind: 'assistant', streaming: true, at: 2000 });
+  });
+
+  it('starts a new block for text that follows a tool call, as a replayed conversation sends it', () => {
+    // replayFrames sends each saved reply as one text event with no assistant event to close it.
+    const tool = { id: 'c1', name: 'read_file', label: 'a.ts' };
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 'saved-1', input: 'fix it' } },
+      { seq: 2, event: { type: 'text', text: 'Looking.' } },
+      { seq: 3, event: { type: 'tool_start', ...tool } },
+      { seq: 4, event: { type: 'tool_end', ...tool, result: { output: '', summary: 'earlier' }, ms: 0 } },
+      { seq: 5, event: { type: 'text', text: 'Fixed.' } },
+      { seq: 6, controller: { kind: 'turn.ended', turnId: 'saved-1', outcome: 'done' } },
+    ]);
+    expect(summarise(state)).toEqual([
+      ['user', 'fix it'],
+      ['assistant', 'Looking.'],
+      ['tool', 'read_file:done'],
+      ['assistant', 'Fixed.'],
+    ]);
+  });
+
+  it('gives a message no time when its frame carries none (a conversation saved before times were kept)', () => {
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 'saved-1', input: 'hi' } },
+      { seq: 2, event: { type: 'text', text: 'Hello.' } },
+      { seq: 3, controller: { kind: 'turn.ended', turnId: 'saved-1', outcome: 'done' } },
+    ]);
+    for (const block of state.blocks) expect(block).not.toHaveProperty('at');
   });
 
   it('does not mutate its input, even when the input is deeply frozen', () => {

@@ -1,14 +1,38 @@
 import type { AgentEvent } from '../agent/events';
 import type { PlanStep, Risk } from '../tools/registry';
+import type { MapDisplay } from './map';
 
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
  * with any toolkit. `id` is `${turnId}:${seq}` for the frame that created the block, which keeps it stable as the
- * block changes while the turn streams.
+ * block changes while the turn streams. A message's `at` is when it was said, in milliseconds since 1970: the time
+ * of the frame that opened the turn, or of the one that finished the answer (its first words, while it streams). A
+ * message replayed from a conversation saved without times has none.
  */
 export type Block =
-  | { id: string; kind: 'user'; turnId: string; text: string }
-  | { id: string; kind: 'assistant'; turnId: string; text: string; streaming: boolean; toolCalls: string[] }
+  | {
+      id: string;
+      kind: 'user';
+      turnId: string;
+      text: string;
+      at?: number;
+      /**
+       * The message's number among the ones the owner typed, 1 first: what /edit, /delete and session.revise name.
+       * It arrives when the turn ends (turn.ended), once the message is known to be in the conversation. Absent
+       * while the turn runs, for a message that was never stored (a hook blocked it), for a `!` shell run and from
+       * an engine that does not number them.
+       */
+      turn?: number;
+    }
+  | {
+      id: string;
+      kind: 'assistant';
+      turnId: string;
+      text: string;
+      streaming: boolean;
+      toolCalls: string[];
+      at?: number;
+    }
   | { id: string; kind: 'thinking'; turnId: string; text: string; streaming: boolean }
   | {
       id: string;
@@ -22,9 +46,12 @@ export type Block =
       progress?: string;
       ms?: number;
       summary?: string;
+      /** The places or route a finished call found, checked by readMapDisplay; the page draws it under the row. */
+      map?: MapDisplay;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   | { id: string; kind: 'notice'; turnId: string; text: string; ends: boolean }
+  /** `before` is the share of the usable context in use when the summary started (0.867 is 87%), not a count. */
   | { id: string; kind: 'compaction'; turnId: string; state: 'running' | 'done'; before?: number }
   | { id: string; kind: 'escalation'; turnId: string; from: string; to: string; reason: string }
   | {
@@ -50,7 +77,7 @@ export type Block =
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
   | { kind: 'turn.started'; turnId: string; input: string }
-  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error' }
+  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number }
   | {
       kind: 'approval.requested';
       decisionId: string;
@@ -68,8 +95,11 @@ export type ControllerLine =
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 
-/** One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted. */
-export type Frame = { seq: number; event: AgentEvent } | { seq: number; controller: ControllerLine };
+/**
+ * One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted; `at` is
+ * when the line happened (milliseconds since 1970), when the engine said.
+ */
+export type Frame = { seq: number; at?: number } & ({ event: AgentEvent } | { controller: ControllerLine });
 
 /** The whole transcript as the reducer folds it. Immutable: every change returns a new state. */
 export interface TranscriptState {

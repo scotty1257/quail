@@ -2,26 +2,35 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { foldsActivity, hasRunningActivity } from '../activity';
 import { answerError } from '../approval';
+import { BUSY_HOLD_MS, busyLineState } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
+import { sentImages } from '../sent';
+import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
+import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
-import { BusyLine } from './BusyLine';
+import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
+import { ContextMeter } from './ContextMeter';
+import type { MessageAction } from './MessageActions';
+import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
+import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
-import { type Answer, Transcript } from './Transcript';
+import { type Answer, type MessageBlock, Transcript } from './Transcript';
 import { ViewerPane } from './Viewer';
 
 /**
- * One conversation: the transcript, the composer and the status line. ChatLayout follows new output only while the
- * reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
+ * One conversation: the egg in the corner, then the transcript, the composer and the status line. ChatLayout follows
+ * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
 export function Conversation({
   connection,
@@ -42,6 +51,8 @@ export function Conversation({
   );
   const [error, setError] = useState<string>();
   const [showOutput, setShowOutput] = useState(false);
+  const [pickingModel, setPickingModel] = useState(false);
+  const closeModelPicker = useCallback(() => setPickingModel(false), []);
 
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
   const effectSeq = useRef(conversations.get(sessionId)?.lastSeq ?? 0);
@@ -70,97 +81,166 @@ export function Conversation({
       .catch((e: Error) =>
         setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message)),
       );
+  const request: ShareRequest = (method, params) => connection.request(method, params);
+  // An answer is shared under the conversation's title and model, as /copy html writes them.
+  const source = { title: state.status.title, model: state.status.model || undefined };
+  // What a message offers after Copy: an answer can be shared; the owner's own words only copied.
+  const actionsFor = (message: MessageBlock): MessageAction[] =>
+    message.kind === 'assistant'
+      ? [
+          {
+            id: 'share',
+            render: () => (
+              <ShareMenu
+                what="answer"
+                target={answerTarget(message.text, source)}
+                version={message.text}
+                onError={setError}
+              />
+            ),
+          },
+        ]
+      : [];
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
-  const busyLine = state.status.busy && !approvalWaiting && <BusyLine turn={turns} />;
+  const fold = foldsActivity(state.status.mode);
+  const busy = busyLineState({
+    busy: state.status.busy,
+    approvalWaiting,
+    awaiting: state.awaiting,
+    activityRunning: fold && hasRunningActivity(blocks, state.status.busy),
+    blocks,
+  });
+  const busyLine =
+    busy === 'shown' ? (
+      <BusyLine turn={turns} />
+    ) : (
+      busy === 'held' && (
+        <Held ms={BUSY_HOLD_MS}>
+          <BusyLine turn={turns} />
+        </Held>
+      )
+    );
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   const chat = (
-    <div className="conversation">
-      <ChatLayout
-        composer={
-          <div className="dock">
-            <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-            {state.prompt && (
-              <PromptDialog
-                prompt={state.prompt}
-                onAnswer={(value) =>
-                  void connection
-                    .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
-                    .catch(() => {})
-                }
-              />
-            )}
-            <Composer
-              connection={connection}
-              sessionId={sessionId}
-              busy={state.status.busy}
-              queue={state.queue}
-              onError={setError}
-              footer={
-                <StatusBar
-                  status={state.status}
-                  context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
-                  approvalWaiting={approvalWaiting}
-                  onPickModel={() =>
+    <div className="chat-area">
+      <ChatCorner>
+        <ContextMeter
+          used={state.status.contextUsed}
+          limit={state.status.contextLimit}
+          compactAt={state.status.contextCompactAt}
+        />
+        {blocks.length > 0 && (
+          <ShareMenu
+            what="conversation"
+            target={conversationTarget(request, sessionId)}
+            version={state?.lastSeq}
+            busy={state?.status.busy}
+            onError={setError}
+          />
+        )}
+      </ChatCorner>
+      <div className="conversation">
+        <ChatLayout
+          composer={
+            <div className="dock">
+              <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+              {state.prompt && (
+                <PromptDialog
+                  prompt={state.prompt}
+                  onAnswer={(value) =>
                     void connection
-                      .request('command.invoke', { sessionId, line: '/model' })
-                      .catch((e: Error) => setError(e.message))
-                  }
-                  onToggleAuto={() =>
-                    void connection
-                      .request('session.setAuto', { sessionId, auto: !state.status.auto })
-                      .catch((e: Error) => setError(e.message))
+                      .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
+                      .catch(() => {})
                   }
                 />
-              }
-            />
-          </div>
-        }
-        emptyState={
-          <>
-            <EmptyConversation
-              version={connection.engineVersion}
-              mode={state.status.mode}
-              model={state.status.model || undefined}
-              cwd={state.status.cwd}
-              onPick={(text) => setDraft(text)}
-            />
-            {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
-            {busyLine}
-          </>
-        }
-      >
-        {!empty && (
-          <Followed>
-            <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
-            {busyLine}
-            {state.outputs.map((markdown, i) => (
-              <Card key={i} className="command-output">
-                <Markdown text={markdown} />
-              </Card>
-            ))}
-            {showOutput && (
-              <Card className="command-output" role="region" aria-label="Last tool output">
-                {state.lastOutput ? (
-                  <>
+              )}
+              <SessionModelPicker
+                connection={connection}
+                sessionId={sessionId}
+                current={state.status.model}
+                open={pickingModel}
+                blocked={state.prompt !== undefined}
+                onClose={closeModelPicker}
+                onError={setError}
+              />
+              <Composer
+                connection={connection}
+                sessionId={sessionId}
+                busy={state.status.busy}
+                queue={state.queue}
+                onError={setError}
+                footer={
+                  <StatusBar
+                    status={state.status}
+                    approvalWaiting={approvalWaiting}
+                    // A command's question is in the way: the picker waits until it is answered.
+                    onPickModel={() => setPickingModel(!state.prompt)}
+                    onToggleAuto={() =>
+                      void connection
+                        .request('session.setAuto', { sessionId, auto: !state.status.auto })
+                        .catch((e: Error) => setError(e.message))
+                    }
+                  />
+                }
+              />
+            </div>
+          }
+          emptyState={
+            <>
+              <EmptyConversation
+                version={connection.engineVersion}
+                mode={state.status.mode}
+                model={state.status.model || undefined}
+                cwd={state.status.cwd}
+                onPick={(text) => setDraft(text)}
+              />
+              {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
+              {busyLine}
+            </>
+          }
+        >
+          {!empty && (
+            <Followed>
+              <Transcript
+                blocks={blocks}
+                onAnswer={answer}
+                lastOutput={state.lastOutput}
+                fold={fold}
+                live={state.status.busy}
+                actionsFor={actionsFor}
+                onError={setError}
+                sentImages={sentImages(sessionId, blocks)}
+              />
+              {busyLine}
+              {state.outputs.map((markdown, i) => (
+                <Card key={i} className="command-output">
+                  <Markdown text={markdown} />
+                </Card>
+              ))}
+              {showOutput && (
+                <Card className="command-output" role="region" aria-label="Last tool output">
+                  {state.lastOutput ? (
+                    <>
+                      <Text as="p" type="supporting">
+                        {state.lastOutput.name} {state.lastOutput.label}
+                      </Text>
+                      <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
+                    </>
+                  ) : (
                     <Text as="p" type="supporting">
-                      {state.lastOutput.name} {state.lastOutput.label}
+                      No tool has run in this conversation yet.
                     </Text>
-                    <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
-                  </>
-                ) : (
-                  <Text as="p" type="supporting">
-                    No tool has run in this conversation yet.
-                  </Text>
-                )}
-                <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
-              </Card>
-            )}
-          </Followed>
-        )}
-      </ChatLayout>
+                  )}
+                  <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
+                </Card>
+              )}
+            </Followed>
+          )}
+        </ChatLayout>
+      </div>
     </div>
   );
   // The 3D viewer sits beside the transcript while the conversation has a part open, and is gone otherwise.
@@ -189,12 +269,7 @@ function clientEffect(f: EventFrame, onOpen?: (surface: string, arg?: string) =>
   const effect = f.controller;
   if (effect.effect === 'copy' && effect.text !== undefined) void navigator.clipboard?.writeText(effect.text);
   if (effect.effect === 'save' && effect.text !== undefined) {
-    const url = URL.createObjectURL(new Blob([effect.text], { type: 'text/markdown' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = effect.name ?? 'quail.md';
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadFile(savedFile({ name: effect.name, mime: effect.mime, text: effect.text }));
   }
   if (effect.effect === 'open' && effect.surface) onOpen?.(effect.surface, effect.arg);
 }

@@ -103,6 +103,7 @@ Classifications:
 | config:models.code | config | models.code |  |
 | config:models.fast | config | models.fast |  |
 | config:models.heavy | config | models.heavy |  |
+| config:models.work | config | models.work |  |
 | config:permissions.askNetworkAfterSecrets | config | permissions.askNetworkAfterSecrets |  |
 | config:sandbox | config | sandbox |  |
 | config:startOllama | config | startOllama |  |
@@ -113,6 +114,7 @@ Classifications:
 | config:think.ask | config | think.ask |  |
 | config:think.chat | config | think.chat |  |
 | config:think.code | config | think.code |  |
+| config:think.work | config | think.work |  |
 | config:tools.surface | config | tools.surface |  |
 | config:ui.background | config | ui.background |  |
 | config:ui.fullscreen | config | ui.fullscreen |  |
@@ -172,6 +174,7 @@ Classifications:
 | flag:--vision | flag | --vision |  |
 | flag:--worktree | flag | --worktree |  |
 | session-command:today | session-command | today |  |
+| session-command:work | session-command | work |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
@@ -180,8 +183,10 @@ Classifications:
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
+| slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) |  |
 | slash:/doctor | slash | check Ollama, models, config, git, sandbox and terminal |  |
+| slash:/edit | slash | put a message you sent back in the prompt to change and send again: /edit [n] |  |
 | slash:/exit | slash | quit |  |
 | slash:/export | slash | save this conversation as Markdown, or as a web page to send: /export html [path] |  |
 | slash:/heavy | slash | toggle the heavy model for hard problems |  |
@@ -207,6 +212,7 @@ Classifications:
 | slash:/undo | slash | revert the last file change |  |
 | slash:/view3d | slash | open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open |  |
 | slash:/web | slash | web grounding: off → auto → always |  |
+| slash:/work | slash | switch this conversation to work mode (documents and research in this folder) |  |
 | tool:ask:calculate | tool | calculate |  |
 | tool:ask:fetch_url | tool | fetch_url |  |
 | tool:ask:location | tool | location |  |
@@ -248,6 +254,17 @@ Classifications:
 | tool:code:view3d | tool | view3d |  |
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
+| tool:work:calculate | tool | calculate |  |
+| tool:work:edit_file | tool | edit_file |  |
+| tool:work:fetch_url | tool | fetch_url |  |
+| tool:work:grep | tool | grep |  |
+| tool:work:jobs | tool | jobs |  |
+| tool:work:list_dir | tool | list_dir |  |
+| tool:work:now | tool | now |  |
+| tool:work:read_file | tool | read_file |  |
+| tool:work:run_command | tool | run_command |  |
+| tool:work:web_search | tool | web_search |  |
+| tool:work:write_file | tool | write_file |  |
 
 # In the browser
 
@@ -273,7 +290,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:help | cli | /help, and the command list / opens in the composer |
 | cli:memories | cli | Memory page |
 | cli:memory | cli | Memory page |
-| cli:models | cli | /model lists the models the engine can use |
+| cli:models | cli | The model picker lists the models the engine can use, with lab, place and price |
 | cli:remote | cli | The Mac side of a device link; the browser approves it at /approve |
 | cli:sessions | cli | Conversations page |
 | cli:settings | cli | Settings page |
@@ -296,12 +313,14 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:models.code | config | Settings page, generated from config.fields |
 | config:models.fast | config | Settings page, generated from config.fields |
 | config:models.heavy | config | Settings page, generated from config.fields |
+| config:models.work | config | Settings page, generated from config.fields |
 | config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
 | config:telemetry | config | Settings page, generated from config.fields |
 | config:telemetryDays | config | Settings page, generated from config.fields |
 | config:think.ask | config | Settings page, generated from config.fields |
 | config:think.chat | config | Settings page, generated from config.fields |
 | config:think.code | config | Settings page, generated from config.fields |
+| config:think.work | config | Settings page, generated from config.fields |
 | config:tools.surface | config | Settings page, generated from config.fields |
 | config:ui.notify | config | Settings page, generated from config.fields |
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
@@ -327,10 +346,10 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--days | flag | Health page: the last 7 days |
 | flag:--deny | flag | /permissions in the composer |
 | flag:--help | flag | /help in the composer |
-| flag:--model | flag | /model in the composer |
+| flag:--model | flag | Home: the Model picker in the composer, before Mode |
 | flag:--no-think | flag | /think in the composer |
 | flag:--plan | flag | /plan in the composer |
-| flag:--refresh | flag | /model fetches the current model list each time |
+| flag:--refresh | flag | The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies |
 | flag:--resume | flag | Conversations page |
 | flag:--think | flag | /think in the composer |
 | flag:--version | flag | Health page: the checks name the version |
@@ -338,6 +357,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | session-command:chat | session-command | Home: Chat |
 | session-command:code | session-command | Home: Code |
 | session-command:today | session-command | Home: Today's briefing |
+| session-command:work | session-command | Home: Work |
 | slash:/agents | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/auto | slash | Auto switch in the status line |
 | slash:/chat | slash | Type it in the composer; the hub runs it and shows its output |
@@ -347,6 +367,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/config | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/context | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/delete | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/diff | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/doctor | slash | Health page, and /doctor in the composer |
 | slash:/exit | slash | /exit leaves the conversation for the home page |
@@ -356,7 +377,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/mcp | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/memory | slash | Memory page, and /memory in the composer |
-| slash:/model | slash | /model opens a pick list of models |
+| slash:/model | slash | The model picker: the status line's model button, or /model for a plain list |
 | slash:/output | slash | /output shows the last tool's full output under the transcript |
 | slash:/perf | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/permissions | slash | Type it in the composer; the hub runs it and shows its output |
@@ -373,6 +394,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/undo | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/view3d | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/web | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/work | slash | Type it in the composer; the hub runs it and shows its output |
 
 ## web: engine-only
 
@@ -421,6 +443,17 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:view3d | tool |  |
 | tool:code:web_search | tool |  |
 | tool:code:write_file | tool |  |
+| tool:work:calculate | tool |  |
+| tool:work:edit_file | tool |  |
+| tool:work:fetch_url | tool |  |
+| tool:work:grep | tool |  |
+| tool:work:jobs | tool |  |
+| tool:work:list_dir | tool |  |
+| tool:work:now | tool |  |
+| tool:work:read_file | tool |  |
+| tool:work:run_command | tool |  |
+| tool:work:web_search | tool |  |
+| tool:work:write_file | tool |  |
 
 ## web: not-in-browser
 
@@ -479,6 +512,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/edit | slash | issue #172's web item |
 | slash:/say | slash | Reads answers aloud with macOS say, on the machine quail runs on. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |

@@ -9,6 +9,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import { Markdown } from '../markdown';
 import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
+import { NothingYet } from './Nest';
 import {
   ErrorLine,
   LoadError,
@@ -94,9 +95,7 @@ export function MemoryView({
           </dl>
         </Section>
       )}
-      {memories.length === 0 && (
-        <Text type="supporting">Nothing remembered yet. Add a fact, or just talk to Quail.</Text>
-      )}
+      {memories.length === 0 && <NothingYet text="Nothing remembered yet. Add a fact, or just talk to Quail." />}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
         if (!facts.length) return null;

@@ -11,6 +11,7 @@ import {
   readModelList,
   singleModelMessage,
 } from './llamastart';
+import { isQwen4Arch, QWEN4_SAMPLING, type RecommendedSampling } from './sampling';
 
 /**
  * The models in `[local] models`, the folder quail's llama-server serves in router mode (`--models-dir`). One server
@@ -166,6 +167,31 @@ export function noFlashAttnModelIds(dir: string): string[] {
     .map((m) => m.id);
 }
 
+/**
+ * The ids of the Qwen4 models in the folder, which get their load and sampling keys in the models preset
+ * (QWEN4_PRESET_LINES). Reads each model's header from disk, not the whole file.
+ */
+export function qwen4ModelIds(dir: string): string[] {
+  return scanModelsDir(dir)
+    .filter((m) => m.path && isQwen4Arch(ggufArchitecture(m.path)))
+    .map((m) => m.id);
+}
+
+/**
+ * The sampling a request to `model` should carry, for a model that has a recommendation: a Qwen4 GGUF on quail's
+ * own llama-server, whose settings differ with thinking. Undefined for every other model, which keeps the
+ * `[temperature]` of its mode and the server's defaults. The model is told by its file's architecture, not its
+ * folder's name, so a renamed folder still counts and a model merely named after Qwen4 does not.
+ */
+export function localSampling(config: Config, model: string, think: boolean): RecommendedSampling | undefined {
+  const local = managedLocal(config, model);
+  if (!local) return undefined;
+  const id = model.slice('local/'.length);
+  const path = scanModelsDir(modelsFolderPath(local)).find((m) => m.id === id)?.path;
+  if (!path || !isQwen4Arch(ggufArchitecture(path))) return undefined;
+  return think ? QWEN4_SAMPLING.thinking : QWEN4_SAMPLING.direct;
+}
+
 type RouterEntry = ModelListEntry;
 
 /**
@@ -264,17 +290,24 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
   if (missing) throw new Error(missing);
   if (statusOf(list.find((e) => e.id === id)!) === 'loaded') return;
   // "model is already running" (another quail asked first) is fine: the wait below sees it through.
-  await fetch(`http://127.0.0.1:${local.port}/models/load`, {
+  const accepted = await fetch(`http://127.0.0.1:${local.port}/models/load`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: id }),
     signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
   })
-    .then((r) => r.body?.cancel())
-    .catch(() => {});
+    .then(async (r) => {
+      await r.body?.cancel();
+      return r.ok;
+    })
+    .catch(() => false);
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? 180_000;
-  let seenLoading = false;
+  // The router answers 200 only once it has marked the model as loading (llama.cpp's server_models::load), so the
+  // load counts as seen from then on. Waiting for a poll to see it missed a model that finished loading and was
+  // evicted for another within one poll, and the wait then ran to the timeout (#190). The router never evicts a model
+  // that is still loading, so on a large model this is rare; it is what made the test miss on a busy Mac.
+  let seenLoading = accepted;
   while (Date.now() - started < timeoutMs) {
     o.signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, o.pollMs ?? 500));

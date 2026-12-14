@@ -4,19 +4,33 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
-import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Plus, X } from 'lucide-react';
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { type Attachment, attachmentFrom, dataUrl, imageRoom, type Picture } from '../attachment';
 import {
   type CommandEntry,
   type ComposerTarget,
   commandMatches,
   composerKey,
   composerPlaceholder,
+  deliverLine,
   holdFocus,
   mentionAt,
-  submitLine,
+  recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
 import { receiveDraft, subscribeDraft } from '../draft';
+import { recalledSent } from '../sent';
+import { ImageViewer } from './ImageViewer';
 
 interface Suggestion {
   value: string;
@@ -48,10 +62,108 @@ function readImage(file: File): Promise<string> {
   });
 }
 
+/** What a key does on a focused thumbnail: Delete and Backspace remove the image, as they would a character. */
+export function thumbnailKey(key: string): 'remove' | undefined {
+  if (key === 'Delete' || key === 'Backspace') return 'remove';
+  return undefined;
+}
+
+/**
+ * The files the picker was given, taken out of it: the picker is emptied, so choosing the same file again (after
+ * removing it, or to attach it twice) still reports a change.
+ */
+export function takeFiles(input: { files: FileList | File[] | null; value: string }): File[] {
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  return files;
+}
+
+/**
+ * What a thumbnail shows: the image, or, when the browser cannot draw it (a HEIC photo in Chrome), its file name in a
+ * small tile, so the image is still there to open and remove instead of collapsing to nothing. `failed` is the source
+ * that last failed to load: only those bytes are a tile, so an image an edit replaced is tried again. `onBroken` is
+ * called when the image fails to load.
+ */
+export function ThumbnailFace({
+  name,
+  src,
+  failed,
+  onBroken,
+}: {
+  name: string;
+  src: string;
+  failed: string | undefined;
+  onBroken: () => void;
+}): ReactNode {
+  if (failed === src) return <span className="attachment-name">{name}</span>;
+  return <img src={src} alt="" onError={onBroken} />;
+}
+
+/** A thumbnail that remembers which bytes failed to load (ThumbnailFace decides what that means). */
+function Thumbnail({ image }: { image: Attachment }): ReactNode {
+  const src = dataUrl(image);
+  const [failed, setFailed] = useState<string>();
+  return <ThumbnailFace name={image.name} src={src} failed={failed} onBroken={() => setFailed(src)} />;
+}
+
+/**
+ * The images attached to the message being written. Each is two buttons: the thumbnail opens the image in the viewer,
+ * and a small one at its corner removes it. Delete or Backspace on a focused thumbnail removes it too.
+ */
+export function Attachments({
+  attachments,
+  onOpen,
+  onRemove,
+}: {
+  attachments: Attachment[];
+  onOpen: (id: string) => void;
+  onRemove: (id: string) => void;
+}): ReactNode {
+  if (!attachments.length) return null;
+  return (
+    <ul className="attachments" aria-label="Attached images">
+      {attachments.map((a) => (
+        <li key={a.id} className="attachment">
+          <button
+            type="button"
+            className="attachment-open"
+            aria-label={`Open ${a.name}`}
+            // The mark on an edited image is its description, so the keyboard hears it with the button.
+            aria-describedby={a.edited ? `${a.id}-edited` : undefined}
+            data-attachment={a.id}
+            onClick={() => onOpen(a.id)}
+            onKeyDown={(e) => {
+              if (thumbnailKey(e.key) !== 'remove') return;
+              e.preventDefault();
+              onRemove(a.id);
+            }}
+          >
+            <Thumbnail image={a} />
+          </button>
+          <button
+            type="button"
+            className="attachment-remove"
+            aria-label={`Remove ${a.name}`}
+            onClick={() => onRemove(a.id)}
+          >
+            <X aria-hidden="true" />
+          </button>
+          {a.edited && (
+            <span id={`${a.id}-edited`} className="attachment-edited">
+              Edited
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
- * images come in by paste, drop or the picker. Stop interrupts the turn.
+ * images come in by paste, drop or the plus at the left of the box, which opens the picker. An attached image opens in
+ * the viewer, where it can be marked up before it is sent (ImageViewer). Stop interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder), and `onSend` takes each line in place of the conversation's own request. A conversation's
@@ -84,7 +196,19 @@ export function Composer({
   onDraftChange?: (text: string, images: string[]) => void;
 }): ReactNode {
   const [text, setText] = useState('');
-  const [images, setImages] = useState<string[]>([]);
+  // What is attached, with each image's name and type; `images` is the same list as the bare base64 the engine takes.
+  const [attached, setAttached] = useState<Attachment[]>([]);
+  const images = useMemo(() => attached.map((a) => a.data), [attached]);
+  /** Adds images that came as bare base64 (a draft from home, a failed send coming back), named by their place. */
+  const addData = (data: string[], where: 'start' | 'end') =>
+    setAttached((now) => {
+      const made = data.map((d, i) => attachmentFrom(d, (where === 'end' ? now.length : 0) + i));
+      return where === 'end' ? [...now, ...made] : [...made, ...now];
+    });
+  /** The attachment open in the viewer, by id. */
+  const [viewing, setViewing] = useState<string>();
+  const viewed = attached.find((a) => a.id === viewing);
+  const drawer = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<'none' | 'commands' | 'files'>('none');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
@@ -104,7 +228,7 @@ export function Composer({
       receiveDraft(sessionId, {
         fill: (draft) => {
           setText(draft.text);
-          if (draft.images.length) setImages((now) => [...now, ...draft.images]);
+          if (draft.images.length) addData(draft.images, 'end');
           area.current?.focus();
         },
         send: (draft) => {
@@ -159,31 +283,59 @@ export function Composer({
     const line = text.trim();
     if (!line || held) return;
     setText('');
-    setImages([]);
+    setAttached([]);
     setMenu('none');
     await deliver(line, images, queued);
   }
 
   /** Sends a line and its images; when that fails, both go back in the box and onError says why. */
   async function deliver(line: string, sent: string[], queued: boolean) {
-    await submitLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
+    await deliverLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
       setText(back.text);
-      setImages((now) => [...back.images, ...now]);
+      addData(back.images, 'start');
       onError(message);
     });
   }
 
   async function recall() {
     if (!sessionId) return;
-    const r = await connection.request('queue.recall', { sessionId }).catch(() => undefined);
-    if (typeof r?.text === 'string') setText(r.text);
+    const back = recalledFrom(await connection.request('queue.recall', { sessionId }).catch(() => undefined));
+    if (!back) return;
+    // The message will not show now, so its images are not on their way to it; they come back to the box.
+    recalledSent(sessionId, back.text, back.images);
+    setText(back.text);
+    if (back.images.length) addData(back.images, 'start');
   }
 
   async function addImages(files: Iterable<File>) {
     const pictures = [...files].filter((f) => f.type.startsWith('image/'));
     if (!pictures.length || held) return;
     const read = await Promise.all(pictures.map(readImage));
-    setImages((now) => [...now, ...read]);
+    setAttached((now) => [
+      ...now,
+      ...read.map((data, i) => attachmentFrom(data, now.length + i, pictures[i].name, pictures[i].type)),
+    ]);
+  }
+
+  /** Closes the viewer and gives the keyboard back to the thumbnail it was opened from, when that is still there. */
+  function closeViewer(id = viewing) {
+    setViewing(undefined);
+    requestAnimationFrame(() => {
+      const thumbnail = drawer.current?.querySelector<HTMLElement>(`[data-attachment="${id}"]`);
+      (thumbnail ?? area.current)?.focus();
+    });
+  }
+
+  function removeAttachment(id: string) {
+    setAttached((now) => now.filter((a) => a.id !== id));
+    // Its buttons are gone with it; the message box is where the owner was.
+    area.current?.focus();
+  }
+
+  /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
+  function replaceAttachment(id: string, edited: Picture) {
+    setAttached((now) => now.map((a) => (a.id === id ? { ...edited, id, edited: true } : a)));
+    closeViewer(id);
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -263,42 +415,30 @@ export function Composer({
         elevation="none"
         placeholder={placeholder}
         drawer={
-          images.length > 0 && (
-            <div className="attachments">
-              {images.map((img, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className="attachment"
-                  onClick={() => setImages(images.filter((_, j) => j !== i))}
-                >
-                  <img src={`data:image/*;base64,${img}`} alt={`Attachment ${i + 1}, select to remove`} />
-                </button>
-              ))}
+          attached.length > 0 && (
+            <div ref={drawer} className="attachment-drawer">
+              <Attachments attachments={attached} onOpen={setViewing} onRemove={removeAttachment} />
             </div>
           )
         }
-        sendActions={
-          <>
+        input={
+          // One row: the plus at its left edge, on the box's last line as the box grows, then the box.
+          <div className="composer-row">
             <input
               ref={picker}
               type="file"
               accept="image/*"
               multiple
               hidden
-              onChange={(e) => void addImages(e.target.files ?? [])}
+              onChange={(e) => void addImages(takeFiles(e.target))}
             />
             <IconButton
               variant="ghost"
               label="Attach an image"
-              icon={<Icon icon="upload" />}
+              icon={<Icon icon={Plus} />}
               isDisabled={held}
               onClick={() => picker.current?.click()}
             />
-          </>
-        }
-        input={
-          <>
             {/* A label element rather than aria-label, so the box is named the way every other field is. */}
             <label htmlFor={areaId} className="sr-only">
               Message
@@ -326,10 +466,19 @@ export function Composer({
                 }
               }}
             />
-          </>
+          </div>
         }
         footerActions={footer}
       />
+      {viewed && (
+        <ImageViewer
+          image={viewed}
+          onClose={() => closeViewer()}
+          onSave={(edited) => replaceAttachment(viewed.id, edited)}
+          // What the message's frame has left for this image beside the others attached.
+          room={imageRoom(attached.filter((a) => a.id !== viewed.id).map((a) => a.data))}
+        />
+      )}
     </div>
   );
 }

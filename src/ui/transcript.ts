@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
-import { replayedCall } from '../interaction/replay';
+import { replayedCall, storedMaps } from '../interaction/replay';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
@@ -41,26 +41,28 @@ let nextId = 1;
 
 /**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
- * notice, user messages without their injected context, and tool calls as lines whose output isn't kept.
+ * notice, user messages without their injected context, and tool calls as lines whose output isn't kept (a place
+ * result's map is, so its Maps link shows again).
  */
 export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: number): NewItem[] {
   const out: NewItem[] = [];
   const byName = new Map(s.tools.map((t) => [t.name, t]));
-  for (const m of s.messages) {
+  for (const [index, m] of s.messages.entries()) {
     if (m.role === 'user' && isHarnessMessage(m.content))
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {
       if (m.content.trim())
         out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
-      for (const raw of m.tool_calls ?? []) {
+      const maps = storedMaps(s.messages, index);
+      for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         const call = replayedCall(raw, byName);
         out.push({
           kind: 'tool',
           name: call.name,
           label: call.label,
           risk: call.risk,
-          result: { output: '', summary: 'earlier' },
+          result: { output: '', summary: 'earlier', ...(maps[k] ? { map: maps[k] } : {}) },
           ms: 0,
         });
       }

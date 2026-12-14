@@ -5,9 +5,10 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { isRouterList } from './llm/llamaserver';
 import { localBaseUrl } from './llm/providers';
-import { mtpModelIds, noFlashAttnModelIds } from './localmodels';
+import { mtpModelIds, noFlashAttnModelIds, qwen4ModelIds } from './localmodels';
 import { configPath, dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
+import { QWEN4_PRESET_LINES } from './sampling';
 
 /**
  * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the models folder, the port
@@ -159,6 +160,8 @@ export interface ModelsPreset {
   mtpIds: string[];
   /** Models whose architecture Metal has no flash-attention kernel for (NO_FLASH_ATTN_ARCHS, src/localmodels.ts). */
   noFlashAttnIds: string[];
+  /** Qwen4 models, which get QWEN4_PRESET_LINES: on-demand embeddings and the recommended sampling defaults. */
+  qwen4Ids: string[];
 }
 
 /**
@@ -172,13 +175,14 @@ export interface ModelsPreset {
  * 20–23 tok/s and Ornith-1.5-35B-A3B from 85 to 88–108, prefill unchanged; draft length 2 was slower and 4 no better,
  * so llama.cpp's default of 3 stays.
  */
-export function modelsPresetIni({ flashAttn, mtpIds, noFlashAttnIds }: ModelsPreset): string | undefined {
+export function modelsPresetIni({ flashAttn, mtpIds, noFlashAttnIds, qwen4Ids }: ModelsPreset): string | undefined {
   const keys = new Map<string, string[]>();
   const add = (id: string, line: string) => {
     if (iniSafe(id)) keys.set(id, [...(keys.get(id) ?? []), line]);
   };
   for (const id of mtpIds) add(id, 'spec-type = draft-mtp');
   if (flashAttn) for (const id of noFlashAttnIds) add(id, 'flash-attn = off');
+  for (const id of qwen4Ids) for (const line of QWEN4_PRESET_LINES) add(id, line);
   const sections = [...keys].map(([id, lines]) => `[${id}]\n${lines.join('\n')}\n`);
   if (flashAttn) sections.unshift('[*]\nflash-attn = on\n');
   return sections.length ? sections.join('\n') : undefined;
@@ -201,6 +205,7 @@ function writeModelsPreset(local: LocalServer): string | undefined {
     flashAttn,
     mtpIds: choosesSpecType(local.args) ? [] : mtpModelIds(dir),
     noFlashAttnIds: flashAttn ? noFlashAttnModelIds(dir) : [],
+    qwen4Ids: qwen4ModelIds(dir),
   });
   if (!ini) return undefined;
   const path = join(dataDir(), 'llama-models.ini');

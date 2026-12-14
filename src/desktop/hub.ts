@@ -3,7 +3,7 @@ import type { Config } from '../config';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type DataContext, isDataRequest, serveData } from './data';
-import { type HostInfo, SessionHost } from './host';
+import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 
@@ -40,6 +40,8 @@ export interface HubOptions {
   idleCloseMs?: number;
   /** Reads an answer aloud after /say, in every conversation (see HostOptions.speak). Only the desktop engine passes it. */
   speak?: (markdown: string) => void;
+  /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
+  offeredModels?: HostOptions['offeredModels'];
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -123,16 +125,21 @@ export class SessionHub {
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations being reopened from their save, so a second attach waits for the same one. */
-  private readonly reopening = new Map<string, Promise<Conversation | undefined>>();
+  private readonly reopening = new Map<string, Promise<Reopened>>();
+  /** Saved conversations an open is resuming, until its host has replied; a second open of one waits, then joins. */
+  private readonly resuming = new Map<string, Promise<void>>();
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
 
   /** Passed to every host this hub builds; undefined on the cloud engine, which has no voice. */
   private readonly speak?: (markdown: string) => void;
+  /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
+  private readonly offeredModels?: HostOptions['offeredModels'];
 
   constructor(o: HubOptions) {
     this.config = o.config;
     this.speak = o.speak;
+    this.offeredModels = o.offeredModels;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -185,6 +192,9 @@ export class SessionHub {
     try {
       await this.route(client, frame);
     } catch (e) {
+      // A conversation whose saved messages cannot be read (session.attach, session.open with continue): the store's
+      // own sentence, alone. It is not opened, and the reply is never the parser's words or "no such conversation".
+      if (e instanceof store.DamagedSession) return reply(client, frame.requestId, 'unavailable', e.message);
       reply(client, frame.requestId, 'unavailable', `The server could not finish that: ${messageOf(e)}`);
     }
   }
@@ -264,6 +274,9 @@ export class SessionHub {
     // Resuming or continuing a conversation that is running joins it: a second engine on one session would overwrite
     // its save.
     const resume = this.sessionToResume(frame.params);
+    // Another open is resuming the same saved conversation and its host has not replied yet (it may be waiting on
+    // the model list): wait for it, then join what it opened. Opening alongside it would start a second engine.
+    while (resume && this.resuming.has(resume)) await this.resuming.get(resume);
     if (resume && (this.conversations.has(resume) || this.reopening.has(resume))) {
       return this.attachTo(client, {
         kind: 'request',
@@ -276,16 +289,26 @@ export class SessionHub {
     this.opening.add(host);
     // The session continue found goes on as resume, so the host opens the very one this checked was not running.
     const params = resume ? { ...frame.params, resume } : frame.params;
-    await host.handle(this.renamed(client, { ...frame, params }));
-    this.opening.delete(host);
+    const handled = host.handle(this.renamed(client, { ...frame, params }));
+    if (resume) this.resuming.set(resume, handled);
+    try {
+      await handled;
+    } finally {
+      this.opening.delete(host);
+      if (resume) this.resuming.delete(resume);
+    }
   }
 
   /**
-   * The saved session an open names: its resume id, or with continue the folder's latest one. The lookup uses the
-   * folder exactly as the client sent it, as the host's own continue lookup does, so both find the same session.
+   * The saved session an open names, by its whole id: the one its resume id stands for, or with continue the
+   * folder's latest one. The hub keeps its running conversations by whole id, so the start of an id is resolved
+   * here, before anything is looked up by it. Left as it came, it matched no running conversation, a second engine
+   * was started for one that was running, and the first engine's clients stopped hearing from it. An id that
+   * stands for no saved session is passed on for the host to refuse. The continue lookup uses the folder exactly as
+   * the client sent it, as the host's own does, so both find the same session.
    */
   private sessionToResume(params: Extract<RequestFrame, { method: 'session.open' }>['params']): string | undefined {
-    if (params.resume !== undefined) return params.resume;
+    if (params.resume !== undefined) return store.sessionIdFor(params.resume) ?? params.resume;
     if (!params.continue) return undefined;
     return store.latestSession(params.mode, params.cwd)?.id;
   }
@@ -306,6 +329,7 @@ export class SessionHub {
     const host = new SessionHost({
       config: this.config,
       ...(this.speak ? { speak: this.speak } : {}),
+      ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       viewers: () => conversation?.clients.size ?? 0,
       send: (frame) => {
         if (frame.kind === 'reply') {
@@ -338,20 +362,20 @@ export class SessionHub {
     if (!conversation) {
       // Two tabs reattaching at once after a restart share one reopen, so one engine serves the conversation.
       const pending = this.reopening.get(sessionId);
-      if (pending) conversation = await pending;
+      let outcome: Reopened;
+      if (pending) outcome = await pending;
       else {
         const opening = this.reopen(sessionId);
         this.reopening.set(sessionId, opening);
         try {
-          conversation = await opening;
+          outcome = await opening;
         } finally {
           this.reopening.delete(sessionId);
         }
-        reopened = conversation !== undefined;
+        reopened = 'conversation' in outcome;
       }
-    }
-    if (!conversation) {
-      return reply(client, frame.requestId, 'notFound', 'No conversation has that session id. Check the link.');
+      if ('refusal' in outcome) return reply(client, frame.requestId, outcome.refusal.code, outcome.refusal.message);
+      conversation = outcome.conversation;
     }
     const snapshot = conversation.host.snapshotResult() ?? {};
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
@@ -378,13 +402,22 @@ export class SessionHub {
 
   /**
    * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
-   * link to it still works. Its folder must still be inside the roots.
+   * link to it still works. Its folder must still be inside the roots. The id must be whole: a prefix would open a
+   * conversation under another id than the one the client follows. Throws the store's DamagedSession for a
+   * conversation whose saved messages cannot be read, before any engine is made for it. When the engine itself
+   * refuses to open it, its refusal is the answer: "no conversation has that id" would be false, and would send the
+   * owner looking for a wrong link.
    */
-  private async reopen(sessionId: string): Promise<Conversation | undefined> {
-    const saved = store.loadSession(sessionId);
-    if (!saved || this.folderRefusal(saved.cwd)) return undefined;
-    // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then.
-    const nobody: Client = { id: 0, out: { send: () => {} }, operator: false, following: new Set() };
+  private async reopen(sessionId: string): Promise<Reopened> {
+    const saved = store.loadSessionById(sessionId);
+    if (!saved || this.folderRefusal(saved.cwd)) return NO_SUCH_CONVERSATION;
+    // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then. Only the
+    // engine's reply to the open is kept, in case it is a refusal.
+    let refusal: Refusal | undefined;
+    const keepRefusal = (frame: Frame) => {
+      if (frame.kind === 'reply' && !frame.ok) refusal = frame.error;
+    };
+    const nobody: Client = { id: 0, out: { send: keepRefusal }, operator: false, following: new Set() };
     const host = this.newHost(nobody);
     await host.handle(
       this.renamed(nobody, {
@@ -395,10 +428,10 @@ export class SessionHub {
       }),
     );
     const conversation = this.conversations.get(sessionId);
-    if (!conversation) return undefined;
+    if (!conversation) return refusal ? { refusal } : NO_SUCH_CONVERSATION;
     conversation.clients.clear();
     host.notice('This conversation was reopened from its last save.');
-    return conversation;
+    return { conversation };
   }
 
   /**
@@ -478,6 +511,17 @@ export class SessionHub {
     return `${cwd} is outside the folders quail may use here (${this.roots.join(', ')}). Choose a folder inside one.`;
   }
 }
+
+/** Why a request was refused, as a reply carries it. */
+type Refusal = { code: ErrorCode; message: string };
+
+/** What reopening a saved conversation came to: the running conversation, or why there is none. */
+type Reopened = { conversation: Conversation } | { refusal: Refusal };
+
+/** The answer for an id no saved conversation has, and for one whose folder quail may no longer use here. */
+const NO_SUCH_CONVERSATION: Reopened = {
+  refusal: { code: 'notFound', message: 'No conversation has that session id. Check the link.' },
+};
 
 function resolvedRoot(root: string): string | undefined {
   try {

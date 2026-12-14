@@ -228,6 +228,30 @@ describe('escalating to a heavy model with a smaller context', () => {
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 
+  // As in the turn loop: a stalled server is not asked for a summary again at the very next step.
+  it('holds off the next automatic summary for the cooldown when the handover summary does not finish', async () => {
+    const compaction = { trigger: 0.2, target: 0.35, cooldownSteps: 4 };
+    const s = await session('code', { ...windows, escalateAfter: 1, compaction });
+    s.messages = history(12);
+    fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
+    const both = {
+      tool_calls: [
+        { function: { name: 'read_file', arguments: { path: 'missing1.txt' } } },
+        { function: { name: 'read_file', arguments: { path: 'missing2.txt' } } },
+      ],
+    };
+    fake.script = [both, { content: 'done' }];
+    const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(notices(evs).filter((t) => /Didn't hand this turn/.test(t))).toHaveLength(1);
+    // The step after the handover is past the trigger on the small model: only the cooldown keeps it from summarising.
+    expect(s.contextUsage).toBeGreaterThan(compaction.trigger);
+    expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
+      ['small', false],
+      ['small', true],
+      ['small', false],
+    ]);
+  });
+
   it('hands over only once every tool call of the step has its result', async () => {
     const s = await session('code', { ...windows, escalateAfter: 1 });
     s.messages = history(12);
@@ -425,9 +449,11 @@ describe('watchdog outside the main loop', () => {
     expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe('unfinished');
     expect(s.messages).toEqual(before);
     expect(s.perf.watchdogTrips).toBe(1);
-    // Past the trigger (0.78) but below the trim level (0.95): only the cooldown keeps it from summarizing again.
+    // Past the trigger (0.78) but below the trim level (0.95). A /compact that gave up changed nothing, so it holds
+    // off no automatic summary; an automatic one that gives up waits out the cooldown in the turn loop
+    // (compaction.test.ts).
     s.lastPromptTokens = Math.round(s.contextBudget * 0.9);
-    expect(s.shouldCompact()).toBe(false);
+    expect(s.shouldCompact()).toBe('summarize');
   });
 
   it('says a summary cut off mid-reply did not finish, and leaves the conversation alone', async () => {

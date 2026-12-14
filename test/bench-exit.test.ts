@@ -1,12 +1,14 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type BenchArgs, benchCommand, stoppedTasks } from '../src/bench/cli';
-import { type Fixture, saveFixture } from '../src/bench/fixture';
+import { type Fixture, saveFixture, userFixturesDir } from '../src/bench/fixture';
 import { TIMED_OUT } from '../src/bench/live';
 import type { LiveTaskResult } from '../src/bench/result';
 import { type Config, DEFAULTS } from '../src/config';
+import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
 // `quail bench` in scripts and CI: a run that couldn't measure must exit non-zero, and say why in one line.
@@ -87,6 +89,50 @@ describe('quail bench exit code', () => {
   it('exits 0 after a forced replay that worked', async () => {
     await bench('forced', { fixtures: fixturesDir() });
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe('quail bench export', () => {
+  /** Runs the export with process.exit made to throw, as it ends the run: the code it exited with. */
+  async function exportSessions(ids: string[]): Promise<number | undefined> {
+    vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw Object.assign(new Error('exit'), { exitCode: code });
+    }) as never);
+    try {
+      await benchCommand(config(), ['export', ...ids], {});
+    } catch (e) {
+      const { exitCode } = e as { exitCode?: number };
+      if (exitCode === undefined) throw e;
+      return exitCode;
+    }
+    return undefined;
+  }
+  const save = (id: string) =>
+    store.saveSession({ id, mode: 'code', model: 'small', title: `Title ${id}`, cwd: tmp }, [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+    ]);
+  const exported = () => (existsSync(userFixturesDir()) ? readdirSync(userFixturesDir()) : []);
+
+  beforeEach(() => store.closeDb());
+  afterEach(() => store.closeDb());
+
+  it('says a conversation whose saved messages are damaged cannot be read, and exports no part of it', async () => {
+    save('aaaa1111-0000-4000-8000-000000000000');
+    store.getDb().prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"cut of'`).run();
+    expect(await exportSessions(['aaaa1111'])).toBe(1);
+    expect(errors).toHaveLength(1);
+    expect(stripVTControlCharacters(errors[0])).toBe(
+      `quail bench: ${store.damagedSessionText('aaaa1111-0000-4000-8000-000000000000')}`,
+    );
+    expect(exported()).toEqual([]);
+  });
+
+  it('exports a conversation that loads', async () => {
+    save('bbbb2222-0000-4000-8000-000000000000');
+    expect(await exportSessions(['bbbb2222'])).toBeUndefined();
+    expect(errors).toEqual([]);
+    expect(exported()).toEqual(['session-bbbb2222.json']);
   });
 });
 

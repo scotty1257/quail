@@ -3,6 +3,8 @@ import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import type { Scene } from '../../src/model3d/scene';
 import type { Connection, EventFrame, MethodParams } from './connection';
+import { isMode, type Mode } from './pickers';
+import { forgetSentImages, resetSentImages } from './sent';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -10,16 +12,24 @@ export type PromptRequest = Extract<Controller, { kind: 'prompt.requested' }>;
 
 /** The status line: what the terminal shows under the input. */
 export interface StatusLine {
-  mode: 'code' | 'chat' | 'ask';
+  mode: Mode;
   model: string;
   auto: boolean;
   planMode: boolean;
   think?: boolean | 'low' | 'medium' | 'high';
   title?: string | null;
-  /** A turn is running. */
+  /** A turn is running, or a command that holds the conversation (/compact). */
   busy: boolean;
-  /** Tokens the last model request sent: how full the context is. */
+  /**
+   * Tokens the conversation holds, as the engine counts them: what the server measured for the last prompt and its
+   * reply, from the open and attach replies and status frames only. A `request` event's size is an estimate made
+   * before the server counted anything, and is never taken for this.
+   */
   contextUsed?: number;
+  /** The context window of the conversation's model, when the engine can state one. */
+  contextLimit?: number;
+  /** The count past which the engine compacts before the next request. */
+  contextCompactAt?: number;
   /** The conversation's folder, which a notification names by its last part. */
   cwd?: string;
   /** ui.notify: whether the owner wants to hear when quail needs them. */
@@ -42,6 +52,11 @@ export interface ConversationState {
   outputs: string[];
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
+  /**
+   * A model request has gone out and none of its output has come back: the wait for the first token. The busy line
+   * shows through it, whatever the transcript ends with.
+   */
+  awaiting: boolean;
   /** The last seq folded. */
   lastSeq: number;
   /**
@@ -64,33 +79,55 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     pending: [],
     queue: [],
     outputs: [],
+    awaiting: false,
     lastSeq: 0,
   };
 }
 
 /**
- * Folds one event frame into a conversation. The transcript goes through the same reducer as the terminal and the
- * Mac app (src/interaction/reduce.ts), so all three draw the same blocks; the rest (approvals, prompts, the queue,
- * the status line) is what only a live client needs. A frame at or below lastSeq is a repeat after a reconnect and
+ * Folds one event frame into a conversation. The transcript goes through the shared reducer
+ * (src/interaction/reduce.ts), which only this page runs: the Mac app's Swift reducer is a port of it, held to the
+ * same golden transcripts, and the terminal draws its own rows. The rest (approvals, prompts, the queue, the status
+ * line) is what only a live client needs. A frame at or below lastSeq is a repeat after a reconnect and
  * changes nothing. The first frame of an empty conversation sets where its numbering starts, because a replay after
  * a reset begins partway through the hub's sequence.
  */
 export function applyFrame(s: ConversationState, f: EventFrame): ConversationState {
   if (f.seq <= s.lastSeq) return s;
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
-  const line = (f.event ? { seq: f.seq, event: f.event } : { seq: f.seq, controller: f.controller }) as ReplayFrame;
-  const next: ConversationState = { ...s, transcript: reduce(base, line), lastSeq: f.seq };
+  // The frame's time goes with it, so a message can show when it was said.
+  const stamp = { seq: f.seq, ...(f.at === undefined ? {} : { at: f.at }) };
+  const line = (f.event ? { ...stamp, event: f.event } : { ...stamp, controller: f.controller }) as ReplayFrame;
+  const next: ConversationState = {
+    ...s,
+    transcript: reduce(base, line),
+    awaiting: awaitingAfter(s, f),
+    lastSeq: f.seq,
+  };
   if (f.event?.type === 'tool_end') {
     const { name, label, result } = f.event;
     return { ...next, lastOutput: { name, label, text: result.output } };
-  }
-  if (f.event?.type === 'request') {
-    return { ...next, status: { ...next.status, contextUsed: f.event.promptTokens } };
   }
   if (f.event?.type === 'mode') {
     return { ...next, status: { ...next.status, auto: f.event.auto, planMode: f.event.planMode } };
   }
   return f.controller ? applyController(next, f.controller) : next;
+}
+
+/** The frames that mean a model request produced something, or will not: they end the wait for the first token. */
+const ANSWERS_A_REQUEST = new Set(['thinking', 'text', 'assistant', 'tool_start', 'notice']);
+const ENDS_A_TURN = new Set(['turn.ended', 'transcript.reset']);
+
+/**
+ * Whether the page is waiting for a model request's first token after this frame. A `request` starts the wait and
+ * what the model sends back ends it, as does the end of the turn. Anything else (the queue changed, the status line,
+ * a mode switch) says nothing about the request, so the wait goes on through it.
+ */
+function awaitingAfter(s: ConversationState, f: EventFrame): boolean {
+  if (f.event?.type === 'request') return true;
+  if (f.event && ANSWERS_A_REQUEST.has(f.event.type)) return false;
+  if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return false;
+  return s.awaiting;
 }
 
 function applyController(s: ConversationState, c: Controller): ConversationState {
@@ -110,11 +147,26 @@ function applyController(s: ConversationState, c: Controller): ConversationState
       return s.prompt?.promptId === c.promptId ? { ...s, prompt: undefined } : s;
     case 'queue.updated':
       return { ...s, queue: c.items };
-    case 'status.changed':
+    case 'status.changed': {
+      // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
+      const mode = isMode(c.mode) ? c.mode : s.status.mode;
+      // The window belongs to the model the frame names: one it leaves out is unknown, not the last model's.
+      const { contextLimit: _limit, contextCompactAt: _compactAt, ...kept } = s.status;
       return {
         ...s,
-        status: { ...s.status, mode: c.mode, auto: c.auto, planMode: c.planMode, model: c.model, think: c.think },
+        status: {
+          ...kept,
+          mode,
+          auto: c.auto,
+          planMode: c.planMode,
+          model: c.model,
+          think: c.think,
+          ...contextFrom(c),
+          // A command that holds the conversation (/compact) says when it starts and ends; other frames leave it.
+          ...(typeof c.busy === 'boolean' ? { busy: c.busy } : {}),
+        },
       };
+    }
     case 'command.output':
       return { ...s, outputs: [...s.outputs, c.markdown] };
     case 'viewer.scene':
@@ -148,16 +200,31 @@ function viewerFrom(result: Record<string, unknown>): { viewer?: ViewerState } {
   return { viewer: { scene: v.scene as Scene | null, meshId: v.meshId as string | null } };
 }
 
+/**
+ * The context figures in a reply or a status frame, each kept only when it is a whole number in range: a count from
+ * zero, a window and a compaction point above it. Anything else is left out, as if the engine had not sent it.
+ */
+function contextFrom(
+  from: Record<string, unknown>,
+): Pick<StatusLine, 'contextUsed' | 'contextLimit' | 'contextCompactAt'> {
+  const whole = (key: string, least: number) => {
+    const v = from[key];
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= least ? { [key]: v } : {};
+  };
+  return { ...whole('contextUsed', 0), ...whole('contextLimit', 1), ...whole('contextCompactAt', 1) };
+}
+
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(result[key]) ? { [key]: result[key] as T } : {});
   return {
-    ...pick<StatusLine['mode']>('mode', (v) => v === 'code' || v === 'chat' || v === 'ask'),
+    ...pick<StatusLine['mode']>('mode', isMode),
     ...pick<string>('model', (v) => typeof v === 'string'),
     ...pick<boolean>('auto', (v) => typeof v === 'boolean'),
     ...pick<boolean>('planMode', (v) => typeof v === 'boolean'),
     ...pick<string | null>('title', (v) => typeof v === 'string' || v === null),
     ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
     ...pick<string>('cwd', (v) => typeof v === 'string'),
+    ...contextFrom(result),
     ...notifyAfterFrom(result.notify),
   };
 }
@@ -174,6 +241,10 @@ export class Conversations {
 
   constructor(private readonly connection: Connection) {
     connection.onEvent((frame) => {
+      // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
+      // conversation lets them go.
+      if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId);
+      if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
       const next = applyFrame(state, frame);
       if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
@@ -232,6 +303,7 @@ export class Conversations {
     const status = statusFrom(result);
     if (result.reset === true) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
+      resetSentImages(sessionId);
       this.set(sessionId, { ...emptyConversation(status), ...viewerFrom(result) });
       return;
     }

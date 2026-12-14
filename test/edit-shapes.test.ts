@@ -147,6 +147,42 @@ describe('edit_file for small models', () => {
     expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('a\nz\n');
   });
 
+  // #186: a blank line in new_string was re-indented like the others, leaving a line of spaces the model can't see.
+  it('keeps a blank line in new_string empty when the match ignored indentation', async () => {
+    const d = tempDir('fuzzy-blank');
+    writeFileSync(join(d, 'a.js'), 'function a() {\n    if (x) {\n        foo();\n    }\n}\n');
+    const r = await edit(d, {
+      path: 'a.js',
+      old_string: 'if (x) {\n    foo();\n}',
+      new_string: 'if (x) {\n    foo();\n\n    bar();\n}',
+    });
+    expect(r.output).toContain('matched ignoring whitespace');
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe(
+      'function a() {\n    if (x) {\n        foo();\n\n        bar();\n    }\n}\n',
+    );
+  });
+
+  it.each([
+    ['tabs', 'a\n\tfoo();\nz\n', '', 'a\n\tfoo();\n\n\tbar();\nz\n'],
+    ['a CRLF file', 'a\r\n  foo();\r\nz\r\n', '', 'a\r\n  foo();\r\n\r\n  bar();\r\nz\r\n'],
+    ['a line of spaces the model wrote', 'a\n  foo();\nz\n', '   ', 'a\n  foo();\n\n  bar();\nz\n'],
+  ])('writes no whitespace-only line with %s', (_name, text, blank, expected) => {
+    // The trailing spaces keep old_string from matching exactly, so the indentation-blind match takes over.
+    const r = applyEdit(text, 'foo();  ', `foo();\n${blank}\nbar();`);
+    expect(r).toMatchObject({ ok: true, fuzzy: true });
+    expect(r.ok && r.result).toBe(expected);
+  });
+
+  // A form feed (a page break in C and Python sources) or a no-break space is content, not indentation.
+  it.each([
+    ['a form feed', '\f'],
+    ['a no-break space', '\u00a0'],
+  ])('keeps a line that holds only %s', (_name, char) => {
+    const r = applyEdit('a\n  foo();\nz\n', 'foo();  ', `foo();\n${char}\nbar();`);
+    expect(r).toMatchObject({ ok: true, fuzzy: true });
+    expect(r.ok && r.result).toBe(`a\n  foo();\n  ${char}\n  bar();\nz\n`);
+  });
+
   // #72: a real comment that starts with "Keep" or "existing" is not an elided placeholder.
   it.each([
     '# Keep the code path simple: one branch.',

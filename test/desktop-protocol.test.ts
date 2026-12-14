@@ -43,9 +43,15 @@ describe('valid and invalid frame fixtures', () => {
       'event-command-output.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
+      'event-status-changed-busy.json',
+      'event-status-changed-context.json',
+      'event-tool-end-map-route.json',
+      'event-tool-end-map.json',
       'event-tool-start.json',
       'event-transcript-reset.json',
+      'event-turn-ended-numbered.json',
       'event-turn-ended.json',
+      'event-turn-started-at.json',
       'event-viewer-scene-none.json',
       'event-viewer-scene.json',
       'event-viewer-snapshot-requested.json',
@@ -66,6 +72,10 @@ describe('valid and invalid frame fixtures', () => {
       'request-session-live.json',
       'request-session-open-today.json',
       'request-session-open.json',
+      'request-session-revise-retry.json',
+      'request-session-revise.json',
+      'request-session-share.json',
+      'request-sessions-inspect.json',
       'request-sessions-list.json',
       'request-turn-interrupt.json',
       'request-turn-submit-queued.json',
@@ -109,6 +119,21 @@ describe('stream fixtures ride the protocol', () => {
   });
 });
 
+describe('how full the context was before a compaction', () => {
+  const compacted = (before: unknown) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 3, event: { type: 'compacted', before } });
+
+  it('is a share of the usable context, as the engine sends it: a fraction, and above one when it overflowed', () => {
+    for (const before of [0, 0.5, 0.867, 1, 1.04]) expect(decodeFrame(compacted(before)).ok, String(before)).toBe(true);
+  });
+
+  it('is refused when it is not a number from zero up', () => {
+    for (const before of [-0.1, '0.867', null, undefined]) {
+      expect(decodeFrame(compacted(before)).ok, String(before)).toBe(false);
+    }
+  });
+});
+
 describe('request params are checked against their method', () => {
   it('rejects a valid method name with another method’s params', () => {
     const line = JSON.stringify({
@@ -129,9 +154,18 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(41);
+    expect(Object.keys(methodSchemas)).toHaveLength(44);
     expect(Object.keys(methodSchemas)).toEqual(
-      expect.arrayContaining(['session.attach', 'config.set', 'files.complete', 'viewer.mesh', 'viewer.snapshot']),
+      expect.arrayContaining([
+        'session.attach',
+        'session.share',
+        'session.revise',
+        'sessions.inspect',
+        'config.set',
+        'files.complete',
+        'viewer.mesh',
+        'viewer.snapshot',
+      ]),
     );
   });
 
@@ -153,11 +187,57 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.2 and offers viewer3d from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 2 });
+  it('is 1.4 and offers viewer3d from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 4 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');
     expect(HELPER_CAPABILITIES).not.toContain('hub');
+  });
+});
+
+describe('when a frame was sent (1.3)', () => {
+  const line = (at: unknown) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, at, event: { type: 'text', text: 'hi' } });
+
+  it('lets an event frame say when it was sent, in whole milliseconds since 1970', () => {
+    const result = decodeFrame(line(1_797_170_700_000));
+    expect(result.ok).toBe(true);
+    if (result.ok && result.frame.kind === 'event') expect(result.frame.at).toBe(1_797_170_700_000);
+  });
+
+  it('refuses a time that is not a whole, non-negative number', () => {
+    for (const at of [-1, 1.5, '2026-12-13T14:05:00Z', null]) expect(decodeFrame(line(at)).ok, String(at)).toBe(false);
+  });
+});
+
+describe('how full the context is (1.3)', () => {
+  const status = { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false };
+  const line = (extra: object) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, controller: { ...status, ...extra } });
+
+  it("lets status.changed say the tokens in use, the model's window and where compaction starts", () => {
+    const result = decodeFrame(line({ contextUsed: 12_400, contextLimit: 131_072, contextCompactAt: 95_846 }));
+    expect(result.ok).toBe(true);
+    if (result.ok && result.frame.kind === 'event') {
+      expect(result.frame.controller).toMatchObject({
+        contextUsed: 12_400,
+        contextLimit: 131_072,
+        contextCompactAt: 95_846,
+      });
+    }
+  });
+
+  it('takes a status with none of them, and one with the count alone when the window is not known', () => {
+    expect(decodeFrame(line({})).ok).toBe(true);
+    expect(decodeFrame(line({ contextUsed: 0 })).ok).toBe(true);
+  });
+
+  it('refuses a window or a compaction point that is not a whole number above zero, and a count below zero', () => {
+    for (const bad of [0, -1, 1.5, '131072', null]) {
+      expect(decodeFrame(line({ contextLimit: bad })).ok, `limit ${bad}`).toBe(false);
+      expect(decodeFrame(line({ contextCompactAt: bad })).ok, `compactAt ${bad}`).toBe(false);
+    }
+    for (const bad of [-1, 1.5, '12400', null]) expect(decodeFrame(line({ contextUsed: bad })).ok).toBe(false);
   });
 });
 

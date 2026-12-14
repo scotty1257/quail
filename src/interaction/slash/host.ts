@@ -11,6 +11,11 @@ export interface PickItem {
   label: string;
   value: string;
   hint?: string;
+  /**
+   * A sentence about the row, which the terminal shows dimmed on the line under it (a saved conversation's
+   * description). The hub's prompt.requested frame does not carry it: its clients list conversations on a page.
+   */
+  detail?: string;
 }
 
 /** A local model the /model list offers, for a front end that has a richer model browser than a plain pick. */
@@ -64,6 +69,18 @@ export interface CommandHost {
    * after /clear). Resolves once it is drawn, so a notice after it lands below the replayed conversation.
    */
   resetTranscript(how?: 'replay' | 'blank'): Promise<void>;
+  /**
+   * Get a message ready to send, ahead of a cut (/retry, /edit): everything this front end does to a typed message
+   * that can refuse it (attaching @files and images, checking the model can see images, the UserPromptSubmit
+   * hooks). Resolves to `send`, which starts the turn without asking any of that again, or to `refused`, the
+   * sentence to show; then nothing has been changed. Without it the message goes through `submit`, unchecked.
+   */
+  prepare?(text: string, opts?: { images?: string[] }): Promise<{ send: () => void } | { refused: string }>;
+  /**
+   * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
+   * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.
+   */
+  compose?(p: { title: string; text: string }): Promise<string | undefined>;
   /** Something the status line shows changed (mode, grounding). */
   refresh(): void;
   /** Send text as the owner's message, through the normal path (so @mentions are attached). */
@@ -79,8 +96,11 @@ export interface CommandHost {
   save(name: string, text: string, mime?: string): void;
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
-  /** Mark the front end busy while `run` works (/compact), and pick up queued messages after. */
-  working<T>(phase: 'compacting', run: () => Promise<T>): Promise<T>;
+  /**
+   * Mark the front end busy while `run` works (/compact), and pick up queued messages after. The signal is aborted
+   * when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
+   */
+  working<T>(phase: 'compacting', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */

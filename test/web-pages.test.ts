@@ -6,14 +6,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
+import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
+import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
 import {
   CHOOSE_FOLDER,
   folderChoices,
-  greeting,
   HomePage,
   leftover,
   loadHome,
@@ -22,16 +23,28 @@ import {
   startFolder,
 } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
+import { NothingYet } from '../web/src/views/Nest';
 import {
   cloneParams,
   LocalProjectsPage,
   LocalProjectsView,
   ProjectItem,
   ProjectsPage,
+  ProjectsView,
 } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
-import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
+import {
+  DeleteResult,
+  SelectionBar,
+  SessionFilters,
+  SessionGlanceView,
+  SessionItem,
+  SessionList,
+  SessionsEmpty,
+  SessionsPage,
+  sessionActions,
+} from '../web/src/views/Sessions';
 import {
   EngineSection,
   entryErrorAfterKey,
@@ -121,10 +134,19 @@ function unlabelledFields(out: string): string[] {
 describe('labels, loading and empty states', () => {
   it('every field on the data pages has a visible label, not just a placeholder', () => {
     const pages = [
-      createElement(HomePage, { request: never, onStart: async () => {} }),
+      createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }),
       createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }),
       createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
-      createElement(ProjectsPage, { request: never, onOpen: async () => {} }),
+      // The clone form is shut until the page's egg is pressed; this is the page with it open.
+      createElement(ProjectsView, {
+        projects: [],
+        cloneOpen: true,
+        onToggleClone: () => {},
+        cloning: false,
+        onClone: async () => {},
+        onOpen: async () => {},
+        onRemove: async () => {},
+      }),
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
@@ -151,7 +173,11 @@ describe('labels, loading and empty states', () => {
 
   it('says what each page is loading', () => {
     const loading = (el: Parameters<typeof html>[0]) => /role="progressbar" aria-label="([^"]+)"/.exec(html(el))?.[1];
-    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe('Loading projects…');
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }))).toBe(
+      'Loading projects…',
+    );
+    // A chat has no Project picker, so it has no projects to wait for.
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBeUndefined();
     expect(loading(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }))).toBe(
       'Loading conversations…',
     );
@@ -171,21 +197,24 @@ describe('labels, loading and empty states', () => {
     for (const page of pages) {
       const out = html(page);
       expect(out).toMatch(/<h1[^>]*>Quail<\/h1>/);
-      expect(out.match(/class="pixel-sprite /g)).toHaveLength(1);
+      // The large quail, as on the start screens, not the sidebar's small sprite scaled up.
+      expect(out).not.toContain('pixel-sprite');
+      expect(out.match(/class="pixel-art pixel-quail /g)).toHaveLength(1);
       expect(out.match(/class="pixel-egg /g)).toHaveLength(1);
       expect(out).toMatch(
-        /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+        /<div class="bird-and-egg"><svg class="pixel-art pixel-quail quail-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-md"/,
       );
       expect(out.indexOf('pixel-egg')).toBeLessThan(out.search(/<h1/));
       expect(badNesting(out)).toEqual([]);
     }
   });
 
-  it('the approve view shows the 6x bird alone, with no egg', () => {
+  it('the approve view shows the large quail alone, with no egg', () => {
     const out = html(
       createElement(ApproveView, { link: { device: 'studio mac', check: 'A1B2C3' }, onApprove: () => {} }),
     );
-    expect(out.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    expect(out.match(/class="pixel-art pixel-quail quail-lg"/g)).toHaveLength(1);
+    expect(out).not.toContain('pixel-sprite');
     expect(out).not.toContain('pixel-egg');
   });
 
@@ -202,12 +231,14 @@ describe('labels, loading and empty states', () => {
     expect(badNesting(approve)).toEqual([]);
   });
 
-  it('an empty list says what belongs there, and an empty search says what found nothing', () => {
-    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: '' }))).toContain(
-      'No conversations yet. Start one from New.',
-    );
-    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: ' tea ' }))).toContain(
-      'No conversations match “tea”.',
+  it('an empty list says what belongs there, and an empty search or filter says what found nothing', () => {
+    const empty = (over: Record<string, unknown>) =>
+      html(createElement(SessionList, { ...listProps([]), ...over } as never));
+    expect(empty({})).toContain('No conversations yet. Start one from New.');
+    expect(empty({ query: ' tea ' })).toContain('No conversations match “tea”.');
+    expect(empty({ filter: { modes: ['code'], project: '' } })).toContain('No conversations match these filters.');
+    expect(empty({ query: 'tea', filter: { modes: ['code'], project: '' } })).toContain(
+      'No conversations match “tea” with these filters.',
     );
   });
 
@@ -230,17 +261,18 @@ describe('the home page', () => {
   const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
 
   it('is one column: the bird, a greeting, the composer, the briefing, then the prompts', () => {
-    expect(home).toMatch(/^<div class="home">/);
-    expect(home).not.toContain('page-frame');
-    expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
-    // The spinning egg stands beside the bird, the same size, as on the terminal's header card.
-    expect(home.match(/class="pixel-egg egg-lg"/g)).toHaveLength(1);
+    // The spinning egg is in the chat area's corner, before the column and outside it; the bird stands alone.
     expect(home).toMatch(
-      /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+      /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*><\/canvas><\/div><div class="home">/,
     );
+    expect(home).not.toContain('page-frame');
+    expect(home.match(/class="pixel-art pixel-quail quail-lg"/g)).toHaveLength(1);
+    expect(home).not.toContain('pixel-sprite');
+    expect(home.match(/pixel-egg/g)).toHaveLength(1);
+    expect(home).not.toContain('bird-and-egg');
     const order = [
-      home.search(/pixel-sprite bird-/),
       home.indexOf('pixel-egg'),
+      home.indexOf('pixel-quail'),
       home.indexOf('home-greeting'),
       home.indexOf('<textarea'),
       home.search(/Today&#x27;s briefing/),
@@ -251,55 +283,62 @@ describe('the home page', () => {
     expect(badNesting(home)).toEqual([]);
   });
 
-  it('greets the owner by the time of day, under the hidden heading that names the page as the nav does', () => {
+  it('greets the owner with a line for the hour, under the hidden heading that names the page as the nav does', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
+      const shown = (out: string) =>
+        /<p class="[^"]*\bhome-greeting\b[^"]*"[^>]*>([^<]*)<\/p>/.exec(out)?.[1].replace(/&#x27;/g, "'");
       // A local time, so the hour is 9 in any time zone.
       vi.setSystemTime(new Date(2026, 11, 12, 9, 30));
       const morning = html(createElement(HomePage, { request: never, onStart: async () => {} }));
       expect(morning.match(/<h1\b/g)).toHaveLength(1);
       expect(morning).toMatch(/<h1 class="sr-only">New conversation<\/h1>/);
-      expect(morning).toMatch(
-        /<p class="[^"]*\bhome-greeting\b[^"]*"[^>]*>Good morning. What are we working on\?<\/p>/,
-      );
+      // The line is the one greeting() picks for that moment: a morning line or one for any hour.
+      const line = GREETINGS.find((g) => g.text === shown(morning));
+      expect(line).toBeDefined();
+      expect([undefined, 'morning']).toContain(line?.when);
+      expect(shown(morning)).toBe(greeting(new Date()).text);
       // The product's name is in the sidebar; the pane no longer repeats it as a title.
       expect(morning).not.toMatch(/>Quail</);
       vi.setSystemTime(new Date(2026, 11, 12, 23, 5));
-      expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toContain(
-        'Working late? Let&#x27;s get into it.',
+      const late = GREETINGS.find(
+        (g) => g.text === shown(html(createElement(HomePage, { request: never, onStart: async () => {} }))),
       );
+      expect([undefined, 'late']).toContain(late?.when);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('says good morning, afternoon or evening by the hour, and notices a late night', () => {
-    const lines = Array.from({ length: 24 }, (_, hour) => greeting(hour));
-    const morning = 'Good morning. What are we working on?';
-    const afternoon = "Good afternoon. What's next?";
-    const evening = 'Good evening. What are we working on?';
-    const late = "Working late? Let's get into it.";
-    expect(lines).toEqual([
-      ...Array(5).fill(late), // 0 to 4
-      ...Array(7).fill(morning), // 5 to 11
-      ...Array(5).fill(afternoon), // 12 to 16
-      ...Array(5).fill(evening), // 17 to 21
-      ...Array(2).fill(late), // 22 and 23
-    ]);
-  });
+  /** The quiet pickers in the composer's footer. */
+  const pickers = (page: string) => page.match(/class="astryx-selector [^"]*" data-variant="ghost" data-size="sm"/g);
+  /** Where a picker's label is, when it sits between the message box and Send; -1 when the picker is not there. */
+  const inFooter = (page: string, label: string) => {
+    const at = page.search(new RegExp(`<label[^>]*>${label}</label>`));
+    return at > page.indexOf('<textarea') && at < page.search(/aria-label="Send/) ? at : -1;
+  };
 
-  it('writes in the real composer, with no @ for files and the Mode and Project pickers in its footer', () => {
+  it('writes in the real composer, with no @ for files and the Mode picker in its footer', () => {
     expect(home.match(/class="composer"/g)).toHaveLength(1);
     expect(home).toContain('placeholder="Message Quail, / for commands"');
-    const box = home.indexOf('<textarea');
-    const send = home.search(/aria-label="Send/);
-    for (const label of ['Mode', 'Project']) {
-      const at = home.search(new RegExp(`<label[^>]*>${label}</label>`));
-      expect(at, label).toBeGreaterThan(box);
-      expect(at, label).toBeLessThan(send);
+    expect(inFooter(home, 'Mode')).toBeGreaterThan(-1);
+    expect(home).toContain('>Chat</span>');
+  });
+
+  it('offers no project for a chat or a question, which have none', () => {
+    for (const startMode of ['chat', 'ask'] as const) {
+      const page = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode }));
+      expect(pickers(page), startMode).toHaveLength(1);
+      expect(page, startMode).not.toContain('Project</label>');
+      expect(page, startMode).not.toContain('No project');
     }
-    expect(home.match(/class="astryx-selector [^"]*" data-variant="ghost" data-size="sm"/g)).toHaveLength(2);
-    for (const option of ['Chat', 'No project']) expect(home).toContain(`>${option}</span>`);
+  });
+
+  it('offers the Project picker beside Mode for Code, starting with no project', () => {
+    const code = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }));
+    expect(pickers(code)).toHaveLength(2);
+    expect(inFooter(code, 'Project')).toBeGreaterThan(inFooter(code, 'Mode'));
+    for (const option of ['Code', 'No project']) expect(code).toContain(`>${option}</span>`);
   });
 
   it('shows the four suggestions and the briefing, disabled while it loads', () => {
@@ -558,22 +597,79 @@ describe('a fact row', () => {
     const memoryPage = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
     const sessions = html(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }));
     expect(memoryPage).toContain('<div class="field-row">');
-    expect(sessions).toContain('<div class="field-row">');
+    // The Conversations search box is the exception: it filters the list under it, and spans that list's width.
+    expect(sessions).toContain('Search conversations');
+    expect(sessions).not.toContain('<div class="field-row">');
     expect(memoryPage).toContain('class="inline-form"');
   });
 });
 
 describe('rows on the Conversations and Projects pages', () => {
-  const session = { id: 's1', mode: 'code', model: 'm', title: 'Fix', cwd: '/p/site', created: 1, updated: 2 };
+  const session: SessionRow = {
+    id: 's1',
+    mode: 'code',
+    model: 'm',
+    title: 'Fix the parser',
+    cwd: '/p/site',
+    created: 1,
+    updated: new Date(2026, 11, 12, 9, 5).getTime(),
+    description: 'The last token was dropped at the end of the file.',
+  };
   const inList = (child: ReturnType<typeof createElement>) => html(createElement(List, null, child));
+  const item = (over: Record<string, unknown> = {}) =>
+    inList(
+      createElement(SessionItem, {
+        session,
+        number: 12,
+        selected: false,
+        actions: {} as never,
+        onSelect() {},
+        onDelete() {},
+        onInspect() {},
+        ...over,
+      }),
+    );
 
   it('nest validly in every state of a conversation row', () => {
-    for (const startMode of ['view', 'rename', 'confirm'] as const) {
-      const out = inList(createElement(SessionItem, { session, actions: {} as never, startMode }));
-      expect(badNesting(out)).toEqual([]);
-    }
-    const rename = inList(createElement(SessionItem, { session, actions: {} as never, startMode: 'rename' }));
-    expect(rename).toMatch(/<li class="fact-more"[^>]*><form/);
+    for (const over of [{}, { startRenaming: true }, { selected: true }, { session: { ...session, inMessages: true } }])
+      expect(badNesting(item(over))).toEqual([]);
+    expect(item({ startRenaming: true })).toMatch(/<li class="fact-more"[^>]*><form/);
+  });
+
+  it('show the number, the title as a link, the sentence about it, and where and when', () => {
+    const out = item();
+    expect(out).toMatch(/<span class="session-number"[^>]*>12<\/span>/);
+    expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
+    expect(out).toContain('The last token was dropped at the end of the file.');
+    expect(out).toContain('code in site, 09:05');
+    expect(item({ session: { ...session, description: undefined } })).not.toContain('session-description');
+    expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
+  });
+
+  it('have a checkbox named for the conversation, a menu button and a delete button, each with its own name', () => {
+    const out = item();
+    expect(out).toMatch(/<input[^>]*type="checkbox"/);
+    expect(out).toContain('Select Fix the parser');
+    const more = /<button[^>]*aria-label="More for Fix the parser"[^>]*>/.exec(out)?.[0];
+    expect(more).toContain('aria-haspopup="menu"');
+    expect(out).toMatch(/<button[^>]*aria-label="Delete Fix the parser"/);
+    // The old row's text buttons are gone: Rename is in the menu and Delete is the trash can.
+    expect(out).not.toMatch(/>Rename<|>Delete</);
+    expect(item({ selected: true })).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
+  });
+
+  it('cannot be deleted from their trash can while a delete is running', () => {
+    const trash = (markup: string) => /<button[^>]*aria-label="Delete Fix the parser"[^>]*>/.exec(markup)?.[0] ?? '';
+    // Astryx keeps a disabled button focusable and says so with aria-disabled.
+    expect(trash(item({ deleting: true }))).toContain('aria-disabled="true"');
+    expect(trash(item())).not.toContain('aria-disabled="true"');
+    // The page passes it down to every row.
+    const list = html(createElement(SessionList, { ...listProps([session]), deleting: true }));
+    expect(trash(list)).toContain('aria-disabled="true"');
+  });
+
+  it('are memoised, so a tick or a keystroke redraws the rows it changes and not all two hundred', () => {
+    expect((SessionItem as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
   });
 
   it('nest validly in both states of a project row', () => {
@@ -696,7 +792,33 @@ describe('what a settings field saves', () => {
   });
 });
 
+/** The props SessionList needs to draw `rows` with nothing selected and no filter. */
+function listProps(rows: SessionRow[], now = Date.now()) {
+  return {
+    groups: dayGroups(rows, now),
+    selected: new Set<string>(),
+    actions: {} as never,
+    query: '',
+    filter: NO_FILTER,
+    onSelect() {},
+    onDelete() {},
+    onInspect() {},
+  };
+}
+
 describe('the sessions page', () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  const saved = (id: string, day: number, over: Partial<SessionRow> = {}): SessionRow => ({
+    id,
+    mode: 'chat',
+    model: 'm',
+    title: `Title ${id}`,
+    cwd: '/p/site',
+    created: 1,
+    updated: new Date(2026, 11, day, 10, 0).getTime(),
+    ...over,
+  });
+
   it('sessions search sends the query and renders the hits', async () => {
     const sent: [string, unknown][] = [];
     const request = async (method: string, params: unknown) => {
@@ -708,11 +830,265 @@ describe('the sessions page', () => {
       };
     };
     const hits = await findSessions(request as never, '  parser ');
-    expect(sent).toEqual([['sessions.list', { query: 'parser', limit: 50 }]]);
-    const out = html(createElement(SessionList, { sessions: hits, actions: {} as never }));
+    expect(sent).toEqual([['sessions.list', { query: 'parser', limit: 200 }]]);
+    const out = html(createElement(SessionList, listProps(hits)));
     expect(out).toContain('href="/c/s1"');
     expect(out).toContain('Fix the parser');
     expect(out).toContain('site');
+  });
+
+  it('lists the conversations under a heading for each day, numbered through the list', () => {
+    const rows = [saved('a', 12), saved('b', 12), saved('c', 11), saved('d', 3)];
+    const out = html(createElement(SessionList, listProps(rows, now)));
+    const headings = [...out.matchAll(/<h2 class="session-day"[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(['Today', 'Yesterday', 'Thursday 3 December']);
+    expect([...out.matchAll(/class="session-number"[^>]*>(\d+)</g)].map((m) => m[1])).toEqual(['1', '2', '3', '4']);
+    // Each day is its own list, named by its heading, in the order of the page.
+    expect(out.match(/<ul\b/g)).toHaveLength(3);
+    expect(out.indexOf('Title c')).toBeGreaterThan(out.indexOf('Yesterday'));
+    expect(out.indexOf('Title c')).toBeLessThan(out.indexOf('Thursday 3 December'));
+    const labelled = [...out.matchAll(/<ul[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
+    for (const id of labelled) expect(out).toContain(`id="${id}"`);
+    expect(labelled).toHaveLength(3);
+    // Safari stops calling a <ul> a list once its markers are styled away; the role keeps "list, 2 items".
+    expect(out.match(/<ul[^>]*role="list"/g)).toHaveLength(3);
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('marks the list for the narrow layout when the shell is a phone', () => {
+    const rows = [saved('a', 12)];
+    expect(html(createElement(SessionList, { ...listProps(rows, now), narrow: true }))).toMatch(
+      /class="session-days"[^>]*data-narrow="true"/,
+    );
+    expect(html(createElement(SessionList, listProps(rows, now)))).not.toContain('data-narrow');
+  });
+
+  it('ticks the selected rows only', () => {
+    const rows = [saved('a', 12), saved('b', 12)];
+    const out = html(createElement(SessionList, { ...listProps(rows, now), selected: new Set(['b']) }));
+    const boxes = [...out.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0].includes('checked=""'));
+    expect(boxes).toEqual([false, true]);
+  });
+
+  it('filters with a labelled box, a chip per mode the list has, and the projects when there are two', () => {
+    const rows = [saved('a', 12, { mode: 'work' }), saved('b', 12, { mode: 'code', cwd: '/p/docs' })];
+    const out = html(
+      createElement(SessionFilters, {
+        rows,
+        query: 'tea',
+        filter: { modes: ['work'], project: '' },
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(out).toMatch(/<label[^>]*>.*Search conversations/s);
+    expect(out).toMatch(/<input[^>]*type="search"[^>]*value="tea"/);
+    const chips = [...out.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>(?:<[^>]+>)*([A-Z][a-z]+)/g)];
+    expect(chips.map((m) => [m[2], m[1]])).toEqual([
+      ['Code', 'false'],
+      ['Work', 'true'],
+    ]);
+    expect(out).toContain('Project');
+    expect(out).toContain('Clear filters');
+    expect(badNesting(out)).toEqual([]);
+    // A chip carries the class its outline hangs on.
+    expect(out.match(/<button[^>]*session-chip[^>]*aria-pressed=/g)).toHaveLength(2);
+    // One mode, one folder and nothing pressed: only the box.
+    const plain = html(
+      createElement(SessionFilters, {
+        rows: [saved('a', 12)],
+        query: '',
+        filter: NO_FILTER,
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(plain).not.toMatch(/aria-pressed|Project|Clear filters/);
+  });
+
+  it('never strands the list behind a filter: the way to clear it stays when its choices are gone', () => {
+    // Two projects, the list filtered to /p/docs, everything shown selected and deleted: what is left is one mode
+    // in one folder, so there are no chips and no choice of project to draw, yet the filter still holds.
+    const filters = (filter: { modes: string[]; project: string }) =>
+      html(
+        createElement(SessionFilters, {
+          rows: [saved('a', 12), saved('b', 11)],
+          query: '',
+          filter,
+          onQuery() {},
+          onFilter() {},
+        }),
+      );
+    const byProject = filters({ modes: [], project: '/p/docs' });
+    expect(byProject).toContain('Clear filters');
+    // The selector still shows which project is filtering, by its folder name.
+    expect(byProject).toContain('Project');
+    expect(byProject).toContain('docs');
+    const byMode = filters({ modes: ['work'], project: '' });
+    expect(byMode).toContain('Clear filters');
+    expect(byMode).toMatch(/<button[^>]*aria-pressed="true"[^>]*>(?:<[^>]+>)*Work/);
+    // With no conversations left at all, the filter can still be let go.
+    const none = html(
+      createElement(SessionFilters, {
+        rows: [],
+        query: '',
+        filter: { modes: [], project: '/p/docs' },
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(none).toContain('Clear filters');
+  });
+
+  it('the selection bar counts, offers Select all, and only deletes once something is selected', () => {
+    const bar = (over: Record<string, unknown>) =>
+      html(
+        createElement(SelectionBar, {
+          selected: 0,
+          shown: 40,
+          total: 40,
+          state: false,
+          onSelectAll() {},
+          onDelete() {},
+          ...over,
+        } as never),
+      );
+    const none = bar({});
+    expect(none).toContain('Select all');
+    expect(none).toContain('40 conversations');
+    // Astryx keeps a disabled button focusable and says so with aria-disabled.
+    expect(none).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:<[^>]+>)*Delete selected/);
+    const some = bar({ selected: 3, state: 'indeterminate' });
+    expect(some).toContain('3 of 40 selected');
+    expect(some).toMatch(/<button(?![^>]*aria-disabled="true")[^>]*>(?:<[^>]+>)*Delete selected/);
+    // Red only once it would delete something: a disabled red button reads as an alarm on an untouched list.
+    const variant = (markup: string) => markup.match(/<button[^>]*session-delete[^>]*data-variant="(\w+)"/)?.[1];
+    expect(variant(none)).toBe('ghost');
+    expect(variant(some)).toBe('destructive');
+    expect(bar({ shown: 12 })).toContain('12 of 40 shown');
+    expect(bar({ shown: 200, total: 200, newest: true })).toContain('The newest 200');
+    expect(badNesting(none)).toEqual([]);
+  });
+
+  it('the selection bar counts through a delete in the count, and cannot start a second one', () => {
+    const out = html(
+      createElement(SelectionBar, {
+        selected: 3,
+        shown: 40,
+        total: 40,
+        state: 'indeterminate',
+        deleting: { done: 2, total: 8 },
+        onSelectAll() {},
+        onDelete() {},
+      }),
+    );
+    expect(out).toContain('Deleting 3 of 8…');
+    expect(out).toMatch(/<button[^>]*session-delete[^>]*aria-disabled="true"/);
+  });
+
+  it('the selection bar shortens its button on a phone, and keeps the whole name for a screen reader', () => {
+    const out = html(
+      createElement(SelectionBar, {
+        selected: 3,
+        shown: 40,
+        total: 40,
+        state: 'indeterminate',
+        narrow: true,
+        onSelectAll() {},
+        onDelete() {},
+      }),
+    );
+    const button = /<button[^>]*session-delete[^>]*>.*?<\/button>/s.exec(out)?.[0] ?? '';
+    expect(button).toContain('aria-label="Delete selected"');
+    expect(button).toMatch(/>Delete</);
+    expect(button).not.toMatch(/>Delete selected</);
+  });
+
+  it('the result of a delete has the count as its title and the reason under it', () => {
+    const outcome = {
+      deleted: ['a', 'b'],
+      gone: [],
+      failed: [{ id: 'c', reason: 'That conversation is open. Close it, then delete it.', code: 'busy' }],
+    };
+    const out = html(createElement(DeleteResult, { result: { outcome, stillSelected: true }, onDismiss() {} }));
+    expect(out).toContain('Deleted 2. 1 could not be deleted.');
+    expect(out).toContain('That conversation is open. Close it, then delete it. It is still selected.');
+    // Title and reason are separate elements, so a narrow screen does not set the reason in the title's weight.
+    expect(out).not.toContain('could not be deleted. That conversation');
+    expect(out).toContain('role="alert"');
+    // The banner can take the focus, which goes to it when a delete ends.
+    expect(out).toMatch(/<div[^>]*tabindex="-1"/);
+    const fine = html(
+      createElement(DeleteResult, {
+        result: { outcome: { deleted: ['a'], gone: ['b'], failed: [] }, stillSelected: false },
+        onDismiss() {},
+      }),
+    );
+    expect(fine).toContain('Deleted 1. 1 was already gone.');
+    expect(fine).toContain('role="status"');
+    expect(html(createElement(DeleteResult, { onDismiss() {} }))).toBe('');
+  });
+
+  it('with nothing saved shows the one empty state, and no box to search nothing with', () => {
+    expect(pageState(undefined)).toBe('loading');
+    expect(pageState([])).toBe('empty');
+    expect(pageState([saved('a', 12)])).toBe('list');
+    const empty = html(createElement(SessionsEmpty));
+    // The empty nest over the sentence, as every page with nothing yet shows it.
+    expect(empty).toBe(html(createElement(NothingYet, { text: 'No conversations yet. Start one from New.' })));
+    expect(empty).toMatch(/^<div class="empty-state"><svg class="pixel-art pixel-nest nest-sm"/);
+    // The list's own empty case is the same component, not a second wording.
+    expect(html(createElement(SessionList, listProps([])))).toBe(empty);
+  });
+
+  it('Quick inspect shows the sentence, the facts, and the first and last messages', () => {
+    const out = html(
+      createElement(SessionGlanceView, {
+        glance: {
+          session: saved('a', 11, {
+            mode: 'code',
+            model: 'local/ornith',
+            title: 'Fix the parser',
+            description: 'The last token was dropped.',
+          }),
+          messages: 14,
+          first: 'Why does the parser drop the last token?',
+          last: { role: 'assistant', text: 'Fixed: the loop runs to the end.' },
+        },
+        now,
+      }),
+    );
+    for (const text of [
+      'The last token was dropped.',
+      'Mode',
+      'code',
+      'Model',
+      'local/ornith',
+      'Project',
+      'site',
+      'Messages',
+      '14',
+      'Last active',
+      'Yesterday, 10:00',
+      'First message',
+      'Why does the parser drop the last token?',
+      'Last message, from quail',
+      'Fixed: the loop runs to the end.',
+    ])
+      expect(out, text).toContain(text);
+    expect(out).toMatch(/href="\/c\/a"[^>]*>(?:<[^>]+>)*Continue conversation/);
+    expect(badNesting(out)).toEqual([]);
+    // Read-only: nothing in it edits or deletes.
+    expect(out).not.toMatch(/<input|<textarea|Delete|Rename/);
+    const short = html(
+      createElement(SessionGlanceView, {
+        glance: { session: saved('b', 12), messages: 1, first: 'Hi', last: { role: 'user', text: 'Hi' } },
+        now,
+      }),
+    );
+    // One message is shown once.
+    expect(short).not.toContain('Last message');
+    expect(short).toContain('1');
   });
 });
 
@@ -844,8 +1220,7 @@ describe('a failed save keeps the form open', () => {
       (e) => errors.push(e),
     );
     await expect(actions.rename('s1', 'New title')).rejects.toThrow('The engine is busy.');
-    await expect(actions.remove('s1')).rejects.toThrow();
-    expect(errors).toEqual(['The engine is busy.', 'The engine is busy.']);
+    expect(errors).toEqual(['The engine is busy.']);
     expect(reloads).toBe(0);
     const ok = sessionActions(
       (async () => ({})) as never,
@@ -907,7 +1282,9 @@ describe("the desktop app's pages", () => {
     });
     expect(choices[2].value).toBe(CHOOSE_FOLDER);
     // Home still starts without a folder, which falls back to the home folder.
-    const out = html(createElement(HomePage, { request: never, onStart: async () => {}, desktop: bridge }));
+    const out = html(
+      createElement(HomePage, { request: never, onStart: async () => {}, desktop: bridge, startMode: 'code' }),
+    );
     expect(out).toContain('No project');
     expect(unlabelledFields(out)).toEqual([]);
   });
@@ -929,7 +1306,7 @@ describe("the desktop app's pages", () => {
     expect(out.match(/>Reveal in Finder</g)).toHaveLength(2);
     expect(out.match(/>Forget</g)).toHaveLength(2);
     expect(out.match(/>Open</g)).toHaveLength(2);
-    expect(out).toContain('Open folder…');
+    expect(out).toContain('<span class="nest-label">Open a folder</span>');
     expect(badNesting(out)).toEqual([]);
     const empty = html(
       createElement(LocalProjectsView, {

@@ -5,9 +5,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { type Config, DEFAULTS } from '../src/config';
 import { type ObservedEvent, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { MAX_FRAME_BYTES } from '../src/desktop/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { decodePart } from '../src/model3d/wire';
+import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
 
@@ -219,6 +221,51 @@ describe('the session hub', () => {
     expect((await b.result('session.attach', { sessionId, afterSeq: 0 })).sessionId).toBe(sessionId);
   });
 
+  it('session.open with the start of a running id joins that conversation, and starts no second engine', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+
+    const b = client();
+    const joined = await b.result('session.open', { cwd, resume: sessionId.slice(0, 8) });
+    expect(joined.sessionId).toBe(sessionId);
+    expect(hub.live()).toEqual([expect.objectContaining({ sessionId, clients: 2 })]);
+    // The first client still follows it: a turn the second one runs reaches both.
+    const seen = a.events().length;
+    fake.script = [{ content: 'Second answer.' }];
+    await b.result('turn.submit', { sessionId, text: 'again' });
+    await waitFor(
+      () =>
+        a
+          .events()
+          .slice(seen)
+          .find((f) => f.controller?.kind === 'turn.ended'),
+      'the first client to see the second turn end',
+    );
+    expect(blocksOf(a.events()).map((x) => ('text' in x ? x.text : ''))).toContain('Second answer.');
+  });
+
+  it('session.open with the start of a saved id opens that conversation under its whole id', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    await a.result('session.close', { sessionId });
+    expect(hub.live()).toEqual([]);
+
+    const b = client();
+    expect((await b.result('session.open', { cwd, resume: sessionId.slice(0, 8) })).sessionId).toBe(sessionId);
+    // A second open by another start of the id joins it, as one by the whole id does.
+    const c = client();
+    expect((await c.result('session.open', { cwd, resume: sessionId.slice(0, 13) })).sessionId).toBe(sessionId);
+    expect(hub.live()).toEqual([expect.objectContaining({ sessionId, clients: 2 })]);
+  });
+
   it('lists the conversations running in it', async () => {
     const a = client();
     const cwd = projectDir();
@@ -248,6 +295,130 @@ describe('the session hub', () => {
     expect(effect).toMatchObject({ effect: 'save', mime: 'text/html' });
     expect(String(effect?.name)).toMatch(/^quail-[\d-]+\.html$/);
     expect(String(effect?.text)).toMatch(/^<!doctype html>/);
+  });
+
+  describe('session.share', () => {
+    async function answered(text = 'count') {
+      fake.script = [{ content: 'It is **4**.' }];
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      await a.result('turn.submit', { sessionId, text });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      return { a, sessionId };
+    }
+
+    it('replies with the page /export html saves, and sends no event', async () => {
+      const { a, sessionId } = await answered();
+      const before = a.events().length;
+      const file = await a.result('session.share', { sessionId, format: 'html' });
+      expect(a.events()).toHaveLength(before);
+      expect(file.mime).toBe('text/html');
+      expect(String(file.name)).toMatch(/^quail-[\d-]+\.html$/);
+      expect(String(file.text)).toMatch(/^<!doctype html>/);
+      expect(String(file.text)).toContain('<p>It is <strong>4</strong>.</p>');
+      await a.result('command.invoke', { sessionId, line: '/export html' });
+      expect(file.text).toBe(controllerOf(a.events(), 'client.effect')?.text);
+    });
+
+    it('replies with the Markdown /export saves', async () => {
+      const { a, sessionId } = await answered();
+      const file = await a.result('session.share', { sessionId, format: 'markdown' });
+      expect(file.mime).toBe('text/markdown');
+      expect(String(file.name)).toMatch(/\.md$/);
+      expect(String(file.text)).toContain('## quail\n\nIt is **4**.');
+    });
+
+    it('refuses a conversation the client does not follow', async () => {
+      const { sessionId } = await answered();
+      const r = await client().call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error.code).toBe('notFound');
+      expect(JSON.stringify(r)).not.toContain('It is');
+    });
+
+    it('says there is nothing to share before the first message', async () => {
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error).toEqual({
+        code: 'unavailable',
+        message: 'Nothing to share yet. Send a message first.',
+      });
+    });
+
+    it('answers busy while a turn runs, as /export waits: the document would stop before the answer', async () => {
+      fake.script = [slowReply()];
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      await a.result('turn.submit', { sessionId, text: 'count' });
+      const during = await a.call('session.share', { sessionId, format: 'html' });
+      expect(during.ok === false && during.error).toEqual({
+        code: 'busy',
+        message: 'Wait for the answer to finish, then share.',
+      });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      expect((await a.call('session.share', { sessionId, format: 'html' })).ok).toBe(true);
+    });
+
+    // A quote is one byte in a message and six in a page (&quot;), so these sizes are the page's, not the message's.
+    it('refuses a page that would not fit in one frame, and says what to do instead', async () => {
+      const { a, sessionId } = await answered('"'.repeat(200_000));
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error.code).toBe('tooLarge');
+      expect(r.ok === false && r.error.message).toMatch(
+        /^This conversation is too large to send to the page whole \(1\.\d MB; the limit is 1 MB\)\. Share one answer/,
+      );
+      expect(r.ok === false && r.error.message).not.toMatch(/terminal/);
+      // The same conversation as Markdown is a fifth of the size, and goes.
+      expect((await a.call('session.share', { sessionId, format: 'markdown' })).ok).toBe(true);
+    });
+
+    it('sends a page just under the limit whole, in a reply that fits the frame', async () => {
+      const { a, sessionId } = await answered('"'.repeat(173_500));
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok).toBe(true);
+      const bytes = Buffer.byteLength(JSON.stringify(r), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+      // Close enough to the edge that a looser check would let the next few kilobytes through.
+      expect(bytes).toBeGreaterThan(MAX_FRAME_BYTES - 8192);
+      expect(r.ok && String(r.result.text)).toMatch(/<\/html>\n$/);
+    });
+
+    it('/export refuses the same way instead of sending a frame the transport would drop', async () => {
+      const { a, sessionId } = await answered('"'.repeat(200_000));
+      expect(await a.result('command.invoke', { sessionId, line: '/export html' })).toEqual({ ran: true });
+      expect(controllerOf(a.events(), 'client.effect')).toBeUndefined();
+      const notices = a.events().flatMap((f) => (f.event?.type === 'notice' ? [f.event.text] : []));
+      expect(notices.at(-1)).toMatch(/^This conversation is too large to send to the page whole .* Share one answer/);
+      for (const f of a.frames)
+        expect(Buffer.byteLength(JSON.stringify(f), 'utf8')).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    });
+  });
+
+  it("says each conversation's context window, to every client and to one that attaches later, and follows /model", async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
+    const a = client();
+    const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
+    const sessionId = opened.sessionId as string;
+    expect(opened).toMatchObject({ contextUsed: 0, contextLimit: 131_072, contextCompactAt: 95_846 });
+
+    const b = client();
+    expect(await b.result('session.attach', { sessionId, afterSeq: 0 })).toMatchObject({ contextLimit: 131_072 });
+
+    await a.result('command.invoke', { sessionId, line: '/model big' });
+    for (const watcher of [a, b]) {
+      expect(controllerOf(watcher.events(), 'status.changed')).toMatchObject({
+        model: 'big',
+        contextUsed: 0,
+        contextLimit: 32_768,
+        contextCompactAt: 19_169,
+      });
+    }
+    // A tab that opens the conversation after the change reads the new window from its snapshot.
+    expect(await client().result('session.attach', { sessionId, afterSeq: 0 })).toMatchObject({
+      model: 'big',
+      contextLimit: 32_768,
+    });
   });
 
   it('/model with no argument emits prompt.requested, and prompt.answer applies it', async () => {
@@ -330,6 +501,29 @@ describe('the session hub', () => {
     expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
   });
 
+  it('two opens resuming one saved conversation at once share one engine', async () => {
+    const cwd = projectDir();
+    store.saveSession({ id: 'saved-one', mode: 'chat', model: 'small', title: 'Saved', cwd }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    // The check of the model each open names takes a while: both opens are past the hub's guard before either ends.
+    hub = new SessionHub({
+      config: testConfig(),
+      roots: [root],
+      offeredModels: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        return { ids: ['big'] };
+      },
+    });
+    const a = client();
+    const b = client();
+    const open = { cwd, mode: 'chat', resume: 'saved-one', model: 'big' };
+    const [first, second] = await Promise.all([a.result('session.open', open), b.result('session.open', open)]);
+    expect(first.sessionId).toBe('saved-one');
+    expect(second.sessionId).toBe('saved-one');
+    expect(hub.live().filter((x) => x.sessionId === 'saved-one')).toEqual([expect.objectContaining({ clients: 2 })]);
+  });
+
   it("continue joins the folder's running conversation instead of opening a second engine", async () => {
     fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
     const a = client();
@@ -375,6 +569,116 @@ describe('the session hub', () => {
     const blocks = blocksOf(b.events()).map((x) => [x.kind, 'text' in x ? x.text : '']);
     expect(blocks).toContainEqual(['assistant', 'Hello.']);
     expect(b.events().some((f) => f.event?.type === 'notice' && /last save/.test(f.event.text))).toBe(true);
+  });
+});
+
+describe('a saved conversation whose messages are damaged', () => {
+  /** Stored messages that do not parse, ones that are not a list, and a list with an entry that is not a message. */
+  const DAMAGED: [why: string, messages: string][] = [
+    ['cut in the middle of a string', '[{"role":"user","content":"cut of'],
+    ['an object, not a list', '{"role":"user"}'],
+    ['a list with a message that has no text', '[{"role":"user","content":"hi"},{"role":"assistant","content":null}]'],
+    ['a list with a tool call that names no tool', '[{"role":"assistant","content":"","tool_calls":[{}]}]'],
+    ['a list with tool calls that are not a list', '[{"role":"assistant","content":"","tool_calls":"x"}]'],
+  ];
+  let saved = 0;
+  /** Saves a conversation in `cwd`, newer than every one saved before it, then overwrites its stored messages. */
+  function save(cwd: string, messages?: string): string {
+    saved += 1;
+    const id = `${String(saved).padStart(4, '0')}-saved-in-the-hub-test`;
+    store.saveSession({ id, mode: 'chat', model: 'small', title: `Saved ${saved}`, cwd }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    const db = store.getDb();
+    db.prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(Date.now() + saved * 1000, id);
+    if (messages !== undefined) db.prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+    return id;
+  }
+  const storedMessages = (id: string) =>
+    (store.getDb().prepare('SELECT messages FROM sessions WHERE id = ?').get(id) as { messages: string }).messages;
+  const refusal = (id: string) => ({
+    kind: 'reply',
+    ok: false,
+    error: { code: 'unavailable', message: store.damagedSessionText(id) },
+  });
+
+  it.each(DAMAGED)('Continue conversation (session.attach) says so when they are %s', async (_why, messages) => {
+    const id = save(projectDir(), messages);
+    const a = client();
+    expect(await a.call('session.attach', { sessionId: id, afterSeq: 0 })).toMatchObject(refusal(id));
+    // Nothing was opened or repaired, and the next try is told the same.
+    expect(hub.live()).toEqual([]);
+    expect(storedMessages(id)).toBe(messages);
+    expect(await client().call('session.attach', { sessionId: id, afterSeq: 0 })).toMatchObject(refusal(id));
+  });
+
+  it.each(DAMAGED)('session.open with resume says so when they are %s', async (_why, messages) => {
+    const cwd = projectDir();
+    const id = save(cwd, messages);
+    const a = client();
+    expect(await a.call('session.open', { cwd, resume: id })).toMatchObject(refusal(id));
+    expect(hub.live()).toEqual([]);
+    // The refusal left nothing half open: a new conversation starts in the same folder.
+    expect((await a.result('session.open', { cwd, mode: 'chat' })).sessionId).not.toBe(id);
+  });
+
+  it('session.open with continue names the damaged newest conversation, and opens no older one', async () => {
+    const cwd = projectDir();
+    const older = save(cwd);
+    const newest = save(cwd, DAMAGED[0][1]);
+    const a = client();
+    // Projects ▸ Continue shows this message and no ids, so it has to say which conversation it found.
+    const title = store.listSessions(undefined, 50).find((r) => r.id === newest)?.title;
+    for (const [params, which] of [
+      [{ cwd, continue: true }, 'The newest conversation in this folder is'],
+      [{ cwd, continue: true, mode: 'chat' }, 'The newest chat conversation in this folder is'],
+    ] as const) {
+      const reply = await a.call('session.open', params);
+      expect(reply.ok === false && reply.error).toEqual({
+        code: 'unavailable',
+        message: `${which} “${title}” (${newest.slice(0, 8)}). ${store.damagedSessionText(newest)}`,
+      });
+    }
+    expect(hub.live()).toEqual([]);
+    expect(newest).not.toBe(older);
+  });
+
+  it('Continue conversation passes on why the engine could not open a saved conversation', async () => {
+    // The conversation's folder is now a file: it is inside the roots, so only the engine that opens it finds out.
+    const folder = join(projectDir(), 'was-a-folder');
+    writeFileSync(folder, 'not a folder any more');
+    const id = save(folder);
+    const reply = await client().call('session.attach', { sessionId: id, afterSeq: 0 });
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'notFound',
+      message: `The folder ${folder} does not exist. Choose an existing folder.`,
+    });
+    expect(hub.live()).toEqual([]);
+    // Two tabs asking at once share the one attempt, and are both told why.
+    const replies = await Promise.all(
+      [1, 2].map(() => client().call('session.attach', { sessionId: id, afterSeq: 0 })),
+    );
+    for (const r of replies) expect(r.ok === false && r.error.message).toContain('does not exist');
+    // A conversation that was never saved is still "no such conversation".
+    const unknown = await client().call('session.attach', { sessionId: 'never-saved-0000', afterSeq: 0 });
+    expect(unknown.ok === false && unknown.error).toEqual({
+      code: 'notFound',
+      message: 'No conversation has that session id. Check the link.',
+    });
+  });
+
+  it('a prefix of a saved id names no conversation, and starts none', async () => {
+    const id = save(projectDir());
+    const damaged = save(projectDir(), DAMAGED[0][1]);
+    const a = client();
+    for (const prefix of [id.slice(0, -2), damaged.slice(0, -2)]) {
+      const reply = await a.call('session.attach', { sessionId: prefix, afterSeq: 0 });
+      expect(reply.ok === false && reply.error).toEqual({
+        code: 'notFound',
+        message: 'No conversation has that session id. Check the link.',
+      });
+    }
+    expect(hub.live()).toEqual([]);
   });
 });
 

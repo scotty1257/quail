@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":1,"turnId":"t1","at":-1,"controller":{"kind":"turn.started","turnId":"t1","input":"What is a covey?"}}

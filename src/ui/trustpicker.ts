@@ -16,7 +16,7 @@ export const TRUST_OPTIONS: { label: string; value: TrustChoice }[] = [
 ];
 
 /**
- * Whether to show the trust picker before the session is built: only for a conversation (chat or code, not ask
+ * Whether to show the trust picker before the session is built: only for a conversation (chat, code or work, not ask
  * mode, `quail today` or a headless run) at a real terminal, when the project has something waiting for trust.
  * `trustNeeds` is read last, so a run that can't show the picker doesn't read the project for it.
  */

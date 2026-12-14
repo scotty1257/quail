@@ -275,6 +275,7 @@ export interface SandboxedRun {
  * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) as the leader of its own process group, so a stop
  * reaches every process it starts. A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace
  * period (stopProcessGroup); the timer and abort listener are removed once the command ends or fails to start.
+ * Its stdout and stderr deliver UTF-8 text, not buffers.
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
@@ -289,6 +290,10 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
     stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe'],
     // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
   }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+  // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
+  // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
   let timedOut = false;
   let stoppedFor: SandboxedRun['stoppedFor'];
   const stop = (why: 'timeout' | 'abort') => {

@@ -43,7 +43,7 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
     copy: vi.fn(() => true),
     save: vi.fn(),
     diff: vi.fn(),
-    working: vi.fn(async (_phase, run) => run()),
+    working: vi.fn(async (_phase, run) => run(new AbortController().signal)),
     leave: vi.fn(async () => {}),
     ...over,
   };
@@ -77,17 +77,24 @@ describe('commands without the terminal UI', () => {
       now: { kind: 'file', bytes: Buffer.from('mine\n') },
       restored: { kind: 'file', bytes: Buffer.from('theirs\n') },
     };
-    const restore = vi.fn(async () => []);
+    const restore = vi.fn(async () => ({
+      changed: [],
+      untouched: { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] },
+    }));
     const checkpoints = {
+      idle: async () => {},
       list: [cp],
       planRestore: vi.fn(async () => ({ conflicts: ['a.txt'] })),
       conflicts: vi.fn(async () => [conflict]),
       restore,
     };
-    const { host } = recordingHost({ checkpoints, truncate: vi.fn(), save: vi.fn(), indexAt: () => 0 } as never, {
-      pick: vi.fn(async () => 'abc'),
-      confirm: vi.fn(async () => 'cancel'),
-    });
+    const { host } = recordingHost(
+      { checkpoints, truncate: vi.fn(), save: vi.fn(), indexAt: () => 0, positionsKnown: true } as never,
+      {
+        pick: vi.fn(async () => 'abc'),
+        confirm: vi.fn(async () => 'cancel'),
+      },
+    );
     await runCommand(host, '/rewind');
     expect(host.pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Rewind to before…' }));
     const asked = vi.mocked(host.confirm).mock.calls[0][0];
@@ -95,6 +102,49 @@ describe('commands without the terminal UI', () => {
     expect(asked.patch).toContain('-mine');
     expect(asked.choices.map((c) => c.value)).toEqual(['cancel', 'skip', 'overwrite']);
     expect(restore).not.toHaveBeenCalled();
+  });
+
+  it('/model <id> tells the status line, and says a hosted model sends messages to its provider', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const { host, s, calls } = recordingHost({ mode: 'chat', model: 'small' } as never);
+    await runCommand(host, '/model openrouter/qwen/qwen3-coder');
+    expect(s.model).toBe('openrouter/qwen/qwen3-coder');
+    expect(host.refresh).toHaveBeenCalledTimes(1);
+    expect(calls.notices.at(-1)).toEqual([
+      'Model → openrouter/qwen/qwen3-coder (hosted: your messages go to the provider) · /model save keeps it for chat mode',
+      'ok',
+    ]);
+  });
+
+  it('/model <id> for a model on this machine names no provider', async () => {
+    const { host, calls } = recordingHost({ mode: 'code', model: 'small' } as never);
+    await runCommand(host, '/model qwen3.5:4b');
+    expect(host.refresh).toHaveBeenCalledTimes(1);
+    expect(calls.notices.at(-1)).toEqual(['Model → qwen3.5:4b · /model save keeps it for code mode', 'ok']);
+  });
+
+  it('/model <id> for a provider with no key warns about the key before anything else', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    const { host, calls } = recordingHost({ mode: 'chat', model: 'small' } as never);
+    await runCommand(host, '/model openrouter/qwen/qwen3-coder');
+    expect(host.refresh).toHaveBeenCalledTimes(1);
+    expect(calls.notices.at(-1)).toEqual([
+      "Model → openrouter/qwen/qwen3-coder, but openrouter isn't connected yet — /connect openrouter to add your key",
+      'warn',
+    ]);
+  });
+
+  it('/heavy tells the status line the model changed, on and off', async () => {
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.models = { ...config.models, code: 'small', heavy: 'big' };
+    const { host, s } = recordingHost({ mode: 'code', config, model: 'small' } as never);
+    await runCommand(host, '/heavy on');
+    expect(s.model).toBe(config.models.heavy);
+    expect(host.refresh).toHaveBeenCalledTimes(1);
+    await runCommand(host, '/heavy off');
+    expect(s.model).toBe(config.models.code);
+    expect(host.refresh).toHaveBeenCalledTimes(2);
   });
 
   it('/model with no argument opens a pick and applies the choice', async () => {
@@ -125,6 +175,8 @@ describe('commands without the terminal UI', () => {
       expect(asked.items[0].hint).toMatch(/\(current\)/);
       expect(s.model).toBe('local/b');
       expect(calls.notices.at(-1)?.[0]).toMatch(/^Model → local\/b/);
+      expect(calls.notices.at(-1)?.[0]).toBe('Model → local/b · /model save keeps it for code mode');
+      expect(host.refresh).toHaveBeenCalledTimes(1);
     } finally {
       f.close();
       setProviders(DEFAULT_PROVIDERS);

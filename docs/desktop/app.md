@@ -60,19 +60,25 @@ keys or models; macOS still keeps the app's preferences file, `~/Library/Prefere
 
 **One app, one engine.** Opening Quail starts quail's engine in the background and opens a window on Home. There is
 no sign-in: the app owns its engine. Every window shows the same pages as quail web (Home, a conversation,
-Conversations, Projects, Memory, Settings and Health), and every window talks to the one engine. Nothing listens on a
+Conversations, Projects, Memory, and Settings and Health under the sidebar's gear), and every window talks to the one
+engine. The sidebar's account row says "This Mac" and has no Sign out. Nothing listens on a
 network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
 Open With all start a conversation in that folder. A folder dropped on a window (anywhere but the message box, which
-takes images) starts one there, in that window. Home's folder picker lists recent folders and Choose folder…; a chat
-with no folder starts in your home folder. Projects lists the folders you opened, each with Open, Continue (its
-latest conversation, as `quail -c` does), Reveal in Finder and Forget; Open, Continue and Open Recent use the mode the
-folder was last opened in. Conversations run inside your home folder only: a folder on another volume (or in `/tmp`)
-is refused, and the window shows the refusal, which names the folder quail may use.
+takes images) starts one there, in that window. Each of these, and Projects ▸ Open a folder (the egg in the nest), opens
+a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work
+mode, pick Work on Home and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code
+and Work its folder picker lists recent folders and Choose folder…; a conversation with no folder starts in your home
+folder. Projects lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation,
+as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another
+volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
 
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
-control, Reminders and the sandbox all work in the app, through the same engine. The engine gets your login shell's
+control, Reminders and the sandbox all work in the app, through the same engine. One part of `/model` is the
+terminal's alone: the app's model picker (Model on the home page, or the model's name under the composer) lists,
+filters and switches between the local and hosted models, and a typed `/model` gives a plain list of them, but
+Find on Hugging Face, downloads and model details are in the terminal's `/model` and `quail pull`. The engine gets your login shell's
 environment, so PATH and the keys you export in `~/.zshrc` are there as in Terminal. If the shell doesn't answer
 within five seconds, the engine gets the app's own environment with Homebrew's and `~/.local/bin`'s folders on PATH,
 and Health says the keys exported in `~/.zshrc` are missing.
@@ -115,7 +121,9 @@ registers the built app with Launch Services and makes it the default for `net.d
 app declares for those extensions; rebuilding keeps the default.
 
 **Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has
-New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O), Open File… (⌥⌘O), Open Recent and Save (⌘S). The Conversation menu has Stop (⌘.),
+New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O), Open File… (⌥⌘O), Open Recent, Save (⌘S), and Export as
+Markdown… and Export as HTML…, which save the conversation in front as `/export` and `/export html` do. The
+Conversation menu has Stop (⌘.),
 Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled when the conversation in front can use it.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and

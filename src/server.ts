@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import type { Session } from './agent/session';
-import type { Config, Mode } from './config';
+import { type Config, MODES, type Mode } from './config';
 import { createSession } from './modes';
 import { isInside } from './tools/fs';
 import { QUAIL_VERSION } from './version';
@@ -150,9 +150,6 @@ function refuse(req: IncomingMessage, port: number, tokenHash: Buffer): Refusal 
     };
   return undefined;
 }
-
-/** The modes a session can be created in. */
-const MODES: Mode[] = ['ask', 'chat', 'code'];
 
 /** The session's working directory, or why it's refused: it must exist and be `root` or inside it, after symlinks. */
 function sessionCwd(requested: unknown, root: string): { cwd: string } | Refusal {

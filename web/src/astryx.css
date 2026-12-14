@@ -1,8 +1,9 @@
 /*
- * Astryx, then quail's accent on top of it. The order matters: fonts, the reset, the components, then the neutral
- * theme's tokens; quail's own rules (app.css) load after all of them.
+ * Astryx, then quail's accent and type on top of it. The order matters: fonts, the reset, the components, then the
+ * neutral theme's tokens; quail's own rules (app.css) load after all of them. The fonts are quail's own (fonts.css),
+ * in place of the neutral theme's Figtree, which is no longer bundled.
  */
-@import "@astryxdesign/theme-neutral/fonts.css";
+@import "./fonts.css";
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 @import "@astryxdesign/theme-neutral/theme.css";
@@ -45,6 +46,70 @@
   --tw-7: light-dark(#e34042, #f99695);
   --tw-8: light-dark(#ea580c, #fdba74);
   --tw-9: light-dark(#766e6a, #bdc7b8);
+
+  /*
+   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Besley, a slab serif,
+   * as the display face for the home greeting and page titles alone. Every Astryx component reads the body, heading
+   * and code tokens, so these are the whole change; each stack falls back to the system's faces while a file loads.
+   * --font-family-display is quail's own token, read by app.css.
+   */
+  --font-family-body:
+    "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-family-heading: var(--font-family-body);
+  --font-family-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-family-display: "Besley", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  /*
+   * Reading type for the transcript: 15px on a 1.6 line, a step up from Astryx's 14px interface size, which stays
+   * for rows, buttons and forms. Headings track a little tighter than text, and the display serif tighter again at
+   * its large sizes. app.css reads these, since its own rules hold no literal lengths.
+   */
+  --quail-reading-size: 0.9375rem;
+  --quail-reading-leading: 1.6;
+  --quail-heading-leading: 1.3;
+  --quail-tracking-heading: -0.012em;
+  --quail-tracking-display: -0.02em;
+
+  /*
+   * A softer grey for an on switch; app.css reads it. A charcoal (light) or a pale grey (dark) in place of pure
+   * black or white: 9:1 and 7:1 against the surface the page is painted with, which is also the thumb's colour.
+   * test/web-style.test.ts computes it.
+   */
+  --quail-switch-on: light-dark(#474747, #b9b9b9);
+}
+
+/*
+ * The page before the app draws, and behind it after: light or dark by the reader's system unless <html> carries a
+ * choice. /theme.js writes data-theme from the stored choice before the first paint, and Astryx's root Theme keeps
+ * it (and removes it for System). The colours are the neutral theme's body colour (THEME_COLOR in web/src/theme.ts),
+ * written out because the theme's tokens only exist once Astryx has drawn.
+ */
+:root {
+  color-scheme: light dark;
+  background-color: light-dark(#f1f1f1, #1b1b1b);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Headings track tighter than running text. Unlayered, so it applies to Astryx's headings and Markdown's alike. */
+h1,
+h2,
+h3 {
+  letter-spacing: var(--quail-tracking-heading);
+}
+
+/* Code is shown as typed: JetBrains Mono's ligatures would draw != and => as other glyphs. */
+code,
+pre,
+kbd,
+samp {
+  font-variant-ligatures: none;
 }
 
 /*

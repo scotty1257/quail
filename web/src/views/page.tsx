@@ -56,7 +56,10 @@ export function Page({
   return (
     <div className={`page-frame page-frame-${width}`}>
       <header className="page-head">
-        <Heading level={1}>{title}</Heading>
+        {/* The title's own box carries the height that stands it on the title line (app.css), wherever buttons wrap. */}
+        <div className="page-title">
+          <Heading level={1}>{title}</Heading>
+        </div>
         {actions && <div className="page-actions">{actions}</div>}
       </header>
       {children}

@@ -1,15 +1,21 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { bands } from '../src/art/colour';
 import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
+import { Page } from '../web/src/views/page';
 
 const ROOT = join(__dirname, '..');
 const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const ASTRYX = stripComments(readFileSync(join(ROOT, 'web', 'src', 'astryx.css'), 'utf8'));
 const CSS = stripComments(readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8'));
+const FONTS = stripComments(readFileSync(join(ROOT, 'web', 'src', 'fonts.css'), 'utf8'));
 const MAIN = readFileSync(join(ROOT, 'web', 'src', 'main.tsx'), 'utf8');
 const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
 
@@ -62,9 +68,9 @@ const files = (dir: string): string[] =>
   );
 
 describe('the browser stylesheet', () => {
-  it('loads Astryx fonts, reset, components and the neutral theme, in that order, before quail rules', () => {
+  it("loads quail's fonts, then Astryx's reset, components and neutral theme, in that order, before quail rules", () => {
     expect([...ASTRYX.matchAll(/@import\s+["']([^"']+)["']/g)].map((m) => m[1])).toEqual([
-      '@astryxdesign/theme-neutral/fonts.css',
+      './fonts.css',
       '@astryxdesign/core/reset.css',
       '@astryxdesign/core/astryx.css',
       '@astryxdesign/theme-neutral/theme.css',
@@ -145,6 +151,177 @@ describe('the browser stylesheet', () => {
     for (const theme of THEMES) expect(THEME_COLOR[theme], theme).toBe(neutral('color-background-body')[theme]);
     expect(HTML).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}"`);
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
+  });
+
+  describe('the type', () => {
+    const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const token = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+    const faces = [...FONTS.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => ({
+      family: /font-family:\s*"([^"]+)"/.exec(m[1])?.[1],
+      style: /font-style:\s*(\w+)/.exec(m[1])?.[1],
+      display: /font-display:\s*(\w+)/.exec(m[1])?.[1],
+      url: /src:\s*url\("([^"]+)"\) format\("woff2"\)/.exec(m[1])?.[1],
+      ranged: /unicode-range:/.test(m[1]),
+    }));
+    const rule = (selector: string) =>
+      [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+        .map((m) => m[2])
+        .join('');
+
+    it('declares a face for every vendored font file, from this origin, swapping in when it loads', () => {
+      expect(faces.map((f) => f.url).sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
+      for (const face of faces) {
+        expect(face.display, face.url).toBe('swap');
+        expect(face.ranged, face.url).toBe(true);
+      }
+      // No stylesheet of quail's names another origin.
+      for (const css of [FONTS, ASTRYX, CSS]) expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
+      const styles = (family: string) =>
+        [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
+      expect(styles('Instrument Sans')).toEqual(['italic', 'normal']);
+      // The serif is never set in italic (a greeting and titles), so only its roman file ships.
+      expect(styles('Besley')).toEqual(['normal']);
+      expect(styles('JetBrains Mono')).toEqual(['normal']);
+    });
+
+    it('keeps each font file in web/fonts as a real woff2, with its licence beside it', () => {
+      for (const file of FONT_FILES as string[]) {
+        const bytes = readFileSync(join(ROOT, 'web', 'fonts', file));
+        expect(bytes.subarray(0, 4).toString('latin1'), file).toBe('wOF2');
+        expect(bytes.length, file).toBeGreaterThan(8000);
+      }
+      expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
+      for (const family of ['instrument-sans', 'besley', 'jetbrains-mono']) {
+        const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
+        expect(existsSync(licence), licence).toBe(true);
+        expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
+        expect((FONT_FILES as string[]).some((f) => f.startsWith(family))).toBe(true);
+      }
+    });
+
+    it("points Astryx's font tokens at the three faces, each with a system fallback stack", () => {
+      expect(token('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
+      expect(token('font-family-heading')).toBe('var(--font-family-body)');
+      expect(token('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
+      expect(token('font-family-display')).toMatch(/^"Besley", .*Georgia, serif$/);
+    });
+
+    it("declares the serif over the whole of its weight axis, and carries the Besley project's own licence", () => {
+      const besley = /@font-face\s*\{([^}]*"Besley"[^}]*)\}/.exec(FONTS)?.[1] ?? '';
+      // Besley's variable file runs from Regular to Black.
+      expect(besley).toMatch(/font-weight:\s*400 900;/);
+      expect(besley).toContain('url("/fonts/besley-latin-wght-normal.woff2")');
+      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-besley.txt'), 'utf8');
+      expect(licence).toMatch(/^Copyright 2020 The Besley Project Authors/);
+    });
+
+    it('names the serif it replaced nowhere in the page or its build: no file, stylesheet or script', () => {
+      // Spelled in two parts so this file does not match itself.
+      const gone = new RegExp(['news', 'reader'].join(''), 'i');
+      const texts = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+          const path = join(dir, e.name);
+          if (e.isDirectory()) return texts(path);
+          return /\.(ts|tsx|css|html|js|mjs|md|json|webmanifest|txt)$/.test(e.name) ? [path] : [];
+        });
+      const named = ['web', 'scripts']
+        .flatMap((dir) => texts(join(ROOT, dir)))
+        .filter((path) => gone.test(path) || gone.test(readFileSync(path, 'utf8')));
+      expect(named.map((path) => path.slice(ROOT.length + 1))).toEqual([]);
+      expect(readdirSync(join(ROOT, 'web', 'fonts')).filter((f) => gone.test(f))).toEqual([]);
+    });
+
+    it("preloads the body face and the greeting's serif from their stable paths, as fonts the stylesheet can reuse", () => {
+      const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
+      // The greeting is the first thing on the home page, so its face is fetched with the body's.
+      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
+        '/fonts/instrument-sans-latin-wght-normal.woff2',
+        '/fonts/besley-latin-wght-normal.woff2',
+      ]);
+      for (const link of links) {
+        expect(link).toContain('as="font"');
+        expect(link).toContain('type="font/woff2"');
+        // A font fetch is always anonymous; without this the preload is fetched and then thrown away.
+        expect(link).toContain('crossorigin');
+      }
+    });
+
+    it('sets a reply at 15 to 16px on a 1.55 to 1.6 line, a step up from the interface size', () => {
+      const px = Number.parseFloat(token('quail-reading-size')) * 16;
+      expect(px).toBeGreaterThanOrEqual(15);
+      expect(px).toBeLessThanOrEqual(16);
+      expect(px).toBeGreaterThan(Number.parseFloat(neutralTheme.tokens['--font-size-base']) * 16);
+      expect(Number(token('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
+      expect(Number(token('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
+      expect(rule('.md')).toMatch(/font-size:[^;]*var\(--quail-reading-size\)/);
+      expect(rule('.md')).toContain('line-height: var(--quail-reading-leading)');
+    });
+
+    it("reaches a reply's paragraphs and the user's own message, which the theme sizes by its body tokens", () => {
+      // The neutral theme's base rules set every <p> from these two tokens, so inheriting from .md is not enough: without the
+      // override a paragraph stays at the interface size while list items and table cells take the reading size.
+      const reset = readFileSync(join(ROOT, 'node_modules/@astryxdesign/theme-neutral/dist/theme.css'), 'utf8');
+      expect(reset).toMatch(/:where\(p\)\s*\{[^}]*font-size:\s*var\(--text-body-size\)/);
+      expect(reset).toMatch(/:where\(p\)\s*\{[^}]*line-height:\s*var\(--text-body-leading\)/);
+      for (const selector of ['.md', '.user-bubble']) {
+        expect(rule(selector), selector).toMatch(/--text-body-size:[^;]*var\(--quail-reading-size\)/);
+        expect(rule(selector), selector).toContain('--text-body-leading: var(--quail-reading-leading)');
+        expect(rule(selector), selector).toMatch(/(?:^|[\s;])font-size:[^;]*var\(--quail-reading-size\)/);
+        expect(rule(selector), selector).toMatch(/(?:^|[\s;])line-height:\s*var\(--quail-reading-leading\)/);
+      }
+      // A document view can set --quail-md-size; the paragraph override follows it too.
+      expect(rule('.md')).toContain('--text-body-size: var(--quail-md-size, var(--quail-reading-size))');
+      expect(rule('.md')).toMatch(/(?:^|[\s;])font-size: var\(--quail-md-size, var\(--quail-reading-size\)\)/);
+    });
+
+    it('tracks headings tighter than text, and shows code without ligatures', () => {
+      expect(Number.parseFloat(token('quail-tracking-heading'))).toBeLessThan(0);
+      expect(Number.parseFloat(token('quail-tracking-display'))).toBeLessThan(
+        Number.parseFloat(token('quail-tracking-heading')),
+      );
+      expect(ASTRYX).toMatch(/h1,\s*h2,\s*h3\s*\{\s*letter-spacing:\s*var\(--quail-tracking-heading\);/);
+      expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
+    });
+
+    it('keeps the display serif to the home greeting and page titles, never a heading inside a reply', () => {
+      const users = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter((m) => m[2].includes('var(--font-family-display)'))
+        .flatMap((m) => m[1].split(',').map((s) => s.trim()));
+      expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
+      expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
+      expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
+      // Besley's capitals are tall, so a title sits between Astryx's two largest heading sizes and still outranks
+      // the sans headings under it; it is medium, and the greeting, a sentence, regular.
+      expect(rule('.page-head h1')).toContain('font-size: calc(var(--font-size-2xl) * 1.125)');
+      expect(rule('.page-head h1')).toContain('font-weight: var(--font-weight-medium)');
+      expect(rule('.home-greeting')).toContain('font-weight: var(--font-weight-normal)');
+      // On a phone the line wraps; balanced, it never leaves one word alone on the last line.
+      expect(rule('.home-greeting')).toContain('text-wrap: balance');
+      expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(
+        Number.parseFloat(neutralTheme.tokens['--font-size-2xl']) * 1.125,
+      );
+    });
+
+    it('gives the context count figures of one width, so a changing count does not shift the corner', () => {
+      expect(rule('.context-meter')).toContain('font-variant-numeric: tabular-nums');
+      // The status line holds no figure now that the count has its own meter.
+      expect(rule('.status')).not.toContain('tabular-nums');
+    });
+  });
+
+  it('paints the page by the device before the app draws, unless <html> carries a chosen theme', () => {
+    const root = ASTRYX.match(/(?:^|\n):root\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(root).toMatch(/color-scheme:\s*light dark;/);
+    expect(lightDark(root.match(/background-color:\s*([^;]+);/)?.[1].trim() ?? '')).toEqual(THEME_COLOR);
+    for (const theme of THEMES) {
+      expect(ASTRYX).toMatch(new RegExp(`:root\\[data-theme="${theme}"\\]\\s*\\{\\s*color-scheme:\\s*${theme};`));
+    }
+    // The script that writes data-theme from the stored choice runs before the stylesheet and the app.
+    const script = HTML.indexOf('<script src="/theme.js"></script>');
+    expect(script).toBeGreaterThan(HTML.indexOf('<meta name="theme-color"'));
+    expect(script).toBeLessThan(HTML.indexOf('href="/app.css"'));
+    expect(HTML).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
   });
 
   it('keeps a marked section for each area, so tasks add rules without colliding', () => {
@@ -236,15 +413,27 @@ describe('the browser stylesheet', () => {
     expect(bare).toEqual([]);
   });
 
-  it('turns an on switch grey, with a thumb that contrasts with its track in both themes', () => {
+  it('turns an on switch a soft dark grey, not black: 3:1 against the page and under its thumb in both themes', () => {
     const rule = CSS.match(/\.astryx-switch\[data-checked\]\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/background-color:\s*var\(--color-text-primary\)/);
-    // Astryx draws the on thumb with --color-background-surface; it has to stand out from the track.
+    expect(rule).toMatch(/background-color:\s*var\(--quail-switch-on\)/);
+    // Astryx paints the off track --color-background-gray, and the neutral theme points that, for a switch alone, at
+    // the stronger border colour. The comparison below follows whatever the theme says.
+    const base = neutralTheme.components?.switch?.base as Record<string, string> | undefined;
+    const offToken = base?.['--color-background-gray'] ?? '';
+    expect(offToken).toBe('var(--color-border-emphasized)');
+    const off = neutral(offToken.replace(/^var\(--(.*)\)$/, '$1'));
     for (const theme of THEMES) {
-      expect(
-        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
-        theme,
-      ).toBeGreaterThanOrEqual(3);
+      const on = accentToken('quail-switch-on')[theme];
+      const surface = neutral('color-background-surface')[theme];
+      // Astryx draws the on thumb with --color-background-surface, which is also what the main area is painted.
+      expect(contrast(on, surface), `${theme}: thumb and page`).toBeGreaterThanOrEqual(3);
+      expect(contrast(on, neutral('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
+      // On reads apart from off by more than the thumb's place: 6.27 light, 3.98 dark.
+      expect(contrast(on, off[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
+      // Softer than the primary text colour (black, or white in the dark theme) it was painted with.
+      expect(contrast(on, surface), `${theme}: softer`).toBeLessThan(
+        contrast(neutral('color-text-primary')[theme], surface) * 0.6,
+      );
     }
   });
 
@@ -279,10 +468,14 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/translate:\s*var\(--spacing-0-5\) 0/);
   });
 
-  it('opens a section-sized gap above Recent, so it does not read as a seventh page', () => {
-    // Two sections sit 8px apart (each pads its block by --spacing-1); the pages' section already gives Recent one.
-    const rule = CSS.match(/\.shell-recent\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/margin-block-start:\s*var\(--spacing-1\)/);
+  it('rules a hairline above Recent with room on both sides, so it does not read as a fifth page', () => {
+    const rule = CSS.match(/\.shell-divider\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/block-size:\s*1px/);
+    expect(rule).toMatch(/background-color:\s*var\(--color-border\)/);
+    expect(rule).toMatch(/margin-block:\s*var\(--spacing-2\)/);
+    // The rail centres its rows; the line still spans it.
+    expect(rule).toMatch(/align-self:\s*stretch/);
+    expect(rule).toMatch(/border:\s*none/);
   });
 
   /** Every declaration that applies to `selector` as written, from each rule whose selector list names it. */
@@ -292,12 +485,20 @@ describe('the browser stylesheet', () => {
       .map((m) => m[2])
       .join('');
 
-  it("sets Recent's label, date labels and titles on the pages' icon line: a page row's own padding", () => {
-    // A page row pads 8px (--spacing-2) before its icon; Recent's text starts there, as the reference app's lists do.
+  it("sets Recent's label and date labels on the pages' icon line: a page row's own padding", () => {
+    // A page row pads 8px (--spacing-2) before its icon; Recent's labels start there.
     const indent = /padding-inline-start:\s*var\(--spacing-2\)\s*;/;
-    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child', '.shell-recent-title']) {
+    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child']) {
       expect(declarations(selector), selector).toMatch(indent);
     }
+  });
+
+  it("leaves a Recent row its own padding, so its icon stands in the pages' icon column, and mutes that icon", () => {
+    // The row is one of Astryx's own, as a page's is: with no extra indent its icon and its title line up with theirs.
+    expect(declarations('.shell-recent-title')).not.toMatch(/padding-inline-start/);
+    expect(declared('.shell-recent-title svg', 'color')).toBe('var(--color-text-secondary)');
+    // The open conversation's icon follows its row, as a selected page's does.
+    expect(declared('.shell-recent-title[aria-current="page"] svg', 'color')).toBe('inherit');
   });
 
   it("draws Recent's label as Astryx draws a section title: small, quiet and not a row", () => {
@@ -317,6 +518,46 @@ describe('the browser stylesheet', () => {
     expect(CSS).toMatch(/@media \(hover: none\)\s*\{\s*\.shell-recent-chevron\s*\{\s*opacity:\s*1;?\s*\}/);
   });
 
+  it("lays the sidebar's foot out as one row, the account taking the room and the gear at its end", () => {
+    expect(declared('.shell-foot', 'display')).toBe('flex');
+    expect(declared('.shell-foot', 'align-items')).toBe('center');
+    expect(declared('.shell-account', 'flex')).toBe('1');
+    expect(declared('.shell-account', 'min-width')).toBe('0');
+    // A long name is cut with an ellipsis; it never pushes the gear out of the sidebar.
+    expect(declared('.shell-account-name', 'text-overflow')).toBe('ellipsis');
+    expect(declared('.shell-account-name', 'overflow')).toBe('hidden');
+    // In the rail the two stack, each centred on the icons above.
+    expect(declared('.shell-foot-rail', 'flex-direction')).toBe('column');
+    expect(declared('.shell-foot-rail .shell-account', 'flex')).toBe('none');
+  });
+
+  it("sends the foot to the bottom of the phone's drawer, and keeps it in view under a long list", () => {
+    // Astryx's own auto margin on the foot's wrapper only works once the drawer's nav is a column.
+    expect(declared('.astryx-mobile-nav-drawer nav:has(.shell-foot)', 'display')).toBe('flex');
+    expect(declared('.astryx-mobile-nav-drawer nav:has(.shell-foot)', 'flex-direction')).toBe('column');
+    expect(declared(':where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > *', 'flex')).toBe('none');
+    const wrapper = '.astryx-mobile-nav-drawer nav > :has(> .shell-foot)';
+    expect(declared(wrapper, 'position')).toBe('sticky');
+    expect(declared(wrapper, 'inset-block-end')).toBe('0');
+    expect(declared(wrapper, 'background-color')).toBe('var(--color-background-surface)');
+  });
+
+  it('draws the avatar as a circle that holds one initial or an icon, and never squeezes it', () => {
+    expect(declared('.shell-avatar', 'border-radius')).toBe('50%');
+    expect(declared('.shell-avatar', 'width')).toBe(declared('.shell-avatar', 'height'));
+    expect(declared('.shell-avatar', 'flex')).toBe('none');
+    // Its icon is 16px in the 24px circle.
+    expect(lengthPx(declared('.shell-avatar-icon', 'width'))).toBe(16);
+    expect(lengthPx(declared('.shell-avatar-icon', 'height'))).toBe(16);
+    expect(lengthPx(declared('.shell-avatar', 'width'))).toBe(24);
+  });
+
+  it('gives the account button a focus ring and a hover, and fills the gear like a selected row on its pages', () => {
+    expect(CSS).toMatch(/button\.shell-account:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
+    expect(CSS).toMatch(/button\.shell-account:hover[^{]*\{[^}]*background-color:\s*var\(--color-overlay-hover\)/);
+    expect(declared('.shell-gear[aria-current="page"]', 'background-color')).toBe('var(--color-overlay-pressed)');
+  });
+
   it("parts the sidebar from the main area with Astryx's own divider: a 1px line in the border colour", () => {
     const rule = CSS.match(/\.astryx-app-shell-sidenav\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/border-inline-end:\s*1px solid var\(--color-border\)/);
@@ -329,7 +570,7 @@ describe('the browser stylesheet', () => {
   });
 
   // Structural names the tests read (or that mark a part) and that need no rule of their own.
-  const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items', 'context']);
+  const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items']);
 
   it('every class a view names has a rule in app.css, so no markup is left without its look', () => {
     const defined = new Set([...CSS.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
@@ -340,6 +581,253 @@ describe('the browser stylesheet', () => {
         .map((name) => `${file.split('/').pop()}: ${name}`),
     );
     expect(missing).toEqual([]);
+  });
+
+  describe('the conversation scrolls at the window edge, never under its own scrollbar', () => {
+    const scroller = '.conversation > .astryx-chat-layout';
+    const column = '.conversation > .astryx-chat-layout > *';
+
+    it("stretches the scrolling element into the main area's padding, which the shell sets", () => {
+      // An overlay scrollbar is drawn on the last pixels of the element that scrolls. That element reaches the
+      // window's edge, so the bar is drawn in the margin, not on the text.
+      const shell = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
+      expect(shell).toMatch(/<AppShell[^>]*contentPadding=\{4\}/);
+      expect(declared('.conversation', 'margin-inline')).toBe('calc(-1 * var(--spacing-4))');
+      // The column's cap moved to the parts inside the scroller: capped here, the scroller would be the column.
+      expect(declared('.conversation', 'max-width')).toBeUndefined();
+    });
+
+    it('insets the reading column by that padding on both sides, wider than any scrollbar', () => {
+      expect(declared(column, 'padding-inline')).toBe('var(--spacing-4)');
+      expect(tokenPx('spacing-4')).toBeGreaterThanOrEqual(16);
+      expect(declared(column, 'box-sizing')).toBe('border-box');
+      expect(declared(column, 'margin-inline')).toBe('auto');
+      // The cap counts the inset, so the text column itself is the width it was.
+      expect(declared(column, 'max-width')).toBe('calc(var(--spacing-8) * 26 + var(--spacing-4) * 2)');
+    });
+
+    it('keeps the room of a scrollbar that takes room, so the column does not shift when one appears', () => {
+      expect(declared(scroller, 'scrollbar-gutter')).toBe('stable');
+    });
+  });
+
+  describe('the row under a message', () => {
+    it("draws its buttons smaller than Astryx's small size, and no taller than the row", () => {
+      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBe(24);
+      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBeLessThan(
+        Number.parseFloat(ASTRYX_CORE.match(/--size-element-sm:\s*([\d.]+)px/)?.[1] ?? '0'),
+      );
+      // The button's height is that token, so the override is what shrinks it.
+      expect(ASTRYX_CORE).toMatch(/height:max\(var\(--size-element-sm\),1lh\)/);
+      expect(declared('.message-meta', 'display')).toBe('flex');
+      expect(declared('.message-meta', 'align-items')).toBe('center');
+      // No band is kept free under a message: the row has no height of its own and a small gap above it.
+      for (const property of ['height', 'min-height', 'block-size', 'min-block-size', 'margin-block-end']) {
+        expect(declared('.message-meta', property), property).toBeUndefined();
+      }
+      expect(lengthPx(declared('.message-meta', 'margin-block-start'))).toBeLessThanOrEqual(4);
+    });
+
+    it("lines the first icon under an answer up with the answer's text", () => {
+      // A 24px button holds a 16px icon, so the icon sits 4px inside the button's box.
+      expect(declared('.message-meta-assistant .message-actions', 'margin-inline-start')).toBe(
+        'calc(-1 * var(--spacing-1))',
+      );
+      expect(tokenPx('spacing-1')).toBe(4);
+    });
+
+    it("ends quail's row with the time, and sets the owner's just before Copy at the end of his bubble", () => {
+      // Quail's row is actions, then the time at the far end.
+      expect(declared('.message-meta', 'justify-content')).toBe('space-between');
+      expect(declared('.message-meta', 'flex-direction')).toBeUndefined();
+      // The owner's is the same markup reversed and packed at its start, which reversed is the right: "12:56 [copy]".
+      // At the far left the time read as the heading of quail's turn below.
+      expect(declared('.message-meta-user', 'flex-direction')).toBe('row-reverse');
+      expect(declared('.message-meta-user', 'justify-content')).toBe('flex-start');
+    });
+
+    it('keeps the icons as quiet as the time until the row is pointed at, focused or marked by a click', () => {
+      expect(declared('.message-actions', 'opacity')).toBe(declared('.message-time', 'opacity'));
+      for (const lit of [
+        'li:hover > .message-meta > .message-actions',
+        '.message-meta:focus-within > .message-actions',
+        '[data-marked] > .message-meta > .message-actions',
+        // A Share menu that is open keeps its row lit, though the pointer and the focus are in the menu.
+        '.message-actions:has([aria-expanded="true"])',
+      ]) {
+        expect(declared(lit, 'opacity'), lit).toBe('1');
+      }
+    });
+
+    it('draws the icons at full strength where nothing can hover', () => {
+      const touch = [...CSS.matchAll(/@media \(hover: none\) \{([^@]*?\})\s*\}/g)].map((m) => m[1]).join('\n');
+      expect(touch).toMatch(/\.message-meta > \.message-actions\s*\{\s*opacity:\s*1;/);
+    });
+
+    it('sets the time small and translucent in the supporting colour, in figures of one width', () => {
+      expect(declared('.message-time', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.message-time', 'font-size')).toBe('var(--font-size-xs)');
+      expect(declared('.message-time', 'font-variant-numeric')).toBe('tabular-nums');
+      const opacity = Number(declared('.message-time', 'opacity'));
+      expect(opacity).toBeGreaterThanOrEqual(0.6);
+      expect(opacity).toBeLessThan(1);
+    });
+
+    it('lights the Copy button of the message a click marked, without a focus ring', () => {
+      const lit = '[data-marked] > .message-meta .copy-button';
+      expect(declared(lit, 'background-color')).toBe('var(--color-overlay-hover)');
+      expect(declared(lit, 'color')).toBe('var(--color-text-primary)');
+      expect(declared(lit, 'outline')).toBeUndefined();
+    });
+
+    it("leaves the focus ring to Astryx's :focus-visible, so a mouse click on Copy leaves no ring", () => {
+      // The page draws no ring of its own on these buttons; Astryx's button does, for the keyboard only.
+      const rings = [...CSS.matchAll(/([^{}]*(?:copy-button|message-action)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
+        /outline/.test(m[2]),
+      );
+      expect(rings.map((m) => m[1].trim())).toEqual([]);
+      expect(ASTRYX_CORE).toMatch(/:focus-visible\{--_focus-outline:var\(--focus-outline-width\)/);
+      expect(ASTRYX_CORE).not.toMatch(/:focus\{--_focus-outline:/);
+    });
+
+    it("parts one turn from the next: the owner's message after the first has more room above it", () => {
+      const between = lengthPx(declared('.transcript', 'gap'));
+      const above = lengthPx(declared('.transcript > .row-user:not(:first-child)', 'margin-block-start'));
+      expect(above).toBeGreaterThanOrEqual(between);
+      expect(above).toBeLessThanOrEqual(between * 2);
+    });
+  });
+
+  describe('the activity line of a chat turn', () => {
+    it('is set like a thought, small and grey, at least a target tall', () => {
+      const trigger = '.activity > .astryx-collapsible-trigger';
+      expect(declared(trigger, 'font-size')).toBe(declared('.thinking > .astryx-collapsible-trigger', 'font-size'));
+      expect(declared(trigger, 'min-block-size')).toBe('var(--size-element-sm)');
+      expect(declared('.activity-title', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.activity-title', '--quail-shimmer-bright')).toBe(
+        declared('.thinking-title', '--quail-shimmer-bright'),
+      );
+    });
+
+    it('keeps its words on one line and cuts what does not fit, so a long address never widens the page', () => {
+      expect(declared('.activity-text', 'white-space')).toBe('nowrap');
+      expect(declared('.activity-text', 'overflow')).toBe('hidden');
+      expect(declared('.activity-text', 'text-overflow')).toBe('ellipsis');
+      // Every box from the trigger down to the words may shrink, or the cut never happens.
+      for (const box of [
+        '.activity > .astryx-collapsible-trigger',
+        '.activity > .astryx-collapsible-trigger > :last-child',
+        '.activity-title',
+        '.activity-text',
+      ]) {
+        expect(declared(box, 'min-width'), box).toBe('0');
+      }
+      expect(declared('.activity > .astryx-collapsible-trigger', 'max-width')).toBe('100%');
+    });
+
+    it('says trouble in the error colour, and stands the opened steps in under the words', () => {
+      expect(declared('.activity-trouble', 'color')).toBe('var(--color-text-error)');
+      // Lighter than the line's own weight, as a failed tool row's detail is, so it does not read harsher than the
+      // answer under it.
+      expect(declared('.activity-trouble', 'font-weight')).toBe('var(--font-weight-normal)');
+      expect(declared('.activity > .astryx-collapsible-trigger', 'font-weight')).toBe('var(--font-weight-medium)');
+      expect(declared('.activity-steps', 'list-style')).toBe('none');
+      expect(declared('.activity-steps', 'padding')).toMatch(/var\(--spacing-6\)$/);
+      expect(declared('.activity-steps > li', 'min-width')).toBe('0');
+    });
+  });
+
+  describe('the map of a place or route result', () => {
+    it('never widens the page: the drawing fills its row and keeps a shape a phone can show', () => {
+      expect(declared('.map', 'min-width')).toBe('0');
+      expect(declared('.map', 'margin')).toBe('0');
+      expect(declared('.map-frame', 'position')).toBe('relative');
+      expect(declared('.map-frame', 'overflow')).toBe('hidden');
+      expect(declared('.map-frame', 'aspect-ratio')).toBe('16 / 9');
+      expect(declared('.map-frame', 'min-block-size')).toBeDefined();
+      expect(declared('.map-frame', 'max-block-size')).toBeDefined();
+      expect(declared('.map-view', 'display')).toBe('block');
+      expect(declared('.map-view', 'width')).toBe('100%');
+      expect(declared('.map-view', 'height')).toBe('100%');
+    });
+
+    it('leaves one finger to scroll the page, and shows that a mouse can drag the drawing', () => {
+      // Two fingers move and pinch the map (MapView listens for them); one finger is the page's.
+      expect(declared('.map-view', 'touch-action')).toBe('pan-x pan-y');
+      expect(declared('.map-view', 'cursor')).toBe('grab');
+      expect(declared('.map-view[data-dragging]', 'cursor')).toBe('grabbing');
+      expect(declared('.map-view', 'user-select')).toBe('none');
+    });
+
+    it('draws in tokens, so it follows light and dark: quiet ground and grid, the route and the markers over them', () => {
+      // The ground is land: the muted background with a little of the theme's green, light and dark alike.
+      expect(declared('.map', '--map-land')).toBe(
+        'color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted))',
+      );
+      expect(declared('.map-ground', 'fill')).toBe('var(--map-land)');
+      // The grid is faint, and carries no coordinates to style.
+      expect(declared('.map-grid-line', 'stroke')).toBe('var(--color-border)');
+      expect(Number(declared('.map-grid-line', 'stroke-opacity'))).toBeLessThan(1);
+      expect(CSS).not.toContain('.map-grid-label');
+      expect(CSS).not.toContain('.map-tiles');
+      expect(declared('.map-scale-label', 'fill')).toBe('var(--color-text-secondary)');
+      expect(declared('.map-route', 'stroke')).toBe('var(--tw-1)');
+      expect(declared('.map-route', 'fill')).toBe('none');
+      expect(declared('.map-route-casing', 'stroke')).toBe('var(--color-background-surface)');
+      expect(declared('.map-marker-disc', 'fill')).toBe('var(--color-text-primary)');
+      expect(declared('.map-marker-number', 'fill')).toBe('var(--color-background-surface)');
+      expect(declared('.map-origin-disc', 'fill')).toBe('var(--tw-0)');
+      expect(declared('.map-label', 'fill')).toBe('var(--color-text-primary)');
+      // A name is legible over a grid line or the route: it is outlined in the ground's colour.
+      expect(declared('.map-label', 'paint-order')).toBe('stroke');
+      expect(declared('.map-label', 'stroke')).toBe('var(--map-land)');
+    });
+
+    it('shows when the drawing has the keyboard, and lights a marker with its legend row', () => {
+      expect(CSS).toMatch(/\.map-view:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
+      // A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue.
+      expect(declared('.map-view:focus', 'outline')).toBe('none');
+      expect(CSS.indexOf('.map-view:focus-visible')).toBeGreaterThan(CSS.indexOf('.map-view:focus {'));
+      // Markers take no focus: the legend's links do, and light them.
+      expect(CSS).not.toContain('.map-marker:focus');
+      expect(declared('.map-marker[data-active] .map-marker-disc', 'fill')).toBe('var(--tw-2)');
+      expect(declared('.map-marker-lit .map-marker-disc', 'fill')).toBe('var(--tw-2)');
+      expect(declared('.map-legend-row[data-active]', 'background-color')).toBe('var(--color-overlay-hover)');
+      expect(declared('.map-legend-row[data-active] .map-legend-mark', 'background-color')).toBe('var(--tw-2)');
+    });
+
+    it('sets the legend as a list of rows that cut a long name, with the distance at the end', () => {
+      expect(declared('.map-legend', 'list-style')).toBe('none');
+      expect(declared('.map-legend', 'display')).toBe('grid');
+      // Columns where there is room, and two rows share the width a third would have left empty.
+      expect(declared('.map-legend', 'grid-template-columns')).toMatch(/^repeat\(auto-fit, minmax\(min\(100%, /);
+      expect(declared('.map-legend-row', 'min-width')).toBe('0');
+      expect(declared('.map-legend-row .page-link', 'overflow')).toBe('hidden');
+      expect(declared('.map-legend-row .page-link', 'text-overflow')).toBe('ellipsis');
+      expect(declared('.map-legend-row .page-link', 'white-space')).toBe('nowrap');
+      expect(declared('.map-legend-detail', 'flex')).toBe('none');
+      expect(declared('.map-legend-detail', 'margin-inline-start')).toBe('auto');
+      expect(declared('.map-legend-mark', 'border-radius')).toBe('50%');
+      expect(declared('.map-legend-mark', 'flex')).toBe('none');
+    });
+
+    it('says it shows positions only in the quiet grey of a note, beside the link that opens a route in Maps', () => {
+      expect(declared('.map-foot', 'flex-wrap')).toBe('wrap');
+      expect(declared('.map-note', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.map-caption', 'color')).toBe('var(--color-text-secondary)');
+    });
+
+    it('moves nothing: there is no transition or animation to turn off for reduced motion', () => {
+      const rules = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /\.map(-|\b)/.test(m[1]));
+      expect(rules.length).toBeGreaterThan(20);
+      for (const [, selector, body] of rules) expect(body, selector).not.toMatch(/transition|animation/);
+    });
+  });
+
+  it('leaves room above the first message, clear of the Share button and the egg in the corner', () => {
+    expect(declared('.transcript', 'padding')).toBe('var(--spacing-4) 0 0');
+    // The corner is a row of its own above the conversation, so the room is all that parts them.
+    expect(declared('.chat-corner', 'position')).toBeUndefined();
   });
 
   it('gives a code block the code font and a scrolling line, on a background that shows against a card', () => {
@@ -400,18 +888,19 @@ describe('the pixel art', () => {
   const box = (selector: string, scale: number) =>
     ['width', 'height'].map((side) => lengthPx(declared(selector, side), { 'quail-pixel': scale }));
 
-  it('draws the bird 6x on the start screens, 3x in the sidebar heading and 2x in the rail, in whole pixels', () => {
-    expect(pixel('.bird-lg')).toBe(6);
+  it('draws the small bird 3x in the sidebar heading and 2x in the rail, in whole pixels, and nowhere larger', () => {
     expect(pixel('.bird-md')).toBe(3);
     expect(pixel('.bird-sm')).toBe(2);
-    expect(box('.pixel-sprite', pixel('.bird-lg'))).toEqual([120, 96]);
+    // The start screens and the sign-in card draw the larger quail (test/web-art.test.ts); no rule is left for a 6x bird.
+    expect(declared('.bird-lg', '--quail-pixel')).toBeUndefined();
+    expect(declared('.egg-lg', '--quail-pixel')).toBeUndefined();
     expect(box('.pixel-sprite', pixel('.bird-md'))).toEqual([60, 48]);
     expect(box('.pixel-sprite', pixel('.bird-sm'))).toEqual([40, 32]);
   });
 
-  it("draws the egg at the 6x bird's own pixel size, standing on the same line beside it", () => {
-    expect(pixel('.egg-lg')).toBe(pixel('.bird-lg'));
-    expect(box('.pixel-egg', pixel('.egg-lg'))).toEqual([84, 96]);
+  it("draws the sign-in card's egg at the large quail's own pixel size, standing on the same line beside it", () => {
+    expect(pixel('.egg-md')).toBe(pixel('.quail-lg'));
+    expect(box('.pixel-egg', pixel('.egg-md'))).toEqual([56, 64]);
     for (const selector of ['.pixel-sprite', '.pixel-egg']) {
       expect(declared(selector, 'image-rendering'), selector).toBe('pixelated');
       expect(declared(selector, 'flex'), selector).toBe('none');
@@ -420,15 +909,102 @@ describe('the pixel art', () => {
     expect(declared('.bird-and-egg', 'align-items')).toBe('flex-end');
   });
 
+  it('sets the plus beside the message box on one row, the box taking the room', () => {
+    expect(declared('.composer-row', 'display')).toBe('flex');
+    expect(declared('.composer-row', 'align-items')).toBe('flex-end');
+    expect(declared('.composer-row .composer-text', 'flex')).toBe('1');
+    expect(declared('.composer-row .composer-text', 'min-width')).toBe('0');
+  });
+
+  it('draws the corner egg 2x, in a row of its own at the right of the chat area that the conversation starts under', () => {
+    expect(pixel('.egg-sm')).toBe(2);
+    expect(box('.pixel-egg', pixel('.egg-sm'))).toEqual([28, 32]);
+    expect(declared('.chat-corner', 'display')).toBe('flex');
+    expect(declared('.chat-corner', 'justify-content')).toBe('flex-end');
+    expect(declared('.chat-corner', 'flex')).toBe('none');
+    // It is in the flow, never fixed or absolute over the transcript or the phone bar.
+    expect(declared('.chat-corner', 'position')).toBeUndefined();
+    expect(declared('.chat-area', 'display')).toBe('flex');
+    expect(declared('.chat-area', 'flex-direction')).toBe('column');
+    expect(declared('.chat-area', 'height')).toBe('100%');
+    expect(declared('.conversation', 'flex')).toBe('1');
+    expect(declared('.conversation', 'min-height')).toBe('0');
+  });
+
+  it('on home the corner takes no height, so the column still centres in the whole main area', () => {
+    expect(declared('.chat-corner-over', 'block-size')).toBe('0');
+    // Clicks meant for the page pass through the box the egg hangs from.
+    expect(declared('.chat-corner-over', 'pointer-events')).toBe('none');
+  });
+
   it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });
 
-  it('stands the name on the belly line of the 3x heading bird, one art pixel up', () => {
+  it("stands the phone bar's name on the belly line of its 2x bird, one art pixel up", () => {
     expect(lengthPx(declared('.shell-heading > :nth-child(2)', 'padding-block-end'))).toBe(pixel('.bird-sm'));
-    expect(lengthPx(declared('.shell-heading:has(.bird-md) > :nth-child(2)', 'padding-block-end'))).toBe(
-      pixel('.bird-md'),
+  });
+});
+
+describe('the title line', () => {
+  const SHELL = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
+  const name = '.shell-heading:has(.bird-md) > :nth-child(2)';
+
+  it('is one token, 48px under the top of the window, named once', () => {
+    expect(lengthPx(declared(':root', '--quail-title-line'))).toBe(48);
+    expect(CSS.match(/--quail-title-line:/g)).toHaveLength(1);
+  });
+
+  it("stands the sidebar's name on it: a box from the header's 8px padding down to the line, the name at its foot", () => {
+    expect(declared(name, 'block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-2))');
+    expect(declared(name, 'align-self')).toBe('flex-start');
+    expect(declared(name, 'justify-content')).toBe('flex-end');
+    expect(lengthPx(declared(name, 'padding-block-end'))).toBe(0);
+    // Trimmed to its capitals and its baseline, the text's box ends on the baseline whatever the font's metrics.
+    expect(declared(`${name} span`, 'text-box')).toBe('trim-both cap alphabetic');
+  });
+
+  it("stands every page's title on it: the head ends on the line under the main area's 16px padding", () => {
+    // AppShell pads the main area by --spacing-4; the head's height is the rest of the way to the line.
+    expect(SHELL).toContain('contentPadding={4}');
+    // The height is on the title's own box, not the row: on a phone a page's buttons wrap under the title, and a
+    // row-high rule then left that title higher than every other page's.
+    expect(declared('.page-title', 'min-block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-4))');
+    expect(declared('.page-title', 'display')).toBe('flex');
+    expect(declared('.page-title', 'align-items')).toBe('flex-end');
+    expect(declared('.page-head', 'min-block-size')).toBeUndefined();
+    expect(declared('.page-head', 'align-items')).toBe('flex-end');
+    expect(declared('.page-head h1', 'text-box')).toBe('trim-both cap alphabetic');
+    // Page is the one frame every page's title is in.
+    const out = renderToStaticMarkup(
+      createElement(Page, { title: 'Memory', actions: 'x' } as Parameters<typeof Page>[0], null),
     );
+    expect(out).toMatch(
+      /<header class="page-head"><div class="page-title"><h1[^>]*>Memory<\/h1><\/div><div class="page-actions">/,
+    );
+  });
+
+  it("is the line the corner egg and the collapsed rail's bird stand on too", () => {
+    const line = lengthPx(declared(':root', '--quail-title-line'));
+    const pixel = lengthPx(declared('.egg-sm', '--quail-pixel'));
+    // The egg hangs from the main area's 16px padding and is 32px tall.
+    expect(tokenPx('spacing-4') + 16 * pixel).toBe(line);
+    // The rail's 32px bird is pushed down from the header's 8px padding to end on the line, with 8px under it.
+    expect(declared('.shell-heading:has(> :only-child)', 'margin-block')).toBe(
+      'calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8)) var(--spacing-2)',
+    );
+    expect(tokenPx('spacing-8')).toBe(16 * pixel);
+  });
+
+  it('gives the collapsed rail 8px more width, so the bird has room at its sides', () => {
+    expect(declared('.astryx-side-nav:has(.shell-heading > :only-child)', 'width')).toBe(
+      'calc(var(--spacing-12) + var(--spacing-2))',
+    );
+    // Astryx's own rail is --spacing-12 wide; the 40px bird had 4px a side in it.
+    expect(tokenPx('spacing-12') + tokenPx('spacing-2') - 20 * lengthPx(declared('.bird-sm', '--quail-pixel'))).toBe(
+      16,
+    );
+    expect(declared('button.shell-recent', 'align-self')).toBe('center');
   });
 });
 
@@ -452,5 +1028,339 @@ describe('the twilight gradient', () => {
     expect(declared('.thinking-title', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
     expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--tw-8)');
     expect(declared('.thinking-title .twinkle', 'color')).toBe('var(--tw-4)');
+  });
+});
+
+describe('the settings page', () => {
+  it("fills a setting's dropdown instead of bordering it: its value and its chevron are what must be read", () => {
+    // The page no longer repaints Astryx's field border: a border light enough to look lighter fell under 3:1.
+    expect(declared('.settings', '--color-border-control')).toBeUndefined();
+    expect(ASTRYX).not.toContain('--quail-border-control');
+    // The settings' dropdowns are Astryx's secondary trigger (test/web-settings.test.ts): no border, filled with
+    // --color-neutral. What identifies the control is then its value text and its chevron, which Astryx draws in the
+    // primary and the secondary text colours, so those are held to their ratios over the fill on the page.
+    for (const theme of THEMES) {
+      const fill = composite(neutral('color-neutral')[theme], neutral('color-background-surface')[theme]);
+      expect(contrast(neutral('color-text-primary')[theme], fill), `${theme}: value`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(neutral('color-text-secondary')[theme], fill), `${theme}: chevron`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('sizes a dropdown to what it holds, from a least width up to the row, never the whole row by default', () => {
+    expect(declared('.field-select', 'width')).toBe('fit-content');
+    expect(lengthPx(declared('.field-select', 'min-width'))).toBeGreaterThanOrEqual(128);
+    expect(lengthPx(declared('.field-select', 'min-width'))).toBeLessThanOrEqual(192);
+    expect(declared('.field-select', 'max-width')).toBe('100%');
+    // A number field holds a few digits: it is the dropdown's least width, so the two line up.
+    expect(declared('.field-number', 'width')).toBe(declared('.field-select', 'min-width'));
+    expect(declared('.field-number', 'max-width')).toBe('100%');
+  });
+
+  it('gives a text field that holds a short value one middle width, between a dropdown and the row', () => {
+    const width = lengthPx(declared('.field-text', 'width'));
+    expect(width).toBeGreaterThan(lengthPx(declared('.field-select', 'min-width')) * 2);
+    expect(width).toBeLessThan(640);
+    expect(declared('.field-text', 'max-width')).toBe('100%');
+  });
+
+  it("sizes a section's fold button to its name and chevron, so the ring and the hit area are what looks clickable", () => {
+    expect(declared('.settings-fold', 'width')).toBe('fit-content');
+    expect(declared('.settings-fold', 'max-width')).toBe('100%');
+    // A pinned section's heading is not a control: no pointer.
+    expect(declared('.settings-fold[aria-disabled="true"]', 'cursor')).toBe('default');
+  });
+
+  it('lines a switch up with the first line of its label, not the middle of a description that wraps', () => {
+    // Astryx centres the track on the whole label block and has no prop for it. The row is the field's first
+    // element, whether or not the switch is disabled (a disabled one is not marked pressable).
+    expect(declared('.settings .astryx-switch-field > :first-child', 'align-items')).toBe('flex-start');
+  });
+
+  it('lays a wide window out as the section list beside a form of one reading width', () => {
+    expect(declared('.settings-wide', 'display')).toBe('grid');
+    expect(declared('.settings-wide', 'grid-template-columns')).toMatch(/minmax\(0, var\(--quail-page-width\)\)$/);
+    expect(declared('.settings-wide', 'align-items')).toBe('start');
+    // The search box and the list stay in view while the form scrolls, and scroll themselves in a short window.
+    expect(declared('.settings-tools', 'position')).toBe('sticky');
+    expect(declared('.settings-wide .settings-tools', 'overflow-y')).toBe('auto');
+    expect(declared('.settings-wide .settings-tools', 'max-block-size')).toContain('var(--viewport-height, 100dvh)');
+  });
+
+  it('keeps the search box and the section selector at the top of a narrow window, over the page colour', () => {
+    expect(declared('.settings-narrow .settings-tools', 'inset-block-start')).toBe('0');
+    expect(declared('.settings-narrow .settings-tools', 'background-color')).toBe('var(--color-background-surface)');
+    // The main area pads its top, and the bar sticks below that padding: a shadow in the page colour covers the
+    // strip, where the form would otherwise show as it scrolls past.
+    expect(declared('.settings-narrow .settings-tools', 'box-shadow')).toBe(
+      '0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface)',
+    );
+    // The selector keeps one width, so the search box does not change size as the section in view changes.
+    expect(lengthPx(declared('.settings-narrow .settings-tools > :nth-child(2)', 'width'))).toBe(160);
+    // The bar is ruled off from the form that scrolls under it.
+    expect(declared('.settings-narrow .settings-tools', 'border-block-end')).toBe('1px solid var(--color-border)');
+    // What scrolls into view stops below the bar, not under it: a section jumped to, and a field Shift+Tab reaches.
+    // The scrolling area is the shell's main area, so the room is its scroll padding while this layout is in it.
+    expect(
+      lengthPx(declared('[role="main"]:has(.settings-narrow)', 'scroll-padding-block-start')),
+    ).toBeGreaterThanOrEqual(56);
+    expect(declared('.settings-narrow .settings-section', 'scroll-margin-block-start')).toBe('0');
+  });
+
+  it('takes a hidden section, folded contents and a filtered row out of the layout, whatever display they set', () => {
+    for (const selector of ['.settings-section[hidden]', '.settings-body[hidden]', '.field-block[hidden]']) {
+      expect(declared(selector, 'display'), selector).toBe('none');
+    }
+    expect(declared('.field-block', 'display')).toBe('flex');
+  });
+
+  it('marks the section in view as the shell marks its page, and rings a focused section button', () => {
+    expect(declared('.settings-nav-item[aria-current]', 'background-color')).toBe('var(--color-overlay-pressed)');
+    expect(declared('.settings-nav-item[aria-current]', 'color')).toBe('var(--color-text-primary)');
+    for (const selector of ['.settings-nav-item:focus-visible', '.settings-fold:focus-visible']) {
+      expect(declared(selector, 'outline'), selector).toContain('var(--focus-outline-width)');
+    }
+  });
+
+  it("draws a section button's focus ring inside it, where the list's own scrolling cannot clip it", () => {
+    // The list scrolls itself in a short window, which clips what is drawn outside it on every side.
+    expect(declared('.settings-wide .settings-tools', 'overflow-y')).toBe('auto');
+    expect(declared('.settings-nav-item:focus-visible', 'outline-offset')).toBe(
+      'calc(var(--focus-outline-width) * -1)',
+    );
+    expect(declared('.settings-fold:focus-visible', 'outline-offset')).toBe('var(--focus-outline-offset)');
+  });
+});
+
+/** A `clamp(least, fluid, most)` declaration as its three parts. */
+function clamped(value: string | undefined): { least: string; fluid: string; most: string } {
+  const [least, fluid, most] = (/^clamp\((.*)\)$/.exec(value ?? '')?.[1] ?? '').split(/,\s*/);
+  return { least, fluid, most };
+}
+
+describe("the model picker's spacing", () => {
+  it('parts the search box, the filter row and the list by 16px, and the search box from the title above it', () => {
+    // The room is 16px and 12px wherever the window has it; it shrinks with a short window's height (see below).
+    expect(lengthPx(clamped(declared('.model-picker', 'gap')).most)).toBe(16);
+    expect(lengthPx(clamped(declared('.model-picker', 'padding-block-start')).most)).toBeGreaterThanOrEqual(8);
+    // The chips keep their own, closer spacing: they are one row.
+    expect(lengthPx(declared('.model-filters', 'gap'))).toBe(8);
+  });
+
+  it('wraps the filters as two groups, so a phone has the chips on one row and both selectors on the next', () => {
+    expect(declared('.model-filters', 'flex-wrap')).toBe('wrap');
+    expect(declared('.model-filter-group', 'display')).toBe('flex');
+    expect(declared('.model-filter-group', 'flex-wrap')).toBeUndefined();
+    expect(lengthPx(declared('.model-filter-group', 'gap'))).toBe(8);
+    const picker = readFileSync(join(ROOT, 'web', 'src', 'views', 'ModelPicker.tsx'), 'utf8');
+    const filters = picker.slice(picker.indexOf('className="model-filters"'), picker.indexOf('className="model-rows"'));
+    const groups = filters.split('className="model-filter-group"').slice(1);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toContain('<ToggleButton');
+    expect(groups[0]).not.toContain('<Selector');
+    expect(groups[1].match(/<Selector\b/g)).toHaveLength(2);
+  });
+});
+
+describe("the model picker's height", () => {
+  it('gives up some of its spacing in a short window, where every pixel is a part of a row', () => {
+    for (const property of ['gap', 'padding-block-start']) {
+      const { least, fluid, most } = clamped(declared('.model-picker', property));
+      // It follows the window's height between a least and the full spacing, which a window of 600px already has.
+      expect(fluid, property).toMatch(/^[\d.]+dvh$/);
+      expect((Number.parseFloat(fluid) / 100) * 600, property).toBeGreaterThanOrEqual(lengthPx(most));
+      expect(lengthPx(least), property).toBeLessThan(lengthPx(most));
+      expect(lengthPx(least), property).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('lets the list give way in a short window, so the title, the search box and the filters stay in it', () => {
+    // The dialog is capped by the window; the picker fills what the dialog has and only the list shrinks.
+    expect(declared('.model-picker', 'flex')).toBe('1 1 auto');
+    expect(declared('.model-picker', 'min-height')).toBe('0');
+    const [grow, shrink, basis] = (declared('.model-rows', 'flex') ?? '').split(/\s+(?![^(]*\))/);
+    expect([grow, shrink]).toEqual(['0', '1']);
+    // Eleven rows when there is room: a filter that leaves three must not shrink the dialog under the pointer.
+    expect(lengthPx(basis)).toBe(352);
+    // No least height: Astryx's dialog clips what does not fit and cannot be scrolled by hand, so a list that
+    // refused to shrink would push the title out for good.
+    expect(declared('.model-rows', 'min-height')).toBe('0');
+    expect(declared('.model-rows', 'height')).toBeUndefined();
+    expect(declared('.model-rows', 'overflow-y')).toBe('auto');
+  });
+});
+
+describe('the image viewer and the attached images', () => {
+  const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+  const start = raw.indexOf('/* -- The image viewer');
+  const block = stripComments(raw.slice(start, raw.indexOf('/* == Sign in == */')));
+  /** Every declaration block in the viewer's part of the stylesheet whose selector list names `selector`. */
+  const rule = (selector: string) =>
+    [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+      .map((m) => m[2])
+      .join('');
+  const selectorsWith = (css: string, declaration: RegExp) =>
+    [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => declaration.test(m[2]))
+      .flatMap((m) => m[1].split(',').map((s) => s.trim()))
+      .sort();
+
+  it('has a commented block of its own inside the Composer section, after the thumbnails it restyles', () => {
+    expect(start).toBeGreaterThan(raw.indexOf('/* == Composer == */'));
+    expect(start).toBeLessThan(raw.indexOf('/* == Sign in == */'));
+    expect(rule('.attachment-open')).not.toBe('');
+    expect(rule('.viewer-stage')).not.toBe('');
+  });
+
+  it('lines the file name, both toolbars and the image up on one left edge', () => {
+    // Astryx's Toolbar is a padded section that bleeds past its container; its header insets the title a step.
+    const bars = [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) =>
+      m[1].includes('.viewer-tools > .astryx-section'),
+    );
+    expect(bars?.[1]).toContain('.viewer-choices > .astryx-section');
+    expect(bars?.[2]).toMatch(/padding:\s*0\s*;/);
+    expect(rule('.viewer-tools')).toMatch(/margin:\s*0\s*;/);
+    expect(rule('.viewer-choices')).toMatch(/margin:\s*0\s*;/);
+    expect(rule('.viewer-title')).toMatch(/margin-inline-start:\s*calc\(var\(--spacing-4\) \* -1\)/);
+  });
+
+  it('caps a sent image by lengths, so its button is never wider than the picture', () => {
+    const sent = [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => m[1].trim() === '.sent-image img')
+      .map((m) => m[2])
+      .join('');
+    expect(sent).toMatch(/max-inline-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(sent).toMatch(/max-block-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(sent).not.toContain('%');
+  });
+
+  it("stops the browser's own touch gestures on the canvas and what is dragged over it, and nowhere else", () => {
+    expect(selectorsWith(CSS, /touch-action:\s*none/)).toEqual([
+      '.viewer-box',
+      '.viewer-canvas',
+      '.viewer-grip',
+      '.viewer-handle',
+    ]);
+    // The page, the dialog and the stage around the canvas keep the browser's scrolling and zooming.
+    for (const selector of ['.viewer', '.viewer-stage', '.attachments', '.sent-images']) {
+      expect(rule(selector), selector).not.toContain('touch-action');
+    }
+  });
+
+  it('keeps the stage from collapsing, clips a zoomed image to it, and lets it take the room the dialog has', () => {
+    const stage = rule('.viewer-stage');
+    expect(stage).toMatch(/overflow:\s*hidden/);
+    expect(stage).toMatch(/position:\s*relative/);
+    expect(stage).toMatch(/flex:\s*1 1 100dvh/);
+    expect(stage).toMatch(/min-block-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(rule('.viewer')).toMatch(/min-block-size:\s*0/);
+    // The canvas is placed by the script, from the stage's own corner.
+    expect(rule('.viewer-canvas')).toMatch(/position:\s*absolute/);
+    expect(rule('.viewer-canvas')).toMatch(/transform-origin:\s*0 0/);
+  });
+
+  it('lets the option row and the foot wrap in a narrow window, so every control stays reachable', () => {
+    expect(rule('.viewer-options')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-foot')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-actions')).toMatch(/margin-inline-start:\s*auto/);
+    // The row of options keeps its height when a tool has none, so choosing a tool does not move the image.
+    expect(rule('.viewer-options')).toMatch(/min-block-size:\s*var\(--size-element-md\)/);
+  });
+
+  it('rings each of its own controls on keyboard focus, with the theme ring', () => {
+    const ring = 'outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color)';
+    for (const selector of [
+      '.attachment-open',
+      '.attachment-remove',
+      '.sent-image',
+      '.viewer-canvas',
+      '.viewer-box',
+      '.viewer-grip',
+    ]) {
+      expect(rule(`${selector}:focus-visible`), selector).toContain(ring);
+    }
+    // The canvas fills the stage's clip when zoomed, so its ring is drawn inside it.
+    expect(rule('.viewer-canvas:focus-visible')).toMatch(
+      /outline-offset:\s*calc\(var\(--focus-outline-width\) \* -1\)/,
+    );
+  });
+
+  it('makes the remove button a 24px target, larger for a finger, at the corner of its thumbnail', () => {
+    const remove = rule('.attachment-remove');
+    expect(remove).toMatch(/position:\s*absolute/);
+    expect(remove).toMatch(/inline-size:\s*var\(--spacing-6\)/);
+    expect(remove).toMatch(/block-size:\s*var\(--spacing-6\)/);
+    const core = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/astryx.css'), 'utf8');
+    expect(core).toMatch(/--spacing-6:\s*1\.5rem/);
+    expect(rule('.attachment')).toMatch(/position:\s*relative/);
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/\.attachment-remove::after\s*\{[^}]*inset:\s*calc\(var\(--spacing-2\) \* -1\)/);
+  });
+
+  it('reads the remove mark at 4.5:1 on its own fill in both themes, over any picture', () => {
+    const remove = rule('.attachment-remove');
+    expect(remove).toMatch(/background-color:\s*var\(--color-background-surface\)/);
+    expect(remove).toMatch(/color:\s*var\(--color-text-primary\)/);
+    for (const theme of THEMES) {
+      expect(
+        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
+        theme,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('turns every transition of its own off when the device asks for less motion', () => {
+    const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/;
+    const reduced = block.match(media)?.[1] ?? '';
+    const moving = selectorsWith(block.replace(media, ''), /(?:^|[\s;])transition:\s*(?!\s|none)/);
+    expect(moving.length).toBeGreaterThan(0);
+    const stilled = selectorsWith(reduced, /transition:\s*none/);
+    for (const selector of moving) expect(stilled, selector).toContain(selector);
+    expect(block).not.toMatch(/animation:/);
+  });
+
+  it('shows by the pointer what a press on the image will do', () => {
+    expect(rule('.viewer-stage[data-cursor="grab"]')).toMatch(/cursor:\s*grab/);
+    expect(rule('.viewer-stage[data-cursor="crosshair"]')).toMatch(/cursor:\s*crosshair/);
+    expect(rule('.viewer-stage[data-cursor="text"]')).toMatch(/cursor:\s*text/);
+  });
+
+  it('shows the pixels of a zoomed image as squares, so the edge of a black-out reads sharp', () => {
+    expect(rule('.viewer-canvas[data-magnified]')).toMatch(/image-rendering:\s*pixelated/);
+    expect(rule('.viewer-canvas')).not.toContain('image-rendering');
+  });
+
+  it('gives a finger 40px each way on the tools, their options and the zoom', () => {
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const sized = selectorsWith(coarse, /min-block-size:\s*var\(--spacing-10\)/);
+    expect(sized).toEqual(['.viewer-choices button', '.viewer-tools button', '.viewer-zoom button']);
+    expect(selectorsWith(coarse, /min-inline-size:\s*var\(--spacing-10\)/)).toEqual(sized);
+    const core = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/astryx.css'), 'utf8');
+    expect(core).toMatch(/--spacing-10:\s*2\.5rem/);
+  });
+
+  it('keeps the answers to the question before marks are dropped together, under it in a narrow window', () => {
+    expect(rule('.viewer-ask')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-ask > .viewer-actions')).toMatch(/flex-wrap:\s*nowrap/);
+    expect(rule('.viewer-question')).toMatch(/white-space:\s*nowrap/);
+  });
+
+  it('marks an edited thumbnail in its corner, on the surface colour, without taking its presses', () => {
+    const mark = rule('.attachment-edited');
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/background-color:\s*var\(--color-background-surface\)/);
+    expect(mark).toMatch(/color:\s*var\(--color-text-primary\)/);
+    expect(mark).toMatch(/pointer-events:\s*none/);
+  });
+
+  it('dims what a crop will remove, and outlines the area with handles a finger can take', () => {
+    expect(rule('.viewer-box[data-kind="crop"]')).toMatch(/box-shadow:\s*0 0 0 calc\([^;]+\) var\(--color-overlay\)/);
+    const handle = rule('.viewer-handle');
+    expect(handle).toMatch(/inline-size:\s*var\(--spacing-3\)/);
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/\.viewer-handle::after\s*\{[^}]*inset:\s*calc\(var\(--spacing-[34]\) \* -1\)/);
+    for (const at of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(block, at).toContain(`.viewer-handle[data-handle="${at}"]`);
+    }
   });
 });

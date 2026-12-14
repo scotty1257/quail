@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
-import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellContext } from '../attachments';
 import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -30,6 +30,8 @@ export interface TurnOptions {
   images?: string[];
   model?: string;
   think?: boolean;
+  /** The UserPromptSubmit hooks already ran for this message (/retry and /edit ask before they cut): not again. */
+  hooked?: PromptHook;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -206,6 +208,7 @@ export function useTurn({
         images: opts.images,
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
         interactive: true,
+        ...(opts.hooked ? { hooked: opts.hooked } : {}),
       })) {
         switch (ev.type) {
           case 'request':
@@ -325,8 +328,6 @@ export function useTurn({
     } finally {
       if (opts.model) s.model = restore.model;
       if (opts.think !== undefined) s.think = restore.think;
-      // What the turn left behind, so a later /rewind can tell quail's changes from the user's.
-      void s.checkpoints?.settle();
       setLiveText('');
       setLiveThinking('');
       setRunningTool(null);
@@ -337,7 +338,7 @@ export function useTurn({
       if (oneShot) setTimeout(() => exit(), 0);
       else {
         // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
-        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved.length), 'ok'));
+        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved), 'ok'));
         onIdle();
       }
     }
@@ -383,9 +384,7 @@ export function useTurn({
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });
-      s.messages.push({ role: 'user', content: shellContext(cmd, out, r.code) });
-      s.messages.push({ role: 'assistant', content: `(Noted the output of \`${cmd}\`.)` });
-      s.save();
+      s.addShellRun(shellContext(cmd, out, r.code), `(Noted the output of \`${cmd}\`.)`);
     } finally {
       setRunningTool(null);
       setBusy(false);

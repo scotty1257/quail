@@ -6,11 +6,12 @@ import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
+import { leave } from './foot';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { Conversations } from './store';
-import { applyTheme, readTheme } from './theme';
+import { startTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
@@ -102,8 +103,11 @@ function App() {
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
   const [saved, setSaved] = useState<SavedConversation[]>([]);
+  // Counts the renames and deletes made on the Conversations page, which the rail's list must follow.
+  const [savedEdits, setSavedEdits] = useState(0);
+  const savedChanged = useCallback(() => setSavedEdits((n) => n + 1), []);
   const loads = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation, title or edit is the trigger
   useEffect(() => {
     if (state !== 'ready') return;
     const mine = ++loads.current;
@@ -112,7 +116,7 @@ function App() {
         if (mine === loads.current) setSaved(rows);
       })
       .catch(() => {});
-  }, [state, route.page, openId, liveTitle]);
+  }, [state, route.page, openId, liveTitle, savedEdits]);
 
   const go = useCallback((next: Route) => {
     history.pushState(null, '', routePath(next));
@@ -184,6 +188,15 @@ function App() {
     go({ page: 'home' });
   };
 
+  // The server ends the session and clears the cookie; then the socket goes and the document is replaced, so the
+  // sign-in page starts with nothing of the session in memory. A refusal leaves the page signed in and says why.
+  const signOutAndLeave = () =>
+    void leave({
+      post: (url, init) => fetch(url, init),
+      close: () => connection.signedOut(),
+      replace: (url) => location.replace(url),
+    }).catch((e: Error) => setError(e.message));
+
   if (route.page === 'enroll') return <Enroll onSignedIn={signedIn} />;
   if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
 
@@ -195,8 +208,10 @@ function App() {
       recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
+      client={bridge ? 'desktop' : 'browser'}
+      onSignOut={signOutAndLeave}
     >
-      <Body route={route} open={open} go={go} search={search} />
+      <Body route={route} open={open} go={go} search={search} savedChanged={savedChanged} />
     </Shell>
   );
 }
@@ -266,22 +281,32 @@ function Body({
   open,
   go,
   search,
+  savedChanged,
 }: {
   route: Route;
   open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
+  /** The Conversations page renamed or deleted a saved conversation. */
+  savedChanged: () => void;
 }) {
   switch (route.page) {
     case 'conversation':
       return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
     case 'sessions':
-      return <SessionsPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'sessions', q })} />;
+      return (
+        <SessionsPage
+          request={request}
+          query={route.q ?? ''}
+          onQuery={(q) => search({ page: 'sessions', q })}
+          onChanged={savedChanged}
+        />
+      );
     case 'projects':
       return bridge ? (
         <LocalProjectsPage desktop={bridge} onOpen={open} />
       ) : (
-        <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />
+        <ProjectsPage request={request} onOpen={(cwd, mode) => open({ cwd, mode })} />
       );
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
@@ -310,11 +335,7 @@ const documentPath = bridge && startRoute.page === 'document' ? startRoute.path 
 
 if (documentPath === undefined) connection.connect();
 trackViewport();
-try {
-  applyTheme(readTheme(localStorage));
-} catch {
-  applyTheme('dark');
-}
+startTheme();
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(

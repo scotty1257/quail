@@ -1,15 +1,19 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { FrameTransport } from '../src/desktop/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
+import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
 import { startMcp, stopMcp } from '../src/mcp';
+import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -54,8 +58,15 @@ function testConfig(): Config {
 }
 
 function newHost(): SessionHost {
-  return new SessionHost({ config: testConfig(), send: (f) => frames.push(f) });
+  return new SessionHost({
+    config: testConfig(),
+    send: (f) => frames.push(f),
+    offeredModels: async () => ({ ids: OFFERED }),
+  });
 }
+
+/** What the engine's model list offers in these tests (the real one asks the machine and the hosted catalogues). */
+const OFFERED = ['small', 'big', 'openrouter/qwen/qwen3-coder'];
 
 function request<M extends RequestFrame['method']>(
   method: M,
@@ -99,7 +110,7 @@ const waitForApprovals = (count: number) =>
 
 async function openSession(
   cwd: string,
-  params: { mode?: 'code' | 'chat' | 'ask'; resume?: string; continue?: boolean } = {},
+  params: { mode?: 'code' | 'work' | 'chat' | 'ask'; resume?: string; continue?: boolean; model?: string } = {},
 ) {
   const open = request('session.open', { cwd, ...params });
   await host.handle(open);
@@ -154,6 +165,129 @@ function codeProject(): string {
   return dir;
 }
 
+describe('session.open with a model', () => {
+  it('opens the conversation on a model the engine offers', async () => {
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'big' })).model).toBe('big');
+  });
+
+  it('opens on the model the mode starts on without asking the list', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        throw new Error('the list is not needed for the default');
+      },
+    });
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'small' })).model).toBe('small');
+  });
+
+  it('refuses a model the engine does not offer, and says so', async () => {
+    const open = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'local/not-here' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'invalid',
+      message: 'This engine does not offer the model local/not-here. Choose one from the model list.',
+    });
+    // Nothing was opened: the next open is not answered busy.
+    expect((await openSession(projectDir(), { mode: 'chat' })).model).toBe('small');
+  });
+
+  it('opens one conversation when two opens arrive together, and answers the other busy', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        return { ids: OFFERED };
+      },
+    });
+    const first = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'big' });
+    const second = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'big' });
+    await Promise.all([host.handle(first), host.handle(second)]);
+    const replies = [replyFor(first.requestId), replyFor(second.requestId)];
+    expect(replies.filter((r) => r.ok)).toHaveLength(1);
+    expect(replies.find((r) => !r.ok)).toMatchObject({ error: { code: 'busy' } });
+    // The slot is free again after a refused open.
+    await host.closeAll();
+    const refused = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'local/not-here' });
+    await host.handle(refused);
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'big' })).model).toBe('big');
+  });
+
+  it('refuses, saying to try again, when the model list takes too long to read', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      modelCheckMs: 20,
+      offeredModels: () => new Promise(() => {}),
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'big' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'unavailable',
+      message: 'The model list could not be read in time, so big could not be checked. Try again.',
+    });
+  });
+
+  it('says the list could not be read, not that the model is missing, when a catalogue is offline', async () => {
+    for (const key of ['NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const config = testConfig();
+    config.local = { ...config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return new Response('no', { status: 503 });
+    }) as typeof fetch;
+    host = new SessionHost({
+      config,
+      send: (f) => frames.push(f),
+      offeredModels: (c, wanted) => offeredModels(c, wanted, { fetchImpl }),
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'openrouter/qwen/qwen3-coder' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'unavailable',
+      message:
+        'The model list could not be read in full, so openrouter/qwen/qwen3-coder could not be checked. Try again.',
+    });
+    expect(asked).toHaveLength(1);
+    // A model on this machine, or a configured one, is found without asking a catalogue.
+    asked.length = 0;
+    expect((await openSession(projectDir(), { model: 'big' })).model).toBe('big');
+    expect(asked).toEqual([]);
+  });
+
+  it('refuses when the model list cannot be read', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        throw new Error('offline');
+      },
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'big' });
+    await host.handle(open);
+    expect(replyFor(open.requestId).ok).toBe(false);
+  });
+
+  it('checks against the shared model list unless told otherwise', async () => {
+    // A key exported in the shell must not add a provider; nothing of the developer's llama-server is asked.
+    for (const key of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    const config = testConfig();
+    config.local = { ...config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    host = new SessionHost({ config, send: (f) => frames.push(f) });
+    const refused = request('session.open', { cwd: projectDir(), model: 'openrouter/qwen/qwen3-coder' });
+    await host.handle(refused);
+    expect(replyFor(refused.requestId).ok).toBe(false);
+    // The fake Ollama lists `big`.
+    expect((await openSession(projectDir(), { model: 'big' })).model).toBe('big');
+  });
+});
+
 describe('session host', () => {
   it('streams a text turn with the reply first, contiguous seq and frames the app can decode', async () => {
     const cwd = projectDir();
@@ -177,7 +311,7 @@ describe('session host', () => {
       (f) => f.kind === 'event' && f.event?.type === 'assistant' && f.event.message.content === 'Hello there.',
     );
     expect(assistant).toBe(true);
-    expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done' });
+    expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done', turn: 1 });
     for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
@@ -286,6 +420,35 @@ describe('session host', () => {
     expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
   });
 
+  // An interrupt that lands while the model is answering makes the request throw; the turn was stopped, not broken.
+  it.each([
+    ['while the answer streams', { content: 'one two three four five six seven eight', delayMs: 40 }, 'agent' as const],
+    ['before the first token', { hang: true }, 'controller' as const],
+  ])('ends a turn interrupted %s as interrupted, and keeps the queue', async (_when, reply, waitsFor) => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [reply, { content: 'the queued answer' }];
+    await submit(sessionId, 'hi');
+    // Mid-stream: the first words have arrived. Before the first token: the request is with the model.
+    if (waitsFor === 'agent') {
+      await waitFor(() => frames.find((f) => f.kind === 'event' && f.event?.type === 'text'), 'the first words');
+    } else await waitFor(() => (fake.requests.length ? true : undefined), 'the request');
+    await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
+    await host.handle(request('turn.interrupt', { sessionId }));
+    expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
+    // As in the terminal, a stopped turn leaves what was queued where it is: nothing runs on its own.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(controllers('turn.started')).toHaveLength(1);
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['next'] });
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('ends a turn the model failed as an error, interrupt or no interrupt asked', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ error: { status: 500, message: 'the model gave up' } }];
+    await submit(sessionId, 'hi');
+    expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
+  });
+
   it('answers no without asking the app when the engine asks for approval after an interrupt', async () => {
     // Some engine paths (automatic checks, plans, subagents) can reach approve after the signal fired. The app must
     // not be shown a fresh prompt for a turn the user already stopped, or a click could still run the tool.
@@ -308,6 +471,30 @@ describe('session host', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it('opens a work conversation, asks before its edit as code mode does, and resumes it in work mode', async () => {
+    const cwd = codeProject();
+    const { sessionId, mode } = await openSession(cwd, { mode: 'work' });
+    expect(mode).toBe('work');
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+    expect(req.tool).toBe('edit_file');
+    await answer(sessionId, req.decisionId, 'no');
+    await waitForController('turn.ended');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+    const sent = fake.requests[0].tools?.map((t) => t.function.name) ?? [];
+    expect(sent).toContain('write_file');
+    expect(sent).not.toContain('plan');
+    await host.closeAll();
+
+    host = newHost();
+    expect((await openSession(cwd, { resume: sessionId })).mode).toBe('work');
+    await host.closeAll();
+    host = newHost();
+    expect((await openSession(cwd, { mode: 'work', continue: true })).sessionId).toBe(sessionId);
   });
 
   it('answers a second turn.submit while one waits on an approval with busy', async () => {
@@ -472,6 +659,17 @@ describe('session host', () => {
     expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['aGVsbG8=']);
   });
 
+  it('tells the client the status changed when command.invoke runs /model <id>, so its model button follows', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const before = controllers('status.changed').length;
+    const inv = request('command.invoke', { sessionId, line: '/model some-other-model' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true } });
+    const changes = controllers('status.changed');
+    expect(changes).toHaveLength(before + 1);
+    expect(changes.at(-1)).toMatchObject({ mode: 'chat', model: 'some-other-model' });
+  });
+
   it('runs a slash command from command.invoke and sends its output as command.output', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const inv = request('command.invoke', { sessionId, line: '/help' });
@@ -590,6 +788,38 @@ describe('session host', () => {
     expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { sessionId, busy: false } });
   });
 
+  it('refuses to open a conversation whose saved messages are damaged, by resume or continue', async () => {
+    const cwd = projectDir();
+    const save = (id: string, messages?: string) => {
+      store.saveSession({ id, mode: 'chat', model: 'small', title: id, cwd }, [{ role: 'user', content: 'hi' }]);
+      if (messages !== undefined)
+        store
+          .getDb()
+          .prepare('UPDATE sessions SET messages = ?, updated = updated + 5000 WHERE id = ?')
+          .run(messages, id);
+    };
+    save('host-older-0000');
+    save('host-cut-0000', '[{"role":"user","content":"cut of');
+    save('host-shape-0000', '{"role":"user"}');
+    const refused = async (params: { resume?: string; continue?: boolean }) => {
+      const open = request('session.open', { cwd, ...params });
+      await host.handle(open);
+      const reply = replyFor(open.requestId);
+      return reply.ok ? reply.result : reply.error;
+    };
+    for (const id of ['host-cut-0000', 'host-shape-0000'])
+      expect(await refused({ resume: id })).toEqual({ code: 'unavailable', message: store.damagedSessionText(id) });
+    // The newest conversation in the folder is damaged: continue says so, and does not open the older one.
+    store.getDb().prepare(`UPDATE sessions SET updated = updated + 9000 WHERE id = 'host-cut-0000'`).run();
+    expect(await refused({ continue: true })).toEqual({
+      code: 'unavailable',
+      message: `The newest conversation in this folder is “host-cut-0000” (host-cut). ${store.damagedSessionText('host-cut-0000')}`,
+    });
+    expect(host.info()).toBeUndefined();
+    // The refusals left the helper free: the older conversation still opens when it is named.
+    expect((await openSession(cwd, { resume: 'host-older-0000' })).sessionId).toBe('host-older-0000');
+  });
+
   it('sends the saved conversation after the open reply, so a resumed session shows its earlier turns', async () => {
     const cwd = projectDir();
     fake.script = [{ content: 'Hello there.' }];
@@ -618,6 +848,54 @@ describe('session host', () => {
       ['user', 'hi'],
       ['assistant', 'Hello there.'],
     ]);
+  });
+
+  it('stamps every live frame with the time, and a resumed conversation keeps the time of each message', async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Hello there.' }];
+    const before = Date.now();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    const live = frames.filter((f): f is EventFrame => f.kind === 'event');
+    expect(live.length).toBeGreaterThan(2);
+    for (const f of live) {
+      expect(f.at, `seq ${f.seq}`).toBeGreaterThanOrEqual(before);
+      expect(f.at, `seq ${f.seq}`).toBeLessThanOrEqual(Date.now());
+    }
+    const asked = live.find((f) => f.controller?.kind === 'turn.started')?.at as number;
+    const answered = live.find((f) => f.event?.type === 'assistant')?.at as number;
+    const close = request('session.close', { sessionId });
+    await host.handle(close);
+
+    host = newHost();
+    const open = request('session.open', { cwd, resume: sessionId });
+    await host.handle(open);
+    const from = frames.findIndex((f) => f.kind === 'reply' && f.requestId === open.requestId);
+    const replayed = frames.slice(from + 1).filter((f): f is EventFrame => f.kind === 'event');
+    // The saved messages were stamped a moment after their frames, in the same turn.
+    const near = (at: number | undefined, live: number) =>
+      at !== undefined && at >= before && Math.abs(at - live) < 5000;
+    expect(near(replayed.find((f) => f.controller?.kind === 'turn.started')?.at, asked)).toBe(true);
+    expect(near(replayed.find((f) => f.event?.type === 'text')?.at, answered)).toBe(true);
+    // The line that closes a saved turn has no message behind it, so it says no time: none is made up.
+    expect(replayed.find((f) => f.controller?.kind === 'turn.ended')).not.toHaveProperty('at');
+    for (const f of replayed) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
+  it("keeps each message's time in the replay a client that fell behind is reset with", async () => {
+    fake.script = [{ content: 'Hello there.' }];
+    const before = Date.now();
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    const reset = host.replayForReset();
+    const said = (f: EventFrame | undefined) =>
+      f?.at !== undefined && f.at >= before && f.at <= Date.now() ? 'timed' : f?.at;
+    expect(said(reset.find((f) => f.controller?.kind === 'turn.started'))).toBe('timed');
+    expect(said(reset.find((f) => f.event?.type === 'text'))).toBe('timed');
+    expect(reset.find((f) => f.controller?.kind === 'turn.ended')).not.toHaveProperty('at');
+    for (const f of reset) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
   it('projects a long tool output to 16384 characters, flagged truncated, and drops display', () => {
@@ -670,6 +948,403 @@ describe('session host', () => {
       expect(reply.ok).toBe(false);
       if (!reply.ok) expect(reply.error.code).toBe('notFound');
     }
+  });
+});
+
+describe('how full the context is', () => {
+  /** A host with these `[context]` windows, and whatever else of the config a test sets. */
+  const hostWith = (context: Config['context'], extra: Partial<Config> = {}): SessionHost =>
+    new SessionHost({
+      config: { ...testConfig(), context, ...extra },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+  const WINDOWS = { default: 131_072, big: 32_768 };
+  /** Where compaction starts in each: 78% of the window less the 8,192 tokens kept for the reply. */
+  const COMPACT_AT = { default: 95_846, big: 19_169 };
+
+  async function invoke(sessionId: string, line: string) {
+    const inv = request('command.invoke', { sessionId, line });
+    await host.handle(inv);
+    return replyFor(inv.requestId);
+  }
+
+  async function snapshot(sessionId: string) {
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    const reply = replyFor(snap.requestId);
+    if (!reply.ok) throw new Error(reply.error.message);
+    return reply.result;
+  }
+
+  const eventFrames = () => frames.filter((f): f is EventFrame => f.kind === 'event');
+  const turnsEnded = (count: number) =>
+    waitFor(() => (controllers('turn.ended').length >= count ? true : undefined), `turn ${count} to end`);
+
+  /**
+   * Each step the model answered: the tokens the server counted for it (the prompt and the reply; the fake model
+   * does not think) and the context count in the frame sent straight after the `assistant` event, if that frame is
+   * a status frame.
+   */
+  function steps(): { measured: number; told: number | undefined }[] {
+    const sent = eventFrames();
+    return sent.flatMap((f, i) => {
+      if (f.event?.type !== 'assistant') return [];
+      const next = sent[i + 1]?.controller;
+      return [
+        {
+          measured: f.event.stats.promptTokens + f.event.stats.evalTokens,
+          told: next?.kind === 'status.changed' ? next.contextUsed : undefined,
+        },
+      ];
+    });
+  }
+
+  /** The frames that say something about the context, in the order they were sent. */
+  const contextLine = () =>
+    eventFrames().flatMap((f) => {
+      if (f.controller?.kind === 'status.changed')
+        return [`status ${f.controller.model} ${f.controller.contextUsed}/${f.controller.contextLimit}`];
+      const kind = f.event?.type ?? f.controller?.kind ?? '';
+      return ['request', 'assistant', 'escalated', 'compacted', 'turn.started', 'turn.ended'].includes(kind)
+        ? [kind]
+        : [];
+    });
+
+  it("session.open says the model's window and where compaction starts, with nothing used yet", async () => {
+    host = hostWith(WINDOWS);
+    expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({
+      contextUsed: 0,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
+    });
+  });
+
+  it('opens on a model with its own [context] entry at that window', async () => {
+    host = hostWith(WINDOWS);
+    expect(await openSession(projectDir(), { mode: 'chat', model: 'big' })).toMatchObject({
+      contextLimit: WINDOWS.big,
+      contextCompactAt: COMPACT_AT.big,
+    });
+  });
+
+  it('tells the client the new window when /model moves the conversation to a model with another', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    expect(await invoke(sessionId, '/model big')).toMatchObject({ ok: true });
+    const changes = controllers('status.changed');
+    // Once: the command's own status frame carries the window, so nothing follows it.
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ model: 'big', contextLimit: WINDOWS.big, contextCompactAt: COMPACT_AT.big });
+  });
+
+  it('follows /heavy to the heavy model and back', async () => {
+    host = new SessionHost({
+      config: { ...testConfig(), context: WINDOWS, models: { ...testConfig().models, heavy: 'big' } },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await invoke(sessionId, '/heavy on');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'big', contextLimit: WINDOWS.big });
+    await invoke(sessionId, '/heavy off');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'small', contextLimit: WINDOWS.default });
+  });
+
+  it('leaves the window out, in the reply and in status frames, when [context] is not a whole number above zero', async () => {
+    for (const unknown of [0, 4096.5, -1]) {
+      frames = [];
+      host = hostWith({ default: unknown });
+      const opened = await openSession(projectDir(), { mode: 'chat' });
+      expect(opened, String(unknown)).toMatchObject({ contextUsed: 0 });
+      expect(opened).not.toHaveProperty('contextLimit');
+      expect(opened).not.toHaveProperty('contextCompactAt');
+      await invoke(opened.sessionId, '/model big');
+      const [changed] = controllers('status.changed');
+      expect(changed).toMatchObject({ model: 'big', contextUsed: 0 });
+      expect(changed).not.toHaveProperty('contextLimit');
+      expect(changed).not.toHaveProperty('contextCompactAt');
+      await host.closeAll();
+    }
+  });
+
+  it('a snapshot says what the conversation holds after a turn, as the engine counts it', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await waitForController('turn.ended');
+    const snap = await snapshot(sessionId);
+    expect(snap).toMatchObject({ contextLimit: WINDOWS.default, contextCompactAt: COMPACT_AT.default });
+    // The same number the turn's status frame carried: what the server counted for the prompt and the reply.
+    const [step] = steps();
+    expect(step.measured).toBeGreaterThan(0);
+    expect(snap.contextUsed).toBe(step.measured);
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured]);
+  });
+
+  it('tells the client the measured count after every step of a tool turn, never the estimate a request went out with', async () => {
+    host = hostWith(WINDOWS);
+    const cwd = codeProject();
+    writeFileSync(join(cwd, 'a.txt'), 'lorem ipsum dolor sit amet\n'.repeat(200));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    const read = call('read_file', { path: 'a.txt' });
+    fake.script = [read, read, read, read, { content: 'All read. '.repeat(100) }];
+    await submit(sessionId, 'read a.txt four times');
+    await waitForController('turn.ended');
+
+    const answered = steps();
+    expect(answered).toHaveLength(5);
+    // Straight after each reply, in a status frame: the count the terminal's status line is drawn from.
+    for (const step of answered) expect(step.told).toBe(step.measured);
+    // Those are the only status frames of the turn, so nothing a `request` event estimated was sent as the count.
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual(answered.map((step) => step.measured));
+    const estimates = eventFrames().flatMap((f) => (f.event?.type === 'request' ? [f.event.promptTokens] : []));
+    expect(estimates).toHaveLength(5);
+    for (const told of controllers('status.changed')) expect(estimates).not.toContain(told.contextUsed);
+    expect((await snapshot(sessionId)).contextUsed).toBe(answered.at(-1)?.measured);
+  });
+
+  /** Answers the engine's summary request with pinned facts, as a model does; every other request takes the script. */
+  function answerCompaction() {
+    fake.responder = (r) =>
+      r.messages.at(-1)?.content.startsWith('[compaction]')
+        ? {
+            content: JSON.stringify({
+              task: 'look at big.txt',
+              constraints: [],
+              decisions: [],
+              files: [],
+              progress: 'read',
+            }),
+          }
+        : undefined;
+  }
+
+  it('tells the client the smaller count after /compact, and nothing after a command that leaves it alone', async () => {
+    // A real summary on the fake model: a small window, so two short turns are worth compacting.
+    host = hostWith({ default: 6000 }, { watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 } });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(120));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [call('read_file', { path: 'big.txt' }), { content: 'It is filler.' }];
+    await submit(sessionId, 'look at big.txt');
+    await turnsEnded(1);
+    fake.script = [{ content: 'Yes.' }];
+    await submit(sessionId, 'sure?');
+    await turnsEnded(2);
+    const before = (await snapshot(sessionId)).contextUsed as number;
+    const told = controllers('status.changed').length;
+
+    await invoke(sessionId, '/help');
+    expect(controllers('status.changed')).toHaveLength(told);
+
+    answerCompaction();
+    expect(await invoke(sessionId, '/compact')).toMatchObject({ ok: true });
+    // One frame as the command starts (busy), and one as it ends, with the new count.
+    const changes = controllers('status.changed');
+    expect(changes).toHaveLength(told + 2);
+    const after = (await snapshot(sessionId)).contextUsed as number;
+    expect(changes.at(-2)).toMatchObject({ busy: true, contextUsed: before });
+    expect(changes.at(-1)).toMatchObject({ model: 'small', contextUsed: after, contextLimit: 6000, busy: false });
+    expect(after).toBeGreaterThan(0);
+    expect(after).toBeLessThan(before);
+  });
+
+  it('a compaction during a turn reaches a stdio client whole: every frame decodes, and the count follows', async () => {
+    // A real summary in the middle of a turn, on the fake model: a small window that one read fills past the trigger.
+    const config: Config = {
+      ...testConfig(),
+      context: { default: 6000 },
+      watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 },
+      compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
+    };
+    // What `quail desktop-helper` does with a frame: the transport checks it against the protocol before writing.
+    const wire = new PassThrough();
+    const written: string[] = [];
+    wire.on('data', (chunk) => written.push(String(chunk)));
+    const refused: string[] = [];
+    const transport = new FrameTransport({
+      input: new PassThrough(),
+      output: wire,
+      onFrame: () => {},
+      onError: (e) => refused.push(`${e.code}: ${e.message}`),
+      onClose: () => {},
+    });
+    host = new SessionHost({
+      config,
+      send: (f) => {
+        frames.push(f);
+        transport.send(f);
+      },
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(300));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    answerCompaction();
+    const grep = (pattern: string) => call('grep', { pattern });
+    fake.script = [
+      call('read_file', { path: 'big.txt' }),
+      grep('lorem'),
+      grep('ipsum'),
+      grep('dolor'),
+      grep('amet'),
+      { content: 'done' },
+    ];
+    await submit(sessionId, 'look at big.txt');
+    await waitForController('turn.ended');
+
+    const sent = eventFrames();
+    const compacted = sent.flatMap((f) => (f.event?.type === 'compacted' ? [f.event] : []));
+    expect(sent.filter((f) => f.event?.type === 'compacting')).toHaveLength(compacted.length);
+    expect(compacted.length).toBeGreaterThan(0);
+    // How full the usable context was, as a share: past the trigger, and not a count of tokens.
+    for (const event of compacted) {
+      expect(event.before).toBeGreaterThan(config.compaction.trigger);
+      expect(event.before).toBeLessThan(3);
+    }
+    // Every frame is valid protocol, so the transport wrote each one: the client hears the compaction finish.
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f).slice(0, 300)).toBe(true);
+    expect(refused).toEqual([]);
+    const lines = written.join('').split('\n').filter(Boolean);
+    expect(lines).toHaveLength(frames.length);
+    expect(lines.filter((l) => l.includes('"type":"compacted"'))).toHaveLength(compacted.length);
+    // The transcript a client folds from those frames says the summary is done, with the share it was given.
+    const transcript = replay(sent.map((f) => ({ ...f }) as ReplayFrame));
+    const rows = transcript.blocks.filter((b) => b.kind === 'compaction');
+    expect(rows.map((b) => [b.state, b.before])).toEqual(compacted.map((event) => ['done', event.before]));
+    // And the status frame straight after it carries the engine's new count for what the summary left. That count
+    // is an estimate until the next reply is measured, and it holds the tool output the last measure had not seen.
+    const at = sent.findIndex((f) => f.event?.type === 'compacted');
+    const before = [...sent.slice(0, at)].reverse().find((f) => f.controller?.kind === 'status.changed')?.controller;
+    const after = sent[at + 1]?.controller;
+    if (before?.kind !== 'status.changed' || after?.kind !== 'status.changed') throw new Error('no status frames');
+    expect(after.contextUsed).toBeGreaterThan(0);
+    expect(after.contextUsed).not.toBe(before.contextUsed);
+    expect((await snapshot(sessionId)).contextUsed).toBe(steps().at(-1)?.measured);
+  });
+
+  it('says nothing is used once /clear has emptied the conversation', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await waitForController('turn.ended');
+    await invoke(sessionId, '/clear');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ contextUsed: 0, contextLimit: WINDOWS.default });
+  });
+
+  it('follows a turn handed to the heavy model, and back when the turn ends', async () => {
+    // The real hand-over: two tool calls fail on the first model, so the turn moves to the heavy one for its last step.
+    host = hostWith(WINDOWS, { escalateAfter: 2, models: { ...testConfig().models, heavy: 'big' } });
+    const { sessionId } = await openSession(projectDir(), { mode: 'code' });
+    fake.script = [
+      call('read_file', { path: 'missing1.txt' }),
+      call('read_file', { path: 'missing2.txt' }),
+      { content: 'Neither file exists.' },
+    ];
+    await submit(sessionId, 'look around');
+    await waitForController('turn.ended');
+    // The fake server counts in the order it was asked: the last step is the heavy model's.
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small', 'big']);
+
+    const [first, second, third] = steps().map((step) => step.measured);
+    // The heavy model's window arrives before the request that goes to it, with the count the conversation had
+    // then; the count the heavy model measured after its reply; and the first model's window once the turn is over.
+    expect(contextLine()).toEqual([
+      'turn.started',
+      'request',
+      'assistant',
+      `status small ${first}/${WINDOWS.default}`,
+      'request',
+      'assistant',
+      `status small ${second}/${WINDOWS.default}`,
+      'escalated',
+      `status big ${second}/${WINDOWS.big}`,
+      'request',
+      'assistant',
+      `status big ${third}/${WINDOWS.big}`,
+      'turn.ended',
+      `status small ${third}/${WINDOWS.default}`,
+    ]);
+    const onBig = controllers('status.changed').filter((c) => c.model === 'big');
+    for (const c of onBig) expect(c.contextCompactAt).toBe(COMPACT_AT.big);
+    expect(await snapshot(sessionId)).toMatchObject({
+      model: 'small',
+      contextUsed: third,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
+    });
+  });
+
+  it('/retry cuts the count to nothing, then says what the second attempt measured', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock. '.repeat(40) }, { content: 'A small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    const [firstTry] = steps();
+    expect(await invoke(sessionId, '/retry')).toMatchObject({ ok: true });
+    await turnsEnded(2);
+    const [, secondTry] = steps();
+    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured.
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([firstTry.measured, 0, secondTry.measured]);
+    expect((await snapshot(sessionId)).contextUsed).toBe(secondTry.measured);
+  });
+
+  it('/rewind cuts the count to nothing when it trims the conversation', async () => {
+    host = hostWith(WINDOWS, { checkpoints: true });
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [{ content: 'It says v1.' }];
+    await submit(sessionId, 'What does a.txt say?');
+    await turnsEnded(1);
+    const [step] = steps();
+    expect((await snapshot(sessionId)).contextUsed).toBe(step.measured);
+
+    const rewind = request('command.invoke', { sessionId, line: '/rewind' });
+    const done = host.handle(rewind);
+    const asked = await waitFor(() => controllers('prompt.requested')[0], 'the list of checkpoints');
+    await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
+    await done;
+    expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured, 0]);
+    expect((await snapshot(sessionId)).contextUsed).toBe(0);
+  });
+
+  it('a resumed conversation says nothing is used until its first reply is measured, as the terminal does', async () => {
+    host = hostWith(WINDOWS);
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock. '.repeat(40) }, { content: 'About a dozen.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    const [before] = steps();
+    await host.handle(request('session.close', { sessionId }));
+
+    frames = [];
+    host = hostWith(WINDOWS);
+    // The engine measures a conversation when the server answers; a saved one has no measurement until then.
+    expect(await openSession(cwd, { resume: sessionId })).toMatchObject({
+      contextUsed: 0,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
+    });
+    await submit(sessionId, 'How many birds?');
+    // The replayed conversation carries the first turn's end; this is the second.
+    await turnsEnded(2);
+    const [after] = steps();
+    // The first reply's count holds the whole saved conversation, not only the new turn.
+    expect(after.told).toBe(after.measured);
+    expect(after.measured).toBeGreaterThan(before.measured);
+  });
+
+  it('every frame it sends about the context decodes', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await invoke(sessionId, '/model big');
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
   });
 });
 

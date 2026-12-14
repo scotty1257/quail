@@ -1,7 +1,7 @@
 import type { AgentEvent, ApprovalAnswer } from '../../src/agent/events';
 import { OPTIONS } from '../../src/cli/args';
 import { COMMANDS, SESSION_COMMANDS } from '../../src/cli/commands';
-import { DEFAULTS, type Mode } from '../../src/config';
+import { DEFAULTS, MODES } from '../../src/config';
 import { CONFIG_FIELDS } from '../../src/configfields';
 import { toolsFor } from '../../src/modes';
 import { SLASH_COMMANDS } from '../../src/ui/slash';
@@ -81,9 +81,6 @@ type ExtraAnswer = Exclude<AnswerName, AnswerShapeName<ApprovalAnswer>>;
 const answerNamesExact: [MissingAnswer, ExtraAnswer] extends [never, never] ? true : never = true;
 void answerNamesExact;
 
-/** Modes whose tool lists the inventory records. */
-const MODES: Mode[] = ['code', 'chat', 'ask'];
-
 /** Environment variables that add a web search provider: the caller unsets them so the tool lists are the defaults. */
 export const WEB_SEARCH_ENV = ['TINYFISH_API_KEY', 'OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
 
@@ -117,9 +114,12 @@ const T = {
   transcript: 'test/web-transcript.test.ts',
   approval: 'test/web-approval.test.ts',
   pages: 'test/web-pages.test.ts',
+  work: 'test/web-work-mode.test.ts',
   commands: 'test/web-contract.test.ts',
   connection: 'test/web-connection.test.ts',
   server: 'test/web-server.test.ts',
+  models: 'test/web-modelpicker.test.ts',
+  modelSwitch: 'test/web-modelpicker-session.test.ts',
 };
 
 const COMPOSER = 'Type it in the composer; the hub runs it and shows its output';
@@ -146,11 +146,13 @@ const WEB: Record<string, WebMapping> = {
   'slash:/settings': native('Settings page (the command opens it)', T.pages),
   'slash:/memory': native('Memory page, and /memory in the composer', T.pages),
   'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
-  'slash:/model': native('/model opens a pick list of models', T.approval),
+  'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
   'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
+  // Temporary: /edit hands the terminal's prompt box over, and the page gets its own way with issue #172's web item.
+  'slash:/edit': notInBrowser("issue #172's web item"),
   'cli:bench': notInBrowser(BENCH),
   'cli:eval': notInBrowser(BENCH),
   'cli:pull': notInBrowser(LOCAL_SERVER),
@@ -168,16 +170,17 @@ const WEB: Record<string, WebMapping> = {
   'cli:sessions': native('Conversations page', T.pages),
   'cli:memory': native('Memory page', T.pages),
   'cli:memories': native('Memory page', T.pages),
-  'cli:models': native('/model lists the models the engine can use', T.approval),
+  'cli:models': native('The model picker lists the models the engine can use, with lab, place and price', T.models),
   'cli:help': native('/help, and the command list / opens in the composer', T.commands),
   'cli:trust': native('/trust in the composer', T.commands),
   'session-command:code': native('Home: Code', T.pages),
+  'session-command:work': native('Home: Work', T.work),
   'session-command:chat': native('Home: Chat', T.pages),
   'session-command:ask': native('Home: Ask', T.pages),
   'session-command:today': native("Home: Today's briefing", T.commands),
   'flag:--auto': native('Auto switch in the status line', T.transcript),
   'flag:--plan': native('/plan in the composer', T.commands),
-  'flag:--model': native('/model in the composer', T.approval),
+  'flag:--model': native('Home: the Model picker in the composer, before Mode', T.modelSwitch),
   'flag:--think': native('/think in the composer', T.commands),
   'flag:--no-think': native('/think in the composer', T.commands),
   'flag:--continue': native('Sidebar: Recent, and the Conversations page', T.pages),
@@ -211,7 +214,10 @@ const WEB: Record<string, WebMapping> = {
   'flag:--out': notInBrowser(BENCH),
   'flag:--raw': notInBrowser('Prints the bare command for the shell widget (quail cmd).'),
   'flag:--vision': notInBrowser(LOCAL_SERVER),
-  'flag:--refresh': native('/model fetches the current model list each time', T.approval),
+  'flag:--refresh': native(
+    "The model picker asks the engine for its list again each time it opens; the engine's catalogue cache still applies",
+    T.models,
+  ),
   'flag:--remove': notInBrowser(PROVIDER_KEY),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),

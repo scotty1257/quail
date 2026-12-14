@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildMapDisplay } from '../interaction/map';
 import { currentPlace, HERE, resolvePlace, sourceNote } from './location/geocode';
 import { placesTool } from './location/places';
 import { routeTool } from './location/route';
@@ -26,17 +27,20 @@ const locationTool = defineTool({
   async run({ place }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);
     const m = await meteo(p, 1, ctx.signal).catch(() => undefined);
+    const named = !!place && !HERE.test(place);
     const lines = [
-      `${place && !HERE.test(place) ? 'Place' : 'User location'}: ${p.label}${sourceNote(p)}`,
+      `${named ? 'Place' : 'User location'}: ${p.label}${sourceNote(p)}`,
       `Coordinates: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`,
       ...('kind' in p && p.kind ? [`Type: ${String(p.kind).replace(/_/g, ' ')}`] : []),
       ...(m ? [`Timezone: ${m.timezone}`, `Local time: ${localTime(m.utc_offset_seconds)}`] : []),
     ];
-    if (place && !HERE.test(place)) {
+    if (named) {
       const me = await currentPlace(ctx.config, ctx.signal).catch(() => undefined);
       if (me) lines.push(`Straight-line distance from the user (${me.label}): ${fmtDistance(haversine(me, p))}`);
     }
-    return { output: lines.join('\n'), summary: p.label.split(',').slice(0, 2).join(',') };
+    // A named place is a point to look at; the owner's own position is where a map measures from.
+    const map = buildMapDisplay(named ? { points: [p] } : { points: [], origin: { ...p, you: true } });
+    return { output: lines.join('\n'), summary: p.label.split(',').slice(0, 2).join(','), map };
   },
 });
 

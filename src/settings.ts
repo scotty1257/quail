@@ -12,6 +12,7 @@ import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
 import { readSmallFile } from './util/smallfile';
+import { tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -92,7 +93,7 @@ function projectSettingsPath(cwd: string) {
 
 const SETTINGS_FILE = '.quail/settings.toml';
 /**
- * The project's instruction files, read into code mode's system prompt. They steer the model as much as a skill does,
+ * The project's instruction files, read into code and work mode's system prompts. They steer the model as much as a skill does,
  * so they are part of what /trust covers and stay out of the prompt until the project is trusted with them.
  */
 export const PROJECT_INSTRUCTION_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
@@ -968,13 +969,13 @@ export function runShell(
     const { child } = run;
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d: Buffer) => {
-      stdout = (stdout + d.toString()).slice(-400_000);
-      o.onOutput?.(d.toString());
+    child.stdout.on('data', (d: string) => {
+      stdout = tailText(stdout + d, 400_000);
+      o.onOutput?.(d);
     });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr = (stderr + d.toString()).slice(-400_000);
-      o.onOutput?.(d.toString());
+    child.stderr.on('data', (d: string) => {
+      stderr = tailText(stderr + d, 400_000);
+      o.onOutput?.(d);
     });
     child.on('error', (e) =>
       resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut, startFailed: true }),

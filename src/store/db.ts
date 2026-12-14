@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
@@ -77,6 +78,9 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'summary', 'TEXT');
     // The session's /rewind checkpoints (JSON), so a resumed conversation can still rewind its earlier turns (#42).
     addColumn(handle, 'sessions', 'checkpoints', 'TEXT');
+    // What compaction took from the front (JSON CompactedCount), so a resumed conversation's positions match its
+    // checkpoints (#211); NULL for sessions saved before it was kept.
+    addColumn(handle, 'sessions', 'compacted', 'TEXT');
     // The 3D viewer's scene (JSON, checked against sceneSchema when it is read back); NULL when no part was open.
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
@@ -214,11 +218,12 @@ export function saveSession(
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, view3d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
          pinned = excluded.pinned, summary = excluded.summary,
          checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
+         compacted = COALESCE(excluded.compacted, sessions.compacted),
          view3d = COALESCE(excluded.view3d, sessions.view3d)`,
     )
     .run(
@@ -234,6 +239,7 @@ export function saveSession(
       kept.pinned ? JSON.stringify(kept.pinned) : null,
       kept.summary || null,
       kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
+      kept.compacted ? JSON.stringify(kept.compacted) : null,
       // '' clears a saved scene a restore dropped (COALESCE keeps it otherwise); NULL leaves the column as it is.
       kept.view3d ? JSON.stringify(kept.view3d) : kept.view3d === null ? '' : null,
     );
@@ -282,35 +288,151 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
  */
 const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
 
-export function loadSession(idPrefix: string):
-  | (SessionRow &
-      SavedKept & {
-        messages: Message[];
-        egress: string | null;
-        /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
-        view3d: string | null;
-      })
-  | undefined {
-  const row = getDb()
-    .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix) as
-    | (SessionRow & {
-        messages: string;
-        egress?: string | null;
-        pinned?: string | null;
-        summary?: string | null;
-        view3d?: string | null;
-      })
-    | undefined;
+/** A row of the sessions table as it is stored: the messages are still text. */
+type StoredSession = SessionRow & {
+  messages: string;
+  egress?: string | null;
+  pinned?: string | null;
+  summary?: string | null;
+  compacted?: string | null;
+  view3d?: string | null;
+};
+
+/** A saved session as loadSession and latestSession return it, with its messages read. */
+export type LoadedSession = SessionRow &
+  SavedKept & {
+    messages: Message[];
+    egress: string | null;
+    /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
+    view3d: string | null;
+  };
+
+/**
+ * What every surface says about a saved conversation whose messages cannot be read: `quail -r`, `quail -c`, /resume,
+ * the pages' Quick inspect and Continue conversation. One sentence, so it names both ways to delete the conversation:
+ * the page, and the command with the start of the id as `quail sessions list` prints it. The command comes last with
+ * no full stop after it: a double or triple click copies to the end of the line, and `quail sessions rm 1a2b3c4d.`
+ * matches no conversation.
+ */
+export function damagedSessionText(id: string): string {
+  return `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm ${id.slice(0, 8)}`;
+}
+
+/**
+ * Thrown by loadSession, loadSessionById and latestSession for a saved session whose messages are not a list of
+ * messages. Its message is ready to show; a caller tells it from any other failure with `instanceof`, never by its
+ * words. The session is left as it is: nothing is repaired, and it can still be listed, renamed and deleted.
+ */
+export class DamagedSession extends Error {
+  constructor(
+    /** The whole id of the damaged session, which may be longer than the prefix it was asked for by. */
+    readonly id: string,
+    readonly title: string | null,
+    /** A sentence that says which session this is, for a caller that did not name it (see newestLead). */
+    which = '',
+  ) {
+    super(which ? `${which} ${damagedSessionText(id)}` : damagedSessionText(id));
+    this.name = 'DamagedSession';
+  }
+}
+
+/**
+ * Says which session "the newest in this folder" turned out to be, in front of damagedSessionText. `quail -c` and a
+ * page's Continue did not name a conversation, and a page shows no ids, so "that conversation" alone would leave the
+ * owner looking for the damaged one. The title is how the lists show it; the id is how `quail sessions list` does.
+ */
+function newestLead(row: SessionRow, mode: string | undefined): string {
+  return `The newest ${mode ? `${mode} ` : ''}conversation in this folder is “${row.title ?? 'untitled'}” (${row.id.slice(0, 8)}).`;
+}
+
+/**
+ * Whether a stored value is a message the rest of quail can use: an object with a role and text content, whose tool
+ * calls, when it has any, each name a tool. Those are the fields read without a check wherever a conversation is
+ * resumed, replayed or sent (`m.content.trim()`, `call.function.name`). Nothing else is required, so that no
+ * conversation quail saved is refused: test/session-saved-shapes.test.ts holds every shape it writes to load.
+ */
+function isMessage(value: unknown): value is Message {
+  if (typeof value !== 'object' || value === null) return false;
+  const { role, content, tool_calls } = value as { role?: unknown; content?: unknown; tool_calls?: unknown };
+  if (typeof role !== 'string' || typeof content !== 'string') return false;
+  return tool_calls === undefined || (Array.isArray(tool_calls) && tool_calls.every(isToolCall));
+}
+
+/**
+ * Whether a stored value is a tool call: an object whose `function` has a name. The arguments are not looked at:
+ * every reader takes them through canonicalArguments or a try, and older versions stored them as an object, as the
+ * JSON text a hosted model sent, or not at all.
+ */
+function isToolCall(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const fn = (value as { function?: unknown }).function;
+  return typeof fn === 'object' && fn !== null && typeof (fn as { name?: unknown }).name === 'string';
+}
+
+/**
+ * The messages stored as `raw`, or undefined unless it is JSON for a list in which every entry is a message. All or
+ * nothing: the agent loop, the replay and the titles all read `content` as text, so a list with one entry that is
+ * not a message is not opened without it, and is not opened with it either.
+ */
+function readMessages(raw: string): Message[] | undefined {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  return Array.isArray(stored) && stored.every(isMessage) ? stored : undefined;
+}
+
+/**
+ * A stored row with its messages read, or DamagedSession thrown when they cannot be. `which` goes in front of the
+ * error's sentence, for a row the caller did not ask for by its id.
+ */
+function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => string): LoadedSession | undefined {
   if (!row) return;
+  const messages = readMessages(row.messages);
+  if (!messages) throw new DamagedSession(row.id, row.title, which?.(row));
   return {
     ...row,
-    messages: JSON.parse(row.messages),
+    messages,
     egress: row.egress ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
+    compacted: parseCompacted(row.compacted),
     view3d: row.view3d || null,
   };
+}
+
+/**
+ * The whole id a typed id stands for: the session with exactly that id when there is one, else the newest session
+ * whose id starts with it, or undefined when none does. It reads ids only, never messages. A caller that keeps
+ * sessions by id (the hub's running conversations) asks this first, so that the start of an id and the whole id
+ * name the same session to it.
+ */
+export function sessionIdFor(idPrefix: string): string | undefined {
+  const row = getDb()
+    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ? DESC, updated DESC LIMIT 1`)
+    .get(idPrefix, idPrefix, idPrefix) as { id: string } | undefined;
+  return row?.id;
+}
+
+/**
+ * The saved session a typed id stands for (see sessionIdFor), or undefined when there is none. Throws
+ * DamagedSession when that session's saved messages are not a list of messages.
+ */
+export function loadSession(idPrefix: string): LoadedSession | undefined {
+  const id = sessionIdFor(idPrefix);
+  return id === undefined ? undefined : loadSessionById(id);
+}
+
+/**
+ * The saved session with exactly this id, or undefined when there is none: for a caller that names whole ids (a
+ * page, a link), where loadSession takes a prefix. Throws DamagedSession as loadSession does.
+ */
+export function loadSessionById(id: string): LoadedSession | undefined {
+  const row = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(id) as StoredSession | undefined;
+  // Compared again here, as hasSession does.
+  return loaded(row?.id === id ? row : undefined);
 }
 
 /** What compaction carried forward, as a saved session has it. */
@@ -319,6 +441,31 @@ interface SavedKept {
   summary?: string;
   /** Saved only: loadCheckpoints reads them back, for code-mode sessions that keep checkpoints. */
   checkpoints?: SavedCheckpoint[];
+  /**
+   * What compaction took from the front of the conversation. Null when it is not known: the session was saved
+   * before quail kept it (or the stored value is damaged). Saving without it keeps what the row has.
+   */
+  compacted?: CompactedCount | null;
+}
+
+/** Messages and owner's messages compaction has removed from the front of a conversation (Session.position). */
+export interface CompactedCount {
+  /** Messages removed (Session.compactedAway): what turns a checkpoint's position back into an index. */
+  away: number;
+  /** The owner's messages among them (Session.compactedTurns): what message numbers count on from. */
+  turns: number;
+}
+
+/** The stored count, or null when there is none or it is not two whole numbers. */
+function parseCompacted(raw: string | null | undefined): CompactedCount | null {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as Partial<CompactedCount>;
+    const whole = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+    return whole(c?.away) && whole(c?.turns) ? { away: c.away, turns: c.turns } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The stored pinned facts; NULL or damaged JSON gives undefined, so the session starts with none. */
@@ -342,10 +489,8 @@ export function repairTitles(clean: (content: string) => string): number {
   }[];
   const update = getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`);
   for (const r of rows) {
-    let first = '';
-    try {
-      first = (JSON.parse(r.messages) as Message[]).find((m) => m.role === 'user')?.content ?? '';
-    } catch {}
+    // A session whose messages cannot be read has no first message to be named after.
+    const first = readMessages(r.messages)?.find((m) => m.role === 'user')?.content ?? '';
     update.run(clean(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null, r.id);
   }
   return rows.length;
@@ -353,6 +498,21 @@ export function repairTitles(clean: (content: string) => string): number {
 
 export function renameSession(id: string, title: string): boolean {
   return getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id).changes > 0;
+}
+
+/**
+ * Delete the session saved under exactly this id; whether there was one. Its capture cursor goes with it
+ * (memory_capture: how many of its messages automatic memory capture has read), since nothing reads that but a
+ * capture from the same session. Its episode stays: what a conversation was about is memory, kept and synced apart
+ * from the conversation, and the cloud holds episodes for conversations it never saved.
+ * The session goes first, so stopping between the two leaves a cursor nothing reads, never a saved session that
+ * capture would read again from its start.
+ */
+function removeSession(id: string): boolean {
+  const handle = getDb();
+  if (!handle.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes) return false;
+  handle.prepare('DELETE FROM memory_capture WHERE session_id = ?').run(id);
+  return true;
 }
 
 /**
@@ -364,25 +524,45 @@ export function deleteSessions(prefixes: string[]): {
   ambiguous: { prefix: string; ids: string[] }[];
 } {
   const find = getDb().prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id`);
-  const remove = getDb().prepare(`DELETE FROM sessions WHERE id = ?`);
   let deleted = 0;
   const ambiguous: { prefix: string; ids: string[] }[] = [];
   for (const prefix of prefixes) {
     if (prefix.length < 4) continue;
     const ids = (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id);
     if (ids.length > 1) ambiguous.push({ prefix, ids });
-    else if (ids.length === 1) deleted += Number(remove.run(ids[0]).changes);
+    else if (ids.length === 1 && removeSession(ids[0])) deleted += 1;
   }
   return { deleted, ambiguous };
 }
 
+/**
+ * Whether a session is saved under exactly this id. It reads the id and nothing else, so a session whose stored
+ * messages are damaged is still found (loadSession throws on one), and it takes no prefix (loadSession does). The
+ * id that comes back is compared again here, so nothing about how SQLite compares or binds text can widen the match.
+ */
+export function hasSession(id: string): boolean {
+  const row = getDb().prepare('SELECT id FROM sessions WHERE id = ?').get(id) as { id: string } | undefined;
+  return row?.id === id;
+}
+
+/**
+ * Delete the sessions saved under exactly these ids; returns how many there were. For a caller that names whole ids
+ * (a page): no prefix, no wildcard and no minimum length, where deleteSessions is the CLI's delete by prefix. The
+ * messages are never read, so a session whose stored JSON is damaged goes like any other.
+ */
+export function deleteSessionsById(ids: string[]): number {
+  let deleted = 0;
+  // An id is looked up before its delete: only one that is saved as written is handed to DELETE.
+  for (const id of ids) if (hasSession(id) && removeSession(id)) deleted += 1;
+  return deleted;
+}
+
 /** Delete sessions not touched for `days` days; returns how many. */
 export function pruneSessions(days: number): number {
-  return Number(
-    getDb()
-      .prepare(`DELETE FROM sessions WHERE updated < ?`)
-      .run(Date.now() - days * 86_400_000).changes,
-  );
+  const old = getDb()
+    .prepare('SELECT id FROM sessions WHERE updated < ?')
+    .all(Date.now() - days * 86_400_000) as { id: string }[];
+  return old.filter((row) => removeSession(row.id)).length;
 }
 
 /** How many sessions there are, and the database size in bytes. */
@@ -394,26 +574,105 @@ export function searchSessions(q: string, limit = 20): SessionRow[] {
   const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
+  // One session's damaged messages must not fail the search for all the others: json_each throws "malformed JSON"
+  // on text that does not parse, and json_extract throws it on a list entry that is not an object. So only JSON
+  // that parses is opened, and only a message whose content is text is read; such a session is still found by its
+  // title. The guards are CASE expressions because SQLite promises their order of evaluation, and not AND's.
+  // They cost a second parse of each row (measured with 300 saved conversations of 200 KB: 65 ms, from 42 ms).
   return getDb()
     .prepare(
       `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-       WHERE title LIKE ? ESCAPE '\\' OR EXISTS (
-         SELECT 1 FROM json_each(sessions.messages) WHERE json_extract(value, '$.content') LIKE ? ESCAPE '\\'
-       ) ORDER BY updated DESC LIMIT ?`,
+       WHERE title LIKE ? ESCAPE '\\' OR CASE WHEN json_valid(sessions.messages) THEN EXISTS (
+         SELECT 1 FROM json_each(sessions.messages) m
+         WHERE CASE WHEN m.type = 'object' THEN
+                 CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
+               END LIKE ? ESCAPE '\\'
+       ) END ORDER BY updated DESC LIMIT ?`,
     )
     .all(like, like, limit) as unknown as SessionRow[];
 }
 
-/** The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. */
-export function latestSession(mode: string | undefined, cwd: string) {
+/** A saved conversation as a list shows it: the row, and a sentence about it when there is one to give. */
+export type DescribedSession = SessionRow & { description?: string };
+
+/**
+ * How many user-role messages a description may read from one conversation. The first is nearly always the one the
+ * owner typed; the ones before it can only be messages quail sent in their role, or an attachment with no words.
+ */
+const DESCRIPTION_READS = 5;
+
+/**
+ * What a list says about a session whose saved messages cannot be read, in place of its description: the owner
+ * sees which row is damaged before choosing it, on the page, in `quail sessions list` and in the /resume picker.
+ */
+export const DAMAGED_DESCRIPTION = 'Its saved messages are damaged and cannot be read.';
+
+/**
+ * The rows of a list, each with its one-sentence description (src/interaction/describe.ts). It costs no model call
+ * and no scan: each row is found by its primary key.
+ * A session whose saved messages cannot be read is marked with DAMAGED_DESCRIPTION, whatever else is known about
+ * it. That is decided by readMessages, the check loadSession makes, so a list marks exactly the sessions that
+ * opening refuses. It means every listed row's messages are read and parsed (measured: 2 ms for 200 conversations
+ * of 8 KB, 21 ms for 200 of 200 KB).
+ * Otherwise a conversation with an episode is described from that. One without has its first user message read,
+ * alone: SQLite parses the stored JSON to find it (about 0.1 ms for a 200 KB conversation), and only the start of
+ * that message is copied out.
+ * So describe the page of rows a list shows, after its LIMIT, never a whole table: put in the listing query itself,
+ * the read would run for every saved conversation before the sort (measured with 300 saved: 25 ms whatever the
+ * limit, against 1 ms for a page of 20 described afterwards).
+ */
+export function describeSessions(rows: SessionRow[]): DescribedSession[] {
+  if (!rows.length) return [];
+  const handle = getDb();
+  const stored = handle.prepare('SELECT messages FROM sessions WHERE id = ?');
+  /** Whether the session is saved and loading it would be refused. One deleted since it was listed is not marked. */
+  const isDamaged = (id: string): boolean => {
+    const row = stored.get(id) as { messages: string } | undefined;
+    return row !== undefined && readMessages(row.messages) === undefined;
+  };
+  const episode = handle.prepare('SELECT summary FROM episodes WHERE session_id = ?');
+  // Only the start of the message comes back: a 20 MB paste is not cut to a line in JavaScript.
+  const userMessage = handle.prepare(
+    `SELECT CASE WHEN json_type(m.value, '$.content') = 'text'
+              THEN substr(json_extract(m.value, '$.content'), 1, ${DESCRIPTION_READ_CHARS}) END AS content
+     FROM sessions s, json_each(s.messages) m
+     WHERE s.id = ? AND json_extract(m.value, '$.role') = 'user' LIMIT 1 OFFSET ?`,
+  );
+  /** The conversation's user messages, each read only when the one before it was not what the owner typed. */
+  function* userMessages(id: string): Generator<string> {
+    for (let n = 0; n < DESCRIPTION_READS; n++) {
+      const row = userMessage.get(id, n) as { content: unknown } | undefined;
+      if (!row) return;
+      if (typeof row.content === 'string') yield row.content;
+    }
+  }
+  return rows.map((row) => {
+    if (isDamaged(row.id)) return { ...row, description: DAMAGED_DESCRIPTION };
+    let description: string | undefined;
+    try {
+      const summary = (episode.get(row.id) as { summary: string } | undefined)?.summary;
+      description = describeConversation({ title: row.title, summary, userMessages: userMessages(row.id) });
+    } catch {
+      // The row changed under the list (saved damaged between the two reads): it is listed without a description.
+    }
+    return description ? { ...row, description } : row;
+  });
+}
+
+/**
+ * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. Throws DamagedSession when that
+ * session's saved messages cannot be read: an older session is never returned in its place, since the caller asked
+ * to carry on with the newest. The error's message then names the session first, since the caller did not.
+ */
+export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
   const row = (
     mode
       ? getDb()
-          .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
+          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
           .get(mode, cwd)
-      : getDb().prepare(`SELECT id FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
-  ) as { id: string } | undefined;
-  return row ? loadSession(row.id) : undefined;
+      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
+  ) as StoredSession | undefined;
+  return loaded(row, (found) => newestLead(found, mode));
 }
 
 // ── memories ────────────────────────────────────────────────────────────────
