@@ -507,8 +507,36 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   docs/superpowers/specs/2026-12-13-3d-viewer-design.md, docs/superpowers/plans/2026-12-13-3d-viewer.md.
 - [ ] Retire the SwiftUI app (the plan's Task 15) once the owner says Quail.app has replaced it.
 
-**Next: capability work** (not started; the owner's order): the coding-ability levers still open in v0.6/v0.7
-above, and screen control beyond what shipped. Public distribution stays out until the owner decides otherwise.
+**v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
+compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something
+unasked, the part on the open internet hardened, a measured coding baseline on the default model, and docs that
+match the code. Once 0.5.0 is cut, only the items below and bug fixes land on main until 1.0.
+
+1. [ ] **Cut 0.5.0.** Unreleased holds the web app, the desktop app, the 3D viewer and work mode (over 400 commits
+   since 0.4.0). Bump the version, date the CHANGELOG section and tag it; the repository has no tags yet.
+2. [ ] **No known safety or data-loss bugs.** Auto mode: #210 (`rm` runs unasked after `hash -p`), #189 (`open` and
+   `osascript` start programs outside the sandbox; needs the owner), #214 (deletes your edits after a case-only
+   rename). `/rewind` and `/clear`: #212, #213, #215. A freeze: #204 (a huge folder that isn't a git repo). Any bug
+   filed before 1.0 joins this list.
+3. [ ] **Harden quail web.** Every item in "Deferred from that work's final review" above, starting with the POST
+   body read before the sender is checked and `/api/device/start` having no per-address limit.
+4. [ ] **A coding baseline on the default model.** Every v0.6/v0.7 number is from ornith-1.5:9b on Ollama; the
+   default has been Ornith-35B-A3B on llama-server since 2026-12-11. Run `quail eval --suite v06 --runs 6 --record`
+   on it and write the result here, then judge v0.7 item 1a and `checks.stuckNudge` on that build and decide whether
+   item 1b (`checks.requirements`) is still worth building. `quail bench verify` stays clean.
+5. [ ] **Three surfaces, not four.** Retire the SwiftUI app in `macos/` (above), then close #114, #118 and #138.
+6. [ ] **Owner decisions.** #209 (strip a photo's location before sending), #198 (where map tiles come from; #180
+   closes with it), #168 (public share links), #77 (project agents need /trust since 0.4.0; a project command
+   file's `model:` still doesn't).
+7. [ ] **The docs say what is true.** In this file the opening still says "small Ollama models", §3 still carries the
+   24 GB machine's model table under the new one, §6 names qwen3.5:4b for the smoke test and §7 says "terminal
+   only". README and docs/architecture.md are read through once against the code.
+8. [x] **The issue list says what is true.** 2026-12-13: closed 20 issues that had shipped or been decided
+   (#16, #42, #49, #88, #103, #105, #163–#167, #170, #171, #173–#176, #179) or no longer apply (#106, #108).
+9. [ ] **Release 1.0.0** once 1–7 are done and `npm run check` and CI are green.
+
+Not in 1.0: public distribution (out until the owner decides otherwise), screen control beyond what shipped, the
+Covey design system, and more page polish such as #178 (motion).
 
 ## 6. Testing
 
