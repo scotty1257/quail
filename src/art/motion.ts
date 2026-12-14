@@ -12,8 +12,14 @@ export const EGG_TICK_MS = 110;
  */
 export const flowT = (i: number, n: number, frame: number, span = 0.6): number => (i / n) * span - frame * 0.04;
 
-/** How often the web's busy egg gains a speckle; --quail-speckle in astryx.css is the same 350 ms. */
+/** How often the web's busy egg gains a speckle: the spec's 0.35 s. */
 export const SPECKLE_TICK_MS = 350;
+
+/**
+ * The busy egg's cycle in speckle steps: bare, then a speckle a step, then bare again, eight steps (the spec's 2.8 s,
+ * --quail-speckle-cycle in astryx.css). The egg wobbles once a cycle, near its end.
+ */
+export const SPECKLE_STEPS = 8;
 
 /** How long the web's shimmer takes to sweep once across a word. */
 export const SHIMMER_PASS_MS = 2200;

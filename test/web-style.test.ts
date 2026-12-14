@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
-import { SPECKLE_TICK_MS } from '../src/art/motion';
+import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
 import { THEME_COLOR } from '../web/src/theme';
@@ -197,6 +197,12 @@ function tokensRead(module: string): string[] {
 const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.tsx') ? [join(dir, e.name)] : [],
+  );
+
+/** Every .ts and .tsx file under `dir`. */
+const scripts = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? scripts(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : [],
   );
 
 /** A CSS value with its whitespace collapsed, as the tests compare it: `polygon(\n  0 4px,\n …)` → `polygon(0 4px, …)`. */
@@ -2422,18 +2428,31 @@ describe('the shimmer and the busy egg', () => {
     }
   });
 
-  it('speckles the busy egg every 350 ms and wobbles it once a cycle in whole steps, still under Reduce Motion', () => {
-    expect(themeValue('quail-speckle')).toBe('350ms');
-    expect(SPECKLE_TICK_MS).toBe(350);
-    // A cycle is 23 ticks of the speckle clock.
-    expect(Number.parseInt(themeValue('quail-speckle-cycle') ?? '', 10)).toBe(23 * SPECKLE_TICK_MS);
+  it('wobbles the busy egg once a 2.8 s speckle cycle, near its end, in whole steps, still under Reduce Motion', () => {
+    // The speckle clock's cycle (src/art/motion.ts), which the canvas counts from the same mount.
+    expect(themeValue('quail-speckle-cycle')).toBe(`${SPECKLE_STEPS * SPECKLE_TICK_MS}ms`);
+    expect(themeValue('quail-speckle-cycle')).toBe('2800ms');
     expect(declared('.egg-busy', 'animation')).toBe('egg-wobble var(--quail-speckle-cycle) steps(1) infinite');
     expect(declared('.egg-busy', '--quail-pixel')).toBe(declared('.egg-sm', '--quail-pixel'));
-    // One art pixel left, then right, then back: four whole steps, never a glide.
-    const keyframes = CSS.match(/@keyframes egg-wobble\s*\{([\s\S]*?\n)\}/)?.[1] ?? '';
-    const shifts = [...keyframes.matchAll(/translate:\s*([^;]+);/g)].map((m) => m[1]);
-    expect(shifts).toEqual(['0', 'calc(var(--quail-pixel) * -1)', 'var(--quail-pixel)', '0']);
+    // Still until 62% of the cycle, as the mockup's wobble is; then an art pixel left, right and back, each a whole
+    // step, never a glide.
+    const keyframes = normalized(CSS.match(/@keyframes egg-wobble\s*\{([\s\S]*?\n)\}/)?.[1] ?? '');
+    const stops = [...keyframes.matchAll(/([\d%, ]+)\{ translate: ([^;]+); \}/g)].map((m) => [m[1].trim(), m[2]]);
+    expect(stops).toEqual([
+      ['0%, 62%', '0'],
+      ['70%', 'calc(var(--quail-pixel) * -1)'],
+      ['78%', 'var(--quail-pixel)'],
+      ['86%, 100%', '0'],
+    ]);
     expect(unstoppedMotion(CSS).unstopped).toEqual([]);
+  });
+
+  it('declares no token of its own that nothing reads', () => {
+    const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const names = [...new Set([...block.matchAll(/(--quail-[\w-]+):/g)].map((m) => m[1]))];
+    expect(names.length).toBeGreaterThan(40);
+    const sources = [ASTRYX, CSS, ...scripts(join(ROOT, 'web', 'src')).map((f) => readFileSync(f, 'utf8'))].join('\n');
+    for (const name of names) expect(sources, `${name} is read`).toMatch(new RegExp(`var\\(${name}[,)]`));
   });
 });
 

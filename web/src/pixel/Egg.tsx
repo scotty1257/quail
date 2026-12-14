@@ -42,8 +42,8 @@ export type EggMode = 'still' | 'busy';
 
 /**
  * How many speckles an egg shows. A still egg, and any egg under reduced motion, shows them all; a busy egg counts
- * from `start`, the frame it mounted on, so every turn's egg begins bare and the speckles and the CSS wobble (also
- * counted from mount) keep step.
+ * its cycle (speckleCount) from `start`, the frame it mounted on, so every turn's egg begins bare and the speckles
+ * and the CSS wobble (also counted from mount) keep step.
  */
 export function speckleFor(busy: boolean, reduced: boolean, frame: number, start: number): number {
   if (!busy || reduced) return SPOT_COUNT;
@@ -52,9 +52,9 @@ export function speckleFor(busy: boolean, reduced: boolean, frame: number, start
 
 /**
  * The speckled quail egg on a canvas of its own 14 by 16 pixels; `className` picks the size the stylesheet draws it
- * at (see BirdAndEgg). It is still everywhere but the busy line, where it starts bare when it appears and gains a speckle every
- * SPECKLE_TICK_MS; under reduced motion that egg shows every speckle, as a still one does. It is decoration, so it is
- * hidden from screen readers.
+ * at (see BirdAndEgg). It is still everywhere but the busy line, where it starts bare when it appears, gains a
+ * speckle every SPECKLE_TICK_MS and clears after SPECKLE_STEPS of them, the spec's 2.8 s cycle; under reduced motion
+ * that egg shows every speckle, as a still one does. It is decoration, so it is hidden from screen readers.
  */
 export function Egg({ className, mode = 'still' }: { className: string; mode?: EggMode }) {
   const theme = useTheme();
@@ -69,6 +69,6 @@ export function Egg({ className, mode = 'still' }: { className: string; mode?: E
   useLayoutEffect(() => {
     canvas.current?.getContext('2d')?.putImageData(imageFor(spots, theme), 0, 0);
   }, [spots, theme]);
-  // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a plain canvas with no fallback content takes no focus; it is decoration.
+  // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas with no fallback content takes no focus.
   return <canvas ref={canvas} className={`pixel-egg ${className}`} width={EGG_W} height={EGG_H} aria-hidden="true" />;
 }

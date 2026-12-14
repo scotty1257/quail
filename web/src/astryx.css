@@ -266,9 +266,11 @@
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;
 
-  /* The busy egg gains a speckle every --quail-speckle (SPECKLE_TICK_MS in src/art/motion.ts) and wobbles once a cycle. */
-  --quail-speckle: 350ms;
-  --quail-speckle-cycle: 8050ms;
+  /*
+   * The busy egg's cycle: its canvas gains a speckle every 0.35 s for eight steps (SPECKLE_TICK_MS and SPECKLE_STEPS
+   * in src/art/motion.ts), then clears, and the egg wobbles once near the end of each.
+   */
+  --quail-speckle-cycle: 2800ms;
   /*
    * The map's active and lit marker, and its legend mark: the chestnut flank (accent2 in src/art/palette.ts), so a lit
    * place differs from a plain one (ink) and from the route and the owner's dot (the accent) by hue as well as depth.

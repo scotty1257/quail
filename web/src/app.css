@@ -2600,8 +2600,8 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The busy line: the egg speckling in and the turn's verb, its letters lit from muted to ink in a pass of the
- * shimmer; the word is italic 500, as the spec's type table has it. The egg wobbles once a cycle: it shifts an art
- * pixel left, then right, then back, each a whole step so it stays crisp.
+ * shimmer; the word is italic 500, as the spec's type table has it. The egg wobbles once a speckle cycle, near its
+ * end as the mockup's does: it shifts an art pixel left, then right, then back, each a whole step so it stays crisp.
  */
 .busy-line {
   display: flex;
@@ -2617,19 +2617,20 @@ li:hover > .message-meta > .message-actions {
 }
 
 @keyframes egg-wobble {
-  0% {
+  0%,
+  62% {
     translate: 0;
   }
 
-  90% {
+  70% {
     translate: calc(var(--quail-pixel) * -1);
   }
 
-  93% {
+  78% {
     translate: var(--quail-pixel);
   }
 
-  96%,
+  86%,
   100% {
     translate: 0;
   }

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mix } from '../src/art/colour';
 import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT } from '../src/art/egg';
-import { SHIMMER_WIDTH, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
+import { SHIMMER_WIDTH, SPECKLE_STEPS, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
 import { Egg, eggRgba, speckleFor } from '../web/src/pixel/Egg';
 import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
@@ -183,12 +183,11 @@ describe('the pixel components', () => {
     }
   });
 
-  it('starts a busy egg bare on the frame it mounts, whatever the page clock says, and wraps after every speckle', () => {
+  it('starts a busy egg bare on the frame it mounts, whatever the page clock says, and clears it every cycle', () => {
     for (const start of [0, 5, 40, 1001]) {
-      expect(speckleFor(true, false, start, start)).toBe(0);
-      expect(speckleFor(true, false, start + 1, start)).toBe(1);
-      expect(speckleFor(true, false, start + SPOT_COUNT, start)).toBe(SPOT_COUNT);
-      expect(speckleFor(true, false, start + SPOT_COUNT + 1, start)).toBe(0);
+      for (let step = 0; step < SPECKLE_STEPS; step++) expect(speckleFor(true, false, start + step, start)).toBe(step);
+      expect(speckleFor(true, false, start + SPECKLE_STEPS, start)).toBe(0);
+      expect(speckleFor(true, false, start + SPECKLE_STEPS + 3, start)).toBe(3);
     }
   });
 

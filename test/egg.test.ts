@@ -4,14 +4,15 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EGG_H, EGG_LIGHT, EGG_W, eggAngle, eggPixels, SPOT_COUNT, speckleCount } from '../src/art/egg';
+import { BUSY_SPOTS, EGG_H, EGG_LIGHT, EGG_W, eggAngle, eggPixels, SPOT_COUNT, speckleCount } from '../src/art/egg';
+import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { BANNER_FULL, Banner } from '../src/ui/components';
 import { bannerRows } from '../src/ui/quail';
 
 const silhouette = (g: (string | undefined)[][]) => g.map((row) => row.map((c) => (c ? '#' : '.')).join(''));
 
 describe('the egg', () => {
-  it('draws only the first n speckles', () => {
+  it('draws only n speckles', () => {
     const bare = eggPixels(0.9, false, 0);
     const full = eggPixels(0.9);
     expect(eggPixels(0.9, false, SPOT_COUNT)).toEqual(full);
@@ -30,12 +31,25 @@ describe('the egg', () => {
     expect(marks(half)).toBeLessThan(marks(full));
   });
 
-  it('speckles in one at a time and starts over', () => {
-    expect(speckleCount(0)).toBe(0);
-    expect(speckleCount(1)).toBe(1);
-    expect(speckleCount(SPOT_COUNT)).toBe(SPOT_COUNT);
-    expect(speckleCount(SPOT_COUNT + 1)).toBe(0);
-    expect(speckleCount(2 * (SPOT_COUNT + 1) + 5)).toBe(5);
+  it("speckles in one at a time over the spec's 2.8 s cycle of eight 0.35 s steps, then clears and starts over", () => {
+    expect(SPECKLE_TICK_MS).toBe(350);
+    expect(SPECKLE_STEPS).toBe(8);
+    expect(SPECKLE_STEPS * SPECKLE_TICK_MS).toBe(2800);
+    for (let step = 0; step < SPECKLE_STEPS; step++) expect(speckleCount(step)).toBe(step);
+    expect(speckleCount(SPECKLE_STEPS)).toBe(0);
+    expect(speckleCount(2 * SPECKLE_STEPS + 5)).toBe(5);
+  });
+
+  it("adds a mark of its own at each of the busy egg's steps, on the side of the egg it shows", () => {
+    expect(BUSY_SPOTS).toHaveLength(SPECKLE_STEPS - 1);
+    expect(new Set(BUSY_SPOTS).size).toBe(BUSY_SPOTS.length);
+    for (const light of [false, true]) {
+      for (let shown = 0; shown < SPECKLE_STEPS - 1; shown++) {
+        const before = eggPixels(eggAngle(0), light, shown).flat();
+        const after = eggPixels(eggAngle(0), light, shown + 1).flat();
+        expect(after.filter((c, i) => c !== before[i]).length, `step ${shown + 1}`).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('paints the egg in Covey shell and speckle', () => {

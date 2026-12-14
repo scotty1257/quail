@@ -1,4 +1,5 @@
 import { mix } from './colour';
+import { SPECKLE_STEPS } from './motion';
 import { EGG_DARK, EGG_LIGHT } from './palette';
 
 export { EGG_DARK, EGG_LIGHT };
@@ -33,7 +34,9 @@ export const eggAngle = (frame: number) => START + (frame * 2 * Math.PI) / EGG_F
  */
 const HALF = 7.9;
 const RADIUS = 6;
-/** Narrows the top and fattens the bottom: r(y) = RADIUS·√(1−u²)·(1−SKEW·u), u = y/HALF. Real eggs are about 0.2. */
+/**
+ * Narrows the top and fattens the bottom: r(y) = RADIUS·√(1−u²)·(1−SKEW·u), u = y/HALF. Real eggs are about 0.2.
+ */
 const SKEW = 0.2;
 /** The top leans this far towards the viewer, so the spin is seen slightly from above and the speckles arc. */
 const TILT = (18 * Math.PI) / 180;
@@ -128,10 +131,17 @@ const shellHits = () => (shell ??= castShell());
 export const SPOT_COUNT = 22;
 
 /**
- * How many speckles the busy egg shows at a frame (one frame per 350 ms): none, then one more a tick until all are
- * on, then back to none. One cycle is SPOT_COUNT + 1 ticks, about eight seconds.
+ * How many speckles the busy egg shows at a frame (one frame per SPECKLE_TICK_MS): none, then one more a step, then
+ * none again, a cycle of SPECKLE_STEPS steps (the spec's 2.8 s).
  */
-export const speckleCount = (frame: number): number => frame % (SPOT_COUNT + 1);
+export const speckleCount = (frame: number): number => frame % SPECKLE_STEPS;
+
+/**
+ * The spots the busy egg speckles in, in order: one for each step of its cycle after the bare first. They are on the
+ * side the egg shows the viewer at its one angle (eggAngle(0)), scattered over its face so each step adds a mark of
+ * its own; most of the rest sit on the back, or under these. Any other count draws these first, then the rest.
+ */
+export const BUSY_SPOTS: readonly number[] = [13, 1, 10, 21, 15, 0, 18];
 
 /** A spot on the shell: its height (u, −1 bottom to 1 top), its angle round the axis, its radius, how dark. */
 interface Spot {
@@ -159,6 +169,12 @@ const SPOTS: Spot[] = (() => {
   }));
 })();
 
+/** The order spots are drawn in when only some are: the busy egg's first. */
+const SPOT_ORDER: readonly number[] = [
+  ...BUSY_SPOTS,
+  ...Array.from({ length: SPOT_COUNT }, (_, i) => i).filter((i) => !BUSY_SPOTS.includes(i)),
+];
+
 /** Each spot's centre on the shell, in the egg's frame before spinning. */
 const SPOT_POINTS: Vec[] = SPOTS.map(({ u, phi }) => {
   const r = Math.sqrt(radius2(u * HALF));
@@ -172,11 +188,12 @@ function speckle(at: Vec, angle: number, spots: number): number {
   const s = Math.sin(angle);
   const p: Vec = [at[0] * c - at[2] * s, at[1], at[0] * s + at[2] * c];
   let mark = 0;
-  SPOTS.slice(0, spots).forEach((spot, i) => {
+  for (const i of SPOT_ORDER.slice(0, spots)) {
+    const spot = SPOTS[i];
     const q = SPOT_POINTS[i];
     const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     if (d < spot.r) mark = Math.max(mark, d < spot.r * 0.55 ? 0.6 + 0.4 * spot.dark : 0.45);
-  });
+  }
   return mark;
 }
 
@@ -184,8 +201,8 @@ function speckle(at: Vec, angle: number, spots: number): number {
 
 /**
  * The egg at a spin angle (radians) as an EGG_H × EGG_W grid of '#rrggbb', undefined where the card shows through.
- * The outline is the same at every angle; only the speckles move. Only the first `spots` speckles are drawn, which is
- * how the busy egg speckles in.
+ * The outline is the same at every angle; only the speckles move. Only `spots` speckles are drawn, the busy egg's
+ * (BUSY_SPOTS) first, which is how the busy egg speckles in; all of them is the still egg.
  */
 export function eggPixels(angle: number, light = false, spots = SPOT_COUNT): (string | undefined)[][] {
   const colours = light ? EGG_LIGHT : EGG_DARK;
