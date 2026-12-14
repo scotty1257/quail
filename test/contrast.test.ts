@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { COVEY, RISK } from '../src/art/palette';
 import { applyLightPalette, theme } from '../src/style';
 import { ToolLine } from '../src/ui/components';
+import { type BarState, statusGroups } from '../src/ui/statusbar';
 
 /** WCAG relative luminance contrast between two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -44,6 +45,34 @@ describe('hint text is readable', () => {
     for (const bg of [...backgrounds('light'), '#ffffff']) {
       expect(contrast(theme.faint, bg), `faint on ${bg}`).toBeGreaterThanOrEqual(3);
       expect(contrast(theme.muted, bg), `muted on ${bg}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe('the status bar is readable', () => {
+  const state: BarState = {
+    model: 'ornith-1.5:35b',
+    think: false,
+    ctxPct: 0,
+    tokens: 0,
+    jobs: 0,
+    untrusted: false,
+    netAsks: false,
+    branch: { name: 'main', worktree: false },
+  };
+  /** The colour the bar gives the segment that starts with `text`. */
+  const colourOf = (text: string) =>
+    statusGroups(state)
+      .flat()
+      .flatMap((g) => g.segs)
+      .find((s) => s.text.startsWith(text))?.color ?? '';
+
+  it.each(['dark', 'light'] as const)('sets the model and the branch at 4.5:1 on the %s bar and page', (mode) => {
+    if (mode === 'light') applyLightPalette();
+    for (const text of ['ornith', '⎇ main']) {
+      for (const bg of [theme.bar, COVEY[mode].page]) {
+        expect(contrast(colourOf(text), bg), `${text} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 });

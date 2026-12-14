@@ -95,6 +95,12 @@ export const DARK_PALETTE = {
   /** The ramp runs accent (slate-blue) → mist → buff → accent2 (chestnut) (see gradient.ts). */
   mist: '#8ea3c2',
   buff: '#d8bd8e',
+  /**
+   * The ramp's mist and buff as text on the status bar (the model, the branch): the ramp's own stops in the dark, a
+   * step darker in the light palette, where the ramp's reach only 3.5:1 on the bar.
+   */
+  mistText: '#8ea3c2',
+  buffText: '#d8bd8e',
   /** Text on an accent-coloured pill. */
   onAccent: COVEY.dark.onAccent,
   /** The header card's diagonal gradient, top left to bottom right. */
@@ -131,6 +137,9 @@ export const LIGHT_PALETTE: Palette = {
   border: COVEY.light.line,
   mist: '#5f7290',
   buff: '#8c6a3a',
+  /** 4.8:1 or more on the light bar and page, where mist and buff reach 3.5:1. */
+  mistText: '#4a5d7a',
+  buffText: '#70542c',
   onAccent: COVEY.light.onAccent,
   card1: '#efeae3',
   card2: '#ebe4da',

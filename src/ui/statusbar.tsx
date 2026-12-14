@@ -170,7 +170,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group(
       'model',
       9,
-      { text: b.model, color: theme.mist },
+      { text: b.model, color: theme.mistText },
       !!b.loading && { text: ` ${b.loading} loading`, color: theme.faint },
     ),
     ...group('think', 5, { text: b.think ? '✻ think' : 'no think', color: b.think ? theme.think : theme.faint }),
@@ -188,7 +188,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group(
       'branch',
       6,
-      !!b.branch && { text: `⎇ ${b.branch.name}`, color: b.branch.worktree ? theme.accent : theme.buff },
+      !!b.branch && { text: `⎇ ${b.branch.name}`, color: b.branch.worktree ? theme.accent : theme.buffText },
     ),
     ...group(
       'cache',
@@ -240,7 +240,9 @@ function cutModel(model: BarGroup, groups: BarGroup[], width: number): BarGroup 
 /** The narrowest the right-hand text (custom status line, folder) is squeezed to before groups make way for it. */
 const RIGHT_MIN = 16;
 
-/** One row of the bar: its groups spaced evenly from the left, and optional text right-aligned and cut from the start. */
+/**
+ * One row of the bar: its groups spaced evenly from the left, and optional text right-aligned and cut from the start.
+ */
 function BarRow({ groups, width, right }: { groups: BarGroup[]; width: number; right?: string }) {
   const rightRoom = right ? Math.min(displayWidth(right), RIGHT_MIN) + GROUP_GAP : 0;
   const shown = fitRow(groups, width - rightRoom);
