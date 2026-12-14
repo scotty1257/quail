@@ -161,6 +161,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: times of day read one way everywhere (2:30 PM); the Conversations list, Preview and Settings wrote 14:30.
 - quail web and the desktop app: Settings' section list marks the first section at the top of the page, not Models, and marks the last sections as you scroll to the end.
 - quail web, the desktop app and the terminal: reopening a conversation shows a call you declined or interrupted as one that never ran ("Run … · declined"), instead of as a call that ran.
+- Searching conversations finds what you and quail said, not what quail adds to your messages and tool results: words from a remembered fact, git status, web results, an attached file, a reminder or API hints no longer match every conversation they were added to. A compaction summary and a `!` command's output still match. This applies in quail web, the desktop app, `/sessions` and `quail sessions search`.
 
 ## [0.4.0] - 2026-12-11
 
