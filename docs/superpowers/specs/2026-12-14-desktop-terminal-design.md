@@ -1,0 +1,65 @@
+# A built-in terminal in Quail.app (libghostty)
+
+Owner request, 2026-12-14: "I want quail desktop app to have a built in terminal based on libghostty". Decided with
+the owner: **Quail app only** (quail web never shows it), **ghostty-web** (Coder's WASM build of libghostty-vt), and
+the agent may **read** the terminal (the owner attaches it to a message) but never types into it.
+
+This reverses "An embedded terminal. No." in docs/desktop/terminal-only.md.
+
+## Why ghostty-web
+
+libghostty comes in two parts. The full library (Metal renderer in an `NSView`) has an embedding API that only
+Ghostty's own app uses, and laying a native view over an Electron window is fragile. libghostty-vt, the terminal state
+machine, is what ghostty-web compiles to WASM behind an xterm.js-shaped API (`ghostty-web@0.4.0`, MIT, ~420 KB of
+WASM inlined as base64 in its JS). It draws to a canvas in the page, so it fits the app's windows, which load quail web
+from `quail://app`. It is pre-1.0: pin the exact version and keep it behind one adapter
+(`web/src/terminal/emulator.ts`) so xterm.js could replace it.
+
+## Shape
+
+```
+pane (web/src/views/Terminal.tsx)                 main process (electron/terminal.ts)
+  ghostty-web Terminal  ── keys ──▶ MessagePort ──▶ node-pty (login $SHELL, cwd = conversation folder)
+                        ◀─ output ─  MessagePort ◀──
+  bridge: terminal.open / resize / close  ── ipcRenderer.invoke ──▶ checks sender + cwd
+```
+
+- **Shell:** `node-pty@1.1.0` (Node-API prebuilds for darwin-arm64; no Electron rebuild) in the main process. A login
+  shell (`$SHELL -l`, falling back to `/bin/zsh`) in the conversation's folder, with the environment
+  electron/shellenv.ts already resolves, plus `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=quail`.
+  The engine's utility process never sees the pty.
+- **Data path:** `open` answers with an id and hands the page a dedicated `MessagePort` (as the engine port does:
+  a window message, since a port can't cross contextBridge). Output goes main → page as strings, batched per tick;
+  input goes page → main as strings. Resize and close are bridge calls.
+- **Who may open one, and where:** main checks the sender is one of the app's windows on `quail://app`, and that the
+  cwd is an absolute, existing directory the window reported (`opened` or `state.cwd`). Anything else is refused with
+  a sentence (fail closed). At most 8 terminals per window.
+- **Lifetime:** the pty dies when its pane closes, its window closes or reloads, or the app quits. Quitting asks first
+  when a terminal's shell has a child process running (the foreground job isn't the shell), alongside the running-turn
+  question. The shell exiting shows "[Process exited with code N]" and a Restart button.
+- **The pane:** one terminal per conversation view, beside the transcript like the 3D viewer (below it when the
+  window is narrow). View ▸ Terminal (⌃`) toggles it; it remembers being open per conversation for the window's life.
+  Covey colours for both themes, the app's monospace font, fit-to-pane on resize, ⌘C copies a selection, ⌘V pastes,
+  ⌘K clears. Links open through the existing link handler.
+- **Reading it:** the pane's **Attach to message** button (⌘⇧A while it has focus) puts the selection, or the visible
+  screen plus up to 200 lines of scrollback, into the composer as a fenced `text` block headed
+  `Terminal (<cwd with ~>):`, escape codes and trailing blank lines stripped, capped at 16 KB (the start is cut and
+  says so). The owner sees and can trim it before sending. No protocol change; the cache prefix is untouched.
+- **CSP:** `quail://app` answers add `script-src 'self' 'wasm-unsafe-eval'` (electron/scheme.ts) so the WASM can be
+  instantiated. quail web's headers stay as they are; the terminal code is loaded only in the app.
+- **Bundle:** the terminal module is imported dynamically so quail web never loads ghostty-web.
+
+## Not doing
+
+- quail web on Fly: no shell from the internet.
+- The agent typing in or running commands through the terminal; the shell tool stays the agent's way to run things.
+- Tabs/splits inside the pane, persistence across restarts, a native Metal renderer.
+
+## Tests
+
+- electron/terminal: cwd and sender checks refuse what they can't verify; a real pty round trip (`printf hi`) in a temp
+  dir with a stubbed `SHELL=/bin/sh`; close kills the process; the per-window limit; "busy" detection.
+- web: the attach block (ANSI stripped, `~`, cap and cut notice, selection preferred); the pane is absent without
+  `quailDesktop.terminal`.
+- scheme: the app's CSP carries `'wasm-unsafe-eval'`, quail web's doesn't.
+- desktop:smoke: open a terminal, see output from `echo`.

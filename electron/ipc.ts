@@ -18,4 +18,8 @@ export const IPC = {
   readDocument: 'quail:read-document',
   saveDocument: 'quail:save-document',
   documentEdited: 'quail:document-edited',
+  terminalOpen: 'quail:terminal-open',
+  terminalResize: 'quail:terminal-resize',
+  terminalClose: 'quail:terminal-close',
+  terminalPort: 'quail:terminal-port',
 } as const;

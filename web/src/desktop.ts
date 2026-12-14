@@ -27,7 +27,9 @@ export type DesktopCommand =
   | { kind: 'settings' }
   /** File ▸ Export as Markdown… and Export as HTML…: save the open conversation, as `/export` does. */
   | { kind: 'export'; format: 'markdown' | 'html' }
-  | { kind: 'save' };
+  | { kind: 'save' }
+  /** View ▸ Terminal: show or hide the conversation's terminal pane. */
+  | { kind: 'toggleTerminal' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -83,7 +85,29 @@ export interface DesktopBridge {
   documentEdited(edited: boolean): void;
   /** Listens for menu commands; the returned function stops listening. */
   onCommand(fn: (c: DesktopCommand) => void): () => void;
+  /** The built-in terminal (electron/terminal.ts). Its absence is how the page knows it can't offer one. */
+  terminal?: TerminalBridge;
 }
+
+/** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
+export type TerminalOpened = { ok: true; id: string } | { ok: false; error: string };
+
+/**
+ * The built-in terminal's controls. A shell runs in the main process (node-pty), never in the engine; the page only
+ * draws it (ghostty-web). Bytes go over the terminal's own MessagePort, which arrives as a `TERMINAL_PORT_MESSAGE`
+ * window message whose data is `{ type: TERMINAL_PORT_MESSAGE, id }`, the port in `ports[0]`. On that port the page
+ * posts typed input as strings; the main process posts output as strings and, once, `{ exit: code }`.
+ */
+export interface TerminalBridge {
+  /** Starts a login shell in `cwd`, which must be a folder this window opened, sized `cols` × `rows`. */
+  open(o: { cwd: string; cols: number; rows: number }): Promise<TerminalOpened>;
+  resize(id: string, cols: number, rows: number): void;
+  /** Ends the shell (SIGHUP) and closes its port. Closing an id that is already gone does nothing. */
+  close(id: string): void;
+}
+
+/** The window message type that carries a terminal's port. */
+export const TERMINAL_PORT_MESSAGE = 'quail:terminal-port';
 
 /** The window message that carries a port to the engine in `ports[0]`. */
 export const PORT_MESSAGE = 'quail:port';
@@ -143,6 +167,9 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
         : undefined;
     case 'save':
       // A document page handles Save itself; nothing else has anything to save.
+      return undefined;
+    case 'toggleTerminal':
+      // The conversation view toggles its terminal pane itself; there is no request to send.
       return undefined;
   }
 }
