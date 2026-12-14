@@ -628,7 +628,7 @@ describe('a fact row', () => {
     const memoryPage = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
     const sessions = html(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }));
     expect(memoryPage).toContain('<div class="field-row">');
-    // The Conversations search box is the exception: it filters the list under it, and spans that list's width.
+    // The Conversations page is a reading width itself, and its search box spans the list it filters.
     expect(sessions).toContain('Search conversations');
     expect(sessions).not.toContain('<div class="field-row">');
     expect(memoryPage).toContain('class="inline-form"');

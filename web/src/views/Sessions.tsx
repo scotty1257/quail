@@ -655,7 +655,7 @@ export function SessionsPage({
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = rows.length >= SESSIONS_LIMIT && !text;
   return (
-    <Page title="Conversations" width="wide">
+    <Page title="Conversations">
       {state !== 'empty' && (
         <SessionFilters rows={rows} query={query} filter={filter} onQuery={onQuery} onFilter={setFilter} />
       )}

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
@@ -27,6 +29,7 @@ import {
   toggleSelected,
   totalConversations,
 } from '../web/src/sessions';
+import { SessionsPage } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -595,6 +598,17 @@ describe('timeOfDay', () => {
   it('is the hour and minute on a 24-hour clock', () => {
     expect(timeOfDay(at(12, 12, 9, 5))).toBe('09:05');
     expect(timeOfDay(at(12, 12, 23, 40))).toBe('23:40');
+  });
+});
+
+/** A request that never answers: the page as it first draws, before anything has loaded. */
+const never = () => new Promise<never>(() => {});
+const page = (over: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(createElement(SessionsPage, { request: never as never, query: '', onQuery() {}, ...over }));
+
+describe('the page', () => {
+  it('is the standard reading width, not the wide one: its search and row buttons stay near the titles', () => {
+    expect(page()).toMatch(/^<div class="page-frame page-frame-form">/);
   });
 });
 
