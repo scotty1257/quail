@@ -263,7 +263,7 @@ export const webSearchTool = defineTool({
 });
 
 /** Why fetching a page failed: fetch_url's message and summary say it, and telemetry records it (agent/failures.ts). */
-export type FetchFailure = 'http_status' | 'timeout' | 'blocked' | 'bad_url' | 'empty_page' | 'not_text';
+export type FetchFailure = 'http_status' | 'timeout' | 'blocked' | 'bad_url' | 'empty_page' | 'bot_check' | 'not_text';
 
 /** A fetch that failed for a reason the model can act on; `status` is the HTTP code for `http_status`. */
 export class FetchError extends Error {
@@ -341,10 +341,52 @@ function httpStatusMessage(url: string, r: Response): string {
 }
 
 /**
+ * Whether a response that already failed (an error status, or an HTML page that looks empty) carries a bot-protection
+ * service's header. Cloudflare sends `cf-mitigated: challenge` and AWS WAF sends `x-amzn-waf-action` only when they
+ * challenge a request; AWS's challenge comes as HTTP 202 (mapquest.com, measured), which fetch counts as ok. DataDome
+ * sends `x-datadome` on every response from a site it protects, readable pages and real 404s included, so on an error
+ * status it counts only with 403, the status DataDome blocks with (yelp.com, nytimes.com).
+ */
+function botCheckHeaders(r: Response): boolean {
+  const h = r.headers;
+  if (h.get('cf-mitigated')?.toLowerCase() === 'challenge' || h.has('x-amzn-waf-action')) return true;
+  return h.has('x-datadome') && (r.ok || r.status === 403);
+}
+
+/**
+ * Marks a bot-check page carries in its HTML, for the ones that come back as HTTP 200 with no telling header. They
+ * are looked for only in a page that already looks empty, so an article that mentions one is still read.
+ */
+const BOT_CHECK_MARKERS: RegExp[] = [
+  /name=["']js_challenge["']/i, // reddit's challenge form
+  /challenges\.cloudflare\.com/i, // Cloudflare's challenge and Turnstile scripts
+  /<title>\s*Just a moment(\.\.\.|…)\s*<\/title>/i, // Cloudflare's interstitial
+  /captcha-delivery\.com/i, // DataDome's captcha
+  /\bpx-captcha\b/i, // PerimeterX (HUMAN)
+];
+
+/** Whether an HTML page that looks empty is a bot check rather than an app shell that needs JavaScript. */
+function botCheckPage(html: string): boolean {
+  return BOT_CHECK_MARKERS.some((marker) => marker.test(html));
+}
+
+/**
+ * What fetch_url says when a site turns it away with a bot check. Retrying the URL or the site's other pages gets
+ * the same answer, so it steers the model to the search snippet or another result instead.
+ */
+function botCheckMessage(url: string): string {
+  const site = new URL(url).hostname;
+  return [
+    `${url} answered with a bot check meant for browsers, so fetch_url can't read this page. Fetching it again, or other pages on ${site}, will get the same answer.`,
+    'Use the web_search snippet you already have for this result, or fetch a different result.',
+  ].join('\n');
+}
+
+/**
  * Fetch a page and reduce it to readable text. Local and private addresses are refused unless `privateApproved`
  * (the user approved this URL; see guardedFetch), and redirects or DNS answers that lead into them are refused.
- * Throws FetchError for the failures fetch_url explains: a bad URL, a refusal, an HTTP error, a timeout, or an HTML
- * page with almost no text.
+ * Throws FetchError for the failures fetch_url explains: a bad URL, a refusal, an HTTP error, a bot check, a timeout,
+ * or an HTML page with almost no text.
  */
 export async function fetchReadable(
   url: string,
@@ -375,7 +417,10 @@ export async function fetchReadable(
   }
 }
 
-/** One fetch of a parsed URL: the page's title and readable text, or a FetchError for an HTTP error or an empty page. */
+/**
+ * One fetch of a parsed URL: the page's title and readable text, or a FetchError for an HTTP error, a bot check or an
+ * empty page.
+ */
 async function readPage(
   url: string,
   signal: AbortSignal,
@@ -394,6 +439,7 @@ async function readPage(
   );
   if (!r.ok) {
     await r.body?.cancel();
+    if (botCheckHeaders(r)) throw new FetchError('bot_check', botCheckMessage(url));
     throw new FetchError('http_status', httpStatusMessage(url, r), r.status);
   }
   const type = r.headers.get('content-type') ?? '';
@@ -406,15 +452,15 @@ async function readPage(
   if (readableKind(type, body) !== 'html') return { title: url, text: body, cut };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
   const text = htmlText(body);
-  if (looksEmpty(body, text))
-    throw new FetchError(
-      'empty_page',
-      [
-        `${url} has almost no readable text (${text.length} characters): the page seems to need JavaScript, which fetch_url can't run.`,
-        'Use web_search to find another source.',
-      ].join('\n'),
-    );
-  return { title, text, cut };
+  if (!looksEmpty(body, text)) return { title, text, cut };
+  if (botCheckHeaders(r) || botCheckPage(body)) throw new FetchError('bot_check', botCheckMessage(url));
+  throw new FetchError(
+    'empty_page',
+    [
+      `${url} has almost no readable text (${text.length} characters): the page seems to need JavaScript, which fetch_url can't run.`,
+      'Use web_search to find another source.',
+    ].join('\n'),
+  );
 }
 
 /**
@@ -503,6 +549,7 @@ function failureSummary(e: FetchError): string {
     blocked: 'blocked',
     bad_url: 'bad URL',
     empty_page: 'needs JavaScript',
+    bot_check: 'bot check',
     not_text: 'not a web page',
   }[e.kind];
 }

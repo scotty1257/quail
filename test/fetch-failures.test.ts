@@ -8,16 +8,60 @@ import { FetchError, readUrl } from '../src/tools/web';
 /** A readable article: well over the empty-page threshold once converted to text. */
 const ARTICLE = `<title>Article</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
 
+/** DataDome's block page, as yelp.com and nytimes.com send it: a script that loads the captcha from its own host. */
+const DATADOME_PAGE =
+  '<html><head><title>yelp.com</title></head><body><script>var dd={"host":"geo.captcha-delivery.com"}</script>' +
+  '<script src="https://ct.captcha-delivery.com/c.js"></script></body></html>';
+
+/** Cloudflare's interstitial, as stackoverflow.com sends it. */
+const CLOUDFLARE_PAGE =
+  '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><noscript>Enable JavaScript and cookies to continue</noscript>' +
+  '<script src="/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1"></script></body></html>';
+
+/** AWS WAF's challenge, as mapquest.com sends it with HTTP 202: scripts and nothing to read. */
+const AWS_WAF_PAGE =
+  '<!DOCTYPE html><html><head><script src="https://example.token.awswaf.com/challenge.js"></script></head>' +
+  '<body><div id="challenge-container"></div><script>AwsWafIntegration.forceRefreshToken()</script></body></html>';
+
+/**
+ * Bot checks that come back as HTTP 200 with no telling header, keyed by the marker in the page: reddit's hidden
+ * `js_challenge` form, Cloudflare's challenge script and its title, DataDome's captcha host and PerimeterX's element.
+ */
+const CHALLENGE_PAGES: Record<string, string> = {
+  reddit:
+    '<html><head><title>Reddit - Dive into anything</title></head><body><form method="post">' +
+    '<input type="hidden" name="js_challenge" value="1"/><input type="hidden" name="solution" value=""/></form>' +
+    '<script>document.forms[0].solution.value = solve(); document.forms[0].submit()</script></body></html>',
+  turnstile:
+    '<html><head><title>Checking</title></head><body><div class="cf-turnstile"></div>' +
+    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></body></html>',
+  'cloudflare-title': '<html><head><title>Just a moment...</title></head><body><script>check()</script></body></html>',
+  datadome: '<html><body><script src="https://ct.captcha-delivery.com/c.js"></script></body></html>',
+  perimeterx:
+    '<html><head><title>Access to this page has been denied</title></head><body><div id="px-captcha"></div>' +
+    '<script src="/px/client/main.min.js"></script></body></html>',
+};
+
 let server: Server;
 let base: string;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
-    const send = (status: number, type: string, body: string) => {
-      res.writeHead(status, { 'Content-Type': type });
+    const send = (status: number, type: string, body: string, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { 'Content-Type': type, ...headers });
       res.end(body);
     };
+    const challenge = req.url?.match(/^\/challenge\/([\w-]+)$/)?.[1];
     if (req.url === '/article') send(200, 'text/html; charset=utf-8', ARTICLE);
+    else if (challenge && CHALLENGE_PAGES[challenge]) send(200, 'text/html', CHALLENGE_PAGES[challenge]);
+    else if (req.url === '/datadome')
+      send(403, 'text/html', DATADOME_PAGE, { Server: 'DataDome', 'X-DataDome': 'protected' });
+    else if (req.url === '/datadome-article') send(200, 'text/html', ARTICLE, { 'X-DataDome': 'protected' });
+    else if (req.url === '/datadome-missing')
+      send(404, 'text/html', '<h1>Not found</h1>', { 'X-DataDome': 'protected' });
+    else if (req.url === '/cloudflare') send(403, 'text/html', CLOUDFLARE_PAGE, { 'cf-mitigated': 'challenge' });
+    else if (req.url === '/aws-waf') send(202, 'text/html', AWS_WAF_PAGE, { 'x-amzn-waf-action': 'challenge' });
+    else if (req.url === '/forbidden') send(403, 'text/html', '<h1>Forbidden</h1>');
     else if (req.url === '/missing') send(404, 'text/html', '<h1>Not found</h1>');
     else if (req.url === '/broken') send(500, 'text/plain', 'oops');
     else if (req.url === '/slow') setTimeout(() => send(200, 'text/html', ARTICLE), 2000).unref();
@@ -97,8 +141,67 @@ describe('fetch_url failures say why, and telemetry records the kind', () => {
     const { r, outcome } = await fetchAndClassify('/app');
     expect(r.isError).toBe(true);
     expect(r.output).toMatch(/JavaScript/);
+    expect(r.output).not.toMatch(/bot check/);
     expect(r.output).toMatch(/web_search/);
     expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });
+  });
+
+  it('a 403 from a DataDome-protected site is a bot_check that steers to the search snippet', async () => {
+    const { r, outcome } = await fetchAndClassify('/datadome');
+    expect(r.isError).toBe(true);
+    expect(r.summary).toBe('bot check');
+    expect(r.output).toMatch(/bot check/);
+    expect(r.output).not.toMatch(/JavaScript/);
+    expect(r.output).toMatch(/web_search/);
+    expect(r.output).toContain('127.0.0.1');
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'bot_check' });
+  });
+
+  it('a 403 Cloudflare challenge (cf-mitigated) is a bot_check, not a bare HTTP 403', async () => {
+    const { r, outcome } = await fetchAndClassify('/cloudflare');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/bot check/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'bot_check' });
+  });
+
+  it("AWS WAF's HTTP 202 challenge page is a bot_check, not a page that needs JavaScript", async () => {
+    const { r, outcome } = await fetchAndClassify('/aws-waf');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/bot check/);
+    expect(r.output).not.toMatch(/JavaScript/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'bot_check' });
+  });
+
+  it.each(Object.keys(CHALLENGE_PAGES))(
+    'a 200 %s challenge page with no telling header is a bot_check',
+    async (name) => {
+      const { r, outcome } = await fetchAndClassify(`/challenge/${name}`);
+      expect(r.isError).toBe(true);
+      expect(r.output).toMatch(/bot check/);
+      expect(r.output).toMatch(/web_search/);
+      expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'bot_check' });
+    },
+  );
+
+  it('a readable page from a DataDome-protected site is read, though every answer carries x-datadome', async () => {
+    const { r, outcome } = await fetchAndClassify('/datadome-article');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('ground-nesting birds');
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: true });
+  });
+
+  it("a 404 from a DataDome-protected site still says the address doesn't exist", async () => {
+    const { r, outcome } = await fetchAndClassify('/datadome-missing');
+    expect(r.output).toMatch(/doesn't exist/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'http_status', status: 404 });
+  });
+
+  it('a 403 with no bot-check sign stays an HTTP 403', async () => {
+    const { r, outcome } = await fetchAndClassify('/forbidden');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/HTTP 403/);
+    expect(r.output).not.toMatch(/bot check/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'http_status', status: 403 });
   });
 
   it('a short HTML page without scripts is still an answer', async () => {
