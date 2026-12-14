@@ -40,6 +40,7 @@ import {
   type MenuPlacement,
   type MenuRow,
   menuPlacement,
+  offeredCommands,
   roomAround,
   scrollToShow,
 } from '../slashmenu';
@@ -263,8 +264,9 @@ function clipsOf(el: HTMLElement): Edges[] {
  * the viewer, where it can be marked up before it is sent (ImageViewer). Stop interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
- * conversation's folder), and `onSend` takes each line in place of the conversation's own request. A conversation's
- * composer sends the first message home hands it (a draft marked to send) as soon as it mounts.
+ * conversation's folder) and no commands that need a conversation (offeredCommands), and `onSend` takes each line in
+ * place of the conversation's own request. A conversation's composer sends the first message home hands it (a draft
+ * marked to send) as soon as it mounts.
  */
 export function Composer({
   connection,
@@ -462,7 +464,7 @@ export function Composer({
       const all = await commands(connection);
       if (look !== looks.current) return;
       if (!boxFocused()) return setMenu('none');
-      const list = commandMatches(all, value);
+      const list = commandMatches(offeredCommands(all, sessionId ? 'conversation' : 'home'), value);
       setMenu(list.length ? 'commands' : 'none');
       setSuggestions(list.map((c) => ({ value: `${c.name} `, label: c.name, hint: c.help })));
       setSelected(0);

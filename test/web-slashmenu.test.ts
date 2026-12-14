@@ -1,9 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { holdFocus } from '../web/src/composer';
-import { gapBetween, menuPlacement, roomAround, scrollToShow } from '../web/src/slashmenu';
+import { gapBetween, menuPlacement, offeredCommands, roomAround, scrollToShow } from '../web/src/slashmenu';
 import { Composer, ComposerMenu } from '../web/src/views/Composer';
+
+/** Every built-in command, as command.list hands them to the page. */
+const ALL = COMMAND_DESCRIPTORS.map((d) => ({ name: d.name, aliases: [...d.aliases], help: d.help }));
+const names = (list: { name: string }[]) => list.map((c) => c.name);
 
 const ROWS = [
   { value: '/help ', label: '/help', hint: 'Show commands and shortcuts.' },
@@ -31,6 +36,81 @@ function elements(node: unknown): { type: unknown; props: Record<string, unknown
   const el = node as { type: unknown; props: Record<string, unknown> };
   return [el, ...elements(el.props.children)];
 }
+
+describe('the commands the menu offers', () => {
+  /** What acts on a conversation's turns, answers, files or speed, or on the conversation itself. */
+  const NEEDS_ONE = [
+    '/retry',
+    '/edit',
+    '/delete',
+    '/rewind',
+    '/undo',
+    '/diff',
+    '/jobs',
+    '/output',
+    '/copy',
+    '/export',
+    '/compact',
+    '/clear',
+    '/perf',
+    '/exit',
+  ];
+
+  it('leaves out on home the commands that need a conversation, and offers them in one', () => {
+    const home = names(offeredCommands(ALL, 'home'));
+    const conversation = names(offeredCommands(ALL, 'conversation'));
+    for (const name of NEEDS_ONE) {
+      expect(home, name).not.toContain(name);
+      expect(conversation, name).toContain(name);
+    }
+  });
+
+  it('offers on home every other command, in the order the terminal lists them', () => {
+    expect(names(offeredCommands(ALL, 'home'))).toEqual([
+      '/help',
+      '/code',
+      '/work',
+      '/chat',
+      '/model',
+      '/connect',
+      '/heavy',
+      '/think',
+      '/auto',
+      '/plan',
+      '/agents',
+      '/mcp',
+      '/permissions',
+      '/trust',
+      '/web',
+      '/say',
+      '/context',
+      '/rename',
+      '/memory',
+      '/todos',
+      '/config',
+      '/settings',
+      '/view3d',
+      '/doctor',
+    ]);
+  });
+
+  it('offers on home the commands that work on the conversation a line starts: its prompt and tools, its name', () => {
+    expect(names(offeredCommands(ALL, 'home'))).toEqual(expect.arrayContaining(['/context', '/rename']));
+  });
+
+  it('offers nowhere the commands the web answers with a pointer to its Conversations page', () => {
+    for (const place of ['home', 'conversation'] as const) {
+      expect(names(offeredCommands(ALL, place))).not.toContain('/resume');
+      expect(names(offeredCommands(ALL, place))).not.toContain('/sessions');
+    }
+  });
+
+  it('offers a command it does not know, which the engine may have added since', () => {
+    const added = { name: '/brew', aliases: [], help: 'make tea' };
+    expect(names(offeredCommands([...ALL, added], 'home'))).toContain('/brew');
+    expect(names(offeredCommands([...ALL, added], 'conversation'))).toContain('/brew');
+  });
+});
 
 describe('the room the menu floats in', () => {
   it('runs from the box to the nearest edge of the window or of a scrolling area round it', () => {

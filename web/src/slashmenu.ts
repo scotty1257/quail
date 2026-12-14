@@ -1,7 +1,48 @@
 /**
- * The composer's menus, the slash commands and the @ paths, as pure logic the tests call without a browser: where the
- * menu floats and how tall it may grow. Composer.tsx draws it.
+ * The composer's menus, the slash commands and the @ paths, as pure logic the tests call without a browser: which
+ * commands it offers where, where the menu floats and how tall it may grow. Composer.tsx draws it.
  */
+
+import type { CommandEntry } from './composer';
+
+/** Where the composer is: on home, before a conversation exists, or in one. */
+export type MenuPlace = 'home' | 'conversation';
+
+/**
+ * The commands that act on a conversation that has already begun: its turns and answers (/retry, /copy), the files
+ * its turns changed (/undo, /diff), its background commands and speed, or the conversation itself (/clear, /exit).
+ * Home's line opens a new conversation and runs there, where these have nothing to act on. /context and /rename do
+ * work there: one shows the new conversation's prompt and tools, the other names it.
+ */
+const NEEDS_A_CONVERSATION = new Set([
+  '/retry',
+  '/edit',
+  '/delete',
+  '/rewind',
+  '/undo',
+  '/diff',
+  '/jobs',
+  '/output',
+  '/copy',
+  '/export',
+  '/compact',
+  '/clear',
+  '/perf',
+  '/exit',
+]);
+
+/** The commands the web engine never runs: it answers them by pointing at the Conversations page. */
+const NOT_ON_THE_WEB = new Set(['/resume', '/sessions']);
+
+/**
+ * The commands the menu offers in `place`, in the order the engine lists them: none the web can't run, and on home
+ * none that need a conversation to act on. A command this does not know (one the engine added since) is offered.
+ */
+export function offeredCommands(list: CommandEntry[], place: MenuPlace): CommandEntry[] {
+  return list.filter(
+    (c) => !NOT_ON_THE_WEB.has(c.name) && (place === 'conversation' || !NEEDS_A_CONVERSATION.has(c.name)),
+  );
+}
 
 /** A row of the composer's menu: what choosing it puts in the box, the name it shows, and the words after the name. */
 export interface MenuRow {
