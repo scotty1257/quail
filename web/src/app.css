@@ -2231,16 +2231,14 @@ button.row-title:disabled {
 
 /*
  * The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row.
- * They are quieter than the time beside them, so a long conversation is not a column of icons, and come to full
- * strength when the row can be acted on: its message is under the pointer, something in it has focus, a click marked
- * it, or its Share menu is open.
+ * Their size and the supporting colour keep them quiet; they are never dimmed, since at 45% the icons read at 2.0:1
+ * on the page, under the 3:1 a control's icon needs, and a row that must be pointed at first is no use on a phone.
  */
 .message-actions {
   --size-element-sm: var(--spacing-5);
   display: flex;
   align-items: center;
   gap: var(--spacing-0-5);
-  opacity: 0.45;
 }
 
 /* The icons themselves a step smaller than Astryx's small icon (see --quail-message-icon). */
@@ -2263,22 +2261,6 @@ button.row-title:disabled {
   margin-inline-start: calc((var(--quail-message-icon) - var(--spacing-5)) / 2);
 }
 
-/* Where nothing can hover (a phone), there is no pointing at a row first, so the icons are always at full strength. */
-@media (hover: none) {
-  .message-meta > .message-actions {
-    opacity: 1;
-  }
-}
-
-/* Lowest specificity first, as the linter asks; all five say the same thing. */
-.message-actions:has(.message-confirm),
-.message-actions:has([aria-expanded="true"]),
-.message-meta:focus-within > .message-actions,
-[data-marked] > .message-meta > .message-actions,
-li:hover > .message-meta > .message-actions {
-  opacity: 1;
-}
-
 .message-action,
 .share-button {
   color: var(--color-text-secondary);
@@ -2294,9 +2276,9 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * A Delete's question, in the row in place of the message's buttons: the words, then Delete and Cancel. It is at full
- * strength, since it waits for an answer (see the rule that lights a row), and on a phone its buttons go under its
- * words rather than past the edge.
+ * A Delete's question, in the row in place of the message's buttons: the words, then Delete and Cancel. Its words are
+ * in the primary colour, since it waits for an answer, and on a phone its buttons go under its words rather than past
+ * the edge.
  */
 .message-confirm {
   flex: 0 1 auto;
@@ -2381,14 +2363,16 @@ li:hover > .message-meta > .message-actions {
   }
 }
 
-/* When the message was said: small, quiet and translucent, in figures of one width. */
+/*
+ * When the message was said: small and in the supporting colour, in figures of one width. It is not dimmed: at 70%
+ * it read at 3.3:1 on the page, under the 4.5:1 words need; at full strength it is 6.6:1.
+ */
 .message-time {
   flex: none;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  opacity: 0.7;
 }
 
 /* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */

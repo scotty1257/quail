@@ -2153,34 +2153,26 @@ describe('the browser stylesheet', () => {
       expect(declared('.message-meta-user', 'justify-content')).toBe('flex-start');
     });
 
-    it('keeps the icons quieter than the time until the row is pointed at, focused or marked by a click', () => {
-      expect(Number(declared('.message-actions', 'opacity'))).toBeLessThan(
-        Number(declared('.message-time', 'opacity')),
-      );
-      expect(Number(declared('.message-actions', 'opacity'))).toBeGreaterThanOrEqual(0.4);
-      for (const lit of [
-        'li:hover > .message-meta > .message-actions',
-        '.message-meta:focus-within > .message-actions',
-        '[data-marked] > .message-meta > .message-actions',
-        // A Share menu that is open keeps its row lit, though the pointer and the focus are in the menu.
-        '.message-actions:has([aria-expanded="true"])',
-      ]) {
-        expect(declared(lit, 'opacity'), lit).toBe('1');
-      }
+    it('never dims the icons or the time: no rule sets their opacity, pointed at or not', () => {
+      // Dimmed to 0.45 the icons read at 2.0:1 on the page and the time at 3.3:1 at 0.7, under WCAG's 3:1 and 4.5:1.
+      const dimming = rulesOf(CSS)
+        .filter((r) => decls(r.body).some(([p]) => p === 'opacity'))
+        .flatMap((r) => r.selectors)
+        .filter((s) => naming('.message-actions').test(s) || naming('.message-time').test(s));
+      expect(dimming).toEqual([]);
     });
 
-    it('draws the icons at full strength where nothing can hover', () => {
-      const touch = [...CSS.matchAll(/@media \(hover: none\) \{([^@]*?\})\s*\}/g)].map((m) => m[1]).join('\n');
-      expect(touch).toMatch(/\.message-meta > \.message-actions\s*\{\s*opacity:\s*1;/);
-    });
-
-    it('sets the time small and translucent in the supporting colour, in figures of one width', () => {
+    it.each(THEMES)('draws the icons and the time in the supporting colour, which reads on the page (%s)', (theme) => {
       expect(declared('.message-time', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.message-action', 'color')).toBe('var(--color-text-secondary)');
+      const page = token('color-background-surface')[theme];
+      // 4.5:1 for the time's words, which also clears the 3:1 the icons need.
+      expect(contrast(paintToken('color-text-secondary', theme, page), page)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('sets the time small, in figures of one width', () => {
       expect(declared('.message-time', 'font-size')).toBe('var(--font-size-xs)');
       expect(declared('.message-time', 'font-variant-numeric')).toBe('tabular-nums');
-      const opacity = Number(declared('.message-time', 'opacity'));
-      expect(opacity).toBeGreaterThanOrEqual(0.6);
-      expect(opacity).toBeLessThan(1);
     });
 
     it('lights the Copy button of the message a click marked, without a focus ring', () => {
