@@ -13,7 +13,9 @@ import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Ellipsis, Eye, MessageSquare, Pencil, Search, SquarePen, Trash2 } from 'lucide-react';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  allModes,
   confirmText,
+  conversationPool,
   countLine,
   type DayGroup,
   type DeleteOutcome,
@@ -46,7 +48,6 @@ import {
   timeOfDay,
   toggleMode,
   toggleSelected,
-  totalConversations,
 } from '../sessions';
 import { NothingYet } from './Nest';
 import {
@@ -85,14 +86,14 @@ export function sessionActions(
 }
 
 /**
- * The search box, then the chips that narrow the list: one per mode the conversations are in, each with its count, and
- * the projects when
- * they are in more than one folder. The box filters the loaded rows as it is typed in and asks the engine to search
- * the messages too (shownSessions has the rule); it spans the list it filters. It is one field, a magnifier and a
- * placeholder that says what it searches, as Settings' is; its label is for a screen reader. While it is empty its end
- * shows its key, /, which the page listens for (focusesSearch). Clear filters releases the chips and
- * the project, not the box, and is there whenever a filter is on: after the last conversation of a project or a
- * mode is deleted there are no choices left to draw, and the list must not be left empty with no way back.
+ * The search box, then the chips that narrow the list: All, pressed while no mode is, then one per mode the
+ * conversations are in, each with its count, and the projects when they are in more than one folder. The box filters
+ * the loaded rows as it is typed in and asks the engine to search the messages too (shownSessions has the rule); it
+ * spans the list it filters. It is one field, a magnifier and a placeholder that says what it searches, as Settings'
+ * is; its label is for a screen reader. While it is empty its end shows its key, /, which the page listens for
+ * (focusesSearch). Clear filters releases the chips and the project, not the box, and is there whenever a filter is
+ * on: after the last conversation of a project or a mode is deleted there are no choices left to draw, and the list
+ * must not be left empty with no way back.
  */
 export function SessionFilters({
   rows,
@@ -102,7 +103,7 @@ export function SessionFilters({
   onQuery,
   onFilter,
 }: {
-  /** The loaded conversations, before any filter: what there is to choose among. */
+  /** The page's conversations before any filter or search (conversationPool): what there is to choose among. */
   rows: SessionRow[];
   query: string;
   filter: SessionFilter;
@@ -137,6 +138,18 @@ export function SessionFilters({
       {(modes.length > 0 || projects.length > 0 || isFiltered(filter)) && (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
         <div className="session-filters" role="group" aria-label="Filter conversations">
+          {modes.length > 0 && (
+            // Pressed, it stays pressed: it is the absence of a mode, so pressing a mode is what lets it go.
+            <ToggleButton
+              className="pix-l"
+              size="sm"
+              label={`All ${rows.length}`}
+              isPressed={filter.modes.length === 0}
+              onPressedChange={() => onFilter(allModes(filter))}
+            >
+              All <span className="filter-count">{rows.length}</span>
+            </ToggleButton>
+          )}
           {modes.map((mode) => (
             <ToggleButton
               key={mode.value}
@@ -692,18 +705,18 @@ export function SessionsPage({
   const rows = loaded.data ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = onlyNewest(rows, text);
+  // What the chips count and the title totals, so All and the title say the same number.
+  const pool = conversationPool(rows, hits);
   return (
     <Page
       title="Conversations"
-      count={
-        state === 'list' ? countLine({ shown: shown.length, total: totalConversations(rows, hits), newest }) : undefined
-      }
+      count={state === 'list' ? countLine({ shown: shown.length, total: pool.length, newest }) : undefined}
       // The sidebar's New, with its icon: the page about conversations can start one.
       actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
     >
       {state !== 'empty' && (
         <SessionFilters
-          rows={rows}
+          rows={pool}
           query={query}
           filter={filter}
           searchRef={searchBox}

@@ -274,8 +274,9 @@ export function shownSessions(o: {
 /**
  * The mode chips to show: one for each mode the rows have, with how many of them are in it, in the Mode picker's order
  * (MODES in pickers.ts, where a new mode is added), and none when the rows are all in one mode (a single chip would
- * filter nothing). The rows are the loaded list, so a count does not change as the search box is typed in. A mode
- * with no rows has no chip, unless it is pressed: it keeps its chip, at 0, so it can be released.
+ * filter nothing). The rows are the page's conversations (conversationPool), not what the search shows, so a count
+ * changes only when a search finds conversations older than the loaded list. A mode with no rows has no chip, unless
+ * it is pressed: it keeps its chip, at 0, so it can be released.
  */
 export function modeChoices(rows: SessionRow[], pressed: string[]): { value: string; label: string; count: number }[] {
   const count = (mode: string) => rows.filter((s) => s.mode === mode).length;
@@ -289,6 +290,11 @@ export function modeChoices(rows: SessionRow[], pressed: string[]): { value: str
 export function toggleMode(filter: SessionFilter, mode: string): SessionFilter {
   const modes = filter.modes.includes(mode) ? filter.modes.filter((m) => m !== mode) : [...filter.modes, mode];
   return { ...filter, modes };
+}
+
+/** The filter after All is pressed: every mode again, and the project as it was. */
+export function allModes(filter: SessionFilter): SessionFilter {
+  return { ...filter, modes: [] };
 }
 
 /**
@@ -352,11 +358,22 @@ export function keepShown(selected: Set<string>, shown: string[]): Set<string> {
 }
 
 /**
- * How many conversations the page has to show from: the loaded rows, and the engine's search hits that are older
- * than those. Counting only the loaded ones made a broad search read "210 of 200".
+ * The conversations the page has to show from: the loaded rows, then the engine's search hits that are older than
+ * those, each once. The mode chips count these and the title's total is their number, so All and the title agree.
+ * The loaded rows themselves when a search found nothing older.
+ */
+export function conversationPool(loaded: SessionRow[], hits: SessionRow[] | undefined): SessionRow[] {
+  const have = new Set(loaded.map((s) => s.id));
+  const older = (hits ?? []).filter((s) => !have.has(s.id) && have.add(s.id));
+  return older.length > 0 ? [...loaded, ...older] : loaded;
+}
+
+/**
+ * How many conversations the page has to show from (conversationPool). Counting only the loaded ones made a broad
+ * search read "210 of 200".
  */
 export function totalConversations(loaded: SessionRow[], hits: SessionRow[] | undefined): number {
-  return new Set([...loaded, ...(hits ?? [])].map((s) => s.id)).size;
+  return conversationPool(loaded, hits).length;
 }
 
 /**

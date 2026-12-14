@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
 import {
+  allModes,
   confirmText,
+  conversationPool,
   countLine,
   dayGroups,
   dayLabel,
@@ -225,6 +227,11 @@ describe('the filter choices', () => {
   it('presses and releases a mode chip', () => {
     expect(toggleMode(NO_FILTER, 'code')).toEqual({ modes: ['code'], project: '' });
     expect(toggleMode({ modes: ['code', 'chat'], project: '/p' }, 'code')).toEqual({ modes: ['chat'], project: '/p' });
+  });
+
+  it('lets every mode back in with All, and leaves the project as it was', () => {
+    expect(allModes({ modes: ['code', 'chat'], project: '/p' })).toEqual({ modes: [], project: '/p' });
+    expect(allModes(NO_FILTER)).toEqual(NO_FILTER);
   });
 
   it('offers the projects only when the conversations are in different folders, by folder name', () => {
@@ -697,6 +704,53 @@ describe('the mode chips', () => {
     expect(out).toMatch(chip('Chat 1'));
     expect(out).toMatch(chip('Code 2'));
     expect(out).not.toMatch(/aria-label="(Work|Ask)/);
+  });
+
+  it('start with All, pressed while no mode is, so the row says the list shows every mode', () => {
+    const rows = [row('a', { mode: 'code' }), row('b', { mode: 'chat' }), row('c', { mode: 'code' })];
+    const chips = (modes: string[]) =>
+      [
+        ...renderToStaticMarkup(
+          createElement(SessionFilters, {
+            rows,
+            query: '',
+            filter: { modes, project: '' },
+            onQuery() {},
+            onFilter() {},
+          }),
+        ).matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*aria-label="([^"]+)"/g),
+      ].map((m) => [m[2], m[1]]);
+    expect(chips([])).toEqual([
+      ['All 3', 'true'],
+      ['Chat 1', 'false'],
+      ['Code 2', 'false'],
+    ]);
+    expect(chips(['code'])).toEqual([
+      ['All 3', 'false'],
+      ['Chat 1', 'false'],
+      ['Code 2', 'true'],
+    ]);
+    // One mode in the whole list: nothing to choose between, so no chips at all.
+    const one = renderToStaticMarkup(
+      createElement(SessionFilters, { rows: [row('a')], query: '', filter: NO_FILTER, onQuery() {}, onFilter() {} }),
+    );
+    expect(one).not.toContain('aria-pressed');
+  });
+
+  it('count the same conversations as the title, so All says its total: the loaded ones and older ones a search found', () => {
+    const loaded = [row('a', { mode: 'chat' }), row('b', { mode: 'code' })];
+    expect(conversationPool(loaded, undefined)).toBe(loaded);
+    expect(conversationPool(loaded, [row('b', { mode: 'code' })])).toBe(loaded);
+    // The engine's search reaches past the loaded list: its older hits join the count, once each.
+    const pool = conversationPool(loaded, [row('b', { mode: 'code' }), row('old', { mode: 'chat' }), row('old')]);
+    expect(pool.map((s) => s.id)).toEqual(['a', 'b', 'old']);
+    expect(totalConversations(loaded, [row('b'), row('old')])).toBe(pool.length);
+    const out = renderToStaticMarkup(
+      createElement(SessionFilters, { rows: pool, query: 'x', filter: NO_FILTER, onQuery() {}, onFilter() {} }),
+    );
+    expect(out).toContain(`aria-label="All ${pool.length}"`);
+    expect(countLine({ shown: 2, total: pool.length })).toBe('2 of 3');
+    expect(out).toContain('aria-label="Chat 2"');
   });
 });
 

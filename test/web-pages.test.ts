@@ -917,6 +917,7 @@ describe('the sessions page', () => {
     expect(out).toMatch(/<input[^>]*type="search"[^>]*value="tea"/);
     const chips = [...out.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>(?:<[^>]+>)*([A-Z][a-z]+)/g)];
     expect(chips.map((m) => [m[2], m[1]])).toEqual([
+      ['All', 'false'],
       ['Code', 'false'],
       ['Work', 'true'],
     ]);
@@ -924,7 +925,7 @@ describe('the sessions page', () => {
     expect(out).toContain('Clear filters');
     expect(badNesting(out)).toEqual([]);
     // A chip is cut at the large pixel corner, which its fill hangs on.
-    expect(out.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(2);
+    expect(out.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(3);
     // One mode, one folder and nothing pressed: only the box.
     const plain = html(
       createElement(SessionFilters, {
