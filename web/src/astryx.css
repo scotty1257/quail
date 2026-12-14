@@ -360,7 +360,7 @@
  * they would resolve once, with no insets. The 0px fallbacks are lengths, as calc() needs: a bare 0 would void the
  * whole clip. The pix-* classes take them too, and resolve to the plain corners where nothing writes the insets; so
  * do the choices under the composer, whose Selectors are boxes with no band of their own. The rows of the command
- * menu and the model picker are pressed, so Astryx gives each a band of its own.
+ * menu and the model picker are pressed, so Astryx gives each a band of its own, as it does a slider's thumb.
  */
 .astryx-button,
 .astryx-segmented-control-item,
@@ -369,7 +369,8 @@
 .pix-s,
 .composer-pick,
 .menu .astryx-list-item,
-.model-rows .astryx-list-item {
+.model-rows .astryx-list-item,
+.view3d-slider .astryx-slider-thumb {
   --quail-pix-l-hit: polygon(
     calc(var(--astryx-hit-inset-left, 0px) * -1) 6px,
     3px 6px,
@@ -428,6 +429,19 @@
     2px calc(100% - 2px),
     calc(var(--astryx-hit-inset-left, 0px) * -1) calc(100% - 2px)
   );
+}
+
+/*
+ * A slider's thumb draws its touch band with its ::before, placed by the --_slider-hit-* insets Astryx writes on it
+ * under a finger (HIT_INSET in Slider/Slider.js), which are negative. Read as the reach past each side, they give the
+ * thumb's -hit corners the band, as --astryx-hit-inset-* give a button's. quail is left to right, so the inline start
+ * is the left.
+ */
+.view3d-slider .astryx-slider-thumb {
+  --astryx-hit-inset-top: calc(var(--_slider-hit-top, 0px) * -1);
+  --astryx-hit-inset-bottom: calc(var(--_slider-hit-bottom, 0px) * -1);
+  --astryx-hit-inset-left: calc(var(--_slider-hit-start, 0px) * -1);
+  --astryx-hit-inset-right: calc(var(--_slider-hit-end, 0px) * -1);
 }
 
 /*

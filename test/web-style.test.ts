@@ -376,7 +376,7 @@ const FOCUSED_BY: Record<string, string> = {
  * Pixel controls that have the accent fill whenever they have the focus. An accent ring would not show on them, so
  * theirs is drawn in the colour that goes on the accent, as on a primary button.
  */
-const ACCENT_FILLED = ['.approval-answers [aria-selected="true"]'];
+const ACCENT_FILLED = ['.approval-answers [aria-selected="true"]', '.view3d-slider .astryx-slider-thumb'];
 
 /**
  * Pixel rows that never take the focus at all: the arrows move a highlight while the focus stays on the button that
@@ -430,6 +430,8 @@ const PIXEL_SELECTORS: string[] = [
   // The approval's numbered answers, and the bar: the selected answer's fill.
   '.approval-answers',
   '.approval-answers [aria-selected="true"]',
+  // The 3D viewer's clip slider's thumb (its track is square).
+  '.view3d-slider .astryx-slider-thumb',
 ];
 
 describe("the stylesheet tests' own readers", () => {
@@ -804,6 +806,7 @@ describe('the browser stylesheet', () => {
       '.composer-pick',
       '.menu .astryx-list-item',
       '.model-rows .astryx-list-item',
+      '.view3d-slider .astryx-slider-thumb',
     ];
     for (const size of ['l', 'm', 's']) {
       const name = `--quail-pix-${size}-hit`;
@@ -859,6 +862,45 @@ describe('the browser stylesheet', () => {
         .replace(/calc\(100% \+ var\(--quail-touch-reach\)\)/g, '100%'),
     ).toBe(themeValue('quail-pix-l'));
     expect(reach).toContain('--quail-touch-reach');
+  });
+
+  it("squares the 3D viewer's clip slider and gives its thumb the medium corners, keeping its touch band", () => {
+    const slider = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Slider/Slider.js'), 'utf8');
+    // Astryx's Slider: a thumb and a track with theme class names, each round (--radius-full), and the fill in a
+    // round clip with no class, drawn as the track's next sibling.
+    expect(slider).toContain("themeProps('slider-thumb'");
+    expect(slider).toContain("themeProps('slider-track'");
+    const afterTrack = slider.slice(slider.indexOf("themeProps('slider-track'"));
+    const sibling = afterTrack.slice(afterTrack.indexOf('_jsx("div"'), afterTrack.indexOf('styles.fillClip,'));
+    expect(sibling).toMatch(/^_jsx\("div", \{\s*"aria-hidden": "true",\s*\.\.\.stylex\.props\($/);
+    const round = (part: string) => {
+      const classes = [
+        ...(slider.match(new RegExp(`\\n  ${part}: \\{([^}]*)\\}`))?.[1] ?? '').matchAll(/: "([\w ]+)"/g),
+      ];
+      return classes
+        .flatMap((m) => m[1].split(' '))
+        .some((c) => new RegExp(`\\.${c}(?![\\w-])[^{]*\\{border-radius:var\\(--radius-full\\)\\}`).test(ASTRYX_CORE));
+    };
+    for (const part of ['thumb', 'track', 'fillClip']) expect(round(part), part).toBe(true);
+    const thumb = '.view3d-slider .astryx-slider-thumb';
+    expect(declared(thumb, 'clip-path')).toBe('var(--quail-pix-m-hit)');
+    for (const part of [
+      '.view3d-slider .astryx-slider-track',
+      '.view3d-slider .astryx-slider-track + [aria-hidden="true"]',
+    ]) {
+      expect(declared(part, 'border-radius'), part).toBe('0');
+    }
+    // Under a finger the thumb's ::before reaches out by the insets the Slider writes on it as --_slider-hit-*, which
+    // are negative; the -hit corners read them as the reach past each side, so the clip keeps the band whole.
+    for (const [side, name] of [
+      ['top', 'top'],
+      ['bottom', 'bottom'],
+      ['left', 'start'],
+      ['right', 'end'],
+    ]) {
+      expect(slider).toContain(`'--_slider-hit-${name}'`);
+      expect(hostValue(thumb, `--astryx-hit-inset-${side}`), side).toBe(`calc(var(--_slider-hit-${name}, 0px) * -1)`);
+    }
   });
 
   it('rings a focused pixel control inside its corners', () => {

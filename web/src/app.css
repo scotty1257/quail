@@ -4469,6 +4469,26 @@ li:hover > .message-meta > .message-actions {
   min-width: calc(var(--spacing-8) * 3);
 }
 
+/*
+ * The clip slider is a control, so Covey's shape rule squares it: its thumb, 20px, takes the medium pixel corners
+ * (with its touch band, see astryx.css), and its track and the fill's clip, Astryx's round parts, are square. The
+ * thumb is always the accent, so its focus ring is drawn inside the corners in the colour that goes on the accent.
+ */
+.view3d-slider .astryx-slider-thumb {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m-hit);
+}
+
+.view3d-slider .astryx-slider-thumb:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
+}
+
+.view3d-slider .astryx-slider-track,
+.view3d-slider .astryx-slider-track + [aria-hidden="true"] {
+  border-radius: 0;
+}
+
 /* The flag editor's text field takes the bar's spare width. */
 .view3d-flag-text {
   flex: 1;
