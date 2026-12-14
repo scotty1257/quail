@@ -3642,12 +3642,16 @@ li:hover > .message-meta > .message-actions {
  * The rows of the command menu and of the model picker are chosen as a menu's are: each has the medium corner, so the
  * highlight is a pixel bar that steps out of one row as it steps into the next. A finger keeps the band Astryx grows
  * round a pressable row on a phone. The focus goes to the button inside a row, whose ring Astryx draws round the
- * row: here it is drawn inside the corners.
+ * row: here it is drawn inside the corners. The model picker's highlight keeps Astryx's own quick fade: it
+ * follows the pointer there, and three steps behind it read as lag.
  */
 .menu .astryx-list-item,
 .model-rows .astryx-list-item {
   border-radius: 0;
   clip-path: var(--quail-pix-m-hit);
+}
+
+.menu .astryx-list-item {
   transition: background-color var(--quail-snap) steps(3);
 }
 
@@ -3658,8 +3662,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .menu .astryx-list-item,
-  .model-rows .astryx-list-item {
+  .menu .astryx-list-item {
     transition: none;
   }
 }
@@ -3746,7 +3749,6 @@ li:hover > .message-meta > .message-actions {
   box-shadow: none;
   filter: var(--quail-popover-shadow);
   animation-duration: var(--quail-snap);
-  animation-timing-function: steps(3);
 }
 
 .model-dialog > div {
@@ -3756,9 +3758,10 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * It snaps open as a menu does: Astryx's entrance (a fade in from a step towards its button) in three steps over
- * --quail-snap. Closing, Astryx hides it at once, so the class the picker adds as it closes keeps it shown and on top
- * while it and the shade behind it fade out in three steps over --quail-menu-shut. Only a browser that can move
+ * It opens over --quail-snap on Astryx's entrance (a fade in from a step towards its button) and its own curve.
+ * Closing, Astryx hides it at once, so the class the picker adds as it closes keeps it shown and on top while it and
+ * the shade behind it fade out over --quail-menu-shut. Unlike the menus it moves smoothly: three steps over a surface
+ * this size read as dropped frames. Only a browser that can move
  * overlay keeps it; another (Safari) would draw it under the page, so there it closes at once. While it shuts it takes
  * no presses, and lets them through to the page.
  */
@@ -3774,13 +3777,13 @@ li:hover > .message-meta > .message-actions {
 @supports (overlay: auto) {
   .model-dialog-shut {
     transition:
-      opacity var(--quail-menu-shut) steps(3),
+      opacity var(--quail-menu-shut) ease-in,
       display var(--quail-menu-shut) allow-discrete,
       overlay var(--quail-menu-shut) allow-discrete;
   }
 
   .model-dialog-shut::backdrop {
-    transition: opacity var(--quail-menu-shut) steps(3);
+    transition: opacity var(--quail-menu-shut) ease-in;
   }
 }
 

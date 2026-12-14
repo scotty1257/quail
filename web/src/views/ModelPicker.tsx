@@ -228,8 +228,8 @@ const PICKER_MAX_HEIGHT = 'max(75dvh, min(100dvh - var(--spacing-8), calc(var(--
  * backdrop as a dismissal (a press that starts inside and is dragged out does not count). It is Astryx's default,
  * named here so the picker never becomes a `form` or `required` dialog, which ignore that press. Focus then goes
  * back to the button that opened it. Its contents mount afresh at each opening, so each starts with no filter and
- * the highlight on the current model, and stay while it shuts: `model-dialog-shut` keeps it shown for the shut's
- * three steps (see app.css).
+ * the highlight on the current model, and stay while it shuts: `model-dialog-shut` keeps it shown while it
+ * fades (see app.css).
  */
 export function ModelPicker({
   open,

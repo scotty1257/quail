@@ -1222,23 +1222,24 @@ describe('the browser stylesheet', () => {
     expect(declaredAtTop('.model-dialog', 'filter')).toBe('var(--quail-popover-shadow)');
     expect(declaredAtTop('.model-dialog > div', 'clip-path')).toBe('var(--quail-pix-l)');
     expect(declaredAtTop('.model-dialog > div', 'background-color')).toBe('var(--color-background-surface)');
-    // It snaps open in three steps over --quail-snap, and shuts in three over --quail-menu-shut with the shade behind
-    // it, kept on top only where the browser can move overlay. Under Reduce Motion it opens and shuts at once.
+    // It opens over --quail-snap on Astryx's own curve, and fades shut over --quail-menu-shut with the shade behind
+    // it, kept on top only where the browser can move overlay: smoothly, since three steps over a dialog this size
+    // read as dropped frames. Under Reduce Motion it opens and shuts at once.
     expect(declaredAtTop('.model-dialog', 'animation-duration')).toBe('var(--quail-snap)');
-    expect(declaredAtTop('.model-dialog', 'animation-timing-function')).toBe('steps(3)');
+    expect(declaredAtTop('.model-dialog', 'animation-timing-function')).toBeUndefined();
     expect(declaredWhere('.model-dialog', 'animation')).toEqual([{ at: REDUCE_MOTION, value: 'none' }]);
     expect(declaredWhere('.model-dialog-shut', 'transition')).toEqual([
       {
         at: MOVES_OVERLAY,
         value:
-          'opacity var(--quail-menu-shut) steps(3), display var(--quail-menu-shut) allow-discrete, ' +
+          'opacity var(--quail-menu-shut) ease-in, display var(--quail-menu-shut) allow-discrete, ' +
           'overlay var(--quail-menu-shut) allow-discrete',
       },
       { at: REDUCE_MOTION, value: 'none' },
     ]);
     expect(declaredAtTop('.model-dialog-shut::backdrop', 'opacity')).toBe('0');
     expect(declaredWhere('.model-dialog-shut::backdrop', 'transition')).toEqual([
-      { at: MOVES_OVERLAY, value: 'opacity var(--quail-menu-shut) steps(3)' },
+      { at: MOVES_OVERLAY, value: 'opacity var(--quail-menu-shut) ease-in' },
       { at: REDUCE_MOTION, value: 'none' },
     ]);
   });
@@ -1260,7 +1261,6 @@ describe('the browser stylesheet', () => {
       ['.astryx-dropdown-menu-item', '.astryx-dropdown-menu-item:focus'],
       ['.astryx-selector-option-row', '.astryx-selector-option-row[data-highlighted]'],
       ['.menu .astryx-list-item', '.menu-selected'],
-      ['.model-rows .astryx-list-item', '.model-cursor'],
       ['.astryx-side-nav-item[data-selected]', '.astryx-side-nav-item[data-selected]'],
       ['.settings-nav-item[aria-current]', '.settings-nav-item[aria-current]'],
     ];
@@ -1270,6 +1270,10 @@ describe('the browser stylesheet', () => {
       // A hairline round the highlight would be cut by the corners.
       expect(declared(highlight, 'box-shadow'), highlight).toBeUndefined();
     }
+    // The model picker's highlight keeps Astryx's quick fade, as it follows the pointer: stepped in, it trailed it.
+    expect(declaredAtTop('.model-rows .astryx-list-item', 'transition')).toBeUndefined();
+    expect(declared('.model-cursor', 'background-color')).toBe('var(--color-overlay-pressed)');
+    expect(declared('.model-cursor', 'box-shadow')).toBeUndefined();
     // Astryx menus mark their highlighted row by the focus alone, a hovered row included.
     const hover = readFileSync(
       join(ROOT, 'node_modules/@astryxdesign/core/dist/DropdownMenu/menuItemHover.js'),
