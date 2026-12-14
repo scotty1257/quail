@@ -17,6 +17,8 @@ import {
 } from '../web/src/terminal/attach';
 import {
   exitLine,
+  PORT_WAIT_MS,
+  portRendezvous,
   readPortMessage,
   setTerminalOpen,
   sidePanes,
@@ -63,6 +65,12 @@ describe('the attach block', () => {
     );
     expect(block).toBe(['Terminal (~/source/quail):', '```text', 'ok link', 'done', '```'].join('\n'));
     expect(cleanLine('\ttab\x07 ')).toBe('\ttab');
+  });
+
+  it('strips C1 controls and bidi marks, overrides and isolates', () => {
+    expect(cleanLine('a\x85b\x9bc\x80d')).toBe('abcd');
+    expect(cleanLine('rm \u202Etxt.exe\u202C \u2066x\u2069\u200E\u200F')).toBe('rm txt.exe x');
+    expect(cleanLine('café ünïcode')).toBe('café ünïcode');
   });
 
   it('takes at most 200 lines of scrollback, the latest', () => {
@@ -189,6 +197,74 @@ describe("the terminal pane's logic", () => {
 
   it('loads the emulator by path, from its own build entry', () => {
     expect(TERMINAL_MODULE).toBe('/terminal.js');
+  });
+});
+
+describe("the pane's meeting with its terminal's port", () => {
+  const self = { source: 'this window', origin: 'quail://app', type: 'quail:terminal-port' };
+  const fakePort = () => ({ close: vi.fn() }) as unknown as MessagePort & { close: ReturnType<typeof vi.fn> };
+  const message = (id: string, port: MessagePort, o: { source?: unknown; origin?: string; type?: string } = {}) => ({
+    data: { type: o.type ?? self.type, id },
+    origin: o.origin ?? self.origin,
+    source: (o.source ?? self.source) as MessageEventSource,
+    ports: [port],
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps a port that arrives before open answers, for its id', async () => {
+    const r = portRendezvous(self);
+    const port = fakePort();
+    r.onMessage(message('t1', port));
+    expect(await r.portFor('t1')).toBe(port);
+  });
+
+  it('hands over a port that arrives after it was asked for', async () => {
+    const r = portRendezvous(self);
+    const port = fakePort();
+    const asked = r.portFor('t1');
+    r.onMessage(message('t2', fakePort()));
+    r.onMessage(message('t1', port));
+    expect(await asked).toBe(port);
+  });
+
+  it('ignores a message from another window, another origin or of another type, and one without a port', async () => {
+    vi.useFakeTimers();
+    const r = portRendezvous(self);
+    const asked = r.portFor('t1', 1000);
+    r.onMessage(message('t1', fakePort(), { source: 'a frame' }));
+    r.onMessage(message('t1', fakePort(), { origin: 'https://evil.test' }));
+    r.onMessage(message('t1', fakePort(), { type: 'quail:port' }));
+    r.onMessage({ ...message('t1', fakePort()), ports: [] });
+    r.onMessage({ ...message('t1', fakePort()), data: { type: self.type, id: 7 } });
+    vi.advanceTimersByTime(1000);
+    expect(await asked).toBeUndefined();
+  });
+
+  it('gives up after the wait, by default five seconds', async () => {
+    vi.useFakeTimers();
+    const r = portRendezvous(self);
+    const asked = r.portFor('t1');
+    vi.advanceTimersByTime(PORT_WAIT_MS - 1);
+    const late = fakePort();
+    vi.advanceTimersByTime(1);
+    expect(await asked).toBeUndefined();
+    // A port that comes after the wait is kept, and closed with the rest on dispose.
+    r.onMessage(message('t1', late));
+    r.dispose();
+    expect(late.close).toHaveBeenCalledOnce();
+  });
+
+  it('closes ports nobody asked for when disposed, gives up a wait, and takes nothing after', async () => {
+    const r = portRendezvous(self);
+    const early = fakePort();
+    r.onMessage(message('t9', early));
+    const asked = r.portFor('t1');
+    r.dispose();
+    expect(early.close).toHaveBeenCalledOnce();
+    expect(await asked).toBeUndefined();
+    const after = fakePort();
+    r.onMessage(message('t2', after));
+    expect(await r.portFor('t2')).toBeUndefined();
   });
 });
 

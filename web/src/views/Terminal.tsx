@@ -7,7 +7,14 @@ import { TERMINAL_PORT_MESSAGE, type TerminalBridge } from '../desktop';
 import { setDraft } from '../draft';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
-import { exitLine, readPortMessage, TERMINAL_MODULE, terminalKeyAction } from '../terminal/pane';
+import {
+  exitLine,
+  PORT_NEVER_CAME,
+  portRendezvous,
+  readPortMessage,
+  TERMINAL_MODULE,
+  terminalKeyAction,
+} from '../terminal/pane';
 import { TERMINAL_FONT, TERMINAL_FONT_SIZE, terminalColors } from '../terminal/theme';
 import { useTheme } from '../theme';
 
@@ -75,25 +82,13 @@ export function TerminalPane({
     if (!el) return;
     let gone = false;
     const undo: (() => void)[] = [];
-    // The port can arrive before `open` answers with its id, so ports are kept by id until the pane knows its own.
-    const ports = new Map<string, MessagePort>();
-    let wanted: { id: string; take: (port: MessagePort) => void } | undefined;
-    const onMessage = (ev: MessageEvent) => {
-      // Only the preload's own message, from this window and this origin, as for the engine's port (portsocket.ts).
-      if (ev.source !== window || ev.origin !== location.origin) return;
-      const data = ev.data as { type?: unknown; id?: unknown } | null;
-      if (data?.type !== TERMINAL_PORT_MESSAGE || typeof data.id !== 'string' || !ev.ports[0]) return;
-      if (wanted?.id === data.id) wanted.take(ev.ports[0]);
-      else ports.set(data.id, ev.ports[0]);
-    };
+    const rendezvous = portRendezvous({ source: window, origin: location.origin, type: TERMINAL_PORT_MESSAGE });
+    const onMessage = (ev: MessageEvent) => rendezvous.onMessage(ev);
     window.addEventListener('message', onMessage);
-    undo.push(() => window.removeEventListener('message', onMessage));
-    const portFor = (id: string) =>
-      new Promise<MessagePort>((take) => {
-        const early = ports.get(id);
-        if (early) take(early);
-        else wanted = { id, take };
-      });
+    undo.push(() => {
+      window.removeEventListener('message', onMessage);
+      rendezvous.dispose();
+    });
 
     const start = async () => {
       const { createEmulator } = await loadEmulator();
@@ -119,14 +114,18 @@ export function TerminalPane({
       }
       if (!opened.ok) return setPhase({ kind: 'failed', error: opened.error });
       undo.push(() => terminal.close(opened.id));
-      const port = await portFor(opened.id);
-      if (gone) return port.close();
+      const port = await rendezvous.portFor(opened.id);
+      if (gone) return port?.close();
+      if (!port) {
+        // The shell runs with nothing to draw it: end it rather than leave it waiting.
+        terminal.close(opened.id);
+        return setPhase({ kind: 'failed', error: PORT_NEVER_CAME });
+      }
       undo.push(() => port.close());
       port.onmessage = (m) => {
         const message = readPortMessage(m.data);
         if (!message) return;
         if ('output' in message) return emu.write(message.output);
-        emu.write(`\r\n${exitLine(message.exit)}\r\n`);
         setPhase({ kind: 'exited', code: message.exit });
       };
       port.start();
@@ -178,7 +177,7 @@ export function TerminalPane({
             size="sm"
             variant="ghost"
             label="Attach to message (⌘⇧A)"
-            tooltip="Attach to message (⌘⇧A)"
+            tooltip="Attach to message (⌘⇧A while the terminal has focus)"
             isDisabled={!live}
             icon={<Icon icon={Paperclip} />}
             onClick={attach}

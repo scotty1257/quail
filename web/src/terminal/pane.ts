@@ -73,6 +73,78 @@ export function exitLine(code: number): string {
   return `[Process exited with code ${code}]`;
 }
 
+/** How long the pane waits for a terminal's port after `open` answered, before it says the window never connected. */
+export const PORT_WAIT_MS = 5000;
+
+/** The parts of a window message the rendezvous reads. */
+export type PortEvent = Pick<MessageEvent, 'data' | 'origin' | 'source'> & { ports: readonly MessagePort[] };
+
+/**
+ * Where a pane meets its terminal's port. The port comes as a window message, and can arrive before `open` answers
+ * with the id it belongs to, so ports are kept by id until asked for. Only the preload's own message counts: from
+ * this window and this origin, of the terminal-port type with a string id (as for the engine's port, portsocket.ts).
+ */
+export interface PortRendezvous {
+  /** The window's message listener. */
+  onMessage(ev: PortEvent): void;
+  /** The port for `id`, or undefined if none came within `waitMs` or the rendezvous was disposed first. */
+  portFor(id: string, waitMs?: number): Promise<MessagePort | undefined>;
+  /** Closes every port that arrived and was never asked for, and gives up any wait. */
+  dispose(): void;
+}
+
+export function portRendezvous(self: { source: unknown; origin: string; type: string }): PortRendezvous {
+  const early = new Map<string, MessagePort>();
+  let waiting: { id: string; take: (port: MessagePort | undefined) => void } | undefined;
+  let disposed = false;
+  return {
+    onMessage(ev) {
+      if (disposed || ev.source !== self.source || ev.origin !== self.origin) return;
+      const data = ev.data as { type?: unknown; id?: unknown } | null;
+      const port = ev.ports[0];
+      if (data?.type !== self.type || typeof data.id !== 'string' || !port) return;
+      if (waiting?.id === data.id) {
+        waiting.take(port);
+        waiting = undefined;
+        return;
+      }
+      early.get(data.id)?.close();
+      early.set(data.id, port);
+    },
+    portFor(id, waitMs = PORT_WAIT_MS) {
+      const arrived = early.get(id);
+      if (arrived) {
+        early.delete(id);
+        return Promise.resolve(arrived);
+      }
+      if (disposed) return Promise.resolve(undefined);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (waiting?.id === id) waiting = undefined;
+          resolve(undefined);
+        }, waitMs);
+        waiting = {
+          id,
+          take: (port) => {
+            clearTimeout(timer);
+            resolve(port);
+          },
+        };
+      });
+    },
+    dispose() {
+      disposed = true;
+      for (const port of early.values()) port.close();
+      early.clear();
+      waiting?.take(undefined);
+      waiting = undefined;
+    },
+  };
+}
+
+/** What the pane says when `open` succeeded but the port never came. */
+export const PORT_NEVER_CAME = 'The terminal started but its window never connected. Close the pane and open it again.';
+
 /** What the main process posts on a terminal's port: output as a string, or once, the shell's exit. */
 export type PortMessage = { output: string } | { exit: number } | undefined;
 

@@ -15,10 +15,11 @@ export const ATTACH_CUT_NOTICE = '[The start was cut to keep this under 16 KB.]'
 /**
  * Escape sequences a line of terminal text can still carry: CSI (colours, cursor moves), OSC ended by BEL or ST
  * (titles, links), DCS/PM/APC strings, escapes with intermediates (a charset choice, `ESC ( B`), two-byte escapes,
- * and any other control character but the tab.
+ * any other control character but the tab, C1 controls included (0x80–0x9F), and the bidi marks, overrides and
+ * isolates, which could make the attached text read differently from what the shell printed.
  */
 const ESCAPES =
-  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b[ -/]+[0-~]|\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f]/g;
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[P^_][^\x1b]*\x1b\\|\x1b[ -/]+[0-~]|\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** What the pane read from the emulator. Lines are plain text, oldest first. */
 export interface TerminalText {
