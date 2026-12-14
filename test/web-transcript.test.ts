@@ -546,13 +546,13 @@ describe('tool rows, plan steps and thinking', () => {
     const out = render([FIXTURES.tool]);
     expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row">/);
     expect(out).not.toContain('astryx-collapsible');
-    expect(out).toContain('<span class="tool-chevron-slot" aria-hidden="true"></span>');
+    expect(out).toContain('<span class="chevron-slot" aria-hidden="true"></span>');
     expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
     const running = render([tool({ state: 'running' })]);
     // Running is the terminal's braille spinner in the muted grey, still named for a screen reader.
     expect(running).toMatch(
       new RegExp(
-        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
+        `<span class="mark-slot"><span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
       ),
     );
     expect(running).not.toContain('astryx-spinner');
@@ -589,7 +589,7 @@ describe('tool rows, plan steps and thinking', () => {
     const out = renderWith([FIXTURES.tool], output);
     expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="astryx-collapsible/);
     expect(out).toContain('aria-expanded="false"');
-    expect(out).not.toContain('tool-chevron-slot');
+    expect(out).not.toContain('chevron-slot');
     expect(out).toContain('<pre class="tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
   });
 
@@ -645,7 +645,7 @@ describe('tool rows, plan steps and thinking', () => {
   it('opens a thinking row with the twinkling star and a shimmering "Thinking…" while it streams', () => {
     const live = render([FIXTURES.thinking]);
     expect(live).toContain(
-      `<span class="thinking-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span> <span class="shimmer"><span class="sr-only">Thinking…</span><span aria-hidden="true">`,
+      `<span class="thinking-title"><span class="mark-slot" aria-hidden="true"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span></span><span class="shimmer"><span class="sr-only">Thinking…</span><span aria-hidden="true">`,
     );
     expect(count(live, 'Thinking…')).toBe(1);
     expect(live).not.toContain('role="progressbar"');
@@ -656,7 +656,10 @@ describe('tool rows, plan steps and thinking', () => {
 
   it('folds a finished thought to a plain "Thought", with no star and no shimmer', () => {
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
-    expect(done).toContain('<span class="thinking-title">Thought</span>');
+    // The star's box stays, empty, so "Thought" starts where "Thinking…" did: on the tool rows' words.
+    expect(done).toContain(
+      '<span class="thinking-title"><span class="mark-slot" aria-hidden="true"></span>Thought</span>',
+    );
     expect(done).not.toContain('Thinking…');
     expect(done).not.toMatch(/twinkle|shimmer|role="progressbar"/);
     expect(done).toContain('aria-expanded="false"');
@@ -723,10 +726,15 @@ describe('the transcript stylesheet', () => {
   });
 
   it('gives the chevron slot a fixed width from tokens, the same as Astryx’s own chevron', () => {
-    const slot = rule('.tool-chevron-slot');
+    const slot = rule('.chevron-slot');
     expect(slot).toMatch(/width:\s*var\(--spacing-\d+\)/);
     expect(slot).toMatch(/flex:\s*none/);
-    expect(css).toMatch(/\.tool \.astryx-collapsible-trigger > \.astryx-icon[^{]*\{[^}]*width:\s*var\(--spacing-\d+\)/);
+    for (const row of ['.tool .astryx-collapsible-trigger', '.thinking > .astryx-collapsible-trigger']) {
+      const chevron = new RegExp(
+        `${row.replace(/[.>]/g, '\\$&')} > \\.astryx-icon[^{]*\\{[^}]*width:\\s*var\\(--spacing-\\d+\\)`,
+      );
+      expect(css, row).toMatch(chevron);
+    }
   });
 
   it('paints a code block on the muted background, which stays visible on the light theme, with a readable label', () => {

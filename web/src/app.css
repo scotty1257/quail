@@ -2180,10 +2180,10 @@ button.row-title:disabled {
 }
 
 /*
- * The transcript is two-sided: the owner's bubble on the right in Covey's warm you colour, quail's on the left in the
- * surface colour, each with its corner on the speaker's side sharp (see --quail-bubble-* in astryx.css). The owner's
- * text keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so question and
- * answer match.
+ * The transcript is two-sided: the owner's bubble on the right in Covey's warm you colour, its corner on his side
+ * sharp (see --quail-bubble-* in astryx.css), and quail's words on the left with no bubble (see .assistant). The
+ * owner's text keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so
+ * question and answer match.
  */
 .user-bubble {
   --text-body-size: var(--quail-reading-size);
@@ -2196,14 +2196,15 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-/* quail's bubble is only as wide as its words, up to the whole column, so a short reply reads as a reply. */
+/*
+ * quail's words sit on the page with no bubble. The page is the surface colour, so a surface bubble showed only as
+ * its padding, which set the words a step in from their own Copy button and floated that row away from them. Now the
+ * words start on the column's edge, where the rows of the turn start, and the row under them tucks under their last
+ * line. They never run wider than the column.
+ */
 .assistant {
-  width: fit-content;
   max-width: 100%;
   min-width: 0;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--quail-bubble-radius) var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner);
-  background-color: var(--color-background-surface);
   overflow-wrap: anywhere;
 }
 
@@ -2254,8 +2255,8 @@ button.row-title:disabled {
 }
 
 /*
- * Under an answer the first icon lines up with the bubble's edge, not the button's box, which is wider than its icon
- * by half the difference each side. The column's own inset leaves the focus ring room.
+ * Under an answer the first icon lines up with the answer's words on the column's edge, not the button's box, which
+ * is wider than its icon by half the difference each side. The column's own inset leaves the focus ring room.
  */
 .message-meta-assistant .message-actions {
   margin-inline-start: calc((var(--quail-message-icon) - var(--spacing-5)) / 2);
@@ -2375,6 +2376,32 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/*
+ * Where every step is a row (code and work), the rows share the tool row's grid, so the eye runs down one edge: a
+ * slot for a disclosure's chevron (empty in a row that does not open), a gap, a slot as wide for the row's mark (a
+ * tool's status, a thought's star, a plan step's tick, a notice's warning), another gap, then the words. Each slot is
+ * --spacing-4 and each gap --spacing-2, so the marks line up a chevron and a gap in and the words at --spacing-12.
+ * Prose (the messages) and the chevrons sit on the column's edge.
+ *
+ * Astryx's own chevron is a step wider than the slot (its large text size), so it is narrowed to it; the margin
+ * Astryx puts after it is --spacing-2, the grid's gap.
+ */
+.chevron-slot,
+.tool .astryx-collapsible-trigger > .astryx-icon,
+.thinking > .astryx-collapsible-trigger > .astryx-icon {
+  flex: none;
+  width: var(--spacing-4);
+}
+
+/* A row's mark sits centred in a fixed box, so a spinner, a dot or a star of any width starts the words at one place. */
+.mark-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-4);
+}
+
 /* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */
 .thinking > .astryx-collapsible-trigger {
   min-block-size: var(--size-element-sm);
@@ -2382,7 +2409,10 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-/* While it streams, the title shimmers from its grey to the primary text. */
+/*
+ * The title is the star's mark slot (empty once the thought is done), then the words. While it streams, the words
+ * shimmer from their grey to the primary text.
+ */
 .thinking-title {
   --quail-shimmer-bright: var(--color-text-primary);
   display: inline-flex;
@@ -2391,20 +2421,22 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* The star's frames differ in width; a fixed box keeps "Thinking…" from shuffling sideways as it twinkles. */
 .thinking-title .twinkle {
-  display: inline-block;
-  width: var(--spacing-3);
   color: var(--color-text-secondary);
-  text-align: center;
 }
 
+/* The lone thought of a chat turn's activity line, opened under the line's words. */
 .thinking-text {
   margin: 0;
   padding-inline-start: var(--spacing-6);
   color: var(--color-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A thought row's text starts under its title's words, at the grid's --spacing-12. */
+.thinking .thinking-text {
+  padding-inline-start: var(--spacing-12);
 }
 
 /*
@@ -2515,13 +2547,6 @@ button.row-title:disabled {
   min-block-size: var(--size-element-sm);
 }
 
-/* Astryx's own chevron and the empty slot of a row that does not open share one width, so the columns line up. */
-.tool-chevron-slot,
-.tool .astryx-collapsible-trigger > .astryx-icon {
-  flex: none;
-  width: var(--spacing-4);
-}
-
 /* The trigger draws the row like a plain one: the same type, and its label span may shrink so the cells can cut. */
 .tool .astryx-collapsible-trigger {
   min-width: 0;
@@ -2535,15 +2560,6 @@ button.row-title:disabled {
 
 .tool > .astryx-collapsible > .astryx-collapsible-trigger {
   min-block-size: var(--size-element-sm);
-}
-
-/* The status mark sits in a fixed box, so the spinner and a dot start the name at the same place. */
-.tool-status {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--spacing-4);
 }
 
 .tool-cell {

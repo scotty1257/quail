@@ -336,9 +336,8 @@
   --text-code-leading: var(--quail-code-leading);
 
   /*
-   * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark
-   * chestnut in the dark one; quail's is the plain surface, a step off the page. Both share one radius, 20px; the
-   * corner on the speaker's side is sharp.
+   * The owner's bubble in the transcript: Covey's you colour, a warm tan in the light theme and a dark chestnut in the
+   * dark one, rounded 20px with the corner on his side sharp. quail's words have no bubble; they sit on the page.
    */
   --quail-bubble-radius: 1.25rem;
 

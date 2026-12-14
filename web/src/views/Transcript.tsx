@@ -546,14 +546,27 @@ const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' 
 const STEP_DOT = { done: 'success', in_progress: 'neutral', pending: 'neutral' } as const;
 
 /**
- * A streaming thought's title, as the terminal draws it: the twinkling star and "Thinking…" with a bright band
- * sweeping across it. Split out so only a live thought listens to the page clock; a finished one is plain "Thought".
+ * A streaming thought's title, as the terminal draws it: the twinkling star in the row's mark slot and "Thinking…"
+ * with a bright band sweeping across it. Split out so only a live thought listens to the page clock.
  */
 function LiveThinking(): ReactNode {
   const frame = useFrame(FRAME_MS);
   return (
     <>
-      <Twinkle frame={frame} /> <Shimmer text="Thinking…" frame={frame} />
+      <span className="mark-slot" aria-hidden="true">
+        <Twinkle frame={frame} />
+      </span>
+      <Shimmer text="Thinking…" frame={frame} />
+    </>
+  );
+}
+
+/** A finished thought's title: plain "Thought" after an empty mark slot, so its words stay where the live ones were. */
+function ThoughtTitle(): ReactNode {
+  return (
+    <>
+      <span className="mark-slot" aria-hidden="true" />
+      Thought
     </>
   );
 }
@@ -627,7 +640,7 @@ function BlockView({
           className="thinking"
           chevronPosition="start"
           defaultIsOpen={block.streaming}
-          trigger={<span className="thinking-title">{block.streaming ? <LiveThinking /> : 'Thought'}</span>}
+          trigger={<span className="thinking-title">{block.streaming ? <LiveThinking /> : <ThoughtTitle />}</span>}
         >
           <p className="thinking-text">{block.text}</p>
         </Collapsible>
@@ -736,7 +749,7 @@ function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number
     ) : (
       <StatusDot variant="success" label="Done" />
     );
-  return <span className="tool-status">{mark}</span>;
+  return <span className="mark-slot">{mark}</span>;
 }
 
 /**
@@ -764,7 +777,7 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
     return (
       <div className={className} data-kind="tool">
         <div className="tool-row">
-          <span className="tool-chevron-slot" aria-hidden="true" />
+          <span className="chevron-slot" aria-hidden="true" />
           {cells}
         </div>
       </div>

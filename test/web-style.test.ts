@@ -2085,26 +2085,24 @@ describe('the browser stylesheet', () => {
       );
     });
 
-    it("puts quail's reply in a surface bubble as wide as its words, with its bottom-left corner sharp", () => {
-      expect(declared('.assistant', 'background-color')).toBe('var(--color-background-surface)');
-      expect(declared('.assistant', 'border-radius')).toBe(
-        'var(--quail-bubble-radius) var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner)',
-      );
-      expect(declared('.assistant', 'width')).toBe('fit-content');
+    it("sets quail's answer on the page with no bubble, so its words start on the column's edge", () => {
+      // The page is the surface colour, so a surface bubble showed only as padding: 16px in from its own Copy button.
+      for (const property of ['background', 'background-color', 'padding', 'padding-inline', 'border-radius']) {
+        expect(declared('.assistant', property), property).toBeUndefined();
+      }
       expect(declared('.assistant', 'max-width')).toBe('100%');
-      expect(declared('.assistant', 'padding')).toBe('var(--spacing-2) var(--spacing-4)');
+      expect(declared('.assistant', 'min-width')).toBe('0');
       expect(raw('quail-bubble-radius')).toBe('1.25rem');
     });
 
-    it.each(THEMES)('keeps the text easy to read on both bubbles (%s)', (theme) => {
+    it.each(THEMES)("keeps the text easy to read on the owner's bubble and on the page (%s)", (theme) => {
       const text = COVEY[theme].ink;
       expect(contrast(text, COVEY[theme].you)).toBeGreaterThanOrEqual(7);
       expect(contrast(text, COVEY[theme].surface)).toBeGreaterThanOrEqual(7);
     });
 
-    it.each(THEMES)('sets both bubbles off from the page behind them (%s)', (theme) => {
+    it.each(THEMES)("sets the owner's bubble off from the page behind it (%s)", (theme) => {
       const { page, surface, you } = COVEY[theme];
-      expect(surface).not.toBe(page);
       expect(you).not.toBe(page);
       expect(you).not.toBe(surface);
     });
@@ -2135,7 +2133,7 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it("lines the first icon under an answer up with the answer bubble's edge", () => {
+    it("lines the first icon under an answer up with the answer's words, on the column's edge", () => {
       // A 20px button holds a 14px icon, so the icon sits 3px inside the button's box.
       expect(declared('.message-meta-assistant .message-actions', 'margin-inline-start')).toBe(
         'calc((var(--quail-message-icon) - var(--spacing-5)) / 2)',
@@ -2231,6 +2229,36 @@ describe('the browser stylesheet', () => {
       const above = lengthPx(declared('.transcript > .row-user:not(:first-child)', 'margin-block-start'));
       expect(above).toBeGreaterThanOrEqual(between);
       expect(above).toBeLessThanOrEqual(between * 2);
+    });
+  });
+
+  describe('the rows of a turn where every step is a row (code and work)', () => {
+    /** A row's slot and the gap after it: the chevron's or the mark's, each 16px, then 8px. */
+    const slot = (selector: string) => lengthPx(declared(selector, 'width'));
+
+    it("puts every row on the tool row's grid: a chevron slot, a mark slot, then the words at 48px", () => {
+      const gap = lengthPx(declared('.tool-row', 'gap'));
+      expect(slot('.chevron-slot')).toBe(16);
+      expect(slot('.mark-slot')).toBe(16);
+      expect(gap).toBe(8);
+      // Astryx's own chevron in a tool row and in a thought is narrowed to the slot; its margin is the 8px gap.
+      expect(slot('.tool .astryx-collapsible-trigger > .astryx-icon')).toBe(16);
+      expect(slot('.thinking > .astryx-collapsible-trigger > .astryx-icon')).toBe(16);
+      const collapsible = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Collapsible/Collapsible.js'));
+      const atStart = collapsible.toString().match(/chevronStart:\s*\{\s*\w+:\s*"(x\w+)"/)?.[1];
+      expect(ASTRYX_CORE).toMatch(new RegExp(`\\.${atStart}[^{]*\\{margin-inline-end:var\\(--spacing-2\\)\\}`));
+      // The thought's title: its mark box, then the words, the same gap apart as a tool row's cells.
+      expect(lengthPx(declared('.thinking-title', 'gap'))).toBe(gap);
+      // The thought's text starts under its title's words.
+      const words = slot('.chevron-slot') + gap + slot('.mark-slot') + gap;
+      expect(words).toBe(48);
+      expect(lengthPx(declared('.thinking .thinking-text', 'padding-inline-start'))).toBe(words);
+    });
+
+    it('keeps the mark slot a fixed box, so a spinner, a dot or a twinkling star never moves the words', () => {
+      expect(declared('.mark-slot', 'flex')).toBe('none');
+      expect(declared('.mark-slot', 'justify-content')).toBe('center');
+      expect(declared('.chevron-slot', 'flex')).toBe('none');
     });
   });
 
