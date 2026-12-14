@@ -10,7 +10,13 @@ import type { Connection, EventFrame } from '../web/src/connection';
 import { commandAction } from '../web/src/desktop';
 import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
-import { EmptyConversation, SUGGESTIONS, Suggestions, WORK_SUGGESTIONS } from '../web/src/views/Brand';
+import {
+  CODE_SUGGESTIONS,
+  EmptyConversation,
+  SUGGESTIONS,
+  Suggestions,
+  WORK_SUGGESTIONS,
+} from '../web/src/views/Brand';
 import { folderChoices, HomePage } from '../web/src/views/Home';
 import {
   chosenFolderStart,
@@ -156,7 +162,7 @@ describe('an empty work conversation', () => {
   it('suggests prompts about documents and research, not about code', () => {
     for (const text of WORK_SUGGESTIONS) expect(card).toContain(text);
     expect(card).not.toContain('failing test');
-    expect(WORK_SUGGESTIONS).toHaveLength(SUGGESTIONS.length);
+    expect(WORK_SUGGESTIONS).toHaveLength(CODE_SUGGESTIONS.length);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/document|notes/);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/research/);
     expect(WORK_SUGGESTIONS.at(-1)).toBe('/resume');
@@ -166,7 +172,7 @@ describe('an empty work conversation', () => {
     for (const mode of ['chat', 'code', 'ask', undefined]) {
       const other = html(createElement(EmptyConversation, { mode, onPick: () => {} }));
       expect(other, mode).toContain('Ask Quail something, or type / for commands.');
-      for (const text of SUGGESTIONS) expect(other, mode).toContain(text);
+      for (const text of mode === 'code' ? CODE_SUGGESTIONS : SUGGESTIONS) expect(other, mode).toContain(text);
     }
   });
 
@@ -179,7 +185,7 @@ describe('an empty work conversation', () => {
     const labels = (out: string) =>
       [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
     expect(labels(html(createElement(Suggestions, { mode: 'work', onPick: () => {} })))).toEqual(WORK_SUGGESTIONS);
-    expect(labels(html(createElement(Suggestions, { mode: 'code', onPick: () => {} })))).toEqual(SUGGESTIONS);
+    expect(labels(html(createElement(Suggestions, { mode: 'code', onPick: () => {} })))).toEqual(CODE_SUGGESTIONS);
     const home = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'work' }));
     for (const text of WORK_SUGGESTIONS) expect(home).toContain(text);
   });

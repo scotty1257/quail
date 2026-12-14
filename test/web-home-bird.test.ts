@@ -5,7 +5,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CHIRPS } from '../web/src/chirp';
-import { SUGGESTIONS, Suggestions, suggestionIcon, WORK_SUGGESTIONS } from '../web/src/views/Brand';
+import {
+  CODE_SUGGESTIONS,
+  SUGGESTIONS,
+  Suggestions,
+  suggestionIcon,
+  suggestionsFor,
+  WORK_SUGGESTIONS,
+} from '../web/src/views/Brand';
 import { type BirdState, birdNext, HomeBird, QUIET_BIRD } from '../web/src/views/HomeBird';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -125,23 +132,22 @@ describe("home's bird", () => {
 });
 
 describe("the suggested prompts' icons", () => {
-  it('gives every prompt of both modes an icon, and a slash command the same one', () => {
-    for (const text of [...SUGGESTIONS, ...WORK_SUGGESTIONS]) expect(suggestionIcon(text), text).toBeTruthy();
+  it('gives every prompt of every mode an icon, and a slash command the same one', () => {
+    const lists = [SUGGESTIONS, CODE_SUGGESTIONS, WORK_SUGGESTIONS];
+    for (const text of lists.flat()) expect(suggestionIcon(text), text).toBeTruthy();
     expect(suggestionIcon('/resume')).toBe(suggestionIcon('/anything'));
-    // Different prompts read as different rows: the general four have four icons.
-    expect(new Set(SUGGESTIONS.map(suggestionIcon)).size).toBe(SUGGESTIONS.length);
-    expect(new Set(WORK_SUGGESTIONS.map(suggestionIcon)).size).toBe(WORK_SUGGESTIONS.length);
+    // Different prompts read as different rows: each mode's prompts have an icon each.
+    for (const list of lists) expect(new Set(list.map(suggestionIcon)).size).toBe(list.length);
     // A prompt written later still gets one: the plain speech bubble, which none of the built-in prompts falls to.
     expect(suggestionIcon('something new')).toBe(MessageSquare);
-    for (const text of [...SUGGESTIONS, ...WORK_SUGGESTIONS])
-      expect(suggestionIcon(text), text).not.toBe(MessageSquare);
+    for (const text of lists.flat()) expect(suggestionIcon(text), text).not.toBe(MessageSquare);
   });
 
   it('draws one muted icon before each row, hidden from readers, so the row is still named by its words', () => {
-    for (const mode of [undefined, 'work']) {
+    for (const mode of [undefined, 'code', 'work']) {
       const out = html(createElement(Suggestions, { mode, onPick: () => {} }));
       const rows = out.match(/<li\b.*?<\/li>/g) ?? [];
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(suggestionsFor(mode).length);
       for (const row of rows) {
         expect(row.match(/<svg\b/g), row).toHaveLength(1);
         expect(row).toMatch(/<svg[^>]*class="[^"]*\bsuggestion-icon\b[^"]*"[^>]*aria-hidden="true"/);

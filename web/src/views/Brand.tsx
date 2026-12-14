@@ -4,6 +4,7 @@ import { Text } from '@astryxdesign/core/Text';
 import {
   BookOpenText,
   Bug,
+  FileDiff,
   FileText,
   Globe,
   History,
@@ -12,21 +13,28 @@ import {
   Newspaper,
   SpellCheck,
   SquareSlash,
+  TextSearch,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { HomeBird } from './HomeBird';
 
 /** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
-export const SUGGESTIONS = [
-  'what did we work on last week?',
+export const SUGGESTIONS = ['what did we work on last week?', 'search the web for … and cite what you find', '/resume'];
+
+/**
+ * Prompts worth trying first in a code conversation: the code in its project, where the general ones ask about last
+ * week and search the web. Fixing a failing test is Code's alone, since a chat has no files.
+ */
+export const CODE_SUGGESTIONS = [
   'find the failing test here and fix it',
-  'search the web for … and cite what you find',
+  'explain how … works in this repo',
+  'review my uncommitted changes',
   '/resume',
 ];
 
 /**
- * Prompts worth trying first in a work conversation: documents and research in its folder, where the general four
- * offer to fix a failing test.
+ * Prompts worth trying first in a work conversation: documents and research in its folder, where the general ones ask
+ * about last week and search the web.
  */
 export const WORK_SUGGESTIONS = [
   'summarise the documents in this folder',
@@ -40,6 +48,8 @@ const SUGGESTION_ICON: Record<string, LucideIcon> = {
   'what did we work on last week?': History,
   'find the failing test here and fix it': Bug,
   'search the web for … and cite what you find': Globe,
+  'explain how … works in this repo': TextSearch,
+  'review my uncommitted changes': FileDiff,
   'summarise the documents in this folder': FileText,
   'proofread … and keep it in my voice': SpellCheck,
   'research … and write it up with sources': BookOpenText,
@@ -54,8 +64,9 @@ export function suggestionIcon(text: string): LucideIcon {
   return SUGGESTION_ICON[text] ?? MessageSquare;
 }
 
-/** The prompts a mode suggests: work mode's own, and the general four for every other mode or none. */
+/** The prompts a mode suggests: code's and work's own, and the general four for every other mode or none. */
 export function suggestionsFor(mode?: string): string[] {
+  if (mode === 'code') return CODE_SUGGESTIONS;
   return mode === 'work' ? WORK_SUGGESTIONS : SUGGESTIONS;
 }
 

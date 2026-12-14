@@ -3,7 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
-import { EmptyConversation, SUGGESTIONS, SuggestionChips, Suggestions, suggestionsFor } from '../web/src/views/Brand';
+import {
+  CODE_SUGGESTIONS,
+  EmptyConversation,
+  SUGGESTIONS,
+  SuggestionChips,
+  Suggestions,
+  suggestionsFor,
+  WORK_SUGGESTIONS,
+} from '../web/src/views/Brand';
 import { Conversation } from '../web/src/views/Conversation';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -30,7 +38,7 @@ describe('the empty conversation', () => {
     expect(card).toContain('code · qwen3-coder');
     expect(card).toContain('<bdi>/srv/projects/parser</bdi>');
     expect(card).toContain('Ask Quail something, or type / for commands.');
-    for (const text of SUGGESTIONS) expect(card).toContain(text);
+    for (const text of CODE_SUGGESTIONS) expect(card).toContain(text);
     expect(badNesting(card)).toEqual([]);
   });
 
@@ -47,18 +55,38 @@ describe('the empty conversation', () => {
 });
 
 describe('the suggestions', () => {
-  it('are the four prompts in order, as buttons in a labelled list', () => {
+  it('are the general prompts in order, as buttons in a labelled list', () => {
     const out = html(createElement(Suggestions, { onPick: () => {} }));
     expect(out).toMatch(/<ul aria-label="Suggested prompts"/);
     const labels = [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
     expect(labels).toEqual(SUGGESTIONS);
-    expect(SUGGESTIONS).toHaveLength(4);
+    expect(SUGGESTIONS).toEqual([
+      'what did we work on last week?',
+      'search the web for … and cite what you find',
+      '/resume',
+    ]);
     expect(out).not.toContain('aria-disabled');
+  });
+
+  it('gives Code its own prompts, as Work has, and every other mode the general ones', () => {
+    expect(CODE_SUGGESTIONS.slice(0, 3)).toEqual([
+      'find the failing test here and fix it',
+      'explain how … works in this repo',
+      'review my uncommitted changes',
+    ]);
+    expect(suggestionsFor('code')).toBe(CODE_SUGGESTIONS);
+    expect(suggestionsFor('work')).toBe(WORK_SUGGESTIONS);
+    for (const mode of [undefined, 'chat', 'ask']) expect(suggestionsFor(mode), mode).toBe(SUGGESTIONS);
+    // Code's prompts are about the code in front of it: none asks for last week or a web search.
+    expect(CODE_SUGGESTIONS).not.toContain('what did we work on last week?');
+    expect(CODE_SUGGESTIONS).not.toContain('search the web for … and cite what you find');
+    // Chat has no files, so fixing a failing test is Code's alone.
+    expect(SUGGESTIONS).not.toContain('find the failing test here and fix it');
   });
 
   it('can be disabled all at once', () => {
     const out = html(createElement(Suggestions, { onPick: () => {}, disabled: true }));
-    expect(count(out, '<button type="button" aria-disabled="true"')).toBe(4);
+    expect(count(out, '<button type="button" aria-disabled="true"')).toBe(SUGGESTIONS.length);
   });
 });
 
