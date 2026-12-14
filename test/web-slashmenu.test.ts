@@ -5,6 +5,7 @@ import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { holdFocus } from '../web/src/composer';
 import {
   commandHint,
+  commandMenu,
   gapBetween,
   menuPlacement,
   offeredCommands,
@@ -28,7 +29,7 @@ const menu = (o: Partial<Parameters<typeof ComposerMenu>[0]> = {}) =>
     createElement(ComposerMenu, {
       id: 'm',
       label: 'Commands',
-      rows: ROWS,
+      sections: [{ rows: ROWS }],
       selected: 1,
       onHover: () => {},
       onPick: () => {},
@@ -163,6 +164,89 @@ describe("the words beside each command, the web's own", () => {
   });
 });
 
+describe('the order of the slash menu', () => {
+  const headings = (typed: string, place: 'home' | 'conversation') =>
+    commandMenu(ALL, typed, place).map((s) => s.heading);
+  const rowsUnder = (heading: string, place: 'home' | 'conversation') =>
+    commandMenu(ALL, '/', place)
+      .find((s) => s.heading === heading)
+      ?.rows.map((r) => r.label);
+
+  it('groups every command under a small heading when only / is typed: modes, the model, this conversation, help', () => {
+    expect(headings('/', 'conversation')).toEqual([
+      'Modes',
+      'Model',
+      'This conversation',
+      'Approvals',
+      'Tools and memory',
+      'Settings',
+      'Help',
+    ]);
+    expect(rowsUnder('Modes', 'conversation')).toEqual(['/code', '/work', '/chat']);
+    expect(rowsUnder('Model', 'conversation')).toEqual(['/model', '/connect', '/heavy', '/think', '/web', '/say']);
+    expect(rowsUnder('Approvals', 'conversation')).toEqual(['/auto', '/plan', '/permissions', '/trust']);
+    expect(rowsUnder('Help', 'conversation')).toEqual(['/help', '/doctor']);
+    // Within a heading the web sets its own order: going back over the conversation first, where the terminal starts
+    // with /output and /jobs.
+    expect(rowsUnder('This conversation', 'conversation')?.slice(0, 3)).toEqual(['/retry', '/edit', '/delete']);
+  });
+
+  it('lists every command it offers once, under one heading', () => {
+    for (const place of ['home', 'conversation'] as const) {
+      const listed = commandMenu(ALL, '/', place).flatMap((s) => s.rows.map((r) => r.label));
+      expect([...listed].sort(), place).toEqual(names(offeredCommands(ALL, place)).sort());
+    }
+  });
+
+  it('leaves out on home a heading with nothing under it', () => {
+    expect(headings('/', 'home')).toEqual([
+      'Modes',
+      'Model',
+      'The new conversation',
+      'Approvals',
+      'Tools and memory',
+      'Settings',
+      'Help',
+    ]);
+  });
+
+  it('heads home’s commands for a conversation as the one a line starts, since there is none yet', () => {
+    expect(rowsUnder('The new conversation', 'home')).toEqual(['/rename', '/context']);
+    expect(headings('/', 'conversation')).not.toContain('The new conversation');
+  });
+
+  it('shows the matches alone, with no headings, once a name is being typed', () => {
+    const typed = commandMenu(ALL, '/co', 'conversation');
+    expect(typed).toHaveLength(1);
+    expect(typed[0].heading).toBeUndefined();
+    expect(typed[0].rows.map((r) => r.label)).toEqual([
+      '/code',
+      '/connect',
+      '/compact',
+      '/context',
+      '/copy',
+      '/config',
+    ]);
+    expect(commandMenu(ALL, '/zz', 'conversation')).toEqual([]);
+  });
+
+  it('gives each row the line to put in the box and the words for where the composer is', () => {
+    const [code] = commandMenu(ALL, '/cod', 'home')[0].rows;
+    expect(code).toEqual({
+      value: '/code ',
+      label: '/code',
+      hint: 'Start in code mode: edit files and run commands.',
+    });
+  });
+
+  it('puts a command it has no heading for under More, before Help', () => {
+    const added = { name: '/brew', aliases: [], help: 'make tea' };
+    const menu = commandMenu([...ALL, added], '/', 'home');
+    expect(menu.map((s) => s.heading).slice(-2)).toEqual(['More', 'Help']);
+    expect(menu.find((s) => s.heading === 'More')?.rows.map((r) => r.label)).toEqual(['/brew']);
+  });
+});
+
 describe('the room the menu floats in', () => {
   it('runs from the box to the nearest edge of the window or of a scrolling area round it', () => {
     const box = { top: 500, bottom: 560 };
@@ -272,7 +356,7 @@ describe("the composer's menu", () => {
     const tree = ComposerMenu({
       id: 'm',
       label: 'Commands',
-      rows: ROWS,
+      sections: [{ rows: ROWS }],
       selected: 0,
       onHover: (i) => hovered.push(i),
       onPick: (row) => picked.push(row.label),
@@ -286,6 +370,48 @@ describe("the composer's menu", () => {
     (options[0].props.onMouseMove as () => void)();
     expect(picked).toEqual(['/model']);
     expect(hovered).toEqual([1]);
+  });
+});
+
+describe("the composer's menu under headings", () => {
+  const sections = [
+    { heading: 'Modes', rows: ROWS.slice(1, 2) },
+    { heading: 'Help', rows: [ROWS[0], ROWS[2]] },
+  ];
+
+  it('holds each heading’s rows in a group the heading names, which a screen reader hears as it enters', () => {
+    const html = menu({ sections, selected: 2 });
+    const groups = html.match(/<div role="group" aria-labelledby="[^"]+">/g) ?? [];
+    expect(groups).toEqual(['<div role="group" aria-labelledby="m-h0">', '<div role="group" aria-labelledby="m-h1">']);
+    // The heading names the group, and is not read again as a row of the list.
+    expect(html).toContain('<div id="m-h0" class="menu-heading" aria-hidden="true">Modes</div>');
+    expect(html).toContain('<div id="m-h1" class="menu-heading" aria-hidden="true">Help</div>');
+  });
+
+  it('counts the rows straight through the groups, so the arrows and the ids run on past a heading', () => {
+    const html = menu({ sections, selected: 2 });
+    const options = html.match(/<div[^>]*role="option"[^>]*>/g) ?? [];
+    expect(options.map((o) => o.match(/id="([^"]+)"/)?.[1])).toEqual(['m-0', 'm-1', 'm-2']);
+    expect(options[2]).toContain('aria-selected="true"');
+    expect(html.indexOf('/code')).toBeLessThan(html.indexOf('/help'));
+  });
+
+  it('picks and highlights by the place in the whole list', () => {
+    const hovered: number[] = [];
+    const picked: string[] = [];
+    const tree = ComposerMenu({
+      id: 'm',
+      label: 'Commands',
+      sections,
+      selected: 0,
+      onHover: (i) => hovered.push(i),
+      onPick: (row) => picked.push(row.label),
+    });
+    const options = elements(tree).filter((e) => e.props.role === 'option');
+    (options[2].props.onMouseMove as () => void)();
+    (options[1].props.onClick as () => void)();
+    expect(hovered).toEqual([2]);
+    expect(picked).toEqual(['/help']);
   });
 });
 

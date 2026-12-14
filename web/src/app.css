@@ -3967,6 +3967,20 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/*
+ * A heading over a group of commands (Modes, Model, This conversation…), shown while only / is typed: small and
+ * muted, in line with the names under it, with room above it to part it from the group before. It is not a row, so
+ * the pointer over it is the plain one.
+ */
+.menu-heading {
+  padding-block: var(--spacing-2) var(--spacing-1);
+  padding-inline: var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-medium);
+  cursor: default;
+}
+
 /* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
 .menu-selected {
   background-color: var(--color-overlay-pressed);

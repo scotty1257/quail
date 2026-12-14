@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * The composer's menu in a running page: React's client renderer on a fake document, with an engine whose answers the
@@ -133,6 +133,41 @@ describe("the composer's menu in the page", () => {
     expect(watched.view.size).toBe(0);
   });
 
+  it('scrolls itself to the highlighted row, and to its heading with a group’s first row, never the page', async () => {
+    const intoView = vi.fn();
+    Object.assign(FakeNode.prototype, { scrollIntoView: intoView });
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/');
+    // Lay the menu out: 40px of it shows, from 100px down the window. Each group is 32px, a 12px heading then a row.
+    const menu = p.box.ownerDocument?.querySelector('.menu');
+    if (!menu) throw new Error('no menu');
+    const scrolled = menu as unknown as { scrollTop: number; clientHeight: number };
+    Object.assign(menu, { scrollTop: 0, clientHeight: 40 });
+    const at = (node: FakeNode, y: number, height: number) => {
+      Object.assign(node, {
+        getBoundingClientRect: () => {
+          const top = 100 + y - scrolled.scrollTop;
+          return { top, bottom: top + height, height };
+        },
+      });
+    };
+    Object.assign(menu, { getBoundingClientRect: () => ({ top: 100, bottom: 140, height: 40 }) });
+    for (const [i, group] of menu.querySelectorAll('[role="group"]').entries()) at(group, 32 * i, 32);
+    for (const [i, row] of p.options().entries()) at(row, 32 * i + 12, 20);
+    expect(p.options().map((o) => o.textContent?.slice(0, 5))).toEqual(['/code', '/mode', '/help']);
+    await p.key('ArrowDown');
+    // /model's group runs 32 to 64: its foot comes into view.
+    expect(scrolled.scrollTop).toBe(24);
+    await p.key('ArrowDown');
+    expect(scrolled.scrollTop).toBe(56);
+    await p.key('ArrowUp');
+    // Back up to /model: the menu shows its heading too, not the row alone.
+    expect(scrolled.scrollTop).toBe(32);
+    expect(intoView).not.toHaveBeenCalled();
+    Reflect.deleteProperty(FakeNode.prototype, 'scrollIntoView');
+  });
+
   it('closes when the box loses the focus, and comes back with it', async () => {
     const p = await page();
     await p.focus(p.box);
@@ -148,10 +183,12 @@ describe("the composer's menu in the page", () => {
     const p = await page();
     await p.focus(p.box);
     await p.type('/');
-    await p.focus(p.options()[2]);
+    const model = p.options().find((o) => o.textContent?.startsWith('/model'));
+    if (!model) throw new Error('no /model row');
+    await p.focus(model);
     expect(p.listbox()).not.toBeNull();
     await act(async () => {
-      p.options()[2].dispatchEvent(new FakeEvent('click', {}));
+      model.dispatchEvent(new FakeEvent('click', {}));
     });
     expect(p.box.value).toBe('/model ');
     expect(p.listbox()).toBeNull();

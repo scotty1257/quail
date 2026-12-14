@@ -1315,6 +1315,24 @@ describe('the browser stylesheet', () => {
     expect(declared('.menu-hint', 'color')).toBe('var(--color-text-secondary)');
   });
 
+  it("heads each group of the composer's menu with a small muted heading, in line with the names under it", () => {
+    expect(declared('.menu-heading', 'color')).toBe('var(--color-text-secondary)');
+    expect(declared('.menu-heading', 'font-size')).toBe('var(--text-supporting-size)');
+    expect(declared('.menu-heading', 'font-weight')).toBe('var(--font-weight-medium)');
+    expect(declared('.menu-heading', 'padding-inline')).toBe(declared('.menu-option', 'padding-inline'));
+    // A heading is not a row: it takes no highlight and no press.
+    expect(declared('.menu-heading', 'cursor')).toBe('default');
+  });
+
+  it("leaves the scrolling of the composer's menu to the menu itself, so the page under it never moves", () => {
+    // The menu scrolls to the highlighted row, and to its heading with a group's first row, by setting its own scroll
+    // position (scrollToShow). A scroll margin on a row would only matter to scrollIntoView, which scrolled the
+    // transcript under the floating menu on every keystroke.
+    const menuRules = rulesOf(CSS).filter((r) => r.selectors.some((s) => /\.menu(-[\w-]+)?(?![\w-])/.test(s)));
+    expect(menuRules.length).toBeGreaterThan(0);
+    expect(menuRules.flatMap((r) => decls(r.body)).filter(([p]) => p.startsWith('scroll-margin'))).toEqual([]);
+  });
+
   it("moves a list's highlight to the new row smoothly, in Covey's selected fill", () => {
     // [the rows, the highlighted row]. The menus' and pickers' highlight follows the pointer, so it keeps Astryx's
     // own quick change: stepped in, it trailed the pointer.

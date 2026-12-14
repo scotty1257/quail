@@ -21,7 +21,6 @@ import { type Attachment, attachmentFrom, dataUrl, imageRoom, type Picture } fro
 import {
   type CommandEntry,
   type ComposerTarget,
-  commandMatches,
   composerKey,
   composerPlaceholder,
   deliverLine,
@@ -35,13 +34,13 @@ import type { Connection } from '../connection';
 import { filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import {
-  commandHint,
+  commandMenu,
   type Edges,
   gapBetween,
   type MenuPlacement,
   type MenuRow,
+  type MenuSection,
   menuPlacement,
-  offeredCommands,
   roomAround,
   scrollToShow,
 } from '../slashmenu';
@@ -187,27 +186,34 @@ export const sendDip = (sends: number): 'a' | 'b' | undefined => (sends === 0 ? 
 /** The id of the menu's row `i`, which the message box names as the highlighted one. */
 const optionId = (menuId: string, i: number) => `${menuId}-${i}`;
 
+/** Where each section's rows start in the whole list, which the highlight and the ids count through. */
+const sectionStarts = (sections: MenuSection[]) =>
+  sections.map((_, s) => sections.slice(0, s).reduce((n, section) => n + section.rows.length, 0));
+
 /**
  * The composer's menu, of commands or of paths. It floats over the page beside the message box, on the side and in
  * the room menuPlacement gave it, so opening it moves nothing on the page. It is a listbox the box drives: the keys
  * stay in the box, which names the highlighted row with aria-activedescendant, and a row is chosen by Enter or Tab
  * there or by a press. A press never takes the focus from the box (holdFocus), and the pointer moves the highlight as
- * the arrows do. The menu's pixel corners would clip a shadow of its own, so its wrapper casts it.
+ * the arrows do. A section with a heading is a group the heading names (the whole list of commands, by kind); the
+ * rows are counted straight through the sections. The menu's pixel corners would clip a shadow of its own, so its
+ * wrapper casts it.
  */
 export function ComposerMenu({
   id,
   label,
-  rows,
+  sections,
   selected,
   placement,
   menuRef,
   onHover,
   onPick,
 }: {
-  /** The listbox's id; a row's is this, a dash and its place in the list. */
+  /** The listbox's id; a row's is this, a dash and its place in the whole list, and a heading's has an h. */
   id: string;
   label: string;
-  rows: MenuRow[];
+  sections: MenuSection[];
+  /** The highlighted row's place in the whole list. */
   selected: number;
   /** Where it floats: above the box, with no room of its own, until it has been measured. */
   placement?: MenuPlacement;
@@ -216,26 +222,41 @@ export function ComposerMenu({
   onPick: (row: MenuRow) => void;
 }): ReactNode {
   const room = placement ? ({ '--menu-room': `${placement.room}px` } as CSSProperties) : undefined;
+  const starts = sectionStarts(sections);
+  const option = (row: MenuRow, i: number) => (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the message box's, which names this row with aria-activedescendant.
+    <div
+      key={row.label}
+      id={optionId(id, i)}
+      role="option"
+      tabIndex={-1}
+      aria-selected={i === selected}
+      className={i === selected ? 'menu-option menu-selected' : 'menu-option'}
+      onClick={() => onPick(row)}
+      onMouseMove={() => i !== selected && onHover(i)}
+    >
+      <span className="menu-name">{row.label}</span>
+      {row.hint && <span className="menu-hint">{row.hint}</span>}
+    </div>
+  );
   return (
     <div className="menu-lift" data-side={placement?.side ?? 'above'} style={room}>
       <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
         <div role="listbox" id={id} aria-label={label}>
-          {rows.map((row, i) => (
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the message box's, which names this row with aria-activedescendant.
-            <div
-              key={row.label}
-              id={optionId(id, i)}
-              role="option"
-              tabIndex={-1}
-              aria-selected={i === selected}
-              className={i === selected ? 'menu-option menu-selected' : 'menu-option'}
-              onClick={() => onPick(row)}
-              onMouseMove={() => i !== selected && onHover(i)}
-            >
-              <span className="menu-name">{row.label}</span>
-              {row.hint && <span className="menu-hint">{row.hint}</span>}
-            </div>
-          ))}
+          {sections.map((section, s) => {
+            const rows = section.rows.map((row, r) => option(row, starts[s] + r));
+            if (!section.heading) return rows;
+            // The heading names its group, and is hidden so it is not read again as a row of the list.
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: a group of a listbox's options, which a fieldset is not.
+              <div key={section.heading} role="group" aria-labelledby={`${id}-h${s}`}>
+                <div id={`${id}-h${s}`} className="menu-heading" aria-hidden="true">
+                  {section.heading}
+                </div>
+                {rows}
+              </div>
+            );
+          })}
         </div>
       </Card>
     </div>
@@ -319,7 +340,9 @@ export function Composer({
   const viewed = attached.find((a) => a.id === viewing);
   const drawer = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<'none' | 'commands' | 'files'>('none');
-  const [suggestions, setSuggestions] = useState<MenuRow[]>([]);
+  const [sections, setSections] = useState<MenuSection[]>([]);
+  /** The menu's rows in order, through every section: what the arrows move through and Enter picks from. */
+  const suggestions = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
   const [selected, setSelected] = useState(0);
   const menuId = useId();
   /** The composer, which the menu floats from: above it, over the page, or below it. */
@@ -394,15 +417,21 @@ export function Composer({
     onDraftChange?.(text, images);
   }, [text, images, onDraftChange]);
 
-  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view. The menu scrolls
-  // itself (scrollToShow): scrollIntoView would scroll the page under the floating menu as well.
+  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view, with its group's
+  // heading when it is the group's first row. The menu scrolls itself (scrollToShow): scrollIntoView would scroll the
+  // page under the floating menu as well.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection, the list or the room.
   useEffect(() => {
     const list = menuRef.current;
     const row = list?.querySelector<HTMLElement>('.menu-selected');
     if (!list || !row) return;
-    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
-    const span = { top, bottom: top + row.getBoundingClientRect().height };
+    const group = row.closest<HTMLElement>('[role="group"]');
+    const from = group?.querySelector('[role="option"]') === row ? group : row;
+    const origin = list.getBoundingClientRect().top - list.scrollTop;
+    const span = {
+      top: from.getBoundingClientRect().top - origin,
+      bottom: row.getBoundingClientRect().bottom - origin,
+    };
     const pad = Number.parseFloat(window.getComputedStyle(list).paddingTop) || 0;
     list.scrollTop = scrollToShow(span, { scrollTop: list.scrollTop, height: list.clientHeight }, pad);
   }, [selected, suggestions, placement]);
@@ -462,13 +491,12 @@ export function Composer({
   async function updateMenu(value: string, caret: number) {
     const look = ++looks.current;
     if (value.startsWith('/') && !value.includes(' ')) {
-      const place = sessionId ? 'conversation' : 'home';
       const all = await commands(connection);
       if (look !== looks.current) return;
       if (!boxFocused()) return setMenu('none');
-      const list = commandMatches(offeredCommands(all, place), value);
-      setMenu(list.length ? 'commands' : 'none');
-      setSuggestions(list.map((c) => ({ value: `${c.name} `, label: c.name, hint: commandHint(c, place) })));
+      const found = commandMenu(all, value, sessionId ? 'conversation' : 'home');
+      setMenu(found.length ? 'commands' : 'none');
+      setSections(found);
       setSelected(0);
       return;
     }
@@ -479,11 +507,10 @@ export function Composer({
     if (!boxFocused()) return setMenu('none');
     const paths = (r?.paths as string[] | undefined) ?? [];
     setMenu(paths.length ? 'files' : 'none');
-    setSuggestions(
-      paths
-        .slice(0, 12)
-        .map((p) => ({ value: `${value.slice(0, mention.start)}@${p}${p.endsWith('/') ? '' : ' '}`, label: p })),
-    );
+    const rows = paths
+      .slice(0, 12)
+      .map((p) => ({ value: `${value.slice(0, mention.start)}@${p}${p.endsWith('/') ? '' : ' '}`, label: p }));
+    setSections([{ rows }]);
     setSelected(0);
   }
 
@@ -596,7 +623,7 @@ export function Composer({
         <ComposerMenu
           id={menuId}
           label={menu === 'commands' ? 'Commands' : 'Files'}
-          rows={suggestions}
+          sections={sections}
           selected={selected}
           placement={placement}
           menuRef={menuRef}

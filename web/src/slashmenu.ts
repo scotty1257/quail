@@ -1,9 +1,10 @@
 /**
  * The composer's menus, the slash commands and the @ paths, as pure logic the tests call without a browser: which
- * commands it offers where, where the menu floats and how tall it may grow. Composer.tsx draws it.
+ * commands it offers where, in what order and with what words, where the menu floats and how tall it may grow.
+ * Composer.tsx draws it.
  */
 
-import type { CommandEntry } from './composer';
+import { type CommandEntry, commandMatches } from './composer';
 
 /** Where the composer is: on home, before a conversation exists, or in one. */
 export type MenuPlace = 'home' | 'conversation';
@@ -45,80 +46,145 @@ export function offeredCommands(list: CommandEntry[], place: MenuPlace): Command
 }
 
 /**
- * What a command does in the web, as its row in the menu says it: a sentence for a conversation (`here`), and one for
- * home where it differs (`home`), since a line sent from home starts a conversation with it.
+ * The headings the slash menu groups its commands under, in the order it shows them. More holds a command the web has
+ * no place for (one the engine added since), so Help stays last.
  */
-interface Description {
+const GROUPS = [
+  'Modes',
+  'Model',
+  'This conversation',
+  'Approvals',
+  'Tools and memory',
+  'Settings',
+  'More',
+  'Help',
+] as const;
+
+type Group = (typeof GROUPS)[number];
+
+/**
+ * A command as the web's menu shows it: the heading it goes under, and what it does in the web, as a sentence for a
+ * conversation (`here`) and one for home where that differs (`home`), since a line sent from home starts a
+ * conversation with it.
+ */
+interface WebCommand {
+  group: Group;
   here: string;
   home?: string;
 }
 
 /**
- * The web's words for each command: sentences in sentence case that say what it does here, in place of the terminal's
- * help, which is written for a prompt (lower case, with arguments to type such as `/model save`). A command missing
- * from this list shows the terminal's help; the tests list any that are.
+ * The web's place and words for each command, in the order the grouped menu shows them. The words are sentences in
+ * sentence case that say what the command does here, in place of the terminal's help, which is written for a prompt
+ * (lower case, with arguments to type such as `/model save`). A command missing from this list goes under More with
+ * the terminal's help; the tests list any that are.
  */
-const DESCRIPTIONS: Record<string, Description> = {
-  '/help': { here: 'Show commands and shortcuts.' },
+const WEB_COMMANDS: Record<string, WebCommand> = {
   '/code': {
+    group: 'Modes',
     here: 'Switch to code mode: edit files and run commands.',
     home: 'Start in code mode: edit files and run commands.',
   },
   '/work': {
+    group: 'Modes',
     here: 'Switch to work mode: documents and research in a folder.',
     home: 'Start in work mode: documents and research in a folder.',
   },
   '/chat': {
+    group: 'Modes',
     here: 'Switch to chat mode, the personal assistant.',
     home: 'Start in chat mode, the personal assistant.',
   },
-  '/model': { here: 'Switch this conversation to another model.', home: 'Pick the model to start on.' },
-  '/connect': { here: 'Connect a hosted provider with its API key.' },
+  '/model': { group: 'Model', here: 'Switch this conversation to another model.', home: 'Pick the model to start on.' },
+  '/connect': { group: 'Model', here: 'Connect a hosted provider with its API key.' },
   '/heavy': {
+    group: 'Model',
     here: 'Turn the heavy model for hard problems on or off.',
     home: 'Start on the heavy model, for hard problems.',
   },
-  '/think': { here: 'Turn the model’s thinking on or off.' },
-  '/output': { here: 'Show the last tool’s whole output.' },
-  '/auto': { here: 'Turn auto mode on or off: edits and commands run without asking.' },
-  '/plan': { here: 'Turn plan mode on or off: read-only until you approve a plan.' },
-  '/agents': { here: 'List the subagents Quail can hand work to.' },
-  '/mcp': { here: 'List the MCP servers and their tools.' },
-  '/jobs': { here: 'Show the background commands and their output.' },
-  '/permissions': { here: 'Show the permission rules, hooks and checks.' },
-  '/trust': { here: 'Trust this project’s own settings, commands and language servers.' },
-  '/web': { here: 'Change when Quail searches the web: off, auto or always.' },
-  '/say': { here: 'Turn reading answers aloud on or off.' },
-  '/retry': { here: 'Run your last message again, undoing its answer first.' },
-  '/edit': { here: 'Put a message you sent back in the box to change and send again.' },
-  '/delete': { here: 'Delete a message you sent, its answer and everything after it.' },
-  '/rewind': { here: 'Restore the files and the conversation to an earlier turn.' },
-  '/undo': { here: 'Undo the last file change.' },
-  '/diff': { here: 'Show what this conversation changed in the files.' },
-  '/clear': { here: 'Clear this conversation and start afresh.' },
-  '/compact': { here: 'Summarize the conversation to free up context.' },
-  '/perf': { here: 'Show cache reuse, prefill and decode speed for this conversation.' },
+  '/think': { group: 'Model', here: 'Turn the model’s thinking on or off.' },
+  '/web': { group: 'Model', here: 'Change when Quail searches the web: off, auto or always.' },
+  '/say': { group: 'Model', here: 'Turn reading answers aloud on or off.' },
+  '/retry': { group: 'This conversation', here: 'Run your last message again, undoing its answer first.' },
+  '/edit': { group: 'This conversation', here: 'Put a message you sent back in the box to change and send again.' },
+  '/delete': { group: 'This conversation', here: 'Delete a message you sent, its answer and everything after it.' },
+  '/rewind': { group: 'This conversation', here: 'Restore the files and the conversation to an earlier turn.' },
+  '/undo': { group: 'This conversation', here: 'Undo the last file change.' },
+  '/diff': { group: 'This conversation', here: 'Show what this conversation changed in the files.' },
+  '/output': { group: 'This conversation', here: 'Show the last tool’s whole output.' },
+  '/copy': { group: 'This conversation', here: 'Copy the last answer.' },
+  '/export': { group: 'This conversation', here: 'Download this conversation as Markdown or a web page.' },
+  '/rename': {
+    group: 'This conversation',
+    here: 'Rename this conversation.',
+    home: 'Name the conversation this message starts.',
+  },
+  '/compact': { group: 'This conversation', here: 'Summarize the conversation to free up context.' },
+  '/clear': { group: 'This conversation', here: 'Clear this conversation and start afresh.' },
   '/context': {
+    group: 'This conversation',
     here: 'Show where the context goes: prompt, tools, messages and results.',
     home: 'Show how much context the prompt and tools take before you start.',
   },
-  '/rename': { here: 'Rename this conversation.', home: 'Name the conversation this message starts.' },
-  '/copy': { here: 'Copy the last answer.' },
-  '/export': { here: 'Download this conversation as Markdown or a web page.' },
-  '/memory': { here: 'See, search and edit what Quail remembers.' },
-  '/todos': { here: 'Show your open todos.' },
-  '/config': { here: 'Show where the config files are.' },
-  '/settings': { here: 'Open Settings: models, approvals, interface and voice.' },
-  '/view3d': { here: 'Open a 3D part for Quail to look at.' },
-  '/doctor': { here: 'Check the model server, models, config, git and sandbox.' },
-  '/exit': { here: 'Leave this conversation and go home.' },
+  '/perf': { group: 'This conversation', here: 'Show cache reuse, prefill and decode speed for this conversation.' },
+  '/jobs': { group: 'This conversation', here: 'Show the background commands and their output.' },
+  '/exit': { group: 'This conversation', here: 'Leave this conversation and go home.' },
+  '/auto': { group: 'Approvals', here: 'Turn auto mode on or off: edits and commands run without asking.' },
+  '/plan': { group: 'Approvals', here: 'Turn plan mode on or off: read-only until you approve a plan.' },
+  '/permissions': { group: 'Approvals', here: 'Show the permission rules, hooks and checks.' },
+  '/trust': { group: 'Approvals', here: 'Trust this project’s own settings, commands and language servers.' },
+  '/agents': { group: 'Tools and memory', here: 'List the subagents Quail can hand work to.' },
+  '/mcp': { group: 'Tools and memory', here: 'List the MCP servers and their tools.' },
+  '/view3d': { group: 'Tools and memory', here: 'Open a 3D part for Quail to look at.' },
+  '/memory': { group: 'Tools and memory', here: 'See, search and edit what Quail remembers.' },
+  '/todos': { group: 'Tools and memory', here: 'Show your open todos.' },
+  '/settings': { group: 'Settings', here: 'Open Settings: models, approvals, interface and voice.' },
+  '/config': { group: 'Settings', here: 'Show where the config files are.' },
+  '/help': { group: 'Help', here: 'Show commands and shortcuts.' },
+  '/doctor': { group: 'Help', here: 'Check the model server, models, config, git and sandbox.' },
 };
 
 /** The words beside a command in the menu: the web's own for `place`, or the terminal's help when it has none. */
 export function commandHint(c: CommandEntry, place: MenuPlace): string {
-  const words = DESCRIPTIONS[c.name];
-  if (!words) return c.help;
-  return (place === 'home' && words.home) || words.here;
+  const web = WEB_COMMANDS[c.name];
+  if (!web) return c.help;
+  return (place === 'home' && web.home) || web.here;
+}
+
+/** A run of the menu's rows, under a heading or under none. */
+export interface MenuSection {
+  heading?: string;
+  rows: MenuRow[];
+}
+
+/**
+ * A heading as `place` shows it. On home there is no conversation yet, so the commands for one (/context, /rename)
+ * go under the conversation a line starts.
+ */
+function headingIn(group: Group, place: MenuPlace): string {
+  return place === 'home' && group === 'This conversation' ? 'The new conversation' : group;
+}
+
+/** Where a command sits in the grouped menu: its place in WEB_COMMANDS, after all of them when it has none. */
+const ORDER = new Map(Object.keys(WEB_COMMANDS).map((name, i) => [name, i]));
+const placeOf = (c: CommandEntry) => ORDER.get(c.name) ?? ORDER.size;
+
+/**
+ * The slash menu for what has been typed, in `place`. With only `/`, every command offered there, under its heading
+ * (Modes, Model, This conversation, … Help; see headingIn) in the web's order, a heading with nothing under it left
+ * out. Once a name is being typed, the matches alone, with no headings, in the engine's order; nothing when none
+ * match.
+ */
+export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
+  const matches = commandMatches(offeredCommands(list, place), typed);
+  const row = (c: CommandEntry): MenuRow => ({ value: `${c.name} `, label: c.name, hint: commandHint(c, place) });
+  if (typed !== '/') return matches.length ? [{ rows: matches.map(row) }] : [];
+  const groupOf = (c: CommandEntry): Group => WEB_COMMANDS[c.name]?.group ?? 'More';
+  const ordered = [...matches].sort((a, b) => placeOf(a) - placeOf(b));
+  return GROUPS.map((group) => ({
+    heading: headingIn(group, place),
+    rows: ordered.filter((c) => groupOf(c) === group).map(row),
+  })).filter((s) => s.rows.length > 0);
 }
 
 /** A row of the composer's menu: what choosing it puts in the box, the name it shows, and the words after the name. */
