@@ -22,10 +22,24 @@ const isButtonAnswer = (answer: string): answer is ButtonAnswer =>
 const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
 
 /**
- * The answers for an approval: exactly the ones its frame offered, labelled as the terminal labels them
- * (src/interaction/approvals.ts) so the two never word a grant differently, and in the terminal's order, No last.
- * An answer the frame offers that the page can't reconstruct (a sandbox rerun's grant: the page has no sandbox
- * details) keeps its place before No.
+ * How the terminal words each answer, for one whose label the page can't rebuild: the detail the frame doesn't carry
+ * is left out. Today that is a sandbox rerun's "always", which approvalChoices can't rebuild without the sandbox's
+ * details: the terminal names the prefix it remembers there (`npm install -g`), and the frame doesn't send it.
+ */
+const TERMINAL_WORDING: Record<ButtonAnswer, string> = {
+  yes: 'Yes',
+  always: "Yes, and don't ask again for commands starting the same way this session",
+  project: 'Yes, and always allow this in this project',
+  edit: 'Edit the command first',
+  feedback: 'No, tell Quail what to do instead',
+  no: 'No',
+};
+
+/**
+ * The answers for an approval: exactly the ones its frame offered, in the frame's order, which is the terminal's
+ * (acceptedAnswers), with No last. Each is labelled as the terminal labels it (src/interaction/approvals.ts) so the two
+ * never word a grant differently; one the page can't rebuild gets the terminal's wording without the missing detail
+ * (TERMINAL_WORDING), never its bare name.
  */
 export function approvalButtons(block: Approval): ApprovalButton[] {
   const choices = approvalChoices({
@@ -35,14 +49,12 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
     rule: block.rule,
   });
   const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
-  labels.set('no', 'No');
-  labels.set('edit', 'Edit the command first');
-  labels.set('feedback', webName(labels.get('feedback') ?? 'No, tell Quail what to do instead'));
-  const order = new Set<string>([...choices.map((c) => c.answer), ...block.choices.filter((a) => a !== 'no'), 'no']);
-  return [...order]
-    .filter((a) => block.choices.includes(a))
-    .filter(isButtonAnswer)
-    .map((answer) => ({ answer, label: labels.get(answer) ?? answer }));
+  labels.set('no', TERMINAL_WORDING.no);
+  labels.set('edit', TERMINAL_WORDING.edit);
+  labels.set('feedback', webName(labels.get('feedback') ?? TERMINAL_WORDING.feedback));
+  const offered = [...new Set(block.choices)].filter(isButtonAnswer);
+  const order = [...offered.filter((a) => a !== 'no'), ...offered.filter((a) => a === 'no')];
+  return order.map((answer) => ({ answer, label: labels.get(answer) ?? TERMINAL_WORDING[answer] }));
 }
 
 /**

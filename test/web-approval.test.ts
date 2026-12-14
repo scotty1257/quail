@@ -64,19 +64,44 @@ describe('the approval card', () => {
     expect(plan[0]?.label).toBe('Yes, and auto-approve edits');
   });
 
-  it('keeps an answer the frame offers that the page cannot reconstruct, before No', () => {
-    // The sandbox's rerun offers "always" for a command with a reason; the page, which has no sandbox details, would
-    // list no grant for it. The frame decides what is offered, so the answer stays.
+  it('lists the answers in the frame’s order, which is the terminal’s, with No last', () => {
+    // The engine sends its choices in the terminal's order (acceptedAnswers); the page follows them, not its own guess.
+    const shuffled = approvalButtons(approval({ choices: ['always', 'yes', 'no', 'feedback'] }));
+    expect(shuffled.map((b) => b.answer)).toEqual(['always', 'yes', 'feedback', 'no']);
+    expect(shuffled[0]?.label).toBe("Yes, and don't ask again for run this session");
+    // An answer the page does not know is never offered.
+    expect(approvalButtons(approval({ choices: ['yes', 'later', 'no'] })).map((b) => b.answer)).toEqual(['yes', 'no']);
+  });
+
+  it('words a sandbox rerun’s answers as the terminal does, in its order', () => {
+    // The rerun offers "always" for a command with a reason, which the page can't rebuild: the frame carries no sandbox
+    // details. The terminal names the remembered prefix there; the frame doesn't send it, so the label leaves it out.
     const rerun = approvalButtons(
       approval({
+        label: 'npm install -g node-gyp',
         command: undefined,
         reason: 'it would run outside the sandbox',
         choices: ['yes', 'always', 'feedback', 'no'],
       }),
     );
-    expect(rerun.map((b) => b.answer)).toEqual(['yes', 'feedback', 'always', 'no']);
-    // An answer the page does not know is never offered.
-    expect(approvalButtons(approval({ choices: ['yes', 'later', 'no'] })).map((b) => b.answer)).toEqual(['yes', 'no']);
+    expect(rerun).toEqual([
+      { answer: 'yes', label: 'Yes' },
+      { answer: 'always', label: "Yes, and don't ask again for commands starting the same way this session" },
+      { answer: 'feedback', label: 'No, tell Quail what to do instead' },
+      { answer: 'no', label: 'No' },
+    ]);
+  });
+
+  it('never shows an answer as its bare word', () => {
+    const words = ['yes', 'always', 'project', 'edit', 'feedback', 'no'];
+    for (const tool of ['run_command', 'read_file', 'exit_plan']) {
+      const offered = approvalButtons(approval({ tool, reason: 'it reads a secret', choices: words }));
+      expect(
+        offered.map((b) => b.answer),
+        tool,
+      ).toEqual(words);
+      for (const b of offered) expect(b.label, `${tool} ${b.answer}`).toMatch(/^(Yes|No|Edit)\b/);
+    }
   });
 
   it('lists the answers numbered, with the bar on the first and the list one stop for Tab', () => {
