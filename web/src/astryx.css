@@ -284,16 +284,18 @@
   --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
-   * A conversation's mode, on its tag in the Conversations list: four of Covey's colours that read apart. Chat is the
-   * accent, code the chestnut flank (accent2, the keyword colour), work the rust of a command (RISK's exec) and ask
-   * the teal of the network, as its answers so often come from the web. The ok green is left out: it sits a few
-   * degrees from the teal. A tag is filled with its colour at --quail-mode-tint over the surface, and each colour
-   * reads at 4.5:1 or more on that fill in both themes, which test/web-sessions.test.ts measures.
+   * A conversation's mode, on its tag in the Conversations list: four of Covey's colours that read apart at a glance.
+   * Chat is the accent, code the rust of a command (RISK's exec), work the ok green and ask the amber of a change
+   * (RISK's write). Measured as distance in OKLab (ΔE × 100), the closest pair is code and ask, 9.7 apart in the light
+   * theme and 8.2 in the dark; every other pair is 11.6 or more. Left out: the chestnut flank (the keyword colour), 5.9
+   * from the rust and 5.7 from the amber in the light theme, too close to tell apart on a small tag, and the teal of
+   * the network, 2.4 from the green. A tag is filled with its colour at --quail-mode-tint over the surface, and each
+   * colour reads at 4.5:1 or more on that fill in both themes; test/web-sessions.test.ts measures both.
    */
   --quail-mode-chat: light-dark(#2f5288, #9ab6e0);
-  --quail-mode-code: light-dark(#9a4b2c, #d08a63);
-  --quail-mode-work: light-dark(#8f3320, #ec9a83);
-  --quail-mode-ask: light-dark(#2f6f5a, #8fcbb0);
+  --quail-mode-code: light-dark(#8f3320, #ec9a83);
+  --quail-mode-work: light-dark(#2f6f4a, #9fd1ae);
+  --quail-mode-ask: light-dark(#8a5a12, #e3b46a);
   --quail-mode-tint: 12%;
 
   /*

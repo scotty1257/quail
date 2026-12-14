@@ -1678,6 +1678,36 @@ describe("the page's styles", () => {
       expect(rule('.session-mode')).toMatch(/(?<![-\w])color:\s*var\(--quail-mode\)/);
     });
 
+    it('read apart at a glance: no two closer than 8 in OKLab (ΔE × 100), in either theme', () => {
+      // OKLab from sRGB, as CSS Color 4 defines it: a distance in it follows how far apart two colours look.
+      const oklab = (hex: string) => {
+        const [r, g, b] = channels(hex).map((c) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        return [
+          0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+          1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+        ];
+      };
+      const apart = (a: string, b: string) => {
+        const [x, y] = [oklab(a), oklab(b)];
+        return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) * 100;
+      };
+      for (const [i, one] of MODES_SHOWN.entries()) {
+        for (const other of MODES_SHOWN.slice(i + 1)) {
+          for (const theme of [0, 1]) {
+            const distance = apart(token(`quail-mode-${one}`)[theme], token(`quail-mode-${other}`)[theme]);
+            expect(distance, `${one} and ${other} in the ${theme ? 'dark' : 'light'} theme`).toBeGreaterThanOrEqual(8);
+          }
+        }
+      }
+    });
+
     it('read at 4.5:1 or more on their own tint, in both themes', () => {
       // The tint is a token beside the colours, so a change to it is measured here too.
       expect(rule('.session-mode')).toMatch(
