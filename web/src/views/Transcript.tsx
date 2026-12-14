@@ -167,12 +167,16 @@ function useArrived(session: string, caughtUp: boolean, blocks: readonly Block[]
  * drawn at the last commit, `ref.current.textContent`, and never writes to the DOM. `watch` is the live watch
  * (Drawing.watch), undefined when the page is not watching this answer; `fresh` says the text it mounts with arrived
  * live. Under reduced motion there are none.
+ *
+ * The drawn text is read only under a watch: every answer re-renders with each row the transcript draws, and a long
+ * finished one would be walked for a length nothing uses.
  */
 export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, watch?: string, fresh = false): Cut[] {
   const reduced = useReducedMotion();
   const last = useRef<CutState | undefined>(undefined);
-  const drawn = ref.current?.textContent?.length;
-  last.current = nextCuts(last.current, { watch: reduced ? undefined : watch, text, drawn, fresh }, Date.now());
+  const watching = reduced ? undefined : watch;
+  const drawn = watching === undefined ? undefined : ref.current?.textContent?.length;
+  last.current = nextCuts(last.current, { watch: watching, text, drawn, fresh }, Date.now());
   return last.current.cuts;
 }
 

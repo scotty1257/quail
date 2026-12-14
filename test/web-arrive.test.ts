@@ -37,6 +37,24 @@ const SAMPLES = [
   'Half open **bold and a fence\n\n```\nunclosed code',
 ];
 
+/** Answers with characters wider than one UTF-16 unit or one code point: astral emoji, joined families, flags. */
+const WIDE = [
+  'Smile \u{1F600}\u{1F600} and *lean \u{1F600}* then **\u{1F680} launch**.',
+  'Family \u{1F468}\u200D\u{1F469}\u200D\u{1F467} at home, \u{1F44B}\u{1F3FD} waving.',
+  'Flags \u{1F1EC}\u{1F1E7}\u{1F1EB}\u{1F1F7}, a heart \u2764\uFE0F and cafe\u0301.',
+  '- \u{1D11E} clef\n- `\u{1F600}` in code\n\n```\n\u{1F468}\u200D\u{1F4BB} at work\n```',
+];
+
+/** The grapheme clusters of `text`: what the reader sees as one character each. */
+const clusters = (text: string) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)];
+
+/** Whether `piece` is whole clusters only: it would read the same drawn on its own as inside the text around it. */
+function wholeClusters(piece: string, around: string, at: number): boolean {
+  const starts = new Set(clusters(around).map((c) => c.index));
+  starts.add(around.length);
+  return starts.has(at) && starts.has(at + piece.length);
+}
+
 describe('cuts in a streaming answer', () => {
   it('splits a leaf at a cut and ages the new part', () => {
     expect(splitAtCuts('hello world', 0, [{ at: 6, t: 1000 }], 1050)).toEqual([
@@ -88,11 +106,60 @@ describe('cuts in a streaming answer', () => {
   });
 
   it('never changes the text', () => {
-    for (const text of SAMPLES) {
+    for (const text of [...SAMPLES, ...WIDE]) {
       const plain = textOf(md(text));
       const cuts = Array.from({ length: Math.ceil(text.length / 7) }, (_, i) => ({ at: i * 7, t: Date.now() }));
       expect(textOf(md(text, cuts)), text).toBe(plain);
       expect(md(text, cuts), text).toContain('class="arrive"');
+    }
+  });
+
+  it('moves a cut inside a character back to its start, so no piece holds half of one', () => {
+    const now = 1000;
+    // A re-parse: "a *b" (4 long) becomes "a ", an em "b" and two faces, and the old length lands between the halves
+    // of the first face. The whole face is new.
+    const faces = '\u{1F600}\u{1F600}';
+    expect(splitAtCuts(faces, 3, [{ at: 4, t: now }], now)).toEqual([{ text: faces, age: 0 }]);
+    expect(md('a *b*\u{1F600}\u{1F600}', [{ at: 4, t: Date.now() }])).toMatch(
+      /<em>b<\/em><span class="arrive" style="--arrive-age:-\d+ms">\u{1F600}\u{1F600}<\/span>/u,
+    );
+
+    // A family grows a member at a time: the joiner and the rest arrive after the man, and the family fades in whole.
+    const family = 'Family \u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    expect(splitAtCuts(family, 0, [{ at: 'Family \u{1F468}'.length, t: now - 20 }], now)).toEqual([
+      { text: 'Family ' },
+      { text: '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', age: 20 },
+    ]);
+
+    // A wave gets its skin tone, and a flag its second letter, in the next delta.
+    const wave = 'Hi \u{1F44B}\u{1F3FD}';
+    expect(splitAtCuts(wave, 0, [{ at: 'Hi \u{1F44B}'.length, t: now }], now)).toEqual([
+      { text: 'Hi ' },
+      { text: '\u{1F44B}\u{1F3FD}', age: 0 },
+    ]);
+    const flag = 'From \u{1F1EC}\u{1F1E7}';
+    expect(splitAtCuts(flag, 0, [{ at: 'From \u{1F1EC}'.length, t: now }], now)).toEqual([
+      { text: 'From ' },
+      { text: '\u{1F1EC}\u{1F1E7}', age: 0 },
+    ]);
+
+    // A cut between two characters stays where it is.
+    expect(splitAtCuts(faces, 0, [{ at: 2, t: now }], now)).toEqual([
+      { text: '\u{1F600}' },
+      { text: '\u{1F600}', age: 0 },
+    ]);
+  });
+
+  it('splits no character, wherever the cut falls', () => {
+    const now = 1000;
+    for (const text of WIDE) {
+      for (let at = 0; at <= text.length; at++) {
+        let offset = 0;
+        for (const piece of splitAtCuts(text, 0, [{ at, t: now }], now)) {
+          expect(wholeClusters(piece.text, text, offset), `${JSON.stringify(text)} cut at ${at}`).toBe(true);
+          offset += piece.text.length;
+        }
+      }
     }
   });
 

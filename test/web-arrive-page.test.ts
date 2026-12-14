@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, EventFrame, Follower } from '../web/src/connection';
 import type { Conversations as Store } from '../web/src/store';
-import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * Motion in a running page: React's client renderer on a fake document, fed by the store through a connection whose
@@ -158,6 +158,20 @@ async function page() {
   };
 }
 
+/**
+ * Counts the reads of an answer's drawn text (`.assistant`'s textContent) while `run` runs: what useArrivals measures
+ * a streaming answer by. The test's own reads come after `run`, so they are not counted.
+ */
+async function answerReads(run: () => Promise<void>): Promise<number> {
+  const reads = vi.spyOn(FakeNode.prototype, 'textContent', 'get');
+  try {
+    await run();
+    return reads.mock.contexts.filter((n) => /\bassistant\b/.test((n as FakeNode).className)).length;
+  } finally {
+    reads.mockRestore();
+  }
+}
+
 describe('motion in a conversation the page is watching', () => {
   it('moves nothing an attach replays after the first render, until the fence returns; then what arrives live moves', async () => {
     const p = await page();
@@ -309,9 +323,29 @@ describe('motion in a conversation the page is watching', () => {
     await p.fenceReturns();
     await p.userSays('s', 't1', 'Hello');
     await p.text('s', 't1', 'Hi ');
-    await p.text('s', 't1', 'there.');
+    // Nor is the drawn text measured, since nothing would be cut.
+    expect(await answerReads(() => p.text('s', 't1', 'there.'))).toBe(0);
     expect(p.fading()).toEqual([]);
     expect(p.node.querySelector('.assistant')?.textContent).toBe('Hi there.');
+  });
+
+  it('measures the drawn text of an answer only while it streams under a live watch', async () => {
+    const p = await page();
+    await p.attach('s', { busy: true });
+    await p.show('s');
+    await p.userSays('s', 't1', 'Explain');
+    // Before the page has caught up there is no watch: the answer grows unmeasured.
+    expect(await answerReads(() => p.text('s', 't1', 'Replayed, '))).toBe(0);
+    await p.fenceReturns();
+    expect(await answerReads(() => p.text('s', 't1', 'then live.'))).toBeGreaterThan(0);
+    await p.frame('s', { turnId: 't1', controller: { kind: 'turn.ended', turnId: 't1', ok: true } });
+    // A finished answer is drawn again with every row the transcript draws, and is never measured for it.
+    expect(
+      await answerReads(async () => {
+        await p.userSays('s', 't2', 'And then?');
+        await p.tool('s', 't2', 'bench');
+      }),
+    ).toBe(0);
   });
 });
 

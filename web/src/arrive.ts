@@ -31,6 +31,11 @@ export function recentCuts(cuts: readonly Cut[], now: number): Cut[] {
  * cut carries the age of the newest recent cut at or before it: text only grows at the end, so that cut is when the
  * piece arrived. A re-parse can draw less than before (`**b` becoming a bold `b`), leaving an older cut past a newer
  * one, which is why the newest wins rather than the nearest. The pieces joined are always `text`.
+ *
+ * A cut is a length in UTF-16 units, so it can fall inside what the reader sees as one character: between the halves
+ * of an astral emoji after a re-parse, or inside a family, a flag or a skin tone the model streamed in two deltas.
+ * Each such cut moves back to the start of its character, so every piece is whole characters and the grown character
+ * fades in whole.
  */
 export function splitAtCuts(
   text: string,
@@ -38,8 +43,10 @@ export function splitAtCuts(
   cuts: readonly Cut[],
   now: number,
 ): { text: string; age?: number }[] {
-  const recent = recentCuts(cuts, now);
   const end = start + text.length;
+  const recent = recentCuts(cuts, now).map((c) =>
+    c.at > start && c.at < end ? { ...c, at: characterStart(text, start, c.at) } : c,
+  );
   const inside = recent.map((c) => c.at).filter((at) => at > start && at < end);
   const bounds = [...new Set([start, ...inside, end])].sort((a, b) => a - b);
   const pieces: { text: string; age?: number }[] = [];
@@ -51,6 +58,15 @@ export function splitAtCuts(
     else pieces.push(age === undefined ? { text: piece } : { text: piece, age });
   }
   return pieces.length ? pieces : [{ text }];
+}
+
+/** Grapheme clusters: what the reader sees as one character. Made once for the page, not for each leaf drawn. */
+const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** Rendered offset `at`, inside the leaf `text` that starts at `start`, moved back to the start of its character. */
+function characterStart(text: string, start: number, at: number): number {
+  const character = characters.segment(text).containing(at - start);
+  return character ? start + character.index : at;
 }
 
 /** The age of the text at `offset`: since the newest cut at or before it, or none when no recent cut is. */
