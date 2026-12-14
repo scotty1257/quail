@@ -1,0 +1,244 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Connection } from '../web/src/connection';
+import type { DesktopBridge, DesktopCommand, TerminalBridge } from '../web/src/desktop';
+import { filledText, setDraft, takeDraft } from '../web/src/draft';
+import type { Conversations } from '../web/src/store';
+import { emptyConversation } from '../web/src/store';
+import {
+  ATTACH_CUT_NOTICE,
+  ATTACH_MAX_BYTES,
+  ATTACH_SCROLLBACK_LINES,
+  attachBlock,
+  cleanLine,
+  homeOf,
+  tildePath,
+} from '../web/src/terminal/attach';
+import {
+  exitLine,
+  readPortMessage,
+  setTerminalOpen,
+  sidePanes,
+  subscribeTerminal,
+  TERMINAL_MODULE,
+  terminalKeyAction,
+  terminalOpen,
+  toggleTerminal,
+} from '../web/src/terminal/pane';
+import { terminalColors } from '../web/src/terminal/theme';
+import { Conversation } from '../web/src/views/Conversation';
+
+const CWD = '/Users/scotty/source/quail';
+const where = { cwd: CWD, home: '/Users/scotty' };
+
+describe('the attach block', () => {
+  it('fences the screen under its scrollback, headed by the folder with ~ for home', () => {
+    const block = attachBlock({ scrollback: ['$ ls'], screen: ['a.txt  b.txt', '$ '] }, where);
+    expect(block).toBe(['Terminal (~/source/quail):', '```text', '$ ls', 'a.txt  b.txt', '$', '```'].join('\n'));
+  });
+
+  it('prefers the selection to the screen', () => {
+    const block = attachBlock({ selection: 'just this\nand this', scrollback: ['x'], screen: ['y'] }, where);
+    expect(block).toBe(['Terminal (~/source/quail):', '```text', 'just this', 'and this', '```'].join('\n'));
+  });
+
+  it('uses the screen when the selection is only blank', () => {
+    expect(attachBlock({ selection: '  \n', scrollback: [], screen: ['y'] }, where)).toContain('\ny\n');
+  });
+
+  it('strips escape codes and carriage returns, and drops trailing blank lines', () => {
+    const block = attachBlock(
+      {
+        scrollback: [],
+        screen: [
+          '\x1b[1;32mok\x1b[0m \x1b]8;;https://x.test\x07link\x1b]8;;\x07\r',
+          '\x1b(Bdone\x1b[K   ',
+          '',
+          '   ',
+          '',
+        ],
+      },
+      where,
+    );
+    expect(block).toBe(['Terminal (~/source/quail):', '```text', 'ok link', 'done', '```'].join('\n'));
+    expect(cleanLine('\ttab\x07 ')).toBe('\ttab');
+  });
+
+  it('takes at most 200 lines of scrollback, the latest', () => {
+    const scrollback = Array.from({ length: 500 }, (_, i) => `line ${i}`);
+    const block = attachBlock({ scrollback, screen: ['$'] }, where) ?? '';
+    const body = block.split('\n').slice(2, -1);
+    expect(body).toHaveLength(ATTACH_SCROLLBACK_LINES + 1);
+    expect(body[0]).toBe('line 300');
+    expect(body.at(-2)).toBe('line 499');
+  });
+
+  it('keeps the end of a body over 16 KB and says the start was cut', () => {
+    const line = 'x'.repeat(99);
+    const selection = Array.from({ length: 400 }, (_, i) => `${i} ${line}`).join('\n');
+    const block = attachBlock({ selection, scrollback: [], screen: [] }, where) ?? '';
+    const body = block.split('\n').slice(2, -1);
+    expect(body[0]).toBe(ATTACH_CUT_NOTICE);
+    expect(body.at(-1)).toBe(`399 ${line}`);
+    expect(new TextEncoder().encode(body.join('\n')).length).toBeLessThanOrEqual(ATTACH_MAX_BYTES);
+    // Whole lines are dropped, not cut through.
+    expect(body[1]).toMatch(/^\d+ x+$/);
+  });
+
+  it('keeps the end of a single line heavier than the cap, on a character boundary', () => {
+    const selection = `${'é'.repeat(10_000)}END`;
+    const body = (attachBlock({ selection, scrollback: [], screen: [] }, where) ?? '').split('\n').slice(2, -1);
+    expect(body[0]).toBe(ATTACH_CUT_NOTICE);
+    expect(body[1].endsWith('éEND')).toBe(true);
+    expect(body[1]).not.toContain('�');
+    expect(new TextEncoder().encode(body.join('\n')).length).toBeLessThanOrEqual(ATTACH_MAX_BYTES);
+  });
+
+  it('uses a longer fence when the output holds one', () => {
+    const block = attachBlock({ selection: '```js\nx\n```', scrollback: [], screen: [] }, where) ?? '';
+    expect(block.split('\n')[1]).toBe('````text');
+    expect(block.endsWith('\n````')).toBe(true);
+  });
+
+  it('is undefined when there is nothing to attach', () => {
+    expect(attachBlock({ scrollback: ['', ' '], screen: ['', ''] }, where)).toBeUndefined();
+  });
+
+  it('writes home as ~ only for the home folder and what is inside it', () => {
+    expect(tildePath('/Users/scotty', '/Users/scotty')).toBe('~');
+    expect(tildePath('/Users/scotty/x', '/Users/scotty/')).toBe('~/x');
+    expect(tildePath('/Users/scottyb/x', '/Users/scotty')).toBe('/Users/scottyb/x');
+    expect(tildePath('/tmp/x', undefined)).toBe('/tmp/x');
+    expect(homeOf('/Users/scotty/source')).toBe('/Users/scotty');
+    expect(homeOf('/home/quail')).toBe('/home/quail');
+    expect(homeOf('/private/tmp')).toBeUndefined();
+  });
+
+  it('is added after what the composer already holds', () => {
+    expect(filledText('', { text: 'block', append: true })).toBe('block');
+    expect(filledText('look at this:  \n', { text: 'block', append: true })).toBe('look at this:\n\nblock');
+    expect(filledText('old', { text: 'new' })).toBe('new');
+    setDraft('block', 's1', { append: true });
+    expect(takeDraft('s1')).toEqual({ text: 'block', images: [], send: false, append: true });
+  });
+});
+
+describe("the terminal pane's logic", () => {
+  afterEach(() => setTerminalOpen('a', false));
+
+  it('remembers per conversation whether the terminal is shown, and says when it changes', () => {
+    const heard = vi.fn();
+    const stop = subscribeTerminal(heard);
+    expect(terminalOpen('a')).toBe(false);
+    expect(toggleTerminal('a')).toBe(true);
+    expect(terminalOpen('a')).toBe(true);
+    expect(terminalOpen('b')).toBe(false);
+    setTerminalOpen('a', true);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(toggleTerminal('a')).toBe(false);
+    expect(heard).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it('takes ⌘C with a selection, ⌘K and ⌘⇧A for itself, and leaves the rest to the shell', () => {
+    const key = (k: string, mods: Partial<KeyboardEvent> = {}) =>
+      ({
+        type: 'keydown',
+        key: k,
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        ...mods,
+      }) as KeyboardEvent;
+    expect(terminalKeyAction(key('c'), true)).toBe('copy');
+    expect(terminalKeyAction(key('c'), false)).toBeUndefined();
+    expect(terminalKeyAction(key('k'), false)).toBe('clear');
+    expect(terminalKeyAction(key('A', { shiftKey: true }), false)).toBe('attach');
+    expect(terminalKeyAction(key('v'), false)).toBeUndefined();
+    expect(terminalKeyAction(key('c', { metaKey: false, ctrlKey: true }), true)).toBeUndefined();
+    expect(terminalKeyAction(key('k', { type: 'keyup' }), false)).toBeUndefined();
+    expect(terminalKeyAction(key('k', { shiftKey: true }), false)).toBeUndefined();
+  });
+
+  it('stacks the 3D viewer above the terminal when both are open', () => {
+    expect(sidePanes({ viewer: false, terminal: false })).toEqual([]);
+    expect(sidePanes({ viewer: true, terminal: false })).toEqual(['viewer']);
+    expect(sidePanes({ viewer: false, terminal: true })).toEqual(['terminal']);
+    expect(sidePanes({ viewer: true, terminal: true })).toEqual(['viewer', 'terminal']);
+  });
+
+  it("reads output and the exit from the terminal's port, and nothing else", () => {
+    expect(readPortMessage('hi')).toEqual({ output: 'hi' });
+    expect(readPortMessage({ exit: 130 })).toEqual({ exit: 130 });
+    expect(readPortMessage({ exit: '1' })).toBeUndefined();
+    expect(readPortMessage(null)).toBeUndefined();
+    expect(exitLine(0)).toBe('[Process exited with code 0]');
+  });
+
+  it('draws in Covey, as hex colours for the canvas, distinct for dark and light', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const colors = terminalColors(theme);
+      for (const value of Object.values(colors)) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(colors.foreground).not.toBe(colors.background);
+    }
+    expect(terminalColors('dark').background).toBe('#1f1c18');
+    expect(terminalColors('light').background).toBe('#ebe7e1');
+  });
+
+  it('loads the emulator by path, from its own build entry', () => {
+    expect(TERMINAL_MODULE).toBe('/terminal.js');
+  });
+});
+
+describe('the conversation page and the terminal', () => {
+  const connection = {
+    onEvent: () => () => {},
+    request: () => new Promise(() => {}),
+    engineVersion: '0.4.0',
+  } as unknown as Connection;
+  const page = (sessionId = 's') => {
+    const state = emptyConversation({ cwd: CWD });
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
+    return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId }));
+  };
+  const terminal: TerminalBridge = { open: async () => ({ ok: true, id: 't1' }), resize: () => {}, close: () => {} };
+  const bridge = (o: Partial<DesktopBridge> = {}) =>
+    ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;
+
+  beforeEach(() => setTerminalOpen('s', false));
+  afterEach(() => {
+    setTerminalOpen('s', false);
+    vi.unstubAllGlobals();
+  });
+
+  it('offers no terminal in quail web, which has no bridge, even when one was asked for', () => {
+    setTerminalOpen('s', true);
+    const out = page();
+    expect(out).not.toContain('terminal');
+    expect(out).not.toContain('conversation-row');
+  });
+
+  it('offers no terminal in an app whose bridge has none', () => {
+    vi.stubGlobal('quailDesktop', bridge());
+    setTerminalOpen('s', true);
+    expect(page()).not.toContain('terminal');
+  });
+
+  it('offers a button to show it in the app, and shows the pane beside the transcript once open', () => {
+    vi.stubGlobal('quailDesktop', bridge({ terminal }));
+    const closed = page();
+    expect(closed).toContain('aria-label="Show the terminal"');
+    expect(closed).not.toContain('terminal-pane');
+    setTerminalOpen('s', true);
+    const open = page();
+    expect(open).toContain('aria-label="Hide the terminal"');
+    expect(open).toMatch(/<div class="conversation-row with-terminal"><div class="chat-area">/);
+    expect(open).toMatch(/<div class="conversation-side"><section class="terminal-pane" aria-label="Terminal">/);
+    expect(open).toContain('<bdi>~/source/quail</bdi>');
+    expect(open).toContain('aria-label="Attach to message (⌘⇧A)"');
+    // Another conversation in the window keeps its own choice.
+    expect(page('other')).not.toContain('terminal-pane');
+  });
+});

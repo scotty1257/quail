@@ -1,12 +1,16 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
+import { SquareTerminal } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { foldsActivity, hasRunningActivity } from '../activity';
 import { answerError } from '../approval';
 import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
+import { desktopBridge } from '../desktop';
 import { setDraft } from '../draft';
 import { hatchDue, hatchKey, type Watch, watchTurn } from '../hatch';
 import { Markdown } from '../markdown';
@@ -15,6 +19,7 @@ import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
+import { setTerminalOpen, sidePanes, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { useTalk } from '../voice/useTalk';
@@ -31,6 +36,7 @@ import { ErrorLine, Loading } from './page';
 import { useRevisions } from './Revise';
 import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
+import { TerminalPane } from './Terminal';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
 import { ViewerPane } from './Viewer';
 import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
@@ -132,6 +138,22 @@ export function Conversation({
   const endedKey = state?.ended ? hatchKey(sessionId, state.ended.turnId) : undefined;
   const dropHatch = useCallback(() => setHatched(endedKey), [endedKey]);
 
+  // The Quail app's terminal: shown per conversation, toggled by View ▸ Terminal or the corner's button. quail web has
+  // no terminal on its bridge (it has no bridge at all), so it never offers one.
+  const shell = desktopBridge()?.terminal;
+  const terminalShown = useSyncExternalStore(
+    subscribeTerminal,
+    () => terminalOpen(sessionId),
+    () => terminalOpen(sessionId),
+  );
+  useEffect(() => {
+    if (!shell) return;
+    return desktopBridge()?.onCommand((c) => {
+      if (c.kind === 'toggleTerminal') toggleTerminal(sessionId);
+    });
+  }, [shell, sessionId]);
+  const closeTerminal = useCallback(() => setTerminalOpen(sessionId, false), [sessionId]);
+
   if (!state) return <Loading text="Opening the conversation…" />;
 
   // Says whether the engine took the answer, so a card whose answer was lost asks again.
@@ -202,6 +224,16 @@ export function Conversation({
   const chat = (
     <div className="chat-area">
       <ChatCorner>
+        {shell && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
+            tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
+            icon={<Icon icon={SquareTerminal} />}
+            onClick={() => toggleTerminal(sessionId)}
+          />
+        )}
         <ContextMeter
           used={state.status.contextUsed}
           limit={state.status.contextLimit}
@@ -331,12 +363,33 @@ export function Conversation({
       </div>
     </div>
   );
-  // The 3D viewer sits beside the transcript while the conversation has a part open, and is gone otherwise.
-  if (!state.viewer?.scene) return chat;
+  // The 3D viewer sits beside the transcript while the conversation has a part open, and the terminal while it is
+  // shown; with both, they share one column, the viewer above. The wrapper is always there (without panes it takes
+  // no box), so opening or closing a pane never remounts the transcript and the composer's draft.
+  const cwd = state.status.cwd;
+  const panes = sidePanes({ viewer: !!state.viewer?.scene, terminal: !!shell && terminalShown && !!cwd });
+  if (panes.length === 0) return <div className="conversation-only">{chat}</div>;
   return (
-    <div className="conversation-row">
+    <div className={panes.includes('terminal') ? 'conversation-row with-terminal' : 'conversation-row'}>
       {chat}
-      <ViewerPane connection={connection} conversations={conversations} sessionId={sessionId} />
+      <div className="conversation-side">
+        {panes.map((pane) =>
+          pane === 'viewer' ? (
+            <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />
+          ) : (
+            shell &&
+            cwd && (
+              <TerminalPane
+                key={`terminal:${sessionId}`}
+                terminal={shell}
+                cwd={cwd}
+                sessionId={sessionId}
+                onClose={closeTerminal}
+              />
+            )
+          ),
+        )}
+      </div>
     </div>
   );
 }

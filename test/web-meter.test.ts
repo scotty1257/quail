@@ -491,7 +491,9 @@ describe('the conversation page', () => {
 
   it('shows no meter before the first request, though the window is known', () => {
     const out = page(emptyConversation({ contextLimit: 131_072 }));
-    expect(out).toMatch(/^<div class="chat-area"><div class="chat-corner"><canvas class="pixel-egg egg-sm"/);
+    expect(out).toMatch(
+      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><canvas class="pixel-egg egg-sm"/,
+    );
     expect(out).not.toContain('context-meter');
   });
 

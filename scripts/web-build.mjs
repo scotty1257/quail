@@ -13,6 +13,11 @@ const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Laye
  * into app.css. quail's fonts are not bundled: web/src/fonts.css names them by their served paths (/fonts/…), which
  * stay as written (`external`), and copyWebStatic copies the files there. The microphone's AudioWorklet
  * (web/src/voice/worklet.ts → voice-worklet.js) is a third entry, because a worklet is loaded as a module by path.
+ * The Quail app's terminal emulator (web/src/terminal/emulator.ts → terminal.js) is a fourth, which the pane imports
+ * by path the first time it opens: app.js carries none of ghostty-web (about 1.3 MB with its WASM, inlined as bytes
+ * by the binary loader), and quail web, which never shows a terminal, never fetches it. A separate entry rather than
+ * code splitting, because splitting would move code app.js and viewer.js share into chunks the viewer's server
+ * (src/web/viewerserver.ts) doesn't serve.
  */
 export function webBuildOptions(outdir) {
   return {
@@ -20,6 +25,7 @@ export function webBuildOptions(outdir) {
       app: 'web/src/main.tsx',
       viewer: 'web/src/viewer-page.tsx',
       'voice-worklet': 'web/src/voice/worklet.ts',
+      terminal: 'web/src/terminal/emulator.ts',
     },
     outdir,
     bundle: true,
@@ -29,7 +35,7 @@ export function webBuildOptions(outdir) {
     jsx: 'automatic',
     minify: true,
     sourcemap: 'linked',
-    loader: { '.css': 'css' },
+    loader: { '.css': 'css', '.wasm': 'binary' },
     external: ['/fonts/*'],
     logLevel: 'warning',
   };

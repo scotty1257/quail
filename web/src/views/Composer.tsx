@@ -30,7 +30,7 @@ import {
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
-import { filledImages, receiveDraft, subscribeDraft } from '../draft';
+import { filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
@@ -282,7 +282,7 @@ export function Composer({
     const take = () =>
       receiveDraft(sessionId, {
         fill: (draft) => {
-          setText(draft.text);
+          setText((now) => filledText(now, draft));
           setAttached((now) => {
             const first = draft.replace ? 0 : now.length;
             return filledImages(now, { ...draft, images: draft.images.map((d, i) => attachmentFrom(d, first + i)) });

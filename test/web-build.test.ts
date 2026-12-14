@@ -15,7 +15,8 @@ const WEB = join(ROOT, 'web', 'src');
 /**
  * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
  * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Lucide, the icon set
- * that theme draws its own icons from, for the sidebar's icons; three draws the 3D viewer's part with WebGL.
+ * that theme draws its own icons from, for the sidebar's icons; three draws the 3D viewer's part with WebGL;
+ * ghostty-web (and its WASM) is the Quail app's terminal emulator, imported by web/src/terminal/emulator.ts alone.
  */
 const PACKAGES = new Set([
   'three',
@@ -26,6 +27,8 @@ const PACKAGES = new Set([
   'zod',
   'marked',
   'lucide-react',
+  'ghostty-web',
+  'ghostty-web/ghostty-vt.wasm',
 ]);
 const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
@@ -45,7 +48,12 @@ const STYLE_WRITER = /createElement\(['"]style['"]\)|setAttribute\(['"]style['"]
 
 describe('the browser client', () => {
   it('bundles for the browser without Node built-ins', async () => {
-    const result = await build({ ...webBuildOptions(join(ROOT, 'dist', 'web')), write: false, logLevel: 'silent' });
+    const result = await build({
+      ...webBuildOptions(join(ROOT, 'dist', 'web')),
+      write: false,
+      metafile: true,
+      logLevel: 'silent',
+    });
     const names = (result.outputFiles ?? []).map((f) => f.path.split('/').pop());
     expect(names).toEqual(expect.arrayContaining(['app.js']));
     expect(result.errors).toEqual([]);
@@ -63,6 +71,22 @@ describe('the browser client', () => {
     const worklet = result.outputFiles?.find((f) => f.path.endsWith('/voice-worklet.js'))?.text ?? '';
     expect(worklet).toContain('registerProcessor');
     expect(worklet).not.toMatch(/\bimport\b|\brequire\(/);
+    // The Quail app's terminal emulator is an entry of its own, loaded by path when a pane opens: the page's script
+    // carries none of it, and it stands alone with its WASM inside, since nothing else serves the file.
+    expect(names).toEqual(expect.arrayContaining(['terminal.js']));
+    expect(app).not.toMatch(/ghostty/i);
+    const terminal = result.outputFiles?.find((f) => f.path.endsWith('/terminal.js'))?.text ?? '';
+    expect(terminal).toMatch(/export\s*\{[^}]*\bcreateEmulator\b/);
+    const terminalOutput = Object.entries(result.metafile?.outputs ?? {}).find(([path]) =>
+      path.endsWith('terminal.js'),
+    );
+    expect(terminalOutput?.[1].imports).toEqual([]);
+  });
+
+  it('imports ghostty-web from the emulator adapter alone', () => {
+    const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+    const users = files.filter((f) => /from 'ghostty-web/.test(readFileSync(join(WEB, f), 'utf8')));
+    expect(users).toEqual(['terminal/emulator.ts']);
   });
 
   it("keeps the terminal's viewer page to its own files, with no inline script or style", () => {
@@ -209,7 +233,8 @@ describe('the browser client', () => {
   });
 
   it('names no loader for font files, since none is bundled', () => {
-    expect(webBuildOptions('out').loader).toEqual({ '.css': 'css' });
+    // .wasm is the terminal emulator's WASM, inlined into terminal.js as bytes.
+    expect(webBuildOptions('out').loader).toEqual({ '.css': 'css', '.wasm': 'binary' });
     expect(webBuildOptions('out').external).toEqual(['/fonts/*']);
   });
 

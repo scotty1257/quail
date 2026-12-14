@@ -11,6 +11,8 @@ export interface Draft {
   send: boolean;
   /** Put its images in place of the box's, not after them: an edit sets the box's aside and gives them back. */
   replace?: boolean;
+  /** Add the text after what the box already holds, rather than in its place (the terminal's Attach to message). */
+  append?: boolean;
 }
 
 let waiting: (Draft & { sessionId?: string }) | undefined;
@@ -23,9 +25,16 @@ const listeners = new Set<() => void>();
 export function setDraft(
   text: string,
   sessionId?: string,
-  o: { send?: boolean; images?: string[]; replace?: boolean } = {},
+  o: { send?: boolean; images?: string[]; replace?: boolean; append?: boolean } = {},
 ): void {
-  waiting = { text, images: o.images ?? [], send: o.send ?? false, ...(o.replace ? { replace: true } : {}), sessionId };
+  waiting = {
+    text,
+    images: o.images ?? [],
+    send: o.send ?? false,
+    ...(o.replace ? { replace: true } : {}),
+    ...(o.append ? { append: true } : {}),
+    sessionId,
+  };
   for (const fn of [...listeners]) fn();
 }
 
@@ -47,6 +56,15 @@ export function takeDraft(sessionId?: string): Draft | undefined {
 export function filledImages<T>(now: T[], draft: Omit<Draft, 'images'> & { images: T[] }): T[] {
   if (draft.replace) return draft.images;
   return draft.images.length ? [...now, ...draft.images] : now;
+}
+
+/**
+ * The box's text once it shows `draft`: the draft's in place of what was there, or after it, a blank line between,
+ * when the draft appends.
+ */
+export function filledText(now: string, draft: Pick<Draft, 'text' | 'append'>): string {
+  if (!draft.append || now.trim() === '') return draft.text;
+  return `${now.trimEnd()}\n\n${draft.text}`;
 }
 
 /**
