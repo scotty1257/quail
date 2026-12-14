@@ -367,9 +367,9 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     ? 'The graphics context was lost. The part comes back when the browser restores it.'
     : (error ?? (loading ? 'Loading the part…' : undefined));
   return (
-    <section className="viewer" aria-label="3D viewer" ref={frame}>
-      <div className="viewer-bar">
-        <div className="viewer-group">
+    <section className="view3d" aria-label="3D viewer" ref={frame}>
+      <div className="view3d-bar">
+        <div className="view3d-group">
           {VIEWS.map(([name, label]) => (
             <Button
               key={name}
@@ -388,16 +388,16 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
           <SegmentedControlItem value="vertex" label="Vertex" />
         </SegmentedControl>
       </div>
-      <div className="viewer-stage">
-        <canvas ref={canvas} className="viewer-canvas" />
-        <canvas ref={labels} className="viewer-labels" />
+      <div className="view3d-stage">
+        <canvas ref={canvas} className="view3d-canvas" />
+        <canvas ref={labels} className="view3d-labels" />
         {note && (
-          <div className="viewer-note">
+          <div className="view3d-note">
             <Text type="supporting">{note}</Text>
           </div>
         )}
       </div>
-      <div className="viewer-bar">
+      <div className="view3d-bar">
         <Switch
           label="Clip"
           value={shownClip !== undefined}
@@ -417,7 +417,7 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
               <SegmentedControlItem value="y" label="Y" />
               <SegmentedControlItem value="z" label="Z" />
             </SegmentedControl>
-            <div className="viewer-slider">
+            <div className="view3d-slider">
               <Slider
                 label="Clip position"
                 isLabelHidden
@@ -465,7 +465,7 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
  */
 function themeColors(pane: HTMLElement): ViewerColors {
   const probe = document.createElement('span');
-  probe.className = 'viewer-accent';
+  probe.className = 'view3d-accent';
   pane.append(probe);
   const accent = getComputedStyle(probe).color;
   probe.remove();

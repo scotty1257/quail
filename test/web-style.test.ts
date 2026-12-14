@@ -1235,7 +1235,9 @@ describe('the image viewer and the attached images', () => {
   });
 
   it("stops the browser's own touch gestures on the canvas and what is dragged over it, and nowhere else", () => {
+    // The 3D viewer's canvas too: a drag there turns the part (web/src/viewer/orbit.ts).
     expect(selectorsWith(CSS, /touch-action:\s*none/)).toEqual([
+      '.view3d-canvas',
       '.viewer-box',
       '.viewer-canvas',
       '.viewer-grip',
@@ -1362,5 +1364,27 @@ describe('the image viewer and the attached images', () => {
     for (const at of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
       expect(block, at).toContain(`.viewer-handle[data-handle="${at}"]`);
     }
+  });
+});
+
+describe('the 3D viewer pane beside the image viewer', () => {
+  const classesIn = (...files: string[]) =>
+    new Set(
+      files.flatMap((file) =>
+        [...readFileSync(join(ROOT, 'web', 'src', file), 'utf8').matchAll(/className[=:]\s*["'{`]?([\w\s-]+)["'`}]/g)]
+          .flatMap((m) => m[1].split(/\s+/))
+          .filter(Boolean),
+      ),
+    );
+  const pane = classesIn('views/Viewer.tsx', 'views/FlagBar.tsx', 'viewer-page.tsx');
+  const image = classesIn('views/ImageViewer.tsx');
+
+  it('shares no class name with the image viewer, so neither restyles the other', () => {
+    expect(pane.size).toBeGreaterThan(5);
+    expect([...pane].filter((name) => image.has(name))).toEqual([]);
+  });
+
+  it('styles every class the pane draws with', () => {
+    for (const name of pane) expect(CSS, name).toMatch(new RegExp(`\\.${name}(?![\\w-])`));
   });
 });

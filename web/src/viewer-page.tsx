@@ -65,7 +65,7 @@ function ViewerPage({ source }: { source: ViewerSource }): ReactNode {
       <Notice title="Connecting to quail" text="If this stays, type /view3d in the terminal." />
     );
   return (
-    <div className="viewer-window">
+    <div className="view3d-window">
       <Viewer source={source} />
     </div>
   );
@@ -73,7 +73,7 @@ function ViewerPage({ source }: { source: ViewerSource }): ReactNode {
 
 function Notice({ title, text }: { title: string; text: string }): ReactNode {
   return (
-    <div className="viewer-window">
+    <div className="view3d-window">
       <EmptyState title={title} description={text} />
     </div>
   );

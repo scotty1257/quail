@@ -62,7 +62,7 @@ export function FlagBar({
   if (!editing) {
     const target = selection.length === 1 ? selection[0] : undefined;
     return (
-      <div className="viewer-bar">
+      <div className="view3d-bar">
         <Button
           variant="ghost"
           size="sm"
@@ -80,8 +80,8 @@ export function FlagBar({
     if (flagSave(editing)) onSave(editing);
   };
   return (
-    <div className="viewer-bar">
-      <div className="viewer-flag-text">
+    <div className="view3d-bar">
+      <div className="view3d-flag-text">
         <TextInput
           label={
             editing.id === undefined ? `New flag on ${editing.target}` : `Flag #${editing.id} on ${editing.target}`
@@ -96,7 +96,7 @@ export function FlagBar({
           onKeyDown={cancelOnEscape(() => onEdit(undefined))}
         />
       </div>
-      <div className="viewer-group">
+      <div className="view3d-group">
         <Button variant="primary" size="sm" label="Save" isDisabled={disabled || !flagSave(editing)} onClick={save} />
         {editing.id !== undefined && (
           <Button
