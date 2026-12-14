@@ -29,6 +29,7 @@ import {
   rememberedModels,
   rememberModels,
   showsLocation,
+  spokenRow,
   startCursor,
   switchLine,
   toggleLocation,
@@ -74,11 +75,15 @@ export function EmptyRows({ onClear }: { onClear: () => void }): ReactNode {
   );
 }
 
-/** A row's readable name, then the tag that marks the model in use. */
+/**
+ * A row's readable name, then its tags: Loaded on the model that answers without a load first, so it stands out
+ * from the rest, and In use on the model the button named.
+ */
 function RowName({ row }: { row: PickerRow }): ReactNode {
   return (
     <span className="model-row-name">
       <span>{row.name}</span>
+      {row.loaded && <Badge className="model-tag" variant="neutral" label="Loaded" />}
       {row.current && <Badge className="model-tag" variant="neutral" label="In use" />}
     </span>
   );
@@ -223,7 +228,7 @@ function ModelRows({
       {hidden > 0 && <Text type="supporting">{hidden} more: type or filter to narrow the list.</Text>}
       {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
       <p className="sr-only" aria-live="polite">
-        {liveLine(rows.length, hidden, rows[cursor]?.name)}
+        {liveLine(rows.length, hidden, rows[cursor] && spokenRow(rows[cursor], rows))}
       </p>
     </div>
   );

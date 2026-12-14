@@ -22,6 +22,7 @@ import {
   moveCursor,
   NEVER_OPENED,
   type PickerFilter,
+  type PickerRow,
   pickerRows,
   pickFor,
   readsList,
@@ -29,6 +30,7 @@ import {
   rememberModels,
   SHOWN,
   showsLocation,
+  spokenRow,
   startCursor,
   switchLine,
   toggleLocation,
@@ -140,8 +142,15 @@ describe("the model picker's filters", () => {
       name: 'Claude Sonnet 4.5',
       hint: 'anthropic · remote · $3.00/$15.00 per M',
       current: true,
+      loaded: false,
     });
-    expect(rows[1]).toEqual({ id: ORNITH.id, name: 'Ornith 1.5 35B', hint: 'local · free · 21 GB', current: false });
+    expect(rows[1]).toEqual({
+      id: ORNITH.id,
+      name: 'Ornith 1.5 35B',
+      hint: 'local · free · 21 GB',
+      current: false,
+      loaded: false,
+    });
     expect(rows.filter((r) => r.current)).toHaveLength(1);
   });
 
@@ -157,6 +166,14 @@ describe("the model picker's filters", () => {
     expect(order('local/gone')).toEqual([loaded.id, ORNITH.id, GEMMA.id, QWEN.id, SONNET.id]);
     // The order holds while a filter narrows the list.
     expect(order(SONNET.id, { location: 'remote' })).toEqual([SONNET.id, QWEN.id]);
+  });
+
+  it('marks the loaded model, and leaves the word out of its details, as a tag says it', () => {
+    const loaded = { ...local('ornith-35b-gguf', 'unknown'), detail: 'loaded · vision' };
+    const [row] = pickerRows([loaded], EMPTY_FILTER).rows;
+    expect(row).toMatchObject({ name: 'Ornith 35B', hint: 'local · free · vision', loaded: true });
+    const alone = { ...loaded, detail: 'loaded' };
+    expect(pickerRows([alone], EMPTY_FILTER).rows[0]).toMatchObject({ hint: 'local · free', loaded: true });
   });
 
   it('knows a model is loaded from the word the engine puts in its details', () => {
@@ -336,6 +353,26 @@ describe("the picker's line for a screen reader", () => {
     expect(liveLine(50, 253, 'local/a')).toBe('303 models match, the first 50 shown. local/a is highlighted.');
     expect(liveLine(0, 0, undefined)).toBe(EMPTY_TEXT);
   });
+
+  it('names the highlighted row with its tags, and with its id when another row shown has the same name', () => {
+    const row = (id: string, over: Partial<PickerRow> = {}): PickerRow => ({
+      id,
+      name: 'Qwen 4 35B-A3B',
+      hint: '',
+      current: false,
+      loaded: false,
+      ...over,
+    });
+    const plain = row('local/qwen4-35b-a3b-ud-iq4_xs');
+    expect(spokenRow(plain, [plain])).toBe('Qwen 4 35B-A3B');
+    const both = row('local/qwen4-35b-a3b-ud-iq4_xs', { loaded: true, current: true });
+    expect(spokenRow(both, [both])).toBe('Qwen 4 35B-A3B (loaded, in use)');
+    const other = row('local/qwen4-35b-a3b-gsq-rco-iq3_xxs', { name: 'Qwen 4 35B-A3B GSQ' });
+    const twin = row('local/Qwen4-35B-A3B', { current: true });
+    expect(spokenRow(plain, [plain, other])).toBe('Qwen 4 35B-A3B');
+    expect(spokenRow(plain, [plain, other, twin])).toBe('Qwen 4 35B-A3B, local/qwen4-35b-a3b-ud-iq4_xs');
+    expect(spokenRow(twin, [plain, other, twin])).toBe('Qwen 4 35B-A3B, local/Qwen4-35B-A3B (in use)');
+  });
 });
 
 describe("the status line's model button", () => {
@@ -403,6 +440,19 @@ describe('the model picker', () => {
     expect(html).not.toContain(EMPTY_TEXT);
   });
 
+  it('tags the loaded model "Loaded" after its name, before the in-use tag, and says loaded nowhere else', () => {
+    const loaded = { ...local('ornith-35b-gguf', 'unknown'), detail: 'loaded · vision' };
+    const html = panel({
+      loaded: { data: { models: [ORNITH, loaded], defaults: {} }, reload: () => {} },
+      current: loaded.id,
+    });
+    expect(html.match(/>Loaded</g)).toHaveLength(1);
+    expect(html).toMatch(
+      /Ornith 35B<\/span><span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*Loaded(?:<\/[^>]+>)*<span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*In use</,
+    );
+    expect(html).not.toMatch(/·\s*loaded|loaded\s*·/);
+  });
+
   it('leaves the location chips out when every model runs in one place', () => {
     const html = panel({ loaded: { data: { models: REMOTE_ONLY, defaults: {} }, reload: () => {} } });
     expect(html).not.toContain('aria-pressed');
@@ -427,7 +477,7 @@ describe('the model picker', () => {
     expect(html.match(/aria-current="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-current="true"(?:(?!<\/li>).)*Claude Sonnet 4\.5/);
     expect(html).toMatch(
-      /<p class="sr-only" aria-live="polite">7 models match\. Claude Sonnet 4\.5 is highlighted\.<\/p>/,
+      /<p class="sr-only" aria-live="polite">7 models match\. Claude Sonnet 4\.5 \(in use\) is highlighted\.<\/p>/,
     );
   });
 

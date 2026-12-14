@@ -97,14 +97,19 @@ export interface PickerRow {
   hint: string;
   /** The model in use: the conversation's, the one chosen on home, or the one a setting holds. */
   current: boolean;
+  /** The model is loaded, so it answers without a load first: a tag says so, and `hint` leaves the word out. */
+  loaded: boolean;
 }
+
+/** A model's details as their words: "loaded · vision" is ['loaded', 'vision']. */
+const details = (m: Pick<ModelChoice, 'detail'>): string[] => (m.detail ?? '').split(' · ').filter(Boolean);
 
 /**
  * Whether a model is loaded in quail's llama-server, so it answers without a load first. The engine says so with a
  * word among the model's details (`folderChoice` in src/interaction/modellist.ts), which is all the list carries.
  */
 export function isLoaded(m: Pick<ModelChoice, 'detail'>): boolean {
-  return (m.detail ?? '').split(' · ').includes('loaded');
+  return details(m).includes('loaded');
 }
 
 /** Where a model sorts in the picker: the one in use, then a loaded one, then the rest. */
@@ -134,8 +139,9 @@ export function pickerRows(
   const rows = matches.slice(0, SHOWN).map((m) => ({
     id: m.id,
     name: choiceName(m),
-    hint: [factsHint(m), m.detail].filter(Boolean).join(' · '),
+    hint: [factsHint(m), ...details(m).filter((d) => d !== 'loaded')].filter(Boolean).join(' · '),
     current: m.id === current,
+    loaded: isLoaded(m),
   }));
   return { rows, hidden: matches.length - rows.length };
 }
@@ -267,6 +273,16 @@ export function modelsToShow(
  */
 export function changesDefaults(line: string): boolean {
   return /^\/model\s+save\s*$/.test(line);
+}
+
+/**
+ * How the screen reader's line names a row: its readable name, with its id when another row shown has the same name
+ * (two quantisations of one model), then its tags, as the row shows them: "Ornith 35B (loaded, in use)".
+ */
+export function spokenRow(row: PickerRow, shown: PickerRow[]): string {
+  const shared = shown.some((r) => r.id !== row.id && r.name === row.name);
+  const tags = [row.loaded && 'loaded', row.current && 'in use'].filter(Boolean);
+  return `${shared ? `${row.name}, ${row.id}` : row.name}${tags.length > 0 ? ` (${tags.join(', ')})` : ''}`;
 }
 
 /** What a screen reader hears as the list changes: how many models match, and the row the arrows are on. */
