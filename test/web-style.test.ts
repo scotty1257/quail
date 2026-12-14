@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SideNavSection } from '@astryxdesign/core/SideNav';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { createElement } from 'react';
+import { type ComponentProps, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
@@ -412,7 +413,7 @@ describe('the browser stylesheet', () => {
           '.settings-section > h2',
           '.page-section > h2',
           '.session-day',
-          '.shell-recent-group > :first-child',
+          '.shell-recent .shell-recent-group > :first-child > span > span',
         ].sort(),
       );
       for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
@@ -442,12 +443,29 @@ describe('the browser stylesheet', () => {
         ['.settings-section > h2', 'lg'],
         ['.page-section > h2', 'md'],
         ['.session-day', 'sm'],
-        ['.shell-recent-group > :first-child', 'sm'],
+        ['.shell-recent .shell-recent-group > :first-child > span > span', 'sm'],
       ];
       for (const [selector, size] of sizes) {
         expect(rule(selector), selector).toContain(`font-size: var(--quail-section-${size}-size)`);
         expect(rule(selector), selector).toContain('font-weight: var(--quail-weight-title)');
       }
+    });
+
+    it("reaches the sidebar's day label text, the title span three levels under the section", () => {
+      const markup = renderToStaticMarkup(
+        createElement(
+          SideNavSection,
+          { title: 'Today', className: 'shell-recent-group' } as ComponentProps<typeof SideNavSection>,
+          'row',
+        ),
+      );
+      // section > header (:first-child) > wrapper span > title span, whose text is the label.
+      expect(markup).toMatch(
+        /^<div class="[^"]*\bshell-recent-group\b[^"]*"[^>]*><div [^>]*><span [^>]*><span [^>]*>Today<\/span><\/span><\/div>/,
+      );
+      expect(rule('.shell-recent .shell-recent-group > :first-child > span > span')).toContain(
+        'font-size: var(--quail-section-sm-size)',
+      );
     });
 
     it('gives the context count figures of one width, so a changing count does not shift the corner', () => {

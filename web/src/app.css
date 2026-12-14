@@ -1256,12 +1256,17 @@ button.row-title:disabled {
   font-weight: var(--quail-weight-title);
 }
 
-/* The sidebar's day labels (Today, Yesterday) are the first child of an Astryx section, set as the Conversations page's. */
-.shell-recent-group > :first-child {
+/*
+ * The sidebar's day labels (Today, Yesterday) are the title of an Astryx section: the section's first child is the
+ * header, which holds a wrapper span, which holds the title span. The title carries its own size and weight, so these
+ * are set on it, not on the header. Astryx's rules are layered and this one is not, so it wins.
+ */
+.shell-recent .shell-recent-group > :first-child > span > span {
   font-family: var(--font-family-display);
   font-optical-sizing: auto;
   font-size: var(--quail-section-sm-size);
   font-weight: var(--quail-weight-title);
+  line-height: var(--quail-heading-leading);
 }
 
 /* Settings' section headings (the fold button inherits them) are 18px; a memory kind's heading is 16px. */
