@@ -8,6 +8,7 @@ import { MAX_FRAME_BYTES } from '../desktop/protocol';
 import { handleApi } from './api';
 import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
 import { resolveStatic, SECURITY_HEADERS } from './static';
+import { parseTilePath, TILE_HEADERS, TileSource } from './tiles';
 import { serveSocket } from './wschannel';
 
 export interface WebOptions {
@@ -21,6 +22,8 @@ export interface WebOptions {
   hub: SessionHub;
   /** Behind Fly's proxy, the client's address is the Fly-Client-IP header (the proxy overwrites any it is sent). */
   trustProxy?: boolean;
+  /** Where street map tiles come from; tests pass one with a fake tile server. */
+  tiles?: TileSource;
 }
 
 /**
@@ -47,11 +50,12 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
   } catch {
     throw new Error(`the browser client is missing from ${o.staticDir}. Run npm run build.`);
   }
+  const tiles = o.tiles ?? new TileSource();
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES * 2 });
 
   const server = createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
-    void route(req, res, url.host, auth, staticRoot);
+    void route(req, res, { host: url.host, auth, staticRoot, tiles });
   });
   server.on('upgrade', (req, socket, head) => {
     const refusal = upgradeRefusal(req, url, auth);
@@ -66,7 +70,15 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
   });
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, host: string, auth: AuthOptions, staticRoot: string) {
+/** What `route` needs from the server it answers for. */
+interface RouteContext {
+  host: string;
+  auth: AuthOptions;
+  staticRoot: string;
+  tiles: TileSource;
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, { host, auth, staticRoot, tiles }: RouteContext) {
   const path = (req.url ?? '/').split('?')[0];
   // The health check is answered on any Host: Fly's checker calls the machine's own address, and it says nothing.
   if (path === HEALTH_CHECK_PATH) return json(res, 200, { ok: true });
@@ -76,6 +88,7 @@ async function route(req: IncomingMessage, res: ServerResponse, host: string, au
   if (await handleAuth(req, res, auth)) return;
   if (await handleApi(req, res, { origin: auth.origin })) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Use GET.' });
+  if (path.startsWith('/tiles/')) return serveTile(req, res, path, auth, tiles);
   serveStatic(req, res, path, staticRoot);
 }
 
@@ -86,6 +99,27 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string,
   res.writeHead(200, { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl });
   if (req.method === 'HEAD') return res.end();
   createReadStream(target.file).pipe(res);
+}
+
+/**
+ * A street map tile, for a browser signed in with a passkey only (the same check as the /ws upgrade): the tiles a
+ * browser asks for say where its owner is looking, and fetching them spends the tile server's goodwill. Not signed in
+ * is 401 before the path is read; a path that is not a tile is 404; a tile the server could not get is 502.
+ */
+async function serveTile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  auth: AuthOptions,
+  tiles: TileSource,
+) {
+  if (!passkeyPrincipal(req, auth)) return json(res, 401, { error: 'Sign in to see the street map.' });
+  const tile = parseTilePath(path);
+  if (!tile) return json(res, 404, { error: 'Not found.' });
+  const got = await tiles.get(tile);
+  if (!got.ok) return json(res, 502, { error: 'The street map server did not answer. Try again later.' });
+  res.writeHead(200, { ...TILE_HEADERS, 'Content-Length': String(got.body.length) });
+  res.end(req.method === 'HEAD' ? undefined : got.body);
 }
 
 /** Why an upgrade to /ws is refused, or undefined to accept it. Order: path, Host, Origin, then who it is. */

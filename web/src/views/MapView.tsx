@@ -42,13 +42,18 @@ import {
   type Size,
   scaleBar,
   tenth,
+  tilesFor,
   toScreen,
   usesMiles,
 } from '../map';
 import { canReset, claim, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
 
-/** The one line that says why the drawing has no streets under it. */
-export const POSITIONS_ONLY = 'Positions only. No street map yet.';
+/** The credit OpenStreetMap's tile policy requires wherever its tiles are shown. */
+export const OSM_CREDIT = '© OpenStreetMap contributors';
+/** Where the credit leads: the licence and how to credit the data. */
+export const OSM_COPYRIGHT = 'https://www.openstreetmap.org/copyright';
+/** The one line shown when a tile did not load (offline, or the engine could not reach the tile server). */
+export const STREET_MAP_FAILED = 'The street map could not load, so the places are shown on a grid.';
 /** What the drawing's keys do, read to a screen reader as its description. */
 export const MAP_KEYS = 'Arrow keys move the map, plus and minus zoom, 0 resets it, and Escape leaves it.';
 /**
@@ -62,6 +67,9 @@ const LEGEND_WHOLE = LEGEND_FIRST + 1;
 const DEFAULT_SIZE: Size = { width: 640, height: 360 };
 const MARKER_RADIUS = 12;
 const ORIGIN_RADIUS = 7;
+
+/** Where the street map is: no tile drawn yet, one drawn, or one failed (which stays said). */
+type StreetMap = 'waiting' | 'loaded' | 'failed';
 
 const browserLocale = () => (typeof navigator === 'undefined' ? 'en' : navigator.language);
 
@@ -212,13 +220,14 @@ const markerOf = (event: { target: EventTarget }) =>
   (event.target as Element).closest?.('[data-key]')?.getAttribute('data-key') ?? undefined;
 
 /**
- * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a faint grid with a
- * scale bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and
- * opens each in Apple Maps.
+ * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a street map, a scale
+ * bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and opens
+ * each in Apple Maps.
  *
- * There is no street map under it. Where one would come from is the owner's decision (asking a tile server for the
- * tiles round a place tells it where you are looking), so this draws positions only and fetches nothing. The layers
- * are ground, grid, route, markers, labels, furniture; a street map would go between the ground and the grid.
+ * The street map is OpenStreetMap's tiles, asked of the engine at /tiles/ (src/web/tiles.ts fetches and keeps them),
+ * so the page talks to no other site and its Content-Security-Policy stays `img-src 'self'`. Until a tile draws, and
+ * where none can, a faint grid stands in for it; when a tile fails, one line under the map says so. The layers are
+ * ground, tiles, grid, route, markers, labels, furniture.
  *
  * The drawing pans by dragging and the arrow keys, and zooms with its buttons, the plus and minus keys, the wheel with
  * Ctrl or ⌘ held (a plain wheel scrolls the page, as it should over anything in a transcript) and two fingers (one
@@ -235,6 +244,7 @@ export function MapView({
   size: firstSize,
   picked,
   open: firstOpen = false,
+  tilesFailed = false,
 }: {
   map: MapDisplay;
   locale?: string;
@@ -243,6 +253,8 @@ export function MapView({
   picked?: string;
   /** Whether a long legend starts out whole (the tests pass it). */
   open?: boolean;
+  /** Whether the street map starts out failed, as a tile's error event would make it (the tests pass it). */
+  tilesFailed?: boolean;
 }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGSVGElement>(null);
@@ -254,6 +266,7 @@ export function MapView({
   /** The place pointed at or focused: its marker and its legend row are lit together, as the pinned one's are. */
   const [pointed, setPointed] = useState<string>();
   const [open, setOpen] = useState(firstOpen);
+  const [street, setStreet] = useState<StreetMap>(tilesFailed ? 'failed' : 'waiting');
   const keysId = useId();
   const legendId = useId();
 
@@ -317,6 +330,10 @@ export function MapView({
     litIndex < 0 ? undefined : (labels[litIndex] ?? layoutLabels([marks[litIndex]], size, { measure, taken })[0]);
   const beside = labelsBesideLit(labels, litIndex, litLabel);
   const grid = graticule(view, size);
+  const tiles = tilesFor(view, size);
+  // One failed tile is enough to say so; a tile that loads after it does not take the line back.
+  const tileLoaded = () => setStreet((was) => (was === 'waiting' ? 'loaded' : was));
+  const tileFailed = () => setStreet('failed');
   const bar = scaleBar(view, SCALE_ROOM, miles);
   const target = mapsTarget(map);
   const whole = open || legend.rows.length <= LEGEND_WHOLE;
@@ -339,6 +356,7 @@ export function MapView({
           // Escape here hands the keyboard back; a waiting approval leaves it alone (web/src/approval.ts).
           data-keeps-escape=""
           data-dragging={state.drag?.moving ? '' : undefined}
+          data-street-map={street === 'waiting' ? undefined : street}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -349,7 +367,22 @@ export function MapView({
           onClick={onClick}
         >
           <rect className="map-ground" width={size.width} height={size.height} />
-          {/* A street map, once the owner chooses where it comes from, goes here: over the ground, under the grid. */}
+          <Decoration className="map-tiles">
+            {tiles.map((tile) => (
+              <image
+                key={tile.key}
+                className="map-tile"
+                href={tile.href}
+                x={tile.left}
+                y={tile.top}
+                width={tile.width}
+                height={tile.height}
+                preserveAspectRatio="none"
+                onLoad={tileLoaded}
+                onError={tileFailed}
+              />
+            ))}
+          </Decoration>
           <Decoration className="map-grid">
             {grid.meridians.map((line) => (
               <line
@@ -546,7 +579,10 @@ export function MapView({
             {`Open ${target.name} in Maps`}
           </a>
         )}
-        <span className="map-note">{POSITIONS_ONLY}</span>
+        <a className="page-link" href={OSM_COPYRIGHT} target="_blank" rel="noreferrer noopener">
+          {OSM_CREDIT}
+        </a>
+        {street === 'failed' && <span className="map-note">{STREET_MAP_FAILED}</span>}
       </p>
     </figure>
   );

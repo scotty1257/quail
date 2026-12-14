@@ -38,6 +38,7 @@ import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
 import { SECURITY_HEADERS } from '../src/web/static';
+import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import {
@@ -63,7 +64,7 @@ import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
-import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
+import { APP_ORIGIN, SCHEME, schemeTarget, schemeTile } from './scheme';
 import { loginShellEnv } from './shellenv';
 import { type SmokeResult, smokeLine, smokePortFrom, smokeTurn } from './smoke';
 import {
@@ -242,7 +243,8 @@ if (SMOKE) {
 async function launch(): Promise<void> {
   const staticRoot = builtClient();
   if (!staticRoot) return;
-  protocol.handle(SCHEME, (request) => serve(staticRoot, request));
+  const tiles = new TileSource();
+  protocol.handle(SCHEME, (request) => serve(staticRoot, tiles, request));
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(PAGE_PERMISSIONS.has(permission)),
   );
@@ -293,8 +295,10 @@ function builtClient(): string | undefined {
 }
 
 /** Answers a quail:// request by the rules quail web's server follows, with the same security headers. */
-async function serve(staticRoot: string, request: Request): Promise<Response> {
+async function serve(staticRoot: string, tiles: TileSource, request: Request): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return plainResponse(405, 'Use GET.');
+  const tile = await schemeTile(request.url, request.method, tiles);
+  if (tile) return tile;
   const target = schemeTarget(staticRoot, request.url);
   if (!target.ok) return plainResponse(target.status, target.error);
   let body: Buffer;

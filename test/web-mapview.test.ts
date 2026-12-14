@@ -4,8 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { type MapDisplay, placeLink } from '../src/interaction/map';
 import { type Step, turnMaps } from '../web/src/activity';
-import { estimateWidth, furniture, mapTitle } from '../web/src/map';
-import { LEGEND_FIRST, MAP_KEYS, MapView, POSITIONS_ONLY } from '../web/src/views/MapView';
+import { estimateWidth, fittedView, furniture, mapTitle, tilesFor } from '../web/src/map';
+import {
+  LEGEND_FIRST,
+  MAP_KEYS,
+  MapView,
+  OSM_COPYRIGHT,
+  OSM_CREDIT,
+  STREET_MAP_FAILED,
+} from '../web/src/views/MapView';
 import { Transcript } from '../web/src/views/Transcript';
 
 const YOU = { lat: 45.520247, lon: -122.674194, label: 'Portland, Oregon', you: true };
@@ -90,17 +97,51 @@ describe('the map of five cafés near the owner', () => {
     for (const point of CAFES.points) expect(out).toContain(`href="${placeLink(point).replaceAll('&', '&amp;')}"`);
     expect(out).toMatch(/aria-label="Open Stumptown Coffee in Maps"[^>]*>Stumptown Coffee<\/a>/);
     expect(out).not.toContain('>Open in Maps<');
-    expect(count(out, 'target="_blank" rel="noreferrer noopener"')).toBe(6);
+    // Six places, and the street map's credit.
+    expect(count(out, 'target="_blank" rel="noreferrer noopener"')).toBe(7);
   });
 
-  it('says plainly that it shows positions only', () => {
-    expect(POSITIONS_ONLY).toBe('Positions only. No street map yet.');
-    expect(out).toContain(`<span class="map-note">${POSITIONS_ONLY}</span>`);
-    expect(out).not.toContain('tiles');
+  it("draws the street map's tiles from the engine, under everything else and hidden from a screen reader", () => {
+    const tiles = tilesFor(fittedView(CAFES, { width: 640, height: 360 }), { width: 640, height: 360 });
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(count(out, '<image ')).toBe(tiles.length);
+    for (const tile of tiles) expect(out).toContain(`href="${tile.href}"`);
+    // Every tile is asked of the engine by a relative path: no tile server is named in the page.
+    expect(out).not.toMatch(/href="https?:\/\/[^"]*tile/);
+    expect(out).toMatch(/<g class="map-tiles" aria-hidden="true"><image /);
+    expect(out).not.toContain(STREET_MAP_FAILED);
   });
 
-  it('layers the drawing: ground, grid, route, markers, labels, then the scale bar and north mark', () => {
-    const at = order(out, ['map-ground', 'map-grid', 'map-route-layer', 'map-markers', 'map-labels', 'map-furniture']);
+  it("credits OpenStreetMap's contributors with a link to their copyright page", () => {
+    expect(OSM_CREDIT).toBe('© OpenStreetMap contributors');
+    expect(OSM_COPYRIGHT).toBe('https://www.openstreetmap.org/copyright');
+    expect(out).toContain(
+      `<a class="page-link" href="${OSM_COPYRIGHT}" target="_blank" rel="noreferrer noopener">${OSM_CREDIT}</a>`,
+    );
+    expect(out).not.toContain('No street map yet');
+  });
+
+  it('says in one line when the street map could not load, and still draws every place on the grid', () => {
+    const failed = draw(CAFES, { tilesFailed: true });
+    expect(STREET_MAP_FAILED).toBe('The street map could not load, so the places are shown on a grid.');
+    expect(count(failed, STREET_MAP_FAILED)).toBe(1);
+    expect(failed).toContain(`<span class="map-note">${STREET_MAP_FAILED}</span>`);
+    expect(count(failed, 'class="map-marker"')).toBe(5);
+    expect(count(failed, 'class="map-grid-line"')).toBeGreaterThanOrEqual(4);
+    expect(failed).toMatch(/<svg class="map-view"[^>]*data-street-map="failed"/);
+    expect(failed).toContain(OSM_CREDIT);
+  });
+
+  it('layers the drawing: ground, tiles, grid, route, markers, labels, then the scale bar and north mark', () => {
+    const at = order(out, [
+      'map-ground',
+      'map-tiles',
+      'map-grid',
+      'map-route-layer',
+      'map-markers',
+      'map-labels',
+      'map-furniture',
+    ]);
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
@@ -111,7 +152,7 @@ describe('the map of five cafés near the owner', () => {
     expect(out).not.toMatch(/°[NSEW]?</);
     expect(out).toMatch(/class="map-scale-label"[^>]*>\d+ m</);
     expect(out).toMatch(/class="map-north-label"[^>]*>N</);
-    for (const layer of ['map-grid', 'map-route-layer', 'map-markers', 'map-labels', 'map-furniture']) {
+    for (const layer of ['map-tiles', 'map-grid', 'map-route-layer', 'map-markers', 'map-labels', 'map-furniture']) {
       expect(out).toMatch(new RegExp(`<g class="${layer}" aria-hidden="true"`));
     }
   });
@@ -128,14 +169,19 @@ describe('the map of five cafés near the owner', () => {
     for (const name of ['Zoom in', 'Zoom out', 'Reset view']) expect(out).toContain(`aria-label="${name}"`);
   });
 
-  it('writes a name as text, never as markup, and loads nothing from anywhere', () => {
+  it('writes a name as text, never as markup, and loads nothing but its own tiles from the engine', () => {
     expect(out).toContain('Barista &lt;b&gt;&amp; Sons&lt;/b&gt;');
     expect(out).not.toContain('<b>');
-    // An icon's xmlns is a name, not an address anything is loaded from.
+    // An icon's xmlns is a name, not an address anything is loaded from; the others are links a click opens.
     const addresses = (out.match(/https?:\/\/[^"\s<]+/g) ?? []).filter((a) => a !== 'http://www.w3.org/2000/svg');
     expect(addresses.length).toBeGreaterThan(0);
-    for (const address of addresses) expect(address.startsWith('https://maps.apple.com/?')).toBe(true);
-    expect(out).not.toMatch(/<image|<img|<use|<foreignObject|xlink:href|\ssrc=/);
+    for (const address of addresses) {
+      expect(address.startsWith('https://maps.apple.com/?') || address === OSM_COPYRIGHT, address).toBe(true);
+    }
+    // The only thing loaded is a tile, from the engine's own /tiles/.
+    for (const [, href] of out.matchAll(/<image [^>]*href="([^"]*)"/g))
+      expect(href).toMatch(/^\/tiles\/\d+\/\d+\/\d+\.png$/);
+    expect(out).not.toMatch(/<img|<use|<foreignObject|xlink:href|\ssrc=/);
     // The page's style-src 'self' refuses a style attribute, so the drawing is placed with SVG attributes.
     expect(out).not.toMatch(/\sstyle="/);
   });

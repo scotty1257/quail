@@ -2290,7 +2290,12 @@ describe('the browser stylesheet', () => {
       expect(declared('.map-grid-line', 'stroke')).toBe('var(--color-border)');
       expect(Number(declared('.map-grid-line', 'stroke-opacity'))).toBeLessThan(1);
       expect(CSS).not.toContain('.map-grid-label');
-      expect(CSS).not.toContain('.map-tiles');
+      // The street map sits a little back, so the route, the markers and their names stand out over a busy one, and
+      // the grid gives way to it once a tile has drawn.
+      expect(Number(declared('.map-tile', 'opacity'))).toBeLessThan(1);
+      expect(Number(declared('.map-tile', 'opacity'))).toBeGreaterThanOrEqual(0.75);
+      expect(declared('.map-tiles', 'pointer-events')).toBe('none');
+      expect(declared('.map-view[data-street-map="loaded"] .map-grid', 'display')).toBe('none');
       expect(declared('.map-scale-label', 'fill')).toBe('var(--color-text-secondary)');
       expect(declared('.map-route', 'stroke')).toBe('var(--color-accent)');
       expect(declared('.map-route', 'fill')).toBe('none');

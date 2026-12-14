@@ -34,6 +34,8 @@ import {
   SCALE_ROOM,
   type Size,
   scaleBar,
+  type Tile,
+  tilesFor,
   toScreen,
   tripText,
   unproject,
@@ -393,6 +395,81 @@ describe('the scale bar', () => {
         expect(bar.px).toBeGreaterThan(96 / 3);
       }
     }
+  });
+});
+
+describe('the street map tiles under the drawing', () => {
+  /** Every column and row edge is shared by its neighbours, and the tiles reach past every edge of the drawing. */
+  const expectCovered = (tiles: Tile[], size: Size) => {
+    const lefts = [...new Set(tiles.map((t) => t.left))].sort((a, b) => a - b);
+    const tops = [...new Set(tiles.map((t) => t.top))].sort((a, b) => a - b);
+    expect(lefts[0]).toBeLessThanOrEqual(0);
+    expect(Math.max(...tiles.map((t) => t.left + t.width))).toBeGreaterThanOrEqual(size.width);
+    for (let i = 1; i < lefts.length; i++) {
+      const before = tiles.find((t) => t.left === lefts[i - 1]) as Tile;
+      expect(before.left + before.width).toBe(lefts[i]);
+    }
+    for (let i = 1; i < tops.length; i++) {
+      const before = tiles.find((t) => t.top === tops[i - 1]) as Tile;
+      expect(before.top + before.height).toBe(tops[i]);
+    }
+    expect(new Set(tiles.map((t) => t.key)).size).toBe(tiles.length);
+  };
+
+  it('covers the drawing with whole-pixel tiles at the view zoom, the one under the centre where it belongs', () => {
+    const view: View = { ...PORTLAND, zoom: 15 };
+    const tiles = tilesFor(view, SIZE);
+    expectCovered(tiles, SIZE);
+    expect(tiles.every((t) => t.z === 15 && t.width >= 255 && t.width <= 257)).toBe(true);
+    expect(Math.min(...tiles.map((t) => t.top))).toBeLessThanOrEqual(0);
+    expect(Math.max(...tiles.map((t) => t.top + t.height))).toBeGreaterThanOrEqual(SIZE.height);
+    const centre = project(view, 15);
+    const middle = tiles.find((t) => t.x === Math.floor(centre.x / 256) && t.y === Math.floor(centre.y / 256));
+    expect(middle).toBeDefined();
+    const m = middle as Tile;
+    // The tile's corner is where Web Mercator puts it, to the pixel.
+    expect(Math.abs(m.left - (SIZE.width / 2 - (centre.x - m.x * 256)))).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.top - (SIZE.height / 2 - (centre.y - m.y * 256)))).toBeLessThanOrEqual(1);
+    expect(m.href).toBe(`/tiles/15/${m.x}/${m.y}.png`);
+  });
+
+  it('takes the nearest whole zoom between levels, and scales its tiles to fit', () => {
+    const lower = tilesFor({ ...PORTLAND, zoom: 14.4 }, SIZE);
+    expect(lower.every((t) => t.z === 14)).toBe(true);
+    expect(lower[0].width).toBeGreaterThanOrEqual(Math.floor(256 * 2 ** 0.4));
+    expect(lower[0].width).toBeLessThanOrEqual(Math.ceil(256 * 2 ** 0.4));
+    const upper = tilesFor({ ...PORTLAND, zoom: 14.6 }, SIZE);
+    expect(upper.every((t) => t.z === 15)).toBe(true);
+    expect(upper[0].width).toBeLessThanOrEqual(Math.ceil(256 * 2 ** -0.4));
+    expectCovered(upper, SIZE);
+  });
+
+  it('wraps across the date line, drawing the tiles either side of it together', () => {
+    const view: View = { lat: -17.7, lon: 179.95, zoom: 6 };
+    const tiles = tilesFor(view, SIZE);
+    expectCovered(tiles, SIZE);
+    const xs = new Set(tiles.map((t) => t.x));
+    expect(xs.has(63)).toBe(true);
+    expect(xs.has(0)).toBe(true);
+    expect(tiles.every((t) => t.x >= 0 && t.x < 64)).toBe(true);
+    const east = tiles.find((t) => t.x === 0) as Tile;
+    const west = tiles.find((t) => t.x === 63 && t.y === east.y) as Tile;
+    expect(west.left + west.width).toBe(east.left);
+  });
+
+  it('draws no rows past the poles, and copies of the whole world when zoomed right out', () => {
+    const out = tilesFor({ lat: 0, lon: 0, zoom: MIN_ZOOM }, SIZE);
+    expect(out.every((t) => t.z === 0 && t.x === 0 && t.y === 0)).toBe(true);
+    expect(out.length).toBeGreaterThanOrEqual(5);
+    expect(out[0].width).toBe(128);
+    const north = tilesFor({ lat: MAX_LATITUDE, lon: 0, zoom: 4 }, SIZE);
+    expect(north.every((t) => t.y >= 0 && t.y < 16)).toBe(true);
+    expect(Math.min(...north.map((t) => t.top))).toBe(SIZE.height / 2);
+  });
+
+  it('asks for nothing on a drawing with no size, and never past street level', () => {
+    expect(tilesFor({ ...PORTLAND, zoom: 15 }, { width: 0, height: 0 })).toEqual([]);
+    expect(tilesFor({ ...PORTLAND, zoom: MAX_ZOOM }, SIZE).every((t) => t.z === 19)).toBe(true);
   });
 });
 

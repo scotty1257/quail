@@ -4,7 +4,7 @@ import { type MapDisplay, type MapPoint, placeLink, shortLabel } from '../../src
  * The geometry of the page's map, apart from the drawing so a test can call it: the Web Mercator projection every
  * web map uses, fitting a view to what is shown, panning and zooming, and the furniture that makes a drawing without
  * a street map still read as a map (a faint grid of meridians and parallels, a scale bar, labels that keep clear of
- * each other and of the controls). Nothing here fetches anything.
+ * each other and of the controls), and the street map tiles that cover a view. Nothing here fetches anything.
  *
  * Longitude wraps: a view's centre is kept within ±180°, and every place is drawn at the copy of itself nearest the
  * centre, so places either side of the date line sit together.
@@ -345,6 +345,63 @@ export function graticule(view: View, size: Size): { step: number; meridians: Gr
     parallels.push({ index: i, at: toScreen({ lat: i * step, lon: view.lon }, view, size).y });
   }
   return { step, meridians, parallels };
+}
+
+/** One street map tile as the drawing places it: its address, the engine path it is asked for at, and its box. */
+export interface Tile {
+  /** Unique within one drawing: a copy of the world beside another has the same z/x/y but its own column. */
+  key: string;
+  z: number;
+  x: number;
+  y: number;
+  /** Relative to the page, so it is asked of the engine on https://quail.fly and quail://app alike. */
+  href: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The street map tiles that cover a drawing of `size` showing `view`, from the engine's /tiles/ (src/web/tiles.ts).
+ * The zoom is the nearest whole level from 0 to MAX_ZOOM, its tiles scaled to the view's own zoom. Columns wrap round
+ * the world, as places do, so the tiles either side of the date line sit together and a view zoomed out past the
+ * world's width shows copies of it; rows past the poles are left out, showing the ground. Each edge is rounded to the
+ * pixel and shared with the neighbour's, so no hairline of ground shows between two tiles.
+ */
+export function tilesFor(view: View, size: Size): Tile[] {
+  if (!(size.width > 0 && size.height > 0)) return [];
+  const z = clamp(Math.round(view.zoom), 0, MAX_ZOOM);
+  const side = 2 ** z;
+  const span = TILE_SIZE * 2 ** (view.zoom - z);
+  const centre = project(view, z);
+  // Where the world's north-west corner falls on the drawing, at the view's zoom.
+  const originX = size.width / 2 - (centre.x * span) / TILE_SIZE;
+  const originY = size.height / 2 - (centre.y * span) / TILE_SIZE;
+  const edgeX = (column: number) => Math.round(originX + column * span);
+  const edgeY = (row: number) => Math.round(originY + row * span);
+  const tiles: Tile[] = [];
+  const firstRow = Math.max(0, Math.floor(-originY / span));
+  const lastRow = Math.min(side - 1, Math.ceil((size.height - originY) / span) - 1);
+  const firstColumn = Math.floor(-originX / span);
+  const lastColumn = Math.ceil((size.width - originX) / span) - 1;
+  for (let row = firstRow; row <= lastRow; row++) {
+    for (let column = firstColumn; column <= lastColumn; column++) {
+      const x = ((column % side) + side) % side;
+      tiles.push({
+        key: `${z}/${column}/${row}`,
+        z,
+        x,
+        y: row,
+        href: `/tiles/${z}/${x}/${row}.png`,
+        left: edgeX(column),
+        top: edgeY(row),
+        width: edgeX(column + 1) - edgeX(column),
+        height: edgeY(row + 1) - edgeY(row),
+      });
+    }
+  }
+  return tiles;
 }
 
 /** A coordinate of the drawing to a tenth of a pixel: as fine as the eye can tell, and short in the markup. */

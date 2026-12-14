@@ -1,4 +1,5 @@
-import { resolveStatic, type StaticTarget } from '../src/web/static';
+import { resolveStatic, SECURITY_HEADERS, type StaticTarget } from '../src/web/static';
+import { parseTilePath, TILE_HEADERS, type TileSource } from '../src/web/tiles';
 import { APP_HOST, SCHEME } from './links';
 
 /**
@@ -25,4 +26,35 @@ export function schemeTarget(staticRoot: string, url: string): StaticTarget {
   if (parsed.protocol !== `${SCHEME}:` || parsed.host !== APP_HOST)
     return { ok: false, status: 404, error: 'Not found.' };
   return resolveStatic(staticRoot, parsed.pathname);
+}
+
+/**
+ * The answer to a quail://app/tiles/… request: a street map tile the main process fetches through `tiles`, by the
+ * rules quail web's server follows (src/web/tiles.ts), so the page asks only the app. Undefined for any other request,
+ * which schemeTarget answers. Only the app's own pages load quail://, so there is no sign-in to check here.
+ */
+export async function schemeTile(url: string, method: string, tiles: TileSource): Promise<Response | undefined> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== `${SCHEME}:` || parsed.host !== APP_HOST || !parsed.pathname.startsWith('/tiles/'))
+    return undefined;
+  const tile = parsed.search === '' ? parseTilePath(parsed.pathname) : undefined;
+  if (!tile) return textResponse(404, 'Not found.');
+  const got = await tiles.get(tile);
+  if (!got.ok) return textResponse(502, 'The street map server did not answer. Try again later.');
+  return new Response(method === 'HEAD' ? null : new Uint8Array(got.body), {
+    status: 200,
+    headers: { ...SECURITY_HEADERS, ...TILE_HEADERS },
+  });
+}
+
+function textResponse(status: number, text: string): Response {
+  return new Response(text, {
+    status,
+    headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
 }

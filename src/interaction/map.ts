@@ -6,7 +6,8 @@
  * Front-end-neutral and dependency-free, because the page imports it: the hub frame's zod schema
  * (src/desktop/protocol/events.ts) restates these rules and test/map-display.test.ts holds the two to the same cases.
  *
- * Where map tiles come from is not decided, so nothing here names a tile server and no client fetches one.
+ * The street map under the page's map is OpenStreetMap's tiles, which the engine fetches and serves at /tiles/
+ * (src/web/tiles.ts); nothing here names a tile server, and no client asks one directly.
  */
 
 /** The most numbered places one map shows. `places` returns 20 at most; past 50 the legend is no longer a glance. */

@@ -11,6 +11,7 @@ import { MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
 import * as store from '../src/store/db';
 import { issueDeviceToken, revokeDevice, startSession } from '../src/web/passkeys';
 import { startWebServer } from '../src/web/server';
+import { TileSource } from '../src/web/tiles';
 import { FakeOllama } from './fake-ollama';
 
 const ORIGIN = 'https://quail.example';
@@ -20,6 +21,14 @@ let hub: SessionHub;
 let port = 0;
 let root = '';
 let staticDir = '';
+/** The tile server stand-in: every tile request in these tests reaches it, never the real one. */
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('street')]);
+let tileAsks: string[] = [];
+let tileReply: () => Response = () => new Response(PNG, { headers: { 'Content-Type': 'image/png' } });
+const fakeTileFetch = (async (url: string | URL | Request) => {
+  tileAsks.push(String(url));
+  return tileReply();
+}) as typeof fetch;
 
 beforeAll(async () => {
   await fake.start();
@@ -51,7 +60,10 @@ beforeEach(async () => {
   writeFileSync(join(staticDir, 'assets', 'app.js'), 'console.log(1)');
   writeFileSync(join(data, 'config.toml'), 'secret = "do not serve"');
   hub = new SessionHub({ config: testConfig(), roots: [root] });
-  server = await startWebServer(testConfig(), { port: 0, origin: ORIGIN, staticDir, hub });
+  tileAsks = [];
+  tileReply = () => new Response(PNG, { headers: { 'Content-Type': 'image/png' } });
+  const tiles = new TileSource({ fetch: fakeTileFetch, dir: () => join(data, 'tiles') });
+  server = await startWebServer(testConfig(), { port: 0, origin: ORIGIN, staticDir, hub, tiles });
   port = (server.address() as AddressInfo).port;
 });
 afterEach(async () => {
@@ -68,6 +80,24 @@ function get(path: string, headers: Record<string, string> = {}) {
         let body = '';
         res.on('data', (c) => (body += c));
         res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/** A raw request whose body is kept as bytes, for a tile. */
+function fetchBytes(path: string, headers: Record<string, string> = {}, method = 'GET') {
+  return new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, path, method, headers: { host: 'quail.example', ...headers } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }),
+        );
       },
     );
     req.on('error', reject);
@@ -307,6 +337,54 @@ describe('quail web', () => {
     const res = await get(check?.[1] ?? '', { host: '10.0.0.5:8080' });
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ ok: true });
+  });
+});
+
+describe('the street map tiles', () => {
+  it('refuses a tile to a browser that is not signed in, and asks the tile server nothing', async () => {
+    const res = await fetchBytes('/tiles/15/5241/11720.png');
+    expect(res.status).toBe(401);
+    const forged = await fetchBytes('/tiles/15/5241/11720.png', { cookie: '__Host-quail=not-a-real-session-id-xx' });
+    expect(forged.status).toBe(401);
+    expect(tileAsks).toEqual([]);
+  });
+
+  it('answers 404 for coordinates that are not a tile, and asks the tile server nothing', async () => {
+    const cookie = signedInCookie();
+    for (const path of ['/tiles/1/2/0.png', '/tiles/20/0/0.png', '/tiles/01/0/0.png', '/tiles/1/0/0.png/x']) {
+      expect((await fetchBytes(path, { cookie })).status, path).toBe(404);
+    }
+    expect(tileAsks).toEqual([]);
+  });
+
+  it('serves a tile to a signed-in browser as a PNG it may keep privately, then serves it again from disk', async () => {
+    const cookie = signedInCookie();
+    const first = await fetchBytes('/tiles/15/5241/11720.png', { cookie });
+    expect(first.status).toBe(200);
+    expect(first.body.equals(PNG)).toBe(true);
+    expect(first.headers['content-type']).toBe('image/png');
+    expect(first.headers['cache-control']).toMatch(/^private, max-age=\d{6,}$/);
+    expect(first.headers['content-security-policy']).toContain("img-src 'self' data: blob:");
+    expect(first.headers['x-content-type-options']).toBe('nosniff');
+    expect(tileAsks).toEqual(['https://tile.openstreetmap.org/15/5241/11720.png']);
+    const second = await fetchBytes('/tiles/15/5241/11720.png', { cookie });
+    expect(second.body.equals(PNG)).toBe(true);
+    expect(tileAsks).toHaveLength(1);
+    const head = await fetchBytes('/tiles/15/5241/11720.png', { cookie }, 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.body.length).toBe(0);
+  });
+
+  it('answers 502 with no tile when the tile server fails', async () => {
+    tileReply = () => new Response('busy', { status: 503 });
+    const res = await fetchBytes('/tiles/3/1/1.png', { cookie: signedInCookie() });
+    expect(res.status).toBe(502);
+    expect(res.headers['content-type']).not.toBe('image/png');
+  });
+
+  it('takes only GET and HEAD', async () => {
+    const res = await fetchBytes('/tiles/3/1/1.png', { cookie: signedInCookie() }, 'POST');
+    expect(res.status).toBe(405);
   });
 });
 

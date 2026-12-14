@@ -25,7 +25,7 @@ import {
   type MainToEngine,
 } from '../electron/messages';
 import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
-import { APP_ORIGIN, schemeTarget } from '../electron/scheme';
+import { APP_ORIGIN, schemeTarget, schemeTile } from '../electron/scheme';
 import {
   asWindowState,
   CommandInbox,
@@ -36,6 +36,7 @@ import {
   visibleBounds,
 } from '../electron/windows';
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
+import { TileSource } from '../src/web/tiles';
 import type { WindowState } from '../web/src/desktop';
 
 describe('linkAction', () => {
@@ -136,6 +137,54 @@ describe('schemeTarget', () => {
 
   it('ignores the query', () => {
     expect(schemeTarget(staticRoot, 'quail://app/sessions?q=x')).toMatchObject({ ok: true });
+  });
+});
+
+describe('schemeTile', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('street')]);
+  let asked: string[] = [];
+  let tiles: TileSource;
+  beforeEach(() => {
+    asked = [];
+    const dir = mkdtempSync(join(tmpdir(), 'quail-scheme-tiles-'));
+    const fetch = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return url.toString().includes('/9/')
+        ? new Response('busy', { status: 503 })
+        : new Response(PNG, { headers: { 'Content-Type': 'image/png' } });
+    }) as typeof globalThis.fetch;
+    tiles = new TileSource({ fetch, dir: () => dir });
+  });
+
+  it('leaves every request outside /tiles/ to schemeTarget', async () => {
+    expect(await schemeTile('quail://app/app.js', 'GET', tiles)).toBeUndefined();
+    expect(await schemeTile('quail://app/tilesx/1/0/0.png', 'GET', tiles)).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  it('serves a tile through the engine, with the security headers, and the second from disk', async () => {
+    const res = await schemeTile('quail://app/tiles/15/5241/11720.png', 'GET', tiles);
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-type')).toBe('image/png');
+    expect(res?.headers.get('cache-control')).toMatch(/^private, max-age=/);
+    expect(res?.headers.get('content-security-policy')).toContain("img-src 'self' data: blob:");
+    expect(Buffer.from(await (res as Response).arrayBuffer()).equals(PNG)).toBe(true);
+    await schemeTile('quail://app/tiles/15/5241/11720.png', 'GET', tiles);
+    expect(asked).toEqual(['https://tile.openstreetmap.org/15/5241/11720.png']);
+  });
+
+  it('refuses another host, a path that is not a tile, and answers 502 when the tile server fails', async () => {
+    expect(await schemeTile('quail://evil/tiles/1/0/0.png', 'GET', tiles)).toBeUndefined();
+    expect((await schemeTile('quail://app/tiles/1/2/0.png', 'GET', tiles))?.status).toBe(404);
+    expect((await schemeTile('quail://app/tiles/01/0/0.png', 'GET', tiles))?.status).toBe(404);
+    expect((await schemeTile('quail://app/tiles/9/0/0.png', 'GET', tiles))?.status).toBe(502);
+    expect(asked).toEqual(['https://tile.openstreetmap.org/9/0/0.png']);
+  });
+
+  it('answers HEAD with no body', async () => {
+    const res = await schemeTile('quail://app/tiles/2/1/1.png', 'HEAD', tiles);
+    expect(res?.status).toBe(200);
+    expect(res?.body).toBeNull();
   });
 });
 

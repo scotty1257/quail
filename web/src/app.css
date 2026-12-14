@@ -3224,6 +3224,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 /* The layers a pointer passes through: only the drawing itself (to drag) and the markers (to pick) take it. */
+.map-tiles,
 .map-grid,
 .map-route-layer,
 .map-labels,
@@ -3234,6 +3235,19 @@ li:hover > .message-meta > .message-actions {
 
 .map-ground {
   fill: var(--map-land);
+}
+
+/*
+ * The street map sits a little back, so the ground's tint shows through and the route, the markers and their names
+ * stay the strongest things on it.
+ */
+.map-tile {
+  opacity: 0.85;
+}
+
+/* The grid stands in for the street map until a tile draws, and where none can; under a drawn one it is only noise. */
+.map-view[data-street-map="loaded"] .map-grid {
+  display: none;
 }
 
 /* The grid is barely there: it shows the drawing moving and scaling, and nothing more. */
@@ -3311,14 +3325,17 @@ li:hover > .message-meta > .message-actions {
   fill: var(--quail-map-lit);
 }
 
-/* A name is outlined in the ground's colour, so it stays legible where a grid line or the route passes under it. */
+/*
+ * A name is outlined in the ground's colour, wide enough to clear the streets, so it stays legible where a road, a
+ * street name, a grid line or the route passes under it.
+ */
 .map-label {
   fill: var(--color-text-primary);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   paint-order: stroke;
   stroke: var(--map-land);
-  stroke-width: 3;
+  stroke-width: 4;
   stroke-linejoin: round;
 }
 
