@@ -734,6 +734,13 @@ describe('the transcript stylesheet', () => {
     expect(rule('.code-head')).toMatch(/font-size:\s*var\(--font-size-sm\)/);
   });
 
+  it('keeps the stats line at the secondary colour, undimmed, and turns its chevron only with motion allowed', () => {
+    expect(rule('.turn-stats')).toMatch(/color:\s*var\(--color-text-secondary\)/);
+    expect(rule('.turn-stats-line')).not.toMatch(/opacity/);
+    expect(css).toMatch(/\.turn-stats\[open\] \.turn-stats-chevron\s*\{[^}]*rotate:\s*90deg/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.turn-stats-chevron\s*\{\s*transition:\s*none/);
+  });
+
   it('truncates the tool cells with an ellipsis', () => {
     expect(rule('.tool-cell')).toMatch(/text-overflow:\s*ellipsis/);
   });
@@ -919,6 +926,31 @@ describe('the stats line under a finished turn', () => {
     expect(count(out, 'data-kind="turn-stats"')).toBe(1);
     expect(out.indexOf('data-kind="turn-stats"')).toBeGreaterThan(out.indexOf('data-kind="assistant"'));
     expect(out).toMatch(/<\/li><li class="row-turn-stats" data-kind="turn-stats">/);
+  });
+
+  it('stays under the answer when a notice of the finished turn arrives after it ends', () => {
+    const notice = { ...FIXTURES.notice, id: 'n1', turnId: 't1' } as Block;
+    const stats = { turns: { t1: finished(metrics()) }, current: null };
+    const out = draw([FIXTURES.user, FIXTURES.assistant, notice], stats);
+    expect(count(out, 'data-kind="turn-stats"')).toBe(1);
+    const line = out.indexOf('data-kind="turn-stats"');
+    expect(line).toBeGreaterThan(out.indexOf('data-kind="assistant"'));
+    expect(line).toBeLessThan(out.indexOf('data-kind="notice"'));
+    // A turn of notices alone still has its line, after the last one.
+    const lone = draw([notice], stats);
+    expect(lone.indexOf('data-kind="turn-stats"')).toBeGreaterThan(lone.indexOf('data-kind="notice"'));
+  });
+
+  it('draws no line for an interrupted or failed turn, as the terminal draws none', () => {
+    for (const outcome of ['interrupted', 'error'] as const) {
+      const stats = { turns: { t1: { ...finished(metrics()), outcome } }, current: null };
+      expect(draw([FIXTURES.user, FIXTURES.assistant], stats)).not.toContain('turn-stats');
+    }
+  });
+
+  it('says it opens with a chevron', () => {
+    const out = draw([FIXTURES.assistant], { turns: { t1: finished(metrics()) }, current: null });
+    expect(out).toMatch(/<summary class="turn-stats-line"><svg[^>]*turn-stats-chevron/);
   });
 
   it('opens to one row per request, as a disclosure the keyboard reaches', () => {

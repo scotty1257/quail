@@ -1,6 +1,7 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
+import { ChevronRight } from 'lucide-react';
 import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
@@ -221,11 +222,12 @@ function Rows({
   footers?: boolean;
 }): ReactNode {
   const groups = groupRows(rows);
+  const anchors = footers ? lineAnchors(groups) : new Set<number>();
   // Every row is a fragment of the row and its line, so a turn that finishes adds the line without remounting the
   // row above it: a remount would replay its arrival and close what the owner had opened.
   return groups.map((g, i) => {
     const turnId = turnOf(g);
-    const stats = footers && endsTurn(groups, i) ? drawing.stats?.[turnId] : undefined;
+    const stats = anchors.has(i) ? drawing.stats?.[turnId] : undefined;
     return (
       <Fragment key={rowKey(g)}>
         <RowItem g={g} drawing={drawing} maps={maps} />
@@ -240,12 +242,29 @@ type Row = Block | ToolBlock[] | Activity;
 const rowKey = (g: Row) => (Array.isArray(g) ? g[0].id : g.id);
 const turnOf = (g: Row) => (Array.isArray(g) ? (g.at(-1)?.turnId ?? '') : g.turnId);
 
-/** Whether row `i` is the last of its turn: the turn ends with it, so a finished turn's stats line goes after it. */
-const endsTurn = (groups: readonly Row[], i: number) =>
-  i === groups.length - 1 || turnOf(groups[i + 1]) !== turnOf(groups[i]);
+const isNotice = (g: Row) => !Array.isArray(g) && g.kind === 'notice';
 
-/** A turn has ended (its turn.ended arrived), so its numbers are final; a running turn has no line yet. */
-export const turnFinished = (t: TurnStats) => t.endedAt !== undefined || t.outcome !== undefined;
+/**
+ * The rows a turn's stats line goes after: each turn's last row that is not a notice. The engine can send a notice
+ * after the turn has ended (what it remembered, a conversation reopened from its save), and the reducer gives it the
+ * finished turn's id; anchored on the last row, the line would jump under it and its fragment would remount, closing
+ * a line the owner had opened. A turn of notices alone takes its last one.
+ */
+function lineAnchors(groups: readonly Row[]): Set<number> {
+  const last = new Map<string, number>();
+  groups.forEach((g, i) => {
+    const turnId = turnOf(g);
+    const held = last.get(turnId);
+    if (held === undefined || !isNotice(g) || isNotice(groups[held])) last.set(turnId, i);
+  });
+  return new Set(last.values());
+}
+
+/**
+ * A turn that ended done, so its numbers are final. As in the terminal, which draws its line only after a turn that
+ * finished, a running, interrupted or failed turn has none.
+ */
+export const turnFinished = (t: TurnStats) => t.outcome === 'done';
 
 /**
  * The faint line under a finished turn, as the terminal's StatsLine: the model, then the shared turn line
@@ -273,6 +292,7 @@ function TurnStatsLine({ stats, model }: { stats: TurnStats; model?: string }): 
     <li className="row-turn-stats" data-kind="turn-stats">
       <details className="turn-stats">
         <summary className="turn-stats-line">
+          <ChevronRight className="turn-stats-chevron" aria-hidden />
           {texts.map((t, i) => (
             <Fragment key={t.key}>
               {i > 0 && ' · '}

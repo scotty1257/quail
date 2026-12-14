@@ -44,11 +44,12 @@ export interface ConversationState {
   transcript: TranscriptState;
   /**
    * How each turn performed (tok/s, time to first token, prefill, requests), folded from the same frames as the
-   * transcript (src/interaction/turnstats.ts), so the line under a finished answer says what the terminal's does and
-   * comes back with a replay.
+   * transcript (src/interaction/turnstats.ts), so the line under a finished answer says what the terminal's does. A
+   * reconnect that replays the hub's buffered frames brings it back; a conversation rebuilt from its saved messages
+   * (a reset, a resume: interaction/replay.ts) has no request stats, so its older turns have no line.
    */
   stats: TurnStatsState;
-  /** The model each finished turn used, by turn id: the status line's model when the turn ended. */
+  /** The model each finished turn that made a request used, by turn id: the status line's model when it ended. */
   turnModels: Readonly<Record<string, string>>;
   status: StatusLine;
   /** Approvals waiting for an answer, oldest first. */
@@ -172,7 +173,11 @@ function applyController(s: ConversationState, c: Controller): ConversationState
         status: { ...s.status, busy: false },
         pending: [],
         ended: { turnId: c.turnId, outcome: c.outcome },
-        turnModels: s.status.model ? { ...s.turnModels, [c.turnId]: s.status.model } : s.turnModels,
+        // Only a turn that made a request has a line to lead with its model.
+        turnModels:
+          s.status.model && s.stats.turns[c.turnId]?.requests.length
+            ? { ...s.turnModels, [c.turnId]: s.status.model }
+            : s.turnModels,
       };
     case 'transcript.reset':
       return { ...s, turnModels: {} };

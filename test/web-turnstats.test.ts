@@ -5,7 +5,8 @@ import { applyFrame, type ConversationState, emptyConversation } from '../web/sr
 
 /*
  * The page's store keeps each turn's stats beside its transcript, folded from the same frames, so the line under a
- * finished answer says what the terminal's does and comes back after a reload or reconnect replay.
+ * finished answer says what the terminal's does. A replay of the hub's buffered frames (a reconnect) brings the stats
+ * back; a conversation rebuilt from saved messages carries no request stats, so its older turns have none.
  */
 
 type Frame = Parameters<typeof applyFrame>[1];
@@ -80,13 +81,23 @@ describe('the turn stats in the store', () => {
     expect(s.turnModels).toEqual({ t1: 'ornith-35b', t2: 'qwen-9b' });
   });
 
+  it('records no model for a turn that made no request, which has no line to lead', () => {
+    const s = fold([statusModel(1, 'ornith-35b'), started(2, 't1'), ended(3, 't1')]);
+    expect(s.turnModels).toEqual({});
+  });
+
+  it('has no request stats for a conversation rebuilt from saved messages, which carry none', () => {
+    const rebuilt = fold([started(1, 'saved-1'), ended(2, 'saved-1')]);
+    expect(rebuilt.stats.turns['saved-1'].requests).toEqual([]);
+  });
+
   it('ignores a repeated frame after a reconnect', () => {
     const s = fold(conversation());
     expect(applyFrame(s, assistant(4))).toBe(s);
     expect(applyFrame(s, assistant(7)).stats.turns.t2.requests).toHaveLength(1);
   });
 
-  it('fills the same way from a replay after a reload, whose numbering starts partway', () => {
+  it("fills the same way from a replay of the hub's buffered frames, whose numbering starts partway", () => {
     const live = fold(conversation());
     const replay = conversation().map((f) => ({ ...f, seq: f.seq + 40 }));
     const reloaded = fold(replay);
