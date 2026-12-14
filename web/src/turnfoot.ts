@@ -55,6 +55,23 @@ export function statsView(stats: TurnStats, model?: string, o: { first?: boolean
   return { glance, line, requests: formatRequestRows(stats, 'spaced') };
 }
 
+/** The approval answers that decline: the card says "Declined" for both (a plain no, and a no with a note). */
+const DECLINES: ReadonlySet<string> = new Set(['no', 'feedback']);
+
+/**
+ * The turns that ended on a decline with no answer after it. They get no stats line of their own: the approval card's
+ * "Declined" closes the turn, and a stats line under it would read as a result. A turn with an answer, before the
+ * decline or after it, keeps its stats in that answer's row.
+ */
+export function declinedTurns(blocks: readonly Block[]): Set<string> {
+  const out = new Set<string>();
+  for (const b of blocks) {
+    if (b.kind === 'approval' && b.answer !== undefined && DECLINES.has(b.answer)) out.add(b.turnId);
+    else if (b.kind === 'approval' || (b.kind === 'assistant' && b.text.trim() !== '')) out.delete(b.turnId);
+  }
+  return out;
+}
+
 /** A finished reply that has its row: one with words, done streaming (see hasActions in Transcript). */
 const hasRow = (b: Block): boolean => b.kind === 'assistant' && !b.streaming && b.text.trim() !== '';
 

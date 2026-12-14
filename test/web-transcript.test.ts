@@ -8,7 +8,7 @@ import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { toolRowVerb } from '../web/src/activity';
-import { statsAnswers, statsView } from '../web/src/turnfoot';
+import { declinedTurns, statsAnswers, statsView } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
 import {
@@ -1274,6 +1274,37 @@ describe("a finished turn's stats", () => {
     // A turn of notices alone still has its line, after the last one.
     const lone = draw([notice], stats);
     expect(lone.indexOf('data-kind="turn-stats"')).toBeGreaterThan(lone.indexOf('data-kind="notice"'));
+  });
+
+  it('leaves the stats off a turn that ended on a decline with no answer: the card’s "Declined" closes it', () => {
+    const stats = { turns: { t1: finished(metrics()) }, current: null };
+    for (const answer of ['no', 'feedback']) {
+      const declined = { ...FIXTURES.approval, answer } as Block;
+      const out = draw([FIXTURES.user, declined], stats);
+      expect(out, answer).not.toContain('turn-stats');
+      // In chat, where the steps fold, too.
+      expect(draw([FIXTURES.user, declined], stats, { fold: true }), answer).not.toContain('turn-stats');
+    }
+    // A turn that answered after the decline keeps its stats, in its answer's row.
+    const after = { ...answer, id: 'b-after' } as Block;
+    const answered = draw([FIXTURES.user, { ...FIXTURES.approval, answer: 'no' } as Block, after], stats);
+    expect(answerRow(answered, 'b-after')).toContain('turn-stats-toggle');
+    // So does one that answered before it, and then asked for a call the owner declined: only a line of their own goes.
+    const before = draw([FIXTURES.user, answer, { ...FIXTURES.approval, answer: 'no' } as Block], stats);
+    expect(answerRow(before)).toContain('turn-stats-toggle');
+    expect(before).not.toContain('data-kind="turn-stats"');
+    // An approval that was allowed is no decline: the turn's line stays.
+    expect(draw([FIXTURES.user, { ...FIXTURES.approval, answer: 'yes' } as Block], stats)).toContain(
+      'data-kind="turn-stats"',
+    );
+  });
+
+  it('knows the turns that ended on a decline with no answer after it', () => {
+    const no = (turnId: string) => ({ ...FIXTURES.approval, turnId, answer: 'no' }) as Block;
+    const said = (turnId: string, id: string) => ({ ...answer, id, turnId }) as Block;
+    const blocks = [no('t1'), no('t2'), said('t2', 'a2'), said('t3', 'a3'), no('t3')];
+    expect([...declinedTurns(blocks)]).toEqual(['t1', 't3']);
+    expect(declinedTurns([{ ...FIXTURES.approval, answer: 'expired' } as Block]).size).toBe(0);
   });
 
   it('gives no stats to an interrupted or failed turn, as the terminal draws none', () => {

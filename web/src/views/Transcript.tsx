@@ -29,7 +29,7 @@ import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame, useReducedMotion } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
-import { type StatsPart, type StatsView, statsAnswers, statsView } from '../turnfoot';
+import { declinedTurns, type StatsPart, type StatsView, statsAnswers, statsView } from '../turnfoot';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
@@ -112,6 +112,8 @@ interface Drawing {
   statsAnswers: ReadonlyMap<string, string>;
   /** The conversation's first turn, the owner's first message's, whose cache share is not coloured (see statsView). */
   firstTurn?: string;
+  /** The turns that ended on a decline: they have no stats line of their own (see declinedTurns). */
+  declined: ReadonlySet<string>;
   row: MessageRow;
 }
 
@@ -183,6 +185,7 @@ export function Transcript({
     statsAnswers: statsAnswers(blocks, asides),
     // The first message's turn: a notice can come before it, on a turn of its own.
     firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
+    declined: declinedTurns(blocks),
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -251,7 +254,12 @@ function Rows({
   // row above it: a remount would replay its arrival and close what the owner had opened.
   return groups.map((g, i) => {
     const turnId = turnOf(g);
-    const own = anchors.has(i) && !drawing.statsAnswers.has(turnId) ? finishedStats(drawing, turnId) : undefined;
+    // A turn that ended on a decline has no line of its own: the card's "Declined" is its last word. One that
+    // answered before the decline still has its stats, in that answer's row.
+    const own =
+      anchors.has(i) && !drawing.statsAnswers.has(turnId) && !drawing.declined.has(turnId)
+        ? finishedStats(drawing, turnId)
+        : undefined;
     return (
       <Fragment key={rowKey(g)}>
         <RowItem g={g} drawing={drawing} maps={maps} runs={top} />
