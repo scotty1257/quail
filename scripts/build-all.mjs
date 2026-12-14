@@ -12,14 +12,15 @@
 // The steps are worked out by planBuild, a pure function, so test/build-all.test.ts can check them without building.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
 /**
- * The steps a build runs, in order, each `{ title, command, args }`, plus `notes` saying what was skipped and why, or
+ * The steps a build runs, in order, each `{ title, command, args }`, the names in dist/ it builds (`outputs`, so the
+ * summary never lists a stale artifact an earlier run left there), and `notes` saying what was skipped and why, or
  * `{ error }` when the arguments make no sense. `host` describes the machine: `platform`, whether Xcode is installed
  * (`hasXcode`) and whether node_modules is missing or older than package-lock.json (`needsInstall`).
  */
@@ -41,6 +42,7 @@ export function planBuild(argv, host) {
 
   const steps = [];
   const notes = [];
+  const outputs = ['quail.js', 'app.js', 'desktop-helper.js', 'web'];
   if (host.needsInstall) steps.push({ title: 'Installing dependencies (npm ci)', command: 'npm', args: ['ci'] });
   if (options.check) steps.push({ title: 'Checking (npm run check)', command: 'npm', args: ['run', 'check'] });
 
@@ -53,7 +55,7 @@ export function planBuild(argv, host) {
       command: 'node',
       args: ['scripts/build.mjs'],
     });
-    return { steps, notes };
+    return { steps, outputs, notes };
   }
 
   // desktop-build.mjs runs scripts/build.mjs first, so the CLI, helper and web client are built once.
@@ -63,14 +65,16 @@ export function planBuild(argv, host) {
     args: ['scripts/desktop-build.mjs'],
   });
   steps.push({ title: 'Packaging the desktop app', command: 'node', args: ['scripts/desktop-package.mjs'] });
+  outputs.push('Quail-darwin-arm64');
   if (options.swift) {
     const swiftMissing = swiftSkipReason(host);
     if (swiftMissing) return { error: `The SwiftUI app can't be built here: ${swiftMissing}` };
     const args = ['scripts/build-mac-app.mjs'];
     if (options.bundleNode) args.push('--bundle-node', options.bundleNode);
     steps.push({ title: 'Building the SwiftUI app', command: 'node', args });
+    outputs.push('Quail.app');
   }
-  return { steps, notes };
+  return { steps, outputs, notes };
 }
 
 /** Why the desktop app can't or shouldn't be built on this host, or undefined when it can. */
@@ -114,13 +118,12 @@ function needsInstall() {
   return statSync(join(repo, 'package-lock.json')).mtimeMs > statSync(modules).mtimeMs;
 }
 
-/** The artifacts in dist/ worth listing at the end, with their sizes. */
-function summarise() {
+/** Lists the artifacts this run built (`outputs` from planBuild), with their sizes. */
+function summarise(outputs) {
   const dist = join(repo, 'dist');
-  const wanted = ['quail.js', 'app.js', 'desktop-helper.js', 'web', 'Quail-darwin-arm64', 'Quail.app'];
-  const found = existsSync(dist) ? readdirSync(dist).filter((name) => wanted.includes(name)) : [];
+  const found = outputs.filter((name) => existsSync(join(dist, name)));
   console.log('\nBuilt:');
-  for (const name of wanted.filter((n) => found.includes(n))) {
+  for (const name of found) {
     console.log(`  dist/${name.padEnd(20)} ${formatSize(sizeOf(join(dist, name)))}`);
   }
   if (found.includes('Quail-darwin-arm64'))
@@ -128,8 +131,12 @@ function summarise() {
   console.log('Put `quail` on your PATH with: npm link');
 }
 
-function sizeOf(path) {
-  const stats = statSync(path);
+/**
+ * The bytes under `path`. A symlink counts as itself, not what it points at: Electron's frameworks link
+ * `Versions/Current` and their top-level entries, and following them counted the app about twice (880 MB for 411).
+ */
+export function sizeOf(path) {
+  const stats = lstatSync(path);
   if (!stats.isDirectory()) return stats.size;
   return readdirSync(path).reduce((total, name) => total + sizeOf(join(path, name)), 0);
 }
@@ -157,7 +164,7 @@ function main() {
       process.exit(1);
     }
   }
-  summarise();
+  summarise(plan.outputs);
   console.log(`\nDone in ${((Date.now() - started) / 1000).toFixed(1)} s.`);
 }
 

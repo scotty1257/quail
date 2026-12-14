@@ -46,6 +46,26 @@ describe('planBuild', () => {
     ]);
   });
 
+  it('lists only what the run builds', () => {
+    const cli = ['quail.js', 'app.js', 'desktop-helper.js', 'web'];
+    expect(planBuild([], mac).outputs).toEqual([...cli, 'Quail-darwin-arm64']);
+    expect(planBuild(['--no-mac'], mac).outputs).toEqual(cli);
+    expect(planBuild(['--swift'], mac).outputs).toEqual([...cli, 'Quail-darwin-arm64', 'Quail.app']);
+  });
+
+  it('counts a symlink once, not the folder it points at', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    // @ts-expect-error: a plain .mjs build script with no type declarations.
+    const { sizeOf } = await import('../scripts/build-all.mjs');
+    const root = mkdtempSync(join(tmpdir(), 'size-'));
+    mkdirSync(join(root, 'A'));
+    writeFileSync(join(root, 'A', 'big'), Buffer.alloc(10_000));
+    symlinkSync('A', join(root, 'Current'));
+    expect(sizeOf(root)).toBeLessThan(11_000);
+  });
+
   it('refuses arguments it cannot act on', () => {
     expect(planBuild(['--bundle-node'], mac).error).toMatch(/needs the path/);
     expect(planBuild(['--bundle-node', '/n', '--no-mac'], mac).error).toMatch(/not with --no-mac/);
