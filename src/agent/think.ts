@@ -99,7 +99,7 @@ export function observeThinkToggle(
   const lead = `Switching thinking for one step made ${model} re-read the whole conversation`;
   return storedToggleUnsafe(model, now)
     ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days.`
-    : `${lead}, so thinking stays as it is for the rest of this session. If it happens again, quail keeps it fixed for this model.`;
+    : `${lead}, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.`;
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */
