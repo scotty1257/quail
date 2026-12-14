@@ -817,6 +817,12 @@ describe("the page's styles", () => {
     expect(rule('.session-select::before')).toMatch(/background-color:\s*inherit/);
   });
 
+  it("sets a row's title in ink, so the list is not a column of links, and the accent under the pointer or the keyboard", () => {
+    expect(rule('.session-row a.row-title')).toMatch(/(?<![-\w])color:\s*var\(--color-text-primary\)/);
+    expect(css).toMatch(/\.session-row a\.row-title:hover,\s*\.session-row a\.row-title:focus-visible\s*\{/);
+    expect(rule('.session-row a.row-title:focus-visible')).toMatch(/(?<![-\w])color:\s*var\(--color-text-accent\)/);
+  });
+
   it('marks a ticked row and cuts a long description at two lines', () => {
     expect(rule('.session-row[data-selected]')).toMatch(/background-color:/);
     expect(rule('.session-description')).toMatch(/-webkit-line-clamp:\s*2/);

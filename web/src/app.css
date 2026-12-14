@@ -1750,6 +1750,19 @@ button.row-title:disabled {
   user-select: none;
 }
 
+/*
+ * A row's title is in ink: as links in the accent, every title made the list a column of blue. The accent comes up
+ * under the pointer and with the keyboard's focus, as the title is what opens the conversation.
+ */
+.session-row a.row-title {
+  color: var(--color-text-primary);
+}
+
+.session-row a.row-title:hover,
+.session-row a.row-title:focus-visible {
+  color: var(--color-text-accent);
+}
+
 .session-text {
   display: flex;
   flex-direction: column;
