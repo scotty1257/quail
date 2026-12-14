@@ -1059,7 +1059,7 @@ describe('the sessions page', () => {
     expect(html(createElement(SessionList, listProps([])))).toBe(empty);
   });
 
-  it('Quick inspect shows the sentence, the facts, and the first and last messages', () => {
+  it('Preview shows the sentence, the facts, and the first and last messages', () => {
     const out = html(
       createElement(SessionGlanceView, {
         glance: {

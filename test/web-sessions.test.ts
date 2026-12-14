@@ -39,7 +39,14 @@ import {
   totalConversations,
 } from '../web/src/sessions';
 import { Page } from '../web/src/views/page';
-import { rowMenu, SelectionBar, SessionFilters, SessionItem, SessionsPage } from '../web/src/views/Sessions';
+import {
+  rowMenu,
+  SelectionBar,
+  SessionFilters,
+  SessionInspect,
+  SessionItem,
+  SessionsPage,
+} from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -852,7 +859,7 @@ describe('a row', () => {
       expect(shape(menu())).toEqual([
         'rename:Rename',
         'continue:Continue conversation',
-        'inspect:Quick inspect',
+        'inspect:Preview',
         'divider',
         'delete:Delete',
       ]);
@@ -875,6 +882,15 @@ describe('a row', () => {
 
   it('marks its ⋯ button, which shows while the row is pointed at or has the keyboard', () => {
     expect(item()).toMatch(/<button[^>]*class="[^"]*\bsession-more\b[^"]*"[^>]*aria-label="More for Fix the parser"/);
+  });
+
+  it('opens Preview from its menu, a dialog named Preview under the conversation’s title', () => {
+    const out = renderToStaticMarkup(
+      createElement(SessionInspect, { request: never as never, session: row('s1', { title: 'Lisbon' }), onClose() {} }),
+    );
+    expect(out).toContain('Lisbon');
+    expect(out).toContain('Preview');
+    expect(out).not.toContain('Quick inspect');
   });
 
   it('has no trash can of its own: Delete is in its menu', () => {
@@ -1062,7 +1078,7 @@ describe("the page's styles", () => {
     });
   });
 
-  it("starts Quick inspect's contents on the line of its heading", () => {
+  it("starts Preview's contents on the line of its heading", () => {
     expect(rule('.session-glance')).toMatch(/padding-inline:\s*var\(--spacing-4\)/);
   });
 });

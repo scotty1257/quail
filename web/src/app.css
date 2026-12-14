@@ -1880,7 +1880,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* Quick inspect: the sentence, the facts in two columns, then the first and last messages in boxes that scroll. */
+/* Preview: the sentence, the facts in two columns, then the first and last messages in boxes that scroll. */
 .session-glance {
   display: flex;
   flex-direction: column;

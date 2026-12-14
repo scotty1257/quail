@@ -234,7 +234,7 @@ export function SelectionBar({
 }
 
 /**
- * A row's ⋯ menu: Rename, Continue conversation, Quick inspect, then Delete, last, after a rule and in the error
+ * A row's ⋯ menu: Rename, Continue conversation, Preview, then Delete, last, after a rule and in the error
  * colour, away from the rows pressed every day. Delete asks the page, which asks the owner first; it waits while a
  * delete runs, so its question is never one whose Delete does nothing. A new row action goes in this list.
  */
@@ -250,7 +250,7 @@ export function rowMenu(
   return [
     { id: 'rename', label: 'Rename', icon: Pencil, onClick: o.onRename },
     { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
-    { id: 'inspect', label: 'Quick inspect', icon: Eye, onClick: () => o.onInspect(session) },
+    { id: 'inspect', label: 'Preview', icon: Eye, onClick: () => o.onInspect(session) },
     { type: 'divider' },
     {
       id: 'delete',
@@ -487,7 +487,7 @@ function NoMatches({ query, filter }: { query: string; filter: SessionFilter }) 
 }
 
 /**
- * Quick inspect's contents: the sentence about the conversation, its facts, and where it starts and where it stands,
+ * Preview's contents: the sentence about the conversation, its facts, and where it starts and where it stands,
  * with a way to carry on. Nothing here changes the conversation.
  */
 export function SessionGlanceView({ glance, now }: { glance: SessionGlance; now: number }): ReactNode {
@@ -532,8 +532,8 @@ export function SessionGlanceView({ glance, now }: { glance: SessionGlance; now:
   );
 }
 
-/** Quick inspect: a read-only dialog about one conversation. Its contents load when it opens. */
-function SessionInspect({
+/** Preview: a read-only dialog about one conversation, under its title. Its contents load when it opens. */
+export function SessionInspect({
   request,
   session,
   onClose,
@@ -552,7 +552,7 @@ function SessionInspect({
     <Dialog isOpen={session !== undefined} onOpenChange={onOpenChange} width={560}>
       <DialogHeader
         title={<span className="session-glance-title">{name.current}</span>}
-        subtitle="Quick inspect"
+        subtitle="Preview"
         onOpenChange={onOpenChange}
       />
       {session && <SessionGlancePanel request={request} sessionId={session.id} />}
