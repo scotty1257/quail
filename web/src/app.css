@@ -196,10 +196,10 @@
  * none, and the [popover] layer the browser shows it in casts a drop shadow, which follows the steps. A popover that
  * takes the focus itself (a dialog) is ringed inside its corners.
  *
- * A menu snaps open and shut in three whole steps, as pixel things move. Astryx plays its entrance on the surface (a
- * fade in from a small step away); here it takes three steps over --quail-snap. Closing, the browser would drop the
+ * A menu opens and shuts smoothly: stepped, it read as dropped frames. Astryx plays its entrance on the surface (a
+ * fade in from a small step away) on its own curve, here over --quail-snap. Closing, the browser would drop the
  * layer at once, so its closed state moves display and overlay, which keeps it shown and on top while the surface
- * fades out in three steps over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then. A
+ * fades out over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then. A
  * browser that can't move overlay (Safari) would draw the shutting menu under the page, so there it closes at once.
  * A shutting menu takes no presses: a quick second tap would run an item again (Astryx's items don't check that their
  * menu is still open), and Sign out is one.
@@ -213,7 +213,6 @@
   box-shadow: none;
   clip-path: var(--quail-pix-l);
   animation-duration: var(--quail-snap);
-  animation-timing-function: steps(3);
 }
 
 .astryx-popover:focus-visible {
@@ -232,20 +231,19 @@
 [popover]:not(:popover-open) > .astryx-popover {
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--quail-menu-shut) steps(3);
+  transition: opacity var(--quail-menu-shut) ease-in;
 }
 
 /*
  * The rows of a menu take the medium corner, and the highlighted one Covey's selected fill: a pixel bar. A
  * DropdownMenu marks that row by the focus, which follows the pointer; a Selector, whose focus stays on its button,
- * by data-highlighted. Every row has the corner, so the row the bar leaves steps out inside it as the next steps in:
- * the bar jumps in three steps. A focused row is ringed inside its corners.
+ * by data-highlighted. The bar keeps Astryx's own quick change, as it follows the pointer: stepped in, it trailed
+ * it. A focused row is ringed inside its corners.
  */
 .astryx-dropdown-menu-item,
 .astryx-selector-option-row {
   border-radius: 0;
   clip-path: var(--quail-pix-m);
-  transition: background-color var(--quail-snap) steps(3);
 }
 
 .astryx-dropdown-menu-item:focus,
@@ -612,8 +610,7 @@ button.shell-account:focus-visible {
  * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row
  * keeps this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
  *
- * It is a choice, so it has the medium pixel corner, and its fill steps in when it is chosen, as a list's highlight
- * jumps. The row it leaves clears at once: its corner goes with the selection, so a fill fading out there would be
+ * It is a choice, so it has the medium pixel corner, and its fill eases in when it is chosen. The row it leaves clears at once: its corner goes with the selection, so a fill fading out there would be
  * square. Its ring is drawn inside the corner.
  */
 .astryx-side-nav-item[data-selected] {
@@ -621,7 +618,7 @@ button.shell-account:focus-visible {
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
   clip-path: var(--quail-pix-m);
-  transition: background-color var(--quail-snap) steps(3);
+  transition: background-color var(--quail-snap) var(--quail-ease-soft);
 }
 
 .astryx-side-nav-item[data-selected]:focus-visible {
@@ -1081,7 +1078,7 @@ button.row-title:disabled {
 
 /*
  * A switch is a pixel control: its track has the medium corner and its thumb is square. Astryx moves the thumb by
- * its transform as it grows it; here that move takes four whole steps, as pixel things move. On, the track is the
+ * its transform as it grows it; here that move glides on the soft ease. On, the track is the
  * accent and the thumb the surface colour. Off, the track is Covey's line, too faint to show the control on its own,
  * so the thumb is muted and shows it (4.5:1 on the track, 5.6:1 or more on the surface and the page). These rules
  * are unlayered, so they beat Astryx's layered ones.
@@ -1098,7 +1095,7 @@ button.row-title:disabled {
 .astryx-switch-thumb {
   border-radius: 0;
   transition-duration: var(--quail-switch);
-  transition-timing-function: steps(4);
+  transition-timing-function: var(--quail-ease-soft);
 }
 
 .astryx-switch:not([data-checked]) .astryx-switch-thumb {
@@ -1118,8 +1115,8 @@ button.row-title:disabled {
 /*
  * A tick box has the small corner, one 2px notch. A clip would cut its border, so the border is a filled shape, muted
  * (5.6:1 or more on the surface and the page), with the surface colour in a square 2px inside it; ticked, both are the
- * accent, and the two change together in the tick's two steps (Astryx's own ease on the frame would glide while the
- * square stepped). The tick and the dash sit above that square. The tick draws in two steps from the end of its path,
+ * accent, and the two change together on the soft ease (Astryx's own on the frame would run apart from the
+ * square's). The tick and the dash sit above that square. The tick draws from the end of its path,
  * the short arm first: a dash as long as the path hides all of it, and the animation moves the dash back into place.
  */
 .astryx-checkbox-indicator {
@@ -1144,7 +1141,7 @@ button.row-title:disabled {
 
 .astryx-checkbox-indicator,
 .astryx-checkbox-indicator::before {
-  transition: background-color var(--quail-tick) steps(2);
+  transition: background-color var(--quail-tick) var(--quail-ease-soft);
 }
 
 .astryx-checkbox-indicator-check,
@@ -1154,7 +1151,7 @@ button.row-title:disabled {
 
 .astryx-checkbox-indicator[data-checked="checked"] path {
   stroke-dasharray: var(--quail-tick-path);
-  animation: quail-tick var(--quail-tick) steps(2);
+  animation: quail-tick var(--quail-tick) var(--quail-ease-soft);
 }
 
 @keyframes quail-tick {
@@ -1178,7 +1175,7 @@ button.row-title:disabled {
 /*
  * A segmented control (the 3D viewer's Face, Edge and Vertex) has the large corner and its choices the medium one.
  * The bar that moves to a new choice is the control's ::before, which copies the chosen item's fill and is timed by
- * the item's own transition, so the item's snap moves the bar in three whole steps.
+ * the item's own transition, so the bar glides on the soft ease over --quail-snap.
  *
  * A choice keeps its touch hit band as a button does: the -hit corners, and no outer shadow (Astryx lifts the chosen
  * one with --shadow-low, which the corners would now show at its sides). The control's own clip would still cut those
@@ -1208,7 +1205,7 @@ button.row-title:disabled {
   box-shadow: none;
   clip-path: var(--quail-pix-m-hit);
   transition-duration: var(--quail-snap);
-  transition-timing-function: steps(3);
+  transition-timing-function: var(--quail-ease-soft);
 }
 
 .astryx-segmented-control-item:focus-visible {
@@ -1320,7 +1317,7 @@ button.row-title:disabled {
 }
 
 /*
- * The section in view takes the fill of the shell's selected page, and its medium pixel corner: the fill steps in as
+ * The section in view takes the fill of the shell's selected page, and its medium pixel corner: the fill eases in as
  * the section in view changes, and the row it leaves clears at once with its corner. Its ring is inside the corner.
  */
 .settings-nav-item[aria-current] {
@@ -1328,7 +1325,7 @@ button.row-title:disabled {
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
   clip-path: var(--quail-pix-m);
-  transition: background-color var(--quail-snap) steps(3);
+  transition: background-color var(--quail-snap) var(--quail-ease-soft);
 }
 
 .settings-nav-item[aria-current]:focus-visible {
@@ -2840,8 +2837,7 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The answers: the terminal's numbered list, one answer a row, with a pixel bar in the accent on the one the pointer
- * or the keys are on. Every answer has the large corner, so the fill the bar leaves steps out inside it as the next
- * steps in: the bar jumps in three steps. The focus moves with the bar inside the list, so a focused answer is ringed
+ * or the keys are on. Every answer has the large corner, and the bar eases from answer to answer. The focus moves with the bar inside the list, so a focused answer is ringed
  * inside its corners in the colour that goes on the accent; one the bar has left (a pick made with Escape) in the
  * accent.
  */
@@ -2865,8 +2861,8 @@ li:hover > .message-meta > .message-actions {
   clip-path: var(--quail-pix-l);
   cursor: pointer;
   transition:
-    background-color var(--quail-snap) steps(3),
-    color var(--quail-snap) steps(3);
+    background-color var(--quail-snap) var(--quail-ease-soft),
+    color var(--quail-snap) var(--quail-ease-soft);
 }
 
 .approval-answers [aria-selected="true"] {
@@ -2876,12 +2872,12 @@ li:hover > .message-meta > .message-actions {
   color: var(--color-on-accent);
 }
 
-/* The number changes colour in the bar's steps, so it never shows on the page in the bar's colour or the other way. */
+/* The number changes colour on the bar's ease, so it never shows on the page in the bar's colour or the other way. */
 .approval-number {
   color: var(--color-text-secondary);
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm);
-  transition: color var(--quail-snap) steps(3);
+  transition: color var(--quail-snap) var(--quail-ease-soft);
 }
 
 .approval-answers [aria-selected="true"] .approval-number {
@@ -3165,6 +3161,11 @@ li:hover > .message-meta > .message-actions {
   /* A hairline, from the spacing scale as every length in the conversation is. */
   --map-hairline: calc(var(--spacing-0-5) / 2);
   --map-land: color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted));
+  /*
+   * OpenStreetMap's tiles in the dark theme: inverted and turned back round the colour wheel, so the land goes dark
+   * and roads, water and parks keep their hues, then dimmed and warmed a little toward Covey's brown-black page.
+   */
+  --map-tile-dark: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) sepia(0.12);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -3243,6 +3244,17 @@ li:hover > .message-meta > .message-actions {
  */
 .map-tile {
   opacity: 0.85;
+}
+
+/* The tiles come light, so the dark theme turns them dark: when it is chosen, and when the device's is followed. */
+:root[data-theme="dark"] .map-tile {
+  filter: var(--map-tile-dark);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .map-tile {
+    filter: var(--map-tile-dark);
+  }
 }
 
 /* The grid stands in for the street map until a tile draws, and where none can; under a drawn one it is only noise. */
@@ -3657,19 +3669,15 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The rows of the command menu and of the model picker are chosen as a menu's are: each has the medium corner, so the
- * highlight is a pixel bar that steps out of one row as it steps into the next. A finger keeps the band Astryx grows
+ * highlight is a pixel bar. A finger keeps the band Astryx grows
  * round a pressable row on a phone. The focus goes to the button inside a row, whose ring Astryx draws round the
- * row: here it is drawn inside the corners. The model picker's highlight keeps Astryx's own quick fade: it
- * follows the pointer there, and three steps behind it read as lag.
+ * row: here it is drawn inside the corners. The highlight keeps Astryx's own quick fade: it follows the pointer, and
+ * three steps behind it read as lag.
  */
 .menu .astryx-list-item,
 .model-rows .astryx-list-item {
   border-radius: 0;
   clip-path: var(--quail-pix-m-hit);
-}
-
-.menu .astryx-list-item {
-  transition: background-color var(--quail-snap) steps(3);
 }
 
 .menu .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible),
@@ -3777,8 +3785,8 @@ li:hover > .message-meta > .message-actions {
 /*
  * It opens over --quail-snap on Astryx's entrance (a fade in from a step towards its button) and its own curve.
  * Closing, Astryx hides it at once, so the class the picker adds as it closes keeps it shown and on top while it and
- * the shade behind it fade out over --quail-menu-shut. Unlike the menus it moves smoothly: three steps over a surface
- * this size read as dropped frames. Only a browser that can move
+ * the shade behind it fade out over --quail-menu-shut. Like the menus it moves smoothly: stepped, it read as dropped
+ * frames. Only a browser that can move
  * overlay keeps it; another (Safari) would draw it under the page, so there it closes at once. While it shuts it takes
  * no presses, and lets them through to the page.
  */

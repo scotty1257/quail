@@ -228,10 +228,10 @@
   --quail-popover-shadow: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28));
 
   /*
-   * Covey's motion: round things glide on the soft ease, pixel things move in whole steps (steps(n)), and under
-   * Reduce Motion nothing moves. A glide takes --quail-glide, a pixel jump --quail-snap, a fade out --quail-fade-out.
-   * A moment with a timing of its own adds a --quail-<moment> token here: a switch's thumb crosses in four steps, a
-   * tick draws in two.
+   * Covey's motion: controls move smoothly on the soft ease or Astryx's own curves (stepped, they read as dropped
+   * frames); only the pixel art (the birds, the egg, the hatch) moves in whole steps, so no frame blurs its pixels.
+   * Under Reduce Motion nothing moves. A glide takes --quail-glide, a control's quick move --quail-snap, a fade out
+   * --quail-fade-out. A moment with a timing of its own adds a --quail-<moment> token here: a switch's thumb, a tick.
    */
   --quail-ease-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
   --quail-glide: 280ms;
@@ -241,7 +241,7 @@
   --quail-hatch-wobble: 700ms;
   --quail-hatch-cap: 480ms;
   --quail-hatch-chick: 260ms;
-  /* A menu or popover snaps open over --quail-snap and shut over this, both in three steps. */
+  /* A menu or popover opens over --quail-snap and fades shut over this. */
   --quail-menu-shut: 120ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;

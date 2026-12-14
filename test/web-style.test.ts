@@ -1116,12 +1116,12 @@ describe('the browser stylesheet', () => {
     });
   });
 
-  it('draws a switch as a pixel track whose square thumb moves a pixel at a time', () => {
+  it('draws a switch as a pixel track whose square thumb glides across', () => {
     expect(declared('.astryx-switch', 'clip-path')).toBe('var(--quail-pix-m)');
     expect(declared('.astryx-switch-thumb', 'border-radius')).toBe('0');
-    // Astryx moves the thumb by its transform as it grows it; these time that in four whole steps.
+    // Astryx moves the thumb by its transform as it grows it; these time that on the soft ease.
     expect(declared('.astryx-switch-thumb', 'transition-duration')).toBe('var(--quail-switch)');
-    expect(declared('.astryx-switch-thumb', 'transition-timing-function')).toBe('steps(4)');
+    expect(declared('.astryx-switch-thumb', 'transition-timing-function')).toBe('var(--quail-ease-soft)');
     expect(themeValue('quail-switch')).toBe('140ms');
   });
 
@@ -1145,14 +1145,14 @@ describe('the browser stylesheet', () => {
     }
   });
 
-  it("snaps a segmented control's bar from choice to choice in three steps", () => {
+  it("glides a segmented control's bar from choice to choice", () => {
     expect(declaredAtTop('.astryx-segmented-control', 'clip-path')).toBe('var(--quail-pix-l)');
     // The bar is the chosen item's own fill, and while it moves, the control's ::before, which copies that fill.
     expect(declaredAtTop('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
     expect(declaredAtTop('.astryx-segmented-control::before', 'clip-path')).toBe('var(--quail-pix-m)');
-    // Astryx times the bar's move by the item's own transition, steps() included.
+    // Astryx times the bar's move by the item's own transition.
     expect(declared('.astryx-segmented-control-item', 'transition-duration')).toBe('var(--quail-snap)');
-    expect(declared('.astryx-segmented-control-item', 'transition-timing-function')).toBe('steps(3)');
+    expect(declared('.astryx-segmented-control-item', 'transition-timing-function')).toBe('var(--quail-ease-soft)');
     const motion = readFileSync(
       join(ROOT, 'node_modules/@astryxdesign/core/dist/SegmentedControl/useSegmentedSelectionMotion.js'),
       'utf8',
@@ -1160,7 +1160,7 @@ describe('the browser stylesheet', () => {
     expect(motion).toContain('readThemeTiming(segment)');
   });
 
-  it('snaps menus open in three steps and shut in less', () => {
+  it('opens menus smoothly and fades them shut in less', () => {
     const core = (file: string) => readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist', file), 'utf8');
     // Every menu and picker opens in a popover whose surface, the box that paints it, plays Astryx's entrance; the
     // surface sits in a [popover] layer of the browser's own.
@@ -1169,11 +1169,11 @@ describe('the browser stylesheet', () => {
     for (const host of ['Selector/Selector.js', 'DropdownMenu/DropdownMenu.js']) {
       expect(core(host), host).toMatch(/xstyle: layerAnimations\[placement/);
     }
-    // Open: that entrance in three whole steps over the snap.
+    // Open: that entrance on Astryx's own curve over the snap.
     expect(declared('.astryx-popover', 'animation-duration')).toBe('var(--quail-snap)');
-    expect(declared('.astryx-popover', 'animation-timing-function')).toBe('steps(3)');
+    expect(declared('.astryx-popover', 'animation-timing-function')).toBeUndefined();
     // Shut: a closed layer leaves the page at once unless its closed state moves display, and Astryx then keeps it
-    // placed until what runs in it ends. Its surface steps out over the shut, which is shorter than the snap.
+    // placed until what runs in it ends. Its surface fades out over the shut, which is shorter than the snap.
     expect(core('Layer/useLayer.js')).toContain("behavior === 'allow-discrete'");
     expect(themeValue('quail-menu-shut')).toBe('120ms');
     const closed = (selector: string, property: string) => normalized(declaredAtTop(selector, property) ?? '');
@@ -1188,7 +1188,7 @@ describe('the browser stylesheet', () => {
     ]);
     expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'opacity')).toBe('0');
     expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'transition')).toBe(
-      'opacity var(--quail-menu-shut) steps(3)',
+      'opacity var(--quail-menu-shut) ease-in',
     );
   });
 
@@ -1254,32 +1254,53 @@ describe('the browser stylesheet', () => {
     expect(declared('.menu-lift', 'filter')).toBe('var(--quail-popover-shadow)');
   });
 
-  it("moves a list's highlight to the new row in three steps, in Covey's selected fill", () => {
-    // [the rows, the highlighted row]: the menus' and pickers' rows all take the corner, so a row the highlight
-    // leaves steps out inside it; the sidebar's and Settings' rows take it as they are chosen, and step in.
-    const lists: [string, string][] = [
+  it("moves a list's highlight to the new row smoothly, in Covey's selected fill", () => {
+    // [the rows, the highlighted row]. The menus' and pickers' highlight follows the pointer, so it keeps Astryx's
+    // own quick change: stepped in, it trailed the pointer.
+    const following: [string, string][] = [
       ['.astryx-dropdown-menu-item', '.astryx-dropdown-menu-item:focus'],
       ['.astryx-selector-option-row', '.astryx-selector-option-row[data-highlighted]'],
       ['.menu .astryx-list-item', '.menu-selected'],
-      ['.astryx-side-nav-item[data-selected]', '.astryx-side-nav-item[data-selected]'],
-      ['.settings-nav-item[aria-current]', '.settings-nav-item[aria-current]'],
+      ['.model-rows .astryx-list-item', '.model-cursor'],
     ];
-    for (const [rows, highlight] of lists) {
-      expect(declaredAtTop(rows, 'transition'), rows).toBe('background-color var(--quail-snap) steps(3)');
+    // The sidebar's and Settings' rows take the fill as they are chosen, and ease it in.
+    const chosen = ['.astryx-side-nav-item[data-selected]', '.settings-nav-item[aria-current]'];
+    for (const [rows] of following) expect(declaredAtTop(rows, 'transition'), rows).toBeUndefined();
+    for (const rows of chosen) {
+      expect(declaredAtTop(rows, 'transition'), rows).toBe('background-color var(--quail-snap) var(--quail-ease-soft)');
+    }
+    for (const highlight of [...following.map(([, h]) => h), ...chosen]) {
       expect(declared(highlight, 'background-color'), highlight).toBe('var(--color-overlay-pressed)');
       // A hairline round the highlight would be cut by the corners.
       expect(declared(highlight, 'box-shadow'), highlight).toBeUndefined();
     }
-    // The model picker's highlight keeps Astryx's quick fade, as it follows the pointer: stepped in, it trailed it.
-    expect(declaredAtTop('.model-rows .astryx-list-item', 'transition')).toBeUndefined();
-    expect(declared('.model-cursor', 'background-color')).toBe('var(--color-overlay-pressed)');
-    expect(declared('.model-cursor', 'box-shadow')).toBeUndefined();
     // Astryx menus mark their highlighted row by the focus alone, a hovered row included.
     const hover = readFileSync(
       join(ROOT, 'node_modules/@astryxdesign/core/dist/DropdownMenu/menuItemHover.js'),
       'utf8',
     );
     expect(hover).toContain('using DOM focus as the sole');
+  });
+
+  it('moves controls smoothly, and steps only the pixel art, whose frames must not blend', () => {
+    // Stepped motion on a control reads as dropped frames. The birds, the egg, the hatch and the approval's blink are
+    // frames of pixel art: a frame between two would blur the art pixels.
+    const art = [
+      '.home-bird-hop',
+      '.bird-pecking',
+      '.egg-busy',
+      '.hatch-chick',
+      '.hatch-wobble',
+      '.approval-answers [data-given]',
+    ];
+    const stepped = rulesOf(CSS)
+      .filter((r) => /steps\(/.test(r.body))
+      .flatMap((r) => r.selectors);
+    for (const selector of stepped)
+      expect(
+        art.some((a) => selector.includes(a)),
+        selector,
+      ).toBe(true);
   });
 
   it('draws the choices under the composer as chips: the large corner, filled in the code colour', () => {
@@ -1295,18 +1316,18 @@ describe('the browser stylesheet', () => {
     const answer = '.approval-answers [role="option"]';
     const bar = '.approval-answers [aria-selected="true"]';
 
-    it('are a numbered list whose bar, in the accent, snaps from answer to answer in three steps', () => {
+    it('are a numbered list whose bar, in the accent, eases from answer to answer', () => {
       // Every answer has the large corner, so the fill the bar leaves steps out inside it as the next steps in.
       expect(declaredAtTop(answer, 'clip-path')).toBe('var(--quail-pix-l)');
       expect(declaredAtTop(answer, 'border-radius')).toBe('0');
       expect(normalized(declaredAtTop(answer, 'transition') ?? '')).toBe(
-        'background-color var(--quail-snap) steps(3), color var(--quail-snap) steps(3)',
+        'background-color var(--quail-snap) var(--quail-ease-soft), color var(--quail-snap) var(--quail-ease-soft)',
       );
       expect(declaredAtTop(bar, 'background-color')).toBe('var(--color-accent)');
       expect(declaredAtTop(bar, 'color')).toBe('var(--color-on-accent)');
       // The number is quiet beside the words, and takes the bar's colour on it.
       expect(declaredAtTop('.approval-number', 'color')).toBe('var(--color-text-secondary)');
-      expect(declaredAtTop('.approval-number', 'transition')).toBe('color var(--quail-snap) steps(3)');
+      expect(declaredAtTop('.approval-number', 'transition')).toBe('color var(--quail-snap) var(--quail-ease-soft)');
       expect(declaredAtTop(`${bar} .approval-number`, 'color')).toBe('var(--color-on-accent)');
       for (const theme of THEMES) {
         const onBar = contrast(token('color-on-accent')[theme], token('color-accent')[theme]);
@@ -1380,10 +1401,12 @@ describe('the browser stylesheet', () => {
     expect(declared('.astryx-checkbox-indicator[data-checked]::before', 'background-color')).toBe(
       'var(--color-accent)',
     );
-    // The frame and the square change colour together, in the tick's two steps: Astryx's own ease on the frame
-    // would glide while the square stepped. Reduce Motion stops both (the Reduce Motion test holds every rule to that).
+    // The frame and the square change colour together, on one ease: Astryx's own on the frame would run apart from
+    // the square's. Reduce Motion stops both (the Reduce Motion test holds every rule to that).
     for (const layer of ['.astryx-checkbox-indicator', '.astryx-checkbox-indicator::before']) {
-      expect(declaredAtTop(layer, 'transition'), layer).toBe('background-color var(--quail-tick) steps(2)');
+      expect(declaredAtTop(layer, 'transition'), layer).toBe(
+        'background-color var(--quail-tick) var(--quail-ease-soft)',
+      );
     }
     // An empty box's edge reads at 3:1 on the surface and the page.
     for (const theme of THEMES) {
@@ -1394,9 +1417,9 @@ describe('the browser stylesheet', () => {
         ).toBeGreaterThanOrEqual(3);
       }
     }
-    // The tick draws in two steps from the end of Astryx's path, its short arm, so it reads as a hand draws one.
+    // The tick draws from the end of Astryx's path, its short arm, so it reads as a hand draws one.
     expect(declaredAtTop('.astryx-checkbox-indicator[data-checked="checked"] path', 'animation')).toBe(
-      'quail-tick var(--quail-tick) steps(2)',
+      'quail-tick var(--quail-tick) var(--quail-ease-soft)',
     );
     expect(CSS).toMatch(
       /@keyframes quail-tick\s*\{\s*from\s*\{\s*stroke-dashoffset:\s*calc\(var\(--quail-tick-path\) \* -1\);?\s*\}\s*\}/,
@@ -2295,6 +2318,15 @@ describe('the browser stylesheet', () => {
       expect(Number(declared('.map-tile', 'opacity'))).toBeLessThan(1);
       expect(Number(declared('.map-tile', 'opacity'))).toBeGreaterThanOrEqual(0.75);
       expect(declared('.map-tiles', 'pointer-events')).toBe('none');
+      // OpenStreetMap draws its tiles light; the dark theme turns them dark, chosen or followed from the device, and
+      // the light theme leaves them as drawn.
+      expect(declared('.map-tile', 'filter')).toBeUndefined();
+      const darkTile = 'var(--map-tile-dark)';
+      expect(declared('.map', '--map-tile-dark')).toContain('invert(1) hue-rotate(180deg)');
+      expect(declaredWhere(':root[data-theme="dark"] .map-tile', 'filter')).toEqual([{ at: '', value: darkTile }]);
+      expect(declaredWhere(':root:not([data-theme="light"]) .map-tile', 'filter')).toEqual([
+        { at: '@media (prefers-color-scheme: dark)', value: darkTile },
+      ]);
       expect(declared('.map-view[data-street-map="loaded"] .map-grid', 'display')).toBe('none');
       expect(declared('.map-scale-label', 'fill')).toBe('var(--color-text-secondary)');
       expect(declared('.map-route', 'stroke')).toBe('var(--color-accent)');
