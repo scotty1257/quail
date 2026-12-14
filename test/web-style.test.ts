@@ -257,7 +257,7 @@ describe('the browser stylesheet', () => {
         [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
       expect(styles('Instrument Sans')).toEqual(['italic', 'normal']);
       // The serif is never set in italic (a greeting and titles), so only its roman file ships.
-      expect(styles('Besley')).toEqual(['normal']);
+      expect(styles('Literata')).toEqual(['normal']);
       expect(styles('JetBrains Mono')).toEqual(['normal']);
     });
 
@@ -268,7 +268,7 @@ describe('the browser stylesheet', () => {
         expect(bytes.length, file).toBeGreaterThan(8000);
       }
       expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
-      for (const family of ['instrument-sans', 'besley', 'jetbrains-mono']) {
+      for (const family of ['instrument-sans', 'literata', 'jetbrains-mono']) {
         const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
         expect(existsSync(licence), licence).toBe(true);
         expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -280,21 +280,40 @@ describe('the browser stylesheet', () => {
       expect(raw('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
       expect(raw('font-family-heading')).toBe('var(--font-family-body)');
       expect(raw('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
-      expect(raw('font-family-display')).toMatch(/^"Besley", .*Georgia, serif$/);
+      expect(raw('font-family-display')).toMatch(/^"Literata", .*Georgia, serif$/);
     });
 
-    it("declares the serif over the whole of its weight axis, and carries the Besley project's own licence", () => {
-      const besley = /@font-face\s*\{([^}]*"Besley"[^}]*)\}/.exec(FONTS)?.[1] ?? '';
-      // Besley's variable file runs from Regular to Black.
-      expect(besley).toMatch(/font-weight:\s*400 900;/);
-      expect(besley).toContain('url("/fonts/besley-latin-wght-normal.woff2")');
-      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-besley.txt'), 'utf8');
-      expect(licence).toMatch(/^Copyright 2020 The Besley Project Authors/);
+    it("declares the serif over the whole of its weight axis, and carries the Literata project's own licence", () => {
+      const literata = /@font-face\s*\{([^}]*"Literata"[^}]*)\}/.exec(FONTS)?.[1] ?? '';
+      // Literata's variable file carries opsz and wght; the page uses Regular to Bold of it.
+      expect(literata).toMatch(/font-weight:\s*400 700;/);
+      expect(literata).toContain('url("/fonts/literata-latin-wght-normal.woff2")');
+      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-literata.txt'), 'utf8');
+      expect(licence).toMatch(/^Copyright 2017 The Literata Project Authors/);
+      // The display rules let the optical-size axis follow the font size.
+      expect(rule('.home-greeting')).toContain('font-optical-sizing: auto');
+    });
+
+    it('lightens the page: nothing heavier than 500 but the send arrow', () => {
+      expect(raw('font-weight-semibold')).toBe('500');
+      expect(raw('font-weight-bold')).toBe('500');
+      for (const [, weight] of CSS.matchAll(/font-weight:\s*(\d+)\s*;/g)) {
+        expect(Number(weight)).toBeLessThanOrEqual(500);
+      }
+    });
+
+    it('sets the greeting and page titles at 450, other titles at 500', () => {
+      expect(raw('quail-weight-display')).toBe('450');
+      expect(raw('quail-weight-title')).toBe('500');
+      expect(rule('.home-greeting')).toContain('font-weight: var(--quail-weight-display)');
+      expect(rule('.page-head h1')).toContain('font-weight: var(--quail-weight-display)');
+      expect(rule('.sign-in h1')).toContain('font-weight: var(--quail-weight-display)');
+      expect(rule('.session-day')).toContain('font-weight: var(--quail-weight-title)');
     });
 
     it('names the serif it replaced nowhere in the page or its build: no file, stylesheet or script', () => {
       // Spelled in two parts so this file does not match itself.
-      const gone = new RegExp(['news', 'reader'].join(''), 'i');
+      const gone = new RegExp([['news', 'reader'].join(''), ['bes', 'ley'].join('')].join('|'), 'i');
       const texts = (dir: string): string[] =>
         readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
           const path = join(dir, e.name);
@@ -313,7 +332,7 @@ describe('the browser stylesheet', () => {
       // The greeting is the first thing on the home page, so its face is fetched with the body's.
       expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
         '/fonts/instrument-sans-latin-wght-normal.woff2',
-        '/fonts/besley-latin-wght-normal.woff2',
+        '/fonts/literata-latin-wght-normal.woff2',
       ]);
       for (const link of links) {
         expect(link).toContain('as="font"');
@@ -367,11 +386,9 @@ describe('the browser stylesheet', () => {
       expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
       expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
       expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
-      // Besley's capitals are tall, so a title sits between Astryx's two largest heading sizes and still outranks
+      // Literata's capitals are tall, so a title sits between Astryx's two largest heading sizes and still outranks
       // the sans headings under it; it is medium, and the greeting, a sentence, regular.
       expect(rule('.page-head h1')).toContain('font-size: calc(var(--font-size-2xl) * 1.125)');
-      expect(rule('.page-head h1')).toContain('font-weight: var(--font-weight-medium)');
-      expect(rule('.home-greeting')).toContain('font-weight: var(--font-weight-normal)');
       // On a phone the line wraps; balanced, it never leaves one word alone on the last line.
       expect(rule('.home-greeting')).toContain('text-wrap: balance');
       expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(

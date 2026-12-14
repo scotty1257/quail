@@ -108,7 +108,7 @@
   --tw-9: light-dark(#5a4f63, #b0a4ae);
 
   /*
-   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Besley, a slab serif,
+   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with an optical-size axis,
    * as the display face for the home greeting and page titles alone. Every Astryx component reads the body, heading
    * and code tokens, so these are the whole change; each stack falls back to the system's faces while a file loads.
    * --font-family-display is quail's own token, read by app.css.
@@ -117,7 +117,14 @@
     "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-family-heading: var(--font-family-body);
   --font-family-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --font-family-display: "Besley", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-family-display: "Literata", "Iowan Old Style", Georgia, serif;
+
+  /* Nothing in the page is heavier than 500: Astryx's semibold and bold both land on it. */
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+  /* The greeting and page titles, then the conversation title, section headings, day groups and memory kinds. */
+  --quail-weight-display: 450;
+  --quail-weight-title: 500;
 
   /*
    * Reading type for the transcript: 15px on a 1.6 line, a step up from Astryx's 14px interface size, which stays

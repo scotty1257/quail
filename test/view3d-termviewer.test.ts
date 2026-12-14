@@ -52,7 +52,7 @@ beforeEach(() => {
     // A font file left at the root by an older build, and the fonts folder's licence and a face viewer.css doesn't
     // name: none is the page's, so none is served without the cookie.
     'figtree-latin-400-normal-PORFSHKN.woff2': 'font',
-    'fonts/OFL-besley.txt': 'licence',
+    'fonts/OFL-literata.txt': 'licence',
     'fonts/other-face.woff2': 'font',
     ...Object.fromEntries([...VIEWER_FONT_PATHS].map((path) => [path.slice(1), 'font'])),
     'app.js': 'console.log("the whole app")',
@@ -270,17 +270,17 @@ describe('the terminal viewer server', () => {
       '/../x',
       // Only the fonts viewer.css names, at exactly the paths it names them: matched before any path is resolved.
       '/figtree-latin-400-normal-PORFSHKN.woff2',
-      '/besley-latin-wght-normal.woff2',
+      '/literata-latin-wght-normal.woff2',
       '/fonts/',
-      '/fonts/OFL-besley.txt',
+      '/fonts/OFL-literata.txt',
       '/fonts/other-face.woff2',
       '/fonts/missing.woff2',
-      '/fonts//besley-latin-wght-normal.woff2',
-      '/fonts/./besley-latin-wght-normal.woff2',
+      '/fonts//literata-latin-wght-normal.woff2',
+      '/fonts/./literata-latin-wght-normal.woff2',
       '/fonts/../viewer.js.map',
       '/fonts/%2e%2e/viewer.js.map',
-      '/fonts/besley-latin-wght-normal.woff2/',
-      '/FONTS/besley-latin-wght-normal.woff2',
+      '/fonts/literata-latin-wght-normal.woff2/',
+      '/FONTS/literata-latin-wght-normal.woff2',
     ]) {
       const res = await raw(port, { path, headers: { host: hostOf(port) } });
       expect(res.status, path).toBe(403);

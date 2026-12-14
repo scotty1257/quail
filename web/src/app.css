@@ -606,25 +606,26 @@ button.shell-account:focus-visible {
 }
 
 /*
- * A page's title is set in the display serif, Besley, like the home greeting: the two places a page introduces
+ * A page's title is set in the display serif, Literata, like the home greeting: the two places a page introduces
  * itself. Large type tracks tighter. Section headings and a reply's own headings stay in the interface face.
  */
 .page-head h1,
 .sign-in h1,
 .home-greeting {
   font-family: var(--font-family-display);
+  font-optical-sizing: auto;
   letter-spacing: var(--quail-tracking-display);
 }
 
 /*
- * Besley is a wide slab with tall capitals (three quarters of its size), so a title is set between Astryx's two
- * largest heading sizes, at 27px: its capitals then stand as tall as the 30px serif it replaced, above the section
- * headings under it. At that size it takes medium, to hold its own beside the semibold name in the sidebar.
+ * Literata is a text serif with moderate capitals, so a title is set between Astryx's two largest heading sizes,
+ * at 27px: its capitals then stand as tall as the 30px serif it replaced, above the section
+ * headings under it. At that size it takes the display weight.
  */
 .page-head h1,
 .sign-in h1 {
   font-size: calc(var(--font-size-2xl) * 1.125);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--quail-weight-display);
   line-height: var(--quail-heading-leading);
 }
 
@@ -1242,7 +1243,7 @@ button.row-title:disabled {
   padding-inline: var(--spacing-2);
   color: var(--color-text-secondary);
   font-size: var(--text-supporting-size);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--quail-weight-title);
 }
 
 .session-list {
@@ -1511,12 +1512,12 @@ button.row-title:disabled {
 }
 
 /*
- * The greeting: large type in the primary colour, under the bird. It is a sentence, not a label, so it takes Besley's
- * regular weight at the full display size; medium read as shouting at this width.
+ * The greeting: large type in the primary colour, under the bird. It is a sentence, not a label, so it takes the
+ * display weight at the full display size; medium read as shouting at this width.
  */
 .home-greeting {
   margin: 0;
-  font-weight: var(--font-weight-normal);
+  font-weight: var(--quail-weight-display);
   overflow-wrap: anywhere;
   /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
   text-wrap: balance;
