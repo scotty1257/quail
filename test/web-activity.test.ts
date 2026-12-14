@@ -271,6 +271,15 @@ describe("the line's summary, once the answer has arrived", () => {
     expect(activitySummary([thought(), declined])).toEqual({ text: '', unrun: '1 step declined' });
   });
 
+  it('counts a step that did its job but left a failed check as done, not as failed', () => {
+    // A code-mode turn folds once the conversation is switched to chat or ask.
+    const edit = tool('edit_file', 'src/a.ts', { state: 'warning', summary: 'done · 1 error' });
+    expect(activitySummary([edit])).toEqual({ text: 'Used edit_file' });
+    expect(activitySummary([search('a'), edit, { ...edit, id: 'again' }])).toEqual({
+      text: 'Searched the web, used edit_file 2 times',
+    });
+  });
+
   it('counts a step still marked running after its turn ended as stopped', () => {
     expect(activitySummary([search('a'), search('b', { state: 'running', summary: undefined })])).toEqual({
       text: 'Searched the web',
