@@ -182,7 +182,9 @@ export async function inspectSession(request: Request, sessionId: string): Promi
  */
 const THIS_YEAR = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 const ANOTHER_YEAR = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-const TIME_OF_DAY = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+/** The transcript's clock (messageTime in time.ts): the reader's locale's own short time, 2:30 PM or 14:30. */
+const CLOCK: Intl.DateTimeFormatOptions = { timeStyle: 'short' };
+const TIME_OF_DAY = new Intl.DateTimeFormat(undefined, CLOCK);
 
 /** The heading a conversation last active at `updated` sits under: Today, Yesterday, then the date. */
 export function dayLabel(updated: number, now: number): string {
@@ -205,7 +207,7 @@ const folderNameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ??
 /**
  * What a row's meta line says after its mode's tag: the folder, unless it is one of `defaults` (findDefaultFolders),
  * where it would say nothing about which project; the time it was last active; and, for a search's hit, that it was
- * found in its messages. "site, 09:05", or "09:05" for a conversation in the projects folder itself.
+ * found in its messages. "site, 2:30 PM", or "2:30 PM" for a conversation in the projects folder itself.
  */
 export function rowMeta(session: ShownSession, defaults: readonly string[]): string {
   const inDefault = defaults.some((folder) => unslashed(folder) === unslashed(session.cwd));
@@ -213,9 +215,12 @@ export function rowMeta(session: ShownSession, defaults: readonly string[]): str
   return `${where}${timeOfDay(session.updated)}${session.inMessages ? '. Found in its messages.' : ''}`;
 }
 
-/** The time of day a row shows beside its day's heading: "09:05". */
-export function timeOfDay(ms: number): string {
-  return TIME_OF_DAY.format(ms);
+/**
+ * The time of day a row shows beside its day's heading, on the transcript's clock, so the list and a message say a
+ * time one way: "2:30 PM" where the transcript says 2:30 PM. `locale` is for the tests; the page uses the browser's.
+ */
+export function timeOfDay(ms: number, locale?: string): string {
+  return (locale === undefined ? TIME_OF_DAY : new Intl.DateTimeFormat(locale, CLOCK)).format(ms);
 }
 
 /** One day of the list: its heading and its rows. */

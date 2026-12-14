@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
 import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
-import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow } from '../web/src/sessions';
+import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
@@ -672,7 +672,9 @@ describe('rows on the Conversations and Projects pages', () => {
     expect(out).not.toContain('session-number');
     expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
     expect(out).toContain('The last token was dropped at the end of the file.');
-    expect(out).toMatch(/<span class="session-mode pix-s" data-mode="code">Code<\/span><span>site, 09:05<\/span>/);
+    expect(out).toContain(
+      `<span class="session-mode pix-s" data-mode="code">Code</span><span>site, ${timeOfDay(session.updated)}</span>`,
+    );
     expect(item({ session: { ...session, description: undefined } })).not.toContain('session-description');
     expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
   });
@@ -1087,7 +1089,7 @@ describe('the sessions page', () => {
       'Messages',
       '14',
       'Last active',
-      'Yesterday, 10:00',
+      `Yesterday, ${timeOfDay(new Date(2026, 11, 11, 10, 0).getTime())}`,
       'First message',
       'Why does the parser drop the last token?',
       'Last message, from quail',

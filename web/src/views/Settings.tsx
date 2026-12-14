@@ -858,7 +858,8 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
 export function engineStopText(info: Pick<EngineInfo, 'failure' | 'lastExit'>): string | undefined {
   if (info.failure) return info.failure;
   if (!info.lastExit) return undefined;
-  const when = new Date(info.lastExit.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  // The reader's own clock, as the transcript writes a time.
+  const when = new Date(info.lastExit.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   return [
     `The engine stopped unexpectedly at ${when} (exit code ${info.lastExit.code}), and Quail restarted it.`,
     'Its last output is below, and in ~/Library/Logs/Quail/engine.log.',

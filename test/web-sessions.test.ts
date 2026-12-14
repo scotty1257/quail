@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -38,6 +38,7 @@ import {
   toggleSelected,
   totalConversations,
 } from '../web/src/sessions';
+import { messageTime } from '../web/src/time';
 import { Page } from '../web/src/views/page';
 import {
   rowMenu,
@@ -636,9 +637,32 @@ describe("the search box's engine search", () => {
 });
 
 describe('timeOfDay', () => {
-  it('is the hour and minute on a 24-hour clock', () => {
-    expect(timeOfDay(at(12, 12, 9, 5))).toBe('09:05');
-    expect(timeOfDay(at(12, 12, 23, 40))).toBe('23:40');
+  // Some ICU versions part the time from AM/PM with a narrow no-break space.
+  const plain = (text: string | undefined) => text?.replace(/[\u202f\u00a0]/g, ' ');
+
+  it('is the transcript’s clock, so a row and a message say a time one way: 2:30 PM, not 14:30', () => {
+    const t = at(12, 12, 14, 30);
+    expect(plain(timeOfDay(t, 'en-US'))).toBe('2:30 PM');
+    expect(plain(timeOfDay(at(12, 12, 9, 5), 'en-US'))).toBe('9:05 AM');
+    // A message said today shows its clock alone, the same one, in any locale and in the browser's own.
+    for (const locale of ['en-US', 'en-GB', 'de-DE'])
+      expect(timeOfDay(t, locale)).toBe(messageTime(t, t, locale)?.text);
+    expect(timeOfDay(t)).toBe(messageTime(t, t)?.text);
+  });
+
+  it('is the one way web/src writes a time of day: nothing pins the 24-hour clock of a locale the reader may not use', () => {
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? sources(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : [],
+      );
+    const pinned = sources(join(__dirname, '..', 'web', 'src')).flatMap((file) =>
+      [
+        ...readFileSync(file, 'utf8').matchAll(
+          /(?:DateTimeFormat|toLocale(?:Time)?String)\(\s*(['"][^'"]*['"])[^;]*?(?:hour|timeStyle)/g,
+        ),
+      ].map((m) => `${file.split('/web/src/')[1]}: ${m[1]}`),
+    );
+    expect(pinned).toEqual([]);
   });
 });
 
