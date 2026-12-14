@@ -89,11 +89,24 @@ describe('the home page', () => {
     expect(footer).toContain('Project');
   });
 
-  it('puts the Model picker first in the footer, before Mode, and names no model until the list has loaded', () => {
+  it("orders the footer Mode, Project, Model: the mode picks the model's default, so it comes first", () => {
+    renderToStaticMarkup(
+      createElement(HomePage, {
+        request: (() => new Promise(() => {})) as never,
+        onStart: async () => {},
+        startMode: 'code',
+      }),
+    );
+    const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
+    const order = [footer.search(/>Mode<\/label>/), footer.search(/>Project<\/label>/), footer.indexOf('home-model')];
+    for (const at of order) expect(at).toBeGreaterThan(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('names no model on the Model button until the list has loaded', () => {
     home();
     const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
     expect(footer).toContain('home-model');
-    expect(footer.indexOf('home-model')).toBeLessThan(footer.indexOf('Chat'));
     expect(footer).toMatch(/home-model[^>]*>.*Model/);
   });
 

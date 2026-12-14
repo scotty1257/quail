@@ -3941,10 +3941,10 @@ button.row-title:disabled {
   font-weight: var(--font-weight-normal);
 }
 
-/* A long model name cuts with an ellipsis before it pushes Mode and Project off the row. The padding gives the
+/* A long model name, last on the footer's row, cuts with an ellipsis before it wraps the row. The padding gives the
    clipped box room for descenders; the margin takes the same room back from the row. */
 .home-model-name {
-  /* A fixed width, so Mode and Project do not shift when the model's name arrives or changes. */
+  /* A fixed width, so the row neither grows nor wraps when the model's name arrives or changes. */
   width: calc(var(--spacing-8) * 7);
   overflow: hidden;
   text-align: start;

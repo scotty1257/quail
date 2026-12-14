@@ -201,18 +201,9 @@ export function HomePage({
     );
   };
 
+  // Mode, Project, then Model: the mode decides the model's default, so it is chosen first.
   const pickers = (
     <>
-      <Button
-        className="home-model composer-pick"
-        variant="ghost"
-        size="sm"
-        label={model ? `Model: ${modelName}` : 'Model'}
-        endContent={<Icon icon="chevronDown" size="sm" />}
-        onClick={() => setPickingModel(true)}
-      >
-        <span className="home-model-name">{modelName}</span>
-      </Button>
       <Selector
         label="Mode"
         isLabelHidden
@@ -243,6 +234,16 @@ export function HomePage({
         />
       )}
       {showsProject(mode) && !data && !loaded.error && <Loading text="Loading projects…" />}
+      <Button
+        className="home-model composer-pick"
+        variant="ghost"
+        size="sm"
+        label={model ? `Model: ${modelName}` : 'Model'}
+        endContent={<Icon icon="chevronDown" size="sm" />}
+        onClick={() => setPickingModel(true)}
+      >
+        <span className="home-model-name">{modelName}</span>
+      </Button>
     </>
   );
 
