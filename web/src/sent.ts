@@ -41,15 +41,22 @@ export interface Carried {
   images: string[];
 }
 
-/** An edit or a retry this page asked for: the engine sends the message again with the images it was first sent with. */
+/**
+ * An edit or a retry this page asked for: the engine sends the message again with the images it was first sent with.
+ * The engine resets the transcript, starts the message, then answers, all on this page's socket in that order. So the
+ * message sent again is the first one the engine starts after the one reset heard since the request, and only once the
+ * answer is ok: a reset another device made (a delete before the request lands) looks the same until then.
+ */
 export interface Resend {
-  /** Which request this is, so a refusal drops its own. */
+  /** Which request this is, so the answer finds its own. */
   id: number;
   /** The words the message is sent again with. */
   text: string;
   images: string[];
-  /** The reset the revise makes has come: the next message the engine starts is the one sent again. */
-  armed: boolean;
+  /** The reset the revise makes has been heard. A second one means something else changed the conversation. */
+  reset: boolean;
+  /** The engine answered ok after that reset: the first message it started since is the one sent again. */
+  answered: boolean;
 }
 
 export interface SentState {
@@ -146,12 +153,23 @@ export function expectResend(state: SentState, ask: { id: number; turn: number; 
   const id = Object.keys(state.byBlock).findLast((block) => state.said[block]?.turn === ask.turn);
   if (id === undefined) return state;
   const text = (ask.text ?? state.said[id].text).trim();
-  return { ...state, resend: { id: ask.id, text, images: state.byBlock[id], armed: false } };
+  return { ...state, resend: { id: ask.id, text, images: state.byBlock[id], reset: false, answered: false } };
 }
 
 /** The engine refused the edit or retry: nothing is sent again, so its images wait for no message. */
 export function forgetResend(state: SentState, id: number): SentState {
   return state.resend?.id === id ? { ...state, resend: undefined } : state;
+}
+
+/**
+ * The engine answered the edit or retry ok. Its reset came before its answer, so one must have been heard since the
+ * request; without it the page cannot tell which message is the one sent again, and its images go.
+ */
+export function answerResend(state: SentState, id: number): SentState {
+  const { resend } = state;
+  if (resend?.id !== id) return state;
+  if (!resend.reset) return { ...state, resend: undefined };
+  return { ...state, resend: { ...resend, answered: true } };
 }
 
 /**
@@ -166,11 +184,11 @@ export type ResetCause = 'heard' | 'missed';
  * Over a reset the page heard, the images of each message whose number is known are carried, for the replay to give
  * back (settleSent); images carried over an earlier reset and not given back yet go. Over a reset that followed
  * frames the page missed, nothing is carried: a replayed message with an old number and words may be another
- * device's, sent after it deleted this page's (and an edit or retry this page asked for goes too). A send still waiting for its reply
- * stays, since the reply binds it to its own turn. A queued one goes, and its message shows without images: it is
- * matched by its words, and every message in the rebuilt transcript is new to the page, so an earlier message with
- * the same words would take its images. An edit or retry this page asked for waits for the reset it makes; a second
- * reset before its message shows means something else happened, and its images go.
+ * device's, sent after it deleted this page's (and an edit or retry this page asked for goes too). A send still
+ * waiting for its reply stays, since the reply binds it to its own turn. A queued one goes, and its message shows
+ * without images: it is matched by its words, and every message in the rebuilt transcript is new to the page, so an
+ * earlier message with the same words would take its images. An edit or retry this page asked for waits for one reset
+ * heard before its answer (Resend); a second means something else changed the conversation, and its images go.
  */
 export function resetSent(state: SentState, cause: ResetCause = 'heard'): SentState {
   const carried = Object.entries(state.byBlock).flatMap(([id, images]): Carried[] => {
@@ -178,7 +196,7 @@ export function resetSent(state: SentState, cause: ResetCause = 'heard'): SentSt
     return cause === 'missed' || said?.turn === undefined ? [] : [{ turn: said.turn, text: said.text, images }];
   });
   const resend =
-    cause === 'heard' && state.resend && !state.resend.armed ? { ...state.resend, armed: true } : undefined;
+    cause === 'heard' && state.resend && !state.resend.reset ? { ...state.resend, reset: true } : undefined;
   return {
     pending: state.pending.filter((s) => s.turnId === undefined && !s.queued),
     seen: new Set(),
@@ -210,7 +228,8 @@ function numberedSaid(said: SentState['said'], blocks: readonly SentBlock[]): Se
  * After a reset, a message the engine replayed takes the images carried for its number when its words are the same;
  * it is looked at again until its number arrives with its turn's end. The first message the engine starts after the
  * replay ends it: what is still carried goes, and an edit or retry this page asked for gives that message its images
- * when its words are the ones sent again.
+ * when its words are the ones sent again. Until the engine answers the edit or retry, that message and the ones after
+ * it wait: the reset may have been another device's, and the request refused.
  */
 export function settleSent(state: SentState, blocks: readonly SentBlock[]): SentState {
   const said = numberedSaid(state.said, blocks);
@@ -238,8 +257,9 @@ export function settleSent(state: SentState, blocks: readonly SentBlock[]): Sent
     // A message the engine started: any replay is over, and an edit or retry was sent again as this message or not
     // at all.
     carried = [];
-    const again = resend?.armed && resend.text === block.text ? resend : undefined;
-    if (resend?.armed) resend = undefined;
+    if (resend?.reset && !resend.answered) continue;
+    const again = resend?.reset && resend.text === block.text ? resend : undefined;
+    if (resend?.reset) resend = undefined;
     const bound = pending.find((s) => s.turnId !== undefined && s.turnId === block.turnId);
     const queued = bound || again ? undefined : pending.find((s) => s.queued && s.text === block.text);
     const images = (bound ?? again ?? queued)?.images;
@@ -287,16 +307,26 @@ export function recalledSent(sessionId: string, text: string, images: string[]):
   update(sessionId, (state) => recallSend(state, text, images));
 }
 
+/** What the page tells about an edit or retry it asked for: how the engine answered. */
+export interface ResendHandle {
+  /** The engine answered ok. Call it as the answer arrives, before the next frame, so the order is the socket's. */
+  answered: () => void;
+  refused: () => void;
+}
+
 /**
  * This page is about to ask for an edit or a retry of message `turn` (`text` is an edit's new words): the message the
- * engine sends again shows the images it was first sent with, when this page sent them. Tell the handle when the
- * engine refused, so nothing waits for a message that will not come.
+ * engine sends again shows the images it was first sent with, when this page sent them. Tell the handle how the
+ * engine answered: the images wait for an ok, and a refusal lets them go.
  */
-export function resendingSent(sessionId: string, turn: number, text?: string): { refused: () => void } {
+export function resendingSent(sessionId: string, turn: number, text?: string): ResendHandle {
   sends += 1;
   const id = sends;
   update(sessionId, (state) => expectResend(state, { id, turn, ...(text === undefined ? {} : { text }) }));
-  return { refused: () => update(sessionId, (state) => forgetResend(state, id)) };
+  return {
+    answered: () => update(sessionId, (state) => answerResend(state, id)),
+    refused: () => update(sessionId, (state) => forgetResend(state, id)),
+  };
 }
 
 /**

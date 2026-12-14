@@ -161,7 +161,9 @@ export function useRevisions({
         (method, params) => latest.current.connection.request(method, params),
         reviseParams(sessionId, action, turn, text),
       );
+      // The answer comes after the revise's reset on the same socket, and this runs before the next frame is read.
       if (refused) resend?.refused();
+      else resend?.answered();
       return refused;
     } finally {
       step({ type: 'pending', on: false });

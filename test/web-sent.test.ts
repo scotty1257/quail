@@ -3,6 +3,7 @@ import { isReplayedTurn } from '../src/interaction/blocks';
 import { replayFrames } from '../src/interaction/replay';
 import type { Connection, EventFrame } from '../web/src/connection';
 import {
+  answerResend,
   answerSend,
   EMPTY_SENT,
   expectResend,
@@ -282,7 +283,7 @@ describe('the images under messages a revise leaves alone', () => {
   it('keeps message 1’s image when message 2 of 3 is edited, and gives the edited message the image the engine kept', () => {
     let state = threeSent();
     state = expectResend(state, { id: 1, turn: 2, text: '  second, edited ' });
-    state = resetSent(state);
+    state = answerResend(resetSent(state), 1);
     expect(state.byBlock).toEqual({});
     // The replay draws message 1 again, then the engine sends the edited message as a new turn.
     state = settleSent(state, [replayed(1, 20, 'first')]);
@@ -306,7 +307,7 @@ describe('the images under messages a revise leaves alone', () => {
   it('keeps the earlier images when the last message is retried, which is sent again with its own image', () => {
     let state = threeSent();
     state = expectResend(state, { id: 2, turn: 3 });
-    state = resetSent(state);
+    state = answerResend(resetSent(state), 2);
     state = settleSent(state, [replayed(1, 20, 'first', 1), replayed(2, 22, 'second', 2), numbered('t4', 30, 'third')]);
     expect(state.byBlock).toEqual({
       'saved-1:20': ['IMAGE 1'],
@@ -387,14 +388,14 @@ describe('the images under messages a revise leaves alone', () => {
 
   it('drops an edit’s images when a second reset comes before the message it sends again', () => {
     let state = resetSent(expectResend(threeSent(), { id: 7, turn: 2, text: 'edited' }));
-    state = resetSent(state);
+    state = answerResend(resetSent(state), 7);
     expect(state.resend).toBeUndefined();
     state = settleSent(state, [replayed(1, 20, 'first', 1), numbered('t4', 30, 'edited')]);
     expect(state.byBlock['t4:30']).toBeUndefined();
   });
 
   it('gives an edit’s images only to the first message after the reset that its words name', () => {
-    let state = resetSent(expectResend(threeSent(), { id: 5, turn: 2, text: 'edited' }));
+    let state = answerResend(resetSent(expectResend(threeSent(), { id: 5, turn: 2, text: 'edited' })), 5);
     state = settleSent(state, [replayed(1, 20, 'first', 1), numbered('t4', 30, 'something else')]);
     state = settleSent(state, [
       replayed(1, 20, 'first', 1),
@@ -408,13 +409,41 @@ describe('the images under messages a revise leaves alone', () => {
     // Tab A sent messages 1 and 2 with images; tab B, watching, sent none of them.
     let tabA = threeSent();
     let tabB = settleSent(EMPTY_SENT, [numbered('t1', 0, 'first', 1), numbered('t2', 10, 'second', 2)]);
-    tabA = resetSent(expectResend(tabA, { id: 6, turn: 2, text: 'second, edited' }));
+    tabA = answerResend(resetSent(expectResend(tabA, { id: 6, turn: 2, text: 'second, edited' })), 6);
     tabB = resetSent(tabB);
     const after = [replayed(1, 20, 'first', 1), numbered('t4', 25, 'second, edited')];
     tabA = settleSent(tabA, after);
     tabB = settleSent(tabB, after);
     expect(tabA.byBlock).toEqual({ 'saved-1:20': ['IMAGE 1'], 't4:25': ['IMAGE 2'] });
     expect(tabB.byBlock).toEqual({});
+  });
+
+  it('holds a retry’s images until the engine answers, and gives them to the message it sent again then', () => {
+    let state = resetSent(expectResend(threeSent(), { id: 10, turn: 3 }));
+    // The engine starts the message it sends again before it answers the retry.
+    const blocks = [replayed(1, 20, 'first', 1), replayed(2, 22, 'second', 2), numbered('t4', 30, 'third')];
+    state = settleSent(state, blocks);
+    expect(state.byBlock['t4:30']).toBeUndefined();
+    state = settleSent(answerResend(state, 10), blocks);
+    expect(state.byBlock['t4:30']).toEqual(['IMAGE 3']);
+  });
+
+  it('shows none of a refused retry’s images under the message another device sent after its own reset', () => {
+    // The page asks to retry message 3. Before the request lands, another device deletes message 3 (a reset this page
+    // hears) and sends the same words with its own image; the engine is busy with it and refuses the retry.
+    let state = resetSent(expectResend(threeSent(), { id: 11, turn: 3 }));
+    const blocks = [replayed(1, 20, 'first', 1), replayed(2, 22, 'second', 2), numbered('t5', 30, 'third')];
+    state = settleSent(state, blocks);
+    expect(state.byBlock['t5:30']).toBeUndefined();
+    state = settleSent(forgetResend(state, 11), blocks);
+    expect(state.byBlock['t5:30']).toBeUndefined();
+    expect(shown(state)).not.toContain('IMAGE 3');
+  });
+
+  it('drops a retry’s images when the engine answers before the page heard the reset it makes', () => {
+    // The revise's reset comes before its reply on the same socket: without it, which message is the retry's is unknown.
+    const state = answerResend(expectResend(threeSent(), { id: 12, turn: 3 }), 12);
+    expect(state.resend).toBeUndefined();
   });
 
   it('carries nothing over a reset the page did not hear in order, and drops the edit it asked for', () => {
@@ -467,10 +496,27 @@ describe('a revise in the page, end to end', () => {
     sentImages('s-edit', [numbered('t1', 1, 'first', 1), numbered('t2', 5, 'second', 2)]);
     const edit = resendingSent('s-edit', 2, 'second, edited');
     emit('s-edit', { kind: 'transcript.reset' });
+    edit.answered();
     const after = sentImages('s-edit', [replayed(1, 9, 'first', 1), numbered('t3', 12, 'second, edited')]);
     expect(after.get('saved-1:9')).toEqual(['ONE']);
     expect(after.get('t3:12')).toEqual(['TWO']);
     edit.refused();
+  });
+
+  it('shows no image under another device’s message when the page’s retry, overtaken by it, is refused', () => {
+    const emit = hub();
+    rememberSent('s-race', 'one', ['RED']).answered({ turnId: 't1' });
+    rememberSent('s-race', 'two', ['GREEN']).answered({ turnId: 't2' });
+    rememberSent('s-race', 'three', ['BLUE']).answered({ turnId: 't3' });
+    sentImages('s-race', [numbered('t1', 1, 'one', 1), numbered('t2', 5, 'two', 2), numbered('t3', 9, 'three', 3)]);
+    const retry = resendingSent('s-race', 3);
+    // Another device deletes message 3 and sends "three" with its own image before this page's request lands.
+    emit('s-race', { kind: 'transcript.reset' });
+    const after = [replayed(1, 1, 'one', 1), replayed(2, 3, 'two', 2), numbered('t5', 9, 'three')];
+    expect(sentImages('s-race', after).get('t5:9')).toBeUndefined();
+    retry.refused();
+    expect(sentImages('s-race', after).get('t5:9')).toBeUndefined();
+    expect([...sentImages('s-race', after).values()]).toEqual([['RED'], ['GREEN']]);
   });
 
   /** A page whose attach reply says the frames it missed are gone: the transcript is rebuilt from the save. */
@@ -514,8 +560,9 @@ describe('a revise in the page, end to end', () => {
     rememberSent('s-two', 'three', ['BLUE']).answered({ turnId: 't3' });
     sentImages('s-two', [numbered('t1', 1, 'one', 1), numbered('t2', 5, 'two', 2), numbered('t3', 9, 'three', 3)]);
     // The page retries message 3 and hears it all, in order.
-    resendingSent('s-two', 3);
+    const retry = resendingSent('s-two', 3);
     emit('s-two', { kind: 'transcript.reset' });
+    retry.answered();
     const retried = [replayed(1, 1, 'one', 1), replayed(2, 3, 'two', 2), numbered('t4', 9, 'three', 3)];
     expect([...sentImages('s-two', retried).values()]).toEqual([['RED'], ['GREEN'], ['BLUE']]);
     // Away, it misses another device deleting messages 3 and 2 and sending "two" and "three" again with none.

@@ -245,7 +245,10 @@ function Probe({ args, keep }: { args: Parameters<typeof useRevisions>[0]; keep:
  * keep working on the state they close over. What it puts in the composer arrives as drafts; what it asks the engine
  * is recorded, and the engine says yes unless `refuse` is set.
  */
-function drive(blocks: Block[] = TWO, o: { busy?: boolean; refuse?: string; hold?: boolean } = {}) {
+function drive(
+  blocks: Block[] = TWO,
+  o: { busy?: boolean; refuse?: string; hold?: boolean; beforeAnswer?: () => void } = {},
+) {
   const requests: [string, unknown][] = [];
   const errors: string[] = [];
   const fills: Draft[] = [];
@@ -259,6 +262,8 @@ function drive(blocks: Block[] = TWO, o: { busy?: boolean; refuse?: string; hold
     request: async (method: string, params: unknown) => {
       requests.push([method, params]);
       if (o.hold) await new Promise(() => {});
+      // What the socket brings before the answer: the engine resets the transcript, then answers.
+      o.beforeAnswer?.();
       if (o.refuse) throw new Error(o.refuse);
       return {};
     },
@@ -466,18 +471,21 @@ describe('the revisions hook', () => {
       rememberSent('s1', 'Fix the parser', ['PARSER']).answered({ turnId: 't1' });
       sentImages('s1', TWO);
     };
+    /** The engine resets the transcript and then answers, as it does for an edit or a retry. */
+    const resetFirst = { beforeAnswer: () => resetSentImages('s1', 'heard') };
+    const sentAgain = (text: string) => sentImages('s1', [user('again', 't3', text)]).get('again');
     const afterReset = (text: string) => {
       resetSentImages('s1', 'heard');
-      return sentImages('s1', [user('again', 't3', text)]).get('again');
+      return sentAgain(text);
     };
     afterEach(() => forgetSentImages('s1'));
 
     it('shows the image under the edited message the engine sends again', async () => {
       withImage();
-      const d = drive();
+      const d = drive(TWO, resetFirst);
       d.press('u1', 'edit');
       await d.revisions.composer.onSend?.('Fix the lexer', []);
-      expect(afterReset('Fix the lexer')).toEqual(['PARSER']);
+      expect(sentAgain('Fix the lexer')).toEqual(['PARSER']);
     });
 
     it('says in the editing bar that the message’s image stays attached', () => {
@@ -495,27 +503,54 @@ describe('the revisions hook', () => {
       forgetSentImages('s1');
       rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
       sentImages('s1', TWO);
+      const d = drive(TWO, resetFirst);
+      d.press('u2', 'retry');
+      await tick();
+      expect(sentAgain('Now add a test')).toEqual(['TEST']);
+    });
+
+    it('shows no image under the message after a reset when the engine then refused the retry', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
+      // Another device's delete resets the transcript and its "Now add a test" starts before the retry lands.
+      const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
+      d.press('u2', 'retry');
+      expect(sentAgain('Now add a test')).toBeUndefined();
+      await tick();
+      expect(d.errors).toEqual(['quail is still working.']);
+      expect(sentAgain('Now add a test')).toBeUndefined();
+    });
+
+    it('shows no image when the engine answers the retry without the reset it makes having come first', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
       const d = drive();
       d.press('u2', 'retry');
       await tick();
-      expect(afterReset('Now add a test')).toEqual(['TEST']);
+      expect(afterReset('Now add a test')).toBeUndefined();
     });
 
     it('keeps nothing waiting when the engine refused the edit', async () => {
       withImage();
-      const d = drive(TWO, { refuse: 'quail is still working.' });
+      const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
       d.press('u1', 'edit');
       await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow();
-      expect(afterReset('Fix the lexer')).toBeUndefined();
+      // The message after the reset is not held for the refused edit: a later send of this page's shows its image.
+      rememberSent('s1', 'Next', ['NEXT']).answered({ turnId: 't9' });
+      const shown = sentImages('s1', [user('again', 't3', 'Fix the lexer'), user('next', 't9', 'Next')]);
+      expect(shown.get('again')).toBeUndefined();
+      expect(shown.get('next')).toEqual(['NEXT']);
     });
 
     it('waits for nothing after a delete: no later message takes the image', async () => {
       withImage();
-      const d = drive();
+      const d = drive(TWO, resetFirst);
       d.press('u1', 'delete');
       question(d.row('u1')[0]).onConfirm();
       await tick();
-      expect(afterReset('Fix the parser')).toBeUndefined();
+      expect(sentAgain('Fix the parser')).toBeUndefined();
     });
   });
 });
