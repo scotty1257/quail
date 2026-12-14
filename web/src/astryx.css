@@ -299,14 +299,17 @@
  * custom property resolves var() where it is declared, so these are declared on the controls themselves; on the theme
  * they would resolve once, with no insets. The 0px fallbacks are lengths, as calc() needs: a bare 0 would void the
  * whole clip. The pix-* classes take them too, and resolve to the plain corners where nothing writes the insets; so
- * do the choices under the composer, whose Selectors are boxes with no band of their own.
+ * do the choices under the composer, whose Selectors are boxes with no band of their own. The rows of the command
+ * menu and the model picker are pressed, so Astryx gives each a band of its own.
  */
 .astryx-button,
 .astryx-segmented-control-item,
 .pix-l,
 .pix-m,
 .pix-s,
-.composer-pick {
+.composer-pick,
+.menu .astryx-list-item,
+.model-rows .astryx-list-item {
   --quail-pix-l-hit: polygon(
     calc(var(--astryx-hit-inset-left, 0px) * -1) 6px,
     3px 6px,

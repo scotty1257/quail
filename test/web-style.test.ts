@@ -142,6 +142,20 @@ function declaredAtTop(selector: string, property: string): string | undefined {
     .at(-1);
 }
 
+/** Every value app.css gives `property` on `selector` as written, with the at-rules around each, in sheet order. */
+function declaredWhere(selector: string, property: string): { at: string; value: string }[] {
+  return rulesOf(CSS)
+    .filter((r) => r.selectors.includes(selector))
+    .flatMap((r) =>
+      decls(r.body)
+        .filter(([p]) => p === property)
+        .map(([, v]) => ({ at: r.at.join(' '), value: normalized(v) })),
+    );
+}
+
+/** The at-rule that holds the motion keeping a shutting layer on top: only a browser that can move overlay keeps it. */
+const MOVES_OVERLAY = '@supports (overlay: auto)';
+
 /** A custom property declared in astryx.css on `selector` itself (not on the theme block), whitespace collapsed. */
 function hostValue(selector: string, name: string): string | undefined {
   const value = rulesOf(ASTRYX)
@@ -487,12 +501,21 @@ describe('the browser stylesheet', () => {
     const hitArea = core('utils/hitArea.js');
     const SIDES = ['top', 'right', 'bottom', 'left'];
     for (const side of SIDES) expect(hitArea).toContain(`${side}: '--astryx-hit-inset-${side}'`);
-    for (const host of ['Button/Button.js', 'SegmentedControl/SegmentedControlItem.js']) {
+    for (const host of ['Button/Button.js', 'SegmentedControl/SegmentedControlItem.js', 'List/ListItem.js']) {
       expect(core(host), host).toContain('touchHitAreaStyles.layer');
     }
     // The -hit corners are declared on the controls, not on the theme: a custom property resolves var() where it is
     // declared, so on the theme the insets would read as none.
-    const hosts = ['.astryx-button', '.astryx-segmented-control-item', '.pix-l', '.pix-m', '.pix-s', '.composer-pick'];
+    const hosts = [
+      '.astryx-button',
+      '.astryx-segmented-control-item',
+      '.pix-l',
+      '.pix-m',
+      '.pix-s',
+      '.composer-pick',
+      '.menu .astryx-list-item',
+      '.model-rows .astryx-list-item',
+    ];
     for (const size of ['l', 'm', 's']) {
       const name = `--quail-pix-${size}-hit`;
       expect(themeValue(name.slice(2)), `${name} is not on the theme`).toBeUndefined();
@@ -512,6 +535,10 @@ describe('the browser stylesheet', () => {
     // Those controls are clipped by them, and lose the outer shadow that would now show beside the box.
     expect(declared('.astryx-button', 'clip-path')).toBe('var(--quail-pix-m-hit)');
     expect(declared('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
+    // A row of a List with something to do when pressed is a touch target too: the command menu's and the picker's.
+    for (const rows of ['.menu .astryx-list-item', '.model-rows .astryx-list-item']) {
+      expect(declared(rows, 'clip-path'), rows).toBe('var(--quail-pix-m-hit)');
+    }
     for (const size of ['l', 'm', 's'])
       expect(declared(`.pix-${size}`, 'clip-path')).toBe(`var(--quail-pix-${size}-hit)`);
     for (const selector of ['.astryx-button', '.astryx-segmented-control-item', '.astryx-segmented-control']) {
@@ -564,6 +591,20 @@ describe('the browser stylesheet', () => {
     expect(selectorSource).toMatch(
       /"aria-activedescendant": [^,]*highlightedIndex >= 0 \? getItemId\(highlightedIndex\)/,
     );
+    // The row the keys moved to also has Astryx's focus outline, inside its box at the ring's width, which the
+    // corners cut as they cut the ring: so a keyboard reader still sees where the keys are.
+    expect(selectorSource).toContain('isKeyboardHighlighted && styles.itemKeyboardHighlighted');
+    const keyboardMark = selectorSource.match(/itemKeyboardHighlighted: \{([^}]*)\}/)?.[1] ?? '';
+    const markClasses = [...keyboardMark.matchAll(/: "([\w ]+)"/g)].flatMap((m) => m[1].split(' '));
+    const marked = new Map(
+      markClasses.flatMap((c) =>
+        [...ASTRYX_CORE.matchAll(new RegExp(`\\.${c}(?![\\w-])[^{]*\\{([^}]*)\\}`, 'g'))].flatMap((m) => decls(m[1])),
+      ),
+    );
+    expect(marked.get('outline-style')).toBe('var(--focus-outline-style)');
+    expect(marked.get('outline-width')).toBe('var(--focus-outline-width)');
+    expect(marked.get('outline-color')).toBe('var(--focus-outline-color)');
+    expect(marked.get('outline-offset')).toBe('calc(-1 * var(--focus-outline-width))');
     for (const selector of PIXEL_SELECTORS.filter((s) => !MARKED_BY_HIGHLIGHT.includes(s))) {
       const target = FOCUSED_BY[selector] ?? selector;
       if (target !== selector) expect(PIXEL_SELECTORS, `${selector} is focused by ${target}`).toContain(target);
@@ -666,13 +707,29 @@ describe('the browser stylesheet', () => {
     expect(core('Layer/useLayer.js')).toContain("behavior === 'allow-discrete'");
     expect(themeValue('quail-menu-shut')).toBe('120ms');
     const closed = (selector: string, property: string) => normalized(declaredAtTop(selector, property) ?? '');
-    expect(closed('[popover]:not(:popover-open):has(> .astryx-popover)', 'transition')).toBe(
-      'display var(--quail-menu-shut) allow-discrete, overlay var(--quail-menu-shut) allow-discrete',
-    );
+    // Kept on top only where the browser can move overlay: elsewhere (Safari) the layer would leave the top layer at
+    // once and draw its last frames under the page, so there it closes at once.
+    expect(declaredWhere('[popover]:not(:popover-open):has(> .astryx-popover)', 'transition')).toEqual([
+      {
+        at: MOVES_OVERLAY,
+        value: 'display var(--quail-menu-shut) allow-discrete, overlay var(--quail-menu-shut) allow-discrete',
+      },
+      { at: REDUCE_MOTION, value: 'none' },
+    ]);
     expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'opacity')).toBe('0');
     expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'transition')).toBe(
       'opacity var(--quail-menu-shut) steps(3)',
     );
+  });
+
+  it('takes no press on a menu that is shutting, which would run an item twice', () => {
+    // Astryx's menu items run their action on any click, with no look at whether the menu is still open.
+    const item = readFileSync(
+      join(ROOT, 'node_modules/@astryxdesign/core/dist/DropdownMenu/DropdownMenuItem.js'),
+      'utf8',
+    );
+    expect(item).not.toMatch(/isOpen|:popover-open/);
+    expect(declaredAtTop('[popover]:not(:popover-open) > .astryx-popover', 'pointer-events')).toBe('none');
   });
 
   it("casts a menu's shadow from a wrapper, since its corners would clip a box shadow", () => {

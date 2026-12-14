@@ -219,7 +219,10 @@
  * A menu snaps open and shut in three whole steps, as pixel things move. Astryx plays its entrance on the surface (a
  * fade in from a small step away); here it takes three steps over --quail-snap. Closing, the browser would drop the
  * layer at once, so its closed state moves display and overlay, which keeps it shown and on top while the surface
- * fades out in three steps over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then.
+ * fades out in three steps over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then. A
+ * browser that can't move overlay (Safari) would draw the shutting menu under the page, so there it closes at once.
+ * A shutting menu takes no presses: a quick second tap would run an item again (Astryx's items don't check that their
+ * menu is still open), and Sign out is one.
  */
 [popover]:has(> .astryx-popover) {
   filter: var(--quail-popover-shadow);
@@ -238,14 +241,17 @@
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
-[popover]:not(:popover-open):has(> .astryx-popover) {
-  transition:
-    display var(--quail-menu-shut) allow-discrete,
-    overlay var(--quail-menu-shut) allow-discrete;
+@supports (overlay: auto) {
+  [popover]:not(:popover-open):has(> .astryx-popover) {
+    transition:
+      display var(--quail-menu-shut) allow-discrete,
+      overlay var(--quail-menu-shut) allow-discrete;
+  }
 }
 
 [popover]:not(:popover-open) > .astryx-popover {
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--quail-menu-shut) steps(3);
 }
 
@@ -3219,13 +3225,14 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The rows of the command menu and of the model picker are chosen as a menu's are: each has the medium corner, so the
- * highlight is a pixel bar that steps out of one row as it steps into the next. The focus goes to the button inside a
- * row, whose ring Astryx draws round the row: here it is drawn inside the corners.
+ * highlight is a pixel bar that steps out of one row as it steps into the next. A finger keeps the band Astryx grows
+ * round a pressable row on a phone. The focus goes to the button inside a row, whose ring Astryx draws round the
+ * row: here it is drawn inside the corners.
  */
 .menu .astryx-list-item,
 .model-rows .astryx-list-item {
   border-radius: 0;
-  clip-path: var(--quail-pix-m);
+  clip-path: var(--quail-pix-m-hit);
   transition: background-color var(--quail-snap) steps(3);
 }
 
