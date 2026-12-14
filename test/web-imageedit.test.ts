@@ -493,6 +493,49 @@ describe('Done chosen in the middle of a drag', () => {
     expect(h.current).toBeUndefined();
   });
 
+  it('adds nothing for a press with Black out that never moved: nothing shows, and Done keeps the attachment', async () => {
+    // Black out, the mouse pressed on the image and held still, Done from the keyboard. Nothing was drawn.
+    const press = (): Held => ({ current: { kind: 'redact', from: { x: SECRET.x, y: SECRET.y } } });
+    expect(black(screen([], pendingOf(press().current, undefined), PHOTO.mime))).toEqual([]);
+    const h = press();
+    expect(keepDrag(EMPTY_DOC, h, undefined)).toEqual({ doc: EMPTY_DOC, pending: { box: undefined } });
+    expect(h.current).toBeUndefined();
+    for (const picture of [PHOTO, PNG]) {
+      const s = studio();
+      const one = done({ doc: EMPTY_DOC, held: press(), picture, easel: s.easel });
+      // No 32×16 square on a photo, and no screenshot saved again as `-edited` for nothing: the same bytes stay.
+      expect(await one.run, picture.name).toEqual({ kind: 'close' });
+      expect(one.shown).toEqual([EMPTY_DOC]);
+      expect(s.surfaces).toEqual([]);
+      expect(s.encoded).toEqual([]);
+    }
+    const s = studio();
+    expect(
+      await exportEdit({
+        picture: PHOTO,
+        ops: [],
+        pending: pendingOf(press().current, undefined),
+        base: BASE,
+        room: imageRoom([]),
+        easel: s.easel,
+      }),
+    ).toEqual({ kind: 'unchanged' });
+    // Released instead, it is too small, as before.
+    expect(finishGesture({ kind: 'redact', from: { x: 0, y: 0 } }, { doc, scale: 1 })).toEqual({ type: 'tooSmall' });
+  });
+
+  it('keeps a black-out dragged less than 4 CSS pixels when Done ends it: the screen already shows it black', async () => {
+    const tiny: Rect = { x: 100, y: 100, width: 2, height: 1 };
+    const g = { kind: 'redact' as const, from: { x: 100, y: 100 }, rect: tiny };
+    const shown = black(screen([], pendingOf(g, undefined), PHOTO.mime));
+    expect(shown).toHaveLength(1);
+    const s = studio();
+    const one = done({ doc: EMPTY_DOC, held: { current: g }, picture: PHOTO, easel: s.easel });
+    expect(await one.run).toMatchObject({ kind: 'save', picture: { mime: 'image/jpeg' } });
+    expect(one.shown.at(-1)?.ops).toEqual([redact(tiny)]);
+    expect(black(s.encoded[0].drawn)).toEqual(shown);
+  });
+
   it('keeps the dragged black-out through "widened" and sends it black from the next Done', async () => {
     const first = studio(ladder);
     const one = done({ easel: first.easel });

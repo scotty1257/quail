@@ -110,7 +110,11 @@ export type Gesture =
   | { kind: 'pan'; last: Point }
   | { kind: 'pinch'; last: [Point, Point] }
   | { kind: 'stroke'; op: StrokeOp }
-  | { kind: 'redact'; from: Point; rect: Rect }
+  /**
+   * An area to black out being dragged from `from`. It has no `rect` until the pointer moves: a press alone draws
+   * nothing on the screen, so it must add nothing to the image either.
+   */
+  | { kind: 'redact'; from: Point; rect?: Rect }
   | { kind: 'crop'; from: Point; before: Box | undefined }
   | { kind: 'place'; at: Point }
   | { kind: 'moveText'; index: number; grip: Point; to: Point; moved: boolean };
@@ -154,8 +158,8 @@ function withGesture(doc: Doc, g: Gesture | undefined): Doc {
     case 'stroke':
       return addOp(doc, g.op);
     case 'redact':
-      // However small: it shows black, so it is kept black.
-      return addOp(doc, { kind: 'redact', rect: g.rect });
+      // However small once it has moved: it shows black, so it is kept black. A press alone shows nothing.
+      return g.rect ? addOp(doc, { kind: 'redact', rect: g.rect }) : doc;
     case 'moveText':
       return g.moved ? moveText(doc, g.index, g.to) : doc;
     default:
@@ -193,7 +197,7 @@ export function finishGesture(g: Gesture, now: { doc: Doc; scale: number; box?: 
       return { type: 'commit', doc: addOp(now.doc, g.op), action: 'highlight' };
     case 'redact': {
       const slop = DRAG_SLOP / now.scale;
-      if (g.rect.width < slop || g.rect.height < slop) return { type: 'tooSmall' };
+      if (!g.rect || g.rect.width < slop || g.rect.height < slop) return { type: 'tooSmall' };
       return { type: 'commit', doc: addOp(now.doc, { kind: 'redact', rect: g.rect }), action: 'redact' };
     }
     case 'crop': {

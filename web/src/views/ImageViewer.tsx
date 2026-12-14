@@ -563,7 +563,8 @@ export function ViewerPanel({
       }
       case 'redact':
         setBox(undefined);
-        gesture.current = { kind: 'redact', from: at, rect: rectFrom(at, at, crop) };
+        // No rectangle until the pointer moves: a press alone shows nothing, so Done mid-press adds nothing.
+        gesture.current = { kind: 'redact', from: at };
         return;
       case 'crop':
         gesture.current = { kind: 'crop', from: at, before: box };
