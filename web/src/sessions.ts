@@ -152,6 +152,14 @@ export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty'
   return loaded.length === 0 ? 'empty' : 'list';
 }
 
+/**
+ * The folders a conversation opens in when no project is chosen (session.live's roots: the projects folder in quail
+ * web, the home folder in the app). A row in one of these names no folder, since the folder says nothing about it.
+ */
+export async function findDefaultFolders(request: Request): Promise<string[]> {
+  return (await request('session.live', {})).roots as string[];
+}
+
 /** One conversation at a glance, as sessions.inspect sends it. */
 export interface SessionGlance {
   session: SessionRow;
@@ -186,6 +194,23 @@ function labelFor(daysAgo: number, updated: number, now: number): string {
   if (daysAgo === 1) return 'Yesterday';
   const date = new Date(updated);
   return (date.getFullYear() === new Date(now).getFullYear() ? THIS_YEAR : ANOTHER_YEAR).format(date);
+}
+
+/** A path without the slash a folder may be written with at its end. */
+const unslashed = (path: string) => path.replace(/(.)\/+$/, '$1');
+
+/** The last segment of a path: the folder's own name, as a row names it. */
+const folderNameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
+
+/**
+ * What a row's meta line says after its mode's tag: the folder, unless it is one of `defaults` (findDefaultFolders),
+ * where it would say nothing about which project; the time it was last active; and, for a search's hit, that it was
+ * found in its messages. "site, 09:05", or "09:05" for a conversation in the projects folder itself.
+ */
+export function rowMeta(session: ShownSession, defaults: readonly string[]): string {
+  const inDefault = defaults.some((folder) => unslashed(folder) === unslashed(session.cwd));
+  const where = inDefault ? '' : `${folderNameOf(session.cwd)}, `;
+  return `${where}${timeOfDay(session.updated)}${session.inMessages ? '. Found in its messages.' : ''}`;
 }
 
 /** The time of day a row shows beside its day's heading: "09:05". */
@@ -311,12 +336,11 @@ export function allModes(filter: SessionFilter): SessionFilter {
 export function projectChoices(rows: SessionRow[], selected = ''): { value: string; label: string }[] {
   const folders = [...new Set([...rows.map((s) => s.cwd), ...(selected ? [selected] : [])])];
   if (folders.length < 2 && !selected) return [];
-  const nameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
-  const twice = (name: string) => folders.filter((f) => nameOf(f) === name).length > 1;
+  const twice = (name: string) => folders.filter((f) => folderNameOf(f) === name).length > 1;
   return [
     { value: '', label: 'Any project' },
     ...folders
-      .map((path) => ({ value: path, label: twice(nameOf(path)) ? path : nameOf(path) }))
+      .map((path) => ({ value: path, label: twice(folderNameOf(path)) ? path : folderNameOf(path) }))
       .sort((a, b) => a.label.localeCompare(b.label)),
   ];
 }

@@ -23,6 +23,7 @@ import {
   dayLabel,
   deleteEach,
   deleteReport,
+  findDefaultFolders,
   findSessions,
   focusesSearch,
   inspectSession,
@@ -34,6 +35,7 @@ import {
   onlyNewest,
   pageState,
   projectChoices,
+  rowMeta,
   SESSIONS_LIMIT,
   type SearchAnswer,
   type SearchRunner,
@@ -231,6 +233,9 @@ export function SelectionBar({
   );
 }
 
+/** No default folders: until they are known, every row names its folder. */
+const NO_FOLDERS: readonly string[] = [];
+
 /**
  * One saved conversation as a list row: its checkbox, the title, the sentence about it, its mode as a tag, where and
  * when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The title is the row's
@@ -244,6 +249,7 @@ export function SelectionBar({
  */
 export const SessionItem = memo(function SessionItem({
   session,
+  defaultFolders = NO_FOLDERS,
   selected,
   actions,
   deleting = false,
@@ -253,6 +259,8 @@ export const SessionItem = memo(function SessionItem({
   startRenaming = false,
 }: {
   session: ShownSession;
+  /** The folders whose name says nothing about a conversation (findDefaultFolders): its row leaves them out. */
+  defaultFolders?: readonly string[];
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the trash can waits for it, so its question is never one whose Delete does nothing. */
@@ -308,10 +316,7 @@ export const SessionItem = memo(function SessionItem({
             <span className="session-mode pix-s" data-mode={session.mode}>
               {modeLabel(session.mode)}
             </span>
-            <span>
-              {folderName(session.cwd)}, {timeOfDay(session.updated)}
-              {session.inMessages && '. Found in its messages.'}
-            </span>
+            <span>{rowMeta(session, defaultFolders)}</span>
           </span>
         </div>
         <div className="row-actions session-actions" ref={buttons}>
@@ -384,6 +389,7 @@ export const SessionItem = memo(function SessionItem({
  */
 export function SessionList({
   groups,
+  defaultFolders = NO_FOLDERS,
   selected,
   actions,
   query = '',
@@ -395,6 +401,8 @@ export function SessionList({
   onInspect,
 }: {
   groups: DayGroup[];
+  /** The folders a row leaves out (findDefaultFolders). */
+  defaultFolders?: readonly string[];
   selected: ReadonlySet<string>;
   actions: SessionActions;
   query?: string;
@@ -422,6 +430,7 @@ export function SessionList({
               <SessionItem
                 key={session.id}
                 session={session}
+                defaultFolders={defaultFolders}
                 selected={selected.has(session.id)}
                 actions={actions}
                 deleting={deleting}
@@ -621,6 +630,9 @@ export function SessionsPage({
 
   const text = query.trim();
   const loaded = useLoad(() => findSessions(request, ''), []);
+  // Where a conversation without a project opens; a row in one names no folder. Until they come, or if they don't,
+  // every row names its folder.
+  const folders = useLoad(() => findDefaultFolders(request), [request]);
   // / puts the focus in the search box from anywhere on the page, unless it is being typed somewhere.
   const searchBox = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -748,6 +760,7 @@ export function SessionsPage({
           />
           <SessionList
             groups={groups}
+            defaultFolders={folders.data}
             selected={selection}
             actions={actions}
             query={query}

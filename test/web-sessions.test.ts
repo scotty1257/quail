@@ -14,6 +14,7 @@ import {
   dayLabel,
   deleteEach,
   deleteReport,
+  findDefaultFolders,
   findSessions,
   focusesSearch,
   inspectSession,
@@ -23,6 +24,7 @@ import {
   NO_FILTER,
   onlyNewest,
   projectChoices,
+  rowMeta,
   SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
   type SessionRow,
@@ -788,13 +790,14 @@ describe('the / key', () => {
 });
 
 describe('a row', () => {
-  const item = (over: Partial<ShownSession> = {}) =>
+  const item = (over: Partial<ShownSession> = {}, folders: string[] = []) =>
     renderToStaticMarkup(
       createElement(
         'ul',
         null,
         createElement(SessionItem, {
           session: row('s1', { title: 'Fix the parser', mode: 'code', cwd: '/srv/site', ...over }),
+          defaultFolders: folders,
           selected: false,
           actions: {} as never,
           onSelect() {},
@@ -809,6 +812,33 @@ describe('a row', () => {
     expect(meta(item())).toMatch(/^<span class="session-mode pix-s" data-mode="code">Code<\/span>/);
     expect(meta(item({ mode: 'ask' }))).toMatch(/^<span class="session-mode pix-s" data-mode="ask">Ask<\/span>/);
     expect(meta(item())).not.toMatch(/\bin site\b/);
+  });
+
+  it('names its folder only when that says which project: never the folder a conversation starts in by default', () => {
+    expect(meta(item({}, ['/srv/projects']))).toContain('<span>site, ');
+    expect(meta(item({ cwd: '/srv/projects' }, ['/srv/projects']))).toMatch(/<span>\d/);
+  });
+
+  it('says where and when after the tag, and why a search found it', () => {
+    const at9 = row('s', { cwd: '/srv/site', updated: at(12, 12, 9, 5) });
+    const time = timeOfDay(at9.updated);
+    expect(rowMeta(at9, [])).toBe(`site, ${time}`);
+    expect(rowMeta(at9, ['/srv/projects'])).toBe(`site, ${time}`);
+    expect(rowMeta({ ...at9, cwd: '/srv/projects' }, ['/srv/projects'])).toBe(time);
+    // A folder written with a slash at its end is the same folder.
+    expect(rowMeta({ ...at9, cwd: '/srv/projects/' }, ['/srv/projects'])).toBe(time);
+    expect(rowMeta({ ...at9, cwd: '/srv/projects' }, ['/srv/projects/'])).toBe(time);
+    expect(rowMeta({ ...at9, inMessages: true }, [])).toBe(`site, ${time}. Found in its messages.`);
+  });
+
+  it('learns the default folders from the engine: the ones a conversation opens in when no project is chosen', async () => {
+    const sent: unknown[] = [];
+    const request = async (method: string, params: unknown) => {
+      sent.push([method, params]);
+      return { sessions: [], roots: ['/data/projects'] };
+    };
+    expect(await findDefaultFolders(request as never)).toEqual(['/data/projects']);
+    expect(sent).toEqual([['session.live', {}]]);
   });
 
   it('names a mode by the Mode picker’s word for it, and one the page does not know by its own', () => {
