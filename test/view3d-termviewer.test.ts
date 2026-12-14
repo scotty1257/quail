@@ -822,7 +822,7 @@ function commandHost(session: () => Session): CommandHost {
     copy: () => true,
     save: none,
     diff: none,
-    working: async (_phase, run) => run(),
+    working: async (_phase, run) => run(new AbortController().signal),
     leave: async () => {},
   };
 }

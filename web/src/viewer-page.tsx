@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './astryx.css';
 import './app.css';
 import { Connection, type ConnectionState } from './connection';
-import { applyTheme, readTheme } from './theme';
+import { startTheme } from './theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from './viewer/link';
 import { Root } from './views/Root';
 import { Viewer } from './views/Viewer';
@@ -79,11 +79,7 @@ function Notice({ title, text }: { title: string; text: string }): ReactNode {
   );
 }
 
-try {
-  applyTheme(readTheme(localStorage));
-} catch {
-  applyTheme('dark');
-}
+startTheme();
 connection.connect();
 const root = document.getElementById('root');
 if (root)
