@@ -309,6 +309,25 @@ describe('the browser stylesheet', () => {
       expect(rule('.page-head h1')).toContain('font-weight: var(--quail-weight-display)');
       expect(rule('.sign-in h1')).toContain('font-weight: var(--quail-weight-display)');
       expect(rule('.session-day')).toContain('font-weight: var(--quail-weight-title)');
+      expect(rule('.session-quote-title')).toContain('font-weight: var(--quail-weight-title)');
+      expect(rule('.md h4')).toContain('font-weight: var(--quail-weight-title)');
+    });
+
+    it("sets the greeting at 34px and page titles at 28px, on a 1.2 line, tracked as Covey's type table says", () => {
+      const px = (name: string) => Number.parseFloat(raw(name)) * 16;
+      expect(px('quail-greeting-size')).toBe(34);
+      expect(px('quail-title-size')).toBe(28);
+      expect(raw('quail-display-leading')).toBe('1.2');
+      expect(raw('quail-tracking-display')).toBe('-0.02em');
+      expect(raw('quail-tracking-title')).toBe('-0.015em');
+      expect(rule('.home-greeting')).toContain('font-size: var(--quail-greeting-size)');
+      expect(rule('.home-greeting')).toContain('line-height: var(--quail-display-leading)');
+      expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
+      for (const title of ['.page-head h1', '.sign-in h1']) {
+        expect(rule(title), title).toContain('font-size: var(--quail-title-size)');
+        expect(rule(title), title).toContain('line-height: var(--quail-display-leading)');
+        expect(rule(title), title).toContain('letter-spacing: var(--quail-tracking-title)');
+      }
     });
 
     it('names the serif it replaced nowhere in the page or its build: no file, stylesheet or script', () => {
@@ -386,14 +405,8 @@ describe('the browser stylesheet', () => {
       expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
       expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
       expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
-      // Literata's capitals are tall, so a title sits between Astryx's two largest heading sizes and still outranks
-      // the sans headings under it; it is medium, and the greeting, a sentence, regular.
-      expect(rule('.page-head h1')).toContain('font-size: calc(var(--font-size-2xl) * 1.125)');
       // On a phone the line wraps; balanced, it never leaves one word alone on the last line.
       expect(rule('.home-greeting')).toContain('text-wrap: balance');
-      expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(
-        Number.parseFloat(neutralTheme.tokens['--font-size-2xl']) * 1.125,
-      );
     });
 
     it('gives the context count figures of one width, so a changing count does not shift the corner', () => {

@@ -136,6 +136,11 @@
   --quail-heading-leading: 1.3;
   --quail-tracking-heading: -0.012em;
   --quail-tracking-display: -0.02em;
+  /* Covey's Literata sizes: the greeting at 34px and page titles at 28px, each on a 1.2 line. */
+  --quail-greeting-size: 2.125rem;
+  --quail-title-size: 1.75rem;
+  --quail-display-leading: 1.2;
+  --quail-tracking-title: -0.015em;
 
   /*
    * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark

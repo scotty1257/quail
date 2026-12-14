@@ -618,15 +618,15 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Literata is a text serif with moderate capitals, so a title is set between Astryx's two largest heading sizes,
- * at 27px: its capitals then stand as tall as the 30px serif it replaced, above the section
- * headings under it. At that size it takes the display weight.
+ * A page title is 28px on a 1.2 line, tracking -0.015em, at the display weight: Covey's size for Literata, a step
+ * above the section headings under it. The greeting below is larger and tighter.
  */
 .page-head h1,
 .sign-in h1 {
-  font-size: calc(var(--font-size-2xl) * 1.125);
+  font-size: var(--quail-title-size);
   font-weight: var(--quail-weight-display);
-  line-height: var(--quail-heading-leading);
+  line-height: var(--quail-display-leading);
+  letter-spacing: var(--quail-tracking-title);
 }
 
 .page-head h1 {
@@ -1382,7 +1382,7 @@ button.row-title:disabled {
   margin: 0 0 var(--spacing-1);
   color: var(--color-text-secondary);
   font-size: var(--text-supporting-size);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--quail-weight-title);
 }
 
 .session-quote {
@@ -1517,6 +1517,8 @@ button.row-title:disabled {
  */
 .home-greeting {
   margin: 0;
+  font-size: var(--quail-greeting-size);
+  line-height: var(--quail-display-leading);
   font-weight: var(--quail-weight-display);
   overflow-wrap: anywhere;
   /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
@@ -2407,7 +2409,7 @@ li:hover > .message-meta > .message-actions {
 .md h4 {
   margin-block: var(--spacing-4) var(--spacing-2);
   font-family: var(--font-family-heading);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--quail-weight-title);
   line-height: var(--quail-heading-leading);
 }
 
