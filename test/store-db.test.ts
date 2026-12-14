@@ -185,7 +185,7 @@ describe('deleting a session takes its capture cursor with it', () => {
     saved('aaaa1111-keep', 'bbbb2222-old', 'cccc3333-old');
     const tenDaysAgo = Date.now() - 10 * 86_400_000;
     store.getDb().prepare(`UPDATE sessions SET updated = ? WHERE id LIKE '%-old'`).run(tenDaysAgo);
-    expect(store.pruneSessions(7)).toBe(2);
+    expect(store.pruneSessions(7)).toEqual({ deleted: 2, keptPinned: 0 });
     expect(cursors()).toEqual(['aaaa1111-keep']);
     expect(store.listSessions(undefined, 10).map((r) => r.id)).toEqual(['aaaa1111-keep']);
   });
@@ -510,5 +510,109 @@ describe('pinned facts and summary are saved with the session', () => {
     const row = store.loadSession('oldd0001');
     expect(row?.title).toBe('t');
     expect(row?.pinned).toBeUndefined();
+  });
+});
+
+describe('pinning a conversation to the top of the lists', () => {
+  const save = (id: string, mode = 'chat') =>
+    store.saveSession({ id, mode, model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);
+  const updatedOf = (id: string) =>
+    (store.getDb().prepare('SELECT updated FROM sessions WHERE id = ?').get(id) as { updated: number }).updated;
+
+  it('keeps the time it was pinned apart from compaction’s pinned facts, and leaves the conversation’s time alone', () => {
+    store.getDb(tempDb());
+    save('pin00001');
+    store.getDb().prepare('UPDATE sessions SET updated = 1000 WHERE id = ?').run('pin00001');
+    vi.spyOn(Date, 'now').mockReturnValue(5000);
+    expect(store.pinSession('pin00001', true)).toBe(true);
+    expect(updatedOf('pin00001')).toBe(1000);
+    expect(store.pinnedSessions().map((r) => [r.id, r.pinnedAt])).toEqual([['pin00001', 5000]]);
+    // Compaction's pinned facts are another column, untouched.
+    expect(store.loadSession('pin00001')?.pinned).toBeUndefined();
+    // Pinning a pinned conversation keeps its place; unpinning clears it, and the time still stands.
+    vi.spyOn(Date, 'now').mockReturnValue(9000);
+    expect(store.pinSession('pin00001', true)).toBe(true);
+    expect(store.pinnedSessions()[0].pinnedAt).toBe(5000);
+    expect(store.pinSession('pin00001', false)).toBe(true);
+    expect(store.pinnedSessions()).toEqual([]);
+    expect(updatedOf('pin00001')).toBe(1000);
+    vi.restoreAllMocks();
+  });
+
+  it('is kept by quail sessions prune however old, which says how many it kept for their pin', async () => {
+    store.getDb(tempDb());
+    for (const id of ['old00001', 'old00002', 'old00003', 'new00001']) save(id);
+    store.pinSession('old00002', true);
+    store.pinSession('old00003', true);
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET updated = ? WHERE id LIKE 'old%'`)
+      .run(Date.now() - 10 * 86_400_000);
+    expect(store.pruneSessions(7)).toEqual({ deleted: 1, keptPinned: 2 });
+    expect(
+      store
+        .listSessions(undefined, 10)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['new00001', 'old00002', 'old00003']);
+    // Unpinned, it goes with the next prune.
+    store.pinSession('old00002', false);
+    const { sessionsCommand } = await import('../src/cli/sessions');
+    const said: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((...words) => void said.push(words.join(' ')));
+    try {
+      sessionsCommand({} as never, { rest: ['prune', '7'] } as never);
+    } finally {
+      log.mockRestore();
+    }
+    expect(said).toEqual([
+      'Deleted 1 session older than 7 days. Kept 1 pinned session that old: unpin it to let prune delete it.',
+    ]);
+    expect(
+      store
+        .listSessions(undefined, 10)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['new00001', 'old00003']);
+  });
+
+  it('stays pinned when the conversation is saved again', () => {
+    store.getDb(tempDb());
+    save('pin00002');
+    store.pinSession('pin00002', true);
+    save('pin00002');
+    expect(store.pinnedSessions().map((r) => r.id)).toEqual(['pin00002']);
+  });
+
+  it('lists the pinned ones most recently pinned first, in one mode when asked', () => {
+    store.getDb(tempDb());
+    save('pin00003', 'code');
+    save('pin00004', 'chat');
+    save('pin00005', 'chat');
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1);
+    store.pinSession('pin00003', true);
+    now.mockReturnValue(2);
+    store.pinSession('pin00004', true);
+    vi.restoreAllMocks();
+    expect(store.pinnedSessions().map((r) => r.id)).toEqual(['pin00004', 'pin00003']);
+    expect(store.pinnedSessions('code').map((r) => r.id)).toEqual(['pin00003']);
+  });
+
+  it('pins only the conversation saved under exactly that id', () => {
+    store.getDb(tempDb());
+    save('abcd1111');
+    for (const near of ['abcd', 'abcd111', '%', 'abcd____', 'ABCD1111', 'abcd1111 ']) {
+      expect(store.pinSession(near, true), near).toBe(false);
+    }
+    expect(store.pinnedSessions()).toEqual([]);
+  });
+
+  it('pins a conversation whose saved messages are damaged, without reading them', () => {
+    store.getDb(tempDb());
+    save('dmgd0001');
+    store.getDb().prepare(`UPDATE sessions SET messages = '{not json' WHERE id = ?`).run('dmgd0001');
+    expect(store.pinSession('dmgd0001', true)).toBe(true);
+    expect(store.pinnedSessions().map((r) => r.id)).toEqual(['dmgd0001']);
   });
 });

@@ -21,12 +21,12 @@ describe('session management', () => {
     expect(store.deleteSessions(['bb']).deleted).toBe(0); // too short to be safe
     expect(store.deleteSessions(['bbbb']).deleted).toBe(1);
     expect(store.sessionStats().count).toBe(1);
-    expect(store.pruneSessions(1)).toBe(0);
+    expect(store.pruneSessions(1)).toEqual({ deleted: 0, keptPinned: 0 });
     store
       .getDb()
       .prepare('UPDATE sessions SET updated = ?')
       .run(Date.now() - 10 * 86_400_000);
-    expect(store.pruneSessions(7)).toBe(1);
+    expect(store.pruneSessions(7)).toEqual({ deleted: 1, keptPinned: 0 });
   });
 });
 

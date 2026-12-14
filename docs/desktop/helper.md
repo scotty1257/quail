@@ -187,3 +187,9 @@ this helper does not, and answers its methods `unavailable`.
 - A `notice` event carries an optional `tone: "info"` when it only reports a step quail took on its own and nothing
   went wrong: the finish check, "Continue", "Try it", and keeping thinking fixed after a switch made the model re-read
   the conversation. Without it a notice is a warning, as before; any other `tone` is refused.
+- `sessions.pin` (hub only, as the other data methods) takes a `sessionId` and `pinned`, true or false, and pins that
+  saved conversation to the top of the lists or unpins it; the reply is `{ pinned }`. The id must be whole, as for
+  `sessions.delete`. Pinning changes nothing else about the conversation: its `updated` time stays. `sessions.list`
+  sends the pinned conversations first, most recently pinned first and however old, then the newest of the rest,
+  `limit` in all; a search's hits keep their own order. A pinned row carries `pinnedAt`, when it was pinned, in
+  milliseconds since 1970.

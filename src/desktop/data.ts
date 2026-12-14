@@ -38,6 +38,7 @@ export const DATA_METHODS = [
   'sessions.list',
   'sessions.inspect',
   'sessions.rename',
+  'sessions.pin',
   'sessions.delete',
   'memory.list',
   'memory.add',
@@ -122,6 +123,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return store.renameSession(frame.params.sessionId, frame.params.title)
         ? ok({ renamed: true })
         : failure('notFound', 'No saved conversation has that id.');
+    case 'sessions.pin':
+      return sessionsPin(frame.params.sessionId, frame.params.pinned);
     case 'sessions.delete':
       return sessionsDelete(ctx, frame.params.sessionIds);
     case 'memory.list':
@@ -189,15 +192,41 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
 }
 
 /**
- * The saved conversations, newest first, each with its optional one-sentence `description`. Only the rows that are
- * sent are described, after the limit and the mode filter (see describeSessions for what a description costs).
+ * The saved conversations, each with its optional one-sentence `description`: the pinned ones first, most recently
+ * pinned first and however old, then the newest of the rest, `limit` in all. A search's hits stay in their own order.
+ * A pinned row carries `pinnedAt`, when it was pinned. Only the rows that are sent are described, after the limit and
+ * the mode filter (see describeSessions for what a description costs).
  */
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
-  const rows = query ? store.searchSessions(query, limit) : store.listSessions(params.mode, limit);
-  const sessions = query && params.mode ? rows.filter((r) => r.mode === params.mode) : rows;
-  return ok({ sessions: store.describeSessions(sessions) });
+  const pinned = store.pinnedSessions(params.mode);
+  const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
+  let rows: store.SessionRow[];
+  if (query) {
+    rows = store.searchSessions(query, limit);
+    if (params.mode) rows = rows.filter((r) => r.mode === params.mode);
+  } else {
+    // Asked for as many more as are pinned, so the rest still fill the limit once the pinned ones are taken out.
+    const rest = store.listSessions(params.mode, limit + pinned.length).filter((r) => !pinnedAt.has(r.id));
+    rows = [...pinned.map(({ pinnedAt: _, ...row }) => row), ...rest].slice(0, limit);
+  }
+  const sessions = store.describeSessions(rows).map((row) => {
+    const at = pinnedAt.get(row.id);
+    return at === undefined ? row : { ...row, pinnedAt: at };
+  });
+  return ok({ sessions });
+}
+
+/**
+ * Pins a saved conversation to the top of the lists, or unpins it, by its whole id: it must be saved exactly as
+ * written, or nothing changes. The messages are not read, so a damaged conversation pins like any other.
+ */
+function sessionsPin(id: string, pinned: boolean): DataResult {
+  if (!store.hasSession(id) || !store.pinSession(id, pinned)) {
+    return failure('notFound', 'No saved conversation has that id.');
+  }
+  return ok({ pinned });
 }
 
 /**

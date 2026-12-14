@@ -23,6 +23,7 @@ import {
   modeLabel,
   NO_FILTER,
   onlyNewest,
+  pinMoved,
   projectChoices,
   rowMeta,
   SEARCH_DELAY_MS,
@@ -32,6 +33,7 @@ import {
   searchRunner,
   selectAllState,
   selectionLine,
+  shortDay,
   shownSessions,
   timeOfDay,
   toggleMode,
@@ -46,7 +48,9 @@ import {
   SessionFilters,
   SessionInspect,
   SessionItem,
+  SessionList,
   SessionsPage,
+  sessionActions,
 } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
@@ -486,6 +490,105 @@ describe('deleting', () => {
   });
 });
 
+describe('pinned conversations', () => {
+  const now = at(12, 12, 9);
+  const pinned = (id: string, pinnedAt: number, over: Partial<SessionRow> = {}) => row(id, { pinnedAt, ...over });
+
+  it('give the focus back to the moved row once the reloaded list shows it pinned or unpinned, not before', () => {
+    const before = [row('a'), pinned('b', 5)];
+    expect(pinMoved(before, { id: 'a', pinned: true })).toBe('waiting');
+    expect(pinMoved([pinned('a', 9), pinned('b', 5)], { id: 'a', pinned: true })).toBe('shown');
+    expect(pinMoved(before, { id: 'b', pinned: false })).toBe('waiting');
+    expect(pinMoved([row('a'), row('b')], { id: 'b', pinned: false })).toBe('shown');
+    // A search or a filter that no longer shows the row: there is no row to give the focus to.
+    expect(pinMoved([row('b')], { id: 'a', pinned: true })).toBe('gone');
+  });
+
+  it('sit first, under Pinned, most recently pinned first, and leave the days to the rest', () => {
+    const rows = [
+      row('a', { updated: at(12, 12, 8) }),
+      pinned('p-old', 5, { updated: at(12, 12, 7) }),
+      row('c', { updated: at(12, 11, 22) }),
+      pinned('p-new', 9, { updated: at(1, 3) }),
+    ];
+    const groups = dayGroups(rows, now);
+    expect(groups.map((g) => [g.label, g.rows.map((r) => r.id)])).toEqual([
+      ['Pinned', ['p-new', 'p-old']],
+      ['Today', ['a']],
+      ['Yesterday', ['c']],
+    ]);
+    expect(groups[0].key).toBe('pinned');
+    // A day's heading says the day; Pinned's does not, so its rows say their own.
+    expect(groups.map((g) => g.says)).toEqual(['nothing', 'day', 'day']);
+  });
+
+  it('say their day beside the time, since no day heading is over them', () => {
+    const time = (ms: number) => timeOfDay(ms);
+    const today = row('t', { updated: at(12, 12, 8), cwd: '/srv/site' });
+    expect(rowMeta(today, [], { says: 'nothing', now })).toBe(`site, ${time(today.updated)}`);
+    const yesterday = row('y', { updated: at(12, 11, 8), cwd: '/srv/site' });
+    expect(rowMeta(yesterday, [], { says: 'nothing', now })).toBe(`site, Yesterday, ${time(yesterday.updated)}`);
+    expect(rowMeta(yesterday, [], { says: 'day', now })).toBe(`site, ${time(yesterday.updated)}`);
+    expect(shortDay(at(12, 9), now)).toBe('Wed 9 Dec');
+    expect(shortDay(at(12, 30, 12, 0, 2025), now)).toBe('30 Dec 2025');
+    expect(shortDay(at(12, 12, 1), now)).toBe('');
+  });
+
+  it('are drawn under a Pinned heading before the days', () => {
+    const rows = [row('a', { updated: at(12, 12, 8) }), pinned('p', 1, { updated: at(12, 1) })];
+    const out = renderToStaticMarkup(
+      createElement(SessionList, {
+        groups: dayGroups(rows, now),
+        now,
+        selected: new Set<string>(),
+        actions: {} as never,
+        onSelect() {},
+        onDelete() {},
+        onInspect() {},
+        onPin() {},
+      }),
+    );
+    const headings = [...out.matchAll(/<h2 class="session-day"[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(['Pinned', 'Today']);
+    expect(out).toContain(`Tue 1 Dec, ${timeOfDay(at(12, 1))}`);
+  });
+
+  it('are pinned and unpinned by the engine, which the page then reads again', async () => {
+    const sent: unknown[] = [];
+    const request = async (method: string, params: unknown) => {
+      sent.push([method, params]);
+      return { pinned: true };
+    };
+    let reloads = 0;
+    const actions = sessionActions(
+      request as never,
+      () => reloads++,
+      () => {},
+    );
+    await actions.pin('s1', true);
+    await actions.pin('s1', false);
+    expect(sent).toEqual([
+      ['sessions.pin', { sessionId: 's1', pinned: true }],
+      ['sessions.pin', { sessionId: 's1', pinned: false }],
+    ]);
+    expect(reloads).toBe(2);
+  });
+
+  it('show the engine’s sentence when a pin fails', async () => {
+    const errors: (string | undefined)[] = [];
+    const request = async () => {
+      throw new Error('No saved conversation has that id.');
+    };
+    const actions = sessionActions(
+      request as never,
+      () => {},
+      (e) => errors.push(e),
+    );
+    await expect(actions.pin('gone', true)).rejects.toThrow();
+    expect(errors).toEqual(['No saved conversation has that id.']);
+  });
+});
+
 describe('asking the engine', () => {
   it('loads the newest conversations, or searches with the same limit', async () => {
     const sent: unknown[] = [];
@@ -875,13 +978,14 @@ describe('a row', () => {
   describe('its ⋯ menu', () => {
     const session = row('s1', { title: 'Fix the parser' });
     const menu = (deleting = false, onDelete = (_: ShownSession) => {}) =>
-      rowMenu(session, { deleting, onRename() {}, onInspect() {}, onDelete });
+      rowMenu(session, { deleting, onRename() {}, onInspect() {}, onDelete, onPin() {} });
     const shape = (items: ReturnType<typeof menu>) =>
       items.map((i) => ('type' in i ? i.type : `${i.id}:${typeof i.label === 'string' ? i.label : ''}`));
 
     it('ends with Delete, after a rule and in the error colour', () => {
       expect(shape(menu())).toEqual([
         'rename:Rename',
+        'pin:Pin to top',
         'continue:Continue conversation',
         'inspect:Preview',
         'divider',
@@ -889,6 +993,25 @@ describe('a row', () => {
       ]);
       const last = menu().at(-1);
       expect(last && 'variant' in last && last.variant).toBe('destructive');
+    });
+
+    it('pins a conversation to the top, and unpins a pinned one', () => {
+      const asked: [string, boolean][] = [];
+      const onPin = (s: ShownSession, pinned: boolean) => asked.push([s.id, pinned]);
+      const pin = (s: ShownSession) => {
+        const item = rowMenu(s, { deleting: false, onRename() {}, onInspect() {}, onDelete() {}, onPin }).find(
+          (i) => !('type' in i) && i.id === 'pin',
+        );
+        if (!item || 'type' in item) throw new Error('no Pin row');
+        item.onClick?.({} as never);
+        return item.label;
+      };
+      expect(pin(session)).toBe('Pin to top');
+      expect(pin({ ...session, pinnedAt: 7 })).toBe('Unpin');
+      expect(asked).toEqual([
+        ['s1', true],
+        ['s1', false],
+      ]);
     });
 
     it('asks the page to delete the conversation, which asks first, and waits while a delete runs', () => {

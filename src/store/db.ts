@@ -83,6 +83,11 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'compacted', 'TEXT');
     // The 3D viewer's scene (JSON, checked against sceneSchema when it is read back); NULL when no part was open.
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
+    // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
+    // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
+    // finding them never reads a conversation's messages, which this column is stored after.
+    addColumn(handle, 'sessions', 'pinned_at', 'INTEGER');
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_pinned ON sessions(pinned_at) WHERE pinned_at IS NOT NULL');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -500,6 +505,39 @@ export function renameSession(id: string, title: string): boolean {
   return getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id).changes > 0;
 }
 
+/** A saved conversation pinned to the top of the pages' lists, with when it was pinned (ms since the epoch). */
+export type PinnedSession = SessionRow & { pinnedAt: number };
+
+/**
+ * Pins the session saved under exactly this id to the top of the pages' lists, or unpins it; whether there was one.
+ * Only `pinned_at` changes: the conversation's `updated` time, and so its place among the days, stays as it was, and
+ * the messages are never read, so a damaged session pins like any other. Pinning one that is pinned keeps its time,
+ * so two windows pinning it at once leave it where it was.
+ */
+export function pinSession(id: string, pinned: boolean): boolean {
+  const sql = pinned
+    ? 'UPDATE sessions SET pinned_at = COALESCE(pinned_at, ?) WHERE id = ?'
+    : 'UPDATE sessions SET pinned_at = NULL WHERE id = ?';
+  const args = pinned ? [Date.now(), id] : [id];
+  return (
+    getDb()
+      .prepare(sql)
+      .run(...args).changes > 0
+  );
+}
+
+/**
+ * The pinned sessions, in `mode` or in any, most recently pinned first. They are found through the partial index
+ * sessions_pinned, which holds only the pinned rows; no conversation's messages are read.
+ */
+export function pinnedSessions(mode?: string): PinnedSession[] {
+  const sql = `SELECT id, mode, model, title, cwd, created, updated, pinned_at AS pinnedAt FROM sessions
+    WHERE pinned_at IS NOT NULL ${mode ? 'AND mode = ?' : ''} ORDER BY pinned_at DESC`;
+  return getDb()
+    .prepare(sql)
+    .all(...(mode ? [mode] : [])) as unknown as PinnedSession[];
+}
+
 /**
  * Delete the session saved under exactly this id; whether there was one. Its capture cursor goes with it
  * (memory_capture: how many of its messages automatic memory capture has read), since nothing reads that but a
@@ -557,12 +595,19 @@ export function deleteSessionsById(ids: string[]): number {
   return deleted;
 }
 
-/** Delete sessions not touched for `days` days; returns how many. */
-export function pruneSessions(days: number): number {
+/**
+ * Deletes the sessions not touched for `days` days, for `quail sessions prune`, but not a pinned one: a pin says keep
+ * it, however old. Returns how many went, and how many as old the pin kept, so the command can say so.
+ */
+export function pruneSessions(days: number): { deleted: number; keptPinned: number } {
   const old = getDb()
-    .prepare('SELECT id FROM sessions WHERE updated < ?')
-    .all(Date.now() - days * 86_400_000) as { id: string }[];
-  return old.filter((row) => removeSession(row.id)).length;
+    .prepare('SELECT id, pinned_at IS NOT NULL AS pinned FROM sessions WHERE updated < ?')
+    .all(Date.now() - days * 86_400_000) as { id: string; pinned: number }[];
+  const kept = old.filter((row) => row.pinned);
+  return {
+    deleted: old.filter((row) => !row.pinned && removeSession(row.id)).length,
+    keptPinned: kept.length,
+  };
 }
 
 /** How many sessions there are, and the database size in bytes. */

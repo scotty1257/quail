@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r14","method":"sessions.pin","params":{"sessionId":"s1","pinned":true}}

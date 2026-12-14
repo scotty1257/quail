@@ -357,6 +357,77 @@ describe('sessions', () => {
     const inspected = await call('sessions.inspect', { sessionId: 's-cut' });
     expect(inspected.ok === false && inspected.error.message).toBe(store.damagedSessionText('s-cut'));
   });
+
+  describe('pinned to the top', () => {
+    type Listed = { id: string; pinnedAt?: number; updated: number };
+    const listed = async (params: Record<string, unknown> = {}) =>
+      (await result('sessions.list', params)).sessions as Listed[];
+
+    it('pins and unpins by the whole id, and lists the pinned ones first, marked with when they were pinned', async () => {
+      for (const [i, id] of ['s-old', 's-mid', 's-new'].entries()) {
+        saveSession(id, id);
+        store
+          .getDb()
+          .prepare('UPDATE sessions SET updated = ? WHERE id = ?')
+          .run(i + 1, id);
+      }
+      expect(await result('sessions.pin', { sessionId: 's-old', pinned: true })).toEqual({ pinned: true });
+      const rows = await listed();
+      expect(rows.map((r) => r.id)).toEqual(['s-old', 's-new', 's-mid']);
+      expect(typeof rows[0].pinnedAt).toBe('number');
+      expect(rows.slice(1).every((r) => !('pinnedAt' in r))).toBe(true);
+      // Pinning changes nothing about when the conversation was last active.
+      expect(rows[0].updated).toBe(1);
+      expect(await result('sessions.pin', { sessionId: 's-old', pinned: false })).toEqual({ pinned: false });
+      expect((await listed()).map((r) => r.id)).toEqual(['s-new', 's-mid', 's-old']);
+    });
+
+    it('lists a pinned conversation older than the limit reaches, and keeps to the limit', async () => {
+      for (const [i, id] of ['s-1', 's-2', 's-3'].entries()) {
+        saveSession(id, id);
+        store
+          .getDb()
+          .prepare('UPDATE sessions SET updated = ? WHERE id = ?')
+          .run(i + 1, id);
+      }
+      await result('sessions.pin', { sessionId: 's-1', pinned: true });
+      expect((await listed({ limit: 2 })).map((r) => r.id)).toEqual(['s-1', 's-3']);
+      expect((await listed({ limit: 2, mode: 'code' })).map((r) => r.id)).toEqual([]);
+    });
+
+    it('marks the pinned ones among a search’s hits', async () => {
+      saveSession('s-a', 'Porto', 'porto');
+      saveSession('s-b', 'Lisbon', 'lisbon too');
+      await result('sessions.pin', { sessionId: 's-b', pinned: true });
+      const hits = await listed({ query: 'o' });
+      expect(Object.fromEntries(hits.map((r) => [r.id, typeof r.pinnedAt]))).toEqual({
+        's-a': 'undefined',
+        's-b': 'number',
+      });
+    });
+
+    it('refuses an id that is not saved exactly as written, and pins nothing', async () => {
+      saveSession('s-abcd', 'Whole');
+      for (const sessionId of ['s-ab', 's-abc%', 'S-ABCD', 'nobody']) {
+        const refused = await call('sessions.pin', { sessionId, pinned: true });
+        expect(refused.ok === false && refused.error.code, sessionId).toBe('notFound');
+      }
+      expect(store.pinnedSessions()).toEqual([]);
+      // The protocol takes a plain yes or no, and nothing more.
+      await expect(call('sessions.pin', { sessionId: 's-abcd', pinned: 'yes' })).rejects.toThrow(/does not decode/);
+      await expect(call('sessions.pin', { sessionId: 's-abcd' })).rejects.toThrow(/does not decode/);
+      await expect(call('sessions.pin', { sessionId: 's-abcd', pinned: true, extra: 1 })).rejects.toThrow(
+        /does not decode/,
+      );
+      expect(store.pinnedSessions()).toEqual([]);
+    });
+
+    it('pins a conversation whose saved messages are damaged', async () => {
+      saveDamaged('s-cut', CUT);
+      expect(await result('sessions.pin', { sessionId: 's-cut', pinned: true })).toEqual({ pinned: true });
+      expect((await listed()).map((r) => r.id)).toEqual(['s-cut']);
+    });
+  });
 });
 
 describe('memory', () => {

@@ -95,9 +95,10 @@ function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }
 }
 
 /**
- * Recent in the wide sidebar and the phone's drawer: the conversations under labels for the day each was last saved
- * (Today, Last 7 days, Older), as Astryx titles a section. No "Recent" heading sits over them: the first day label
- * heads the list, and it is also the button that opens and closes the whole list, since Astryx's sections cannot fold.
+ * Recent in the wide sidebar and the phone's drawer: the pinned conversations under Pinned, then the rest under labels
+ * for the day each was last saved (Today, Last 7 days, Older), as Astryx titles a section. No "Recent" heading sits
+ * over them: the first label heads the list, and it is also the button that opens and closes the whole list, since
+ * Astryx's sections cannot fold.
  * The button stands in for the first section's own header, which is hidden but still names that group for a screen
  * reader; the button's name adds that the list it folds is the recent conversations. Folded, the label stays and the
  * open conversation's own row stays under it, so the page you are on is never out of sight; nothing else stands in.

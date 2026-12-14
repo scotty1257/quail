@@ -2,12 +2,13 @@ import type { Connection } from './connection';
 
 /**
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
- * group; the open conversation before its first save has none.
+ * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days.
  */
 export interface RecentItem {
   id: string;
   title: string;
   updated?: number;
+  pinned?: boolean;
 }
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
@@ -15,6 +16,8 @@ export interface SavedConversation {
   id: string;
   title: string | null;
   updated: number;
+  /** Pinned to the top of the lists (sessions.pin): sessions.list sends these first. */
+  pinned?: boolean;
 }
 
 /** How many conversations the rail lists. */
@@ -25,14 +28,16 @@ const UNTITLED = 'Untitled conversation';
 const nameOf = (title: string | null | undefined): string => title?.trim() || UNTITLED;
 
 /**
- * The rail's list: the newest saved conversations, with the open one always present. A conversation that has not been
- * saved yet (just started) is not in sessions.list, so it is put first; its live title wins over the saved one.
+ * The rail's list: the pinned conversations and then the newest saved ones, in the order sessions.list sends them,
+ * with the open one always present. A conversation that has not been saved yet (just started) is not in sessions.list,
+ * so it is put first after the pinned ones; its live title wins over the saved one.
  */
 export function recentItems(saved: SavedConversation[], current?: { id: string; title?: string | null }): RecentItem[] {
-  const rows = saved.map((s) => ({
+  const rows: RecentItem[] = saved.map((s) => ({
     id: s.id,
     title: nameOf(current?.id === s.id ? (current.title ?? s.title) : s.title),
     updated: s.updated,
+    ...(s.pinned ? { pinned: true } : {}),
   }));
   if (!current) return rows.slice(0, RECENT_LIMIT);
   if (rows.some((r) => r.id === current.id)) {
@@ -43,17 +48,24 @@ export function recentItems(saved: SavedConversation[], current?: { id: string; 
       ? kept
       : [...kept.slice(0, RECENT_LIMIT - 1), ...rows.filter((r) => r.id === current.id)];
   }
-  return [{ id: current.id, title: nameOf(current.title) }, ...rows].slice(0, RECENT_LIMIT);
+  const pinned = rows.filter((r) => r.pinned);
+  const rest = rows.filter((r) => !r.pinned);
+  return [...pinned, { id: current.id, title: nameOf(current.title) }, ...rest].slice(0, RECENT_LIMIT);
 }
 
-/** Loads the list from the server: sessions.list with limit RECENT_LIMIT. */
+/** Loads the list from the server: sessions.list with limit RECENT_LIMIT, the pinned conversations first. */
 export async function loadRecent(request: Connection['request']): Promise<SavedConversation[]> {
   const reply = await request('sessions.list', { limit: RECENT_LIMIT });
-  return (reply.sessions as SavedConversation[]).map((s) => ({ id: s.id, title: s.title, updated: s.updated }));
+  return (reply.sessions as (SavedConversation & { pinnedAt?: number })[]).map((s) => ({
+    id: s.id,
+    title: s.title,
+    updated: s.updated,
+    ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
+  }));
 }
 
-/** The date groups Recent lists its conversations under, newest first. */
-const RECENT_GROUPS = ['Today', 'Last 7 days', 'Older'] as const;
+/** The groups Recent lists its conversations under: the pinned ones, then by date, newest first. */
+const RECENT_GROUPS = ['Pinned', 'Today', 'Last 7 days', 'Older'] as const;
 
 type RecentGroupLabel = (typeof RECENT_GROUPS)[number];
 
@@ -71,12 +83,13 @@ export function calendarDaysAgo(ms: number, now: number): number {
 }
 
 /**
- * Recent's conversations under their date groups, by when each was last saved, in local days: today, the seven days
- * before it, and older. One not saved yet (just started) or saved ahead of this clock is today's. The rows keep their
- * order, and a group with none is left out.
+ * Recent's conversations under their groups: the pinned ones under Pinned, however old, then the rest by when each
+ * was last saved, in local days: today, the seven days before it, and older. One not saved yet (just started) or saved
+ * ahead of this clock is today's. The rows keep their order, and a group with none is left out.
  */
 export function recentGroups(items: RecentItem[], now: number): { label: RecentGroupLabel; items: RecentItem[] }[] {
-  const groupOf = ({ updated }: RecentItem): RecentGroupLabel => {
+  const groupOf = ({ updated, pinned }: RecentItem): RecentGroupLabel => {
+    if (pinned) return 'Pinned';
     const days = updated === undefined ? 0 : calendarDaysAgo(updated, now);
     if (days === 0) return 'Today';
     return days <= 7 ? 'Last 7 days' : 'Older';

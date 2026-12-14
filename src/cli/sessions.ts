@@ -11,6 +11,15 @@ import { fail } from './fail';
 /** Where a listed row's title starts: two spaces, the 8-character id, the mode, and the two spaces after each. */
 const TITLE_COLUMN = 18;
 
+/** What `quail sessions prune` says: how many went, and how many as old it kept because they are pinned. */
+function pruneLine(deleted: number, keptPinned: number, days: number): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const went = `Deleted ${plural(deleted, 'session')} older than ${plural(days, 'day')}.`;
+  if (!keptPinned) return went;
+  const them = keptPinned === 1 ? 'it' : 'them';
+  return `${went} Kept ${plural(keptPinned, 'pinned session')} that old: unpin ${them} to let prune delete ${them}.`;
+}
+
 /** `quail sessions [list [n] | search <words> | rm <id…> | prune <days>]`. */
 export function sessionsCommand(_config: Config, { rest }: CliArgs) {
   return sessions(rest);
@@ -63,9 +72,9 @@ function sessions(args: string[]) {
   if (action === 'prune') {
     const days = Number(rest[0]);
     if (!Number.isFinite(days) || days < 1)
-      fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days');
-    const n = store.pruneSessions(days);
-    return console.log(`Deleted ${n} session${n === 1 ? '' : 's'} older than ${days} day${days === 1 ? '' : 's'}.`);
+      fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days, except pinned ones');
+    const { deleted, keptPinned } = store.pruneSessions(days);
+    return console.log(pruneLine(deleted, keptPinned, days));
   }
   if (action === 'search') return sessions(['list', ...rest]);
   fail('Usage: quail sessions [list [n] | search <words> | rm <id…> | prune <days>]');

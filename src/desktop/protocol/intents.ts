@@ -119,6 +119,11 @@ function dataMethodSchemas() {
     /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
     'sessions.inspect': z.strictObject({ sessionId }),
     'sessions.rename': z.strictObject({ sessionId, title: z.string().min(1).max(200) }),
+    /**
+     * 1.5: pin a saved conversation to the top of the pages' lists, or unpin it. sessions.list then sends the pinned
+     * ones first, each with `pinnedAt`. Its last-active time does not change.
+     */
+    'sessions.pin': z.strictObject({ sessionId, pinned: z.boolean() }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
     'memory.list': z.strictObject({
       kind: z.string().min(1).optional(),

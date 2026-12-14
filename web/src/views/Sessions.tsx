@@ -10,7 +10,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { Ellipsis, Eye, MessageSquare, Pencil, Search, SquarePen, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, MessageSquare, Pencil, Pin, PinOff, Search, SquarePen, Trash2 } from 'lucide-react';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   allModes,
@@ -26,6 +26,7 @@ import {
   findDefaultFolders,
   findSessions,
   focusesSearch,
+  type GroupSays,
   inspectSession,
   isFiltered,
   keepShown,
@@ -34,6 +35,7 @@ import {
   NO_FILTER,
   onlyNewest,
   pageState,
+  pinMoved,
   projectChoices,
   rowMeta,
   SESSIONS_LIMIT,
@@ -68,11 +70,14 @@ import {
 
 export interface SessionActions {
   rename: (id: string, title: string) => Promise<void>;
+  /** Pins the conversation to the top of the list, or unpins it. */
+  pin: (id: string, pinned: boolean) => Promise<void>;
 }
 
 /**
- * Rename for the sessions page. A failure shows the engine's sentence on the page and still rejects, so the row that
- * asked keeps its form open instead of losing what the owner typed. Deleting goes through deleteEach, one or many.
+ * Rename and pin for the sessions page. A failure shows the engine's sentence on the page and still rejects, so the
+ * row that asked keeps its form open instead of losing what the owner typed. Deleting goes through deleteEach, one or
+ * many.
  */
 export function sessionActions(
   request: Request,
@@ -85,6 +90,7 @@ export function sessionActions(
   };
   return {
     rename: (sessionId, title) => request('sessions.rename', { sessionId, title }).then(reload, report),
+    pin: (sessionId, pinned) => request('sessions.pin', { sessionId, pinned }).then(reload, report),
   };
 }
 
@@ -234,9 +240,10 @@ export function SelectionBar({
 }
 
 /**
- * A row's ⋯ menu: Rename, Continue conversation, Preview, then Delete, last, after a rule and in the error
- * colour, away from the rows pressed every day. Delete asks the page, which asks the owner first; it waits while a
- * delete runs, so its question is never one whose Delete does nothing. A new row action goes in this list.
+ * A row's ⋯ menu: Rename, Pin to top (Unpin on a pinned one), Continue conversation, Preview, then Delete, last,
+ * after a rule and in the error colour, away from the rows pressed every day. Delete asks the page, which asks the
+ * owner first; it waits while a delete runs, so its question is never one whose Delete does nothing. A new row action
+ * goes in this list.
  */
 export function rowMenu(
   session: ShownSession,
@@ -245,10 +252,19 @@ export function rowMenu(
     onRename: () => void;
     onInspect: (session: ShownSession) => void;
     onDelete: (session: ShownSession) => void;
+    /** Pin (true) or unpin (false) the conversation. */
+    onPin: (session: ShownSession, pinned: boolean) => void;
   },
 ): DropdownMenuOption[] {
+  const pinned = session.pinnedAt !== undefined;
   return [
     { id: 'rename', label: 'Rename', icon: Pencil, onClick: o.onRename },
+    {
+      id: 'pin',
+      label: pinned ? 'Unpin' : 'Pin to top',
+      icon: pinned ? PinOff : Pin,
+      onClick: () => o.onPin(session, !pinned),
+    },
     { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
     { id: 'inspect', label: 'Preview', icon: Eye, onClick: () => o.onInspect(session) },
     { type: 'divider' },
@@ -266,6 +282,8 @@ export function rowMenu(
 /** No default folders: until they are known, every row names its folder. */
 const NO_FOLDERS: readonly string[] = [];
 
+const nothing = () => {};
+
 /**
  * One saved conversation as a list row: its checkbox, the title, the sentence about it, its mode as a tag, where and
  * when, then its ⋯ menu (rowMenu), which holds Delete too. The title is the row's one link, and app.css stretches it
@@ -280,17 +298,24 @@ const NO_FOLDERS: readonly string[] = [];
 export const SessionItem = memo(function SessionItem({
   session,
   defaultFolders = NO_FOLDERS,
+  says = 'day',
+  now,
   selected,
   actions,
   deleting = false,
   onSelect,
   onDelete,
   onInspect,
+  onPin = nothing,
   startRenaming = false,
 }: {
   session: ShownSession;
   /** The folders whose name says nothing about a conversation (findDefaultFolders): its row leaves them out. */
   defaultFolders?: readonly string[];
+  /** What the heading over the row says already (rowMeta): under any but a day's, the row says its own day. */
+  says?: GroupSays;
+  /** The time the row's day is worded for, when it says one. */
+  now?: number;
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the menu's Delete waits for it, so its question is never one whose Delete does nothing. */
@@ -299,6 +324,7 @@ export const SessionItem = memo(function SessionItem({
   onSelect: (id: string, checked: boolean, range: boolean) => void;
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
+  onPin?: (session: ShownSession, pinned: boolean) => void;
   /** Lets a static render begin with the rename form open. */
   startRenaming?: boolean;
 }) {
@@ -318,7 +344,7 @@ export const SessionItem = memo(function SessionItem({
   const name = sessionName(session);
   return (
     <>
-      <li className="session-row" data-selected={selected || undefined}>
+      <li className="session-row" data-session={session.id} data-selected={selected || undefined}>
         <div
           className="session-lead"
           onPointerDownCapture={(e) => {
@@ -346,7 +372,7 @@ export const SessionItem = memo(function SessionItem({
             <span className="session-mode pix-s" data-mode={session.mode}>
               {modeLabel(session.mode)}
             </span>
-            <span>{rowMeta(session, defaultFolders)}</span>
+            <span>{rowMeta(session, defaultFolders, { says, now })}</span>
           </span>
         </div>
         <div className="row-actions session-actions" ref={buttons}>
@@ -361,6 +387,7 @@ export const SessionItem = memo(function SessionItem({
               },
               onInspect,
               onDelete,
+              onPin,
             })}
             renderTrigger={(trigger) => (
               <IconButton
@@ -403,12 +430,13 @@ export const SessionItem = memo(function SessionItem({
 });
 
 /**
- * The saved conversations under a heading for each day they were last active. An empty list says how to start one,
- * or, under a search or a filter, that nothing matched. `narrow` is the phone layout, which sets a row's parts closer
- * together so the text keeps most of it.
+ * The saved conversations under their headings: the pinned ones under Pinned, then a heading for each day they were
+ * last active. An empty list says how to start one, or, under a search or a filter, that nothing matched. `narrow` is
+ * the phone layout, which sets a row's parts closer together so the text keeps most of it.
  */
 export function SessionList({
   groups,
+  now = Date.now(),
   defaultFolders = NO_FOLDERS,
   selected,
   actions,
@@ -419,8 +447,11 @@ export function SessionList({
   onSelect,
   onDelete,
   onInspect,
+  onPin = nothing,
 }: {
   groups: DayGroup[];
+  /** The time the groups were worked out for, which a row that says its own day is worded for too. */
+  now?: number;
   /** The folders a row leaves out (findDefaultFolders). */
   defaultFolders?: readonly string[];
   selected: ReadonlySet<string>;
@@ -432,6 +463,7 @@ export function SessionList({
   onSelect: (id: string, checked: boolean, range: boolean) => void;
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
+  onPin?: (session: ShownSession, pinned: boolean) => void;
 }): ReactNode {
   const id = useId();
   if (!groups.length) {
@@ -451,12 +483,15 @@ export function SessionList({
                 key={session.id}
                 session={session}
                 defaultFolders={defaultFolders}
+                says={group.says}
+                now={group.says === 'day' ? undefined : now}
                 selected={selected.has(session.id)}
                 actions={actions}
                 deleting={deleting}
                 onSelect={onSelect}
                 onDelete={onDelete}
                 onInspect={onInspect}
+                onPin={onPin}
               />
             ))}
           </ul>
@@ -614,7 +649,13 @@ export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDis
   );
 }
 
-const nothing = () => {};
+/** The ⋯ button of a conversation's row on the page, found by comparing ids rather than by a selector made of one. */
+function rowMenuButton(id: string): HTMLElement | undefined {
+  const row = [...document.querySelectorAll<HTMLElement>('.session-row')].find(
+    (li) => li.getAttribute('data-session') === id,
+  );
+  return row?.querySelector<HTMLElement>('.session-more') ?? undefined;
+}
 
 /**
  * The Conversations page: New conversation beside its title, the search box and filters, the selection row, then the
@@ -690,14 +731,18 @@ export function SessionsPage({
     () => shownSessions({ loaded: loaded.data ?? [], hits, text, filter }),
     [loaded.data, hits, text, filter],
   );
-  const order = useMemo(() => shown.map((s) => s.id), [shown]);
+  // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
+  const [groups, now] = useMemo(() => {
+    const at = Date.now();
+    return [dayGroups(shown, at), at] as const;
+  }, [shown]);
+  // The rows in the order they are drawn, the pinned ones first: what a Shift-click's range runs along.
+  const order = useMemo(() => groups.flatMap((g) => g.rows.map((s) => s.id)), [groups]);
   const selection = useMemo(() => keepShown(selected, order), [selected, order]);
   // A row a filter has hidden leaves the selection for good; it does not come back selected when the filter is cleared.
   useEffect(() => {
     if (selection !== selected) setSelected(selection);
   }, [selection, selected]);
-  // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
-  const groups = useMemo(() => dayGroups(shown, Date.now()), [shown]);
 
   // What the row callbacks read when they run. They are made once, so they cannot close over this render's values.
   const latest = useRef({ selection, order });
@@ -708,6 +753,27 @@ export function SessionsPage({
     anchor.current = id;
   }, []);
   const askToDelete = useCallback((session: ShownSession) => setAsking([session]), []);
+  // A pin moves the row under another heading, where it is drawn anew, and the focus on its ⋯ would drop to the top
+  // of the page: once the reloaded list shows it moved, the focus goes to the moved row's ⋯.
+  const moving = useRef<{ id: string; pinned: boolean }>(undefined);
+  useEffect(() => {
+    const move = moving.current;
+    if (!move) return;
+    const where = pinMoved(shown, move);
+    if (where === 'waiting') return;
+    moving.current = undefined;
+    if (where === 'shown') rowMenuButton(move.id)?.focus();
+  }, [shown]);
+  // A failure is on the page's error line already, and leaves the row where it was.
+  const pin = useCallback(
+    (session: ShownSession, pinned: boolean) => {
+      moving.current = { id: session.id, pinned };
+      void actions.pin(session.id, pinned).catch(() => {
+        moving.current = undefined;
+      });
+    },
+    [actions],
+  );
 
   const remove = async (rows: ShownSession[]) => {
     setAsking(undefined);
@@ -780,6 +846,7 @@ export function SessionsPage({
           />
           <SessionList
             groups={groups}
+            now={now}
             defaultFolders={folders.data}
             selected={selection}
             actions={actions}
@@ -790,6 +857,7 @@ export function SessionsPage({
             onSelect={select}
             onDelete={askToDelete}
             onInspect={setInspecting}
+            onPin={pin}
           />
           {newest && (
             <Text type="supporting">

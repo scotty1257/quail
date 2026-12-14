@@ -19,6 +19,8 @@ export interface SessionRow {
   updated: number;
   /** One sentence about it, when the engine has more to say than the title does (src/interaction/describe.ts). */
   description?: string;
+  /** When the owner pinned it to the top of the list (sessions.pin); absent when it is not pinned. */
+  pinnedAt?: number;
 }
 
 /** A row of the list as shown. */
@@ -182,6 +184,9 @@ export async function inspectSession(request: Request, sessionId: string): Promi
  */
 const THIS_YEAR = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 const ANOTHER_YEAR = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+/** A day as a row says it when no heading over it does: "Wed 9 Dec", or "30 Dec 2025" in another year. */
+const SHORT_THIS_YEAR = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const SHORT_ANOTHER_YEAR = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 /** The transcript's clock (messageTime in time.ts): the reader's locale's own short time, 2:30 PM or 14:30. */
 const CLOCK: Intl.DateTimeFormatOptions = { timeStyle: 'short' };
 const TIME_OF_DAY = new Intl.DateTimeFormat(undefined, CLOCK);
@@ -198,6 +203,18 @@ function labelFor(daysAgo: number, updated: number, now: number): string {
   return (date.getFullYear() === new Date(now).getFullYear() ? THIS_YEAR : ANOTHER_YEAR).format(date);
 }
 
+/**
+ * The day a row says beside its time when no heading over it names the day (under Pinned, or grouped by project):
+ * nothing for today, whose time alone reads as today's, then Yesterday, then the short date ("Wed 9 Dec").
+ */
+export function shortDay(updated: number, now: number): string {
+  const daysAgo = calendarDaysAgo(updated, now);
+  if (daysAgo === 0) return '';
+  if (daysAgo === 1) return 'Yesterday';
+  const date = new Date(updated);
+  return (date.getFullYear() === new Date(now).getFullYear() ? SHORT_THIS_YEAR : SHORT_ANOTHER_YEAR).format(date);
+}
+
 /** A path without the slash a folder may be written with at its end. */
 const unslashed = (path: string) => path.replace(/(.)\/+$/, '$1');
 
@@ -207,12 +224,20 @@ const folderNameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ??
 /**
  * What a row's meta line says after its mode's tag: the folder, unless it is one of `defaults` (findDefaultFolders),
  * where it would say nothing about which project; the time it was last active; and, for a search's hit, that it was
- * found in its messages. "site, 2:30 PM", or "2:30 PM" for a conversation in the projects folder itself.
+ * found in its messages. "site, 2:30 PM", or "2:30 PM" for a conversation in the projects folder itself. `says` is
+ * what the heading over the row already says (ListGroup): under a day's heading the row gives only the time, and
+ * under any other it says its day too ("site, Yesterday, 2:30 PM"), as of `now`.
  */
-export function rowMeta(session: ShownSession, defaults: readonly string[]): string {
+export function rowMeta(
+  session: ShownSession,
+  defaults: readonly string[],
+  o: { says?: GroupSays; now?: number } = {},
+): string {
   const inDefault = defaults.some((folder) => unslashed(folder) === unslashed(session.cwd));
   const where = inDefault ? '' : `${folderNameOf(session.cwd)}, `;
-  return `${where}${timeOfDay(session.updated)}${session.inMessages ? '. Found in its messages.' : ''}`;
+  const day = (o.says ?? 'day') === 'day' ? '' : shortDay(session.updated, o.now ?? Date.now());
+  const when = day ? `${day}, ${timeOfDay(session.updated)}` : timeOfDay(session.updated);
+  return `${where}${when}${session.inMessages ? '. Found in its messages.' : ''}`;
 }
 
 /**
@@ -223,26 +248,63 @@ export function timeOfDay(ms: number, locale?: string): string {
   return (locale === undefined ? TIME_OF_DAY : new Intl.DateTimeFormat(locale, CLOCK)).format(ms);
 }
 
-/** One day of the list: its heading and its rows. */
+/**
+ * Where a pin from a row's menu stands in the list as it is drawn now: `waiting` until the reloaded list shows the row
+ * pinned or unpinned as asked, `shown` once it does, and `gone` when the list no longer has the row (a search or a
+ * filter hides it). The page gives the focus back to the moved row's ⋯ once it is `shown`.
+ */
+export function pinMoved(
+  rows: Pick<SessionRow, 'id' | 'pinnedAt'>[],
+  move: { id: string; pinned: boolean },
+): 'waiting' | 'shown' | 'gone' {
+  const row = rows.find((r) => r.id === move.id);
+  if (!row) return 'gone';
+  return (row.pinnedAt !== undefined) === move.pinned ? 'shown' : 'waiting';
+}
+
+/** What a group's heading says about each row under it, which the row's meta line then leaves out (rowMeta). */
+export type GroupSays = 'day' | 'nothing';
+
+/** One group of the list: its heading and its rows. */
 export interface DayGroup {
   /** The day itself ("day-3" is three days ago), so a filter that empties one day leaves the others their keys. */
   key: string;
   label: string;
   rows: ShownSession[];
+  says: GroupSays;
 }
 
 /**
- * The list under its day headings, in the order given (newest first). The rows carry no number: one that ran through
- * the list renumbered with every filter, so it named no conversation, and nothing on the page referred to it.
+ * The pinned conversations among `sessions`, most recently pinned first, under Pinned: a group with no day of its own,
+ * so each row says its day. Undefined when none is pinned.
+ */
+function pinnedGroup(sessions: ShownSession[]): DayGroup | undefined {
+  const rows = sessions.filter((s) => s.pinnedAt !== undefined);
+  if (!rows.length) return undefined;
+  rows.sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0));
+  return { key: 'pinned', label: 'Pinned', rows, says: 'nothing' };
+}
+
+/**
+ * The list under its headings: the pinned conversations first, under Pinned, then the rest under their days, in the
+ * order given (newest first). The rows carry no number: one that ran through the list renumbered with every filter,
+ * so it named no conversation, and nothing on the page referred to it.
  */
 export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
-  const groups: DayGroup[] = [];
+  const pinned = pinnedGroup(sessions);
+  const groups: DayGroup[] = pinned ? [pinned] : [];
   for (const session of sessions) {
+    if (session.pinnedAt !== undefined) continue;
     const key = `day-${calendarDaysAgo(session.updated, now)}`;
     let group = groups.at(-1);
     if (group?.key !== key) {
       // The heading is worded once for the day, not once for each of its rows.
-      group = { key, label: labelFor(calendarDaysAgo(session.updated, now), session.updated, now), rows: [] };
+      group = {
+        key,
+        label: labelFor(calendarDaysAgo(session.updated, now), session.updated, now),
+        rows: [],
+        says: 'day',
+      };
       groups.push(group);
     }
     group.rows.push(session);

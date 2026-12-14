@@ -59,6 +59,43 @@ describe('recentItems', () => {
   });
 });
 
+describe('pinned conversations in Recent', () => {
+  const saved = [
+    { id: 'p', title: 'Pinned', updated: 1, pinned: true },
+    { id: 'a', title: 'A', updated: 3 },
+  ];
+
+  it('keeps them first, marked, and puts a new open conversation after them, still before the rest', () => {
+    expect(recentItems(saved)).toEqual([
+      { id: 'p', title: 'Pinned', updated: 1, pinned: true },
+      { id: 'a', title: 'A', updated: 3 },
+    ]);
+    expect(recentItems(saved, { id: 'new', title: 'N' }).map((r) => r.id)).toEqual(['p', 'new', 'a']);
+  });
+
+  it('lists them under Pinned, before the days, however old they are', () => {
+    const now = new Date(2026, 11, 12, 12).getTime();
+    const groups = recentGroups(recentItems(saved), now);
+    expect(groups.map((g) => [g.label, g.items.map((i) => i.id)])).toEqual([
+      ['Pinned', ['p']],
+      ['Older', ['a']],
+    ]);
+  });
+
+  it('learns which are pinned from sessions.list, which sends them first', async () => {
+    const request = vi.fn(async () => ({
+      sessions: [
+        { id: 'p', title: 'P', updated: 1, pinnedAt: 50 },
+        { id: 'a', title: 'A', updated: 20 },
+      ],
+    }));
+    expect(await loadRecent(request as unknown as Connection['request'])).toEqual([
+      { id: 'p', title: 'P', updated: 1, pinned: true },
+      { id: 'a', title: 'A', updated: 20 },
+    ]);
+  });
+});
+
 describe('loadRecent', () => {
   it('asks sessions.list for the limit and returns each id, title and when it was saved', async () => {
     const request = vi.fn(async () => ({

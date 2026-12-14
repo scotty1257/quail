@@ -52,6 +52,8 @@ enum Methods {
         // 1.3: one saved conversation at a glance, for a list's Quick inspect. Read-only.
         "sessions.inspect": [sessionId],
         "sessions.rename": [sessionId, req("title", .nonEmptyString)],
+        // 1.5: pin a saved conversation to the top of the lists, or unpin it. Its last-active time does not change.
+        "sessions.pin": [sessionId, req("pinned", .bool)],
         "sessions.delete": [req("sessionIds", .array(.nonEmptyString))],
         "memory.list": [opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count)],
         "memory.add": [req("text", .nonEmptyString)],
