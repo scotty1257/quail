@@ -85,3 +85,16 @@ export function recentGroups(items: RecentItem[], now: number): { label: RecentG
     (g) => g.items.length > 0,
   );
 }
+
+/**
+ * The day label folded Recent shows over the open conversation's row: that conversation's own group, when it is not
+ * the first group, whose label the fold button already shows. Without it the button's "Today" would sit over an older
+ * conversation. Undefined when the open conversation is under the first label or is not in Recent.
+ */
+export function foldedDayLabel(
+  groups: { label: RecentGroupLabel; items: RecentItem[] }[],
+  currentId: string | undefined,
+): RecentGroupLabel | undefined {
+  const at = groups.findIndex((g) => g.items.some((i) => i.id === currentId));
+  return at > 0 ? groups[at].label : undefined;
+}

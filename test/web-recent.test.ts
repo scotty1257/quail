@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { loadRecent, RECENT_LIMIT, type RecentItem, recentGroups, recentItems } from '../web/src/recent';
+import {
+  foldedDayLabel,
+  loadRecent,
+  RECENT_LIMIT,
+  type RecentItem,
+  recentGroups,
+  recentItems,
+} from '../web/src/recent';
 
 /** A saved row's `updated`: any fixed time, since recentItems only carries it. */
 const SAVED_AT = 1_700_000_000_000;
@@ -118,5 +125,26 @@ describe('recentGroups', () => {
       ['Last 7 days', ['in']],
       ['Older', ['out']],
     ]);
+  });
+});
+
+describe('foldedDayLabel', () => {
+  const groups = recentGroups(
+    [
+      { id: 'a', title: 'Alpha' },
+      { id: 'b', title: 'Beta', updated: Date.UTC(2000, 0, 1) },
+    ],
+    Date.now(),
+  );
+
+  it("names the open conversation's day when it is not the first, whose label the fold button already shows", () => {
+    expect(groups.map((g) => g.label)).toEqual(['Today', 'Older']);
+    expect(foldedDayLabel(groups, 'b')).toBe('Older');
+  });
+
+  it("adds nothing for a conversation under the first label, or when none of Recent's is open", () => {
+    expect(foldedDayLabel(groups, 'a')).toBeUndefined();
+    expect(foldedDayLabel(groups, undefined)).toBeUndefined();
+    expect(foldedDayLabel(groups, 'gone')).toBeUndefined();
   });
 });

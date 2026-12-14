@@ -1,7 +1,10 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { browserStorage } from './theme';
 
-/** The parts of the sidebar the owner can fold away: the whole sidebar (into an icon rail) and Recent's list. */
+/**
+ * The parts of the sidebar the owner can fold away: the whole sidebar (into an icon rail) and Recent's list, which its
+ * first day label folds.
+ */
 export type SidebarPart = 'sidebar' | 'recent';
 
 /** A section of the settings page, by the slug of its name: each folds on its own. */
@@ -95,7 +98,8 @@ export function useCollapsible(part: FoldablePart): {
 
 /**
  * What makes a button the disclosure for a part: whether it is open, the element it shows and hides (by id), and the
- * click that flips it. Recent's label in the wide sidebar is one; the rail's Recent is Astryx's own row instead.
+ * click that flips it. Recent's first day label in the wide sidebar is one; the rail's Recent is Astryx's own row
+ * instead.
  */
 export function disclosure(
   part: { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void },

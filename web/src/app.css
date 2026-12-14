@@ -423,13 +423,23 @@ button.shell-recent {
 }
 
 /*
- * Recent's label and its date labels start where the pages' icons do, after a row's own 8px padding. A date label is
- * the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class of its
- * own.
+ * Recent's day labels start where the pages' icons do, after a row's own 8px padding. A day label is the title of one
+ * of Astryx's sections, whose header is the section's first child; StyleX gives it no class of its own. The first day
+ * label is quail's button, which folds the list. Each keeps Astryx's look for a section title (12px, 500, muted, in
+ * the interface face), so the labels stay quieter than the conversations under them.
  */
 .shell-recent-label,
+.shell-recent-day,
 .shell-recent-group > :first-child {
   padding-inline-start: var(--spacing-2);
+}
+
+/*
+ * The first section's own header is hidden under the button that stands in for it, so the section starts flush under
+ * the button: its rows sit as far under the first label as every other group's sit under theirs.
+ */
+.shell-recent-group:first-child {
+  padding-block-start: 0;
 }
 
 /*
@@ -446,8 +456,8 @@ button.shell-recent {
 }
 
 /*
- * The label is a button that folds the list, drawn as Astryx draws a section's title (small, semibold, secondary
- * text, the header's padding), so it reads as a heading over the conversations and not as another row. Astryx's
+ * The first day label is a button that folds the list, drawn as Astryx draws a section's title (small, semibold,
+ * secondary text, the header's padding), so it reads as the other day labels do and not as another row. Astryx's
  * reset leaves a button bare, so the focus ring is Astryx's own, added here.
  */
 .shell-recent-label {
@@ -470,9 +480,22 @@ button.shell-recent {
 }
 
 /*
- * The chevron says the label folds. It stays out of the way while the list is open, as a quiet label should, and
- * shows on hover or keyboard focus; while the list is folded it always shows, so the fold is never hidden. A touch
- * screen has no hover, so there it always shows.
+ * Folded, the open conversation's own day label, over its row when that day is not the fold button's: plain text,
+ * drawn as Astryx draws a section's title, as far under the button as a section's title sits under the row above it.
+ */
+.shell-recent-day {
+  margin: var(--spacing-1) 0 0;
+  padding-block: var(--spacing-1);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--text-supporting-leading);
+  color: var(--color-text-secondary);
+}
+
+/*
+ * The chevron says the first day label folds. It stays out of the way while the list is open, as a quiet label
+ * should, and shows on hover or keyboard focus; while the list is folded it always shows, so the fold is never
+ * hidden. A touch screen has no hover, so there it always shows.
  */
 .shell-recent-chevron {
   flex-shrink: 0;
@@ -1617,19 +1640,6 @@ button.row-title:disabled {
   font-optical-sizing: auto;
   font-size: var(--quail-section-sm-size);
   font-weight: var(--quail-weight-title);
-}
-
-/*
- * The sidebar's day labels (Today, Yesterday) are the title of an Astryx section: the section's first child is the
- * header, which holds a wrapper span, which holds the title span. The title carries its own size and weight, so these
- * are set on it, not on the header. Astryx's rules are layered and this one is not, so it wins.
- */
-.shell-recent .shell-recent-group > :first-child > span > span {
-  font-family: var(--font-family-display);
-  font-optical-sizing: auto;
-  font-size: var(--quail-section-sm-size);
-  font-weight: var(--quail-weight-title);
-  line-height: var(--quail-heading-leading);
 }
 
 /* Settings' section headings (the fold button inherits them) are 18px; a memory kind's heading is 16px. */

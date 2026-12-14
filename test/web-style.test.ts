@@ -2,9 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-import { SideNavSection } from '@astryxdesign/core/SideNav';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { type ComponentProps, createElement } from 'react';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
@@ -1729,7 +1728,6 @@ describe('the browser stylesheet', () => {
           '.settings-section > h2',
           '.page-section > h2',
           '.session-day',
-          '.shell-recent .shell-recent-group > :first-child > span > span',
         ].sort(),
       );
       for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
@@ -1759,7 +1757,6 @@ describe('the browser stylesheet', () => {
         ['.settings-section > h2', 'lg'],
         ['.page-section > h2', 'md'],
         ['.session-day', 'sm'],
-        ['.shell-recent .shell-recent-group > :first-child > span > span', 'sm'],
       ];
       for (const [selector, size] of sizes) {
         expect(rule(selector), selector).toContain(`font-size: var(--quail-section-${size}-size)`);
@@ -1767,21 +1764,18 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it("reaches the sidebar's day label text, the title span three levels under the section", () => {
-      const markup = renderToStaticMarkup(
-        createElement(
-          SideNavSection,
-          { title: 'Today', className: 'shell-recent-group' } as ComponentProps<typeof SideNavSection>,
-          'row',
-        ),
-      );
-      // section > header (:first-child) > wrapper span > title span, whose text is the label.
-      expect(markup).toMatch(
-        /^<div class="[^"]*\bshell-recent-group\b[^"]*"[^>]*><div [^>]*><span [^>]*><span [^>]*>Today<\/span><\/span><\/div>/,
-      );
-      expect(rule('.shell-recent .shell-recent-group > :first-child > span > span')).toContain(
-        'font-size: var(--quail-section-sm-size)',
-      );
+    it("leaves the sidebar's day labels as Astryx titles a section: 12px, muted, in the interface face", () => {
+      // Astryx draws a section's title at the supporting size (12px), weight 500 and in secondary text; no rule of
+      // quail's sets the face, size or weight of a day label, so they stay quieter than the conversations under them.
+      const sets = (selector: string) =>
+        rulesOf(CSS)
+          .filter((r) => r.selectors.some((s) => s.includes(selector)))
+          .flatMap((r) => decls(r.body).map(([p]) => p));
+      for (const property of ['font-family', 'font-size', 'font-weight', 'line-height']) {
+        expect(sets('.shell-recent-group'), property).not.toContain(property);
+      }
+      expect(neutralTheme.tokens['--text-supporting-size']).toBe('var(--font-size-sm)');
+      expect(neutralTheme.tokens['--font-size-sm']).toBe('0.75rem');
     });
 
     it('gives the context count figures of one width, so a changing count does not shift the corner', () => {
@@ -1972,10 +1966,10 @@ describe('the browser stylesheet', () => {
       .map((m) => m[2])
       .join('');
 
-  it("sets Recent's label and date labels on the pages' icon line: a page row's own padding", () => {
+  it("sets the day labels, the first of them a button, on the pages' icon line: a page row's own padding", () => {
     // A page row pads 8px (--spacing-2) before its icon; Recent's labels start there.
     const indent = /padding-inline-start:\s*var\(--spacing-2\)\s*;/;
-    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child']) {
+    for (const selector of ['.shell-recent-label', '.shell-recent-day', '.shell-recent-group > :first-child']) {
       expect(declarations(selector), selector).toMatch(indent);
     }
   });
@@ -1988,12 +1982,14 @@ describe('the browser stylesheet', () => {
     expect(declared('.shell-recent-title[aria-current="page"] svg', 'color')).toBe('inherit');
   });
 
-  it("draws Recent's label as Astryx draws a section title: small, quiet and not a row", () => {
-    const rule = declarations('.shell-recent-label');
-    expect(rule).toContain('font-size: var(--text-supporting-size)');
-    expect(rule).toContain('font-weight: var(--font-weight-semibold)');
-    expect(rule).toContain('color: var(--color-text-secondary)');
-    expect(rule).not.toContain('background-color');
+  it("draws the first day label, the button that folds Recent, and a folded row's day as Astryx draws the others", () => {
+    for (const selector of ['.shell-recent-label', '.shell-recent-day']) {
+      const rule = declarations(selector);
+      expect(rule, selector).toContain('font-size: var(--text-supporting-size)');
+      expect(rule, selector).toContain('font-weight: var(--font-weight-semibold)');
+      expect(rule, selector).toContain('color: var(--color-text-secondary)');
+      expect(rule, selector).not.toContain('background-color');
+    }
   });
 
   it('shows the chevron while Recent is folded, and on hover or keyboard focus while it is open', () => {

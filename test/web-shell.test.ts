@@ -21,13 +21,16 @@ const navItems = (html: string) =>
 /** The stored state the sidebar starts from, as this browser would have it. */
 const stored = (values: Record<string, string>) => loadSidebar({ getItem: (key: string) => values[key] ?? null });
 
-/** Recent's label in the wide sidebar and the drawer: the button that opens and closes its list. */
+/**
+ * The first day label in the wide sidebar and the drawer (Today, or the first group there is): the button that opens
+ * and closes Recent's list.
+ */
 const recentLabel = (html: string) =>
   [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)]
     .map((m) => m[0])
     .find((b) => /^[^>]*shell-recent-label/.test(b));
 
-/** The element Recent's label controls, and everything in the sidebar after it (Recent is the last thing listed). */
+/** What the first day label controls, and everything in the sidebar after it (Recent is the last thing listed). */
 const recentList = (html: string) => {
   const id = recentLabel(html)?.match(/aria-controls="([^"]+)"/)?.[1];
   if (!id) return undefined;
@@ -185,15 +188,38 @@ describe('the app shell', () => {
       ],
     };
 
-    it('is a quiet label that opens and closes its list, not a row or a link', () => {
-      const label = recentLabel(render(conversation));
+    it('has no Recent heading: the first day label heads the list, and is the button that folds it', () => {
+      const html = render(conversation);
+      expect(html).not.toMatch(/>Recent</);
+      const label = recentLabel(html);
       expect(label).toBeDefined();
       expect(label).toMatch(/^<button type="button"/);
       expect(label).toContain('aria-expanded="true"');
       expect(label).toMatch(/aria-controls="[^"]+"/);
-      expect(label).toContain('>Recent<');
+      // Its words are the day's; to a screen reader its name also says whose list it folds.
+      expect(label).toMatch(/^<button[^>]*>Today<span class="sr-only">, recent conversations<\/span><svg/);
+      expect(label).not.toContain('aria-label');
       expect(label).not.toContain('astryx-side-nav-item');
       expect(label).not.toContain('aria-current');
+    });
+
+    it('names the first group it heads, whichever day that is', () => {
+      const older = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: NOW - 3 * DAY }] });
+      expect(recentLabel(older)).toMatch(/^<button[^>]*>Last 7 days<span class="sr-only">/);
+      const unsaved = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha' }] });
+      expect(recentLabel(unsaved)).toMatch(/^<button[^>]*>Today<span class="sr-only">/);
+    });
+
+    it("shows each day label once: the first group's own header is hidden under the button, the rest show", () => {
+      const list = recentList(render(conversation)) ?? '';
+      /** The class of a section header as Astryx draws it shown, and hidden for screen readers alone. */
+      const headerClass = (isHeaderHidden: boolean) =>
+        renderToStaticMarkup(
+          createElement(SideNavSection, { title: 'T', isHeaderHidden } as Parameters<typeof SideNavSection>[0], 'x'),
+        ).match(/role="group"[^>]*><div class="([^"]+)"/)?.[1];
+      const headers = [...list.matchAll(/role="group" aria-labelledby="[^"]+"><div class="([^"]+)"/g)].map((m) => m[1]);
+      expect(headerClass(true)).not.toBe(headerClass(false));
+      expect(headers).toEqual([headerClass(true), headerClass(false), headerClass(false)]);
     });
 
     it('lists the conversations under date labels, each led by one small icon that is not part of its name', () => {
@@ -247,6 +273,22 @@ describe('the app shell', () => {
           .find((i) => i.href === '/c/b')
           ?.inner.match(/<svg\b/g),
       ).toHaveLength(1);
+    });
+
+    it('when folded on a conversation from another day, names that day over its row, as plain text', () => {
+      const open = render(conversation);
+      expect(open).not.toContain('shell-recent-day');
+      stored({ 'quail.sidebar.recentCollapsed': 'true' });
+      const html = render(conversation);
+      // The button still reads the list's first day; Beta's own day stands between it and Beta's row.
+      expect(recentLabel(html)).toMatch(/^<button[^>]*>Today<span/);
+      const day = html.match(/<p class="shell-recent-day">([^<]*)<\/p>/);
+      expect(day?.[1]).toBe('Last 7 days');
+      const at = html.indexOf(day?.[0] ?? '');
+      expect(at).toBeGreaterThan(html.indexOf('>Today<span'));
+      expect(at).toBeLessThan(html.indexOf('href="/c/b"'));
+      // Today's conversation sits under the button's own day, so nothing is added.
+      expect(render({ ...conversation, currentId: 'a' })).not.toContain('shell-recent-day');
     });
 
     it('when folded on another page, shows no conversation at all', () => {

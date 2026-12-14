@@ -14,7 +14,7 @@ import { Shell } from '../web/src/views/Shell';
 
 type Collapsible = { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void };
 
-/** What the shell last handed out: Astryx's SideNav its collapse config, and Recent's label its disclosure. */
+/** What the shell last handed out: SideNav its collapse config, and Recent's first day label its disclosure. */
 const handed = vi.hoisted(() => ({
   sidebar: undefined as Collapsible | undefined,
   recentLabel: undefined as { onClick: () => void } | undefined,
@@ -33,7 +33,7 @@ vi.mock('@astryxdesign/core/SideNav', async (importOriginal) => {
   };
 });
 
-// A pass-through that notes the disclosure the shell builds for Recent's label, so a test can click it.
+// A pass-through that notes the disclosure the shell builds for Recent's first day label, so a test can click it.
 vi.mock('../web/src/sidebar', async (importOriginal) => {
   const real = await importOriginal<typeof import('../web/src/sidebar')>();
   return {
@@ -191,12 +191,12 @@ describe("the shell's toggles", () => {
     expect(render()).toContain('aria-label="Expand sidebar"');
   });
 
-  it('folding Recent from its label is remembered and shows it folded', () => {
+  it('folding Recent from its first day label is remembered and shows it folded', () => {
     const storage = memory();
     vi.stubGlobal('localStorage', storage);
-    expect(render()).toMatch(/aria-expanded="true"[^>]*>Recent/);
+    expect(render()).toMatch(/aria-expanded="true"[^>]*>Today<span class="sr-only">, recent conversations/);
     handed.recentLabel?.onClick();
     expect(storage.values['quail.sidebar.recentCollapsed']).toBe('true');
-    expect(render()).toMatch(/aria-expanded="false"[^>]*>Recent/);
+    expect(render()).toMatch(/aria-expanded="false"[^>]*>Today<span class="sr-only">, recent conversations/);
   });
 });

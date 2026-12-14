@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
-import { type RecentItem, recentGroups } from '../recent';
+import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
 import { Bird, type BirdSize } from './Bird';
@@ -95,32 +95,44 @@ function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }
 }
 
 /**
- * Recent in the wide sidebar and the phone's drawer: a quiet label, as Astryx titles a section, that opens and closes
- * the conversations under it, which are grouped by the day each was last saved. Astryx's sections cannot fold, so the
- * label is quail's own button. Folded, the open conversation's own row stays under the label, so the page you are on
- * is never out of sight; nothing else stands in for it.
+ * Recent in the wide sidebar and the phone's drawer: the conversations under labels for the day each was last saved
+ * (Today, Last 7 days, Older), as Astryx titles a section. No "Recent" heading sits over them: the first day label
+ * heads the list, and it is also the button that opens and closes the whole list, since Astryx's sections cannot fold.
+ * The button stands in for the first section's own header, which is hidden but still names that group for a screen
+ * reader; the button's name adds that the list it folds is the recent conversations. Folded, the label stays and the
+ * open conversation's own row stays under it, so the page you are on is never out of sight; nothing else stands in.
+ * When that conversation is from another day than the label's, its own day label stands over it, as plain text.
  */
 function RecentSection({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
   const list = useCollapsible('recent');
   const listId = useId();
+  const groups = recentGroups(recent, Date.now());
   const open = list.isCollapsed ? recent.find((c) => c.id === currentId) : undefined;
+  const openDay = open && foldedDayLabel(groups, open.id);
   const Chevron = list.isCollapsed ? ChevronRight : ChevronDown;
   return (
     <div className="shell-recent">
       <button type="button" className="shell-recent-label" {...disclosure(list, listId)}>
-        Recent
+        {groups[0]?.label}
+        <span className="sr-only">, recent conversations</span>
         <Chevron className="shell-recent-chevron" aria-hidden />
       </button>
       <div id={listId} hidden={list.isCollapsed}>
         {!list.isCollapsed &&
-          recentGroups(recent, Date.now()).map((group) => (
-            <SideNavSection key={group.label} title={group.label} className="shell-recent-group">
+          groups.map((group, i) => (
+            <SideNavSection
+              key={group.label}
+              title={group.label}
+              isHeaderHidden={i === 0}
+              className="shell-recent-group"
+            >
               {group.items.map((c) => (
                 <RecentRow key={c.id} item={c} currentId={currentId} />
               ))}
             </SideNavSection>
           ))}
       </div>
+      {openDay && <p className="shell-recent-day">{openDay}</p>}
       {open && <RecentRow item={open} currentId={currentId} />}
     </div>
   );
@@ -278,7 +290,8 @@ export function ShellFoot({
  * The frame around every page: Astryx's AppShell with the pages in a sidebar on a desktop window, and on a phone a top
  * bar (the name and the open conversation's title) with the same sidebar in its drawer. AppShell owns the drawer's
  * open state, its Escape key and closing it when a link is followed. On a wide window the sidebar collapses to an icon
- * rail, and Recent folds under its label anywhere; this browser remembers both. The phone's drawer never shows the rail.
+ * rail, and Recent folds under its first day label anywhere; this browser remembers both. The phone's drawer never
+ * shows the rail.
  * The sidebar's foot holds the account and the gear.
  */
 export function Shell({
