@@ -12,6 +12,7 @@ import {
   modelButtonFacts,
   NO_MATCH_TEXT,
   READ_ONLY_TEXT,
+  readingLine,
   SESSION_MODEL_TEXT,
   searchWords,
   sectionId,
@@ -375,6 +376,42 @@ describe('the section in view', () => {
     expect(currentSection({ ids, inView: 's1', picked, scrollTop: 900 })).toBe('s2');
     expect(currentSection({ ids, inView: 's1', picked, scrollTop: 880 })).toBe('s1');
     expect(currentSection({ ids, inView: 's1', scrollTop: 900 })).toBe('s1');
+  });
+
+  describe('the reading line, how far below the top of the scrolling area a heading counts as reached', () => {
+    // A window 1000px tall over a page 5000px long, which scrolls 4000px; a quarter of the window is 250px.
+    const page = { clientHeight: 1000, scrollHeight: 5000 };
+    const line = (scrollTop: number, over = page) => readingLine({ ...over, scrollTop });
+
+    it('is the top while the page has not scrolled, so the first section is marked, however short it is', () => {
+      expect(line(0)).toBe(0);
+      // The owner's fresh load: Appearance's heading at 84px and Models' at 232px, inside the window's first quarter.
+      expect(sectionInView(tops(84, 232, 900), line(0))).toBe('s0');
+    });
+
+    it('comes down with the page to a quarter of the way, and stays there mid-page', () => {
+      expect(line(100)).toBe(100);
+      expect(line(250)).toBe(250);
+      expect(line(2000)).toBe(250);
+      // Models is marked once its heading has come up past the line.
+      expect(sectionInView(tops(84 - 150, 232 - 150, 900 - 150), line(150))).toBe('s1');
+    });
+
+    it('goes on down to the bottom as the page runs out, so the last sections are marked as they come into view', () => {
+      expect(line(3250)).toBe(250);
+      expect(line(3700)).toBe(700);
+      expect(line(4000)).toBe(1000);
+      // At the end, a short last section whose heading is in the window is the one marked.
+      expect(sectionInView(tops(-600, 100, 900), line(4000))).toBe('s2');
+    });
+
+    it('runs from top to bottom as a page less than two windows long scrolls, and is the top on one that does not', () => {
+      const short = { clientHeight: 1000, scrollHeight: 1500 };
+      expect(line(0, short)).toBe(0);
+      expect(line(250, short)).toBe(500);
+      expect(line(500, short)).toBe(1000);
+      expect(line(0, { clientHeight: 1000, scrollHeight: 600 })).toBe(0);
+    });
   });
 
   it('forgets a jump to a section the search has since hidden', () => {

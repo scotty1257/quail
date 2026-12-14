@@ -185,8 +185,24 @@ export function sectionOpen(o: { collapsed: boolean; searching: boolean; foldedI
 }
 
 /**
- * The section the reader is in: the last one whose top has reached `line` (a little below the top of the scrolling
- * area), or the first while none has. `tops` are in page order, in the same coordinates as `line`.
+ * How far below the top of the scrolling area the reading line is: a section whose heading has come up to it is the
+ * one being read. Mid-page it is a quarter of the way down. At the top of the page it is the top itself, and comes
+ * down only as the page scrolls, so the first section is marked on arrival however short it is (Appearance is one
+ * setting, so Models' heading started out above the quarter and took the mark). Near the end it moves on down to the
+ * bottom as the page runs out, so the last sections, which can never scroll up to the quarter, are marked as they come
+ * into view. A page too short for both runs from the top to the bottom as it scrolls.
+ */
+export function readingLine(o: { scrollTop: number; clientHeight: number; scrollHeight: number }): number {
+  const scrollable = o.scrollHeight - o.clientHeight;
+  if (scrollable <= 0) return 0;
+  if (scrollable < o.clientHeight) return (o.clientHeight * o.scrollTop) / scrollable;
+  const left = scrollable - o.scrollTop;
+  return Math.max(Math.min(o.scrollTop, o.clientHeight / 4), o.clientHeight - left);
+}
+
+/**
+ * The section the reader is in: the last one whose top has reached `line` (readingLine below the top of the
+ * scrolling area), or the first while none has. `tops` are in page order, in the same coordinates as `line`.
  */
 export function sectionInView(tops: { id: string; top: number }[], line: number): string | undefined {
   let current = tops[0]?.id;

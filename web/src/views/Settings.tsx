@@ -25,6 +25,7 @@ import {
   NO_MATCH_TEXT,
   type PickedSection,
   READ_ONLY_TEXT,
+  readingLine,
   type Searchable,
   type SettingsSection,
   searchWords,
@@ -188,8 +189,8 @@ function useSectionInView(
       const section = document.getElementById(id);
       return section ? [{ id, top: section.getBoundingClientRect().top }] : [];
     });
-    // The reading line is a quarter of the way down: a heading that has come that far up is the section being read.
-    const line = scroller.getBoundingClientRect().top + scroller.clientHeight / 4;
+    const { scrollTop, clientHeight, scrollHeight } = scroller;
+    const line = scroller.getBoundingClientRect().top + readingLine({ scrollTop, clientHeight, scrollHeight });
     const inView = sectionInView(tops, line);
     setCurrent(currentSection({ ids: shown, inView, picked: picked.current, scrollTop: scroller.scrollTop }));
   }, [idList, root]);
