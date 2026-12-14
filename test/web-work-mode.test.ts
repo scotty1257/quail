@@ -154,7 +154,7 @@ describe('an empty work conversation', () => {
   const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
 
   it('names the mode and says what work mode is for: writing, editing and research', () => {
-    expect(card).toContain('work · ornith');
+    expect(card).toMatch(/>work · <span[^>]*>Ornith<\/span>/);
     expect(card).toContain('Ask Quail to write, edit or research something, or type / for commands.');
   });
 

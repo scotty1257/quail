@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import type { ModelChoice } from '../../src/interaction/models';
 import {
   cacheTone,
   formatRequestRows,
@@ -7,6 +8,7 @@ import {
   type TurnStats,
   turnLineParts,
 } from '../../src/interaction/turnstats';
+import { modelName } from './modelname';
 
 /**
  * A finished turn's stats as the transcript draws them in the row under its answer: a glance (the model, the speed and
@@ -34,13 +36,19 @@ export interface StatsView {
 const GLANCE: readonly StatsPart['kind'][] = ['speed', 'cache'];
 
 /**
- * What a turn's stats show, led in the glance by the model when the page knows it. Undefined for a turn with no
- * output tokens: it said nothing, so there is nothing to measure.
+ * What a turn's stats show, led in the glance by the model's short name when the page knows it, named as the model
+ * buttons name it: the catalogue's own name from `models` when it has one, else one read from the id (Ornith 1.5
+ * 35B-A3B, not the id smoke/Ornith-1.5-35B-A3B it is routed on). The whole line keeps the full id, first. Undefined
+ * for a turn with no output tokens: it said nothing, so there is nothing to measure.
  *
  * The cache share is coloured by how good it is, except on the conversation's first turn (`first`): there was nothing
  * before it to reuse, so a red "0% cached" would blame the cache for the conversation being new. There it is muted.
  */
-export function statsView(stats: TurnStats, model?: string, o: { first?: boolean } = {}): StatsView | undefined {
+export function statsView(
+  stats: TurnStats,
+  model?: string,
+  o: { first?: boolean; models?: readonly Pick<ModelChoice, 'id' | 'name'>[] } = {},
+): StatsView | undefined {
   const summary = summarizeTurn(stats);
   const tone = summary.cacheShare === undefined || o.first ? undefined : cacheTone(summary.cacheShare);
   // Spaced units, as the tool rows and the Done line write a time ("2.3 s"); the terminal packs them on.
@@ -49,10 +57,11 @@ export function statsView(stats: TurnStats, model?: string, o: { first?: boolean
   );
   if (!line.length) return undefined;
   const glance = [
-    ...(model ? [{ kind: 'model' as const, text: model }] : []),
+    ...(model ? [{ kind: 'model' as const, text: modelName(model, o.models) }] : []),
     ...line.filter((p) => GLANCE.includes(p.kind)),
   ];
-  return { glance, line, requests: formatRequestRows(stats, 'spaced') };
+  const whole = model ? [{ kind: 'model' as const, text: model }, ...line] : line;
+  return { glance, line: whole, requests: formatRequestRows(stats, 'spaced') };
 }
 
 /** The approval answers that decline: the card says "Declined" for both (a plain no, and a no with a note). */

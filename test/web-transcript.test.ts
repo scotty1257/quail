@@ -8,6 +8,7 @@ import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { toolRowVerb } from '../web/src/activity';
+import { forgetModels, rememberModels } from '../web/src/modelpicker';
 import { declinedTurns, statsAnswers, statsView } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
@@ -1023,7 +1024,7 @@ describe('the status bar', () => {
         },
       }),
     );
-    for (const text of ['code', 'ornith', 'auto', 'plan']) expect(out).toContain(text);
+    for (const text of ['code', 'Ornith', 'auto', 'plan']) expect(out).toContain(text);
     for (const gone of ['37%', '12k', 'tokens', 'context']) expect(out).not.toContain(gone);
   });
 
@@ -1134,7 +1135,7 @@ describe("a finished turn's stats", () => {
     const stats = { turns: { t1: finished(metrics()) }, current: null };
     const out = draw([FIXTURES.user, FIXTURES.tool, answer], stats, { models: { t1: 'ornith-35b' } });
     const row = answerRow(out);
-    expect(text(toggle(row))).toBe(`Turn stats: ornith-35b · ${GLANCE}`);
+    expect(text(toggle(row))).toBe(`Turn stats: Ornith 35B · ${GLANCE}`);
     // In the row under the answer: after the actions, before the time.
     const meta = row.slice(row.indexOf('<div class="message-meta message-meta-assistant">'));
     expect(meta.indexOf('message-actions')).toBeLessThan(meta.indexOf('turn-stats-toggle'));
@@ -1146,8 +1147,40 @@ describe("a finished turn's stats", () => {
   it('leads with the chevron, on the stats’ own line, before the model', () => {
     const out = draw([answer], { turns: { t1: finished(metrics()) }, current: null }, { models: { t1: 'ornith-35b' } });
     expect(toggle(out)).toMatch(
-      /^<button[^>]*><svg[^>]*turn-stats-chevron[^>]*>.*?<\/svg><span class="turn-stats-glance"><span class="sr-only">Turn stats: <\/span><span>ornith-35b<\/span>/,
+      /^<button[^>]*><svg[^>]*turn-stats-chevron[^>]*>.*?<\/svg><span class="turn-stats-glance"><span class="sr-only">Turn stats: <\/span><span>Ornith 35B<\/span>/,
     );
+  });
+
+  it('names the model by its short name, not the id it is routed on, which the details keep', () => {
+    const view = statsView(finished(metrics()), 'smoke/Ornith-1.5-35B-A3B');
+    expect(view?.glance[0]).toEqual({ kind: 'model', text: 'Ornith 1.5 35B-A3B' });
+    expect(view?.line[0]).toEqual({ kind: 'model', text: 'smoke/Ornith-1.5-35B-A3B' });
+    const out = draw(
+      [answer],
+      { turns: { t1: finished(metrics()) }, current: null },
+      { models: { t1: 'smoke/Ornith-1.5-35B-A3B' } },
+    );
+    expect(text(toggle(out))).toBe(`Turn stats: Ornith 1.5 35B-A3B · ${GLANCE}`);
+    expect(toggle(out)).not.toContain('smoke/');
+    const details = /<p class="turn-stats-line">(.*?)<\/p>/.exec(out)?.[1] ?? '';
+    expect(text(details)).toBe(`smoke/Ornith-1.5-35B-A3B · ${LINE}`);
+  });
+
+  it('names the model as the model buttons do: by its catalogue name when the page has the catalogue', () => {
+    const id = 'openrouter/qwen/qwen3-coder';
+    const models = [{ id, name: 'Qwen: Qwen3 Coder 480B A35B' }];
+    expect(statsView(finished(metrics()), id)?.glance[0].text).toBe('Qwen 3 Coder');
+    expect(statsView(finished(metrics()), id, { models })?.glance[0].text).toBe('Qwen3 Coder 480B A35B');
+    rememberModels({
+      models: [{ id, name: models[0].name, label: id, lab: 'unknown', location: 'local', cost: 'free' }],
+      defaults: { chat: id },
+    });
+    try {
+      const out = draw([answer], { turns: { t1: finished(metrics()) }, current: null }, { models: { t1: id } });
+      expect(text(toggle(out))).toBe(`Turn stats: Qwen3 Coder 480B A35B · ${GLANCE}`);
+    } finally {
+      forgetModels();
+    }
   });
 
   it('leaves the model out when the page does not know it', () => {
@@ -1324,9 +1357,14 @@ describe("a finished turn's stats", () => {
 
   it('tells the glance from the whole line, and has nothing for a turn with no output', () => {
     const view = statsView(finished(metrics()), 'ornith-35b');
-    expect(view?.glance.map((p) => p.text)).toEqual(['ornith-35b', '87 tok/s', '⚡92% cached']);
+    expect(view?.glance.map((p) => p.text)).toEqual(['Ornith 35B', '87 tok/s', '⚡92% cached']);
     expect(view?.glance.at(-1)?.tone).toBe('good');
-    expect(view?.line.map((p) => p.text).join(' · ')).toBe(LINE);
+    expect(view?.line.map((p) => p.text).join(' · ')).toBe(`ornith-35b · ${LINE}`);
+    expect(
+      statsView(finished(metrics()))
+        ?.line.map((p) => p.text)
+        .join(' · '),
+    ).toBe(LINE);
     expect(statsView(finished(metrics({ decodeTokens: 0 })))).toBeUndefined();
   });
 });

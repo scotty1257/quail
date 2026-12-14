@@ -35,7 +35,9 @@ describe('the empty conversation', () => {
 
   it('shows the version, mode and model, the folder, the line and the prompts', () => {
     expect(card).toContain('Quail v0.4.0');
-    expect(card).toContain('code · qwen3-coder');
+    // The model by its short name, as the model buttons name it, with the id it is routed on in its tooltip.
+    expect(card).toMatch(/>code · <span tabindex="0"[^>]*>Qwen 3 Coder<\/span>/);
+    expect(card).toMatch(/<span id="[^"]+" hidden="" data-astryx-tooltip-description="">qwen3-coder<\/span>/);
     expect(card).toContain('<bdi>/srv/projects/parser</bdi>');
     expect(card).toContain('Ask Quail something, or type / for commands.');
     for (const text of CODE_SUGGESTIONS) expect(card).toContain(text);

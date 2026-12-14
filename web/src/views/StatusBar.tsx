@@ -2,6 +2,8 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
+import { modelName } from '../modelname';
+import { modelTip, rememberedModels } from '../modelpicker';
 import type { StatusLine } from '../store';
 
 /**
@@ -22,6 +24,8 @@ export function StatusBar({
   /** Opens the model picker; without it, the model shows only as a label. */
   onPickModel?: () => void;
 }): ReactNode {
+  // The short name, from the catalogue the page last read when it holds this model; the id is in the tooltip.
+  const name = modelName(status.model, rememberedModels()?.models);
   return (
     <div className="status">
       <Badge className="mode-badge" variant="neutral" label={status.mode} />
@@ -30,19 +34,15 @@ export function StatusBar({
           className="model composer-pick"
           variant="ghost"
           size="sm"
-          label={status.model}
+          label={name}
           // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
           isDisabled={status.busy}
-          tooltip={
-            status.busy
-              ? 'Wait for quail to finish, or stop the turn, to change the model.'
-              : 'Change the model (/model)'
-          }
+          tooltip={modelTip(status.model, { busy: status.busy })}
           onClick={onPickModel}
         />
       ) : (
         <Text type="supporting" className="model">
-          {status.model}
+          {name}
         </Text>
       )}
       {onToggleAuto ? (

@@ -495,7 +495,7 @@ describe('a long pick list, such as every OpenRouter model', () => {
         onPickModel: () => {},
       }),
     );
-    expect(html).toMatch(/<button[^>]*>.*?>openrouter\/qwen\/qwen3-coder<\/span>/);
-    expect(html).toContain('Change the model (/model)');
+    expect(html).toMatch(/<button[^>]*>.*?>Qwen 3 Coder<\/span>/);
+    expect(html).toContain('openrouter/qwen/qwen3-coder · Change the model (/model)');
   });
 });

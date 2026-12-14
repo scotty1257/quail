@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
+import { forgetModels, rememberModels } from '../web/src/modelpicker';
 import { HomePage } from '../web/src/views/Home';
 
 /**
@@ -117,6 +118,23 @@ describe('the home page', () => {
     const options = mode?.props.options as { label: string; description?: string }[];
     expect(options.map((o) => o.label)).toEqual(['Chat', 'Code', 'Work', 'Ask']);
     for (const option of options) expect(option.description, option.label).toMatch(/^[A-Z].+\.$/);
+  });
+
+  it("names the mode's model on the Model button by its short name, with its full id in the tooltip", () => {
+    const id = 'smoke/Ornith-1.5-35B-A3B';
+    rememberModels({
+      models: [{ id, label: id, lab: 'unknown', location: 'local', cost: 'free' }],
+      defaults: { chat: id },
+    });
+    try {
+      home();
+      const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
+      expect(footer).toContain('aria-label="Model: Ornith 1.5 35B-A3B"');
+      expect(footer).toMatch(/<span class="home-model-name">Ornith 1\.5 35B-A3B<\/span>/);
+      expect(footer).toContain(`${id} · Change the model (/model)`);
+    } finally {
+      forgetModels();
+    }
   });
 
   it('names no model on the Model button until the list has loaded', () => {

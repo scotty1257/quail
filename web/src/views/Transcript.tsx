@@ -25,6 +25,7 @@ import {
 } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { Markdown } from '../markdown';
+import { rememberedModels } from '../modelpicker';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame, useReducedMotion } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
@@ -277,7 +278,10 @@ function Rows({
 function finishedStats(drawing: Drawing, turnId: string): StatsView | undefined {
   const stats = drawing.stats?.[turnId];
   if (!stats || !turnFinished(stats)) return undefined;
-  return statsView(stats, drawing.turnModels?.[turnId], { first: turnId === drawing.firstTurn });
+  return statsView(stats, drawing.turnModels?.[turnId], {
+    first: turnId === drawing.firstTurn,
+    models: rememberedModels()?.models,
+  });
 }
 
 type Row = Block | ToolBlock[] | Activity;

@@ -11,7 +11,7 @@ import {
   type ModelLocation,
   modelLabs,
 } from '../../src/interaction/models';
-import { choiceName } from './modelname';
+import { choiceName, modelName } from './modelname';
 
 /** What `models.list` answers with. */
 export interface ModelList {
@@ -203,10 +203,25 @@ export function modelToOpen(
   return picked !== undefined && picked !== defaults?.[mode] ? picked : undefined;
 }
 
-/** What a model button shows: the model's label, its id when the list does not hold it, "Model" before it is known. */
-export function modelLabel(models: ModelChoice[] | undefined, id: string | undefined): string {
+/**
+ * What a model button shows: the model's short name (Ornith 1.5 35B-A3B for smoke/Ornith-1.5-35B-A3B), from its
+ * catalogue when `models` holds one for it, else read from the id (modelName); "Model" before it is known. The id
+ * goes in the button's tooltip (modelTip).
+ */
+export function modelLabel(models: readonly ModelChoice[] | undefined, id: string | undefined): string {
   if (!id) return 'Model';
-  return models?.find((m) => m.id === id)?.label ?? id;
+  return modelName(id, models);
+}
+
+/**
+ * A model button's tooltip: the model's full id, which its short name leaves out, then what pressing it does. While
+ * a turn runs the button is off, since /model waits for quail to finish, and the tooltip says what to do instead.
+ */
+export function modelTip(id: string | undefined, o: { busy?: boolean } = {}): string {
+  const does = o.busy
+    ? 'Wait for quail to finish, or stop the turn, to change the model.'
+    : 'Change the model (/model)';
+  return id ? `${id} · ${does}` : does;
 }
 
 /**

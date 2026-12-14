@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
+import { chosenModel, modelLabel, modelTip, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { useGreeting } from '../useGreeting';
 import { SuggestionChips } from './Brand';
@@ -239,6 +239,8 @@ export function HomePage({
         variant="ghost"
         size="sm"
         label={model ? `Model: ${modelName}` : 'Model'}
+        // The button shows the short name; the full id the model is routed on is here.
+        tooltip={modelTip(model)}
         endContent={<Icon icon="chevronDown" size="sm" />}
         onClick={() => setPickingModel(true)}
       >

@@ -18,6 +18,7 @@ import {
   modelFilter,
   modelLabel,
   modelsToShow,
+  modelTip,
   modelToOpen,
   moveCursor,
   NEVER_OPENED,
@@ -272,11 +273,22 @@ describe("home's model", () => {
     expect(modelToOpen('chat', undefined, OPUS.id)).toBe(OPUS.id);
   });
 
-  it("shows the model's label, its id when the list does not hold it, and a plain word before either is known", () => {
-    expect(modelLabel(MIXED, SONNET.id)).toBe(SONNET.label);
-    expect(modelLabel([{ ...SONNET, label: 'Claude Sonnet 4.5' }], SONNET.id)).toBe('Claude Sonnet 4.5');
-    expect(modelLabel(MIXED, 'local/custom')).toBe('local/custom');
+  it("shows the model's short name, read from its id or its catalogue, and a plain word before either is known", () => {
+    expect(modelLabel(undefined, 'smoke/Ornith-1.5-35B-A3B')).toBe('Ornith 1.5 35B-A3B');
+    expect(modelLabel(MIXED, SONNET.id)).toBe('Claude Sonnet 4.5');
+    expect(modelLabel([{ ...SONNET, name: 'Anthropic: Claude Sonnet 4.5 (beta)' }], SONNET.id)).toBe(
+      'Claude Sonnet 4.5 (beta)',
+    );
+    expect(modelLabel(MIXED, 'local/custom')).toBe('Custom');
     expect(modelLabel(undefined, undefined)).toBe('Model');
+  });
+
+  it("keeps the model's full id in the button's tooltip, before what pressing it does", () => {
+    expect(modelTip('smoke/Ornith-1.5-35B-A3B')).toBe('smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
+    expect(modelTip('smoke/Ornith-1.5-35B-A3B', { busy: true })).toBe(
+      'smoke/Ornith-1.5-35B-A3B · Wait for quail to finish, or stop the turn, to change the model.',
+    );
+    expect(modelTip(undefined)).toBe('Change the model (/model)');
   });
 });
 
@@ -378,29 +390,37 @@ describe("the picker's line for a screen reader", () => {
 });
 
 describe("the status line's model button", () => {
-  const bar = (busy: boolean) =>
+  const bar = (busy: boolean, model = 'local/a') =>
     renderToStaticMarkup(
       createElement(StatusBar, {
-        status: { mode: 'chat', model: 'local/a', auto: false, planMode: false, busy },
+        status: { mode: 'chat', model, auto: false, planMode: false, busy },
         onPickModel: () => {},
       }),
     );
 
+  it('names the model by its short name, with the full id in its tooltip', () => {
+    const html = bar(false, 'smoke/Ornith-1.5-35B-A3B');
+    expect(html).toMatch(/<button[^>]*>(?:(?!<\/button>).)*>Ornith 1\.5 35B-A3B</);
+    expect(html).toContain('smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
+    // The id is in the tooltip only, not on the button.
+    expect(html.match(/smoke\/Ornith/g)).toHaveLength(1);
+  });
+
   it('is off while a turn runs, since /model waits for quail to finish, and says what to do', () => {
     const html = bar(true);
-    expect(html).toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*local\/a/);
-    expect(html).toContain('Wait for quail to finish, or stop the turn, to change the model.');
+    expect(html).toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*>A</);
+    expect(html).toContain('local/a · Wait for quail to finish, or stop the turn, to change the model.');
     expect(html).not.toContain('Change the model (/model)');
   });
 
   it('is on when quail is idle', () => {
     const html = bar(false);
-    expect(html).not.toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*local\/a/);
-    expect(html).toContain('Change the model (/model)');
+    expect(html).not.toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*>A</);
+    expect(html).toContain('local/a · Change the model (/model)');
   });
 
   it("is a choice under the composer, drawn as home's pickers are", () => {
-    expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*>(?:(?!<\/button>).)*local\/a/);
+    expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*>(?:(?!<\/button>).)*>A</);
   });
 });
 

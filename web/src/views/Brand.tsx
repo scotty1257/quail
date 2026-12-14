@@ -1,6 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import {
   BookOpenText,
   Bug,
@@ -15,6 +16,8 @@ import {
   TextSearch,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { modelName } from '../modelname';
+import { rememberedModels } from '../modelpicker';
 import { HomeBird } from './HomeBird';
 
 /**
@@ -80,7 +83,8 @@ export function emptyLine(mode?: string): string {
  * What an empty conversation shows: the bird (its egg spins in the corner of the chat area), the version, then mode
  * and model, then the folder (each left out when unknown; the folder is cut from the start because its end says
  * which project), a line saying what to do, and the suggested prompts (both follow the mode). The terminal's header
- * card, redrawn for a browser.
+ * card, redrawn for a browser. The model is named as the model buttons name it, with the id it is routed on in its
+ * tooltip.
  */
 export function EmptyConversation({
   version,
@@ -95,12 +99,18 @@ export function EmptyConversation({
   cwd?: string;
   onPick: (text: string) => void;
 }): ReactNode {
-  const facts = [mode, model].filter(Boolean).join(' · ');
   return (
     <div className="empty-conversation">
       <HomeBird />
       <Text type="large">{version ? `Quail v${version}` : 'Quail'}</Text>
-      {facts && <Text type="supporting">{facts}</Text>}
+      {(mode || model) && (
+        <Text type="supporting">
+          {mode}
+          {mode && model && ' · '}
+          {/* Words alone, so Astryx makes them a tab stop: the keyboard reaches the tooltip too. */}
+          {model && <Tooltip content={model}>{modelName(model, rememberedModels()?.models)}</Tooltip>}
+        </Text>
+      )}
       {cwd && (
         <Text type="supporting" className="empty-folder">
           <bdi>{cwd}</bdi>
