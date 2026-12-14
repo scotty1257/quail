@@ -103,6 +103,21 @@ describe('the home page', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
+  it('hands the Mode menu each mode with the line that says what it may do', () => {
+    home();
+    /** The elements in the footer's tree, without rendering any component. */
+    const nodes = (node: unknown): { props: Record<string, unknown> }[] => {
+      if (Array.isArray(node)) return node.flatMap(nodes);
+      if (!node || typeof node !== 'object' || !('props' in node)) return [];
+      const el = node as { props: Record<string, unknown> };
+      return [el, ...nodes(el.props.children)];
+    };
+    const mode = nodes(seen.composer?.footer).find((n) => n.props.label === 'Mode');
+    const options = mode?.props.options as { label: string; description?: string }[];
+    expect(options.map((o) => o.label)).toEqual(['Chat', 'Code', 'Work', 'Ask']);
+    for (const option of options) expect(option.description, option.label).toMatch(/^[A-Z].+\.$/);
+  });
+
   it('names no model on the Model button until the list has loaded', () => {
     home();
     const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));

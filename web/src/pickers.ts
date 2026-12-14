@@ -3,12 +3,15 @@
 /** A conversation's kind, as the Mode picker offers it. */
 export type Mode = 'chat' | 'code' | 'work' | 'ask';
 
-/** The Mode picker's choices, in the order it lists them. */
-export const MODES: { value: Mode; label: string }[] = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'code', label: 'Code' },
-  { value: 'work', label: 'Work' },
-  { value: 'ask', label: 'Ask' },
+/**
+ * The Mode picker's choices, in the order it lists them. Each one's description is the muted line under its name in
+ * the menu: the modes differ in what quail may touch, which the names alone don't say.
+ */
+export const MODES: { value: Mode; label: string; description: string }[] = [
+  { value: 'chat', label: 'Chat', description: 'Talk things through; no files.' },
+  { value: 'code', label: 'Code', description: 'Edit files and run commands in a project.' },
+  { value: 'work', label: 'Work', description: 'Documents and research in a folder.' },
+  { value: 'ask', label: 'Ask', description: 'One answer, then done.' },
 ];
 
 /** Whether a value the engine sent names a mode the page knows; anything else is not shown as one. */

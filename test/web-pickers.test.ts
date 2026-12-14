@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pickMode, projectFor, showsProject } from '../web/src/pickers';
+import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';
 
 describe("home's pickers", () => {
   it('offers a project for Code and Work: a chat and a question have none', () => {
@@ -25,5 +25,14 @@ describe("home's pickers", () => {
   it("clears it on the way back to Chat or Ask, so the conversation opens in the server's first folder", () => {
     expect(pickMode({ mode: 'code', project: '/srv/quail' }, 'chat')).toEqual({ mode: 'chat', project: '' });
     expect(pickMode({ mode: 'code', project: '/srv/quail' }, 'ask')).toEqual({ mode: 'ask', project: '' });
+  });
+
+  it('says under each choice in the Mode menu what that mode may do', () => {
+    expect(MODES.map((m) => [m.label, m.description])).toEqual([
+      ['Chat', 'Talk things through; no files.'],
+      ['Code', 'Edit files and run commands in a project.'],
+      ['Work', 'Documents and research in a folder.'],
+      ['Ask', 'One answer, then done.'],
+    ]);
   });
 });

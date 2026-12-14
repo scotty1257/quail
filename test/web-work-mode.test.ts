@@ -32,7 +32,7 @@ const never = (() => new Promise(() => {})) as never;
 
 describe("home's pickers, for Work", () => {
   it('lists Work in the Mode picker, between Code and Ask', () => {
-    expect(MODES).toEqual([
+    expect(MODES.map(({ value, label }) => ({ value, label }))).toEqual([
       { value: 'chat', label: 'Chat' },
       { value: 'code', label: 'Code' },
       { value: 'work', label: 'Work' },
