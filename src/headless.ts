@@ -9,6 +9,7 @@ import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
 import { takeDbRecovery } from './store/db';
 import { theme } from './style';
+import type { ToolResult } from './tools/registry';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';
@@ -50,6 +51,27 @@ async function withImages(session: Session, prompt: string): Promise<{ text: str
   return { text: att.text, ...(att.images.length ? { images: att.images } : {}) };
 }
 
+/** `warning: true` beside `is_error` when the call did its job but a check after it failed; nothing otherwise. */
+const warningJson = (result: ToolResult) => (result.warning ? { warning: true } : {});
+
+/** One finished tool call in the --output-format json result's `tool_calls`. */
+export function toolCallJson(ev: Extract<AgentEvent, { type: 'tool_end' }>): Record<string, unknown> {
+  return {
+    name: ev.name,
+    label: ev.label,
+    is_error: !!ev.result.isError,
+    ...warningJson(ev.result),
+    summary: ev.result.summary,
+    ms: ev.ms,
+  };
+}
+
+/**
+ * A notice as text mode writes it to stderr: a dot for a routine step quail took on its own (`tone: 'info'`), the
+ * warning triangle for anything else.
+ */
+export const noticeLine = (ev: { text: string; tone?: 'info' }) => `${ev.tone === 'info' ? '·' : '▲'} ${ev.text}\n`;
+
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
   switch (ev.type) {
@@ -79,6 +101,7 @@ export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
         name: ev.name,
         label: ev.label,
         is_error: !!ev.result.isError,
+        ...warningJson(ev.result),
         summary: ev.result.summary,
         output: ev.result.output,
         ms: ev.ms,
@@ -184,13 +207,7 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
         outputTokens += ev.stats.evalTokens;
         lastText = '';
       } else if (ev.type === 'tool_end' && !ev.result.hidden) {
-        tools.push({
-          name: ev.name,
-          label: ev.label,
-          is_error: !!ev.result.isError,
-          summary: ev.result.summary,
-          ms: ev.ms,
-        });
+        tools.push(toolCallJson(ev));
         if (ev.name === 'exit_plan') {
           final = String(ev.result.display ?? final);
           continue;
@@ -211,7 +228,7 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       else if (ev.type === 'notice') {
         // A notice that ends the turn is the run's failure: the step limit, an empty reply or a stalled model.
         if (ev.ends) endedBy(ev.text);
-        else err(`▲ ${ev.text}\n`);
+        else err(noticeLine(ev));
       }
     }
   } catch (e) {
