@@ -11,10 +11,11 @@ export type BirdSize = 'sm' | 'md';
 
 /**
  * The small pixel quail at one of two whole-multiple sizes, so its edges stay hard. It is decoration (the name next to it
- * says what it is), so it is hidden from screen readers. The sizes live in the Frame section of app.css.
+ * says what it is), so it is hidden from screen readers. The sizes live in the Frame section of app.css. With
+ * `pecking` the head bobs, to show the conversation on screen is working.
  */
-export function Bird({ size = 'sm' }: { size?: BirdSize }): ReactNode {
-  return <Sprite className={`bird-${size}`} />;
+export function Bird({ size = 'sm', pecking = false }: { size?: BirdSize; pecking?: boolean }): ReactNode {
+  return <Sprite className={pecking ? `bird-${size} bird-pecking` : `bird-${size}`} />;
 }
 
 /**

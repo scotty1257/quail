@@ -61,11 +61,12 @@ const headingBirdSize = (mode: SideNavRenderMode, collapsed: boolean): BirdSize 
  * The sidebar's heading: the bird and the name, linking home. SideNav draws its header in three places (the wide
  * sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
  * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
- * In the collapsed rail Astryx shows the bird alone, still linking home, with the name as its label.
+ * In the collapsed rail Astryx shows the bird alone, still linking home, with the name as its label. While `working`
+ * (the open conversation is busy) the bird pecks.
  */
-export function ShellHeading({ title }: { title?: string }): ReactNode {
+export function ShellHeading({ title, working = false }: { title?: string; working?: boolean }): ReactNode {
   const mode = useSideNavRenderMode();
-  const bird = <Bird size={headingBirdSize(mode, useSideNavCollapse().isCollapsed)} />;
+  const bird = <Bird size={headingBirdSize(mode, useSideNavCollapse().isCollapsed)} pecking={working} />;
   const heading = <SideNavHeading heading="Quail" headingHref="/" icon={bird} className="shell-heading" />;
   if (mode !== 'topbar' || !title) return heading;
   return (
@@ -287,6 +288,7 @@ export function Shell({
   recent,
   currentId,
   title,
+  working = false,
   client = 'browser',
   onSignOut,
   children,
@@ -303,12 +305,14 @@ export function Shell({
   currentId?: string;
   /** The open conversation's title, shown in the top bar on a phone. */
   title?: string;
+  /** The open conversation is busy: the heading's bird pecks. */
+  working?: boolean;
   children: ReactNode;
 }): ReactNode {
   const sidebar = useCollapsible('sidebar');
   const nav = (
     <SideNav
-      header={<ShellHeading title={title} />}
+      header={<ShellHeading title={title} working={working} />}
       footer={<ShellFoot current={current} client={client} onSignOut={onSignOut} />}
       collapsible={sidebar}
     >

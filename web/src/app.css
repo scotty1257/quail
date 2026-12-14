@@ -1903,7 +1903,8 @@ button.row-title:disabled {
 }
 
 /*
- * The hop: up two art pixels and down again, a whole art pixel at a time, as a sprite moves. Only the transform
+ * The hop: up two art pixels and down again over five equal holds, a whole art pixel at a time, as a sprite moves.
+ * steps(1) holds each keyframe's value until the next, so no frame sits between two art pixels. Only the transform
  * changes, so nothing under the bird shifts.
  */
 @keyframes quail-hop {
@@ -1913,17 +1914,18 @@ button.row-title:disabled {
   }
 
   20%,
-  70% {
+  80% {
     transform: translateY(calc(var(--quail-pixel) * -1));
   }
 
-  35% {
+  40%,
+  60% {
     transform: translateY(calc(var(--quail-pixel) * -2));
   }
 }
 
 .home-bird-hop .pixel-quail {
-  animation: quail-hop var(--duration-medium) step-end;
+  animation: quail-hop var(--quail-hop) steps(1);
 }
 
 /*
@@ -1985,8 +1987,34 @@ button.row-title:disabled {
   rotate: 45deg;
 }
 
+/*
+ * The pecking bird: while the conversation on screen works, the head (the sprite's rows 0 to 8) drops two art pixels
+ * twice and rests, in whole jumps. The offset is in the SVG's own units, so it stays crisp at every bird size.
+ */
+@keyframes quail-peck {
+  0%,
+  16%,
+  32%,
+  100% {
+    transform: translateY(0);
+  }
+
+  8%,
+  24% {
+    transform: translateY(var(--quail-peck-drop));
+  }
+}
+
+.bird-pecking .sprite-head {
+  animation: quail-peck var(--quail-peck) steps(1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-bird-hop .pixel-quail {
+    animation: none;
+  }
+
+  .bird-pecking .sprite-head {
     animation: none;
   }
 

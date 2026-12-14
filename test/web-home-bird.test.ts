@@ -100,7 +100,7 @@ describe("home's bird", () => {
     expect(frames).toMatch(/transform:\s*translateY\(calc\(var\(--quail-pixel\) \* -2\)\)/);
     // Only the transform moves: nothing in the layout shifts under the greeting.
     expect(frames.replace(/transform:[^;]+;/g, '')).not.toMatch(/[\w-]+:\s*[^;{}]+;/);
-    expect(declared('.home-bird-hop .pixel-quail', 'animation')).toMatch(/^quail-hop var\(--duration-/);
+    expect(declared('.home-bird-hop .pixel-quail', 'animation')).toMatch(/^quail-hop var\(--quail-hop/);
     const still = [...CSS.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?\n)\}/g)]
       .map((m) => m[1])
       .join('');

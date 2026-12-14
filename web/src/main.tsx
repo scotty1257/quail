@@ -102,6 +102,11 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
+  // The heading's bird pecks while the conversation on screen works; with none open it rests.
+  const working = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (openId ? (conversations.get(openId)?.status.busy ?? false) : false),
+  );
   const [saved, setSaved] = useState<SavedConversation[]>([]);
   // Counts the renames and deletes made on the Conversations page, which the rail's list must follow.
   const [savedEdits, setSavedEdits] = useState(0);
@@ -207,6 +212,7 @@ function App() {
       error={error}
       recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
+      working={working}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}

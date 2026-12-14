@@ -212,6 +212,11 @@
   --quail-menu-shut: 120ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
+  /* Home's bird hops in five whole steps. The working bird pecks every 1.6s, dropping its head two art pixels; an
+     art pixel is one unit of the sprite's own 20 by 16 grid, so 2px here is 2 art pixels at every bird size. */
+  --quail-hop: 520ms;
+  --quail-peck: 1.6s;
+  --quail-peck-drop: 2px;
   /* An approval's pick blinks twice over this, a whole step at a time, before the answers fold. */
   --quail-blink: 440ms;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
