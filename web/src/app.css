@@ -2562,8 +2562,8 @@ button.row-title:disabled {
 }
 
 /*
- * A line quail adds to the conversation, in the terminal's colours: a notice (every one today) is a warning, in the
- * warning colour with its triangle; compaction and a switch of model are information, in the supporting colour.
+ * A line quail adds to the conversation, in the terminal's colours: a warning (a notice, a switch of model) in the
+ * warning colour with its triangle; information (a notice about a routine step, a compaction) in the supporting colour.
  */
 .system-line-warn {
   color: var(--color-text-warning);

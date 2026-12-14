@@ -711,21 +711,28 @@ describe('tool rows, plan steps and thinking', () => {
 
   /** A system line as the transcript draws it: on the rows' grid, its mark in the mark slot. */
   const line = (tone: string, mark: string, text: string) =>
-    `<p class="mark-line system-line system-line-${tone}"><span class="chevron-slot" aria-hidden="true"></span>` +
+    `<p class="mark-line system-line-${tone}"><span class="chevron-slot" aria-hidden="true"></span>` +
     `<span class="mark-slot" aria-hidden="true">${mark}</span><span class="mark-line-text">${text}</span></p>`;
 
   it('draws a notice as the terminal does, a warning line with its ▲, not a centred system message', () => {
     // Centred and grey, "the reply hit the token limit, so it wasn't run" looked like "Remembered 2 things".
-    const out = render([FIXTURES.notice]);
+    const limit = 'The reply hit the 8192-token limit before its tool call was complete, so the call was not run.';
+    const out = render([{ ...FIXTURES.notice, text: limit } as Block]);
     expect(out).not.toContain('astryx-chat-system-message');
-    expect(out).toContain(line('warn', '▲', 'Remembered 2 things about you.'));
+    expect(out).toContain(line('warn', '▲', limit));
   });
 
-  it("draws compaction and a switch of model as quiet lines with the terminal's info mark", () => {
+  it("draws a notice about one of quail's routine steps as a quiet line with the terminal's info mark", () => {
+    const out = render([{ ...FIXTURES.notice, tone: 'info' } as Block]);
+    expect(out).toContain(line('info', '·', 'Remembered 2 things about you.'));
+    expect(out).not.toContain('▲');
+  });
+
+  it('draws compaction as information and a switch of model as a warning, as the terminal does', () => {
     const out = render([FIXTURES.compaction, FIXTURES.escalation]);
     expect(out).not.toContain('astryx-chat-system-message');
     expect(out).toContain(line('info', '·', 'Summarised the earlier conversation. The context was 87% full.'));
-    expect(out).toContain(line('info', '·', 'Switched from small to big: two failed edits.'));
+    expect(out).toContain(line('warn', '▲', 'Switched from small to big: two failed edits.'));
   });
 
   it('says how full the context was before a compaction as a share, as the terminal does', () => {

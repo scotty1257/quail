@@ -2288,12 +2288,11 @@ describe('the browser stylesheet', () => {
       expect(contrast(paintToken('color-text-success', theme, page), page)).toBeGreaterThanOrEqual(4.5);
     });
 
-    it('draws a notice in the warning colour and compaction or a switch of model in the supporting one', () => {
+    it('draws a warning line in the warning colour and an information line in the supporting one', () => {
       expect(declared('.system-line-warn', 'color')).toBe('var(--color-text-warning)');
       expect(declared('.system-line-info', 'color')).toBe('var(--color-text-secondary)');
       // They are rows now, left on the grid, not Astryx's centred system messages.
       expect(CSS).not.toContain('astryx-chat-system-message');
-      expect(declared('.system-line', 'text-align')).toBeUndefined();
     });
 
     it.each(THEMES)('reads both kinds of system line on the page (%s)', (theme) => {

@@ -670,11 +670,11 @@ function BlockView({
         </ul>
       );
     case 'notice':
-      return <SystemLine tone="warn">{block.text}</SystemLine>;
+      return <SystemLine tone={block.tone ?? 'warn'}>{block.text}</SystemLine>;
     case 'compaction':
       return <SystemLine tone="info">{compactionLine(block.state, block.before)}</SystemLine>;
     case 'escalation':
-      return <SystemLine tone="info">{`Switched from ${block.from} to ${block.to}: ${block.reason}.`}</SystemLine>;
+      return <SystemLine tone="warn">{`Switched from ${block.from} to ${block.to}: ${block.reason}.`}</SystemLine>;
     case 'approval':
       return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} />;
     case 'tool':
@@ -683,8 +683,9 @@ function BlockView({
 }
 
 /**
- * How a system line reads, with the terminal's mark for each (src/ui/components.tsx Notice): a warning, which every
- * notice is today as the terminal draws it, or plain information, which compaction and a switch of model are.
+ * How a system line reads, with the terminal's mark and colour for each (src/ui/components.tsx Notice), as the
+ * terminal draws the same events (src/ui/turn.tsx): a warning, which a notice is unless the engine marks it as
+ * information and a switch of model always is, or information, which a routine notice and a compaction are.
  */
 type LineTone = 'warn' | 'info';
 
@@ -697,7 +698,7 @@ const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·' };
  */
 function SystemLine({ tone, children }: { tone: LineTone; children: string }): ReactNode {
   return (
-    <p className={`mark-line system-line system-line-${tone}`}>
+    <p className={`mark-line system-line-${tone}`}>
       <span className="chevron-slot" aria-hidden="true" />
       <span className="mark-slot" aria-hidden="true">
         {LINE_MARK[tone]}
