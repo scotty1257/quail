@@ -192,7 +192,7 @@ function ModelRows({
             {LOCATIONS.map((l) => (
               <ToggleButton
                 key={l.value}
-                className="pix-l"
+                className="chip"
                 size="sm"
                 label={l.label}
                 isPressed={filter.location === l.value}

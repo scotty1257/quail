@@ -156,8 +156,7 @@ export function Suggestions({
 
 /**
  * Home's suggestions: one row of chips that wraps, today's briefing first, then the mode's prompts. A chip is a
- * secondary button cut at the large pixel corner (Covey's chip), led by a small muted icon that is decoration, so each
- * is named by its words. The briefing opens a chat of its own (`onBriefing`); a prompt hands its text to `onPick` and
+ * secondary button (Covey's chip), led by a small muted icon that is decoration, so each is named by its words. The briefing opens a chat of its own (`onBriefing`); a prompt hands its text to `onPick` and
  * nothing is sent.
  */
 export function SuggestionChips({
@@ -181,7 +180,6 @@ export function SuggestionChips({
       {chips.map(({ text, Glyph, press }) => (
         <li key={text}>
           <Button
-            className="pix-l"
             variant="secondary"
             label={text}
             icon={<Glyph className="suggestion-icon" aria-hidden />}

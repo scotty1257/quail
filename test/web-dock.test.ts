@@ -185,7 +185,7 @@ describe('the composer markup', () => {
     expect(label, html).not.toBeNull();
     expect(html).toContain(`<ul class="queued-list" aria-labelledby="${label?.[1]}">`);
     for (const text of ['first', 'second']) {
-      expect(html).toMatch(new RegExp(`<button type="button" class="queued-edit pix-s"[^>]*>${text}</button>`));
+      expect(html).toMatch(new RegExp(`<button type="button" class="queued-edit"[^>]*>${text}</button>`));
     }
     expect(
       html.match(/<button [^>]*class="[^"]*\bqueued-remove\b[^"]*"[^>]*aria-label="Remove from the queue"/g),

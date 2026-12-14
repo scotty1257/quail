@@ -677,7 +677,7 @@ describe('rows on the Conversations and Projects pages', () => {
     expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
     expect(out).toContain('The last token was dropped at the end of the file.');
     expect(out).toContain(
-      `<span class="session-mode pix-s" data-mode="code">Code</span><span>site, ${timeOfDay(session.updated)}</span>`,
+      `<span class="session-mode" data-mode="code">Code</span><span>site, ${timeOfDay(session.updated)}</span>`,
     );
     expect(item({ session: { ...session, description: undefined } })).not.toContain('session-description');
     expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
@@ -919,8 +919,8 @@ describe('the sessions page', () => {
     expect(out).toContain('Project');
     expect(out).toContain('Clear filters');
     expect(badNesting(out)).toEqual([]);
-    // A chip is cut at the large pixel corner, which its fill hangs on.
-    expect(out.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(3);
+    // A toggle chip carries the chip class, which its fill hangs on.
+    expect(out.match(/<button[^>]*class="[^"]*\bchip\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(3);
     // One mode, one folder and nothing pressed: only the box.
     const plain = html(
       createElement(SessionFilters, {

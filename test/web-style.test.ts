@@ -295,42 +295,6 @@ function declaredWhere(selector: string, property: string): { at: string; value:
 /** The at-rule that holds the motion keeping a shutting layer on top: only a browser that can move overlay keeps it. */
 const MOVES_OVERLAY = '@supports (overlay: auto)';
 
-/** A custom property declared in astryx.css on `selector` itself (not on the theme block), whitespace collapsed. */
-function hostValue(selector: string, name: string): string | undefined {
-  const value = rulesOf(ASTRYX)
-    .filter((r) => r.selectors.includes(selector))
-    .flatMap((r) => decls(r.body))
-    .find(([p]) => p === name)?.[1];
-  return value === undefined ? undefined : normalized(value);
-}
-
-/** A polygon()'s points, each as its x and its y. */
-function polygonPoints(polygon: string): [string, string][] {
-  const points: string[] = [];
-  let depth = 0;
-  let point = '';
-  for (const ch of polygon.replace(/^polygon\(/, '').replace(/\)$/, '')) {
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
-    if (ch === ',' && depth === 0) {
-      points.push(point.trim());
-      point = '';
-    } else point += ch;
-  }
-  points.push(point.trim());
-  return points.map((p) => {
-    const m = p.match(/^(calc\((?:[^()]|\([^()]*\))*\)|\S+)\s+(.+)$/);
-    if (!m) throw new Error(`not an x and a y: ${p}`);
-    return [m[1], m[2]];
-  });
-}
-
-/** A -hit corner polygon where no insets are written (a mouse, or an element that is not a control): the box's own. */
-const withoutInsets = (polygon: string) =>
-  polygon
-    .replace(/calc\(var\(--astryx-hit-inset-(?:left|top), 0px\) \* -1\)/g, '0')
-    .replace(/calc\(100% \+ var\(--astryx-hit-inset-(?:right|bottom), 0px\)\)/g, '100%');
-
 /** The media query that turns motion off. A rule counts as its override only directly in it: no other query, no nesting. */
 const REDUCE_MOTION = '@media (prefers-reduced-motion: reduce)';
 
@@ -366,33 +330,6 @@ function unstoppedMotion(css: string): { moving: number; unstopped: string[] } {
   return { moving, unstopped };
 }
 
-/** Pixel controls that never take the focus themselves, and the part of them that does, which is ringed for them. */
-const FOCUSED_BY: Record<string, string> = {
-  '.astryx-segmented-control': '.astryx-segmented-control-item',
-  // The approval's list is one tab stop, its selected answer, and the focus moves with the bar inside it.
-  '.approval-answers': '.approval-answers [aria-selected="true"]',
-};
-
-/**
- * Pixel controls that have the accent fill whenever they have the focus. An accent ring would not show on them, so
- * theirs is drawn in the colour that goes on the accent, as on a primary button.
- */
-const ACCENT_FILLED = ['.approval-answers [aria-selected="true"]', '.view3d-slider .astryx-slider-thumb'];
-
-/**
- * Pixel rows that never take the focus at all, and the composer's menu that holds only such rows: the arrows move a
- * highlight while the focus stays on the button or the box that opened the list (a Selector, and the composer's
- * message box, name the highlighted row with aria-activedescendant), so the highlight is the mark.
- */
-const MARKED_BY_HIGHLIGHT = ['.astryx-selector-option-row', '.menu', '.menu-option'];
-
-/**
- * Pixel surfaces that hold controls and never take the focus: the model picker's surface is a box inside its dialog,
- * and the focus goes to the controls in it, each ringed as its own (the rows, the chips, the buttons) or holding words
- * and keeping Astryx's ring (the filter box).
- */
-const HOLDS_CONTROLS = ['.model-dialog > div'];
-
 /** A rule body's declarations, as [property, value] pairs. */
 const decls = (body: string): [string, string][] =>
   [...body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2].trim()]);
@@ -401,42 +338,44 @@ const decls = (body: string): [string, string][] =>
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * The selectors that get stepped pixel corners: everything you press or choose (Covey's shape rule). Each has a rule
- * that clips it to one of the three polygons, and a focus ring drawn inside the corners. Tasks that give another
- * control pixel corners add its selector here.
+ * Astryx's controls that quail once cut to stepped pixel corners. Each keeps the rounded corners Astryx draws from the
+ * radius tokens, and its own focus outline: no rule of quail's clips, squares or re-rings it.
  */
-const PIXEL_SELECTORS: string[] = [
+const ASTRYX_ROUNDED: string[] = [
   '.astryx-button',
   '.astryx-switch',
-  '.pix-l',
-  '.pix-m',
-  '.pix-s',
-  '.astryx-segmented-control',
-  '.astryx-segmented-control-item',
+  '.astryx-switch-thumb',
   '.astryx-checkbox-indicator',
-  '.attachment-remove::before',
-  // The choices under the composer: home's Model, Mode and Project, and a conversation's model.
-  '.composer-pick',
-  // The selected row of the sidebar and of Settings' section list.
-  '.astryx-side-nav-item[data-selected]',
-  '.settings-nav-item[aria-current]',
-  // Menus and popovers, and the rows in them that the highlight moves between.
+  '.astryx-segmented-control',
+  '.astryx-segmented-control::before',
+  '.astryx-segmented-control-item',
   '.astryx-popover',
-  '.menu',
   '.astryx-dropdown-menu-item',
   '.astryx-selector-option-row',
-  '.menu-option',
-  '.model-rows .astryx-list-item',
-  // The model picker, which Covey draws as a popover: its surface, inside the dialog that casts its shadow.
-  '.model-dialog > div',
-  // The approval's numbered answers, and the bar: the selected answer's fill.
-  '.approval-answers',
-  '.approval-answers [aria-selected="true"]',
-  // The 3D viewer's clip slider's thumb (its track is square).
+  '.astryx-side-nav-item[data-selected]',
+  '.astryx-status-dot',
   '.view3d-slider .astryx-slider-thumb',
-  // A turn's stats in the row under its answer, which open to its details.
-  '.turn-stats-toggle',
+  '.view3d-slider .astryx-slider-track',
 ];
+
+/** quail's own controls and surfaces, each with the radius token it is rounded by: the tokens Astryx's own read. */
+const QUAIL_ROUNDED: Record<string, string> = {
+  '.astryx-checkbox-indicator': 'var(--radius-inner)',
+  '.astryx-checkbox-indicator::before': 'calc(var(--radius-inner) - var(--spacing-0-5))',
+  '.settings-nav-item': 'var(--radius-element)',
+  '.composer-pick': 'var(--radius-element)',
+  '.menu': 'var(--radius-container)',
+  '.menu-option': 'var(--radius-element)',
+  '.model-rows .astryx-list-item': 'var(--radius-element)',
+  '.model-dialog': 'var(--radius-container)',
+  '.model-dialog > div': 'var(--radius-container)',
+  '.approval-answers [role="option"]': 'var(--radius-element)',
+  '.turn-stats-toggle': 'var(--radius-inner)',
+  '.queued-edit': 'var(--radius-inner)',
+  '.session-mode': 'var(--radius-inner)',
+  'button.talk-speaking': 'var(--radius-element)',
+  '.attachment-remove::before': 'var(--radius-inner)',
+};
 
 describe("the stylesheet tests' own readers", () => {
   it('read rules inside @media and @supports in order, and refuse an at-rule they would not read inside', () => {
@@ -715,13 +654,19 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it('rings its focus inside its corners in on-danger, as a primary button is ringed in on-accent', () => {
-      // An accent ring would not show on the fill: slate blue and danger red are within 1.1:1 of each other.
-      expect(declared(`${DESTRUCTIVE}:focus-visible`, 'box-shadow')).toBe(
-        'inset 0 0 0 var(--focus-outline-width) var(--color-on-error)',
-      );
+    it("keeps Astryx's focus outline, in danger, standing off the fill on the page where it shows", () => {
+      // A ring on the fill would not show. Astryx draws the outline 3px out from the button, on the page, in danger.
+      expect(declared(`${DESTRUCTIVE}:focus-visible`, 'box-shadow')).toBeUndefined();
+      expect(declared(`${DESTRUCTIVE}:focus-visible`, 'outline')).toBeUndefined();
+      expect(ASTRYX_CORE).toMatch(/--button-focus-offset:var\(--focus-outline-offset\)/);
+      expect(ASTRYX_CORE).toMatch(/--focus-outline-offset:3px/);
       for (const theme of THEMES) {
-        expect(contrast(token('color-on-error')[theme], token('color-error')[theme]), theme).toBeGreaterThanOrEqual(3);
+        for (const ground of ['color-background-body', 'color-background-surface']) {
+          expect(
+            contrast(token('color-error')[theme], token(ground)[theme]),
+            `${theme}: ${ground}`,
+          ).toBeGreaterThanOrEqual(3);
+        }
       }
     });
 
@@ -804,8 +749,8 @@ describe('the browser stylesheet', () => {
       .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
     expect(round).toEqual(['.shell-avatar']);
-    // Astryx draws a status dot as a disc; in Covey it is a square, a pixel.
-    expect(declared('.astryx-status-dot', 'border-radius')).toBe('0');
+    // Astryx draws a status dot as a disc, and quail leaves it one.
+    expect(declared('.astryx-status-dot', 'border-radius')).toBeUndefined();
     // A map legend's number and a badge hold words: round, at a tag's 6px.
     expect(declared('.map-legend-mark', 'border-radius')).toBe('var(--radius-inner)');
     expect(declared('.astryx-badge', 'border-radius')).toBe('var(--radius-inner)');
@@ -818,241 +763,85 @@ describe('the browser stylesheet', () => {
     expect(classes.some(pill)).toBe(true);
   });
 
-  it('gives every control you press or choose pixel corners, filled and unoutlined', () => {
-    // The three corners, copied from the Covey mockup (screens.html): its --pix (3px steps, 6px deep), its --pix-s
-    // (2px steps, 4px deep), and the single 2px notch of its tick box.
-    expect(themeValue('quail-pix-l')).toBe(
-      'polygon(0 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 3px, ' +
-        'calc(100% - 3px) 3px, calc(100% - 3px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), ' +
-        'calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%, 6px 100%, ' +
-        '6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0 calc(100% - 6px))',
-    );
-    expect(themeValue('quail-pix-m')).toBe(
-      'polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, ' +
-        'calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), ' +
-        'calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, ' +
-        '4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px))',
-    );
-    expect(themeValue('quail-pix-s')).toBe(
-      'polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), ' +
-        'calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px))',
-    );
+  it('rounds every control you press or choose: no pixel steps and no square corners', () => {
+    // The stepped corners were clip-path polygons; none is left in either sheet.
+    for (const sheet of [CSS, ASTRYX]) expect(sheet).not.toMatch(/--quail-pix-|polygon\(/);
+    // The only clips left are rectangles: the screen-reader text and the egg in the nest.
+    const clips = rulesOf(CSS).flatMap((r) => decls(r.body).filter(([p]) => p === 'clip-path'));
+    expect(clips.length).toBeGreaterThan(0);
+    for (const [, clip] of clips) expect(clip).toMatch(/^inset\(/);
+    // Astryx's controls keep the corners Astryx draws: quail neither clips nor squares them.
     const rules = rulesOf(CSS);
-    for (const selector of PIXEL_SELECTORS) {
-      const own = rules.filter((r) => r.selectors.includes(selector));
-      expect(
-        own.some((r) => /clip-path:\s*var\(--quail-pix-[lms](?:-hit)?\)/.test(r.body)),
-        `${selector} is clipped`,
-      ).toBe(true);
-      // A rounded fill would show inside the steps. A pseudo-element of quail's own has no radius to take off.
-      if (!selector.includes('::')) {
-        expect(
-          own.some((r) => /border-radius:\s*0;/.test(r.body)),
-          `${selector} is square under its corners`,
-        ).toBe(true);
-      }
-      // The steps would cut a border, or a hairline drawn as a shadow; the one shadow allowed is the focus ring, which
-      // is drawn inside them: in the accent, or in the words' colour on an accent or danger fill.
+    for (const selector of ASTRYX_ROUNDED) {
       for (const rule of rules.filter((r) => r.selectors.some((s) => naming(selector).test(s)))) {
         for (const [property, value] of decls(rule.body)) {
           const where = `${rule.selectors.join(', ')}: ${property}`;
-          if (/^border(?!.*radius)/.test(property)) expect(value, where).toMatch(/^(0|none)$/);
-          if (property === 'box-shadow') {
-            expect(value, where).toMatch(
-              /^(none|inset 0 0 0 var\(--focus-outline-width\) var\(--color-(accent|on-accent|on-error)\))$/,
-            );
-          }
+          expect(property, where).not.toBe('clip-path');
+          if (property === 'border-radius') expect(value, where).not.toBe('0');
         }
       }
     }
-  });
-
-  it("keeps a control's touch hit band whole on a phone: its corners reach out over the band", () => {
-    const core = (file: string) => readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist', file), 'utf8');
-    // Under a coarse pointer Astryx grows a button and a segmented choice to a 44px target with a band past its box,
-    // and writes how far the band reaches past each side on the control itself. A clip cuts hit-testing too.
-    const hitArea = core('utils/hitArea.js');
-    const SIDES = ['top', 'right', 'bottom', 'left'];
-    for (const side of SIDES) expect(hitArea).toContain(`${side}: '--astryx-hit-inset-${side}'`);
-    for (const host of ['Button/Button.js', 'SegmentedControl/SegmentedControlItem.js', 'List/ListItem.js']) {
-      expect(core(host), host).toContain('touchHitAreaStyles.layer');
+    // quail's own take the radius tokens Astryx's read.
+    for (const [selector, radius] of Object.entries(QUAIL_ROUNDED)) {
+      expect(declaredAtTop(selector, 'border-radius'), selector).toBe(radius);
     }
-    // The -hit corners are declared on the controls, not on the theme: a custom property resolves var() where it is
-    // declared, so on the theme the insets would read as none.
-    const hosts = [
-      '.astryx-button',
-      '.astryx-segmented-control-item',
-      '.pix-l',
-      '.pix-m',
-      '.pix-s',
-      '.composer-pick',
-      '.model-rows .astryx-list-item',
-      '.view3d-slider .astryx-slider-thumb',
-    ];
-    for (const size of ['l', 'm', 's']) {
-      const name = `--quail-pix-${size}-hit`;
-      expect(themeValue(name.slice(2)), `${name} is not on the theme`).toBeUndefined();
-      for (const host of hosts) expect(hostValue(host, name), `${name} on ${host}`).toBeDefined();
-      const polygon = hostValue('.astryx-button', name) ?? '';
-      // Every side's inset, each with a length fallback: a bare 0 in calc() would void the whole clip.
-      for (const side of SIDES) expect(polygon, name).toContain(`var(--astryx-hit-inset-${side}, 0px)`);
-      expect(polygon.match(/var\(--astryx-hit-inset-[a-z]+\b(?!, 0px\))/g), name).toBeNull();
-      // Each inset moves its own edge: left and right in x, top and bottom in y.
-      for (const [x, y] of polygonPoints(polygon)) {
-        expect(x, `${name}: ${x} ${y}`).not.toMatch(/top|bottom/);
-        expect(y, `${name}: ${x} ${y}`).not.toMatch(/left|right/);
-      }
-      // With no insets the corners are the plain ones, so the steps stay at the box's corners.
-      expect(withoutInsets(polygon), name).toBe(themeValue(`quail-pix-${size}`));
-    }
-    // Those controls are clipped by them, and lose the outer shadow that would now show beside the box.
-    expect(declared('.astryx-button', 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    expect(declared('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    // A row of a List with something to do when pressed is a touch target too: the model picker's.
-    expect(declared('.model-rows .astryx-list-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    for (const size of ['l', 'm', 's'])
-      expect(declared(`.pix-${size}`, 'clip-path')).toBe(`var(--quail-pix-${size}-hit)`);
-    for (const selector of ['.astryx-button', '.astryx-segmented-control-item', '.astryx-segmented-control']) {
-      expect(declared(selector, 'box-shadow'), selector).toBe('none');
-    }
-    for (const host of ['.astryx-button', '.astryx-segmented-control-item']) {
-      for (const rule of rulesOf(CSS).filter((r) =>
-        r.selectors.some((s) => naming(host).test(s) && !s.includes('::')),
-      )) {
-        const clip = decls(rule.body).find(([p]) => p === 'clip-path')?.[1];
-        if (clip !== undefined) expect(clip, rule.selectors.join(', ')).toMatch(/^var\(--quail-pix-[lms]-hit\)$/);
-      }
-    }
-    // A segmented control's own clip would cut its choices' bands, and their insets are not on it: under a coarse
-    // pointer its straight edges reach out by the furthest a band can reach, half Astryx's 44px minimum target.
-    expect(hitArea).toContain('MIN_TOUCH_TARGET = 44');
-    expect(themeValue('quail-touch-reach')).toBe('22px');
-    const coarse = rulesOf(CSS).filter(
-      (r) =>
-        r.at.length === 1 &&
-        r.at[0] === '@media (pointer: coarse)' &&
-        r.selectors.includes('.astryx-segmented-control'),
-    );
-    expect(coarse.flatMap((r) => decls(r.body)).find(([p]) => p === 'clip-path')?.[1]).toBe('var(--quail-pix-l-reach)');
-    const reach = themeValue('quail-pix-l-reach') ?? '';
-    expect(
-      reach
-        .replace(/calc\(var\(--quail-touch-reach\) \* -1\)/g, '0')
-        .replace(/calc\(100% \+ var\(--quail-touch-reach\)\)/g, '100%'),
-    ).toBe(themeValue('quail-pix-l'));
-    expect(reach).toContain('--quail-touch-reach');
-  });
-
-  it("squares the 3D viewer's clip slider and gives its thumb the medium corners, keeping its touch band", () => {
-    const slider = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Slider/Slider.js'), 'utf8');
-    // Astryx's Slider: a thumb and a track with theme class names, each round (--radius-full), and the fill in a
-    // round clip with no class, drawn as the track's next sibling.
-    expect(slider).toContain("themeProps('slider-thumb'");
-    expect(slider).toContain("themeProps('slider-track'");
-    const afterTrack = slider.slice(slider.indexOf("themeProps('slider-track'"));
-    const sibling = afterTrack.slice(afterTrack.indexOf('_jsx("div"'), afterTrack.indexOf('styles.fillClip,'));
-    expect(sibling).toMatch(/^_jsx\("div", \{\s*"aria-hidden": "true",\s*\.\.\.stylex\.props\($/);
-    const round = (part: string) => {
-      const classes = [
-        ...(slider.match(new RegExp(`\\n  ${part}: \\{([^}]*)\\}`))?.[1] ?? '').matchAll(/: "([\w ]+)"/g),
-      ];
-      return classes
-        .flatMap((m) => m[1].split(' '))
-        .some((c) => new RegExp(`\\.${c}(?![\\w-])[^{]*\\{border-radius:var\\(--radius-full\\)\\}`).test(ASTRYX_CORE));
-    };
-    for (const part of ['thumb', 'track', 'fillClip']) expect(round(part), part).toBe(true);
-    const thumb = '.view3d-slider .astryx-slider-thumb';
-    expect(declared(thumb, 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    for (const part of [
-      '.view3d-slider .astryx-slider-track',
-      '.view3d-slider .astryx-slider-track + [aria-hidden="true"]',
-    ]) {
-      expect(declared(part, 'border-radius'), part).toBe('0');
-    }
-    // Under a finger the thumb's ::before reaches out by the insets the Slider writes on it as --_slider-hit-*, which
-    // are negative; the -hit corners read them as the reach past each side, so the clip keeps the band whole.
-    for (const [side, name] of [
-      ['top', 'top'],
-      ['bottom', 'bottom'],
-      ['left', 'start'],
-      ['right', 'end'],
-    ]) {
-      expect(slider).toContain(`'--_slider-hit-${name}'`);
-      expect(hostValue(thumb, `--astryx-hit-inset-${side}`), side).toBe(`calc(var(--_slider-hit-${name}, 0px) * -1)`);
+    // No view still asks for a pixel corner by class.
+    const views = join(ROOT, 'web', 'src', 'views');
+    for (const file of readdirSync(views).filter((f) => f.endsWith('.tsx'))) {
+      expect(readFileSync(join(views, file), 'utf8'), file).not.toMatch(/\bpix-[lms]\b/);
     }
   });
 
-  it('rings a focused pixel control inside its corners', () => {
-    const ring = /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-accent\)/;
-    const onAccentRing = /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-on-accent\)/;
-    const rules = rulesOf(CSS);
-    // The pixel classes and Astryx's button lose the outline, which the corners would cut, for a ring inside them.
-    const own = ['.pix-l', '.pix-m', '.pix-s', '.astryx-button'].map((s) => `${s}:focus-visible`);
-    const shared = rules.find((r) => own.every((s) => r.selectors.includes(s)));
-    expect(shared?.body).toMatch(ring);
-    expect(shared?.body).toMatch(/outline:\s*none/);
-    // Every pixel control has the ring, on itself or on the part of it that takes the focus, named as a whole: 2px
-    // wide, Astryx's own focus outline width (a literal length may not appear in app.css).
-    // A Selector keeps the focus on its button and names the highlighted row with aria-activedescendant, so a row
-    // never holds the focus and its highlight is what the keyboard moves.
-    const selectorSource = readFileSync(
-      join(ROOT, 'node_modules/@astryxdesign/core/dist/Selector/Selector.js'),
-      'utf8',
-    );
-    expect(selectorSource).toMatch(
-      /"aria-activedescendant": [^,]*highlightedIndex >= 0 \? getItemId\(highlightedIndex\)/,
-    );
-    // The row the keys moved to also has Astryx's focus outline, inside its box at the ring's width, which the
-    // corners cut as they cut the ring: so a keyboard reader still sees where the keys are.
-    expect(selectorSource).toContain('isKeyboardHighlighted && styles.itemKeyboardHighlighted');
-    const keyboardMark = selectorSource.match(/itemKeyboardHighlighted: \{([^}]*)\}/)?.[1] ?? '';
-    const markClasses = [...keyboardMark.matchAll(/: "([\w ]+)"/g)].flatMap((m) => m[1].split(' '));
-    const marked = new Map(
-      markClasses.flatMap((c) =>
-        [...ASTRYX_CORE.matchAll(new RegExp(`\\.${c}(?![\\w-])[^{]*\\{([^}]*)\\}`, 'g'))].flatMap((m) => decls(m[1])),
-      ),
-    );
-    expect(marked.get('outline-style')).toBe('var(--focus-outline-style)');
-    expect(marked.get('outline-width')).toBe('var(--focus-outline-width)');
-    expect(marked.get('outline-color')).toBe('var(--focus-outline-color)');
-    expect(marked.get('outline-offset')).toBe('calc(-1 * var(--focus-outline-width))');
-    // The picker's surface holds its controls, each of them ringed as a pixel control of its own.
-    for (const control of ['.model-rows .astryx-list-item', '.pix-l', '.astryx-button']) {
-      expect(PIXEL_SELECTORS, control).toContain(control);
-    }
-    const unfocused = [...MARKED_BY_HIGHLIGHT, ...HOLDS_CONTROLS];
-    for (const selector of PIXEL_SELECTORS.filter((s) => !unfocused.includes(s))) {
-      const target = FOCUSED_BY[selector] ?? selector;
-      if (target !== selector) expect(PIXEL_SELECTORS, `${selector} is focused by ${target}`).toContain(target);
-      const focused = rules.filter((r) =>
-        r.selectors.some((s) => s.includes(':focus-visible') && naming(target).test(s.replace(/:focus-visible/g, ''))),
+  it("leaves Astryx's controls their own focus outline, and rings quail's own inside their box", () => {
+    // Astryx draws its focus outline round its controls; quail no longer moves it inside them.
+    for (const selector of ASTRYX_ROUNDED) {
+      const focused = rulesOf(CSS).filter((r) =>
+        r.selectors.some((s) => s.includes(':focus-visible') && naming(selector).test(s)),
       );
       expect(
-        focused.some((r) => (ACCENT_FILLED.includes(target) ? onAccentRing : ring).test(r.body)),
-        `${selector} is ringed inside its corners`,
-      ).toBe(true);
+        focused.map((r) => r.selectors.join(', ')),
+        selector,
+      ).toEqual([]);
     }
-    expect(ASTRYX_CORE).toMatch(/--focus-outline-width:\s*2px/);
-    // An accent ring would not show on an accent fill, so there it is drawn in the colour that goes on the accent.
+    // quail's own controls are ringed inside their box at Astryx's outline width: a list's rows sit edge to edge,
+    // where a ring outside one would cross its neighbours.
     for (const selector of [
-      '.astryx-button[data-variant="primary"]:focus-visible',
-      ':focus-visible + .astryx-switch[data-checked]',
-      ':focus-visible + * > .astryx-checkbox-indicator[data-checked]::before',
-      ...ACCENT_FILLED.map((s) => `${s}:focus-visible`),
+      '.approval-answers [role="option"]:focus-visible',
+      '.queued-edit:focus-visible',
+      '.turn-stats-toggle:focus-visible',
+      '.composer-pick:focus-visible',
+      '.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible)',
+      '.attachment-remove:focus-visible::before',
     ]) {
       expect(declared(selector, 'box-shadow'), selector).toBe(
-        'inset 0 0 0 var(--focus-outline-width) var(--color-on-accent)',
+        'inset 0 0 0 var(--focus-outline-width) var(--color-accent)',
       );
     }
+    expect(ASTRYX_CORE).toMatch(/--focus-outline-width:\s*2px/);
+    // An accent ring would not show on the approval's bar, so there it is drawn in the colour that goes on the accent.
+    expect(declared('.approval-answers [aria-selected="true"]:focus-visible', 'box-shadow')).toBe(
+      'inset 0 0 0 var(--focus-outline-width) var(--color-on-accent)',
+    );
     for (const theme of THEMES) {
       expect(contrast(token('color-on-accent')[theme], token('color-accent')[theme]), theme).toBeGreaterThanOrEqual(3);
     }
   });
 
+  it('sets hover popups in the system font, apart from the page', () => {
+    // Astryx's Tooltip names the layer that holds its words by the theme class astryx-tooltip.
+    const tooltip = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Tooltip/useTooltip.js'), 'utf8');
+    expect(tooltip).toContain("className: themeProps('tooltip').className");
+    expect(declared('.astryx-tooltip', 'font-family')).toBe('var(--font-family-system)');
+    // The face installed with the system (SF Pro on a Mac): no file to fetch, and none of the page's own faces.
+    const system = themeValue('font-family-system') ?? '';
+    expect(system.split(',')[0].trim()).toBe('system-ui');
+    for (const face of ['Instrument Sans', 'Literata', 'JetBrains Mono']) expect(system).not.toContain(face);
+  });
+
   it('stops every animation and transition under Reduce Motion', () => {
     const { moving, unstopped } = unstoppedMotion(CSS);
     expect(unstopped).toEqual([]);
-    // The bird's hop, the bubble, the nest, the chevron, the thumbnails, and the pixel controls' own steps.
+    // The bird's hop, the bubble, the nest, the chevron, the thumbnails, and the controls' own moves.
     expect(moving).toBeGreaterThanOrEqual(10);
   });
 
@@ -1128,16 +917,16 @@ describe('the browser stylesheet', () => {
     });
   });
 
-  it('draws a switch as a pixel track whose square thumb glides across', () => {
-    expect(declared('.astryx-switch', 'clip-path')).toBe('var(--quail-pix-m)');
-    expect(declared('.astryx-switch-thumb', 'border-radius')).toBe('0');
+  it("draws a switch as Astryx's round track, whose round thumb glides across", () => {
+    expect(declared('.astryx-switch', 'clip-path')).toBeUndefined();
+    expect(declared('.astryx-switch-thumb', 'border-radius')).toBeUndefined();
     // Astryx moves the thumb by its transform as it grows it; these time that on the soft ease.
     expect(declared('.astryx-switch-thumb', 'transition-duration')).toBe('var(--quail-switch)');
     expect(declared('.astryx-switch-thumb', 'transition-timing-function')).toBe('var(--quail-ease-soft)');
     expect(themeValue('quail-switch')).toBe('140ms');
   });
 
-  it('lists queued messages under a small muted label, each a pixel-cornered row on one line, cut with …', () => {
+  it('lists queued messages under a small muted label, each a rounded row on one line, cut with …', () => {
     expect(declared('.queued-label', 'color')).toBe('var(--color-text-secondary)');
     expect(declared('.queued-label', 'font-size')).toBe('var(--font-size-sm)');
     expect(declared('.queued-edit', 'background-color')).toBe('var(--color-background-muted)');
@@ -1145,7 +934,8 @@ describe('the browser stylesheet', () => {
     expect(declared('.queued-edit', 'white-space')).toBe('nowrap');
     expect(declared('.queued-edit', 'min-width')).toBe('0');
     const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
-    expect(source).toContain('className="queued-edit pix-s"');
+    expect(source).toContain('className="queued-edit"');
+    expect(declared('.queued-edit', 'border-radius')).toBe('var(--radius-inner)');
   });
 
   it("labels the status line's auto switch in the muted type of the line's other words", () => {
@@ -1174,10 +964,16 @@ describe('the browser stylesheet', () => {
   });
 
   it("glides a segmented control's bar from choice to choice", () => {
-    expect(declaredAtTop('.astryx-segmented-control', 'clip-path')).toBe('var(--quail-pix-l)');
-    // The bar is the chosen item's own fill, and while it moves, the control's ::before, which copies that fill.
-    expect(declaredAtTop('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
-    expect(declaredAtTop('.astryx-segmented-control::before', 'clip-path')).toBe('var(--quail-pix-m)');
+    // The bar is the chosen item's own fill, and while it moves, the control's ::before, which copies that fill: both
+    // keep Astryx's rounded corners.
+    for (const part of [
+      '.astryx-segmented-control',
+      '.astryx-segmented-control-item',
+      '.astryx-segmented-control::before',
+    ]) {
+      expect(declaredAtTop(part, 'clip-path'), part).toBeUndefined();
+      expect(declaredAtTop(part, 'border-radius'), part).toBeUndefined();
+    }
     // Astryx times the bar's move by the item's own transition.
     expect(declared('.astryx-segmented-control-item', 'transition-duration')).toBe('var(--quail-snap)');
     expect(declared('.astryx-segmented-control-item', 'transition-timing-function')).toBe('var(--quail-ease-soft)');
@@ -1233,10 +1029,10 @@ describe('the browser stylesheet', () => {
     }
   });
 
-  it("draws the model picker as a popover: the large corner, the menus' shadow, and their snap", () => {
+  it("draws the model picker as a popover: a menu's rounded corners, the menus' shadow, and their snap", () => {
     const dialog = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Dialog/Dialog.js'), 'utf8');
     // Astryx's dialog is a native <dialog> with the picker's class, a surface with a box shadow, in the top layer;
-    // inside it is one box (around context providers that draw nothing), which fills it and takes its corners.
+    // inside it is one box (around context providers that draw nothing), which fills it and is rounded as it is.
     expect(dialog).toContain('return /*#__PURE__*/_jsx("dialog", {');
     expect(dialog).toMatch(/opensSettled && styles\.openSettled, xstyle\), className, style\)/);
     expect(dialog).toContain('const innerContent = /*#__PURE__*/_jsx("div", {');
@@ -1246,9 +1042,9 @@ describe('the browser stylesheet', () => {
     // The dialog is the wrapper, as nothing outside the top layer is drawn with it: clear, with the drop shadow.
     expect(declaredAtTop('.model-dialog', 'background-color')).toBe('transparent');
     expect(declaredAtTop('.model-dialog', 'box-shadow')).toBe('none');
-    expect(declaredAtTop('.model-dialog', 'border-radius')).toBe('0');
+    expect(declaredAtTop('.model-dialog', 'border-radius')).toBe('var(--radius-container)');
     expect(declaredAtTop('.model-dialog', 'filter')).toBe('var(--quail-popover-shadow)');
-    expect(declaredAtTop('.model-dialog > div', 'clip-path')).toBe('var(--quail-pix-l)');
+    expect(declaredAtTop('.model-dialog > div', 'border-radius')).toBe('var(--radius-container)');
     expect(declaredAtTop('.model-dialog > div', 'background-color')).toBe('var(--color-background-surface)');
     // It opens over --quail-snap on Astryx's own curve, and fades shut over --quail-menu-shut with the shade behind
     // it, kept on top only where the browser can move overlay: smoothly, since three steps over a dialog this size
@@ -1283,12 +1079,12 @@ describe('the browser stylesheet', () => {
     expect(contrast(token('color-text-accent')[theme], tag)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("casts a menu's shadow from a wrapper, since its corners would clip a box shadow", () => {
-    // The drop shadow of Covey's mockup (screens.html's model picker), which follows the stepped corners.
+  it("casts the menus' deeper shadow from a wrapper, which follows their rounded corners", () => {
+    // The drop shadow of Covey's mockup (screens.html's model picker), in place of Astryx's lighter box shadow.
     expect(themeValue('quail-popover-shadow')).toBe('drop-shadow(0 14px 26px rgb(0 0 0 / 0.28))');
     expect(declared('.astryx-popover', 'box-shadow')).toBe('none');
     expect(declared('[popover]:has(> .astryx-popover)', 'filter')).toBe('var(--quail-popover-shadow)');
-    // The composer's command menu is a card of quail's own, edged by a hairline the corners would cut.
+    // The composer's command menu is a card of quail's own, edged by that shadow and no hairline, as the others are.
     expect(declared('.menu', 'border')).toBe('0');
     expect(declared('.menu-lift', 'filter')).toBe('var(--quail-popover-shadow)');
   });
@@ -1369,7 +1165,7 @@ describe('the browser stylesheet', () => {
     }
     for (const highlight of [...following.map(([, h]) => h), ...chosen]) {
       expect(declared(highlight, 'background-color'), highlight).toBe('var(--color-overlay-pressed)');
-      // A hairline round the highlight would be cut by the corners.
+      // The fill alone marks the row: no hairline round it.
       expect(declared(highlight, 'box-shadow'), highlight).toBeUndefined();
     }
     // Astryx menus mark their highlighted row by the focus alone, a hovered row included.
@@ -1401,13 +1197,9 @@ describe('the browser stylesheet', () => {
       ).toBe(true);
   });
 
-  it('draws the choices under the composer as chips: the large corner, filled in the code colour', () => {
-    expect(declared('.composer-pick', 'clip-path')).toBe('var(--quail-pix-l-hit)');
+  it('draws the choices under the composer as chips: rounded as a button is, filled in the code colour', () => {
+    expect(declared('.composer-pick', 'border-radius')).toBe('var(--radius-element)');
     expect(declared('.composer-pick', 'background-color')).toBe('var(--color-background-muted)');
-    // A button is also an .astryx-button, whose medium corner comes earlier in the sheet and so gives way.
-    const at = (selector: string) =>
-      rulesOf(CSS).find((r) => r.selectors.includes(selector) && /clip-path/.test(r.body))?.offset ?? -1;
-    expect(at('.composer-pick')).toBeGreaterThan(at('.astryx-button'));
   });
 
   describe('the approval’s answers', () => {
@@ -1415,9 +1207,9 @@ describe('the browser stylesheet', () => {
     const bar = '.approval-answers [aria-selected="true"]';
 
     it('are a numbered list whose bar, in the accent, eases from answer to answer', () => {
-      // Every answer has the large corner, so the fill the bar leaves steps out inside it as the next steps in.
-      expect(declaredAtTop(answer, 'clip-path')).toBe('var(--quail-pix-l)');
-      expect(declaredAtTop(answer, 'border-radius')).toBe('0');
+      // Every answer is rounded as a button is, so the fill the bar leaves fades inside it as the next fades in.
+      expect(declaredAtTop(answer, 'clip-path')).toBeUndefined();
+      expect(declaredAtTop(answer, 'border-radius')).toBe('var(--radius-element)');
       expect(normalized(declaredAtTop(answer, 'transition') ?? '')).toBe(
         'background-color var(--quail-snap) var(--quail-ease-soft), color var(--quail-snap) var(--quail-ease-soft)',
       );
@@ -1489,10 +1281,14 @@ describe('the browser stylesheet', () => {
   });
 
   it('draws a tick box as a filled shape with a square inside, and its tick in two strokes', () => {
-    expect(declared('.astryx-checkbox-indicator', 'clip-path')).toBe('var(--quail-pix-s)');
+    expect(declared('.astryx-checkbox-indicator', 'border-radius')).toBe('var(--radius-inner)');
     expect(declared('.astryx-checkbox-indicator', 'background-color')).toBe('var(--color-icon-secondary)');
-    // The square inside stands in from the edge by the notch's 2px, so the notch's inner corner is the square's.
+    // The square inside stands in from the edge by 2px, an edge as wide as the focus outline, and is rounded by as much
+    // less, so the edge is even all the way round.
     expect(declared('.astryx-checkbox-indicator::before', 'inset')).toBe('var(--spacing-0-5)');
+    expect(declared('.astryx-checkbox-indicator::before', 'border-radius')).toBe(
+      'calc(var(--radius-inner) - var(--spacing-0-5))',
+    );
     expect(tokenPx('spacing-0-5')).toBe(2);
     expect(declared('.astryx-checkbox-indicator::before', 'background-color')).toBe('var(--color-background-surface)');
     expect(declared('.astryx-checkbox-indicator[data-checked]', 'background-color')).toBe('var(--color-accent)');
@@ -1963,8 +1759,6 @@ describe('the browser stylesheet', () => {
     // A long prompt on a phone gives way inside its chip rather than run past the column's edge.
     expect(declared('.suggestion-chips > li', 'max-width')).toBe('100%');
     expect(declared('.suggestion-chips .astryx-button', 'max-width')).toBe('100%');
-    // The chips are cut at the large corner by .pix-l, which is in the pixel selectors' list.
-    expect(PIXEL_SELECTORS).toContain('.pix-l');
   });
 
   it('draws the composer flat everywhere: a box a step up from the page, a hairline border and no shadow', () => {
@@ -1990,10 +1784,9 @@ describe('the browser stylesheet', () => {
     expect(declared(box, 'box-shadow')).toBe('none');
     expect(declared(box, 'outline')).toBe('none');
     expect(CSS).not.toMatch(/:has\(\.composer-text\):focus/);
-    // The controls inside the box still ring themselves under the keyboard: the plus, Send, the mic and the chips.
-    expect(declared('.astryx-button:focus-visible', 'box-shadow')).toBe(
-      'inset 0 0 0 var(--focus-outline-width) var(--color-accent)',
-    );
+    // The controls inside the box still ring themselves under the keyboard: the plus, Send and the mic with Astryx's
+    // own outline, which no rule of quail's takes away, and the chips inside their box.
+    expect(declared('.astryx-button:focus-visible', 'outline')).toBeUndefined();
     expect(declared('.composer-pick:focus-visible', 'box-shadow')).toBe(
       'inset 0 0 0 var(--focus-outline-width) var(--color-accent)',
     );
@@ -3335,7 +3128,7 @@ describe('the image viewer and the attached images', () => {
     expect(rule('.viewer-canvas:focus-visible')).toMatch(
       /outline-offset:\s*calc\(var\(--focus-outline-width\) \* -1\)/,
     );
-    // The remove button is a pixel control: its ring is inside its corners, on its fill, in place of the outline.
+    // The remove button's ring is on its fill, inside its box, in place of the outline.
     expect(rule('.attachment-remove:focus-visible')).toMatch(/outline:\s*none/);
     expect(rule('.attachment-remove:focus-visible::before')).toMatch(
       /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-accent\)/,
@@ -3353,9 +3146,9 @@ describe('the image viewer and the attached images', () => {
     const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
     expect(coarse).toMatch(/\.attachment-remove::after\s*\{[^}]*inset:\s*calc\(var\(--spacing-2\) \* -1\)/);
     // The press area reaches past the button, so the button itself is not clipped (a clip would cut the area too):
-    // its fill under the mark takes the pixel corners.
+    // its fill under the mark takes the rounded corners.
     expect(remove).not.toMatch(/clip-path/);
-    expect(rule('.attachment-remove::before')).toMatch(/clip-path:\s*var\(--quail-pix-m\)/);
+    expect(rule('.attachment-remove::before')).toMatch(/border-radius:\s*var\(--radius-inner\)/);
   });
 
   it('reads the remove mark at 4.5:1 on its own fill in both themes, over any picture', () => {

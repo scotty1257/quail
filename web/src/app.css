@@ -125,60 +125,15 @@
 }
 
 /*
- * Covey's shape rule: anything you press or choose has stepped pixel corners. The pix-* classes cut an element to one
- * of the three polygons in astryx.css; Astryx's own controls are cut by their class names (every button, icon
- * buttons, send and attach included, here; switches, tick boxes and segmented controls on the Pages section). A clip
- * cuts a rounded fill, a border and an outline alike, so a pixel control is square under its corners, filled and never
- * outlined. The pix-* rules come after the button's, so a button given a larger corner takes it.
+ * Covey's shape rule: everything is round. Astryx's own controls (buttons, switches, tick boxes, segmented controls,
+ * menus and their rows) keep the corners Astryx draws from the radius tokens in astryx.css, and its focus outline;
+ * quail's own controls take the same tokens.
  *
- * A button keeps the touch hit band Astryx gives it on a phone: its corners are the -hit polygons, whose straight
- * edges reach out over the band. They paint the same shape, since a button draws nothing outside its box once its
- * outer shadow is gone (the clip used to hide that shadow; now it would show beside the box).
- */
-.astryx-button {
-  border-radius: 0;
-  box-shadow: none;
-  clip-path: var(--quail-pix-m-hit);
-}
-
-.pix-l {
-  border-radius: 0;
-  clip-path: var(--quail-pix-l-hit);
-}
-
-.pix-m {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m-hit);
-}
-
-.pix-s {
-  border-radius: 0;
-  clip-path: var(--quail-pix-s-hit);
-}
-
-/*
- * The focus ring on a pixel control is inside its corners, which would cut an outline: Astryx's own focus outline
- * width, as an inset shadow. On an accent fill an accent ring would not show, so there it is drawn in the colour that
- * goes on the accent (7.8:1 or more).
- */
-.astryx-button:focus-visible,
-.pix-l:focus-visible,
-.pix-m:focus-visible,
-.pix-s:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
-}
-
-.astryx-button[data-variant="primary"]:focus-visible {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
-}
-
-/*
  * Delete and other destructive buttons are solid danger with on-danger words, as the Covey mockup's .btn.danger is.
  * The neutral theme draws them in a banner's error tint, in its own layer, which this unlayered rule beats; banners,
  * field statuses and badges keep the tint. Astryx lays its hover and press over the fill as images of the overlay
  * tokens: the hover's ink stays, and the press takes --quail-solid-pressed in place of sel (see astryx.css), which
- * reaches the touch press too. An accent ring would not show on the fill, so it is drawn in on-danger.
+ * reaches the touch press too.
  */
 .astryx-button[data-variant="destructive"] {
   --color-overlay-pressed: var(--quail-solid-pressed);
@@ -186,15 +141,10 @@
   color: var(--color-on-error);
 }
 
-.astryx-button[data-variant="destructive"]:focus-visible {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-error);
-}
-
 /*
- * Menus and popovers (every Selector's list, every DropdownMenu, the collapsed rail's Recent) are things you choose
- * from, so their surface has the large pixel corner. The clip would cut the surface's box shadow, so the surface has
- * none, and the [popover] layer the browser shows it in casts a drop shadow, which follows the steps. A popover that
- * takes the focus itself (a dialog) is ringed inside its corners.
+ * Menus and popovers (every Selector's list, every DropdownMenu, the collapsed rail's Recent) cast Covey's deeper
+ * shadow in place of Astryx's light one. The [popover] layer the browser shows the surface in casts it as a drop
+ * shadow, which follows the surface's rounded corners.
  *
  * A menu opens and shuts smoothly: stepped, it read as dropped frames. Astryx plays its entrance on the surface (a
  * fade in from a small step away) on its own curve, here over --quail-snap. Closing, the browser would drop the
@@ -209,15 +159,8 @@
 }
 
 .astryx-popover {
-  border-radius: 0;
   box-shadow: none;
-  clip-path: var(--quail-pix-l);
   animation-duration: var(--quail-snap);
-}
-
-.astryx-popover:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 @supports (overlay: auto) {
@@ -235,25 +178,21 @@
 }
 
 /*
- * The rows of a menu take the medium corner, and the highlighted one Covey's selected fill: a pixel bar. A
- * DropdownMenu marks that row by the focus, which follows the pointer; a Selector, whose focus stays on its button,
- * by data-highlighted. The bar keeps Astryx's own quick change, as it follows the pointer: stepped in, it trailed
- * it. A focused row is ringed inside its corners.
+ * The highlighted row of a menu takes Covey's selected fill. A DropdownMenu marks that row by the focus, which
+ * follows the pointer; a Selector, whose focus stays on its button, by data-highlighted. The fill keeps Astryx's own
+ * quick change, as it follows the pointer: eased in, it trailed it.
  */
-.astryx-dropdown-menu-item,
-.astryx-selector-option-row {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m);
-}
-
 .astryx-dropdown-menu-item:focus,
 .astryx-selector-option-row[data-highlighted] {
   background-color: var(--color-overlay-pressed);
 }
 
-.astryx-dropdown-menu-item:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+/*
+ * Hover popups (every Tooltip) are set in the system's own interface face, SF Pro on a Mac, as the system's own
+ * tooltips are, so they read apart from the page's Instrument Sans.
+ */
+.astryx-tooltip {
+  font-family: var(--font-family-system);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -267,11 +206,6 @@
   .astryx-selector-option-row {
     transition: none;
   }
-}
-
-/* Astryx draws a status dot as a disc; a Covey dot is a square, one pixel of the art. */
-.astryx-status-dot {
-  border-radius: 0;
 }
 
 /* Astryx draws a badge as a pill. A Covey tag holds words, so it is round, but at a tag's 6px: nothing is a pill. */
@@ -646,20 +580,12 @@ button.shell-account:focus-visible {
  * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row
  * keeps this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
  *
- * It is a choice, so it has the medium pixel corner, and its fill eases in when it is chosen. The row it leaves clears at once: its corner goes with the selection, so a fill fading out there would be
- * square. Its ring is drawn inside the corner.
+ * Its fill eases in when it is chosen; the row it leaves clears at once, so the two never show as selected together.
  */
 .astryx-side-nav-item[data-selected] {
-  border-radius: 0;
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
-  clip-path: var(--quail-pix-m);
   transition: background-color var(--quail-snap) var(--quail-ease-soft);
-}
-
-.astryx-side-nav-item[data-selected]:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1178,23 +1104,16 @@ button.row-title:disabled {
 }
 
 /*
- * A switch is a pixel control: its track has the medium corner and its thumb is square. Astryx moves the thumb by
- * its transform as it grows it; here that move glides on the soft ease. On, the track is the
- * accent and the thumb the surface colour. Off, the track is Covey's line, too faint to show the control on its own,
- * so the thumb is muted and shows it (4.5:1 on the track, 5.6:1 or more on the surface and the page). These rules
- * are unlayered, so they beat Astryx's layered ones.
+ * A switch keeps Astryx's round track and thumb. Astryx moves the thumb by its transform as it grows it; here that
+ * move glides on the soft ease. On, the track is the accent and the thumb the surface colour. Off, the track is
+ * Covey's line, too faint to show the control on its own, so the thumb is muted and shows it (4.5:1 on the track,
+ * 5.6:1 or more on the surface and the page). These rules are unlayered, so they beat Astryx's layered ones.
  */
-.astryx-switch {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m);
-}
-
 .astryx-switch[data-checked] {
   background-color: var(--quail-switch-on);
 }
 
 .astryx-switch-thumb {
-  border-radius: 0;
   transition-duration: var(--quail-switch);
   transition-timing-function: var(--quail-ease-soft);
 }
@@ -1203,35 +1122,26 @@ button.row-title:disabled {
   background-color: var(--quail-switch-thumb-off);
 }
 
-/* The switch's input takes the focus; the ring goes on the track beside it, inside its corners. */
-:focus-visible + .astryx-switch {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
-}
-
-:focus-visible + .astryx-switch[data-checked] {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
-}
-
 /*
- * A tick box has the small corner, one 2px notch. A clip would cut its border, so the border is a filled shape, muted
- * (5.6:1 or more on the surface and the page), with the surface colour in a square 2px inside it; ticked, both are the
- * accent, and the two change together on the soft ease (Astryx's own on the frame would run apart from the
- * square's). The tick and the dash sit above that square. The tick draws from the end of its path,
- * the short arm first: a dash as long as the path hides all of it, and the animation moves the dash back into place.
+ * A tick box has Astryx's small round corner. Its edge is muted (5.6:1 or more on the surface and the page), where
+ * Astryx's hairline in Covey's line would hardly show: the box is filled in that colour, with the surface colour in a
+ * square 2px inside it, rounded to match. Ticked, both are the accent, and the two change together on the soft ease
+ * (Astryx's own on the frame would run apart from the square's). The tick and the dash sit above that square. The
+ * tick draws from the end of its path, the short arm first: a dash as long as the path hides all of it, and the
+ * animation moves the dash back into place. Astryx's focus outline rings the box.
  */
 .astryx-checkbox-indicator {
   position: relative;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-inner);
   background-color: var(--color-icon-secondary);
-  clip-path: var(--quail-pix-s);
 }
 
 .astryx-checkbox-indicator::before {
   content: "";
   position: absolute;
   inset: var(--spacing-0-5);
+  border-radius: calc(var(--radius-inner) - var(--spacing-0-5));
   background-color: var(--color-background-surface);
 }
 
@@ -1262,56 +1172,13 @@ button.row-title:disabled {
 }
 
 /*
- * The box's input takes the focus. Astryx rings the box with an outline, which its corner clips away, so the ring is
- * drawn inside the box, on the square within it.
+ * A segmented control (the 3D viewer's Face, Edge and Vertex) keeps Astryx's rounded track and chosen pill. The bar
+ * that moves to a new choice is the control's ::before, which copies the chosen item's fill and is timed by the item's
+ * own transition, so the bar glides on the soft ease over --quail-snap.
  */
-:focus-visible + * > .astryx-checkbox-indicator::before {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
-}
-
-:focus-visible + * > .astryx-checkbox-indicator[data-checked]::before {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
-}
-
-/*
- * A segmented control (the 3D viewer's Face, Edge and Vertex) has the large corner and its choices the medium one.
- * The bar that moves to a new choice is the control's ::before, which copies the chosen item's fill and is timed by
- * the item's own transition, so the bar glides on the soft ease over --quail-snap.
- *
- * A choice keeps its touch hit band as a button does: the -hit corners, and no outer shadow (Astryx lifts the chosen
- * one with --shadow-low, which the corners would now show at its sides). The control's own clip would still cut those
- * bands, and its band-reading form can't help, since the insets are written on the choices, not on it. Both of its
- * pseudo-elements are Astryx's (the bar, and the fade Reduce Motion uses), so none is free to draw the stepped track
- * instead. Under a coarse pointer, where the bands are, its straight edges move out by the furthest any band reaches.
- */
-.astryx-segmented-control {
-  border-radius: 0;
-  box-shadow: none;
-  clip-path: var(--quail-pix-l);
-}
-
-@media (pointer: coarse) {
-  .astryx-segmented-control {
-    clip-path: var(--quail-pix-l-reach);
-  }
-}
-
-.astryx-segmented-control::before {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m);
-}
-
 .astryx-segmented-control-item {
-  border-radius: 0;
-  box-shadow: none;
-  clip-path: var(--quail-pix-m-hit);
   transition-duration: var(--quail-snap);
   transition-timing-function: var(--quail-ease-soft);
-}
-
-.astryx-segmented-control-item:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1418,20 +1285,13 @@ button.row-title:disabled {
 }
 
 /*
- * The section in view takes the fill of the shell's selected page, and its medium pixel corner: the fill eases in as
- * the section in view changes, and the row it leaves clears at once with its corner. Its ring is inside the corner.
+ * The section in view takes the fill of the shell's selected page: the fill eases in as the section in view changes,
+ * and the row it leaves clears at once.
  */
 .settings-nav-item[aria-current] {
-  border-radius: 0;
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
-  clip-path: var(--quail-pix-m);
   transition: background-color var(--quail-snap) var(--quail-ease-soft);
-}
-
-.settings-nav-item[aria-current]:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1674,28 +1534,24 @@ button.row-title:disabled {
 }
 
 /*
- * A toggle chip, a ToggleButton cut at the large corner (the mode chips on Conversations, Local and Remote in the
+ * A toggle chip, a ToggleButton with the chip class (the mode chips on Conversations, Local and Remote in the
  * model picker), is filled in Covey's code colour when it is off, so it reads as something to press without an
  * outline. On, it is a selected choice: the accent, so on and off differ by more than the weight of the label.
  */
-.astryx-toggle-button.pix-l[aria-pressed="false"] {
+.astryx-toggle-button.chip[aria-pressed="false"] {
   background-color: var(--color-background-muted);
 }
 
 /* Only a real pointer hovers: on a touch screen a tapped chip would keep the hover fill. */
 @media (hover: hover) {
-  .astryx-toggle-button.pix-l[aria-pressed="false"]:hover {
+  .astryx-toggle-button.chip[aria-pressed="false"]:hover {
     background-color: var(--color-overlay-pressed);
   }
 }
 
-.astryx-toggle-button.pix-l[aria-pressed="true"] {
+.astryx-toggle-button.chip[aria-pressed="true"] {
   background-color: var(--color-accent);
   color: var(--color-on-accent);
-}
-
-.astryx-toggle-button.pix-l[aria-pressed="true"]:focus-visible {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
 }
 
 /*
@@ -1955,7 +1811,7 @@ button.row-title:disabled {
 }
 
 /*
- * A row's mode, as a small tag at the start of its meta line: pixel corners, like the composer's mode chip, and each
+ * A row's mode, as a small tag at the start of its meta line: round at a tag's 6px, as a badge is, and each
  * mode in its own colour (--quail-mode-* in astryx.css) on a tint of it over the surface (--quail-mode-tint), 4.5:1
  * or more in both themes. A mode without a colour of its own is muted.
  */
@@ -1964,6 +1820,7 @@ button.row-title:disabled {
   display: inline-flex;
   align-items: center;
   padding-inline: var(--spacing-1-5);
+  border-radius: var(--radius-inner);
   color: var(--quail-mode);
   background-color: color-mix(in srgb, var(--quail-mode) var(--quail-mode-tint), var(--color-background-surface));
   font-weight: var(--font-weight-medium);
@@ -2473,7 +2330,7 @@ button.row-title:disabled {
 
 /*
  * Home's suggestions: one row of chips that wraps, today's briefing first, under the composer. A chip is a secondary
- * button cut at the large corner (pix-l), as Covey draws chips. A chip is never wider than the column: a long prompt
+ * button, as Covey draws chips. A chip is never wider than the column: a long prompt
  * on a phone gives way inside it rather than run past the edge.
  */
 .suggestion-chips {
@@ -3191,7 +3048,7 @@ button.row-title:disabled {
   margin-block-start: calc(var(--spacing-2) * -1);
 }
 
-/* A button you press, so it has the small pixel corners and its focus ring inside them. */
+/* A button you press: rounded as a tag is, with its focus ring inside its box. */
 .turn-stats-toggle {
   display: inline-flex;
   flex: 0 1 auto;
@@ -3202,8 +3059,7 @@ button.row-title:disabled {
   margin: 0;
   padding: 0 var(--spacing-1);
   border: 0;
-  border-radius: 0;
-  clip-path: var(--quail-pix-s);
+  border-radius: var(--radius-inner);
   background: none;
   color: var(--color-text-secondary);
   font: inherit;
@@ -3534,10 +3390,11 @@ button.row-title:disabled {
 }
 
 /*
- * The answers: the terminal's numbered list, one answer a row, with a pixel bar in the accent on the one the pointer
- * or the keys are on. Every answer has the large corner, and the bar eases from answer to answer. The focus moves with the bar inside the list, so a focused answer is ringed
- * inside its corners in the colour that goes on the accent; one the bar has left (a pick made with Escape) in the
- * accent.
+ * The answers: the terminal's numbered list, one answer a row, with a bar in the accent on the one the pointer or
+ * the keys are on. Every answer is rounded as a button is, and the bar eases from answer to answer. The focus moves
+ * with the bar inside the list, so a focused answer is ringed inside its box, where a ring would not overlap the
+ * answers beside it: in the colour that goes on the accent, or in the accent on one the bar has left (a pick made with
+ * Escape).
  */
 .approval-answers {
   display: flex;
@@ -3545,8 +3402,6 @@ button.row-title:disabled {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-radius: 0;
-  clip-path: var(--quail-pix-l);
 }
 
 .approval-answers [role="option"] {
@@ -3555,8 +3410,7 @@ button.row-title:disabled {
   align-items: center;
   min-height: var(--size-element-sm);
   padding: var(--spacing-1) var(--spacing-3);
-  border-radius: 0;
-  clip-path: var(--quail-pix-l);
+  border-radius: var(--radius-element);
   cursor: pointer;
   transition:
     background-color var(--quail-snap) var(--quail-ease-soft),
@@ -3564,8 +3418,6 @@ button.row-title:disabled {
 }
 
 .approval-answers [aria-selected="true"] {
-  border-radius: 0;
-  clip-path: var(--quail-pix-l);
   background-color: var(--color-accent);
   color: var(--color-on-accent);
 }
@@ -4380,8 +4232,8 @@ button.row-title:disabled {
  * menu opened in the column): above the composer and as wide as it, or below it where there is more room
  * (menuPlacement in slashmenu.ts). The composer measures the room up to the nearest edge that would clip the menu,
  * less this gap to the composer and as much again from that edge (roomAround), and writes it as --menu-room: the menu
- * takes that and scrolls inside. Until it is measured it has only its own cap. Its pixel corners would cut a shadow of
- * its own, so this wrapper casts it.
+ * takes that and scrolls inside. Until it is measured it has only its own cap. This wrapper casts the menus' drop
+ * shadow, as a popover's layer does.
  */
 .menu-lift {
   position: absolute;
@@ -4400,23 +4252,22 @@ button.row-title:disabled {
 }
 
 /*
- * A long menu (every command) scrolls inside itself, and shrinks to the room its wrapper has. It is a menu, so it has
- * the large pixel corner, which would cut its hairline and a shadow of its own.
+ * A long menu (every command) scrolls inside itself, and shrinks to the room its wrapper has. It is a menu, so it is
+ * rounded as Astryx's menus are, and edged by their shadow, not a hairline.
  */
 .menu {
   min-height: 0;
   max-height: calc(var(--spacing-8) * 10);
   overflow-y: auto;
   border: 0;
-  border-radius: 0;
-  clip-path: var(--quail-pix-l);
+  border-radius: var(--radius-container);
 }
 
 /*
  * A row of the menu, on one line: the command or path, then what the command does in muted type, so the menu shows
  * twice as many rows as it did on two. The focus stays in the message box, so a row is never ringed: the row the
- * arrows or the pointer are on takes the highlight, with the medium corner, so it reads as a pixel bar. The highlight
- * follows the pointer, so it changes at once. Under a finger a row is a 44px touch target again.
+ * arrows or the pointer are on takes the highlight, rounded as a button is. The highlight follows the pointer, so it
+ * changes at once. Under a finger a row is a 44px touch target again.
  */
 .menu-option {
   display: flex;
@@ -4424,8 +4275,7 @@ button.row-title:disabled {
   gap: var(--spacing-3);
   padding-block: var(--spacing-1);
   padding-inline: var(--spacing-3);
-  border-radius: 0;
-  clip-path: var(--quail-pix-m);
+  border-radius: var(--radius-element);
   cursor: pointer;
 }
 
@@ -4477,14 +4327,13 @@ button.row-title:disabled {
 }
 
 /*
- * The rows of the model picker are chosen as a menu's are: each has the medium corner, so the highlight is a pixel
- * bar. A finger keeps the band Astryx grows round a pressable row on a phone. The focus goes to the button inside a
- * row, whose ring Astryx draws round the row: here it is drawn inside the corners. The highlight keeps Astryx's own
- * quick fade: it follows the pointer, and three steps behind it read as lag.
+ * The rows of the model picker are chosen as a menu's are: each is rounded as a menu's row is, so the highlight reads
+ * as one. The focus goes to the button inside a row, whose ring Astryx draws round the row: here it is drawn inside
+ * the row, where it does not overlap the rows beside it. The highlight keeps Astryx's own quick fade: it follows the
+ * pointer, and three steps behind it read as lag.
  */
 .model-rows .astryx-list-item {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m-hit);
+  border-radius: var(--radius-element);
 }
 
 .model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible) {
@@ -4494,14 +4343,13 @@ button.row-title:disabled {
 
 /*
  * The choices under the composer (home's Model, Mode and Project, and a conversation's model) are chips, as Covey
- * draws them: the large corner, filled in the code colour, and a step up under a pointer. This rule comes after the
- * button's medium corner, so a Model button takes the large one. A Selector's class is on the box that draws it,
- * and the button inside the box takes the focus: the box's ring is drawn while that button has it.
+ * draws them: rounded as a button is, filled in the code colour, and a step up under a pointer. A Selector's class is
+ * on the box that draws it, and the button inside the box takes the focus: the box's ring is drawn while that button
+ * has it.
  */
 .composer-pick {
-  border-radius: 0;
+  border-radius: var(--radius-element);
   background-color: var(--color-background-muted);
-  clip-path: var(--quail-pix-l-hit);
 }
 
 @media (hover: hover) {
@@ -4519,8 +4367,8 @@ button.row-title:disabled {
 /*
  * The messages queued while quail works, above the box: a small muted label, then each message as a row to press,
  * which puts it back in the box, with a ✕ that drops it. A message shows on one line, cut with …; pressed, it is whole
- * in the box. The row is a thing you press, so it has the small pixel corner (pix-s, which rings it inside its
- * corners under the keyboard) on the chips' code-colour fill, a step up under a pointer.
+ * in the box. The row is a thing you press, so it is rounded as a tag is, on the chips' code-colour fill, a step
+ * up under a pointer, and ringed inside its box under the keyboard.
  */
 .queued {
   display: flex;
@@ -4555,6 +4403,7 @@ button.row-title:disabled {
   min-width: 0;
   padding: var(--spacing-1) var(--spacing-2);
   border: 0;
+  border-radius: var(--radius-inner);
   background-color: var(--color-background-muted);
   color: var(--color-text-primary);
   font: inherit;
@@ -4570,6 +4419,11 @@ button.row-title:disabled {
   .queued-edit:hover {
     background-color: var(--color-overlay-pressed);
   }
+}
+
+.queued-edit:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 .queued-remove {
@@ -4622,13 +4476,13 @@ button.row-title:disabled {
 }
 
 /*
- * Covey draws the picker as a popover (screens.html), so its surface has the large pixel corner and casts the menus'
+ * Covey draws the picker as a popover (screens.html), so its surface is rounded as a menu's is and casts the menus'
  * drop shadow. Astryx shows it as a modal <dialog>, in the top layer, where nothing around it is drawn with it: the
  * dialog itself is the wrapper, clear and casting the shadow without a box shadow of its own, and the one box in it
- * (Astryx's content box, which fills it) is the clipped surface.
+ * (Astryx's content box, which fills it) is the surface.
  */
 .model-dialog {
-  border-radius: 0;
+  border-radius: var(--radius-container);
   background-color: transparent;
   box-shadow: none;
   filter: var(--quail-popover-shadow);
@@ -4636,9 +4490,8 @@ button.row-title:disabled {
 }
 
 .model-dialog > div {
-  border-radius: 0;
+  border-radius: var(--radius-container);
   background-color: var(--color-background-surface);
-  clip-path: var(--quail-pix-l);
 }
 
 /*
@@ -4727,8 +4580,8 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-/* The row the arrows (or the pointer) are on: Covey's selected fill, a pixel bar (see the command menu's rows), so it
-   reads as the one Enter picks. A hairline round it would be cut by its corners. */
+/* The row the arrows (or the pointer) are on: Covey's selected fill, as the command menu's rows have, so it reads as
+   the one Enter picks. */
 .model-cursor {
   background-color: var(--color-overlay-pressed);
 }
@@ -4841,9 +4694,8 @@ button.row-title:disabled {
   opacity: 0.85;
 }
 
-/* The remove button rides the thumbnail's corner: a 24px pixel-cornered square in the surface colour, so the mark
-   reads over any picture. The square is the button's ::before, which takes the corners; the button itself is not
-   clipped, since a clip would also cut the press area its ::after reaches out to. */
+/* The remove button rides the thumbnail's corner: a 24px rounded square in the surface colour, so the mark reads over
+   any picture. The square is the button's ::before, so the press area its ::after reaches out to stays whole. */
 .attachment-remove {
   position: absolute;
   inset-block-start: calc(var(--spacing-2) * -1);
@@ -4865,8 +4717,8 @@ button.row-title:disabled {
   inset: 0;
   z-index: -1;
   content: "";
+  border-radius: var(--radius-inner);
   background-color: var(--color-background-surface);
-  clip-path: var(--quail-pix-m);
   transition: background-color var(--duration-fast);
 }
 
@@ -5263,7 +5115,7 @@ button.row-title:disabled {
   outline-offset: var(--focus-outline-offset);
 }
 
-/* The remove button is a pixel control: its ring is inside its corners, on the square that draws it. */
+/* The remove button's ring is on the square that draws it, inside its box. */
 .attachment-remove:focus-visible {
   outline: none;
 }
@@ -5403,26 +5255,6 @@ button.row-title:disabled {
   min-width: calc(var(--spacing-8) * 3);
 }
 
-/*
- * The clip slider is a control, so Covey's shape rule squares it: its thumb, 20px, takes the medium pixel corners
- * (with its touch band, see astryx.css), and its track and the fill's clip, Astryx's round parts, are square. The
- * thumb is always the accent, so its focus ring is drawn inside the corners in the colour that goes on the accent.
- */
-.view3d-slider .astryx-slider-thumb {
-  border-radius: 0;
-  clip-path: var(--quail-pix-m-hit);
-}
-
-.view3d-slider .astryx-slider-thumb:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
-}
-
-.view3d-slider .astryx-slider-track,
-.view3d-slider .astryx-slider-track + [aria-hidden="true"] {
-  border-radius: 0;
-}
-
 /* The flag editor's text field takes the bar's spare width. */
 .view3d-flag-text {
   flex: 1;
@@ -5540,9 +5372,13 @@ button.row-title:disabled {
   color: var(--color-accent);
 }
 
-/* Speaking, the strip is a button that stops the speech: filled like a chip, so it reads as pressable. */
+/*
+ * Speaking, the strip is a button that stops the speech: filled like a chip and rounded as a button is, so it reads
+ * as pressable.
+ */
 button.talk-speaking {
   border: 0;
+  border-radius: var(--radius-element);
   background-color: var(--color-background-muted);
   color: var(--color-text-primary);
   cursor: pointer;
@@ -5553,6 +5389,11 @@ button.talk-speaking {
   button.talk-speaking:hover {
     background-color: var(--color-overlay-pressed);
   }
+}
+
+button.talk-speaking:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
 }
 
 /* == Terminal (the Quail app) == */

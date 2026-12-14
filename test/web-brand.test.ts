@@ -112,9 +112,10 @@ describe("home's suggestion chips", () => {
     expect(badNesting(chips())).toEqual([]);
   });
 
-  it('cuts each chip at the large pixel corner, filled as a secondary button, led by one muted icon', () => {
+  it("draws each chip as a secondary button in Astryx's own rounded shape, led by one muted icon", () => {
     for (const button of buttons(chips())) {
-      expect(button).toMatch(/^<button[^>]*class="[^"]*\bastryx-button\b[^"]*\bpix-l\b/);
+      expect(button).toMatch(/^<button[^>]*class="[^"]*\bastryx-button\b/);
+      expect(button).not.toMatch(/\bpix-[lms]\b/);
       expect(button).toContain('data-variant="secondary"');
       expect(button.match(/<svg\b/g), button).toHaveLength(1);
       expect(button).toMatch(/<svg[^>]*class="[^"]*\bsuggestion-icon\b[^"]*"[^>]*aria-hidden="true"/);

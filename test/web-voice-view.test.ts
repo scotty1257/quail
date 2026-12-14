@@ -69,7 +69,7 @@ describe('the Talk strip', () => {
   });
 
   it('is a button that stops the speech while quail speaks', () => {
-    expect(strip('speaking')).toMatch(/^<button type="button" class="talk-status talk-speaking pix-m">/);
+    expect(strip('speaking')).toMatch(/^<button type="button" class="talk-status talk-speaking">/);
     expect(strip('speaking')).toContain('press Escape to stop');
     expect(renderToStaticMarkup(createElement(ReadingAloud, { onStop: () => {} }))).toMatch(/^<button/);
   });

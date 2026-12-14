@@ -219,7 +219,7 @@ function SessionFilterChips({
       {modes.length > 0 && (
         // Pressed, it stays pressed: it is the absence of a mode, so pressing a mode is what lets it go.
         <ToggleButton
-          className="pix-l"
+          className="chip"
           size="sm"
           label={`All ${rows.length}`}
           isPressed={filter.modes.length === 0}
@@ -231,7 +231,7 @@ function SessionFilterChips({
       {modes.map((mode) => (
         <ToggleButton
           key={mode.value}
-          className="pix-l"
+          className="chip"
           size="sm"
           label={`${mode.label} ${mode.count}`}
           isPressed={filter.modes.includes(mode.value)}
@@ -525,8 +525,8 @@ export const SessionItem = memo(function SessionItem({
           </span>
         )}
         <span className="session-meta">
-          {/* Pixel-cornered, like the composer's mode chip, in the mode's own colour (app.css). */}
-          <span className="session-mode pix-s" data-mode={session.mode}>
+          {/* A small rounded tag in the mode's own colour (app.css). */}
+          <span className="session-mode" data-mode={session.mode}>
             {modeLabel(session.mode)}
           </span>
           <span>{rowMeta(session, defaultFolders, { says, now })}</span>

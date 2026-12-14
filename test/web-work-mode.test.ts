@@ -146,7 +146,7 @@ describe('a work conversation in the page', () => {
         }),
       ),
     );
-    expect(row).toMatch(/<span class="session-mode pix-s" data-mode="work">Work<\/span>/);
+    expect(row).toMatch(/<span class="session-mode" data-mode="work">Work<\/span>/);
   });
 });
 

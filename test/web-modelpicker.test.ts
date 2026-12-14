@@ -445,8 +445,8 @@ describe('the model picker', () => {
     expect(html).toContain('type="search"');
     expect(html).toMatch(/aria-pressed="false"[^>]*>.*Local/);
     expect(html).toContain('Remote');
-    // The two location chips are toggle chips: the large pixel corner.
-    expect(html.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(2);
+    // The two location chips are toggle chips, filled by the chip class.
+    expect(html.match(/<button[^>]*class="[^"]*\bchip\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(2);
     expect(html).toContain('Any lab');
     expect(html).toContain('Any cost');
     // Each row is named, with its whole id and its facts under the name in muted type.

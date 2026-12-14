@@ -1351,8 +1351,8 @@ describe('a row', () => {
   const meta = (markup: string) => /<span class="session-meta">(.*?)<\/span><\/div>/s.exec(markup)?.[1] ?? '';
 
   it('starts its meta line with its mode as a tag, in the mode’s own colour', () => {
-    expect(meta(item())).toMatch(/^<span class="session-mode pix-s" data-mode="code">Code<\/span>/);
-    expect(meta(item({ mode: 'ask' }))).toMatch(/^<span class="session-mode pix-s" data-mode="ask">Ask<\/span>/);
+    expect(meta(item())).toMatch(/^<span class="session-mode" data-mode="code">Code<\/span>/);
+    expect(meta(item({ mode: 'ask' }))).toMatch(/^<span class="session-mode" data-mode="ask">Ask<\/span>/);
     expect(meta(item())).not.toMatch(/\bin site\b/);
   });
 
@@ -1621,11 +1621,11 @@ describe("the page's styles", () => {
     expect(rule('.astryx-toggle-button[aria-pressed="true"] .filter-count')).toMatch(/(?<![-\w])color:\s*inherit/);
   });
 
-  it('fills a mode chip, off in the code colour and on in the accent, with no outline its corners would cut', () => {
-    // A toggle chip is a ToggleButton cut at the large pixel corner, the mode chips' and the model picker's alike.
-    const off = rule('.astryx-toggle-button.pix-l[aria-pressed="false"]');
+  it('fills a mode chip, off in the code colour and on in the accent, so it reads as pressable without an outline', () => {
+    // A toggle chip is a ToggleButton with the chip class, the mode chips' and the model picker's alike.
+    const off = rule('.astryx-toggle-button.chip[aria-pressed="false"]');
     expect(off).toMatch(/background-color:\s*var\(--color-background-muted\)/);
-    const on = rule('.astryx-toggle-button.pix-l[aria-pressed="true"]');
+    const on = rule('.astryx-toggle-button.chip[aria-pressed="true"]');
     expect(on).toMatch(/background-color:\s*var\(--color-accent\)/);
     expect(on).toMatch(/(?<![-\w])color:\s*var\(--color-on-accent\)/);
     expect(css).not.toContain('.session-chip');

@@ -195,7 +195,7 @@ export function QueuedMessages({
           // The queue holds words only, and the same words can wait twice: the place is the key.
           <li key={i} className="queued-item">
             <Tooltip content="Edit it in the box" hasHoverIndication={false}>
-              <button type="button" className="queued-edit pix-s" onClick={() => onEdit(i)}>
+              <button type="button" className="queued-edit" onClick={() => onEdit(i)}>
                 {q}
               </button>
             </Tooltip>
@@ -241,8 +241,8 @@ const sectionStarts = (sections: MenuSection[]) =>
  * stay in the box, which names the highlighted row with aria-activedescendant, and a row is chosen by Enter or Tab
  * there or by a press. A press never takes the focus from the box (holdFocus), and the pointer moves the highlight as
  * the arrows do. A section with a heading is a group the heading names (the whole list of commands, by kind); the
- * rows are counted straight through the sections. The menu's pixel corners would clip a shadow of its own, so its
- * wrapper casts it.
+ * rows are counted straight through the sections. Its wrapper casts the menus' drop shadow, as a popover's layer
+ * does.
  */
 export function ComposerMenu({
   id,

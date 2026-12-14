@@ -139,7 +139,7 @@ export function TalkStatus({
   );
   if (phase === 'speaking') {
     return (
-      <button type="button" className="talk-status talk-speaking pix-m" onClick={onInterrupt}>
+      <button type="button" className="talk-status talk-speaking" onClick={onInterrupt}>
         {body}
       </button>
     );
@@ -154,7 +154,7 @@ export function TalkStatus({
 /** Reading an answer aloud outside Talk: a button that stops it. */
 export function ReadingAloud({ onStop }: { onStop: () => void }): ReactNode {
   return (
-    <button type="button" className="talk-status talk-speaking pix-m" onClick={onStop}>
+    <button type="button" className="talk-status talk-speaking" onClick={onStop}>
       <Bird />
       <span className="talk-words">Reading the answer aloud. Tap or press Escape to stop</span>
     </button>
