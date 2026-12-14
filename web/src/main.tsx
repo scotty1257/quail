@@ -10,7 +10,7 @@ import { leave } from './foot';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
-import { Conversations } from './store';
+import { Conversations, isWorking } from './store';
 import { startTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
@@ -102,10 +102,11 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  // The heading's bird pecks while the conversation on screen works; with none open it rests.
+  // The heading's bird pecks while quail works on the conversation on screen; it rests while an approval waits on the
+  // owner, and with no conversation open.
   const working = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
-    () => (openId ? (conversations.get(openId)?.status.busy ?? false) : false),
+    () => (openId ? isWorking(conversations.get(openId)) : false),
   );
   const [saved, setSaved] = useState<SavedConversation[]>([]);
   // Counts the renames and deletes made on the Conversations page, which the rail's list must follow.

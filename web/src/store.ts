@@ -125,6 +125,15 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
   return f.controller ? applyController(next, f.controller) : next;
 }
 
+/**
+ * Whether quail is working on a conversation, as the sidebar's pecking bird shows it: a turn (or a command that holds
+ * the conversation) is running and no approval waits on the owner. While one waits, the turn is stopped on the owner,
+ * not on quail.
+ */
+export function isWorking(state: ConversationState | undefined): boolean {
+  return state?.status.busy === true && state.pending.length === 0;
+}
+
 /** The frames that mean a model request produced something, or will not: they end the wait for the first token. */
 const ANSWERS_A_REQUEST = new Set(['thinking', 'text', 'assistant', 'tool_start', 'notice']);
 const ENDS_A_TURN = new Set(['turn.ended', 'transcript.reset']);

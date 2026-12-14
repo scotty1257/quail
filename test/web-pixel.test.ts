@@ -7,6 +7,7 @@ import { mix } from '../src/art/colour';
 import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT } from '../src/art/egg';
 import { SHIMMER_WIDTH, SPECKLE_STEPS, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
+import type { EventFrame } from '../web/src/connection';
 import { Egg, eggRgba, speckleFor } from '../web/src/pixel/Egg';
 import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
 import { frameAt, frameSubscriber, subscribeFrame, subscribeReduced } from '../web/src/pixel/frame';
@@ -15,6 +16,7 @@ import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
 import { iconSvg } from '../web/src/pixel/svg';
 import { Twinkle } from '../web/src/pixel/Twinkle';
+import { applyFrame, emptyConversation, isWorking } from '../web/src/store';
 import { BirdAndEgg, ChatCorner } from '../web/src/views/Bird';
 
 const ICON_PATH = join(__dirname, '..', 'web', 'icon.svg');
@@ -336,6 +338,32 @@ describe('the pecking bird', () => {
     expect(html(createElement(ShellHeading, { working: true }))).toContain('bird-pecking');
     expect(html(createElement(ShellHeading, { working: false }))).not.toContain('bird-pecking');
     expect(html(createElement(ShellHeading, {}))).not.toContain('bird-pecking');
+  });
+
+  it('counts a turn as working only while no approval waits on the owner', () => {
+    const at = (seq: number, controller: unknown) => ({ kind: 'event', sessionId: 's', seq, controller }) as EventFrame;
+    const asked = { kind: 'approval.requested', tool: 'run_command', label: 'npm test', risk: 'exec' };
+    let s = emptyConversation();
+    expect(isWorking(undefined)).toBe(false);
+    expect(isWorking(s)).toBe(false);
+    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'run the tests' }));
+    expect(isWorking(s)).toBe(true);
+    s = applyFrame(s, at(2, { ...asked, decisionId: 'd1', choices: ['yes', 'no'] }));
+    expect(isWorking(s)).toBe(false);
+    s = applyFrame(s, at(3, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }));
+    expect(isWorking(s)).toBe(true);
+    s = applyFrame(s, at(4, { ...asked, decisionId: 'd2', choices: ['yes', 'no'] }));
+    s = applyFrame(s, at(5, { kind: 'approval.expired', decisionId: 'd2' }));
+    expect(isWorking(s)).toBe(true);
+    s = applyFrame(s, at(6, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }));
+    expect(isWorking(s)).toBe(false);
+  });
+
+  it("takes the heading's bird's pecking from that, for the conversation on screen", () => {
+    const main = readFileSync(join(__dirname, '..', 'web', 'src', 'main.tsx'), 'utf8');
+    const working = main.slice(main.indexOf('const working ='), main.indexOf('const [saved'));
+    expect(working).toContain('isWorking(conversations.get(openId))');
+    expect(working).not.toContain('status.busy');
   });
 
   it('groups the head rows 0 to 8 in one g and leaves the body outside it', () => {
