@@ -580,6 +580,67 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
   });
 });
 
+describe('a run of tool calls (code and work)', () => {
+  const grep = tool({ id: 'g1', callId: 'g1', name: 'grep', label: '"notchCell" in .', summary: 'no matches', ms: 23 });
+  const read = tool({ id: 'r1', callId: 'r1', name: 'read_file', label: 'notes.md', summary: '3 lines', ms: 1 });
+  const run = (over: Record<string, unknown> = {}) =>
+    tool({ id: 'c1', callId: 'c1', name: 'run_command', label: 'npm test', summary: '12 passed', ms: 4200, ...over });
+  /** The run's line, from its wrapper to the end of its trigger. */
+  const line = (html: string) => html.match(/<div class="tool" data-kind="tool-run">.*?<\/button>/)?.[0] ?? '';
+
+  it('folds three or more into one line that says what they did, closed, opening to their rows', () => {
+    const out = render([FIXTURES.user, grep, read, run(), FIXTURES.assistant]);
+    expect(count(out, 'data-kind="tool-run"')).toBe(1);
+    expect(line(out)).toContain('aria-expanded="false"');
+    expect(line(out)).toContain(
+      '<span class="tool-cell tool-run-words">Searched once, read 1 file, ran 1 command</span>',
+    );
+    // Their time together, at the far edge where the rows' times are.
+    expect(line(out)).toContain('<span class="tool-cell tool-time">4.2 s</span>');
+    const opened = out.slice(out.indexOf('<div class="tool-run-calls">'));
+    expect(count(opened, 'data-kind="tool"')).toBe(3);
+    expect(count(out, 'data-kind="tool"')).toBe(3);
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('keeps a failed call on its own row with its ✗, after the line, and one that left a failed check with its ▲', () => {
+    const failed = run({ state: 'error', summary: 'exit 1: 1 failed, 11 passed' });
+    const out = render([FIXTURES.user, grep, read, failed]);
+    expect(line(out)).toContain('Searched once, read 1 file</span>');
+    const after = out.slice(out.indexOf('<div class="tool tool-error"'));
+    expect(after).toContain('<span aria-hidden="true">✗</span>');
+    expect(out.indexOf('data-kind="tool-run"')).toBeLessThan(out.indexOf('tool tool-error'));
+    // Outside the line: the failed row is not inside what it opens to.
+    const opened = out.slice(out.indexOf('<div class="tool-run-calls">'), out.indexOf('<div class="tool tool-error"'));
+    expect(count(opened, 'data-kind="tool"')).toBe(2);
+    const warned = render([grep, read, run(), tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' })]);
+    expect(warned.slice(warned.indexOf('tool tool-warning'))).toContain('<span aria-hidden="true">▲</span>');
+  });
+
+  it('leaves a run of two as rows', () => {
+    const out = render([FIXTURES.user, grep, read, FIXTURES.assistant]);
+    expect(out).not.toContain('tool-run');
+    expect(count(out, 'data-kind="tool"')).toBe(2);
+  });
+
+  it("leaves the newest call's full output reachable inside the line", () => {
+    const out = renderWith([grep, read, run()], { name: 'run_command', label: 'npm test', text: 'TEST OUTPUT' });
+    expect(out.slice(out.indexOf('<div class="tool-run-calls">'))).toContain('TEST OUTPUT');
+  });
+
+  it("folds nothing inside a chat turn's activity line, which has folded the turn already", () => {
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, grep, read, run(), FIXTURES.assistant],
+        onAnswer: async () => true,
+        fold: true,
+      }),
+    );
+    expect(out).toContain('data-kind="activity"');
+    expect(out).not.toContain('tool-run');
+  });
+});
+
 describe('tool rows, plan steps and thinking', () => {
   it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
     const out = render([FIXTURES.tool]);

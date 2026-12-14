@@ -12,6 +12,7 @@ import {
   currentStep,
   echoesPlan,
   foldActivity,
+  foldRun,
   foldsActivity,
   hasRunningActivity,
   isNarration,
@@ -313,6 +314,30 @@ describe("the line's summary, once the answer has arrived", () => {
     expect(thoughtWords(125_000)).toBe('Thought for 2 min 5 s');
   });
 
+  it("words quail's code tools by what they did: searched, read, listed, edited, wrote, ran", () => {
+    const steps = [tool('grep', '"notchCell" in .'), tool('read_file', 'notes.md'), tool('run_command', 'npm test')];
+    expect(activitySummary(steps)).toEqual({ text: 'Searched once, read 1 file, ran 1 command' });
+    expect(
+      activitySummary([
+        tool('grep', 'a'),
+        tool('grep', 'b'),
+        tool('read_file', 'a.ts'),
+        // The same file read twice is one file read; edits count the files they changed.
+        tool('read_file', 'a.ts'),
+        tool('read_file', 'b.ts'),
+        tool('list_dir', 'src'),
+        tool('edit_file', 'a.ts (2 edits)'),
+        tool('edit_file', 'a.ts'),
+        tool('write_file', 'c.ts'),
+        tool('run_command', 'npm test'),
+        tool('run_command', 'npm run check'),
+      ]),
+    ).toEqual({ text: 'Searched twice, read 2 files, listed 1 folder, edited 1 file, wrote 1 file, ran 2 commands' });
+    expect(activitySummary([tool('grep', 'a'), tool('grep', 'b'), tool('grep', 'c')])).toEqual({
+      text: 'Searched 3 times',
+    });
+  });
+
   it('names another tool, with how many times it ran', () => {
     expect(activitySummary([tool('calculate', '2 + 2')])).toEqual({ text: 'Used calculate' });
     expect(activitySummary([search('a'), tool('memory', 'save'), tool('memory', 'save')])).toEqual({
@@ -346,9 +371,9 @@ describe("the line's summary, once the answer has arrived", () => {
   it('counts a step that did its job but left a failed check as done, not as failed', () => {
     // A code-mode turn folds once the conversation is switched to chat or ask.
     const edit = tool('edit_file', 'src/a.ts', { state: 'warning', summary: 'done · 1 error' });
-    expect(activitySummary([edit])).toEqual({ text: 'Used edit_file' });
-    expect(activitySummary([search('a'), edit, { ...edit, id: 'again' }])).toEqual({
-      text: 'Searched the web, used edit_file 2 times',
+    expect(activitySummary([edit])).toEqual({ text: 'Edited 1 file' });
+    expect(activitySummary([search('a'), edit, { ...edit, id: 'again', label: 'src/b.ts' }])).toEqual({
+      text: 'Searched the web, edited 2 files',
     });
   });
 
@@ -537,5 +562,41 @@ describe('which replies are asides (code and work draw them with Copy only)', ()
     const blocks = [user(), only, tool('read_file', 'a.ts')];
     expect([...asideIds(blocks)]).toEqual([]);
     expect([...asideIds(blocks, true)]).toEqual([only.id]);
+  });
+});
+
+describe('a run of tool calls in code and work', () => {
+  const pieces = (run: Tool[]) =>
+    foldRun(run).map((p) => (p.kind === 'calls' ? p.calls.map((c) => c.label) : p.call.label));
+
+  it('folds three or more that finished into one line, in the place of the first', () => {
+    const run = [tool('grep', 'g'), tool('read_file', 'r'), tool('run_command', 'c')];
+    expect(pieces(run)).toEqual([['g', 'r', 'c']]);
+  });
+
+  it('leaves a run of one or two as rows', () => {
+    expect(pieces([tool('grep', 'g')])).toEqual(['g']);
+    expect(pieces([tool('grep', 'g'), tool('read_file', 'r')])).toEqual(['g', 'r']);
+  });
+
+  it('keeps a failed call, one that left a failed check and one still running on rows of their own', () => {
+    const run = [
+      tool('grep', 'g'),
+      tool('run_command', 'failed', { state: 'error', summary: 'exit 1' }),
+      tool('read_file', 'r'),
+      tool('edit_file', 'warned', { state: 'warning', summary: 'done · 1 error' }),
+      tool('run_command', 'running', { state: 'running', summary: undefined }),
+    ];
+    expect(pieces(run)).toEqual([['g', 'r'], 'failed', 'warned', 'running']);
+    // A call kept on its row before the first that folds stays before the line.
+    expect(pieces([tool('grep', 'x', { state: 'error' }), tool('grep', 'g'), tool('read_file', 'r')])).toEqual([
+      'x',
+      ['g', 'r'],
+    ]);
+  });
+
+  it('folds nothing when fewer than two calls of the run finished cleanly: a line for one call is just a row', () => {
+    const run = [tool('grep', 'g'), tool('grep', 'x', { state: 'error' }), tool('grep', 'y', { state: 'error' })];
+    expect(pieces(run)).toEqual(['g', 'x', 'y']);
   });
 });

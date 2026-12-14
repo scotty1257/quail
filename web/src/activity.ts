@@ -247,22 +247,72 @@ export function toolRowVerb(name: string, phase: CallPhase): string {
 export const verbHidesName = (name: string): boolean => name in TOOL_VERBS;
 
 const times = (n: number): string => (n === 1 ? '' : ` ${n} times`);
+const often = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** What the tools did, most telling first: searches, pages read, then the other tools by name. */
+/** The file an edit changed: its label is the path, with "(2 edits)" after it when one call made several. */
+const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, '');
+
+/**
+ * How each tool quail words is said in a summary, most telling first: what it did, given its calls. Reads, edits and
+ * writes count the files, so the same file read twice is one file read.
+ */
+const DEEDS: readonly [name: string, said: (calls: ToolStep[]) => string][] = [
+  ['web_search', (calls) => `searched the web${times(calls.length)}`],
+  ['fetch_url', (calls) => `read ${counted(calls.length, 'page', 'pages')}`],
+  ['grep', (calls) => `searched ${often(calls.length)}`],
+  ['read_file', (calls) => `read ${counted(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
+  ['list_dir', (calls) => `listed ${counted(calls.length, 'folder', 'folders')}`],
+  ['edit_file', (calls) => `edited ${counted(new Set(calls.map((c) => editedPath(c.label))).size, 'file', 'files')}`],
+  ['write_file', (calls) => `wrote ${counted(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
+  ['run_command', (calls) => `ran ${counted(calls.length, 'command', 'commands')}`],
+];
+const WORDED = new Set(DEEDS.map(([name]) => name));
+
+/** What the tools did, most telling first: the tools quail words (DEEDS), then the others by name. */
 function deeds(tools: ToolStep[]): string[] {
-  const searches = tools.filter((t) => t.name === 'web_search').length;
-  const pages = tools.filter((t) => t.name === 'fetch_url').length;
-  const others = new Map<string, number>();
-  for (const t of tools) {
-    if (t.name !== 'web_search' && t.name !== 'fetch_url') others.set(t.name, (others.get(t.name) ?? 0) + 1);
-  }
   const out: string[] = [];
-  if (searches > 0) out.push(`searched the web${times(searches)}`);
-  if (pages > 0) out.push(`read ${pages} ${pages === 1 ? 'page' : 'pages'}`);
+  for (const [name, said] of DEEDS) {
+    const calls = tools.filter((t) => t.name === name);
+    if (calls.length > 0) out.push(said(calls));
+  }
+  const others = new Map<string, number>();
+  for (const t of tools) if (!WORDED.has(t.name)) others.set(t.name, (others.get(t.name) ?? 0) + 1);
   // More than two other kinds would not fit the line, so they are counted.
   if (others.size > 2) out.push(`used ${others.size} ${out.length > 0 ? 'other ' : ''}tools`);
   else for (const [name, n] of others) out.push(`used ${name}${times(n)}`);
   return out;
+}
+
+/** What some tool calls did, as a sentence: "Searched once, read 1 file, ran 1 command". */
+export function deedsSentence(tools: ToolStep[]): string {
+  const said = deeds(tools).join(', ');
+  return said === '' ? '' : said[0].toUpperCase() + said.slice(1);
+}
+
+/** The least run of tool calls that folds into one line (see foldRun). */
+export const RUN_FOLDS = 3;
+
+/** A piece of a run of tool calls as code and work draw it: calls folded into one line, or a call on its own row. */
+export type RunPiece<T> = { kind: 'calls'; calls: T[] } | { kind: 'call'; call: T };
+
+/**
+ * A run of tool calls where every step is a row (code and work), folded so ten reads in a row do not push the answer
+ * off the screen. In a run of RUN_FOLDS calls or more, those that finished cleanly become one line that says what
+ * they did (deedsSentence) and opens to their rows, in the place of the first of them. A call that failed (✗), left a
+ * failed check (▲) or is still running keeps a row of its own, in its order, so it stands out. A shorter run, or one
+ * with fewer than two clean calls to fold (a line for one call would only be another row), is all rows.
+ */
+export function foldRun<T extends ToolStep>(run: readonly T[]): RunPiece<T>[] {
+  const clean = run.filter((t) => t.state === 'done');
+  const rows = run.map((call): RunPiece<T> => ({ kind: 'call', call }));
+  if (run.length < RUN_FOLDS || clean.length < 2) return rows;
+  const first = run.indexOf(clean[0]);
+  return [
+    ...rows.slice(0, first),
+    { kind: 'calls', calls: clean },
+    ...rows.slice(first).filter((p) => p.kind === 'call' && p.call.state !== 'done'),
+  ];
 }
 
 const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
@@ -302,7 +352,7 @@ export function activitySummary(steps: Step[]): { text: string; failed?: string;
   const tools = steps.filter(isTool);
   if (tools.length === 0) return { text: thoughtWords(thinkingMs(steps)) ?? 'Thought for a moment' };
   // A warning step did its job (an edit that left a failed check): it counts as done, not as failed.
-  const said = deeds(tools.filter((t) => t.state === 'done' || t.state === 'warning')).join(', ');
+  const said = deedsSentence(tools.filter((t) => t.state === 'done' || t.state === 'warning'));
   const count = (test: (t: ToolStep) => boolean) => tools.filter(test).length;
   const failed = stepsThat(
     count((t) => t.state === 'error' && t.summary !== 'declined' && t.summary !== 'interrupted'),
@@ -321,7 +371,7 @@ export function activitySummary(steps: Step[]): { text: string; failed?: string;
     .filter(Boolean)
     .join(', ');
   return {
-    text: said === '' ? '' : said[0].toUpperCase() + said.slice(1),
+    text: said,
     ...(failed ? { failed } : {}),
     ...(unrun ? { unrun } : {}),
   };

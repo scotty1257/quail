@@ -2867,6 +2867,21 @@ button.row-title:disabled {
   color: var(--color-text-warning);
 }
 
+/*
+ * A run of three or more calls folded into one line (code and work): what they did, in the verbs' face and weight, then
+ * their time at the far edge. Opened, the calls' rows stand in under the words, as an activity line's steps do.
+ */
+.tool-run-words {
+  flex: 0 1 auto;
+  font-weight: var(--font-weight-medium);
+}
+
+.tool-run-calls {
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: var(--spacing-6);
+}
+
 .tool-more {
   margin: 0;
   padding: var(--spacing-2) var(--spacing-3);

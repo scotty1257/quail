@@ -13,8 +13,10 @@ import {
   asideIds,
   callPhase,
   currentStep,
+  deedsSentence,
   echoesPlan,
   foldActivity,
+  foldRun,
   thoughtWords,
   toolRowVerb,
   turnMaps,
@@ -184,7 +186,7 @@ export function Transcript({
   };
   return (
     <ol className="transcript" ref={list}>
-      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} footers />
+      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} top />
     </ol>
   );
 }
@@ -230,19 +232,20 @@ function Rows({
   rows,
   drawing,
   maps = true,
-  footers = false,
+  top = false,
 }: {
   rows: (Block | Activity)[];
   drawing: Drawing;
   maps?: boolean;
   /**
-   * Draw the stats line after each finished turn that has no answer row to carry them: the transcript's own rows, not
-   * the steps inside an activity line.
+   * The transcript's own rows, not the steps inside an activity line: a finished turn with no answer row to carry its
+   * stats gets them on a line after it, and a run of tool calls folds into one line (foldRun). Inside an activity
+   * line, which has folded the turn already, neither.
    */
-  footers?: boolean;
+  top?: boolean;
 }): ReactNode {
   const groups = groupRows(rows);
-  const anchors = footers ? lineAnchors(groups) : new Set<number>();
+  const anchors = top ? lineAnchors(groups) : new Set<number>();
   // Every row is a fragment of the row and its line, so a turn that finishes adds the line without remounting the
   // row above it: a remount would replay its arrival and close what the owner had opened.
   return groups.map((g, i) => {
@@ -250,7 +253,7 @@ function Rows({
     const own = anchors.has(i) && !drawing.statsAnswers.has(turnId) ? finishedStats(drawing, turnId) : undefined;
     return (
       <Fragment key={rowKey(g)}>
-        <RowItem g={g} drawing={drawing} maps={maps} />
+        <RowItem g={g} drawing={drawing} maps={maps} runs={top} />
         {own && (
           <li className="row-turn-stats" data-kind="turn-stats">
             <TurnStatsLine view={own} />
@@ -362,25 +365,35 @@ function TurnStatsLine({ view }: { view: StatsView }): ReactNode {
   );
 }
 
-/** One row of the transcript: a tool group, an activity line (with the maps it found) or another block. */
-function RowItem({ g, drawing, maps }: { g: Row; drawing: Drawing; maps: boolean }): ReactNode {
+/**
+ * One row of the transcript: a tool group, an activity line (with the maps it found) or another block. A tool group
+ * with `runs` folds a long run into one line (foldRun); the maps of the calls it folds are drawn after that line, since
+ * a map is part of the answer and the line is closed.
+ */
+function RowItem({ g, drawing, maps, runs }: { g: Row; drawing: Drawing; maps: boolean; runs: boolean }): ReactNode {
   if (Array.isArray(g)) {
     const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
+    const mapsOf = (calls: ToolBlock[]) =>
+      calls.flatMap((b) => {
+        const map = shown.get(b.id);
+        return map ? [<MapView key={`map-${b.id}`} map={map} locale={drawing.row.locale} />] : [];
+      });
+    const pieces = runs ? foldRun(g) : g.map((call) => ({ kind: 'call' as const, call }));
     return (
       <li className="tools">
-        {g.map((b) => {
-          const map = shown.get(b.id);
-          return (
-            <Fragment key={b.id}>
-              <ToolLine
-                block={b}
-                output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined}
-                arrived={drawing.arrived.has(b.id)}
-              />
-              {map && <MapView map={map} locale={drawing.row.locale} />}
+        {pieces.map((p) =>
+          p.kind === 'calls' ? (
+            <Fragment key={`run-${p.calls[0].id}`}>
+              <ToolRun calls={p.calls} drawing={drawing} />
+              {mapsOf(p.calls)}
             </Fragment>
-          );
-        })}
+          ) : (
+            <Fragment key={p.call.id}>
+              <ToolCall block={p.call} drawing={drawing} />
+              {mapsOf([p.call])}
+            </Fragment>
+          ),
+        )}
       </li>
     );
   }
@@ -799,6 +812,52 @@ function AnswerText(o: { text: string; streaming: boolean; watch?: string; fresh
   );
 }
 
+/** A tool call's row, with the newest call's full output and the drop-in of one that arrived live. */
+function ToolCall({ block, drawing }: { block: ToolBlock; drawing: Drawing }): ReactNode {
+  return (
+    <ToolLine
+      block={block}
+      output={block.id === drawing.lastToolId ? drawing.lastOutput : undefined}
+      arrived={drawing.arrived.has(block.id)}
+    />
+  );
+}
+
+/** How long a tool call or a run of them took, as the rows write it: milliseconds under a second, then seconds. */
+const toolTime = (ms: number | undefined): string =>
+  ms === undefined ? '' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+
+/**
+ * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
+ * ran 1 command") on the rows' grid after an empty mark slot, and their time together at the far edge. It is a
+ * disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows.
+ */
+function ToolRun({ calls, drawing }: { calls: ToolBlock[]; drawing: Drawing }): ReactNode {
+  const timed = calls.filter((c) => c.ms !== undefined);
+  const time = timed.length ? toolTime(timed.reduce((sum, c) => sum + (c.ms ?? 0), 0)) : '';
+  return (
+    <div className="tool" data-kind="tool-run">
+      <Collapsible
+        chevronPosition="start"
+        defaultIsOpen={false}
+        trigger={
+          <span className="tool-row">
+            <span className="mark-slot" aria-hidden="true" />
+            <span className="tool-cell tool-run-words">{deedsSentence(calls)}</span>
+            {time && <span className="tool-cell tool-time">{time}</span>}
+          </span>
+        }
+      >
+        <div className="tool-run-calls">
+          {calls.map((b) => (
+            <ToolCall key={b.id} block={b} drawing={drawing} />
+          ))}
+        </div>
+      </Collapsible>
+    </div>
+  );
+}
+
 /** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
 export const LABEL_FITS = 48;
 export const DETAIL_FITS = 40;
@@ -880,7 +939,7 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
   const running = block.state === 'running';
   const className = `tool tool-${block.state}${arrived ? ' step-in' : ''}`;
   const frame = useFrame(FRAME_MS, running);
-  const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
+  const time = toolTime(block.ms);
   const detail = running ? (block.progress ?? 'running') : block.summary;
   const more = toolHasMore(block, detail, output);
   const verb = toolRowVerb(block.name, callPhase(block));
