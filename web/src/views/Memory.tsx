@@ -1,11 +1,15 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Heading } from '@astryxdesign/core/Heading';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { Download, Ellipsis, type LucideIcon, RefreshCw, Undo2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Markdown } from '../markdown';
 import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
@@ -237,6 +241,40 @@ export function memoryActions(request: Request, reload: () => void): MemoryActio
   };
 }
 
+/** One item of the Memory page's menu: what it says, and whether it takes a press now. */
+export interface MemoryMenuItem {
+  id: 'undo' | 'rebuild' | 'export';
+  label: string;
+  isDisabled: boolean;
+}
+
+/**
+ * The Memory page's menu, at the end of the title's line: Undo last change, Rebuild profile and Export, which were
+ * three buttons there. While Undo or Rebuild runs it says so and takes no second press, as the buttons did; Export
+ * waits until there is something loaded to export.
+ */
+export function memoryMenuItems(state: { undoing: boolean; rebuilding: boolean; loaded: boolean }): MemoryMenuItem[] {
+  return [
+    { id: 'undo', label: state.undoing ? 'Undoing…' : 'Undo last change', isDisabled: state.undoing },
+    { id: 'rebuild', label: state.rebuilding ? 'Rebuilding…' : 'Rebuild profile', isDisabled: state.rebuilding },
+    { id: 'export', label: 'Export', isDisabled: !state.loaded },
+  ];
+}
+
+/**
+ * The line under the Memory page's title while a menu action runs: the menu closes on a press, so without it a
+ * rebuild, which runs the fast model over up to 300 facts and can take many seconds, would show nothing. Empty when
+ * nothing runs.
+ */
+export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): string {
+  return [state.undoing && 'Undoing the last change…', state.rebuilding && 'Rebuilding profile…']
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** The icon before each of the menu's items. */
+const MENU_ICON: Record<MemoryMenuItem['id'], LucideIcon> = { undo: Undo2, rebuild: RefreshCw, export: Download };
+
 interface MemoryData {
   memories: MemoryRecord[];
   profile: Profile | null;
@@ -301,32 +339,47 @@ export function MemoryPage({
     URL.revokeObjectURL(url);
   }
 
+  // What each of the menu's items does, as its button did.
+  const press: Record<MemoryMenuItem['id'], () => void> = {
+    undo: () =>
+      void runUndo(() =>
+        act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.')))),
+      ),
+    rebuild: () => void runRebuild(() => act(request('memory.profile', { rebuild: true }))),
+    export: exportAll,
+  };
+
   return (
     <Page
       title="Memory"
       width="wide"
+      headWidth="form"
       actions={
-        <>
-          <Button
-            variant="secondary"
-            label={undoPending ? 'Undoing…' : 'Undo last change'}
-            isDisabled={undoPending}
-            onClick={() =>
-              void runUndo(() =>
-                act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.')))),
-              )
-            }
-          />
-          <Button
-            variant="secondary"
-            label={rebuildPending ? 'Rebuilding…' : 'Rebuild profile'}
-            isDisabled={rebuildPending}
-            onClick={() => void runRebuild(() => act(request('memory.profile', { rebuild: true })))}
-          />
-          <Button variant="ghost" label="Export" onClick={exportAll} isDisabled={!data} />
-        </>
+        <DropdownMenu
+          placement="below"
+          alignment="end"
+          items={memoryMenuItems({ undoing: undoPending, rebuilding: rebuildPending, loaded: !!data }).map((item) => ({
+            ...item,
+            icon: MENU_ICON[item.id],
+            onClick: press[item.id],
+          }))}
+          renderTrigger={(trigger) => (
+            <IconButton
+              variant="ghost"
+              label="Memory actions"
+              tooltip="Memory actions"
+              icon={<Icon icon={Ellipsis} />}
+              {...trigger}
+            />
+          )}
+        />
       }
     >
+      {/* Always in the page, empty until an action runs: a screen reader announces a change to a live region it
+          already knows, and may miss one that arrives with its words. */}
+      <p className="memory-status" role="status" aria-live="polite">
+        {memoryStatus({ undoing: undoPending, rebuilding: rebuildPending })}
+      </p>
       {notice && <Markdown text={notice} />}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <form

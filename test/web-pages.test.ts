@@ -22,7 +22,7 @@ import {
   startConversation,
   startFolder,
 } from '../web/src/views/Home';
-import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
+import { Fact, MemoryPage, MemoryView, memoryActions, memoryMenuItems } from '../web/src/views/Memory';
 import { NothingYet } from '../web/src/views/Nest';
 import {
   cloneParams,
@@ -518,6 +518,35 @@ const memory = (over: Record<string, unknown>) => ({
 });
 
 describe('the memory page', () => {
+  it("keeps Undo last change, Rebuild profile and Export in one menu at the end of the title's line", () => {
+    const page = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
+    const head = page.match(/<header class="([^"]+)">.*?<\/header>/)?.[0] ?? '';
+    // The head is as wide as the fields under it, so the menu at its end lines up with their end.
+    expect(head).toMatch(/^<header class="page-head page-head-form">/);
+    const actions = head.match(/<div class="page-actions">.*<\/div>/)?.[0] ?? '';
+    expect(actions.match(/<button\b/g)).toHaveLength(1);
+    expect(actions).toMatch(/<button[^>]*aria-haspopup="menu"/);
+    expect(actions).toContain('aria-label="Memory actions"');
+    expect(actions).toContain('lucide-ellipsis');
+    for (const gone of ['Undo last change', 'Rebuild profile', 'Export']) expect(page).not.toContain(gone);
+  });
+
+  it("names the menu's items as the buttons were, each pending and disabled as it was", () => {
+    const items = (state: Parameters<typeof memoryMenuItems>[0]) =>
+      memoryMenuItems(state).map(({ id, label, isDisabled }) => [id, label, isDisabled]);
+    expect(items({ undoing: false, rebuilding: false, loaded: true })).toEqual([
+      ['undo', 'Undo last change', false],
+      ['rebuild', 'Rebuild profile', false],
+      ['export', 'Export', false],
+    ]);
+    // While one runs it says so and takes no second press; Export waits for what it exports.
+    expect(items({ undoing: true, rebuilding: true, loaded: false })).toEqual([
+      ['undo', 'Undoing…', true],
+      ['rebuild', 'Rebuilding…', true],
+      ['export', 'Export', true],
+    ]);
+  });
+
   it('the memory page groups by kind and shows the source conversation', () => {
     const out = html(
       createElement(MemoryView, {

@@ -1879,6 +1879,16 @@ describe('the browser stylesheet', () => {
     expect(frame).toContain('@media (pointer: coarse)');
   });
 
+  it("caps a page's head at the form width when its menu belongs to the fields, so the two ends line up", () => {
+    expect(declared('.page-head-form', 'max-width')).toBe('var(--quail-page-width)');
+  });
+
+  it("keeps Memory's status line out of the column while it is empty, so it adds no gap until it has words", () => {
+    expect(declared('.memory-status:empty', 'position')).toBe('absolute');
+    expect(declared('.memory-status', 'margin')).toBe('0');
+    expect(declared('.memory-status', 'color')).toBe('var(--color-text-secondary)');
+  });
+
   it('caps field rows at the form width on wide pages, so a text field is not stretched across the page', () => {
     const cap = 'max-width: var(--quail-page-width)';
     for (const selector of ['.inline-form', '.field-row']) {

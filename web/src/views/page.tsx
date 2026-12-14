@@ -41,22 +41,26 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
 /**
  * A page's frame: its heading, any buttons beside it, and the body, in a column left-aligned in the shell's content
  * area. `form` (the default) is a reading width for lists and forms; `wide` gives tables and transcripts more room.
- * The shell already is the page's main landmark, so this is a plain div.
+ * On a wide page whose buttons act on the fields under the title, `headWidth="form"` caps the title's line at the
+ * fields' width, so the buttons end where the fields do rather than at the far side of the page. The shell already
+ * is the page's main landmark, so this is a plain div.
  */
 export function Page({
   title,
   actions,
   width = 'form',
+  headWidth,
   children,
 }: {
   title: string;
   actions?: ReactNode;
   width?: 'form' | 'wide';
+  headWidth?: 'form';
   children: ReactNode;
 }) {
   return (
     <div className={`page-frame page-frame-${width}`}>
-      <header className="page-head">
+      <header className={headWidth === 'form' ? 'page-head page-head-form' : 'page-head'}>
         {/* The title's own box carries the height that stands it on the title line (app.css), wherever buttons wrap. */}
         <div className="page-title">
           <Heading level={1}>{title}</Heading>

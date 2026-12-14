@@ -821,6 +821,14 @@ button.shell-account:focus-visible {
 }
 
 /*
+ * A wide page whose buttons act on the fields under its title (Memory's menu) caps the title's line at the fields'
+ * width, so the menu at its end lines up with their end rather than standing at the far side of the page.
+ */
+.page-head-form {
+  max-width: var(--quail-page-width);
+}
+
+/*
  * iOS Safari zooms the page when a text field under 16px takes focus, and Astryx's body size is 14px. Astryx's rules
  * sit in a cascade layer, so these unlayered ones win. `.composer-text` sets `font: inherit` later in the file, so
  * its entry carries the element name to outrank it.
@@ -1513,6 +1521,19 @@ button.row-title:disabled {
   margin-inline-start: var(--spacing-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+}
+
+/*
+ * Memory's status line, under the title: what a menu action is doing while it runs. It stays in the page so a screen
+ * reader hears its words when they come; while empty it is taken out of the column, so it adds no gap.
+ */
+.memory-status {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.memory-status:empty {
+  position: absolute;
 }
 
 /* The memory profile: each part's name over its text. */
