@@ -31,7 +31,10 @@ export const TWINKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '
 /** The frames of the busy spinner. */
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-/** The words shown while quail works. */
+/**
+ * The words shown while quail works. Thirty-four of them, a count no small stride divides, so a seed that steps by
+ * turn (see busySeed in web/src/busy.ts) visits every word before it repeats.
+ */
 export const VERBS = [
   'Pecking',
   'Foraging',
@@ -45,4 +48,38 @@ export const VERBS = [
   'Rustling through the brush',
   'Strutting',
   'Cooing',
+  'Chirping',
+  'Warbling',
+  'Roosting',
+  'Fledging',
+  'Gliding',
+  'Soaring',
+  'Swooping',
+  'Hopping',
+  'Bobbing',
+  'Perching',
+  'Wading',
+  'Dust-bathing',
+  'Puffing up',
+  'Gathering twigs',
+  'Following the flock',
+  'Migrating',
+  'Molting',
+  'Brooding',
+  'Trilling',
+  'Flocking',
+  'Whistling',
+  'Tail-flicking',
 ];
+
+/** How long one busy word stays before the next takes its place, in ms: a long turn walks through several. */
+export const VERB_MS = 4500;
+
+/**
+ * The busy word `elapsedMs` into a busy spell that started on word `seed`: one step along VERBS every VERB_MS,
+ * wrapping round, with any integer seed (negatives too).
+ */
+export function verbAt(seed: number, elapsedMs: number): string {
+  const i = seed + Math.floor(Math.max(0, elapsedMs) / VERB_MS);
+  return VERBS[((i % VERBS.length) + VERBS.length) % VERBS.length];
+}

@@ -70,6 +70,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - After reopening a summarised conversation, `/retry` and `/rewind` no longer put back an earlier turn's files or cut in the wrong place, and message numbers stay the same. A conversation an older quail summarised or trimmed refuses `/retry`'s file restore and `/rewind` with a sentence instead of guessing.
+- The words quail shows while it works no longer get stuck on "Foraging": quail web and the desktop app started every conversation's first turn on that word. Each conversation now starts on its own word, and in the page and the terminal the word moves on every few seconds through a longer list (Warbling, Gliding, Dust-bathing, Following the flock…).
 - After a compaction, `/clear`, or a message a UserPromptSubmit hook blocked, code and work mode tell the model the git status again.
 - Stop in quail web and the desktop app ends the turn as stopped, not as an error, and a queued message stays waiting; stopping `/compact` keeps it waiting too.
 - `/retry` after a compaction and a mode switch retries the right turn.

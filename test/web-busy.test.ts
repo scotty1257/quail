@@ -1,23 +1,46 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { flowT, SPINNER, VERBS } from '../src/art/motion';
+import { flowT, SPINNER, VERB_MS, VERBS, verbAt } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
-import { BUSY_HOLD_MS, busyLineState, busyVerb } from '../web/src/busy';
+import { BUSY_HOLD_MS, busyLineState, busySeed } from '../web/src/busy';
 import { bandIndex } from '../web/src/pixel/bands';
 import { BusyLine, Held } from '../web/src/views/BusyLine';
 
 describe('the busy line', () => {
-  it("picks the terminal's verb by turn, wrapping round and tolerating negatives", () => {
-    expect(busyVerb(0)).toBe(VERBS[0]);
-    expect(busyVerb(1)).toBe(VERBS[1]);
-    expect(busyVerb(VERBS.length)).toBe(VERBS[0]);
-    expect(busyVerb(VERBS.length + 1)).toBe(VERBS[1]);
-    expect(busyVerb(-1)).toBe(VERBS[VERBS.length - 1]);
+  it('has plenty of bird words, none twice', () => {
+    expect(VERBS.length).toBeGreaterThanOrEqual(30);
+    expect(new Set(VERBS).size).toBe(VERBS.length);
+  });
+
+  it('moves on to the next word every few seconds, wrapping round and tolerating negatives', () => {
+    expect(VERB_MS).toBeGreaterThanOrEqual(3000);
+    expect(VERB_MS).toBeLessThanOrEqual(6000);
+    expect(verbAt(0, 0)).toBe(VERBS[0]);
+    expect(verbAt(0, VERB_MS - 1)).toBe(VERBS[0]);
+    expect(verbAt(0, VERB_MS)).toBe(VERBS[1]);
+    expect(verbAt(5, 2 * VERB_MS)).toBe(VERBS[7]);
+    expect(verbAt(VERBS.length, 0)).toBe(VERBS[0]);
+    expect(verbAt(-1, 0)).toBe(VERBS[VERBS.length - 1]);
+  });
+
+  it('starts the first turn of different conversations on different words, never always the same one', () => {
+    // The bug: the word was chosen by the turn count alone, so every conversation's first turn said "Foraging".
+    const firsts = new Set(
+      ['s-1', 's-2', 's-3', 's-4', 's-5', 's-6', 's-7', 's-8'].map((id) => verbAt(busySeed(id, 1), 0)),
+    );
+    expect(firsts.size).toBeGreaterThanOrEqual(5);
+  });
+
+  it('keeps a turn on the same word across redraws, and gives the next turn another', () => {
+    expect(busySeed('s-1', 1)).toBe(busySeed('s-1', 1));
+    expect(verbAt(busySeed('s-1', 2), 0)).not.toBe(verbAt(busySeed('s-1', 1), 0));
+    expect(Number.isInteger(busySeed('s-1', 1))).toBe(true);
+    expect(busySeed('s-1', 1)).toBeGreaterThanOrEqual(0);
   });
 
   it('is a status: the braille spinner and the verb, both flowing through the twilight bands', () => {
-    const out = renderToStaticMarkup(createElement(BusyLine, { turn: 0 }));
+    const out = renderToStaticMarkup(createElement(BusyLine, { seed: 0 }));
     expect(out).toMatch(/^<p class="busy-line" role="status">/);
     // The page renders frame 0 on the server, so the bands are frame 0's.
     expect(out).toContain(
@@ -32,7 +55,7 @@ describe('the busy line', () => {
   });
 
   it('is said once: the plain words for a screen reader, every letter and the spinner hidden', () => {
-    const out = renderToStaticMarkup(createElement(BusyLine, { turn: 3 }));
+    const out = renderToStaticMarkup(createElement(BusyLine, { seed: 3 }));
     const word = `${VERBS[3]}…`;
     expect(out.split(`<span class="sr-only">${word}</span>`)).toHaveLength(2);
     // Outside the screen-reader copy, nothing a reader hears: the letters and the spinner sit in aria-hidden spans.

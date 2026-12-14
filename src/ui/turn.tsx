@@ -9,7 +9,7 @@ import { speak, speakable } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, ToolLine } from './components';
 import { truncateEnd } from './graphemes';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
-import { theme, VERBS } from './theme';
+import { theme, VERBS, verbAt } from './theme';
 import type { Transcript } from './transcript';
 
 /** What the running turn is doing, for the spinner's label. */
@@ -136,7 +136,8 @@ export function useTurn({
   // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
   const [approval, setApproval] = useState<PendingApproval | null>(null);
   const [lastStats, setLastStats] = useState<{ tps: number; wall?: number } | null>(null);
-  const [verb, setVerb] = useState(VERBS[0]);
+  const [verbSeed, setVerbSeed] = useState(0);
+  const [verbNote, setVerbNote] = useState<string | undefined>(undefined);
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -149,7 +150,8 @@ export function useTurn({
     abortRef.current = ac;
     setBusy(true);
     setPhase('waiting');
-    setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
+    setVerbSeed(Math.floor(Math.random() * VERBS.length));
+    setVerbNote(undefined);
     const turnStarted = Date.now();
     setTurnStart(turnStarted);
     setTurnOut({ tokens: 0, tools: 0 });
@@ -278,7 +280,7 @@ export function useTurn({
               `The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`,
               'warn',
             );
-            setVerb('Calling in the big bird');
+            setVerbNote('Calling in the big bird');
             rerender();
             break;
           case 'compacting':
@@ -406,7 +408,7 @@ export function useTurn({
     runTurn,
     runBang,
     live: { liveText, liveThinking, runningTool },
-    status: { phase, verb, turnStart, turnOut },
+    status: { phase, verbSeed, verbNote, turnStart, turnOut },
   };
 }
 
@@ -464,7 +466,10 @@ export function TurnView({
 /** The turn's state as the spinner line shows it. */
 export interface TurnStatusState {
   phase: Phase;
-  verb: string;
+  /** Where the turn's bird words start along VERBS: picked at random when the turn starts (see verbAt). */
+  verbSeed: number;
+  /** A fixed word that stands in for the bird words for the rest of the turn (the big model being called in). */
+  verbNote?: string;
   turnStart: number;
   turnOut: { tokens: number; tools: number };
 }
@@ -489,7 +494,7 @@ export function TurnStatus({
       {busy && !waiting ? (
         <BusyLine
           frame={frame}
-          label={spinnerLabel(status.phase, status.verb)}
+          label={spinnerLabel(status.phase, status.verbNote ?? verbAt(status.verbSeed, Date.now() - status.turnStart))}
           detail={busyDetail(elapsed, status.turnOut, status.phase)}
         />
       ) : null}

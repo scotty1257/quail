@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { foldsActivity, hasRunningActivity } from '../activity';
 import { answerError } from '../approval';
-import { BUSY_HOLD_MS, busyLineState } from '../busy';
+import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
@@ -123,11 +123,11 @@ export function Conversation({
   });
   const busyLine =
     busy === 'shown' ? (
-      <BusyLine turn={turns} />
+      <BusyLine seed={busySeed(sessionId, turns)} />
     ) : (
       busy === 'held' && (
         <Held ms={BUSY_HOLD_MS}>
-          <BusyLine turn={turns} />
+          <BusyLine seed={busySeed(sessionId, turns)} />
         </Held>
       )
     );

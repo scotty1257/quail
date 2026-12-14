@@ -32,7 +32,7 @@ export const riskColor: Record<Risk, string> = {
   exec: '#f0abfc',
 };
 
-export { SPINNER, VERBS } from '../art/motion';
+export { SPINNER, VERBS, verbAt } from '../art/motion';
 export { toolVerb } from '../interaction/approvals';
 
 /**

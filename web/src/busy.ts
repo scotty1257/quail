@@ -1,10 +1,16 @@
-import { VERBS } from '../../src/art/motion';
+/** How far apart two turns' first words are along VERBS: prime to its length, so turns visit every word. */
+const TURN_STRIDE = 7;
 
 /**
- * The terminal's own busy word for a turn ("Pecking", "Foraging", …), wrapping round the list and tolerating
- * negatives. The terminal picks one at random each turn; the browser picks by turn, so a redraw keeps the same word.
+ * Where a turn's busy words start along VERBS (see verbAt in src/art/motion.ts): a hash of the conversation, so
+ * conversations start on different words, stepped on by the turn, so each turn starts on another. The same
+ * conversation and turn always give the same seed, so a redraw keeps the word. The terminal picks at random.
  */
-export const busyVerb = (turn: number): string => VERBS[((turn % VERBS.length) + VERBS.length) % VERBS.length];
+export function busySeed(sessionId: string, turn: number): number {
+  let hash = 2166136261;
+  for (let i = 0; i < sessionId.length; i++) hash = Math.imul(hash ^ sessionId.charCodeAt(i), 16777619);
+  return (hash >>> 0) + turn * TURN_STRIDE;
+}
 
 /**
  * How long a held busy line waits before it shows, in milliseconds. After an answer's last word the turn usually
