@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
-import { approvalChoices } from '../interaction/approvals';
+import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
 import { TextInput } from './input';
 import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
@@ -179,7 +179,7 @@ export function Approval({
             <Text key={k}>
               <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
               <Text color={k === sel ? theme.cream : theme.muted}>
-                {k + 1}. {o.label}
+                {k + 1}. <ChoiceLabel choice={o} />
               </Text>
             </Text>
           ))}
@@ -189,5 +189,18 @@ export function Approval({
         </Box>
       )}
     </Box>
+  );
+}
+
+/** An answer's words, with the command it names in italic, as the web card sets it. */
+function ChoiceLabel({ choice }: { choice: ApprovalChoice }) {
+  if (!choice.parts) return <>{choice.label}</>;
+  const [before, command, after] = choice.parts;
+  return (
+    <>
+      {before}
+      <Text italic>{command}</Text>
+      {after}
+    </>
   );
 }

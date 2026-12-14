@@ -8,12 +8,48 @@ describe('approvalChoices', () => {
   it('offers yes, always and feedback for an ordinary edit', () => {
     const choices = approvalChoices({ tool: tool('edit_file'), args: {} });
     expect(choices.map((c) => c.answer)).toEqual(['yes', 'always', 'feedback']);
-    expect(choices[1].label).toBe("Yes, and don't ask again for edit this session");
+    expect(choices[1].label).toBe("Yes, and don't ask again for file edits this session");
   });
 
-  it('adds edit for a run_command with a string command', () => {
-    const choices = approvalChoices({ tool: tool('run_command'), args: { command: 'ls' } });
-    expect(choices.map((c) => c.answer)).toEqual(['yes', 'edit', 'always', 'feedback']);
+  it('words each tool’s session answer with what it grants, never a bare verb', () => {
+    const always = (name: string) =>
+      approvalChoices({ tool: tool(name), args: {} }).find((c) => c.answer === 'always')?.label;
+    expect(always('write_file')).toBe("Yes, and don't ask again for whole-file writes this session");
+    expect(always('web_search')).toBe("Yes, and don't ask again for web searches this session");
+    expect(always('fetch_url')).toBe("Yes, and don't ask again for URL fetches this session");
+    // A tool with no words of its own (an MCP server's) is named as it is.
+    expect(always('github__create_issue')).toBe(
+      "Yes, and don't ask again for calls to github__create_issue this session",
+    );
+  });
+
+  it('names the command in both standing answers for run_command, with the command set apart', () => {
+    const choices = approvalChoices({
+      tool: tool('run_command'),
+      args: { command: 'npm test -- --watch' },
+      rule: 'run_command(npm test*)',
+    });
+    expect(choices.map((c) => c.answer)).toEqual(['yes', 'edit', 'always', 'project', 'feedback']);
+    const always = choices.find((c) => c.answer === 'always');
+    const project = choices.find((c) => c.answer === 'project');
+    expect(always?.label).toBe("Yes, and don't ask again for npm test this session");
+    expect(always?.parts).toEqual(["Yes, and don't ask again for ", 'npm test', ' this session']);
+    expect(project?.label).toBe('Yes, and always allow npm test in this project');
+    expect(project?.parts).toEqual(['Yes, and always allow ', 'npm test', ' in this project']);
+    // An exact rule shows the command as it was typed, its escaped wildcards plain again.
+    const exact = approvalChoices({
+      tool: tool('run_command'),
+      args: { command: 'rm *.log' },
+      rule: 'run_command(rm \\*.log)',
+    });
+    expect(exact.find((c) => c.answer === 'always')?.parts?.[1]).toBe('rm *.log');
+  });
+
+  it('offers no session answer for a command with no pattern to name', () => {
+    // suggestRule offers no rule for a line quail can't read or one with several commands: the answer could not
+    // say what it would allow, and the whole tool is more than any label names.
+    const choices = approvalChoices({ tool: tool('run_command'), args: { command: 'make && make install' } });
+    expect(choices.map((c) => c.answer)).toEqual(['yes', 'edit', 'feedback']);
   });
 
   it('offers no always and no project grant when the request has a reason', () => {
@@ -39,7 +75,12 @@ describe('approvalChoices', () => {
       sandboxBlocked: { prefix: 'npm test' },
     });
     expect(choices.map((c) => c.answer)).toEqual(['yes', 'always', 'feedback']);
-    expect(choices[1].label).toContain('npm test');
+    // The prefix is set apart as every answer that names a command is: in italic, not in backticks.
+    expect(choices[1]).toEqual({
+      answer: 'always',
+      label: "Yes, and don't ask again for commands starting npm test this session",
+      parts: ["Yes, and don't ask again for commands starting ", 'npm test', ' this session'],
+    });
     expect(choices.some((c) => c.answer === 'edit')).toBe(false);
   });
 

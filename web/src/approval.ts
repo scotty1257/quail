@@ -1,4 +1,4 @@
-import { approvalChoices } from '../../src/interaction/approvals';
+import { type ApprovalChoice, approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -9,6 +9,8 @@ export type ButtonAnswer = 'yes' | 'always' | 'project' | 'edit' | 'feedback' | 
 export interface ApprovalButton {
   answer: ButtonAnswer;
   label: string;
+  /** The label cut around the command it names, which the card sets in italic (ApprovalChoice.parts). */
+  parts?: ApprovalChoice['parts'];
 }
 
 /** Whether a frame's answer is one the page can show: an answer it does not know is never offered. */
@@ -49,12 +51,16 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
     rule: block.rule,
   });
   const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
+  const cuts = new Map<string, ApprovalChoice['parts']>(choices.map((c) => [c.answer, c.parts]));
   labels.set('no', TERMINAL_WORDING.no);
   labels.set('edit', TERMINAL_WORDING.edit);
   labels.set('feedback', webName(labels.get('feedback') ?? TERMINAL_WORDING.feedback));
   const offered = [...new Set(block.choices)].filter(isButtonAnswer);
   const order = [...offered.filter((a) => a !== 'no'), ...offered.filter((a) => a === 'no')];
-  return order.map((answer) => ({ answer, label: labels.get(answer) ?? TERMINAL_WORDING[answer] }));
+  return order.map((answer) => {
+    const parts = cuts.get(answer);
+    return { answer, label: labels.get(answer) ?? TERMINAL_WORDING[answer], ...(parts ? { parts } : {}) };
+  });
 }
 
 /**

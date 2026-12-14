@@ -270,7 +270,17 @@ function AnswerList({
           onMouseMove={() => given === undefined && i !== at && moveTo(i)}
         >
           <span className="approval-number">{i + 1}.</span>
-          <span>{b.label}</span>
+          <span>
+            {b.parts ? (
+              <>
+                {b.parts[0]}
+                <i>{b.parts[1]}</i>
+                {b.parts[2]}
+              </>
+            ) : (
+              b.label
+            )}
+          </span>
         </li>
       ))}
     </ol>

@@ -538,6 +538,54 @@ describe('permissions', () => {
     await collect(s.run('lint', { signal: sig(), approve: answering('yes', () => asked++) }));
     expect(asked).toBe(1);
   });
+
+  it('"don\'t ask again this session" for a command allows the command it names, not every command', async () => {
+    const s = await session('code');
+    const asked: string[] = [];
+    const approve = (answer: ApprovalAnswer) => answering(answer, (r) => asked.push(String(r.args.command)));
+    fake.script = [call('run_command', { command: 'npm run build' }), { content: 'ok' }];
+    await collect(s.run('build', { signal: sig(), approve: approve('always') }));
+    // The session remembers the pattern its label named (`npm run`), as the project answer would, and only for now.
+    expect([...s.allowed]).toEqual(['run_command(npm run*)']);
+    const { loadSettings } = await import('../src/settings');
+    expect(loadSettings(s.config, s.cwd).rules.allow).not.toContain('run_command(npm run*)');
+    fake.script = [
+      call('run_command', { command: 'npm run lint' }),
+      call('run_command', { command: 'touch made.txt' }),
+      call('run_command', { command: 'rm -rf x' }),
+      call('run_command', { command: 'npm run lint && touch also.txt' }),
+      { content: 'ok' },
+    ];
+    await collect(s.run('go on', { signal: sig(), approve: approve('no') }));
+    // `no` stops the turn, so each later command is its own turn: run the rest one at a time.
+    expect(asked).toEqual(['npm run build', 'touch made.txt']);
+    for (const command of ['rm -rf x', 'npm run lint && touch also.txt']) {
+      fake.script = [call('run_command', { command }), { content: 'ok' }];
+      await collect(s.run('go on', { signal: sig(), approve: approve('no') }));
+    }
+    expect(asked).toEqual(['npm run build', 'touch made.txt', 'rm -rf x', 'npm run lint && touch also.txt']);
+  });
+
+  it('"don\'t ask again this session" for a command with no pattern to name remembers nothing', async () => {
+    // The answer is never offered for such a command; one that arrives anyway must not grant the whole tool.
+    const s = await session('code');
+    fake.script = [call('run_command', { command: 'touch a.txt && touch b.txt' }), { content: 'ok' }];
+    await collect(s.run('go', { signal: sig(), approve: answering('always', () => {}) }));
+    expect(s.allowed.size).toBe(0);
+  });
+
+  it('"don\'t ask again this session" for another tool still covers the whole tool', async () => {
+    const s = await session('code');
+    let asked = 0;
+    fake.script = [
+      call('write_file', { path: 'a.txt', content: 'a' }),
+      call('write_file', { path: 'b.txt', content: 'b' }),
+      { content: 'ok' },
+    ];
+    await collect(s.run('go', { signal: sig(), approve: answering('always', () => asked++) }));
+    expect(asked).toBe(1);
+    expect([...s.allowed]).toEqual(['write_file']);
+  });
 });
 
 describe('checks and hooks', () => {

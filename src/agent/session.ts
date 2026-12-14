@@ -198,7 +198,10 @@ export class Session {
   summary = '';
   title: string | null;
   lastPromptTokens = 0;
-  /** Tools the user said "always" to this session. */
+  /**
+   * What the user said "don't ask again" to this session: a tool's name for the whole tool, and for run_command the
+   * rule its answer named (`run_command(npm test*)`), never the whole tool (see allowForSession).
+   */
   allowed = new Set<string>();
   /**
    * Tool calls the model wrote as text, recovered by the parser rather than sent in the native field. Text can be
@@ -1916,7 +1919,7 @@ export class Session {
     const preview = await tool.preview?.(args as never, this.ctx(opts.signal)).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.cwd);
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
-    if (answer === 'always') this.allowed.add(tool.name);
+    if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.allowForProject(rule);
     if (typeof answer === 'object' && 'edit' in answer) {
       // The user changed the call before approving it: run theirs.
@@ -1999,6 +2002,16 @@ export class Session {
    */
   private sandboxesProjectCommands(): boolean {
     return this.auto && this.config.sandbox && canSandbox;
+  }
+
+  /**
+   * Remember a "don't ask again this session" answer. For run_command that is the command pattern its label named,
+   * the rule the project answer offers (`run_command(npm test*)`), so a later `rm -rf x` still asks; a command with
+   * no rule offers no such answer, and one that arrives anyway remembers nothing. Any other tool's covers the tool.
+   */
+  private allowForSession(tool: string, rule: string | undefined) {
+    if (tool !== 'run_command') this.allowed.add(tool);
+    else if (rule) this.allowed.add(rule);
   }
 
   /** Save an "always allow" rule for this project, and apply it to this session right away. */

@@ -1,8 +1,8 @@
 import type { ApprovalRequest } from '../agent/events';
 
 /**
- * The verb each tool shows in the UI ("Edit", "Run"). Moved here from src/ui/theme.ts so the approval answers can name
- * a tool without importing the UI; theme.ts re-exports it, so UI modules keep their import.
+ * The verb each tool shows in the UI ("Edit", "Run"). It lives outside src/ui so a module that isn't UI can name a
+ * tool; theme.ts re-exports it, so UI modules keep their import.
  */
 export const toolVerb: Record<string, string> = {
   read_file: 'Read',
@@ -37,7 +37,14 @@ export type ChoiceAnswer = 'yes' | 'always' | 'project' | 'feedback' | 'edit';
 
 export interface ApprovalChoice {
   answer: ChoiceAnswer;
+  /** The answer as one line of plain text, as every surface can show it. */
   label: string;
+  /**
+   * The label cut around the command it names (before, command, after), for a surface that sets the command apart
+   * in italic. Carried apart from the label so no surface has to find the command in it: the same words can come
+   * earlier in the sentence.
+   */
+  parts?: readonly [before: string, command: string, after: string];
 }
 
 /** The parts of an approval request that decide which answers it offers. */
@@ -48,7 +55,8 @@ export type ChoiceRequest = Pick<ApprovalRequest, 'args' | 'reason' | 'rule' | '
 /**
  * The answers the terminal and the Mac helper both offer for a request, in display order. They must match exactly, so
  * a helper never offers a grant the terminal would not. A request with a reason (dangerous, a secret read, network
- * after a secret) never gets an "always" or a project-wide rule, because quail asks again for each one.
+ * after a secret) never gets an "always" or a project-wide rule, because quail asks again for each one. A command's
+ * "always" names the command it would allow, so a command with no rule to offer gets none.
  */
 export function approvalChoices(req: ChoiceRequest): ApprovalChoice[] {
   if (req.sandboxBlocked) return sandboxChoices(req.sandboxBlocked.prefix);
@@ -64,18 +72,14 @@ export function acceptedAnswers(req: ChoiceRequest): Array<ChoiceAnswer | 'no'> 
   return [...approvalChoices(req).map((c) => c.answer), 'no'];
 }
 
-/** After the sandbox blocks a command: "always" remembers its prefix only when there is one (a taint leaves none). */
+/**
+ * After the sandbox blocks a command: "always" remembers its prefix only when there is one (a taint leaves none),
+ * and names it as the other answers name a command.
+ */
 function sandboxChoices(prefix: string | undefined): ApprovalChoice[] {
   return [
     { label: 'Yes', answer: 'yes' },
-    ...(prefix
-      ? [
-          {
-            label: `Yes, and don't ask again for commands starting \`${prefix}\` this session`,
-            answer: 'always' as const,
-          },
-        ]
-      : []),
+    ...(prefix ? [naming('always', "Yes, and don't ask again for commands starting ", prefix, ' this session')] : []),
     { label: 'No, tell quail what to do instead', answer: 'feedback' },
   ];
 }
@@ -89,19 +93,75 @@ function planChoices(): ApprovalChoice[] {
   ];
 }
 
+/**
+ * What a session answer grants for each tool, in words: the session remembers the whole tool (src/agent/session.ts),
+ * so the words name every call of it. run_command is not here: its session answer names the command instead.
+ */
+const SESSION_GRANT: Record<string, string> = {
+  edit_file: 'file edits',
+  write_file: 'whole-file writes',
+  web_search: 'web searches',
+  fetch_url: 'URL fetches',
+  screen: 'actions in apps',
+  location: 'location lookups',
+  places: 'place searches',
+  route: 'route lookups',
+  weather: 'weather lookups',
+};
+
+/**
+ * The command a run_command rule stands for, in the words an answer names it by: the subcommand rule
+ * `run_command(npm test*)` is `npm test`, and the exact rule `run_command(rm \*.log)` is `rm *.log`. Undefined for
+ * any other rule.
+ */
+export function ruleCommand(rule: string): string | undefined {
+  const glob = /^run_command\((.*)\)$/s.exec(rule)?.[1];
+  if (glob === undefined) return undefined;
+  let words = '';
+  for (let i = 0; i < glob.length; i++) {
+    const next = glob[i + 1];
+    if (glob[i] === '\\' && next !== undefined && '*?\\'.includes(next)) words += glob[++i];
+    // A last `*` that isn't escaped is the "and whatever follows" of a subcommand rule, not part of the command.
+    else if (glob[i] !== '*' || i < glob.length - 1) words += glob[i];
+  }
+  return words;
+}
+
+/** A choice whose label names a command, with the command marked for the surfaces that set it apart. */
+function naming(answer: ChoiceAnswer, before: string, command: string, after: string): ApprovalChoice {
+  return { answer, label: `${before}${command}${after}`, parts: [before, command, after] };
+}
+
+/**
+ * The answer that stops asking for the rest of the session. For run_command it names the command pattern the project
+ * answer offers, which is all the session remembers, so a command with no pattern (no rule) gets none: it couldn't say
+ * what it would allow. Any other tool's names what it grants, the whole tool.
+ */
+function sessionChoice(req: ChoiceRequest): ApprovalChoice | undefined {
+  if (req.tool.name === 'run_command') {
+    const command = req.rule && ruleCommand(req.rule);
+    return command ? naming('always', "Yes, and don't ask again for ", command, ' this session') : undefined;
+  }
+  const grant = SESSION_GRANT[req.tool.name] ?? `calls to ${req.tool.name}`;
+  return { label: `Yes, and don't ask again for ${grant} this session`, answer: 'always' };
+}
+
+/** The answer that saves a rule for this project: a command's words for run_command, the rule itself otherwise. */
+function projectChoice(rule: string): ApprovalChoice {
+  const command = ruleCommand(rule);
+  if (command) return naming('project', 'Yes, and always allow ', command, ' in this project');
+  return { label: `Yes, and always allow ${rule} in this project`, answer: 'project' };
+}
+
 /** Everything else. Only a command the user can edit offers 'edit', and only a request without a reason gets a grant. */
 function normalChoices(req: ChoiceRequest): ApprovalChoice[] {
-  const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string' && !req.sandboxBlocked;
+  const session = req.reason ? undefined : sessionChoice(req);
   return [
     { label: 'Yes', answer: 'yes' },
     ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
-    ...(req.reason
-      ? []
-      : [{ label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const }]),
-    ...(req.rule && !req.reason
-      ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }]
-      : []),
+    ...(session ? [session] : []),
+    ...(req.rule && !req.reason ? [projectChoice(req.rule)] : []),
     { label: 'No, tell quail what to do instead', answer: 'feedback' },
   ];
 }

@@ -56,6 +56,25 @@ describe('the approval card', () => {
     expect(html).not.toContain('Edit the command');
   });
 
+  it('words the standing answers from the command, the command in italic', () => {
+    const block = approval({
+      label: 'npm test',
+      command: 'npm test',
+      rule: 'run_command(npm test*)',
+      choices: ['yes', 'edit', 'always', 'project', 'feedback', 'no'],
+    });
+    const buttons = approvalButtons(block);
+    expect(buttons.find((b) => b.answer === 'always')).toEqual({
+      answer: 'always',
+      label: "Yes, and don't ask again for npm test this session",
+      parts: ["Yes, and don't ask again for ", 'npm test', ' this session'],
+    });
+    expect(buttons.find((b) => b.answer === 'project')?.label).toBe('Yes, and always allow npm test in this project');
+    const html = card(block).replaceAll('&#x27;', "'");
+    expect(html).toContain("Yes, and don't ask again for <i>npm test</i> this session");
+    expect(html).toContain('Yes, and always allow <i>npm test</i> in this project');
+  });
+
   it('puts a plan approval’s first answer first', () => {
     const plan = approvalButtons(
       approval({ tool: 'exit_plan', command: undefined, choices: ['always', 'yes', 'feedback', 'no'] }),
@@ -66,9 +85,11 @@ describe('the approval card', () => {
 
   it('lists the answers in the frame’s order, which is the terminal’s, with No last', () => {
     // The engine sends its choices in the terminal's order (acceptedAnswers); the page follows them, not its own guess.
-    const shuffled = approvalButtons(approval({ choices: ['always', 'yes', 'no', 'feedback'] }));
+    const shuffled = approvalButtons(
+      approval({ rule: 'run_command(cat ~/.ssh/id_ed25519)', choices: ['always', 'yes', 'no', 'feedback'] }),
+    );
     expect(shuffled.map((b) => b.answer)).toEqual(['always', 'yes', 'feedback', 'no']);
-    expect(shuffled[0]?.label).toBe("Yes, and don't ask again for run this session");
+    expect(shuffled[0]?.label).toBe("Yes, and don't ask again for cat ~/.ssh/id_ed25519 this session");
     // An answer the page does not know is never offered.
     expect(approvalButtons(approval({ choices: ['yes', 'later', 'no'] })).map((b) => b.answer)).toEqual(['yes', 'no']);
   });
@@ -105,13 +126,13 @@ describe('the approval card', () => {
   });
 
   it('lists the answers numbered, with the bar on the first and the list one stop for Tab', () => {
-    const html = card(approval());
+    const html = card(approval({ rule: 'run_command(cat ~/.ssh/id_ed25519)' }));
     expect(html).toMatch(/<ol class="approval-answers" role="listbox" aria-labelledby="[^"]+"/);
     const options = [...html.matchAll(/<li ([^>]*)>(.*?)<\/li>/g)];
     expect(options.map((o) => o[2].replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'"))).toEqual([
       '1.Yes',
       '2.Edit the command first',
-      "3.Yes, and don't ask again for run this session",
+      "3.Yes, and don't ask again for cat ~/.ssh/id_ed25519 this session",
       '4.No, tell Quail what to do instead',
       '5.No',
     ]);

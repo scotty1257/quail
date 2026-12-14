@@ -29,6 +29,7 @@ export function approvalFor(
     cwd: string;
     ctx: ToolContext;
     auto: boolean;
+    /** What the session's "don't ask again" answers cover: tools by name, and command rules (see sessionAllows). */
     allowed: Set<string>;
     autoApproveNetwork?: boolean;
     /** What tainted the conversation, when the egress guard is on (`[permissions] askNetworkAfterSecrets`). */
@@ -46,7 +47,8 @@ export function approvalFor(
 ): Approval {
   // A call that reads a file its arguments don't name is judged as if it named it (ToolDef.ruleTarget).
   const target = t.ruleTarget?.(args as never, s.ctx);
-  const rule = decide(s.rules, t.name, target === undefined ? args : { ...args, path: target }, s.cwd);
+  const judged = target === undefined ? args : { ...args, path: target };
+  const rule = decide(s.rules, t.name, judged, s.cwd);
   if (rule === 'deny')
     return {
       ask: false,
@@ -64,10 +66,21 @@ export function approvalFor(
     return { ask: true, reason: egressReason(s.egress) };
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
-  if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
-  const autoRun = s.auto || s.allowed.has(t.name);
+  if (risk === 'network') return { ask: !s.autoApproveNetwork && !sessionAllows(s.allowed, t.name, judged, s.cwd) };
+  const autoRun = s.auto || sessionAllows(s.allowed, t.name, judged, s.cwd);
   // An unasked command runs in the sandbox, which can't protect anything when the project is the home folder.
   const rootProblem = autoRun && runsCode && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
   if (rootProblem) return { ask: true, reason: rootProblem };
   return { ask: !autoRun };
+}
+
+/**
+ * Whether the session's "don't ask again" answers cover a call. `allowed` holds a tool's name for the whole tool, and
+ * for run_command the rule the answer named (`run_command(npm test*)`), which covers a command exactly as the same
+ * allow rule in the settings would: every statement matched, and never a line quail can't read.
+ */
+function sessionAllows(allowed: Set<string>, tool: string, args: Record<string, unknown>, cwd: string): boolean {
+  if (allowed.has(tool)) return true;
+  const rules = [...allowed].filter((rule) => rule.startsWith(`${tool}(`));
+  return rules.length > 0 && decide({ allow: rules, deny: [], ask: [] }, tool, args, cwd) === 'allow';
 }

@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream';
+import chalk from 'chalk';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -56,7 +57,7 @@ describe('the rerun dialog', () => {
     expect(screen).toContain(
       'This command was blocked by the sandbox: it tried to write outside the project (/opt/homebrew/lib/node_modules/node-gyp). Run it again without the sandbox?',
     );
-    expect(screen).toContain("2. Yes, and don't ask again for commands starting `npm install -g` this session");
+    expect(screen).toContain("2. Yes, and don't ask again for commands starting npm install -g this session");
     expect(screen).toContain('3. No, tell quail what to do instead');
     expect(screen).not.toContain('Edit the command first');
     await wait(400); // keys typed right after a dialog appears don't answer it
@@ -66,10 +67,44 @@ describe('the rerun dialog', () => {
     app.unmount();
   });
 
+  it('sets the prefix it would remember in italic, as the other answers set a command', async () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const { text, app } = await show(request());
+      expect(text()).toContain(`commands starting ${chalk.italic('npm install -g')} this session`);
+      app.unmount();
+    } finally {
+      chalk.level = level;
+    }
+  });
+
   it('offers no "don\'t ask again" when the rerun would have the network after a taint', async () => {
     const { text, app } = await show(request({ prefix: undefined, network: 'this conversation read ~/.zshrc' }));
     expect(text()).toContain('It will have the network: this conversation read ~/.zshrc');
     expect(text()).not.toContain("don't ask again");
     app.unmount();
+  });
+});
+
+describe('the approval box', () => {
+  it('names the command in its standing answers, in italic', async () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const { text, app } = await show({
+        tool: runCommandTool,
+        label: 'npm test',
+        args: { command: 'npm test' },
+        risk: 'exec',
+        rule: 'run_command(npm test*)',
+      });
+      const screen = text();
+      expect(screen).toContain(`don't ask again for ${chalk.italic('npm test')}`);
+      expect(screen).toContain(`always allow ${chalk.italic('npm test')}`);
+      app.unmount();
+    } finally {
+      chalk.level = level;
+    }
   });
 });
