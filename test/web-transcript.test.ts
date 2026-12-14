@@ -92,6 +92,26 @@ describe('the transcript', () => {
     expect(out.match(/data-kind="tool"/g)).toHaveLength(2);
   });
 
+  it('draws no row for a plan call that worked, since the plan list shows it, and keeps one that failed', () => {
+    const planCall = (over: Record<string, unknown>) =>
+      tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done', ...over });
+    // A screen showed three such rows ("plan 4 steps · 0/4 done · 1 ms"…) over the list that already said it.
+    for (const state of ['done', 'running']) {
+      const out = render([FIXTURES.user, planCall({ state }), FIXTURES.plan]);
+      expect(out, state).not.toContain('data-kind="tool"');
+      expect(out, state).not.toContain('class="tools"');
+      expect(out, state).toContain('data-kind="plan"');
+    }
+    // Left out, it does not part the tool calls either side of it.
+    const second = { ...FIXTURES.tool, id: 'd2', callId: 'c2', label: 'src/lexer.ts' } as Block;
+    const groups = groupBlocks([FIXTURES.tool, planCall({}), second]);
+    expect(groups.map((g) => (Array.isArray(g) ? g.map((b) => b.id) : g.kind))).toEqual([['d', 'd2']]);
+    // A failure is not in the plan list, so its row stays.
+    const failed = render([planCall({ state: 'error', summary: 'step 9 does not exist' })]);
+    expect(failed).toContain('data-kind="tool"');
+    expect(failed).toContain('step 9 does not exist');
+  });
+
   it('offers the answers an approval allows, and shows the one given', () => {
     expect(render([FIXTURES.approval])).toMatch(/<li[^>]*role="option"[^>]*>.*?Yes.*?<\/li>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);

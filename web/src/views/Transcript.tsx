@@ -49,14 +49,18 @@ export type { Answer } from './ApprovalCard';
 
 /**
  * The transcript's rows with each run of tool calls folded into one group, as the Mac app draws them: a turn that
- * reads six files is one card of six lines, not six cards. A reply with no words (a step that only called tools) has
- * nothing to draw, so it is left out: an empty row would part the tool calls either side of it and leave a gap under
- * the message before them.
+ * reads six files is one card of six lines, not six cards. Two blocks have nothing to draw and are left out, so they
+ * neither leave an empty row nor part the tool calls either side of them:
+ *
+ * - a reply with no words (a step that only called tools), whose row would leave a gap under the message before it;
+ * - a call of the plan tool that has not failed, whose row ("plan 4 steps · 0/4 done") only repeats the plan list
+ *   drawn for it. A failed call stays, since the list shows nothing of a failure.
  */
 export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   const out: (Block | ToolBlock[])[] = [];
   for (const block of blocks) {
     if (block.kind === 'assistant' && block.text.trim() === '') continue;
+    if (block.kind === 'tool' && block.name === 'plan' && block.state !== 'error') continue;
     const last = out.at(-1);
     if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
     else out.push(block.kind === 'tool' ? [block] : block);
