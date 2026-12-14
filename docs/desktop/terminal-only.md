@@ -23,10 +23,11 @@ table below exactly once.
 
 ## Things people will ask for
 
-**An embedded terminal.** No. A real terminal program inside the app would need escape codes, job control and raw keys,
-and each one would be a second, weaker terminal. Run `quail` in Terminal in the project folder instead; the app shows
-the same work with native text and controls. A menu item that opens Terminal in the window's folder is planned, not
-built.
+**An embedded terminal.** Yes, since 2026-12-14: View ▸ Terminal (⌃`) opens a shell in the conversation's folder
+beside the transcript. It is Ghostty's terminal core (libghostty-vt, through ghostty-web) drawn in the window, with the
+shell run by the app, not the engine. It is a terminal for you: the agent never types in it, but **Attach to message**
+puts what it shows into the message box. It exists only in the Quail app, never in quail web. Everything in the table
+above still holds for quail itself: run `quail` in that terminal for scrollback, pipes and exit codes.
 
 **Rendering ANSI colours or escape codes as HTML.** No, for the same reason. The app has no ANSI layer and does not turn
 escape codes into HTML. Tool output is shown as plain native text. For the raw terminal output, run the command in

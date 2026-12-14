@@ -942,6 +942,14 @@ File ▸ Open File… (⌥⌘O) gets a window of its own showing it rendered; Ed
 without asking. To make Quail the Mac's default app for Markdown, build it, then run `npm run
 desktop:default-markdown` once; it stays the default across rebuilds.
 
+**Terminal.** View ▸ Terminal (⌃`) or the terminal button in a conversation opens your login shell (`$SHELL -l`) in
+the conversation's folder, beside the transcript. It is Ghostty's terminal core (libghostty-vt, built for the web as
+[ghostty-web](https://github.com/coder/ghostty-web)) drawn in the window; the shell is run by the app, never by the
+engine, and quail never types in it. ⌘C copies a selection, ⌘V pastes, ⌘K clears. **Attach to message** (⌘⇧A while the
+terminal has focus) puts the selection, or the screen and up to 200 lines of scrollback, into the message box as a
+`text` block for you to trim and send. Closing the pane or the window ends its shell, and ⌘Q asks first while a
+command is running in one. quail web has no terminal.
+
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.
 

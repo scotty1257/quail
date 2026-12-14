@@ -517,6 +517,13 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   6. [x] Fly image: whisper-cli and both models baked in (not yet built: no Docker on the Mac; check on deploy).
   7. [ ] Tried for real: the mic and Talk in Quail.app (the microphone prompt; whisper-cli and sherpa-onnx-node found
      by the packaged engine) and on https://quail.fly after a deploy (RTF on shared-cpu-2x).
+- [ ] **A built-in terminal in Quail.app** (2026-12-14, owner request). Ghostty's terminal core (ghostty-web, the
+  WASM build of libghostty-vt) in a pane beside the transcript, a login shell from node-pty in the main process, app
+  only. Attach to message puts its screen in the composer; the agent never types in it. Spec:
+  docs/superpowers/specs/2026-12-14-desktop-terminal-design.md.
+  1. [x] Electron side: node-pty manager, sender and folder checks, bridge, View ▸ Terminal, quit question, CSP.
+  2. [x] The pane: ghostty-web adapter loaded only in the app, Covey theme, Attach to message.
+  3. [ ] Tried for real in a packaged Quail.app (node-pty's spawn-helper signed; vim, htop and colours draw right).
 
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something
