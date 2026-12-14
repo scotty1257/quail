@@ -96,8 +96,14 @@ async function page(
     focused: () => win.document.activeElement,
     fire,
     click: (node: FakeNode) => fire(node, 'click'),
-    key: (node: FakeNode, key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) =>
-      fire(node, 'keydown', { key, ...mods }),
+    /** Focuses `node`, as a Tab or a click on it would. */
+    focus: (node: FakeNode) => act(async () => node.focus()),
+    /** Presses a key where the browser sends it: on the element with the focus. */
+    key: (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
+      const at = win.document.activeElement;
+      if (!at) throw new Error('nothing has the focus');
+      return fire(at, 'keydown', { key, ...mods });
+    },
     /** Tab into the list: the browser focuses its one tab stop, the answer the bar is on. */
     tabIn: () => {
       const stop = options().find((o) => o.getAttribute('tabindex') === '0');
@@ -138,17 +144,17 @@ describe('the approval answer list never takes the focus', () => {
     const p = await page(approval());
     await p.tabIn();
     expect(p.focused()).toBe(p.options()[0]);
-    await p.key(p.options()[0], 'ArrowDown');
+    await p.key('ArrowDown');
     expect(p.bar()).toBe(1);
     expect(p.focused()).toBe(p.options()[1]);
-    await p.key(p.options()[1], 'ArrowUp');
-    await p.key(p.options()[0], 'ArrowUp');
+    await p.key('ArrowUp');
+    await p.key('ArrowUp');
     expect(p.bar()).toBe(0);
     await p.fire(p.options()[2], 'mousemove');
     expect(p.bar()).toBe(2);
     expect(p.focused()).toBe(p.options()[2]);
     // A click on an answer focuses it, and the bar follows the focus.
-    await act(async () => p.options()[4].focus());
+    await p.focus(p.options()[4]);
     expect(p.bar()).toBe(4);
     expect(p.answers).toEqual([]);
   });
@@ -157,12 +163,12 @@ describe('the approval answer list never takes the focus', () => {
 describe('keys typed in the composer', () => {
   it('never answer: not Enter, not Space, and the arrows do not move the bar', async () => {
     const p = await page(approval());
-    for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'a']) await p.key(p.composer, key);
+    for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'a']) await p.key(key);
     expect(p.answers).toEqual([]);
     expect(p.bar()).toBe(0);
     expect(p.focused()).toBe(p.composer);
     // Ctrl+Enter still allows once from there, and the bar blinks on Yes.
-    await p.key(p.composer, 'Enter', { ctrlKey: true });
+    await p.key('Enter', { ctrlKey: true });
     expect(p.answers).toEqual(['yes']);
   });
 });
@@ -184,17 +190,18 @@ describe('a card sends one answer', () => {
     const p = await page(approval());
     await p.click(p.option('Yes'));
     await p.click(p.option('No'));
-    await p.key(p.composer, 'Escape');
-    await p.key(p.composer, 'Enter', { ctrlKey: true });
+    expect(p.focused()).toBe(p.composer);
+    await p.key('Escape');
+    await p.key('Enter', { ctrlKey: true });
     expect(p.answers).toEqual(['yes']);
   });
 
   it('for Enter pressed twice in the list', async () => {
     const p = await page(approval());
     await p.tabIn();
-    await p.key(p.options()[0], 'Enter');
-    await p.key(p.options()[0], 'Enter');
-    await p.key(p.options()[0], ' ');
+    await p.key('Enter');
+    await p.key('Enter');
+    await p.key(' ');
     expect(p.answers).toEqual(['yes']);
   });
 
@@ -222,7 +229,7 @@ describe('the window’s keys and the list’s', () => {
   it('decline once on Escape inside the list', async () => {
     const p = await page(approval());
     await p.tabIn();
-    await p.key(p.options()[0], 'Escape');
+    await p.key('Escape');
     expect(p.answers).toEqual(['no']);
   });
 
@@ -230,8 +237,9 @@ describe('the window’s keys and the list’s', () => {
     for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
       const p = await page(approval());
       await p.tabIn();
-      await p.key(p.options()[0], 'ArrowDown');
-      await p.key(p.options()[1], 'Enter', mods);
+      await p.key('ArrowDown');
+      expect(p.focused()).toBe(p.options()[1]);
+      await p.key('Enter', mods);
       expect(p.answers).toEqual(['yes']);
     }
   });
@@ -239,11 +247,11 @@ describe('the window’s keys and the list’s', () => {
   it('leave Ctrl+Enter alone in a card that does not own the window’s keys', async () => {
     const p = await page(approval(), { autoFocus: false });
     await p.tabIn();
-    await p.key(p.options()[0], 'Enter', { ctrlKey: true });
-    await p.key(p.options()[0], 'Escape');
+    await p.key('Enter', { ctrlKey: true });
+    await p.key('Escape');
     expect(p.answers).toEqual([]);
     // Its own list still answers.
-    await p.key(p.options()[0], 'Enter');
+    await p.key('Enter');
     expect(p.answers).toEqual(['yes']);
   });
 });
@@ -256,8 +264,9 @@ describe('answers that need words', () => {
       const field = p.container.querySelector('textarea');
       if (!field) throw new Error(`no form for ${label}`);
       for (const at of [field, p.composer]) {
-        await p.key(at, 'Enter', { ctrlKey: true });
-        await p.key(at, 'Enter', { metaKey: true });
+        await p.focus(at);
+        await p.key('Enter', { ctrlKey: true });
+        await p.key('Enter', { metaKey: true });
       }
       expect(p.answers, label).toEqual([]);
       expect(p.folding(), label).toBeNull();
@@ -265,8 +274,9 @@ describe('answers that need words', () => {
       const back = p.container.querySelectorAll('button').find((b) => b.textContent === 'Back');
       if (!back) throw new Error('no Back button');
       await p.click(back);
-      await p.key(p.composer, 'Enter', { ctrlKey: true });
-      await p.key(p.composer, 'Enter', { ctrlKey: true });
+      expect(p.focused()).toBe(p.composer);
+      await p.key('Enter', { ctrlKey: true });
+      await p.key('Enter', { ctrlKey: true });
       expect(p.answers, label).toEqual(['yes']);
     }
   });
@@ -274,8 +284,8 @@ describe('answers that need words', () => {
   it('open the Edit form without answering, blinking or folding, and send once when it is submitted', async () => {
     const p = await page(approval());
     await p.tabIn();
-    await p.key(p.options()[0], 'ArrowDown');
-    await p.key(p.options()[1], 'Enter');
+    await p.key('ArrowDown');
+    await p.key('Enter');
     expect(p.answers).toEqual([]);
     expect(p.folding()).toBeNull();
     expect(p.container.querySelector('[data-given]')).toBeNull();

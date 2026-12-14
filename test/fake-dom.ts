@@ -326,7 +326,12 @@ export class FakeDocument extends FakeNode {
     this.activeElement = this.body;
   }
   createElement(tag: string) {
-    return new FakeNode(ELEMENT_NODE, tag.toUpperCase(), this);
+    const node = new FakeNode(ELEMENT_NODE, tag.toUpperCase(), this);
+    // A text field has a caret, which React reads on every key pressed in it (its onSelect event).
+    if (node.localName === 'textarea' || node.localName === 'input') {
+      Object.assign(node, { selectionStart: 0, selectionEnd: 0 });
+    }
+    return node;
   }
   createElementNS(ns: string, tag: string) {
     return new FakeNode(ELEMENT_NODE, tag, this, ns);
