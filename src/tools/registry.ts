@@ -67,8 +67,8 @@ export interface ToolResult {
   isError?: boolean;
   /**
    * The call did its job, but a check that ran after it failed (the automatic check after an edit, or the language
-   * server's compiler errors) and the model was told to fix it. The clients draw it apart from a clean success and
-   * from a failure. Never set together with `isError`.
+   * server's compiler errors) and the model was told to fix it. It is neither a clean success nor a failure, so a
+   * client should draw it apart from both. Never set together with `isError`.
    */
   warning?: boolean;
   /**
