@@ -1965,6 +1965,91 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
+/*
+ * The list and Preview beside it. Without the panel the page keeps its reading width, as a page in the main area's
+ * flow does; with it, the list gives way first, down to the width PREVIEW_PANEL_FITS (web/src/sessions.ts) counts
+ * on: 15 steps of --spacing-8, then this gap of one, then the panel's 12.
+ */
+.session-browse {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-8);
+  min-width: 0;
+}
+
+.session-browse > .page-frame.page-frame-form {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/*
+ * Preview as a panel: a card that stays in view while the list scrolls beside it, and scrolls itself when it is
+ * taller than the window. It takes the focus as it opens, for its keys; the focus is the panel's, not a control's, so
+ * it draws no ring.
+ */
+.session-peek {
+  position: sticky;
+  inset-block-start: 0;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  inline-size: calc(var(--spacing-8) * 12);
+  max-block-size: calc(100dvh - var(--spacing-8));
+  overflow-y: auto;
+  padding-block: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+}
+
+.session-peek:focus {
+  outline: none;
+}
+
+/* The conversation's name and "Preview" under it, as the dialog's header has them, with the close button. */
+.session-peek-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding-inline: var(--spacing-4) var(--spacing-2);
+}
+
+.session-peek-name {
+  min-width: 0;
+}
+
+/* In the heading face, as the dialog it stands in for titles a conversation. */
+.session-peek-title {
+  margin: 0;
+  font-size: var(--quail-section-md-size);
+  font-weight: var(--quail-weight-title);
+  line-height: var(--quail-heading-leading);
+  overflow-wrap: anywhere;
+}
+
+.session-peek-sub,
+.session-peek-keys {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+.session-peek-keys {
+  padding-inline: var(--spacing-4);
+}
+
+/*
+ * The row Preview shows: the fill of a ticked row, and the accent along its start so the two are told apart. Brought
+ * into view as ↓ and ↑ move, it stops clear of the sticky selection row above the list.
+ */
+.session-row[data-previewing] {
+  scroll-margin-block: calc(var(--spacing-8) * 2) var(--spacing-4);
+  background-color: var(--color-overlay-pressed);
+  box-shadow: inset var(--focus-outline-width) 0 0 var(--color-accent);
+}
+
 /* Preview: the sentence, the facts in two columns, then the first and last messages in boxes that scroll. */
 .session-glance {
   display: flex;

@@ -10,7 +10,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { Ellipsis, Eye, MessageSquare, Pencil, Pin, PinOff, Search, SquarePen, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, MessageSquare, Pencil, Pin, PinOff, Search, SquarePen, Trash2, X } from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -49,6 +49,9 @@ import {
   onlyNewest,
   pageState,
   pinMoved,
+  previewedRow,
+  previewFits,
+  previewKey,
   projectChoices,
   readGroupBy,
   rowMeta,
@@ -65,6 +68,7 @@ import {
   selectionLine,
   sessionName,
   shownSessions,
+  stepPreview,
   timeOfDay,
   toggleMode,
   toggleSelected,
@@ -378,6 +382,7 @@ export const SessionItem = memo(function SessionItem({
   says = 'day',
   now,
   words = NO_WORDS,
+  previewing = false,
   selected,
   actions,
   deleting = false,
@@ -396,6 +401,8 @@ export const SessionItem = memo(function SessionItem({
   now?: number;
   /** The search's words (searchWords), marked wherever the row shows them. */
   words?: string[];
+  /** The Preview panel beside the list shows this conversation. */
+  previewing?: boolean;
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the menu's Delete waits for it, so its question is never one whose Delete does nothing. */
@@ -424,7 +431,12 @@ export const SessionItem = memo(function SessionItem({
   const name = sessionName(session);
   return (
     <>
-      <li className="session-row" data-session={session.id} data-selected={selected || undefined}>
+      <li
+        className="session-row"
+        data-session={session.id}
+        data-selected={selected || undefined}
+        data-previewing={previewing || undefined}
+      >
         <div
           className="session-lead"
           onPointerDownCapture={(e) => {
@@ -443,7 +455,7 @@ export const SessionItem = memo(function SessionItem({
           />
         </div>
         <div className="session-text">
-          <a className="row-title" href={`/c/${session.id}`}>
+          <a className="row-title" href={`/c/${session.id}`} aria-current={previewing || undefined}>
             <Marked text={name} words={words} />
           </a>
           {session.description && (
@@ -541,6 +553,7 @@ export function SessionList({
   onPin = nothing,
   onClearSearch = nothing,
   onClearFilters = nothing,
+  previewing,
 }: {
   groups: ListGroup[];
   /** The time the groups were worked out for, which a row that says its own day is worded for too. */
@@ -561,6 +574,8 @@ export function SessionList({
   onClearSearch?: () => void;
   /** Releases the chips and the project: the way back when a filter found nothing. */
   onClearFilters?: () => void;
+  /** The conversation the Preview panel shows, whose row is marked. */
+  previewing?: string;
 }): ReactNode {
   const id = useId();
   const words = useMemo(() => searchWords(query), [query]);
@@ -589,6 +604,7 @@ export function SessionList({
                 says={group.says}
                 now={group.says === 'day' ? undefined : now}
                 words={words}
+                previewing={session.id === previewing}
                 selected={selected.has(session.id)}
                 actions={actions}
                 deleting={deleting}
@@ -688,7 +704,10 @@ export function SessionGlanceView({ glance, now }: { glance: SessionGlance; now:
   );
 }
 
-/** Preview: a read-only dialog about one conversation, under its title. Its contents load when it opens. */
+/**
+ * Preview as a dialog: read-only, about one conversation, under its title, for a page too narrow for the panel
+ * (SessionPeek). Its contents load when it opens.
+ */
 export function SessionInspect({
   request,
   session,
@@ -714,6 +733,60 @@ export function SessionInspect({
       {session && <SessionGlancePanel request={request} sessionId={session.id} />}
     </Dialog>
   );
+}
+
+/**
+ * Preview as a panel beside the list, where the page has room for one (previewFits): the list stays in reach, its
+ * row is marked, and ↓ and ↑ move to the next row and the one before; Esc or the close button closes it. The page
+ * listens for the keys (previewKey), which the panel names for a screen reader and says in muted type at its foot.
+ */
+export function SessionPeek({
+  request,
+  session,
+  panelRef,
+  onClose,
+}: {
+  request: Request;
+  session: ShownSession;
+  /** The panel itself, which the page puts the focus on as it opens. */
+  panelRef?: Ref<HTMLElement>;
+  onClose: () => void;
+}): ReactNode {
+  const id = useId();
+  return (
+    <aside
+      className="session-peek"
+      ref={panelRef}
+      tabIndex={-1}
+      aria-labelledby={`${id}-title`}
+      aria-keyshortcuts="ArrowUp ArrowDown Escape"
+    >
+      <header className="session-peek-head">
+        <div className="session-peek-name">
+          <h2 id={`${id}-title`} className="session-peek-title">
+            {sessionName(session)}
+          </h2>
+          <p className="session-peek-sub">Preview</p>
+        </div>
+        <IconButton variant="ghost" size="sm" label="Close Preview" icon={<Icon icon={X} />} onClick={onClose} />
+      </header>
+      <SessionGlancePanel request={request} sessionId={session.id} />
+      <p className="session-peek-keys">↑ ↓ to move, Esc to close</p>
+    </aside>
+  );
+}
+
+/** The width of an element as it is laid out, kept up to date; undefined until it has been measured. */
+function useWidth(ref: { current: HTMLElement | null }): number | undefined {
+  const [width, setWidth] = useState<number>();
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
 }
 
 function SessionGlancePanel({ request, sessionId }: { request: Request; sessionId: string }) {
@@ -770,20 +843,25 @@ export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDis
   );
 }
 
-/** The ⋯ button of a conversation's row on the page, found by comparing ids rather than by a selector made of one. */
-function rowMenuButton(id: string): HTMLElement | undefined {
-  const row = [...document.querySelectorAll<HTMLElement>('.session-row')].find(
+/** A conversation's row on the page, found by comparing ids rather than by a selector made of one. */
+function sessionRow(id: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('.session-row')].find(
     (li) => li.getAttribute('data-session') === id,
   );
-  return row?.querySelector<HTMLElement>('.session-more') ?? undefined;
+}
+
+/** The ⋯ button of a conversation's row on the page. */
+function rowMenuButton(id: string): HTMLElement | undefined {
+  return sessionRow(id)?.querySelector<HTMLElement>('.session-more') ?? undefined;
 }
 
 /**
  * The Conversations page: New conversation beside its title, the search box and filters, the selection row, then the
- * list by day. Opening a row resumes it (the conversation page attaches or reopens). The query comes from the address
- * (?q=) and goes back to it through onQuery, so a refresh or Back keeps the search. The engine decides what may be
- * deleted (a conversation that is open may not): each delete is its own request, and the page says how many went and
- * why the rest did not. With nothing saved there is only the empty state.
+ * list by day or by project, with Preview beside it as a panel where there is room. Opening a row resumes it (the
+ * conversation page attaches or reopens). The query comes from the address (?q=) and goes back to it through onQuery,
+ * so a refresh or Back keeps the search. The engine decides what may be deleted (a conversation that is open may
+ * not): each delete is its own request, and the page says how many went and why the rest did not. With nothing saved
+ * there is only the empty state.
  */
 export function SessionsPage({
   request,
@@ -809,6 +887,11 @@ export function SessionsPage({
   const [, runDelete] = usePending();
   const [done, setDone] = useState<DeleteDone>();
   const [inspecting, setInspecting] = useState<ShownSession>();
+  // The row and the panel beside it: Preview is a panel when they have room for one, else a dialog.
+  const browse = useRef<HTMLDivElement>(null);
+  const width = useWidth(browse);
+  const asPanel = !isMobile && previewFits(width);
+  const peek = useRef<HTMLElement>(null);
   // Kept in this browser, and read when the page opens. Outside a page (a test, a server render) it is by day:
   // touching localStorage in Node would only raise a warning.
   const [groupBy, setGroupBy] = useState<GroupBy>(() =>
@@ -874,15 +957,52 @@ export function SessionsPage({
     if (selection !== selected) setSelected(selection);
   }, [selection, selected]);
 
-  // What the row callbacks read when they run. They are made once, so they cannot close over this render's values.
-  const latest = useRef({ selection, order });
-  latest.current = { selection, order };
+  // A rename or a pin from the list reads it again: Preview shows the row as it is now.
+  const inspected = previewedRow(shown, inspecting);
+  // What the row callbacks and the Preview keys read when they run: they are made once, so they cannot close over
+  // this render's values.
+  const latest = useRef({ selection, order, shown, previewing: inspecting?.id });
+  latest.current = { selection, order, shown, previewing: inspecting?.id };
   const select = useCallback((id: string, checked: boolean, range: boolean) => {
     const { selection, order } = latest.current;
     setSelected(toggleSelected(selection, order, id, { checked, range, anchor: anchor.current }));
     anchor.current = id;
   }, []);
   const askToDelete = useCallback((session: ShownSession) => setAsking([session]), []);
+
+  // Preview's panel takes the focus as it opens, so its keys and its close button are where the keyboard is.
+  const previewOpen = inspecting !== undefined;
+  useEffect(() => {
+    if (asPanel && previewOpen) peek.current?.focus({ preventScroll: true });
+  }, [asPanel, previewOpen]);
+  // As ↓ and ↑ move it, the row it shows is kept in sight.
+  const previewed = inspecting?.id;
+  useEffect(() => {
+    if (!asPanel || previewed === undefined) return;
+    browse.current?.querySelector('.session-row[data-previewing]')?.scrollIntoView({ block: 'nearest' });
+  }, [asPanel, previewed]);
+  // Closing the panel gives the focus back to the row it last showed, which ↓ and ↑ may have moved from the one
+  // whose menu opened it.
+  const closePreview = useCallback(() => {
+    const { previewing } = latest.current;
+    setInspecting(undefined);
+    if (previewing === undefined) return;
+    sessionRow(previewing)?.querySelector<HTMLElement>('a.row-title')?.focus();
+  }, []);
+  useEffect(() => {
+    if (!asPanel) return;
+    const onKey = (e: KeyboardEvent) => {
+      const { previewing, order, shown } = latest.current;
+      const key = previewing === undefined ? undefined : previewKey(e);
+      if (previewing === undefined || !key) return;
+      e.preventDefault();
+      if (key === 'close') return closePreview();
+      const next = shown.find((s) => s.id === stepPreview(order, previewing, key));
+      if (next) setInspecting(next);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [asPanel, closePreview]);
   // The buttons that pressed these go with the line they followed: the focus goes to the search box instead.
   const clearSearch = () => {
     onQuery('');
@@ -934,6 +1054,9 @@ export function SessionsPage({
     if (!outcome) return;
     const ticked = latest.current.selection;
     setDone({ outcome, stillSelected: outcome.failed.length > 0 && outcome.failed.every((f) => ticked.has(f.id)) });
+    // A conversation that went takes its Preview with it.
+    const gone = new Set([...outcome.deleted, ...outcome.gone]);
+    setInspecting((open) => (open && gone.has(open.id) ? undefined : open));
     reload();
   };
 
@@ -948,83 +1071,94 @@ export function SessionsPage({
   // What the chips count and the title totals, so All and the title say the same number.
   const pool = conversationPool(rows, hits);
   return (
-    <Page
-      title="Conversations"
-      count={state === 'list' ? countLine({ shown: shown.length, total: pool.length, newest }) : undefined}
-      // The sidebar's New, with its icon: the page about conversations can start one.
-      actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
-    >
-      {state !== 'empty' && (
-        <SessionFilters
-          rows={pool}
-          query={query}
-          filter={filter}
-          groupBy={groupBy}
-          searchRef={searchBox}
-          onQuery={onQuery}
-          onFilter={setFilter}
-          onGroupBy={chooseGroupBy}
-        />
-      )}
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
-      <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
-      <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
-      {state === 'loading' && !loaded.error && <Loading text="Loading conversations…" />}
-      {state === 'empty' && <SessionsEmpty />}
-      {state === 'list' && (
-        <>
-          <SelectionBar
-            selected={selection.size}
-            shown={shown.length}
-            // A filter that hides some says how many it shows beside the title; Select all is of those.
-            newest={newest && shown.length === rows.length}
-            state={selectAllState(selection, order)}
-            deleting={deleting}
-            narrow={isMobile}
-            onSelectAll={(checked) => setSelected(checked ? new Set(order) : new Set())}
-            onDelete={() => setAsking(shown.filter((s) => selection.has(s.id)))}
-          />
-          <SessionList
-            groups={groups}
-            now={now}
-            defaultFolders={folders.data}
-            selected={selection}
-            actions={actions}
+    <div className="session-browse" ref={browse}>
+      <Page
+        title="Conversations"
+        count={state === 'list' ? countLine({ shown: shown.length, total: pool.length, newest }) : undefined}
+        // The sidebar's New, with its icon: the page about conversations can start one.
+        actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
+      >
+        {state !== 'empty' && (
+          <SessionFilters
+            rows={pool}
             query={query}
             filter={filter}
-            deleting={deleting !== undefined}
-            narrow={isMobile}
-            onSelect={select}
-            onDelete={askToDelete}
-            onInspect={setInspecting}
-            onPin={pin}
-            onClearSearch={clearSearch}
-            onClearFilters={clearFilters}
+            groupBy={groupBy}
+            searchRef={searchBox}
+            onQuery={onQuery}
+            onFilter={setFilter}
+            onGroupBy={chooseGroupBy}
           />
-          {newest && (
-            <Text type="supporting">
-              These are the newest {SESSIONS_LIMIT} conversations. Search to find an older one.
-            </Text>
-          )}
-        </>
+        )}
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
+        <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
+        <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
+        {state === 'loading' && !loaded.error && <Loading text="Loading conversations…" />}
+        {state === 'empty' && <SessionsEmpty />}
+        {state === 'list' && (
+          <>
+            <SelectionBar
+              selected={selection.size}
+              shown={shown.length}
+              // A filter that hides some says how many it shows beside the title; Select all is of those.
+              newest={newest && shown.length === rows.length}
+              state={selectAllState(selection, order)}
+              deleting={deleting}
+              narrow={isMobile}
+              onSelectAll={(checked) => setSelected(checked ? new Set(order) : new Set())}
+              onDelete={() => setAsking(shown.filter((s) => selection.has(s.id)))}
+            />
+            <SessionList
+              groups={groups}
+              now={now}
+              defaultFolders={folders.data}
+              selected={selection}
+              actions={actions}
+              query={query}
+              filter={filter}
+              deleting={deleting !== undefined}
+              narrow={isMobile}
+              onSelect={select}
+              onDelete={askToDelete}
+              onInspect={setInspecting}
+              onPin={pin}
+              onClearSearch={clearSearch}
+              onClearFilters={clearFilters}
+              previewing={asPanel ? inspecting?.id : undefined}
+            />
+            {newest && (
+              <Text type="supporting">
+                These are the newest {SESSIONS_LIMIT} conversations. Search to find an older one.
+              </Text>
+            )}
+          </>
+        )}
+        <AlertDialog
+          isOpen={asking !== undefined}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setAsking(undefined);
+          }}
+          title={confirm?.title ?? ''}
+          description={confirm?.description ?? ''}
+          cancelLabel={confirm?.cancel}
+          actionLabel="Delete"
+          actionVariant="destructive"
+          isActionLoading={deleting !== undefined}
+          onAction={() => {
+            if (asking) void remove(asking);
+          }}
+        />
+        {/* On a narrow page Preview is a dialog over the list. */}
+        <SessionInspect
+          request={request}
+          session={asPanel ? undefined : inspected}
+          onClose={() => setInspecting(undefined)}
+        />
+      </Page>
+      {asPanel && inspected && (
+        <SessionPeek request={request} session={inspected} panelRef={peek} onClose={closePreview} />
       )}
-      <AlertDialog
-        isOpen={asking !== undefined}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) setAsking(undefined);
-        }}
-        title={confirm?.title ?? ''}
-        description={confirm?.description ?? ''}
-        cancelLabel={confirm?.cancel}
-        actionLabel="Delete"
-        actionVariant="destructive"
-        isActionLoading={deleting !== undefined}
-        onAction={() => {
-          if (asking) void remove(asking);
-        }}
-      />
-      <SessionInspect request={request} session={inspecting} onClose={() => setInspecting(undefined)} />
-    </Page>
+    </div>
   );
 }

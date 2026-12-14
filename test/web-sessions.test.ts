@@ -26,7 +26,11 @@ import {
   modeLabel,
   NO_FILTER,
   onlyNewest,
+  PREVIEW_PANEL_FITS,
   pinMoved,
+  previewedRow,
+  previewFits,
+  previewKey,
   projectChoices,
   projectGroups,
   readGroupBy,
@@ -41,6 +45,7 @@ import {
   selectionLine,
   shortDay,
   shownSessions,
+  stepPreview,
   timeOfDay,
   toggleMode,
   toggleSelected,
@@ -56,6 +61,7 @@ import {
   SessionInspect,
   SessionItem,
   SessionList,
+  SessionPeek,
   SessionsPage,
   sessionActions,
 } from '../web/src/views/Sessions';
@@ -825,6 +831,111 @@ describe('when nothing matches', () => {
   });
 });
 
+describe('Preview beside the list', () => {
+  it('shows the conversation as the list has it now, so a rename or a pin from the list shows in it', () => {
+    const opened = row('a', { title: 'Old title' });
+    const reloaded = [row('b'), row('a', { title: 'New title', pinnedAt: 9 })];
+    expect(previewedRow(reloaded, opened)).toBe(reloaded[1]);
+    // A filter that hides it leaves Preview on the one it opened with.
+    expect(previewedRow([row('b')], opened)).toBe(opened);
+    expect(previewedRow(reloaded, undefined)).toBeUndefined();
+  });
+
+  it('opens as a panel when the page has room for it beside a readable list, and as a dialog otherwise', () => {
+    expect(previewFits(PREVIEW_PANEL_FITS)).toBe(true);
+    expect(previewFits(PREVIEW_PANEL_FITS - 1)).toBe(false);
+    expect(previewFits(undefined)).toBe(false);
+  });
+
+  it('moves to the next row with ↓ and the one before with ↑, in the order drawn, and stops at the ends', () => {
+    const order = ['p', 'a', 'b'];
+    expect(stepPreview(order, 'a', 'down')).toBe('b');
+    expect(stepPreview(order, 'a', 'up')).toBe('p');
+    expect(stepPreview(order, 'b', 'down')).toBe('b');
+    expect(stepPreview(order, 'p', 'up')).toBe('p');
+    // A row a filter has since hidden: the arrows start from the top of what is shown.
+    expect(stepPreview(order, 'gone', 'down')).toBe('p');
+    expect(stepPreview([], 'a', 'down')).toBeUndefined();
+  });
+
+  describe('its keys', () => {
+    const element = (matches: string[] = []) => ({
+      isContentEditable: false,
+      closest: (selectors: string) => (matches.some((m) => selectors.split(/,\s*/).includes(m)) ? {} : null),
+    });
+    const press = (key: string, over: Record<string, unknown> = {}) =>
+      previewKey({
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        defaultPrevented: false,
+        target: element(),
+        ...over,
+      });
+
+    it('are ↑, ↓ and Esc, from anywhere on the page', () => {
+      expect(press('ArrowDown')).toBe('down');
+      expect(press('ArrowUp')).toBe('up');
+      expect(press('Escape')).toBe('close');
+      expect(press('ArrowDown', { target: element(['button']) })).toBe('down');
+      expect(press('Enter')).toBeUndefined();
+    });
+
+    it('leave a field, a menu and a dialog their own arrows and Esc, and a key with a modifier alone', () => {
+      expect(press('ArrowDown', { target: element(['input:not([type="checkbox"]):not([type="radio"])']) })).toBe(
+        undefined,
+      );
+      expect(press('Escape', { target: element(['[role="menu"]']) })).toBeUndefined();
+      expect(press('Escape', { target: element(['dialog']) })).toBeUndefined();
+      expect(press('ArrowDown', { shiftKey: true })).toBeUndefined();
+      expect(press('ArrowDown', { metaKey: true })).toBeUndefined();
+      expect(press('ArrowDown', { defaultPrevented: true })).toBeUndefined();
+    });
+  });
+
+  it('is a panel named for the conversation, with a way to close it and its keys said in muted type', () => {
+    const out = renderToStaticMarkup(
+      createElement(SessionPeek, {
+        request: never as never,
+        session: row('s1', { title: 'Lisbon' }),
+        onClose() {},
+      }),
+    );
+    expect(out).toMatch(/^<aside class="session-peek"[^>]*aria-labelledby="([^"]+)"/);
+    const label = /aria-labelledby="([^"]+)"/.exec(out)?.[1];
+    expect(out).toMatch(new RegExp(`<h2[^>]*id="${label}"[^>]*>Lisbon</h2>`));
+    expect(out).toContain('Preview');
+    expect(out).toMatch(/aria-keyshortcuts="ArrowUp ArrowDown Escape"/);
+    expect(out).toMatch(/<button[^>]*aria-label="Close Preview"/);
+    expect(out).toContain('<p class="session-peek-keys">↑ ↓ to move, Esc to close</p>');
+  });
+
+  it('marks the row it shows', () => {
+    const item = (previewing: boolean) =>
+      renderToStaticMarkup(
+        createElement(
+          'ul',
+          null,
+          createElement(SessionItem, {
+            session: row('s1', { title: 'Lisbon' }),
+            previewing,
+            selected: false,
+            actions: {} as never,
+            onSelect() {},
+            onDelete() {},
+            onInspect() {},
+          }),
+        ),
+      );
+    expect(item(true)).toMatch(/<li class="session-row"[^>]*data-previewing="true"/);
+    expect(item(true)).toMatch(/<a class="row-title"[^>]*aria-current="true"/);
+    expect(item(false)).not.toContain('data-previewing');
+    expect(item(false)).not.toContain('aria-current');
+  });
+});
+
 describe('asking the engine', () => {
   it('loads the newest conversations, or searches with the same limit', async () => {
     const sent: unknown[] = [];
@@ -1012,7 +1123,8 @@ const page = (over: Record<string, unknown> = {}) =>
 
 describe('the page', () => {
   it('is the standard reading width, not the wide one: its search and row buttons stay near the titles', () => {
-    expect(page()).toMatch(/^<div class="page-frame page-frame-form">/);
+    // In a row of its own, which Preview joins as a panel when there is room for it.
+    expect(page()).toMatch(/^<div class="session-browse"><div class="page-frame page-frame-form">/);
   });
 
   it('puts the count in the title, after a pause for a screen reader, and says when it changes', () => {
@@ -1401,6 +1513,22 @@ describe("the page's styles", () => {
     }
     expect(rule('.session-snippet')).toMatch(/-webkit-line-clamp:\s*2/);
     expect(rule('.session-snippet')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+  });
+
+  it('sets Preview beside the list in the steps PREVIEW_PANEL_FITS counts on, in view as the list scrolls', () => {
+    expect(rule('.session-browse')).toMatch(/display:\s*flex/);
+    expect(rule('.session-browse')).toMatch(/gap:\s*var\(--spacing-8\)/);
+    expect(rule('.session-browse > .page-frame.page-frame-form')).toMatch(/min-width:\s*0/);
+    const peek = rule('.session-peek');
+    expect(peek).toMatch(/position:\s*sticky/);
+    expect(peek).toMatch(/inline-size:\s*calc\(var\(--spacing-8\) \* 12\)/);
+    expect(peek).toMatch(/overflow-y:\s*auto/);
+    // A card holds words: round corners.
+    expect(peek).toMatch(/border-radius:\s*var\(--radius-container\)/);
+    expect(PREVIEW_PANEL_FITS).toBe(32 * 15 + 32 + 32 * 12 + 16);
+    expect(rule('.session-row[data-previewing]')).toMatch(
+      /box-shadow:\s*inset var\(--focus-outline-width\) 0 0 var\(--color-accent\)/,
+    );
   });
 
   it('marks a ticked row and cuts a long description at two lines', () => {

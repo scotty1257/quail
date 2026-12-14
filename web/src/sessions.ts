@@ -150,6 +150,54 @@ export function focusesSearch(
   return !target?.closest?.(TYPING_TARGETS);
 }
 
+// ── Preview ─────────────────────────────────────────────────────────────────
+
+/**
+ * How wide the page must be (CSS pixels) for Preview to open as a panel beside the list rather than a dialog over it:
+ * the list at no less than 15 of the 32px steps (480), the gap of one step, the panel at 12 steps (384), and the 16px
+ * the page stands off the sidebar. app.css sizes the panel and the gap in the same steps.
+ */
+export const PREVIEW_PANEL_FITS = 480 + 32 + 384 + 16;
+
+/** Whether Preview opens as a panel beside the list at this page width; undefined (not measured yet) is a dialog. */
+export const previewFits = (width: number | undefined): boolean => width !== undefined && width >= PREVIEW_PANEL_FITS;
+
+/**
+ * The conversation ↓ (down) or ↑ (up) moves Preview to: the next or the one before in `order`, the ids as the list
+ * draws them, staying put at either end. When the one shown is no longer in the list (a filter hid it), the first.
+ */
+export function stepPreview(order: string[], current: string, direction: 'up' | 'down'): string | undefined {
+  const at = order.indexOf(current);
+  if (at < 0) return order[0];
+  return order[Math.max(0, Math.min(order.length - 1, at + (direction === 'down' ? 1 : -1)))];
+}
+
+/**
+ * What a key press does to the Preview panel: ↓ and ↑ move it, Esc closes it. Not in a field, a menu or a dialog,
+ * which keep their own arrows and Esc (TYPING_TARGETS), nor with a modifier, nor once something else took the key.
+ */
+export function previewKey(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'defaultPrevented'> & {
+    target: unknown;
+  },
+): 'up' | 'down' | 'close' | undefined {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return undefined;
+  const action = ({ ArrowDown: 'down', ArrowUp: 'up', Escape: 'close' } as const)[e.key as 'ArrowDown'];
+  if (!action) return undefined;
+  const target = e.target as { closest?: (selectors: string) => unknown; isContentEditable?: boolean } | null;
+  if (target?.isContentEditable || target?.closest?.(TYPING_TARGETS)) return undefined;
+  return action;
+}
+
+/**
+ * The conversation Preview shows, as the list has it now: a rename or a pin from the list reads the list again, and
+ * Preview's title and facts follow it. While the list no longer has it (a filter hides it), the one it opened with.
+ */
+export function previewedRow<Row extends { id: string }>(rows: Row[], open: Row | undefined): Row | undefined {
+  if (open === undefined) return undefined;
+  return rows.find((r) => r.id === open.id) ?? open;
+}
+
 /** What the page draws: a spinner until the list arrives, the empty state when nothing is saved, else the list. */
 export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty' | 'list' {
   if (!loaded) return 'loading';
