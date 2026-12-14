@@ -59,7 +59,8 @@ const FIXTURES: Record<Block['kind'], Block> = {
   },
 };
 
-const render = (blocks: Block[]) => renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {} }));
+const render = (blocks: Block[]) =>
+  renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true }));
 const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
@@ -116,7 +117,7 @@ describe('the row under a message', () => {
     renderToStaticMarkup(
       createElement(Transcript, {
         blocks,
-        onAnswer: () => {},
+        onAnswer: async () => true,
         now,
         locale: 'en-GB',
         actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
@@ -211,7 +212,11 @@ describe('the row under a message', () => {
 
   it('lights the Copy button of the message that was clicked, and of no other', () => {
     const out = renderToStaticMarkup(
-      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, marked: 'b' }),
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, FIXTURES.assistant],
+        onAnswer: async () => true,
+        marked: 'b',
+      }),
     );
     expect(out).toMatch(/<li[^>]*data-message="b"[^>]*data-marked=""/);
     expect(count(out, 'data-marked')).toBe(1);
@@ -261,7 +266,7 @@ describe('the row under a message', () => {
       const live = renderToStaticMarkup(
         createElement(Transcript, {
           blocks: TURN.slice(0, 3),
-          onAnswer: () => {},
+          onAnswer: async () => true,
           live: true,
           now,
           locale: 'en-GB',
@@ -318,7 +323,7 @@ describe('a click on a message', () => {
 
 type LastOutput = { name: string; label: string; text: string };
 const renderWith = (blocks: Block[], lastOutput?: LastOutput) =>
-  renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, lastOutput }));
+  renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, lastOutput }));
 
 describe("a turn's steps folded into one line (chat and ask)", () => {
   const step = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
@@ -344,7 +349,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     words('w3', 'The count found **12% more coveys**.'),
   ];
   const draw = (blocks: Block[], o: { fold?: boolean; live?: boolean } = { fold: true }) =>
-    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, ...o }));
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, ...o }));
   const rowKinds = (out: string) =>
     [...out.matchAll(/<li[^>]*class="(?:row row-(\w+)|(tools))"/g)].map((m) => m[1] ?? m[2]);
 
@@ -526,7 +531,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     const out = renderToStaticMarkup(
       createElement(Transcript, {
         blocks,
-        onAnswer: () => {},
+        onAnswer: async () => true,
         fold: true,
         lastOutput: { name: 'web_search', label: 'quail census 2026', text: '1. Quail count 2026 report' },
       }),
@@ -803,7 +808,11 @@ describe('the status bar', () => {
 describe('the images sent with a message', () => {
   const withImages = (sentImages: ReadonlyMap<string, string[]>) =>
     renderToStaticMarkup(
-      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, sentImages }),
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, FIXTURES.assistant],
+        onAnswer: async () => true,
+        sentImages,
+      }),
     );
 
   it('draws each one under the message as a button that opens it', () => {

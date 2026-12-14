@@ -93,7 +93,7 @@ describe('the revision buttons under a message', () => {
     const html = renderToStaticMarkup(
       createElement(Transcript, {
         blocks: BLOCKS,
-        onAnswer: () => {},
+        onAnswer: async () => true,
         actionsFor: (m: Message) => revisionActions(revisionsFor(m, BLOCKS, { busy: false, pending: false }), () => {}),
       }),
     );
@@ -174,7 +174,9 @@ describe('the line above the composer while a message is edited', () => {
 
 describe('the bubble of the message being edited', () => {
   it('is marked on its row, and no other is', () => {
-    const html = renderToStaticMarkup(createElement(Transcript, { blocks: BLOCKS, onAnswer: () => {}, editing: 'u1' }));
+    const html = renderToStaticMarkup(
+      createElement(Transcript, { blocks: BLOCKS, onAnswer: async () => true, editing: 'u1' }),
+    );
     const rows = html.split('<li ').slice(1);
     expect(rows.map((r) => /^[^>]*data-editing=""/.test(r))).toEqual([true, false, false, false]);
   });

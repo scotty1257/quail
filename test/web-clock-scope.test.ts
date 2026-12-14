@@ -35,7 +35,8 @@ const thought = (streaming: boolean): Block => ({
   streaming,
 });
 
-const render = (blocks: Block[]) => renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {} }));
+const render = (blocks: Block[]) =>
+  renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true }));
 
 beforeEach(() => {
   calls.length = 0;

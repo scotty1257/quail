@@ -53,7 +53,8 @@ afterAll(() => {
 
 /**
  * A page with the composer focused and a card under it. `send` stands in for the conversation's decision.answer:
- * what it returns is what the card hears back.
+ * what it returns is what the card hears back (by default, that the answer got there). The engine's own answer
+ * arrives only when a test renders the block with one.
  */
 async function page(
   block: Approval,
@@ -69,7 +70,7 @@ async function page(
   mounted.push({ root, nodes: [composer, container] });
   const onAnswer = (_decisionId: string, answer: Answer) => {
     answers.push(answer);
-    return send?.();
+    return send ? send() : Promise.resolve(true);
   };
   const render = (b: Approval, focus = autoFocus) =>
     act(async () => root.render(createElement(ApprovalCard, { block: b, onAnswer, autoFocus: focus })));
@@ -110,8 +111,30 @@ async function page(
       if (!stop) throw new Error('the list has no tab stop');
       return act(async () => stop.focus());
     },
+    /** Types `text` into a field, as the owner would. */
+    type: async (field: FakeNode, text: string) => {
+      field.value = text;
+      await fire(field, 'input');
+    },
+    form: () => container.querySelector('form'),
     folding: () => container.querySelector('[data-folding]'),
     answered: () => container.querySelector('.approval-answer')?.textContent,
+  };
+}
+
+/** A send that the test settles later: as a slow link, or one that drops the answer after a while. */
+function pending() {
+  let settle: (reached: boolean) => void = () => {};
+  let fail: (e: Error) => void = () => {};
+  const send = () =>
+    new Promise<boolean>((resolve, reject) => {
+      settle = resolve;
+      fail = reject;
+    });
+  return {
+    send,
+    arrive: () => act(async () => settle(true)),
+    drop: () => act(async () => fail(new Error('The connection closed.'))),
   };
 }
 
@@ -298,6 +321,38 @@ describe('answers that need words', () => {
     expect(p.answers).toEqual([{ edit: { command: 'rm -rf build' } }]);
   });
 
+  it('bring the form back, words kept, when its answer is lost, and send nothing again by themselves', async () => {
+    const cases = [
+      {
+        label: 'Edit the command first',
+        words: 'rm -rf build/cache',
+        sent: { edit: { command: 'rm -rf build/cache' } },
+      },
+      { label: 'No, tell Quail what to do instead', words: 'Use the trash', sent: { feedback: 'Use the trash' } },
+    ];
+    for (const { label, words, sent } of cases) {
+      const link = pending();
+      const p = await page(approval(), { send: link.send });
+      await p.click(p.option(label));
+      const field = p.container.querySelector('textarea');
+      const form = p.form();
+      if (!field || !form) throw new Error(`no form for ${label}`);
+      await p.type(field, words);
+      await p.fire(form, 'submit');
+      expect(p.answers, label).toEqual([sent]);
+      expect(p.folding()?.getAttribute('data-folding'), label).toBe('form');
+      await link.drop();
+      // The form is back and live, with the owner's words in it; nothing was sent again.
+      expect(p.folding(), label).toBeNull();
+      expect(p.form()?.querySelector('textarea')?.value, label).toBe(words);
+      expect(p.answered(), label).toBeUndefined();
+      expect(p.answers, label).toEqual([sent]);
+      // The owner sends it again.
+      await p.fire(form, 'submit');
+      expect(p.answers, label).toEqual([sent, sent]);
+    }
+  });
+
   it('open the note form on a click, and Back returns to the list with nothing sent', async () => {
     const p = await page(approval());
     await p.click(p.option('No, tell Quail what to do instead'));
@@ -338,10 +393,50 @@ describe('an answer given here', () => {
     expect(p.answered()).toBe('Declined');
   });
 
-  it('shows the answered line at once under Reduce Motion', async () => {
+  it('keeps the fold shut, with no answered line, until the engine has the answer', async () => {
+    const link = pending();
+    const p = await page(approval(), { send: link.send });
+    await p.click(p.option('Yes'));
+    const folding = p.folding();
+    if (!folding) throw new Error('not folding');
+    await p.fire(folding, 'animationend');
+    // The link is slow: the fold has shut, but the card says nothing the engine has not said.
+    expect(p.answered()).toBeUndefined();
+    expect(p.folding()?.hasAttribute('inert')).toBe(true);
+    await link.arrive();
+    expect(p.answered()).toBeUndefined();
+    await p.render(approval({ answer: 'yes' }));
+    expect(p.folding()).toBeNull();
+    expect(p.answered()).toBe('Allowed');
+  });
+
+  it('brings the answers back, live, when the answer is lost after the fold has shut', async () => {
+    const link = pending();
+    const p = await page(approval(), { send: link.send });
+    await p.click(p.option('Yes'));
+    const folding = p.folding();
+    if (!folding) throw new Error('not folding');
+    await p.fire(folding, 'animationend');
+    await link.drop();
+    expect(p.folding()).toBeNull();
+    expect(p.container.querySelector('[inert]')).toBeNull();
+    expect(p.container.querySelector('[data-given]')).toBeNull();
+    expect(p.answered()).toBeUndefined();
+    expect(p.options()).toHaveLength(5);
+    await p.click(p.option('No'));
+    expect(p.answers).toEqual(['yes', 'no']);
+  });
+
+  it('under Reduce Motion, holds the bar on the pick until the engine has the answer, then shows it at once', async () => {
     win.matching.add(REDUCE_MOTION);
     const p = await page(approval());
+    await p.fire(p.options()[3], 'mousemove');
     await p.click(p.option('Yes'));
+    expect(p.answered()).toBeUndefined();
+    expect(p.bar()).toBe(0);
+    expect(p.option('Yes').hasAttribute('data-given')).toBe(true);
+    expect(p.folding()?.hasAttribute('inert')).toBe(true);
+    await p.render(approval({ answer: 'yes' }));
     expect(p.folding()).toBeNull();
     expect(p.answered()).toBe('Allowed');
   });

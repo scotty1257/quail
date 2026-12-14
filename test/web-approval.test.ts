@@ -27,7 +27,7 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
 });
 
 const card = (block: Approval) =>
-  renderToStaticMarkup(createElement(ApprovalCard, { block, onAnswer: () => {}, autoFocus: false }));
+  renderToStaticMarkup(createElement(ApprovalCard, { block, onAnswer: async () => true, autoFocus: false }));
 
 describe('the approval card waiting state', () => {
   it('carries its risk class whether it waits or has been answered, with no attribute no rule reads', () => {

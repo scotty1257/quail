@@ -432,7 +432,7 @@ const answer: Block = {
   toolCalls: [],
 };
 const transcript = (blocks: Block[], fold: boolean) =>
-  renderToStaticMarkup(createElement(Transcript, { blocks, fold, onAnswer: () => {} }));
+  renderToStaticMarkup(createElement(Transcript, { blocks, fold, onAnswer: async () => true }));
 
 describe('which maps a folded turn shows', () => {
   const HERE: MapDisplay = { kind: 'map', points: [], origin: YOU };

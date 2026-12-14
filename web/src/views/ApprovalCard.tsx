@@ -27,13 +27,13 @@ type Approval = Extract<Block, { kind: 'approval' }>;
 export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
 
 /**
- * Sends an answer to the engine. It may return a promise of whether the answer got there: false (or a rejection) when
- * it didn't, and the conversation shows the error, so the card asks again instead of showing an answer the engine
- * never had.
+ * Sends an answer to the engine, and says whether it got there: false (or a rejection) when it didn't, and the
+ * conversation shows the error, so the card asks again. Getting there is not the engine's answer: the card shows that
+ * only when the engine's frame brings it (`block.answer`).
  */
-export type SendAnswer = (decisionId: string, answer: Answer) => unknown;
+export type SendAnswer = (decisionId: string, answer: Answer) => Promise<boolean>;
 
-/** The answer this card sent, for one decision; `folded` once its answers have folded into the answered line. */
+/** The answer this card sent, for one decision; `folded` once its answers have folded away. */
 interface Given {
   decisionId: string;
   answer: ButtonAnswer;
@@ -51,7 +51,7 @@ const RISK_TEXT: Record<string, string> = {
 const shownAs = (answer: Answer): ButtonAnswer =>
   typeof answer === 'string' ? answer : 'edit' in answer ? 'edit' : 'feedback';
 
-/** Whether the owner asked for reduced motion: then an answer shows at once, with no blink and no fold. */
+/** Whether the owner asked for reduced motion: then there is no blink and no fold to wait for. */
 const holdsStill = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -59,8 +59,9 @@ const holdsStill = (): boolean =>
  * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered, as
  * the terminal's numbered list. Enter never allows from outside the list; Cmd/Ctrl+Enter allows once and Escape
  * declines, for the newest waiting card (`autoFocus`, which owns those window-wide keys and never moves the focus).
- * A card sends one answer: its pick blinks and the answers fold into the answer. Answered in another tab or on the
- * Mac, the answers give way to the answer at once.
+ * A card sends one answer: its pick blinks and the answers fold away, and the answered line shows once the engine's
+ * frame says how the decision was answered, never before. Answered in another tab or on the Mac, the answers give way
+ * to the answer at once.
  */
 export function ApprovalCard({
   block,
@@ -94,7 +95,7 @@ export function ApprovalCard({
         sentFor.current = undefined;
         setGiven(undefined);
       };
-      void Promise.resolve(onAnswer(decisionId, answer)).then((reached) => reached === false && lost(), lost);
+      void Promise.resolve(onAnswer(decisionId, answer)).then((reached) => reached || lost(), lost);
     },
     [decisionId, onAnswer],
   );
@@ -130,7 +131,9 @@ export function ApprovalCard({
     send(open === 'edit' ? { edit: { command: value } } : { feedback: value });
   }
 
-  const settled = mine ? mine.folded : !waiting;
+  // Only the engine's answer settles the card: until its frame says so, a slow or offline link may never deliver ours.
+  // An answer given here also waits for its fold, so the line doesn't cut the blink short.
+  const settled = !waiting && (mine === undefined || mine.folded);
 
   return (
     <Card className={`approval risk-${block.risk}`} role="region" aria-label={`Approve ${block.tool}`}>
@@ -143,7 +146,7 @@ export function ApprovalCard({
       </Text>
       {block.preview && <pre className="approval-preview">{block.preview}</pre>}
       {settled ? (
-        <p className="approval-answer">{answeredText(block.answer ?? mine?.answer ?? '')}</p>
+        <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
       ) : (
         <div
           className="approval-fold"
