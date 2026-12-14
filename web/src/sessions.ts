@@ -1,6 +1,6 @@
 /**
  * The Conversations page's own logic, kept out of React so tests can call it: what the list shows under a filter,
- * the day each row sits under and its number, which rows are selected, and deleting several in turn.
+ * the day each row sits under, which rows are selected, and deleting several in turn.
  */
 import type { Connection } from './connection';
 import { MODES } from './pickers';
@@ -166,7 +166,7 @@ export async function inspectSession(request: Request, sessionId: string): Promi
   return (await request('sessions.inspect', { sessionId })) as unknown as SessionGlance;
 }
 
-// ── days and numbers ────────────────────────────────────────────────────────
+// ── days ────────────────────────────────────────────────────────────────────
 
 /*
  * The page's three date formatters, made once. A `toLocaleDateString` call with options builds a formatter of its
@@ -193,21 +193,21 @@ export function timeOfDay(ms: number): string {
   return TIME_OF_DAY.format(ms);
 }
 
-/** One day of the list: its heading and its rows, each with its number in the whole list. */
+/** One day of the list: its heading and its rows. */
 export interface DayGroup {
   /** The day itself ("day-3" is three days ago), so a filter that empties one day leaves the others their keys. */
   key: string;
   label: string;
-  rows: { number: number; session: ShownSession }[];
+  rows: ShownSession[];
 }
 
 /**
- * The list under its day headings, in the order given (newest first). The numbers run through the whole list as it
- * is shown, so 1 is the newest row on the page and a filter renumbers what is left.
+ * The list under its day headings, in the order given (newest first). The rows carry no number: one that ran through
+ * the list renumbered with every filter, so it named no conversation, and nothing on the page referred to it.
  */
 export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
   const groups: DayGroup[] = [];
-  sessions.forEach((session, i) => {
+  for (const session of sessions) {
     const key = `day-${calendarDaysAgo(session.updated, now)}`;
     let group = groups.at(-1);
     if (group?.key !== key) {
@@ -215,8 +215,8 @@ export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
       group = { key, label: labelFor(calendarDaysAgo(session.updated, now), session.updated, now), rows: [] };
       groups.push(group);
     }
-    group.rows.push({ number: i + 1, session });
-  });
+    group.rows.push(session);
+  }
   return groups;
 }
 

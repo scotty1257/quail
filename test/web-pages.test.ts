@@ -652,7 +652,6 @@ describe('rows on the Conversations and Projects pages', () => {
     inList(
       createElement(SessionItem, {
         session,
-        number: 12,
         selected: false,
         actions: {} as never,
         onSelect() {},
@@ -668,9 +667,9 @@ describe('rows on the Conversations and Projects pages', () => {
     expect(item({ startRenaming: true })).toMatch(/<li class="fact-more"[^>]*><form/);
   });
 
-  it('show the number, the title as a link, the sentence about it, and where and when', () => {
+  it('show the title as a link, the sentence about it, and where and when, with no number', () => {
     const out = item();
-    expect(out).toMatch(/<span class="session-number"[^>]*>12<\/span>/);
+    expect(out).not.toContain('session-number');
     expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
     expect(out).toContain('The last token was dropped at the end of the file.');
     expect(out).toContain('code in site, 09:05');
@@ -869,12 +868,12 @@ describe('the sessions page', () => {
     expect(out).toContain('site');
   });
 
-  it('lists the conversations under a heading for each day, numbered through the list', () => {
+  it('lists the conversations under a heading for each day', () => {
     const rows = [saved('a', 12), saved('b', 12), saved('c', 11), saved('d', 3)];
     const out = html(createElement(SessionList, listProps(rows, now)));
     const headings = [...out.matchAll(/<h2 class="session-day"[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
     expect(headings).toEqual(['Today', 'Yesterday', 'Thursday 3 December']);
-    expect([...out.matchAll(/class="session-number"[^>]*>(\d+)</g)].map((m) => m[1])).toEqual(['1', '2', '3', '4']);
+    expect(out).not.toContain('session-number');
     // Each day is its own list, named by its heading, in the order of the page.
     expect(out.match(/<ul\b/g)).toHaveLength(3);
     expect(out.indexOf('Title c')).toBeGreaterThan(out.indexOf('Yesterday'));

@@ -1566,8 +1566,8 @@ button.row-title:disabled {
 
 /*
  * The Conversations page (#176): the filter chips, the selection row, then a list for each day. A row is quail's
- * own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out as a grid: the checkbox
- * and the number, the text, then the two icon buttons.
+ * own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out as a grid: the checkbox,
+ * the text, then the two icon buttons.
  */
 .session-filters {
   display: flex;
@@ -1750,15 +1750,6 @@ button.row-title:disabled {
   user-select: none;
 }
 
-/* Figures of one width, in a column wide enough for three of them, so the titles line up down the list. */
-.session-number {
-  min-width: var(--spacing-6);
-  color: var(--color-text-secondary);
-  font-size: var(--text-supporting-size);
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-
 .session-text {
   display: flex;
   flex-direction: column;
@@ -1794,22 +1785,12 @@ button.row-title:disabled {
 }
 
 /*
- * A phone (the shell's own narrow layout, which the page marks with data-narrow). Side by side, the checkbox, the
- * number and the two buttons left the text about half of a 390px row. The number goes under the checkbox and the
- * buttons stack, which a row three lines tall has the height for, and the text gets three quarters.
+ * A phone (the shell's own narrow layout, which the page marks with data-narrow). Side by side, the checkbox and the
+ * two buttons left the text too little of a 390px row. The buttons stack, which a row three lines tall has the
+ * height for, and the text gets three quarters.
  */
 .session-days[data-narrow] .session-row {
   gap: var(--spacing-2);
-}
-
-.session-days[data-narrow] .session-lead {
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-
-.session-days[data-narrow] .session-number {
-  min-width: 0;
-  text-align: center;
 }
 
 .session-days[data-narrow] .session-actions {

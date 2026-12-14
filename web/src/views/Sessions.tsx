@@ -231,7 +231,7 @@ export function SelectionBar({
 }
 
 /**
- * One saved conversation as a list row: its checkbox and number, the title (which opens it), the sentence about it,
+ * One saved conversation as a list row: its checkbox, the title (which opens it), the sentence about it,
  * where and when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The row is
  * quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field. Renaming opens its
  * form in a second list item under the row; when the form closes, the focus goes back to the menu button it came
@@ -242,7 +242,6 @@ export function SelectionBar({
  */
 export const SessionItem = memo(function SessionItem({
   session,
-  number,
   selected,
   actions,
   deleting = false,
@@ -252,8 +251,6 @@ export const SessionItem = memo(function SessionItem({
   startRenaming = false,
 }: {
   session: ShownSession;
-  /** Its place in the list as shown; 1 is the newest. */
-  number: number;
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the trash can waits for it, so its question is never one whose Delete does nothing. */
@@ -298,7 +295,6 @@ export const SessionItem = memo(function SessionItem({
             value={selected}
             onChange={(checked) => onSelect(session.id, checked, shift.current)}
           />
-          <span className="session-number">{number}</span>
         </div>
         <div className="session-text">
           <a className="row-title" href={`/c/${session.id}`}>
@@ -374,9 +370,9 @@ export const SessionItem = memo(function SessionItem({
 });
 
 /**
- * The saved conversations under a heading for each day they were last active, numbered through the list. An empty
- * list says how to start one, or, under a search or a filter, that nothing matched. `narrow` is the phone layout:
- * the number goes under the checkbox and the two buttons stack, so the text keeps most of the row.
+ * The saved conversations under a heading for each day they were last active. An empty list says how to start one,
+ * or, under a search or a filter, that nothing matched. `narrow` is the phone layout: the two buttons stack, so the
+ * text keeps most of the row.
  */
 export function SessionList({
   groups,
@@ -414,11 +410,10 @@ export function SessionList({
           </h2>
           {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops a list's role once list-style is none. */}
           <ul className="session-list" role="list" aria-labelledby={`${id}-${group.key}`}>
-            {group.rows.map(({ number, session }) => (
+            {group.rows.map((session) => (
               <SessionItem
                 key={session.id}
                 session={session}
-                number={number}
                 selected={selected.has(session.id)}
                 actions={actions}
                 deleting={deleting}

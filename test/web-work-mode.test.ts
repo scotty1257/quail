@@ -137,7 +137,6 @@ describe('a work conversation in the page', () => {
         null,
         createElement(SessionItem, {
           session,
-          number: 1,
           selected: false,
           actions: {} as never,
           onSelect() {},

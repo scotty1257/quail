@@ -76,7 +76,7 @@ describe('dayLabel and dayGroups', () => {
     expect(dayLabel(at(12, 30, 12, 0, 2025), now)).toBe('30 December 2025');
   });
 
-  it('puts each conversation under the day it was last active, and numbers them through the list from the newest', () => {
+  it('puts each conversation under the day it was last active, newest first, with no number to renumber', () => {
     const rows = [
       row('a', { updated: at(12, 12, 8) }),
       row('b', { updated: at(12, 12, 0, 1) }),
@@ -84,22 +84,11 @@ describe('dayLabel and dayGroups', () => {
       row('d', { updated: at(12, 9) }),
       row('e', { updated: at(12, 9, 1) }),
     ];
-    expect(dayGroups(rows, now).map((g) => [g.label, g.rows.map((r) => [r.number, r.session.id])])).toEqual([
-      [
-        'Today',
-        [
-          [1, 'a'],
-          [2, 'b'],
-        ],
-      ],
-      ['Yesterday', [[3, 'c']]],
-      [
-        'Wednesday 9 December',
-        [
-          [4, 'd'],
-          [5, 'e'],
-        ],
-      ],
+    // A number renumbered with every filter, so it named no conversation; the rows are the conversations alone.
+    expect(dayGroups(rows, now).map((g) => [g.label, g.rows])).toEqual([
+      ['Today', [rows[0], rows[1]]],
+      ['Yesterday', [rows[2]]],
+      ['Wednesday 9 December', [rows[3], rows[4]]],
     ]);
     expect(dayGroups([], now)).toEqual([]);
     // Each group has its own key, for React and for the heading's id.
@@ -854,9 +843,9 @@ describe("the page's styles", () => {
     expect(css).not.toContain('.session-chip');
   });
 
-  it('gives the text of a row most of a phone: the number goes under the checkbox and the buttons stack', () => {
-    expect(rule('.session-days[data-narrow] .session-lead')).toMatch(/flex-direction:\s*column/);
+  it('gives the text of a row most of a phone: the buttons stack', () => {
     expect(rule('.session-days[data-narrow] .session-actions')).toMatch(/flex-direction:\s*column/);
+    expect(css).not.toContain('.session-number');
   });
 
   it('keeps the two row buttons a touch band apart under a finger', () => {
