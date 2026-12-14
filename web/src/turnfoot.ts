@@ -1,0 +1,66 @@
+import type { Block } from '../../src/interaction/blocks';
+import {
+  cacheTone,
+  formatRequestRows,
+  type LinePart,
+  summarizeTurn,
+  type TurnStats,
+  turnLineParts,
+} from '../../src/interaction/turnstats';
+
+/**
+ * A finished turn's stats as the transcript draws them in the row under its answer: a glance (the model, the speed and
+ * the cache share) that opens to the details (the whole turn line and a row per model request). Pure, so a test can
+ * ask what each turn shows and where.
+ */
+
+/** One piece of the glance or the whole line, with the cache share's tone when it has one. */
+export interface StatsPart {
+  kind: LinePart['kind'] | 'model';
+  text: string;
+  tone?: ReturnType<typeof cacheTone>;
+}
+
+/** What a finished turn's stats show: the glance in the row, and what it opens to. */
+export interface StatsView {
+  glance: StatsPart[];
+  /** The whole turn line, as the terminal prints it under a turn. */
+  line: StatsPart[];
+  /** One row per model request, as the terminal's ctrl+o breakdown has them. */
+  requests: string[];
+}
+
+/** The parts of the turn line the glance keeps: how fast the model wrote and how much of the prompt it reused. */
+const GLANCE: readonly StatsPart['kind'][] = ['speed', 'cache'];
+
+/**
+ * What a turn's stats show, led in the glance by the model when the page knows it. Undefined for a turn with no
+ * output tokens: it said nothing, so there is nothing to measure.
+ */
+export function statsView(stats: TurnStats, model?: string): StatsView | undefined {
+  const summary = summarizeTurn(stats);
+  const tone = summary.cacheShare === undefined ? undefined : cacheTone(summary.cacheShare);
+  const line: StatsPart[] = turnLineParts(summary).map((p) =>
+    p.kind === 'cache' && tone ? { ...p, tone } : { kind: p.kind, text: p.text },
+  );
+  if (!line.length) return undefined;
+  const glance = [
+    ...(model ? [{ kind: 'model' as const, text: model }] : []),
+    ...line.filter((p) => GLANCE.includes(p.kind)),
+  ];
+  return { glance, line, requests: formatRequestRows(stats) };
+}
+
+/** A finished reply that has its row: one with words, done streaming (see hasActions in Transcript). */
+const hasRow = (b: Block): boolean => b.kind === 'assistant' && !b.streaming && b.text.trim() !== '';
+
+/**
+ * Which answer of each turn carries the turn's stats in its row: the turn's last reply that has the full row, so not
+ * an aside before a tool call (`asides`, see asideIds), which has Copy alone. A turn with no such reply is not in the
+ * map; its stats get a line of their own after it.
+ */
+export function statsAnswers(blocks: readonly Block[], asides: ReadonlySet<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const b of blocks) if (hasRow(b) && !asides.has(b.id)) out.set(b.turnId, b.id);
+  return out;
+}

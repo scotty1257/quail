@@ -2868,62 +2868,109 @@ button.row-title:disabled {
 }
 
 /*
- * The stats line under a finished turn, as the terminal's faint line: small secondary text like a message's time, at
- * full strength so it keeps the secondary colour's contrast, in figures of one width so the numbers of turn after turn
- * line up. Only the cache share has a colour: ok, warning or error by how much of the prompt the server reused. A
- * chevron says it opens, like a thought, to a row per model request; it turns down when the line is open.
+ * A finished turn's stats, as the terminal's faint line under a turn: in the row under its answer, just before the
+ * time, the model, the speed and the cache share at --quail-stats-size in the supporting colour, in figures of one
+ * width. Only the cache share has a colour: ok, warning or error by how much of the prompt the server reused. The
+ * chevron before them says they open, to the whole turn line and a row per model request; it turns down when open.
+ * A turn with no answer row has them on a line of their own, nearer that turn than the gap between rows.
  */
-/* It belongs to the turn above it, so it sits nearer that turn than the gap between rows. */
 .row-turn-stats {
   min-width: 0;
   margin-block-start: calc(var(--spacing-2) * -1);
 }
 
-.turn-stats {
+/* A button you press, so it has the small pixel corners and its focus ring inside them. */
+.turn-stats-toggle {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  min-block-size: var(--spacing-5);
+  margin: 0;
+  padding: 0 var(--spacing-1);
+  border: 0;
+  border-radius: 0;
+  clip-path: var(--quail-pix-s);
+  background: none;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  font: inherit;
+  font-size: var(--quail-stats-size);
   font-variant-numeric: tabular-nums;
-}
-
-.turn-stats-line {
-  display: inline-block;
-  /* A target as tall as a small control, the text centred in it; flex would trim the spaces around each dot. */
-  line-height: var(--size-element-sm);
-  padding-inline-end: var(--spacing-1);
-  border-radius: var(--radius-element);
   cursor: pointer;
-  list-style: none;
+  transition: opacity var(--quail-snap) var(--quail-ease-soft);
 }
 
-.turn-stats-line::-webkit-details-marker {
-  display: none;
+/* Under an answer the stats take the free room, so they sit at the end of the row, just before the time. */
+.message-meta-assistant > .turn-stats-toggle {
+  margin-inline-start: auto;
 }
 
-.turn-stats-line:hover {
+/* Under a finger the stats are a press area as tall as the row's buttons there (see .message-actions). */
+@media (pointer: coarse) {
+  .turn-stats-toggle {
+    min-block-size: var(--spacing-10);
+  }
+}
+
+.turn-stats-toggle:hover {
   color: var(--color-text-primary);
 }
 
-.turn-stats-line:focus-visible {
+.turn-stats-toggle:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
+/*
+ * Where the pointer can hover, the stats wait for it: they show while the answer is pointed at, while the keyboard's
+ * focus is anywhere in its row (so Tab finds them), and while they are open. A touch screen has no hover, so there
+ * they always show.
+ */
+@media (hover: hover) {
+  .row-assistant:not(:hover, :focus-within) .turn-stats-toggle[aria-expanded="false"] {
+    opacity: 0;
+  }
+}
+
+/* The glance is cut, never wrapped, when a long model name leaves it no room. */
+.turn-stats-glance {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The reset makes an svg a block, which put the chevron on a line of its own; it leads the stats on their line. */
 .turn-stats-chevron {
+  display: inline-block;
+  flex: none;
   width: var(--spacing-3);
   height: var(--spacing-3);
-  margin-inline-end: var(--spacing-1);
-  vertical-align: middle;
   transition: rotate var(--duration-fast) var(--quail-ease-soft);
 }
 
-.turn-stats[open] .turn-stats-chevron {
+.turn-stats-toggle[aria-expanded="true"] .turn-stats-chevron {
   rotate: 90deg;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .turn-stats-toggle,
   .turn-stats-chevron {
     transition: none;
   }
+}
+
+/* What the stats open to, under the row: the whole turn line, then a row per model request. */
+.turn-stats-details {
+  margin-block-start: var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-stats-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-stats-line {
+  margin: 0;
 }
 
 .turn-stats-good {

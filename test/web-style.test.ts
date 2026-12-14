@@ -433,6 +433,8 @@ const PIXEL_SELECTORS: string[] = [
   '.approval-answers [aria-selected="true"]',
   // The 3D viewer's clip slider's thumb (its track is square).
   '.view3d-slider .astryx-slider-thumb',
+  // A turn's stats in the row under its answer, which open to its details.
+  '.turn-stats-toggle',
 ];
 
 describe("the stylesheet tests' own readers", () => {

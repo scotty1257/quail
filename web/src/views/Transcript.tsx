@@ -2,17 +2,10 @@ import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { ChevronRight } from 'lucide-react';
-import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
-import {
-  cacheTone,
-  formatRequestRows,
-  summarizeTurn,
-  type TurnStats,
-  type TurnStatsState,
-  turnLineParts,
-} from '../../../src/interaction/turnstats';
+import type { TurnStats, TurnStatsState } from '../../../src/interaction/turnstats';
 import {
   type Activity,
   activityPhase,
@@ -29,6 +22,7 @@ import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame, useReducedMotion } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
+import { type StatsPart, type StatsView, statsAnswers, statsView } from '../turnfoot';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
@@ -104,9 +98,11 @@ interface Drawing {
   arrived: Arrivals['arrived'];
   /** Names the live watch while the page has one, so a streaming answer's words fade in (see useArrivals). */
   watch?: string;
-  /** Each turn's stats and model, for the line under a finished turn; left out, no turn has one. */
+  /** Each turn's stats and model, for a finished turn's answer row; left out, no turn has them. */
   stats?: TurnStatsState['turns'];
   turnModels?: Readonly<Record<string, string>>;
+  /** The answer whose row carries each turn's stats, by turn (see statsAnswers). */
+  statsAnswers: ReadonlyMap<string, string>;
   row: MessageRow;
 }
 
@@ -150,15 +146,16 @@ export function Transcript({
   session?: string;
   /** The page has caught up with the conversation's replay (Conversations.caughtUp); until then nothing moves. */
   caughtUp?: boolean;
-  /** How each turn performed (ConversationState.stats): a finished turn gets its stats line under it. */
+  /** How each turn performed (ConversationState.stats): a finished turn's answer gets its stats in its row. */
   stats?: TurnStatsState;
-  /** The model each finished turn used, which leads its stats line. */
+  /** The model each finished turn used, which leads its stats. */
   turnModels?: Readonly<Record<string, string>>;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
   useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
+  const asides = asideIds(blocks, live);
   const drawing: Drawing = {
     onAnswer,
     folder,
@@ -168,12 +165,13 @@ export function Transcript({
     live,
     marked,
     editing,
-    asides: asideIds(blocks, live),
+    asides,
     sentImages,
     arrived: arrivals.arrived,
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     stats: stats?.turns,
     turnModels,
+    statsAnswers: statsAnswers(blocks, asides),
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -229,7 +227,10 @@ function Rows({
   rows: (Block | Activity)[];
   drawing: Drawing;
   maps?: boolean;
-  /** Draw the stats line under each finished turn: the transcript's own rows, not the steps inside an activity line. */
+  /**
+   * Draw the stats line after each finished turn that has no answer row to carry them: the transcript's own rows, not
+   * the steps inside an activity line.
+   */
   footers?: boolean;
 }): ReactNode {
   const groups = groupRows(rows);
@@ -238,14 +239,24 @@ function Rows({
   // row above it: a remount would replay its arrival and close what the owner had opened.
   return groups.map((g, i) => {
     const turnId = turnOf(g);
-    const stats = anchors.has(i) ? drawing.stats?.[turnId] : undefined;
+    const own = anchors.has(i) && !drawing.statsAnswers.has(turnId) ? finishedStats(drawing, turnId) : undefined;
     return (
       <Fragment key={rowKey(g)}>
         <RowItem g={g} drawing={drawing} maps={maps} />
-        {stats && turnFinished(stats) && <TurnStatsLine stats={stats} model={drawing.turnModels?.[turnId]} />}
+        {own && (
+          <li className="row-turn-stats" data-kind="turn-stats">
+            <TurnStatsLine view={own} />
+          </li>
+        )}
       </Fragment>
     );
   });
+}
+
+/** What a turn's stats show once it has finished; nothing while it runs, or for a turn the page has no stats for. */
+function finishedStats(drawing: Drawing, turnId: string): StatsView | undefined {
+  const stats = drawing.stats?.[turnId];
+  return stats && turnFinished(stats) ? statsView(stats, drawing.turnModels?.[turnId]) : undefined;
 }
 
 type Row = Block | ToolBlock[] | Activity;
@@ -256,7 +267,8 @@ const turnOf = (g: Row) => (Array.isArray(g) ? (g.at(-1)?.turnId ?? '') : g.turn
 const isNotice = (g: Row) => !Array.isArray(g) && g.kind === 'notice';
 
 /**
- * The rows a turn's stats line goes after: each turn's last row that is not a notice. The engine can send a notice
+ * The rows a turn's own stats line goes after, for a turn with no answer row to carry them: each turn's last row that
+ * is not a notice. The engine can send a notice
  * after the turn has ended (what it remembered, a conversation reopened from its save), and the reducer gives it the
  * finished turn's id; anchored on the last row, the line would jump under it and its fragment would remount, closing
  * a line the owner had opened. A turn of notices alone takes its last one.
@@ -277,49 +289,67 @@ function lineAnchors(groups: readonly Row[]): Set<number> {
  */
 export const turnFinished = (t: TurnStats) => t.outcome === 'done';
 
+/** Stats parts joined by the terminal's dots, the cache share coloured by how good it is. */
+function StatsParts({ parts }: { parts: readonly StatsPart[] }): ReactNode {
+  return parts.map((p, i) => (
+    <Fragment key={p.kind}>
+      {i > 0 && ' · '}
+      <span className={p.tone ? `turn-stats-cache turn-stats-${p.tone}` : undefined}>{p.text}</span>
+    </Fragment>
+  ));
+}
+
 /**
- * The faint line under a finished turn, as the terminal's StatsLine: the model, then the shared turn line
- * (src/interaction/turnstats.ts) with the cache share coloured by how good it is. It is a disclosure that opens to one
- * row per model request. Nothing for a turn with no output tokens.
+ * A finished turn's stats as a disclosure, in two parts the caller places: the toggle, a chevron then the glance
+ * (model, speed, cache), which goes in the answer's row; and the details it opens, the whole turn line and a row per
+ * model request, which go under the row. The toggle is a button the keyboard reaches; the stylesheet hides it until
+ * the answer is pointed at or holds the focus, where the pointer can hover. Nothing for a turn with no stats.
  */
-function TurnStatsLine({ stats, model }: { stats: TurnStats; model?: string }): ReactNode {
-  const summary = summarizeTurn(stats);
-  const parts = turnLineParts(summary);
-  if (!parts.length) return null;
-  const tone = summary.cacheShare === undefined ? undefined : cacheTone(summary.cacheShare);
-  const texts = [
-    ...(model ? [<span key="model">{model}</span>] : []),
-    ...parts.map((p) =>
-      p.kind === 'cache' && tone ? (
-        <span key={p.kind} className={`turn-stats-cache turn-stats-${tone}`}>
-          {p.text}
+function useStatsDisclosure(view: StatsView | undefined): { toggle?: ReactNode; details?: ReactNode } {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!view) return {};
+  return {
+    toggle: (
+      <button
+        type="button"
+        className="turn-stats-toggle"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <ChevronRight className="turn-stats-chevron" aria-hidden />
+        <span className="turn-stats-glance">
+          <span className="sr-only">Turn stats: </span>
+          <StatsParts parts={view.glance} />
         </span>
-      ) : (
-        <span key={p.kind}>{p.text}</span>
-      ),
+      </button>
     ),
-  ];
-  return (
-    <li className="row-turn-stats" data-kind="turn-stats">
-      <details className="turn-stats">
-        <summary className="turn-stats-line">
-          <ChevronRight className="turn-stats-chevron" aria-hidden />
-          {texts.map((t, i) => (
-            <Fragment key={t.key}>
-              {i > 0 && ' · '}
-              {t}
-            </Fragment>
-          ))}
-        </summary>
+    details: (
+      <div className="turn-stats-details" id={id} hidden={!open}>
+        <p className="turn-stats-line">
+          <StatsParts parts={view.line} />
+        </p>
         <ol className="turn-stats-requests">
-          {formatRequestRows(stats).map((row) => (
+          {view.requests.map((row) => (
             <li key={row} className="turn-stats-request">
               {row}
             </li>
           ))}
         </ol>
-      </details>
-    </li>
+      </div>
+    ),
+  };
+}
+
+/** The stats of a finished turn that has no answer row to carry them, on a line of their own after the turn. */
+function TurnStatsLine({ view }: { view: StatsView }): ReactNode {
+  const { toggle, details } = useStatsDisclosure(view);
+  return (
+    <>
+      {toggle}
+      {details}
+    </>
   );
 }
 
@@ -363,6 +393,7 @@ function RowItem({ g, drawing, maps }: { g: Row; drawing: Drawing; maps: boolean
           focused={g.id === drawing.waiting}
           row={drawing.row}
           aside={drawing.asides.has(g.id)}
+          stats={drawing.statsAnswers.get(g.turnId) === g.id ? finishedStats(drawing, g.turnId) : undefined}
           sent={drawing.sentImages?.get(g.id)}
           watch={drawing.watch}
           arrived={drawing.arrived.has(g.id)}
@@ -585,20 +616,36 @@ function ThoughtTitle(): ReactNode {
 }
 
 /**
- * The row under one message: Copy, what the conversation adds for it, and its time. An aside before a tool call
- * gets Copy alone, so each step of a turn does not grow a full row; the turn's answer keeps everything.
+ * The row under one message: Copy, what the conversation adds for it, the turn's stats under its answer, and its
+ * time; the stats' details open under the row. An aside before a tool call gets Copy alone, so each step of a turn
+ * does not grow a full row; the turn's answer keeps everything.
  */
-function MessageRowView({ block, row, aside }: { block: MessageBlock; row: MessageRow; aside: boolean }): ReactNode {
+function MessageRowView({
+  block,
+  row,
+  aside,
+  stats,
+}: {
+  block: MessageBlock;
+  row: MessageRow;
+  aside: boolean;
+  stats?: StatsView;
+}): ReactNode {
+  const { toggle, details } = useStatsDisclosure(aside ? undefined : stats);
   return (
-    <MessageActions
-      side={block.kind}
-      copy={block.text}
-      actions={aside ? undefined : row.actionsFor?.(block)}
-      at={aside ? undefined : block.at}
-      now={row.now}
-      locale={row.locale}
-      onError={row.onError}
-    />
+    <>
+      <MessageActions
+        side={block.kind}
+        copy={block.text}
+        actions={aside ? undefined : row.actionsFor?.(block)}
+        at={aside ? undefined : block.at}
+        stats={toggle}
+        now={row.now}
+        locale={row.locale}
+        onError={row.onError}
+      />
+      {details}
+    </>
   );
 }
 
@@ -609,6 +656,7 @@ function BlockView({
   focused,
   row,
   aside,
+  stats,
   sent,
   watch,
   arrived,
@@ -620,6 +668,8 @@ function BlockView({
   row: MessageRow;
   /** The block is an aside before a tool call (see asideIds). */
   aside: boolean;
+  /** The turn's stats, for the answer whose row carries them. */
+  stats?: StatsView;
   /** The images sent with this message, when this page sent it. */
   sent?: string[];
   /** The live watch, which a streaming answer's words fade in under. */
@@ -644,7 +694,7 @@ function BlockView({
           <ChatMessage sender="assistant">
             <AnswerText text={block.text} streaming={block.streaming} watch={watch} fresh={arrived} />
           </ChatMessage>
-          {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} />}
+          {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} stats={stats} />}
         </>
       );
     case 'thinking':

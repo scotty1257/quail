@@ -65,13 +65,15 @@ export const COPY_REFUSED = 'This browser did not let the page copy. Select the 
  *
  * `copy` is what Copy writes: the answer's Markdown, or the owner's own words. A message with no words (attachments
  * only) has nothing to copy and gets no Copy button. `actions` come after it, in order. A message with no time
- * (`at`) shows none, and one with nothing at all to show has no row.
+ * (`at`) shows none, and one with nothing at all to show has no row. `stats` (an answer's turn stats) sits at the end
+ * of the row, just before the time.
  */
 export function MessageActions({
   side,
   copy,
   actions = [],
   at,
+  stats,
   now,
   locale,
   onError,
@@ -81,6 +83,8 @@ export function MessageActions({
   actions?: MessageAction[];
   /** When the message was said, in milliseconds since 1970. */
   at?: number;
+  /** What goes just before the time: the turn's stats under its answer. */
+  stats?: ReactNode;
   /** The reader's clock and locale; the browser's own when left out (the tests pass both). */
   now?: number;
   locale?: string;
@@ -89,7 +93,7 @@ export function MessageActions({
   const time = messageTime(at, now ?? Date.now(), locale);
   const copies = copy.trim() !== '';
   const acts = copies || actions.length > 0;
-  if (!acts && !time) return null;
+  if (!acts && !time && !stats) return null;
   return (
     <div className={`message-meta message-meta-${side}`}>
       {acts && (
@@ -124,6 +128,7 @@ export function MessageActions({
           ))}
         </div>
       )}
+      {stats}
       {time && (
         <time className="message-time" dateTime={time.iso} title={time.full}>
           {time.text}

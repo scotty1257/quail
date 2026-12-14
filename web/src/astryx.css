@@ -371,6 +371,8 @@
   /* The icons in the row under a message (Copy, Share, Edit…): a step under Astryx's 16px, so they stay in the
      background of the conversation. */
   --quail-message-icon: 0.875rem;
+  /* A turn's stats in the row under its answer: 11px, a step over the time's 10px, so the figures still read. */
+  --quail-stats-size: 0.6875rem;
   --quail-bubble-user: light-dark(#f0dccd, #4a3128);
 
   /*
