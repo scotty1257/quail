@@ -43,7 +43,8 @@ const GLANCE: readonly StatsPart['kind'][] = ['speed', 'cache'];
 export function statsView(stats: TurnStats, model?: string, o: { first?: boolean } = {}): StatsView | undefined {
   const summary = summarizeTurn(stats);
   const tone = summary.cacheShare === undefined || o.first ? undefined : cacheTone(summary.cacheShare);
-  const line: StatsPart[] = turnLineParts(summary).map((p) =>
+  // Spaced units, as the tool rows and the Done line write a time ("2.3 s"); the terminal packs them on.
+  const line: StatsPart[] = turnLineParts(summary, 'spaced').map((p) =>
     p.kind === 'cache' && tone ? { ...p, tone } : { kind: p.kind, text: p.text },
   );
   if (!line.length) return undefined;
@@ -51,7 +52,7 @@ export function statsView(stats: TurnStats, model?: string, o: { first?: boolean
     ...(model ? [{ kind: 'model' as const, text: model }] : []),
     ...line.filter((p) => GLANCE.includes(p.kind)),
   ];
-  return { glance, line, requests: formatRequestRows(stats) };
+  return { glance, line, requests: formatRequestRows(stats, 'spaced') };
 }
 
 /** A finished reply that has its row: one with words, done streaming (see hasActions in Transcript). */

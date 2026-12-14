@@ -10,6 +10,16 @@ describe('duration', () => {
     expect(duration(3725)).toBe('1h 02m');
   });
 
+  it('puts a space before each unit for quail web, as its tool rows write a time', () => {
+    expect(duration(9.44, 'spaced')).toBe('9.4 s');
+    expect(duration(0.04, 'spaced')).toBe('0.0 s');
+    expect(duration(59.96, 'spaced')).toBe('1 min 0 s');
+    expect(duration(75, 'spaced')).toBe('1 min 15 s');
+    expect(duration(3725, 'spaced')).toBe('1 h 2 min');
+    // The terminal's own stays packed.
+    expect(duration(75, 'packed')).toBe('1m 15s');
+  });
+
   it('is one function whether the terminal or the web imports it', () => {
     expect(fromFormat).toBe(fromDuration);
     expect(duration).toBe(fromDuration);

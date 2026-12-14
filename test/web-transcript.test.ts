@@ -739,6 +739,13 @@ describe('tool rows, plan steps and thinking', () => {
     expect(other).toContain('<span class="tool-cell tool-verb">Used github__create_issue</span>');
   });
 
+  it('writes a call’s time with a space before its unit, as the stats line and the Done line do', () => {
+    const time = (ms: number) => render([tool({ ms })]).match(/<span class="tool-cell tool-time">([^<]*)</)?.[1];
+    expect(time(23)).toBe('23 ms');
+    expect(time(4200)).toBe('4.2 s');
+    expect(time(75_000)).toBe('1 min 15 s');
+  });
+
   it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {
     const label = 'x'.repeat(200);
     const out = render([tool({ label })]);
@@ -1113,7 +1120,8 @@ describe("a finished turn's stats", () => {
       }),
     );
   const GLANCE = '87 tok/s · ⚡92% cached';
-  const LINE = '340 tokens · 87 tok/s · 4.3s · first token 0.4s · prefill 0.2s · ⚡92% cached';
+  // With a space before each unit, as the tool rows write a time; the terminal's own line packs them on.
+  const LINE = '340 tokens · 87 tok/s · 4.3 s · first token 0.4 s · prefill 0.2 s · ⚡92% cached';
   const text = (html: string) => html.replace(/<[^>]+>/g, '');
   /** The toggle in a row, from its button to its end. */
   const toggle = (html: string) =>
@@ -1160,12 +1168,12 @@ describe("a finished turn's stats", () => {
     expect(details).toMatch(new RegExp(`^<div class="turn-stats-details" id="${id}" hidden="">`));
     expect(out.indexOf('<div class="turn-stats-details"')).toBeGreaterThan(out.indexOf('<time'));
     expect(text(details)).toContain(
-      '680 tokens · 87 tok/s · 8.6s · first token 0.4s · prefill 0.4s · ⚡92% cached · 2 requests',
+      '680 tokens · 87 tok/s · 8.6 s · first token 0.4 s · prefill 0.4 s · ⚡92% cached · 2 requests',
     );
     const rows = [...details.matchAll(/<li class="turn-stats-request">([^<]*)<\/li>/g)].map((m) => m[1]);
     expect(rows).toEqual([
-      '#1  first token 0.40s · prefill 1,200 tok in 0.21s (5,714 tok/s) · 340 tok in 3.9s (87 tok/s)',
-      '#2  first token 0.30s · prefill 1,200 tok in 0.21s (5,714 tok/s) · 340 tok in 3.9s (87 tok/s)',
+      '#1  first token 0.40 s · prefill 1,200 tok in 0.21 s (5,714 tok/s) · 340 tok in 3.9 s (87 tok/s)',
+      '#2  first token 0.30 s · prefill 1,200 tok in 0.21 s (5,714 tok/s) · 340 tok in 3.9 s (87 tok/s)',
     ]);
     expect(badNesting(out)).toEqual([]);
   });

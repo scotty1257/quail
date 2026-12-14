@@ -1,5 +1,5 @@
 import type { RequestMetrics } from '../llm/backend';
-import { duration } from '../util/duration';
+import { duration, type Units } from '../util/duration';
 
 /**
  * How a turn performed: tok/s, time to first token, prefill, model and wall time, request count. One module for every
@@ -160,15 +160,16 @@ export interface LinePart {
 
 /** Times under this are noise, and a part that says "0.0s" says nothing. */
 const SHOWN_MS = 50;
-const secs = (ms: number) => duration(ms / 1000);
 const count = (n: number) => Math.round(n).toLocaleString('en-US');
 
 /**
  * The turn line's parts, in order. Empty for a turn with no output tokens: it said nothing, so there's nothing to
  * measure. The total shows only when it differs from model time by a second or more (tools or approvals took time).
+ * `units` is how its times are written: packed in the terminal ("2.3s"), spaced on the web page ("2.3 s").
  */
-export function turnLineParts(s: TurnSummary): LinePart[] {
+export function turnLineParts(s: TurnSummary, units: Units = 'packed'): LinePart[] {
   if (s.outputTokens <= 0) return [];
+  const secs = (ms: number) => duration(ms / 1000, units);
   const parts: LinePart[] = [
     { kind: 'tokens', text: `${count(s.outputTokens)} token${s.outputTokens === 1 ? '' : 's'}` },
     { kind: 'speed', text: `${s.decodeTps.toFixed(0)} tok/s` },
@@ -192,13 +193,15 @@ export function formatTurnLine(s: TurnSummary): string | undefined {
 }
 
 const tps = (tokens: number, ms: number) => `${count((tokens / ms) * 1000)} tok/s`;
-const fixed2 = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 
 /**
  * One row per request, for the breakdown under the turn line (ctrl+o in the terminal): where each request's time
- * went. Hundredths for first token and prefill, which are often well under a second on a warm cache.
+ * went. Hundredths for first token and prefill, which are often well under a second on a warm cache. `units` as for
+ * turnLineParts.
  */
-export function formatRequestRows(t: TurnStats): string[] {
+export function formatRequestRows(t: TurnStats, units: Units = 'packed'): string[] {
+  const secs = (ms: number) => duration(ms / 1000, units);
+  const fixed2 = (ms: number) => `${(ms / 1000).toFixed(2)}${units === 'spaced' ? ' s' : 's'}`;
   return t.requests.map((r, i) => {
     const parts: string[] = [];
     if (r.ttftMs > 0) parts.push(`first token ${fixed2(r.ttftMs)}`);

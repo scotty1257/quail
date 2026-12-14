@@ -6,6 +6,7 @@ import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, use
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import type { TurnStats, TurnStatsState } from '../../../src/interaction/turnstats';
+import { duration } from '../../../src/util/duration';
 import {
   type Activity,
   activityPhase,
@@ -823,9 +824,12 @@ function ToolCall({ block, drawing }: { block: ToolBlock; drawing: Drawing }): R
   );
 }
 
-/** How long a tool call or a run of them took, as the rows write it: milliseconds under a second, then seconds. */
+/**
+ * How long a tool call or a run of them took: milliseconds under a second, then as every time on the page is written,
+ * with a space before the unit ("23 ms", "4.2 s", "1 min 15 s").
+ */
 const toolTime = (ms: number | undefined): string =>
-  ms === undefined ? '' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+  ms === undefined ? '' : ms < 1000 ? `${ms} ms` : duration(ms / 1000, 'spaced');
 
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,

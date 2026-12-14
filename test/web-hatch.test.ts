@@ -340,9 +340,9 @@ describe('the chick and the egg that hatches it', () => {
 describe('Hatch', () => {
   const html = (seconds: number) => renderToStaticMarkup(createElement(Hatch, { seconds }));
 
-  it('words the line as the terminal does', () => {
-    expect(html(41)).toContain('Done in 41.0s');
-    expect(html(75)).toContain('Done in 1m 15s');
+  it('words the line as the terminal does, with a space before each unit as the tool rows write a time', () => {
+    expect(html(41)).toContain('Done in 41.0 s');
+    expect(html(75)).toContain('Done in 1 min 15 s');
   });
 
   it('is one status line a screen reader hears once, with the art hidden from it', () => {
@@ -362,7 +362,7 @@ describe('Hatch', () => {
       removeEventListener: () => {},
     }));
     const out = html(41);
-    expect(out).toContain('Done in 41.0s');
+    expect(out).toContain('Done in 41.0 s');
     expect(out).not.toMatch(/hatch-/);
     expect(out).not.toContain('<canvas');
     expect(out).toContain('role="status"');
