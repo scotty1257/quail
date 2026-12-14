@@ -54,9 +54,15 @@ function temp(name: string, text: string): string {
   return path;
 }
 
-/** Resolves once every worker started so far has exited. */
+/**
+ * Resolves once every worker started so far has exited. A worker that has run OpenCascade exits only after V8 has
+ * finished the WebAssembly tier-up compiles the read set off on background threads: Node drains them as the thread
+ * ends. On the Mac that is a few milliseconds, but with a 2-thread V8 pool and every core busy it measured 0.8 to
+ * 1.2 s, over vi.waitFor's default 1 s, and the CI runner (4 vCPUs, test files in parallel) missed it there (#216).
+ * The worker still exits; it is only late, so the wait is 10 s.
+ */
 async function allExited(): Promise<boolean> {
-  await vi.waitFor(() => expect(workers.every((w) => w.exited)).toBe(true));
+  await vi.waitFor(() => expect(workers.every((w) => w.exited)).toBe(true), { timeout: 10_000 });
   return true;
 }
 
