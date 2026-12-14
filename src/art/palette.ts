@@ -141,7 +141,7 @@ export const rampStops = (p: Pick<Palette, 'accent' | 'mist' | 'buff' | 'accent2
   p.accent2,
 ];
 
-/** Shell, blotch and the shadow tone they darken towards (a deep violet that sits in the card). */
+/** Shell, blotch and the shadow tone they darken towards (a warm brown, so the edges darken like a real egg's). */
 export interface EggColours {
   shell: string;
   spot: string;
@@ -149,5 +149,5 @@ export interface EggColours {
   shine: string;
 }
 
-export const EGG_DARK: EggColours = { shell: '#f4e8d2', spot: '#5a3a26', shade: '#2e2242', shine: '#ffffff' };
-export const EGG_LIGHT: EggColours = { shell: '#efdcbc', spot: '#5c3a22', shade: '#7d6a96', shine: '#ffffff' };
+export const EGG_DARK: EggColours = { shell: '#e9dcc4', spot: '#3b2a20', shade: '#2a241e', shine: '#ffffff' };
+export const EGG_LIGHT: EggColours = { shell: '#efe3cc', spot: '#4a3226', shade: '#8a7b68', shine: '#ffffff' };

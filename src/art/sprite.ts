@@ -22,34 +22,34 @@ export const SPRITE = [
 export const SPRITE_W = SPRITE[0].length;
 
 export const FEATHERS_DARK: Record<string, string> = {
-  k: '#e879f9', // topknot
-  h: '#c4b5fd', // crown
-  w: '#f5f0ff', // brow and throat ring
-  e: '#1e1530', // eye
-  f: '#1e1530', // throat
-  b: '#fdba74', // beak
-  B: '#93a4f8', // breast
-  g: '#8b7fd8', // back and flank
-  z: '#e0d7ff', // flank streaks
-  s: '#f9c4d8', // belly
-  S: '#f472b6', // belly scales
-  t: '#6d5bd0', // tail
-  l: '#fdba74', // legs
+  k: '#6b584a', // topknot
+  h: '#9a8572', // crown
+  w: '#f4efe6', // brow and throat ring
+  e: '#0f0d0c', // eye
+  f: '#0f0d0c', // throat
+  b: '#8a7a6c', // beak
+  B: '#9aabc3', // breast
+  g: '#7d90ad', // back and flank
+  z: '#d5dde8', // flank streaks
+  s: '#e9dcc4', // belly
+  S: '#c0673f', // belly scales
+  t: '#5d6d86', // tail
+  l: '#8a7a6c', // legs
 };
 export const FEATHERS_LIGHT: Record<string, string> = {
-  k: '#c026d3',
-  h: '#a78bfa',
-  w: '#ffffff',
-  e: '#1e1530',
-  f: '#1e1530',
-  b: '#f97316',
-  B: '#6b7ff0',
-  g: '#7c6bd6',
-  z: '#ede9fe',
-  s: '#f9a8d4',
-  S: '#db2777',
-  t: '#5b4bb8',
-  l: '#f97316',
+  k: '#2e2622',
+  h: '#7d6b5b',
+  w: '#fbf8f2',
+  e: '#1b1614',
+  f: '#1b1614',
+  b: '#3a302a',
+  B: '#7f90a8',
+  g: '#5f7290',
+  z: '#c8d2df',
+  s: '#efe3cc',
+  S: '#9a4b2c',
+  t: '#44536a',
+  l: '#3a302a',
 };
 
 /** "quail" in a bold pixel font, ten pixels tall: ascenders on rows 0–2, x-height 3–7, the q's tail 8–9. */

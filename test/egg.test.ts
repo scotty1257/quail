@@ -4,13 +4,30 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EGG_H, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
+import { EGG_H, EGG_LIGHT, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
 import { BANNER_FULL, Banner } from '../src/ui/components';
 import { bannerRows } from '../src/ui/quail';
 
 const silhouette = (g: (string | undefined)[][]) => g.map((row) => row.map((c) => (c ? '#' : '.')).join(''));
 
 describe('the egg', () => {
+  it('paints the egg in Covey shell and speckle', () => {
+    const px = eggPixels(0.9, true)
+      .flat()
+      .filter((c): c is string => !!c);
+    const chan = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+    const stops = Object.values(EGG_LIGHT).map(chan);
+    // a mix of the egg's colours stays inside their range in every channel
+    const lo = [0, 1, 2].map((i) => Math.min(...stops.map((c) => c[i])));
+    const hi = [0, 1, 2].map((i) => Math.max(...stops.map((c) => c[i])));
+    const onSegment = (c: number[]) => c.every((v, i) => v >= lo[i] - 1 && v <= hi[i] + 1);
+    expect(px.filter((c) => !onSegment(chan(c)))).toEqual([]);
+    // the lit shell shows through unspeckled; the specular highlight is a tint toward white, not the shell
+    const shell = chan('#efe3cc');
+    const near = (c: number[]) => c.every((v, i) => Math.abs(v - shell[i]) <= 8);
+    expect(px.map(chan).some(near)).toBe(true);
+  });
+
   const angles = [0, 0.7, 1.9, 3.1, 4.4, 5.8];
 
   it('keeps its outline as it spins about its long axis, while the speckles move', () => {

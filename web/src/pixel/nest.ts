@@ -71,16 +71,16 @@ export const NEST = NEST_BACK.map((row, y) =>
  */
 export const NEST_EGG = { x: 17, up: 5 };
 
-/** The nest on a dark page: warm straw, so it sits beside the bird's peach bill and legs, with a dusk-purple hollow. */
+/** The nest on a dark page: warm straw, so it sits beside the bird's buff belly, with a dark brown hollow. */
 export const NEST_DARK: Record<string, string> = {
   a: '#f6d7a0', // lit straw on the lip
   b: '#e0b071',
   c: '#bd8a50',
   d: '#946638',
   e: '#6b4627', // the gap where one twig ends
-  o: '#3a2a35', // the hollow
-  m: '#57404a', // lining on the hollow's floor
-  v: '#c4b5fd', // a feather: the bird's crown
+  o: '#33271f', // the hollow
+  m: '#4d3b2e', // lining on the hollow's floor
+  v: '#9a8572', // a feather: the bird's crown
 };
 /** The nest on a light page: the same straw a step deeper, so it holds against white. */
 export const NEST_LIGHT: Record<string, string> = {
@@ -91,5 +91,5 @@ export const NEST_LIGHT: Record<string, string> = {
   e: '#70451c',
   o: '#5a3d33',
   m: '#7a5644',
-  v: '#a78bfa',
+  v: '#7d6b5b',
 };

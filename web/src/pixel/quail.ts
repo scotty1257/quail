@@ -1,3 +1,4 @@
+import { mix } from '../../../src/art/colour';
 import { FEATHERS_DARK, FEATHERS_LIGHT } from '../../../src/art/sprite';
 
 /**
@@ -50,38 +51,29 @@ export const QUAIL_W = QUAIL[0].length;
 /** The quail's grid: 32 art pixels tall. */
 export const QUAIL_H = QUAIL.length;
 
-/** The shading steps the larger grid adds, by theme: each a step lighter or darker than one of the small sprite's feathers. */
-const SHADES_DARK: Record<string, string> = {
-  K: '#c026d3', // plume, underside
-  H: '#a78bfa', // nape
-  n: '#ddd3ff', // crown, lit
-  i: '#f5f0ff', // glint in the eye
-  a: '#f59e42', // lower bill
-  C: '#b3c0fb', // breast, lit
-  D: '#7385e6', // breast, where it meets the back
-  j: '#a79cec', // back, lit
-  G: '#6d5bd0', // under the tail
-  p: '#f2a3c4', // belly, shaded
-  T: '#5747b8', // tail, underside
-};
-const SHADES_LIGHT: Record<string, string> = {
-  K: '#9c1cae',
-  H: '#8a6cf0',
-  n: '#c3b0fd',
-  i: '#ffffff',
-  a: '#d95f0a',
-  C: '#8d9cf6',
-  D: '#5265d8',
-  j: '#9788e8',
-  G: '#5b4bb8',
-  p: '#f187bd',
-  T: '#49399c',
-};
-
 /**
- * The quail's colours on a dark page: the small sprite's feathers and the shading steps. On a light page the belly's
- * scales are a softer pink than the small sprite's, which at this size read as spots.
+ * The shading steps the larger grid adds, each a fifth of the way from one of the small sprite's feathers to white
+ * (lit) or black (shaded), so they follow the feathers into any theme.
  */
-export const QUAIL_DARK: Record<string, string> = { ...FEATHERS_DARK, ...SHADES_DARK };
+export function shades(feathers: Record<string, string>): Record<string, string> {
+  const lit = (c: string) => mix(c, '#ffffff', 0.2);
+  const shaded = (c: string) => mix(c, '#000000', 0.2);
+  return {
+    K: shaded(feathers.k), // plume, underside
+    H: shaded(feathers.h), // nape
+    n: lit(feathers.h), // crown, lit
+    i: feathers.w, // glint in the eye
+    a: shaded(feathers.b), // lower bill
+    C: lit(feathers.B), // breast, lit
+    D: shaded(feathers.B), // breast, where it meets the back
+    j: lit(feathers.g), // back, lit
+    G: shaded(feathers.g), // under the tail
+    p: shaded(feathers.s), // belly, shaded
+    T: shaded(feathers.t), // tail, underside
+  };
+}
+
+/** The quail's colours on a dark page: the small sprite's feathers and the shading steps. */
+export const QUAIL_DARK: Record<string, string> = { ...FEATHERS_DARK, ...shades(FEATHERS_DARK) };
 /** The quail's colours on a light page. */
-export const QUAIL_LIGHT: Record<string, string> = { ...FEATHERS_LIGHT, ...SHADES_LIGHT, S: '#e5539a' };
+export const QUAIL_LIGHT: Record<string, string> = { ...FEATHERS_LIGHT, ...shades(FEATHERS_LIGHT) };

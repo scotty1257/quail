@@ -3,23 +3,24 @@ import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bands, colorAt } from '../src/art/colour';
+import { bands, colorAt, mix } from '../src/art/colour';
 import { EGG_FRAMES, EGG_H, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
 import { flowT, SHIMMER_WIDTH, SPINNER, TWINKLE } from '../src/art/motion';
 import { DARK_PALETTE, rampStops } from '../src/art/palette';
-import { FEATHERS_DARK, SPRITE } from '../src/art/sprite';
+import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
 import { bandIndex } from '../web/src/pixel/bands';
 import { Egg, eggRgba } from '../web/src/pixel/Egg';
 import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
 import { FlowText } from '../web/src/pixel/FlowText';
 import { frameAt, frameSubscriber, subscribeFrame } from '../web/src/pixel/frame';
+import { QUAIL_DARK, QUAIL_LIGHT, shades } from '../web/src/pixel/quail';
 import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
 import { iconSvg } from '../web/src/pixel/svg';
 import { Twinkle } from '../web/src/pixel/Twinkle';
 
 const ICON_PATH = join(__dirname, '..', 'web', 'icon.svg');
-const ICON_BACKGROUND = '#1a1625';
+const ICON_BACKGROUND = '#1a1815';
 /** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from the art module before the comparison. */
 if (process.env.UPDATE_ICON === '1') writeFileSync(ICON_PATH, iconSvg(FEATHERS_DARK, ICON_BACKGROUND));
 
@@ -35,6 +36,56 @@ function rects(markup: string) {
 
 /** The copy a reader never hears: the aria-hidden half of a FlowText or Shimmer. */
 const hiddenCopy = (out: string) => /<span aria-hidden="true">(.*)<\/span><\/span>$/.exec(out)?.[1] ?? '';
+
+describe("the quail's colours", () => {
+  it('colours the bird as a California quail', () => {
+    expect(FEATHERS_LIGHT).toEqual({
+      k: '#2e2622',
+      h: '#7d6b5b',
+      w: '#fbf8f2',
+      e: '#1b1614',
+      f: '#1b1614',
+      b: '#3a302a',
+      g: '#5f7290',
+      z: '#c8d2df',
+      B: '#7f90a8',
+      t: '#44536a',
+      s: '#efe3cc',
+      S: '#9a4b2c',
+      l: '#3a302a',
+    });
+    expect(FEATHERS_DARK).toEqual({
+      k: '#6b584a',
+      h: '#9a8572',
+      w: '#f4efe6',
+      e: '#0f0d0c',
+      f: '#0f0d0c',
+      b: '#8a7a6c',
+      g: '#7d90ad',
+      z: '#d5dde8',
+      B: '#9aabc3',
+      t: '#5d6d86',
+      s: '#e9dcc4',
+      S: '#c0673f',
+      l: '#8a7a6c',
+    });
+  });
+
+  it('shades the large quail a step off its feathers', () => {
+    for (const f of [FEATHERS_LIGHT, FEATHERS_DARK]) {
+      const s = shades(f);
+      expect(s.C).toBe(mix(f.B, '#ffffff', 0.2));
+      expect(s.D).toBe(mix(f.B, '#000000', 0.2));
+      expect(s.K).toBe(mix(f.k, '#000000', 0.2));
+      expect(s.n).toBe(mix(f.h, '#ffffff', 0.2));
+      expect(s.i).toBe(f.w);
+      expect(s.j).toBe(mix(f.g, '#ffffff', 0.2));
+      expect(s.p).toBe(mix(f.s, '#000000', 0.2));
+    }
+    expect(QUAIL_DARK.C).toBe(shades(FEATHERS_DARK).C);
+    expect(QUAIL_LIGHT.S).toBe(FEATHERS_LIGHT.S);
+  });
+});
 
 describe('the pixel components', () => {
   it('Sprite repaints to the terminal sprite', () => {
