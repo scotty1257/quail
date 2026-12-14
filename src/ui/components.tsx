@@ -235,6 +235,12 @@ type ToolOutcome = 'done' | 'warning' | 'error';
 const toolOutcome = (result?: ToolResult): ToolOutcome =>
   result?.isError ? 'error' : result?.warning ? 'warning' : 'done';
 const outcomeMark: Record<ToolOutcome, string> = { done: '●', warning: '▲', error: '✗' };
+/**
+ * The colour of a call that did not simply succeed, for its mark and summary; undefined for a clean one, which keeps
+ * its own. Read when drawn, because a light terminal changes the theme after this module loads.
+ */
+const outcomeColor = (outcome: ToolOutcome): string | undefined =>
+  outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : undefined;
 
 export function ToolLine({
   name,
@@ -263,7 +269,7 @@ export function ToolLine({
   expanded?: boolean;
 }) {
   const outcome = toolOutcome(result);
-  const color = outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : riskColor[risk];
+  const color = outcomeColor(outcome) ?? riskColor[risk];
   // A failed call, or one that left a failed check, is marked by shape as well as colour, for colour-blind eyes and
   // monochrome terminals.
   const dot = running ? flow(spinner(frame), frame) : outcomeMark[outcome];
@@ -303,7 +309,7 @@ export function ToolLine({
         <Box paddingLeft={2} flexDirection="column">
           <Text>
             <Text color={theme.faint}>⎿ </Text>
-            <Text color={outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : theme.muted}>
+            <Text color={outcomeColor(outcome) ?? theme.muted}>
               {detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
