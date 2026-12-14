@@ -74,6 +74,15 @@ export type Block =
       answer?: string;
     };
 
+/**
+ * The turn id of the `n`th turn of a replayed conversation (replayFrames). A live turn's id never takes this form,
+ * so a client can tell a message the engine replayed after a reset from one it sent since.
+ */
+export const replayedTurnId = (n: number) => `saved-${n}`;
+
+/** Whether a turn id names a turn of a replayed conversation, not a live one. */
+export const isReplayedTurn = (turnId: string) => turnId.startsWith('saved-');
+
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
   | { kind: 'turn.started'; turnId: string; input: string }

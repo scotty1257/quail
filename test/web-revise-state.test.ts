@@ -15,6 +15,7 @@ import {
   reviseStep,
   revising,
 } from '../web/src/revise';
+import { forgetSentImages, rememberSent, resetSentImages, sentImages } from '../web/src/sent';
 import type { MessageAction } from '../web/src/views/MessageActions';
 import { useRevisions } from '../web/src/views/Revise';
 
@@ -456,5 +457,54 @@ describe('the revisions hook', () => {
     await tick();
     expect(d.requests).toEqual([['session.revise', { sessionId: 's1', action: 'retry', turn: 2 }]]);
     expect(d.errors).toEqual(["Didn't retry: src/a.ts changed outside quail."]);
+  });
+
+  describe('and the images this page sent', () => {
+    /** Message 1 went with an image from this page; the engine then resets and starts the message sent again. */
+    const withImage = () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Fix the parser', ['PARSER']).answered({ turnId: 't1' });
+      sentImages('s1', TWO);
+    };
+    const afterReset = (text: string) => {
+      resetSentImages('s1');
+      return sentImages('s1', [user('again', 't3', text)]).get('again');
+    };
+    afterEach(() => forgetSentImages('s1'));
+
+    it('shows the image under the edited message the engine sends again', async () => {
+      withImage();
+      const d = drive();
+      d.press('u1', 'edit');
+      await d.revisions.composer.onSend?.('Fix the lexer', []);
+      expect(afterReset('Fix the lexer')).toEqual(['PARSER']);
+    });
+
+    it('shows the image under a retried message', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
+      const d = drive();
+      d.press('u2', 'retry');
+      await tick();
+      expect(afterReset('Now add a test')).toEqual(['TEST']);
+    });
+
+    it('keeps nothing waiting when the engine refused the edit', async () => {
+      withImage();
+      const d = drive(TWO, { refuse: 'quail is still working.' });
+      d.press('u1', 'edit');
+      await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow();
+      expect(afterReset('Fix the lexer')).toBeUndefined();
+    });
+
+    it('waits for nothing after a delete: no later message takes the image', async () => {
+      withImage();
+      const d = drive();
+      d.press('u1', 'delete');
+      question(d.row('u1')[0]).onConfirm();
+      await tick();
+      expect(afterReset('Fix the parser')).toBeUndefined();
+    });
   });
 });

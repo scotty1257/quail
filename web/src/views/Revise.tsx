@@ -20,6 +20,7 @@ import {
   revisionsFor,
   submitRevision,
 } from '../revise';
+import { resendingSent } from '../sent';
 import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
@@ -151,11 +152,16 @@ export function useRevisions({
 
   const revise = async (action: Revision, turn: number, text?: string) => {
     step({ type: 'pending', on: true });
+    const { sessionId } = store.current;
+    // An edit or a retry sends the message again with the images it was sent with: it shows them, as it did.
+    const resend = action === 'delete' ? undefined : resendingSent(sessionId, turn, text);
     try {
-      return await submitRevision(
+      const refused = await submitRevision(
         (method, params) => latest.current.connection.request(method, params),
-        reviseParams(store.current.sessionId, action, turn, text),
+        reviseParams(sessionId, action, turn, text),
       );
+      if (refused) resend?.refused();
+      return refused;
     } finally {
       step({ type: 'pending', on: false });
     }
