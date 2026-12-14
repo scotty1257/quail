@@ -28,7 +28,7 @@ import {
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
-import { receiveDraft, subscribeDraft } from '../draft';
+import { filledImages, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import { ImageViewer } from './ImageViewer';
 
@@ -228,7 +228,10 @@ export function Composer({
       receiveDraft(sessionId, {
         fill: (draft) => {
           setText(draft.text);
-          if (draft.images.length) addData(draft.images, 'end');
+          setAttached((now) => {
+            const first = draft.replace ? 0 : now.length;
+            return filledImages(now, { ...draft, images: draft.images.map((d, i) => attachmentFrom(d, first + i)) });
+          });
           area.current?.focus();
         },
         send: (draft) => {

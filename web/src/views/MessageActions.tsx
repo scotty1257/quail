@@ -8,11 +8,48 @@ import { copyText } from './ShareMenu';
 /**
  * One thing the owner can do to a message, drawn in the row under it. A plain action is a small icon button with a
  * name; `render` is for an action that brings its own control, as the Share menu does. Copy is not in the list: every
- * message has it, first in its row.
+ * message has it, first in its row. An action with a `reason` stays in the row, off, and its tooltip says why; its
+ * name stays what it does.
  */
 export type MessageAction =
-  | { id: string; label: string; icon: IconProps['icon']; onAct: () => void; isDisabled?: boolean }
+  | {
+      id: string;
+      label: string;
+      icon: IconProps['icon'];
+      onAct: () => void;
+      isDisabled?: boolean;
+      reason?: string;
+      /** Take the focus as it is drawn (see focusOnMount). */
+      focus?: boolean;
+    }
   | { id: string; render: () => ReactNode };
+
+const focused = new WeakSet<HTMLElement>();
+
+/**
+ * A ref that focuses its element once, when it is drawn: the control that takes over from one that went away (the
+ * Delete question's Cancel, or Delete again once the question closes). Astryx's Button merges refs, so a ref can be
+ * handed back on a later render; the element is remembered, so a redraw never takes focus back from where the owner
+ * moved it.
+ */
+export function focusOnMount(element: HTMLElement | null): void {
+  if (!element || focused.has(element)) return;
+  focused.add(element);
+  element.focus();
+}
+
+/**
+ * What a tap on a button that is off says, on a screen that can't hover (a phone): its reason, which a pointer would
+ * read in the tooltip, for the page's error line. `target` is what the tap landed on, inside the button or the button
+ * itself. Nothing where the pointer can hover, or for a tap on a button that is on.
+ */
+export function tappedOffReason(target: Pick<Element, 'closest'> | null, hoverNone: boolean): string | undefined {
+  if (!hoverNone) return undefined;
+  return target?.closest?.('[data-off-reason]')?.getAttribute('data-off-reason') ?? undefined;
+}
+
+/** Whether this screen has no pointer that hovers, as the stylesheet's `(hover: none)` asks. */
+const hoverNone = () => globalThis.matchMedia?.('(hover: none)').matches ?? false;
 
 /** The Copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
 export const copyMessageLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy message');
@@ -56,7 +93,14 @@ export function MessageActions({
   return (
     <div className={`message-meta message-meta-${side}`}>
       {acts && (
-        <div className="message-actions">
+        <div
+          className="message-actions"
+          // Astryx's Button swallows a click on a button that is off; the row hears it first, to say why.
+          onClickCapture={(e) => {
+            const reason = tappedOffReason(e.target as Element, hoverNone());
+            if (reason) onError?.(reason);
+          }}
+        >
           {copies && <CopyButton text={copy} onError={onError} />}
           {actions.map((action) => (
             <Fragment key={action.id}>
@@ -68,10 +112,12 @@ export function MessageActions({
                   variant="ghost"
                   className="message-action"
                   label={action.label}
-                  tooltip={action.label}
-                  isDisabled={action.isDisabled}
+                  tooltip={action.reason ?? action.label}
+                  isDisabled={action.isDisabled || action.reason !== undefined}
                   icon={<Icon icon={action.icon} />}
                   onClick={action.onAct}
+                  ref={action.focus ? focusOnMount : undefined}
+                  data-off-reason={action.reason}
                 />
               )}
             </Fragment>

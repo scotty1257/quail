@@ -4,7 +4,7 @@ import { saidAt, shownMap } from '../agent/request';
 import { isOwnerMessage } from '../agent/revise';
 import { isHarnessMessage } from '../attachments';
 import type { Risk, ToolDef } from '../tools/registry';
-import type { ControllerLine } from './blocks';
+import { type ControllerLine, replayedTurnId } from './blocks';
 import type { MapDisplay } from './map';
 
 /**
@@ -99,7 +99,7 @@ export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore 
       if (turnId !== undefined) out.push(turnEnded(turnId, number));
       number = undefined;
       turns += 1;
-      turnId = `saved-${turns}`;
+      turnId = replayedTurnId(turns);
       if (isOwnerMessage(m)) number = ++typed;
       out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
     } else if (m.role === 'assistant') {

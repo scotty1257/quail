@@ -120,6 +120,7 @@ const T = {
   server: 'test/web-server.test.ts',
   models: 'test/web-modelpicker.test.ts',
   modelSwitch: 'test/web-modelpicker-session.test.ts',
+  revise: 'test/web-revise-view.test.ts',
 };
 
 const COMPOSER = 'Type it in the composer; the hub runs it and shows its output';
@@ -151,8 +152,10 @@ const WEB: Record<string, WebMapping> = {
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
   'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
-  // Temporary: /edit hands the terminal's prompt box over, and the page gets its own way with issue #172's web item.
-  'slash:/edit': notInBrowser("issue #172's web item"),
+  'slash:/edit': native(
+    'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',
+    T.revise,
+  ),
   'cli:bench': notInBrowser(BENCH),
   'cli:eval': notInBrowser(BENCH),
   'cli:pull': notInBrowser(LOCAL_SERVER),

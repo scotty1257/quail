@@ -1,0 +1,556 @@
+import { createElement, type KeyboardEvent, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import { type Draft, subscribeDraft, takeDraft } from '../web/src/draft';
+import {
+  EDIT_NO_COMMAND,
+  EDIT_NO_IMAGES,
+  EDIT_STALE,
+  editPlan,
+  leavesEdit,
+  REVISE_PENDING,
+  type Revising,
+  type RevisingEvent,
+  reviseStep,
+  revising,
+} from '../web/src/revise';
+import { forgetSentImages, rememberSent, resetSentImages, sentImages } from '../web/src/sent';
+import type { MessageAction } from '../web/src/views/MessageActions';
+import { useRevisions } from '../web/src/views/Revise';
+
+const user = (id: string, turnId: string, text: string, turn?: number): Block => ({
+  id,
+  kind: 'user',
+  turnId,
+  text,
+  ...(turn === undefined ? {} : { turn }),
+});
+const answer = (id: string, turnId: string, text: string): Block => ({
+  id,
+  kind: 'assistant',
+  turnId,
+  text,
+  streaming: false,
+  toolCalls: [],
+});
+
+/** Two finished turns: message 1 and its answer, message 2 and its answer. */
+const TWO: Block[] = [
+  user('u1', 't1', 'Fix the parser', 1),
+  answer('a1', 't1', 'Fixed.'),
+  user('u2', 't2', 'Now add a test', 2),
+  answer('a2', 't2', 'Added it.'),
+];
+type UserBlock = Extract<Block, { kind: 'user' }>;
+const at = (blocks: Block[], id: string) => blocks.find((b) => b.id === id) as UserBlock;
+
+/** Runs events through the reducer from a fresh state, keeping each step's fill. */
+function run(events: RevisingEvent[], from: Revising = revising('s1')) {
+  const fills: ({ text: string; images: string[] } | undefined)[] = [];
+  let state = from;
+  for (const event of events) {
+    const next = reviseStep(state, event);
+    fills.push(next.fill);
+    state = next.state;
+  }
+  return { state, fills, fill: fills.at(-1) };
+}
+
+const typed = (text: string, images: string[] = []): RevisingEvent => ({ type: 'typed', held: { text, images } });
+const edit = (blocks: Block[], id: string): RevisingEvent => ({ type: 'edit', message: at(blocks, id), blocks });
+
+describe('the revision state', () => {
+  it('starts with nothing edited, asked or pending', () => {
+    expect(revising('s1')).toMatchObject({ sessionId: 's1', pending: false, sending: false });
+    expect(revising('s1').editing).toBeUndefined();
+    expect(revising('s1').confirming).toBeUndefined();
+  });
+
+  it("puts the message's words in the composer when Edit is pressed", () => {
+    const { state, fill } = run([edit(TWO, 'u1')]);
+    expect(state.editing).toMatchObject({ id: 'u1', turn: 1 });
+    expect(fill).toEqual({ text: 'Fix the parser', images: [] });
+  });
+
+  it('gives the composer back what it held when the edit is cancelled', () => {
+    const { state, fill } = run([
+      typed('half a thought', ['png1']),
+      edit(TWO, 'u1'),
+      typed('Fix the lexer'),
+      { type: 'cancel' },
+    ]);
+    expect(state.editing).toBeUndefined();
+    expect(fill).toEqual({ text: 'half a thought', images: ['png1'] });
+  });
+
+  it('changes nothing when Cancel comes with no edit open', () => {
+    const { state, fill } = run([typed('a draft'), { type: 'cancel' }]);
+    expect(fill).toBeUndefined();
+    expect(state.held.text).toBe('a draft');
+  });
+
+  it('sets aside the images in the composer with its words when Edit is pressed', () => {
+    const { state, fill } = run([typed('look at these', ['png1']), edit(TWO, 'u1')]);
+    expect(fill).toEqual({ text: 'Fix the parser', images: [] });
+    expect(state.editing?.aside).toEqual({ text: 'look at these', images: ['png1'] });
+  });
+
+  it('gives the composer back what it held once the engine took the edit', () => {
+    const { fill } = run([
+      typed('look at these', ['png1']),
+      edit(TWO, 'u1'),
+      { type: 'sending' },
+      typed(''),
+      { type: 'edited' },
+    ]);
+    expect(fill).toEqual({ text: 'look at these', images: ['png1'] });
+  });
+
+  it('gives it back too when the owner clears the box to leave the edit, keeping images added meanwhile', () => {
+    const { state, fill } = run([typed('my note', ['png1']), edit(TWO, 'u1'), typed('', ['png2'])]);
+    expect(state.editing).toBeUndefined();
+    expect(fill).toEqual({ text: 'my note', images: ['png1', 'png2'] });
+  });
+
+  it('ends an edit when the page moves to another conversation, putting the draft back in its composer', () => {
+    const { state, fill } = run([typed('my note'), edit(TWO, 'u1'), { type: 'session', sessionId: 's2' }]);
+    expect(state.sessionId).toBe('s2');
+    expect(state.editing).toBeUndefined();
+    expect(fill).toEqual({ text: 'my note', images: [] });
+    // The same conversation again changes nothing.
+    expect(run([edit(TWO, 'u1'), { type: 'session', sessionId: 's1' }]).state.editing?.id).toBe('u1');
+  });
+
+  it('switches to another message pressed while editing, keeping words the owner typed', () => {
+    const typedOver = run([typed('my note'), edit(TWO, 'u1'), typed('Fix the lexer'), edit(TWO, 'u2')]);
+    expect(typedOver.state.editing).toMatchObject({ id: 'u2', turn: 2, aside: { text: 'my note', images: [] } });
+    expect(typedOver.fill).toBeUndefined();
+    // Nothing typed yet: the other message's words take the box.
+    const untouched = run([edit(TWO, 'u1'), typed('Fix the parser'), edit(TWO, 'u2')]);
+    expect(untouched.fill).toEqual({ text: 'Now add a test', images: [] });
+    expect(untouched.state.editing?.aside).toEqual({ text: '', images: [] });
+  });
+
+  it('gives Delete the focus back when its question is cancelled, until something else happens', () => {
+    const cancelled = run([{ type: 'ask', id: 'u2' }, { type: 'unask' }]).state;
+    expect(cancelled.refocus).toBe('u2');
+    expect(run([typed('a')], cancelled).state.refocus).toBe('u2');
+    expect(run([{ type: 'ask', id: 'u1' }], cancelled).state.refocus).toBeUndefined();
+    expect(run([edit(TWO, 'u1')], cancelled).state.refocus).toBeUndefined();
+    // Deleting closes the question with nothing to go back to.
+    expect(run([{ type: 'ask', id: 'u2' }, { type: 'answered' }]).state.refocus).toBeUndefined();
+  });
+
+  it('ends the edit when the owner clears the box, but not when sending cleared it', () => {
+    expect(run([edit(TWO, 'u1'), typed('')]).state.editing).toBeUndefined();
+    const sending = run([edit(TWO, 'u1'), { type: 'sending' }, typed('')]);
+    expect(sending.state.editing?.id).toBe('u1');
+    // A refused send puts the text back, and from then on clearing the box leaves the edit again.
+    const back = run([typed('Fix the lexer'), typed('')], sending.state);
+    expect(back.state.editing).toBeUndefined();
+  });
+
+  it('closes the edit once the engine took it', () => {
+    const { state } = run([edit(TWO, 'u1'), { type: 'sending' }, typed(''), { type: 'edited' }]);
+    expect(state.editing).toBeUndefined();
+    expect(state.sending).toBe(false);
+  });
+
+  it('opens and closes the Delete question', () => {
+    const asked = run([{ type: 'ask', id: 'u2' }]).state;
+    expect(asked.confirming).toBe('u2');
+    expect(run([{ type: 'unask' }], asked).state.confirming).toBeUndefined();
+    expect(run([{ type: 'answered' }], asked).state.confirming).toBeUndefined();
+  });
+
+  it('records a change in flight', () => {
+    expect(run([{ type: 'pending', on: true }]).state.pending).toBe(true);
+    expect(
+      run([
+        { type: 'pending', on: true },
+        { type: 'pending', on: false },
+      ]).state.pending,
+    ).toBe(false);
+  });
+});
+
+describe('what an edit sends', () => {
+  const editing = run([edit(TWO, 'u1')]).state;
+
+  it('names the message being edited', () => {
+    expect(editPlan(editing, 'Fix the lexer', [], TWO)).toEqual({ turn: 1 });
+  });
+
+  it('waits while a change this page asked for is unanswered, so nothing is sent twice', () => {
+    const waiting = run([{ type: 'pending', on: true }], editing).state;
+    expect(editPlan(waiting, 'Fix the lexer', [], TWO)).toEqual({ refused: REVISE_PENDING });
+  });
+
+  it('refuses a command line or new images, as /edit does', () => {
+    expect(editPlan(editing, '/clear', [], TWO)).toEqual({ refused: EDIT_NO_COMMAND });
+    expect(editPlan(editing, 'Fix it', ['iVBOR'], TWO)).toEqual({ refused: EDIT_NO_IMAGES });
+  });
+});
+
+describe('an edit the conversation changed under', () => {
+  const editing = run([edit(TWO, 'u2')]).state;
+
+  it("is refused when another client's edit replaced the message: the engine reset and replayed it", () => {
+    const replayed = [
+      user('u1b', 't1', 'Fix the parser', 1),
+      answer('a1b', 't1', 'Fixed.'),
+      user('u2b', 't2b', 'Their version', 2),
+      answer('a2b', 't2b', 'Done.'),
+    ];
+    expect(editPlan(editing, 'My version', [], replayed)).toEqual({ refused: EDIT_STALE });
+  });
+
+  it('is refused when another client sent a newer message, which the edit would drop', () => {
+    const newer = [...TWO, user('u3', 't3', 'Three, from the phone', 3), answer('a3', 't3', 'Three.')];
+    expect(editPlan(editing, 'My version', [], newer)).toEqual({ refused: EDIT_STALE });
+  });
+
+  it('goes ahead while the conversation is as it was', () => {
+    expect(editPlan(editing, 'My version', [], [...TWO])).toEqual({ turn: 2 });
+  });
+
+  it('says what happened and what to do', () => {
+    expect(EDIT_STALE).toBe(
+      'The conversation changed while you were editing, so nothing was changed. Press Edit again.',
+    );
+  });
+});
+
+describe('Escape in the composer', () => {
+  const editing = run([edit(TWO, 'u1')]).state;
+  it('leaves an open edit, unless something nearer used it', () => {
+    expect(leavesEdit({ key: 'Escape', defaultPrevented: false }, editing)).toBe(true);
+    expect(leavesEdit({ key: 'Escape', defaultPrevented: true }, editing)).toBe(false);
+    expect(leavesEdit({ key: 'Enter', defaultPrevented: false }, editing)).toBe(false);
+    expect(leavesEdit({ key: 'Escape', defaultPrevented: false }, revising('s1'))).toBe(false);
+  });
+});
+
+type Revisions = ReturnType<typeof useRevisions>;
+
+/** Runs the hook once and hands what it returned to `keep`. */
+function Probe({ args, keep }: { args: Parameters<typeof useRevisions>[0]; keep: (r: Revisions) => void }) {
+  keep(useRevisions(args));
+  return null;
+}
+
+/**
+ * The hook, driven without a browser: a static render runs it once and hands back what it returns, and its handlers
+ * keep working on the state they close over. What it puts in the composer arrives as drafts; what it asks the engine
+ * is recorded, and the engine says yes unless `refuse` is set.
+ */
+function drive(
+  blocks: Block[] = TWO,
+  o: { busy?: boolean; refuse?: string; hold?: boolean; beforeAnswer?: () => void } = {},
+) {
+  const requests: [string, unknown][] = [];
+  const errors: string[] = [];
+  const fills: Draft[] = [];
+  stops.push(
+    subscribeDraft(() => {
+      const draft = takeDraft('s1');
+      if (draft) fills.push(draft);
+    }),
+  );
+  const connection = {
+    request: async (method: string, params: unknown) => {
+      requests.push([method, params]);
+      if (o.hold) await new Promise(() => {});
+      // What the socket brings before the answer: the engine resets the transcript, then answers.
+      o.beforeAnswer?.();
+      if (o.refuse) throw new Error(o.refuse);
+      return {};
+    },
+  };
+  let api: Revisions | undefined;
+  const args = {
+    connection: connection as never,
+    sessionId: 's1',
+    blocks,
+    busy: o.busy ?? false,
+    onError: (m: string) => errors.push(m),
+  };
+  renderToStaticMarkup(
+    createElement(Probe, {
+      args,
+      keep: (r) => {
+        api = r;
+      },
+    }),
+  );
+  if (!api) throw new Error('the hook did not run');
+  const revisions = api;
+  const row = (id: string) => revisions.actionsFor(blocks.find((b) => b.id === id) as UserBlock);
+  const press = (id: string, action: string) => {
+    const found = row(id).find((a) => a.id === action);
+    if (!found || !('onAct' in found)) throw new Error(`no ${action} under ${id}`);
+    found.onAct();
+  };
+  const key = (k: string) => {
+    let prevented = false;
+    revisions.onDockKeyDown({
+      key: k,
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      },
+    } as unknown as KeyboardEvent);
+    return prevented;
+  };
+  return { revisions, requests, errors, fills, row, press, key };
+}
+const stops: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop();
+});
+
+/** The props of the element a `render` action draws: the Delete question's answers. */
+const question = (action: MessageAction | undefined) =>
+  (action && 'render' in action ? (action.render() as ReactElement).props : {}) as {
+    onConfirm: () => void;
+    onCancel: () => void;
+  };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('the revisions hook', () => {
+  it('sends through the composer only while a message is edited', async () => {
+    const d = drive();
+    expect(d.revisions.composer.onSend).toBeUndefined();
+    d.press('u1', 'edit');
+    expect(d.fills.at(-1)?.text).toBe('Fix the parser');
+    const send = d.revisions.composer.onSend;
+    expect(send).toBeTypeOf('function');
+    await send?.('Fix the lexer', []);
+    expect(d.requests).toEqual([
+      ['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }],
+    ]);
+    expect(d.revisions.composer.onSend).toBeUndefined();
+  });
+
+  it('refuses a command line before asking the engine, keeping the text for the composer to put back', async () => {
+    const d = drive();
+    d.press('u1', 'edit');
+    await expect(d.revisions.composer.onSend?.('/clear', [])).rejects.toThrow(EDIT_NO_COMMAND);
+    expect(d.requests).toEqual([]);
+    // Still editing: the line can be changed and sent.
+    expect(d.revisions.composer.onSend).toBeTypeOf('function');
+  });
+
+  it("hands the engine's refusal of an edit to the composer, which puts the text back and says why", async () => {
+    const d = drive(TWO, { refuse: 'quail is still working.' });
+    d.press('u2', 'edit');
+    await expect(d.revisions.composer.onSend?.('Add two tests', [])).rejects.toThrow('quail is still working.');
+  });
+
+  it("leaves the edit on Escape, giving the composer back what it held, and takes the key from the composer's dock", () => {
+    const d = drive();
+    d.revisions.composer.onDraftChange('my unsent note', []);
+    d.press('u1', 'edit');
+    expect(d.key('Escape')).toBe(true);
+    expect(d.fills.at(-1)?.text).toBe('my unsent note');
+    expect(d.revisions.composer.onSend).toBeUndefined();
+    // With nothing being edited, Escape is the composer's.
+    expect(d.key('Escape')).toBe(false);
+  });
+
+  it("puts in place of the box's contents, images too, and gives the draft back after the edit", async () => {
+    const d = drive();
+    d.revisions.composer.onDraftChange('my note', ['png1']);
+    d.press('u1', 'edit');
+    expect(d.fills.at(-1)).toEqual({ text: 'Fix the parser', images: [], send: false, replace: true });
+    d.revisions.composer.onDraftChange('Fix the parser', []);
+    // The composer starts the send, then clears its box.
+    const sent = d.revisions.composer.onSend?.('Fix the lexer', []);
+    d.revisions.composer.onDraftChange('', []);
+    await sent;
+    expect(d.fills.at(-1)).toEqual({ text: 'my note', images: ['png1'], send: false, replace: true });
+  });
+
+  it('asks before a delete, and deletes only on the answer', async () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    expect(d.requests).toEqual([]);
+    const asked = d.row('u2');
+    expect(asked.map((a) => a.id)).toEqual(['confirm']);
+    question(asked[0]).onConfirm();
+    await tick();
+    expect(d.requests).toEqual([['session.revise', { sessionId: 's1', action: 'delete', turn: 2 }]]);
+  });
+
+  it('leaves the conversation alone when the Delete question is cancelled', async () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    question(d.row('u2')[0]).onCancel();
+    await tick();
+    expect(d.requests).toEqual([]);
+    expect(d.row('u2').map((a) => a.id)).toEqual(['edit', 'retry', 'delete']);
+  });
+
+  it('keeps the Delete question on the message it was asked about: a message that took its number gets none', () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    expect(d.row('u2').map((a) => a.id)).toEqual(['confirm']);
+    // Another client deleted message 2 and sent a new one: the engine reset the transcript, so every block is new,
+    // and the new message is number 2 too.
+    const theirs = user('u9', 't9', 'B new message', 2) as UserBlock;
+    expect(d.revisions.actionsFor(theirs).map((a) => a.id)).not.toContain('confirm');
+  });
+
+  it('refuses an edit sent after another client changed the conversation, and keeps the text', async () => {
+    const blocks = [...TWO];
+    const d = drive(blocks);
+    d.press('u1', 'edit');
+    // Another client sends message 3 while this one edits message 1: the transcript the hook reads grows.
+    blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    expect(d.requests).toEqual([]);
+  });
+
+  it('sends an edit once: a second send while the first is unanswered is refused and keeps its text', async () => {
+    const d = drive(TWO, { hold: true });
+    d.press('u2', 'edit');
+    const send = d.revisions.composer.onSend;
+    void send?.('Add two tests', []);
+    await tick();
+    await expect(send?.('Add two tests', [])).rejects.toThrow(REVISE_PENDING);
+    expect(d.requests).toHaveLength(1);
+  });
+
+  it('refuses an edit sent while a Retry is unanswered', async () => {
+    const d = drive(TWO, { hold: true });
+    d.press('u1', 'edit');
+    d.press('u2', 'retry');
+    await tick();
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(REVISE_PENDING);
+    expect(d.requests.map(([, p]) => (p as { action: string }).action)).toEqual(['retry']);
+  });
+
+  it("gives the row's Delete the focus back when the question is cancelled", () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    question(d.row('u2')[0]).onCancel();
+    const del = d.row('u2').find((a) => a.id === 'delete');
+    expect(del && 'focus' in del && del.focus).toBe(true);
+    expect(d.row('u1').some((a) => 'focus' in a && a.focus)).toBe(false);
+  });
+
+  it('sends a stale edit once Edit is pressed again, with the words the owner typed', async () => {
+    const blocks = [...TWO];
+    const d = drive(blocks);
+    d.press('u1', 'edit');
+    d.revisions.composer.onDraftChange('Fix the lexer', []);
+    blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    const filled = d.fills.length;
+    d.press('u1', 'edit');
+    expect(d.fills).toHaveLength(filled);
+    await d.revisions.composer.onSend?.('Fix the lexer', []);
+    expect(d.requests).toEqual([
+      ['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }],
+    ]);
+  });
+
+  it("retries at once and says the engine's refusal", async () => {
+    const d = drive(TWO, { refuse: "Didn't retry: src/a.ts changed outside quail." });
+    d.press('u2', 'retry');
+    await tick();
+    expect(d.requests).toEqual([['session.revise', { sessionId: 's1', action: 'retry', turn: 2 }]]);
+    expect(d.errors).toEqual(["Didn't retry: src/a.ts changed outside quail."]);
+  });
+
+  describe('and the images this page sent', () => {
+    /** Message 1 went with an image from this page; the engine then resets and starts the message sent again. */
+    const withImage = () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Fix the parser', ['PARSER']).answered({ turnId: 't1' });
+      sentImages('s1', TWO);
+    };
+    /** The engine resets the transcript and then answers, as it does for an edit or a retry. */
+    const resetFirst = { beforeAnswer: () => resetSentImages('s1', 'heard') };
+    const sentAgain = (text: string) => sentImages('s1', [user('again', 't3', text)]).get('again');
+    const afterReset = (text: string) => {
+      resetSentImages('s1', 'heard');
+      return sentAgain(text);
+    };
+    afterEach(() => forgetSentImages('s1'));
+
+    it('shows the image under the edited message the engine sends again', async () => {
+      withImage();
+      const d = drive(TWO, resetFirst);
+      d.press('u1', 'edit');
+      await d.revisions.composer.onSend?.('Fix the lexer', []);
+      expect(sentAgain('Fix the lexer')).toEqual(['PARSER']);
+    });
+
+    it('says in the editing bar that the message’s image stays attached', () => {
+      withImage();
+      const d = drive();
+      expect(d.revisions.bar).toBeFalsy();
+      d.press('u1', 'edit');
+      expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).toContain('Its image stays attached.');
+      d.key('Escape');
+      d.press('u2', 'edit');
+      expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).not.toContain('attached');
+    });
+
+    it('shows the image under a retried message', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
+      const d = drive(TWO, resetFirst);
+      d.press('u2', 'retry');
+      await tick();
+      expect(sentAgain('Now add a test')).toEqual(['TEST']);
+    });
+
+    it('shows no image under the message after a reset when the engine then refused the retry', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
+      // Another device's delete resets the transcript and its "Now add a test" starts before the retry lands.
+      const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
+      d.press('u2', 'retry');
+      expect(sentAgain('Now add a test')).toBeUndefined();
+      await tick();
+      expect(d.errors).toEqual(['quail is still working.']);
+      expect(sentAgain('Now add a test')).toBeUndefined();
+    });
+
+    it('shows no image when the engine answers the retry without the reset it makes having come first', async () => {
+      forgetSentImages('s1');
+      rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
+      sentImages('s1', TWO);
+      const d = drive();
+      d.press('u2', 'retry');
+      await tick();
+      expect(afterReset('Now add a test')).toBeUndefined();
+    });
+
+    it('keeps nothing waiting when the engine refused the edit', async () => {
+      withImage();
+      const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
+      d.press('u1', 'edit');
+      await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow();
+      // The message after the reset is not held for the refused edit: a later send of this page's shows its image.
+      rememberSent('s1', 'Next', ['NEXT']).answered({ turnId: 't9' });
+      const shown = sentImages('s1', [user('again', 't3', 'Fix the lexer'), user('next', 't9', 'Next')]);
+      expect(shown.get('again')).toBeUndefined();
+      expect(shown.get('next')).toEqual(['NEXT']);
+    });
+
+    it('waits for nothing after a delete: no later message takes the image', async () => {
+      withImage();
+      const d = drive(TWO, resetFirst);
+      d.press('u1', 'delete');
+      question(d.row('u1')[0]).onConfirm();
+      await tick();
+      expect(sentAgain('Fix the parser')).toBeUndefined();
+    });
+  });
+});

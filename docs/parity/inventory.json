@@ -2087,8 +2087,9 @@
     "scenario": "",
     "test": "",
     "web": {
-      "status": "not-in-browser",
-      "reason": "issue #172's web item"
+      "status": "native",
+      "destination": "Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one",
+      "test": "test/web-revise-view.test.ts"
     }
   },
   {

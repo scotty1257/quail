@@ -1,0 +1,62 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Connection } from '../web/src/connection';
+import { type Conversations, emptyConversation } from '../web/src/store';
+import { Conversation } from '../web/src/views/Conversation';
+
+/**
+ * The conversation page hands the revisions hook's pieces to the composer and the dock. The composer is a stand-in
+ * that keeps its props, and the hook a stand-in whose pieces the test can recognise.
+ */
+const seen = vi.hoisted(() => ({ composer: {} as Record<string, unknown> }));
+const hook = vi.hoisted(() => ({
+  onSend: async () => {},
+  onDraftChange: () => {},
+  onDockKeyDown: () => {},
+}));
+vi.mock('../web/src/views/Composer', () => ({
+  Composer: (props: Record<string, unknown>) => {
+    seen.composer = props;
+    return null;
+  },
+}));
+vi.mock('../web/src/views/Revise', () => ({
+  useRevisions: () => ({
+    actionsFor: () => [],
+    composer: { onSend: hook.onSend, onDraftChange: hook.onDraftChange },
+    onDockKeyDown: hook.onDockKeyDown,
+    bar: null,
+    editing: 'u1',
+  }),
+}));
+
+const connection = {
+  onEvent: () => () => {},
+  request: () => new Promise(() => {}),
+  engineVersion: '0.4.0',
+} as unknown as Connection;
+
+describe('the conversation page and its revisions', () => {
+  it("sends the composer's lines through the edit while one is open, and lets it hear the box", () => {
+    const state = emptyConversation();
+    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
+    expect(seen.composer.onSend).toBe(hook.onSend);
+    expect(seen.composer.onDraftChange).toBe(hook.onDraftChange);
+  });
+
+  it('marks the message being edited in the transcript', () => {
+    const empty = emptyConversation();
+    const state = {
+      ...empty,
+      transcript: {
+        ...empty.transcript,
+        blocks: [{ id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 }],
+      },
+    } as typeof empty;
+    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    const html = renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
+    expect(html).toMatch(/<li[^>]*data-message="u1"[^>]*data-editing=""/);
+  });
+});

@@ -1,0 +1,218 @@
+import { createElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import { EDITING_LINE, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
+import { MessageActions, tappedOffReason } from '../web/src/views/MessageActions';
+import { DeleteConfirm, EditingBar, revisionActions } from '../web/src/views/Revise';
+import { Transcript } from '../web/src/views/Transcript';
+
+/**
+ * A static render cannot click, so each button is a stand-in that draws its name, tooltip and state and keeps its
+ * props: the test presses one by calling its onClick, as a click or Enter would.
+ */
+interface Pressable {
+  label: string;
+  tooltip?: string;
+  isDisabled?: boolean;
+  onClick?: () => void;
+  ref?: (element: HTMLElement | null) => void;
+  'data-off-reason'?: string;
+}
+const seen = vi.hoisted(() => ({ buttons: [] as Pressable[] }));
+const stand = vi.hoisted(() => (kind: string) => (props: Pressable) => {
+  seen.buttons.push(props);
+  return createElement('button', {
+    type: 'button',
+    'data-kind': kind,
+    'aria-label': props.label,
+    'data-tooltip': props.tooltip,
+    'aria-disabled': props.isDisabled ? 'true' : undefined,
+    'data-off-reason': props['data-off-reason'],
+  });
+});
+vi.mock('@astryxdesign/core/IconButton', () => ({ IconButton: stand('icon') }));
+vi.mock('@astryxdesign/core/Button', () => ({ Button: stand('text') }));
+
+const press = (label: string) => {
+  const found = seen.buttons.findLast((b) => b.label === label);
+  if (!found) throw new Error(`no button named ${label}`);
+  found.onClick?.();
+};
+
+beforeEach(() => {
+  seen.buttons = [];
+});
+
+const BLOCKS: Block[] = [
+  { id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 },
+  { id: 'a1', kind: 'assistant', turnId: 't1', text: 'Fixed.', streaming: false, toolCalls: [] },
+  { id: 'u2', kind: 'user', turnId: 't2', text: 'Add a test', turn: 2 },
+  { id: 'a2', kind: 'assistant', turnId: 't2', text: 'Added.', streaming: false, toolCalls: [] },
+];
+type Message = Extract<Block, { kind: 'user' | 'assistant' }>;
+const message = (id: string) => BLOCKS.find((b) => b.id === id) as Message;
+
+describe('the revision buttons under a message', () => {
+  it("draws Edit, Retry and Delete after Copy under the owner's last message, each small and named", () => {
+    const acted: string[] = [];
+    const actions = revisionActions(revisionsFor(message('u2'), BLOCKS, { busy: false, pending: false }), (o) =>
+      acted.push(`${o.action}:${o.turn}`),
+    );
+    const html = renderToStaticMarkup(createElement(MessageActions, { side: 'user', copy: 'Add a test', actions }));
+    const labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(labels).toEqual(['Copy message', 'Edit message', 'Retry', 'Delete message']);
+    expect(html).toContain('data-tooltip="Edit message"');
+    expect(html).not.toContain('aria-disabled');
+    press('Edit message');
+    press('Retry');
+    press('Delete message');
+    expect(acted).toEqual(['edit:2', 'retry:2', 'delete:2']);
+  });
+
+  it('hands focus to a button marked to take it, and to no other', () => {
+    const actions = revisionActions(
+      revisionsFor(message('u2'), BLOCKS, { busy: false, pending: false }),
+      () => {},
+      'u2',
+    );
+    renderToStaticMarkup(createElement(MessageActions, { side: 'user', copy: 'Add a test', actions }));
+    const refs = seen.buttons.filter((b) => b.ref).map((b) => b.label);
+    expect(refs).toEqual(['Delete message']);
+  });
+
+  it('keeps them while quail works, off, with the reason as the tooltip and the name unchanged', () => {
+    const actions = revisionActions(revisionsFor(message('a2'), BLOCKS, { busy: true, pending: false }), () => {});
+    const html = renderToStaticMarkup(createElement(MessageActions, { side: 'assistant', copy: 'Added.', actions }));
+    const retry = html.match(/<button[^>]*aria-label="Retry"[^>]*>/)?.[0] ?? '';
+    expect(retry).toContain('aria-disabled="true"');
+    expect(retry).toContain(`data-tooltip="${REVISE_WHILE_BUSY}"`);
+  });
+
+  it('reach the transcript through actionsFor, under the right messages only', () => {
+    const html = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: BLOCKS,
+        onAnswer: () => {},
+        actionsFor: (m: Message) => revisionActions(revisionsFor(m, BLOCKS, { busy: false, pending: false }), () => {}),
+      }),
+    );
+    const rows = html.split('<li ').slice(1);
+    const named = (row: string) => [...row.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(rows.map(named)).toEqual([
+      ['Copy message', 'Edit message', 'Delete message'],
+      ['Copy message'],
+      ['Copy message', 'Edit message', 'Retry', 'Delete message'],
+      ['Copy message', 'Retry'],
+    ]);
+  });
+});
+
+describe("the delete's inline question", () => {
+  it('asks in words, and Delete or Cancel answers it', () => {
+    const said: string[] = [];
+    const html = renderToStaticMarkup(
+      createElement(DeleteConfirm, {
+        id: 'u2',
+        question: 'Delete this message and its answer?',
+        onConfirm: () => said.push('yes'),
+        onCancel: () => said.push('no'),
+      }),
+    );
+    expect(html).toContain('Delete this message and its answer?');
+    expect(html).toMatch(/<fieldset class="message-confirm" aria-labelledby="[^"]+">/);
+    press('Delete');
+    press('Cancel');
+    expect(said).toEqual(['yes', 'no']);
+  });
+
+  it('answers Cancel on Escape', () => {
+    const said: string[] = [];
+    const form = DeleteConfirm({
+      id: 'u2',
+      question: 'Delete this message and its answer?',
+      onConfirm: () => said.push('yes'),
+      onCancel: () => said.push('no'),
+    }) as ReactElement<{ onKeyDown: (e: unknown) => void }>;
+    const prevent = vi.fn();
+    form.props.onKeyDown({ key: 'Enter', preventDefault: prevent });
+    form.props.onKeyDown({ key: 'Escape', preventDefault: prevent });
+    expect(said).toEqual(['no']);
+    expect(prevent).toHaveBeenCalledOnce();
+  });
+
+  it('gives Cancel the focus when it opens, so Enter never deletes by accident', () => {
+    renderToStaticMarkup(
+      createElement(DeleteConfirm, { id: 'u2', question: 'Delete?', onConfirm: () => {}, onCancel: () => {} }),
+    );
+    const named = (label: string) => seen.buttons.find((b) => b.label === label);
+    expect(named('Delete')?.ref).toBeUndefined();
+    const focus = vi.fn();
+    named('Cancel')?.ref?.({ focus } as unknown as HTMLElement);
+    expect(focus).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the line above the composer while a message is edited', () => {
+  it("says what Send and Cancel do, and offers Cancel alone: Send is the composer's", () => {
+    const said: string[] = [];
+    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => said.push('cancel') }) as ReactNode);
+    expect(html).toContain(EDITING_LINE);
+    expect(seen.buttons.map((b) => b.label)).toEqual(['Cancel edit']);
+    press('Cancel edit');
+    expect(said).toEqual(['cancel']);
+  });
+
+  it('says the message’s image stays attached when the page sent it with one', () => {
+    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {}, images: 1 }) as ReactNode);
+    expect(html).toContain('Its image stays attached.');
+    expect(renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {} }) as ReactNode)).not.toContain(
+      'attached',
+    );
+  });
+});
+
+describe('the bubble of the message being edited', () => {
+  it('is marked on its row, and no other is', () => {
+    const html = renderToStaticMarkup(createElement(Transcript, { blocks: BLOCKS, onAnswer: () => {}, editing: 'u1' }));
+    const rows = html.split('<li ').slice(1);
+    expect(rows.map((r) => /^[^>]*data-editing=""/.test(r))).toEqual([true, false, false, false]);
+  });
+});
+
+describe('a tap on a button that is off', () => {
+  const offButton = (reason: string) => ({
+    closest: (selector: string) =>
+      selector === '[data-off-reason]'
+        ? { getAttribute: (name: string) => (name === 'data-off-reason' ? reason : null) }
+        : null,
+  });
+
+  it('says why on a screen that cannot hover, where the tooltip never shows', () => {
+    expect(tappedOffReason(offButton(REVISE_WHILE_BUSY) as never, true)).toBe(REVISE_WHILE_BUSY);
+    expect(tappedOffReason(offButton(REVISE_WHILE_BUSY) as never, false)).toBeUndefined();
+    expect(tappedOffReason({ closest: () => null } as never, true)).toBeUndefined();
+  });
+
+  it('reaches the error line from the row, and the button carries its reason', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(hover: none)' }));
+    const errors: string[] = [];
+    const actions = revisionActions(revisionsFor(message('u2'), BLOCKS, { busy: true, pending: false }), () => {});
+    const html = renderToStaticMarkup(
+      createElement(MessageActions, { side: 'user', copy: 'Add a test', actions, onError: (m) => errors.push(m) }),
+    );
+    expect(html).toContain(`data-off-reason="${REVISE_WHILE_BUSY}"`);
+    const row = MessageActions({
+      side: 'user',
+      copy: 'Add a test',
+      actions,
+      onError: (m) => errors.push(m),
+    }) as ReactElement<{
+      children: ReactElement<{ onClickCapture: (e: unknown) => void }>[];
+    }>;
+    const buttons = [row.props.children].flat().find((c) => c && typeof c === 'object' && 'onClickCapture' in c.props);
+    buttons?.props.onClickCapture({ target: offButton(REVISE_WHILE_BUSY) });
+    expect(errors).toEqual([REVISE_WHILE_BUSY]);
+    vi.unstubAllGlobals();
+  });
+});

@@ -242,8 +242,9 @@ export class Conversations {
   constructor(private readonly connection: Connection) {
     connection.onEvent((frame) => {
       // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
-      // conversation lets them go.
-      if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId);
+      // conversation lets them go. A reset frame comes in order with every frame before it, so the page knows what
+      // the messages it replays are.
+      if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId, 'heard');
       if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
       const next = applyFrame(state, frame);
@@ -303,7 +304,8 @@ export class Conversations {
     const status = statusFrom(result);
     if (result.reset === true) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
-      resetSentImages(sessionId);
+      // Frames were missed: no image can be tied to a replayed message by its number and words any more.
+      resetSentImages(sessionId, 'missed');
       this.set(sessionId, { ...emptyConversation(status), ...viewerFrom(result) });
       return;
     }

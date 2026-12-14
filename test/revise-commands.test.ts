@@ -575,7 +575,7 @@ describe('/retry, /edit and /delete in any front end', () => {
     const host = commandHost(s);
     await runCommand(host, '/edit');
     expect(host.notice).toHaveBeenCalledWith(
-      '/edit puts a message back in the terminal’s prompt box, which this page does not have yet. Send the changed message as a new one.',
+      '/edit puts a message back in the terminal’s prompt box. On this page, press Edit under the message: it goes back in the message box to change and send again.',
       'info',
     );
     expect(s.messages).toHaveLength(11);

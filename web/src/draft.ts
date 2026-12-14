@@ -9,6 +9,8 @@ export interface Draft {
   images: string[];
   /** Send it at once rather than show it. */
   send: boolean;
+  /** Put its images in place of the box's, not after them: an edit sets the box's aside and gives them back. */
+  replace?: boolean;
 }
 
 let waiting: (Draft & { sessionId?: string }) | undefined;
@@ -18,8 +20,12 @@ const listeners = new Set<() => void>();
  * Leaves `text` for a composer and tells the ones listening. With a `sessionId`, only that conversation's composer
  * takes it: home's own composer is still listening for a moment after the page has moved on.
  */
-export function setDraft(text: string, sessionId?: string, o: { send?: boolean; images?: string[] } = {}): void {
-  waiting = { text, images: o.images ?? [], send: o.send ?? false, sessionId };
+export function setDraft(
+  text: string,
+  sessionId?: string,
+  o: { send?: boolean; images?: string[]; replace?: boolean } = {},
+): void {
+  waiting = { text, images: o.images ?? [], send: o.send ?? false, ...(o.replace ? { replace: true } : {}), sessionId };
   for (const fn of [...listeners]) fn();
 }
 
@@ -29,9 +35,18 @@ export function setDraft(text: string, sessionId?: string, o: { send?: boolean; 
  */
 export function takeDraft(sessionId?: string): Draft | undefined {
   if (!waiting || (waiting.sessionId !== undefined && waiting.sessionId !== sessionId)) return undefined;
-  const { text, images, send } = waiting;
+  const { sessionId: _, ...draft } = waiting;
   waiting = undefined;
-  return { text, images, send };
+  return draft;
+}
+
+/**
+ * The images a composer holds once it shows `draft`: the draft's after its own, or in their place. Generic so the
+ * composer can pass its attachments, made from the draft's base64.
+ */
+export function filledImages<T>(now: T[], draft: Omit<Draft, 'images'> & { images: T[] }): T[] {
+  if (draft.replace) return draft.images;
+  return draft.images.length ? [...now, ...draft.images] : now;
 }
 
 /**
