@@ -453,7 +453,7 @@ export interface DeleteOutcome {
 }
 
 /**
- * Deletes conversations one at a time, each with the request the trash button sends. A list is not sent in one
+ * Deletes conversations one at a time, each with the request a row's Delete sends. A list is not sent in one
  * request: the engine refuses a whole request when one conversation in it is open, and the rest should still go.
  * A refusal is kept with its reason and the next one is tried.
  */
@@ -487,7 +487,7 @@ const REASONS_SHOWN = 2;
  * What a delete did, for the banner: the counts as its title ("Deleted 7. 1 could not be deleted.") and, when some
  * stayed, why, as its description. A conversation that is open is the engine's own sentence for one and the same
  * sentence in the plural for several; any other reason is the engine's sentence, each said once. `stillSelected`
- * adds that the ones that stayed are still ticked, which is true after Delete selected and not after a trash can.
+ * adds that the ones that stayed are still ticked, which is true after Delete selected and not after a row's Delete.
  */
 export function deleteReport(
   outcome: DeleteOutcome,

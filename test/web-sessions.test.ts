@@ -39,7 +39,7 @@ import {
   totalConversations,
 } from '../web/src/sessions';
 import { Page } from '../web/src/views/page';
-import { SelectionBar, SessionFilters, SessionItem, SessionsPage } from '../web/src/views/Sessions';
+import { rowMenu, SelectionBar, SessionFilters, SessionItem, SessionsPage } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -841,6 +841,42 @@ describe('a row', () => {
     expect(sent).toEqual([['session.live', {}]]);
   });
 
+  describe('its ⋯ menu', () => {
+    const session = row('s1', { title: 'Fix the parser' });
+    const menu = (deleting = false, onDelete = (_: ShownSession) => {}) =>
+      rowMenu(session, { deleting, onRename() {}, onInspect() {}, onDelete });
+    const shape = (items: ReturnType<typeof menu>) =>
+      items.map((i) => ('type' in i ? i.type : `${i.id}:${typeof i.label === 'string' ? i.label : ''}`));
+
+    it('ends with Delete, after a rule and in the error colour', () => {
+      expect(shape(menu())).toEqual([
+        'rename:Rename',
+        'continue:Continue conversation',
+        'inspect:Quick inspect',
+        'divider',
+        'delete:Delete',
+      ]);
+      const last = menu().at(-1);
+      expect(last && 'variant' in last && last.variant).toBe('destructive');
+    });
+
+    it('asks the page to delete the conversation, which asks first, and waits while a delete runs', () => {
+      const asked: ShownSession[] = [];
+      const items = menu(false, (s) => asked.push(s));
+      const del = items.at(-1);
+      if (!del || 'type' in del) throw new Error('Delete is not the last row');
+      del.onClick?.({} as never);
+      expect(asked).toEqual([session]);
+      expect(del.isDisabled).toBeFalsy();
+      const waiting = menu(true).at(-1);
+      expect(waiting && !('type' in waiting) && waiting.isDisabled).toBe(true);
+    });
+  });
+
+  it('has no trash can of its own: Delete is in its menu', () => {
+    expect(item()).not.toMatch(/aria-label="Delete Fix the parser"/);
+  });
+
   it('names a mode by the Mode picker’s word for it, and one the page does not know by its own', () => {
     expect(modeLabel('chat')).toBe('Chat');
     expect(modeLabel('work')).toBe('Work');
@@ -943,14 +979,10 @@ describe("the page's styles", () => {
     expect(css).not.toContain('.session-chip');
   });
 
-  it('gives the text of a row most of a phone: the buttons stack', () => {
-    expect(rule('.session-days[data-narrow] .session-actions')).toMatch(/flex-direction:\s*column/);
+  it('gives the text of a row most of a phone: a row has one button, and no number', () => {
+    expect(rule('.session-days[data-narrow] .session-row')).toMatch(/gap:\s*var\(--spacing-2\)/);
     expect(css).not.toContain('.session-number');
-  });
-
-  it('keeps the two row buttons a touch band apart under a finger', () => {
-    const coarse = css.match(/@media \(pointer: coarse\) \{\s*\.session-actions\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(coarse).toMatch(/gap:\s*var\(--spacing-4\)/);
+    expect(css).not.toContain('.session-days[data-narrow] .session-actions');
   });
 
   describe('the mode tags', () => {

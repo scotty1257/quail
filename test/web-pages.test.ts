@@ -677,26 +677,16 @@ describe('rows on the Conversations and Projects pages', () => {
     expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
   });
 
-  it('have a checkbox named for the conversation, a menu button and a delete button, each with its own name', () => {
+  it('have a checkbox named for the conversation and a menu button, each with its own name', () => {
     const out = item();
     expect(out).toMatch(/<input[^>]*type="checkbox"/);
     expect(out).toContain('Select Fix the parser');
     const more = /<button[^>]*aria-label="More for Fix the parser"[^>]*>/.exec(out)?.[0];
     expect(more).toContain('aria-haspopup="menu"');
-    expect(out).toMatch(/<button[^>]*aria-label="Delete Fix the parser"/);
-    // The old row's text buttons are gone: Rename is in the menu and Delete is the trash can.
+    // Rename and Delete are in the menu (rowMenu): the row has no trash can and no text buttons.
+    expect(out).not.toMatch(/aria-label="Delete Fix the parser"/);
     expect(out).not.toMatch(/>Rename<|>Delete</);
     expect(item({ selected: true })).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
-  });
-
-  it('cannot be deleted from their trash can while a delete is running', () => {
-    const trash = (markup: string) => /<button[^>]*aria-label="Delete Fix the parser"[^>]*>/.exec(markup)?.[0] ?? '';
-    // Astryx keeps a disabled button focusable and says so with aria-disabled.
-    expect(trash(item({ deleting: true }))).toContain('aria-disabled="true"');
-    expect(trash(item())).not.toContain('aria-disabled="true"');
-    // The page passes it down to every row.
-    const list = html(createElement(SessionList, { ...listProps([session]), deleting: true }));
-    expect(trash(list)).toContain('aria-disabled="true"');
   });
 
   it('are memoised, so a tick or a keystroke redraws the rows it changes and not all two hundred', () => {

@@ -1567,7 +1567,7 @@ button.row-title:disabled {
 /*
  * The Conversations page (#176): the filter chips, the selection row, then a list for each day. A row is quail's
  * own <li> (Astryx's ListItem has span slots, which cannot hold a checkbox field), laid out as a grid: the checkbox,
- * the text, then the two icon buttons.
+ * the text, then the ⋯ menu's button.
  */
 .session-filters {
   display: flex;
@@ -1670,7 +1670,7 @@ button.row-title:disabled {
 }
 
 /*
- * The count takes the room between Select all and the button, which so sits at the row's end, over the trash cans.
+ * The count takes the room between Select all and the button, which so sits at the row's end, over the rows' ⋯.
  * On a phone a long count breaks onto a second line of its own before it pushes the button under the row.
  */
 .session-count {
@@ -1854,24 +1854,9 @@ button.row-title:disabled {
   gap: var(--spacing-1);
 }
 
-/* Under a finger each button's touch band reaches past its 28px box; the gap keeps the menu's off the trash can's. */
-@media (pointer: coarse) {
-  .session-actions {
-    gap: var(--spacing-4);
-  }
-}
-
-/*
- * A phone (the shell's own narrow layout, which the page marks with data-narrow). Side by side, the checkbox and the
- * two buttons left the text too little of a 390px row. The buttons stack, which a row three lines tall has the
- * height for, and the text gets three quarters.
- */
+/* A phone (the shell's own narrow layout, which the page marks with data-narrow): the text keeps most of the row. */
 .session-days[data-narrow] .session-row {
   gap: var(--spacing-2);
-}
-
-.session-days[data-narrow] .session-actions {
-  flex-direction: column;
 }
 
 /* Quick inspect: the sentence, the facts in two columns, then the first and last messages in boxes that scroll. */

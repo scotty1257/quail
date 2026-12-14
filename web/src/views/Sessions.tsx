@@ -3,7 +3,7 @@ import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -233,13 +233,43 @@ export function SelectionBar({
   );
 }
 
+/**
+ * A row's ⋯ menu: Rename, Continue conversation, Quick inspect, then Delete, last, after a rule and in the error
+ * colour, away from the rows pressed every day. Delete asks the page, which asks the owner first; it waits while a
+ * delete runs, so its question is never one whose Delete does nothing. A new row action goes in this list.
+ */
+export function rowMenu(
+  session: ShownSession,
+  o: {
+    deleting: boolean;
+    onRename: () => void;
+    onInspect: (session: ShownSession) => void;
+    onDelete: (session: ShownSession) => void;
+  },
+): DropdownMenuOption[] {
+  return [
+    { id: 'rename', label: 'Rename', icon: Pencil, onClick: o.onRename },
+    { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
+    { id: 'inspect', label: 'Quick inspect', icon: Eye, onClick: () => o.onInspect(session) },
+    { type: 'divider' },
+    {
+      id: 'delete',
+      label: 'Delete',
+      icon: Trash2,
+      variant: 'destructive',
+      isDisabled: o.deleting,
+      onClick: () => o.onDelete(session),
+    },
+  ];
+}
+
 /** No default folders: until they are known, every row names its folder. */
 const NO_FOLDERS: readonly string[] = [];
 
 /**
  * One saved conversation as a list row: its checkbox, the title, the sentence about it, its mode as a tag, where and
- * when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The title is the row's
- * one link, and app.css stretches it over the row, so a press anywhere but the checkbox and the buttons opens it.
+ * when, then its ⋯ menu (rowMenu), which holds Delete too. The title is the row's one link, and app.css stretches it
+ * over the row, so a press anywhere but the checkbox and the menu's button opens it.
  * The row is quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field.
  * Renaming opens its form in a second list item under the row; when the form closes, the focus goes back to the menu
  * button it came from.
@@ -263,7 +293,7 @@ export const SessionItem = memo(function SessionItem({
   defaultFolders?: readonly string[];
   selected: boolean;
   actions: SessionActions;
-  /** A delete is running: the trash can waits for it, so its question is never one whose Delete does nothing. */
+  /** A delete is running: the menu's Delete waits for it, so its question is never one whose Delete does nothing. */
   deleting?: boolean;
   /** The checkbox changed; `range` when Shift was held, to take every row since the last one touched. */
   onSelect: (id: string, checked: boolean, range: boolean) => void;
@@ -273,7 +303,7 @@ export const SessionItem = memo(function SessionItem({
   startRenaming?: boolean;
 }) {
   const [renaming, setRenaming] = useState(startRenaming);
-  // The row's two buttons, to find the menu button when the rename form closes.
+  // The row's button, to find the menu button when the rename form closes.
   const buttons = useRef<HTMLDivElement>(null);
   const wasRenaming = useRef(renaming);
   useEffect(() => {
@@ -323,19 +353,15 @@ export const SessionItem = memo(function SessionItem({
           <DropdownMenu
             placement="below"
             alignment="end"
-            items={[
-              {
-                id: 'rename',
-                label: 'Rename',
-                icon: Pencil,
-                onClick: () => {
-                  setTitle(session.title ?? '');
-                  setRenaming(true);
-                },
+            items={rowMenu(session, {
+              deleting,
+              onRename: () => {
+                setTitle(session.title ?? '');
+                setRenaming(true);
               },
-              { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
-              { id: 'inspect', label: 'Quick inspect', icon: Eye, onClick: () => onInspect(session) },
-            ]}
+              onInspect,
+              onDelete,
+            })}
             renderTrigger={(trigger) => (
               <IconButton
                 variant="ghost"
@@ -345,14 +371,6 @@ export const SessionItem = memo(function SessionItem({
                 {...trigger}
               />
             )}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label={`Delete ${name}`}
-            icon={<Icon icon={Trash2} />}
-            isDisabled={deleting}
-            onClick={() => onDelete(session)}
           />
         </div>
       </li>
@@ -384,8 +402,8 @@ export const SessionItem = memo(function SessionItem({
 
 /**
  * The saved conversations under a heading for each day they were last active. An empty list says how to start one,
- * or, under a search or a filter, that nothing matched. `narrow` is the phone layout: the two buttons stack, so the
- * text keeps most of the row.
+ * or, under a search or a filter, that nothing matched. `narrow` is the phone layout, which sets a row's parts closer
+ * together so the text keeps most of it.
  */
 export function SessionList({
   groups,
