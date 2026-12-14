@@ -850,8 +850,10 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
   without thinking.
 - **Bounded tool output.** Each tool result has a token cap; the rest is saved to a scratch file the model can read.
 
-The status line shows how much of the session came from the cache (⚡ 96%), each turn's stats line shows its cached
-share and prefill time, and `/perf` breaks it down. Everything is also logged locally, one JSON line per request
+The status line shows how much of the session came from the cache (⚡ 96%). Under each answer, in the terminal, quail web
+and the desktop app, a stats line gives tokens, tok/s, time to first token, prefill time, cached share and the request
+count; ctrl+o in the terminal, or pressing the line in the page, breaks it down per request (time to first token,
+prefill and decode speed, model load, speculative drafts accepted). `/perf` sums it for the session. Everything is also logged locally, one JSON line per request
 (`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model. The log holds counts, timings and hashes, not your prompts; each request's
 hash is an HMAC under a random key kept in `~/.local/share/quail/telemetry.key` (readable only by you), so a shared
 telemetry file can't be checked against a guessed prompt.
