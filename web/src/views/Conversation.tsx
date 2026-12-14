@@ -8,7 +8,7 @@ import { answerError } from '../approval';
 import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
-import { hatchDue, type Watch, watchTurn } from '../hatch';
+import { hatchDue, hatchKey, type Watch, watchTurn } from '../hatch';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
@@ -98,7 +98,8 @@ export function Conversation({
     Date.now(),
   );
   const [hatched, setHatched] = useState<string>();
-  const dropHatch = useCallback(() => setHatched(state?.ended?.turnId), [state?.ended?.turnId]);
+  const endedKey = state?.ended ? hatchKey(sessionId, state.ended.turnId) : undefined;
+  const dropHatch = useCallback(() => setHatched(endedKey), [endedKey]);
 
   if (!state) return <Loading text="Opening the conversation…" />;
 
@@ -157,16 +158,14 @@ export function Conversation({
   const hatching =
     !state.status.busy &&
     state.ended !== undefined &&
-    state.ended.turnId !== hatched &&
+    hatchKey(sessionId, state.ended.turnId) !== hatched &&
     startedAt !== undefined &&
     endedAt !== undefined &&
     hatchDue({ startedAt, endedAt, ended: state.ended, blocks });
   // Where the busy line was, the egg hatches, and its line fades out a few seconds later.
   const tail =
     busyLine ||
-    (hatching && (
-      <HatchHold key={state.ended?.turnId} seconds={((endedAt ?? 0) - (startedAt ?? 0)) / 1000} onDone={dropHatch} />
-    ));
+    (hatching && <HatchHold key={endedKey} seconds={((endedAt ?? 0) - (startedAt ?? 0)) / 1000} onDone={dropHatch} />);
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   const chat = (

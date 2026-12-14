@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EGG_H, EGG_W } from '../src/art/egg';
 import { FEATHERS_DARK } from '../src/art/sprite';
 import type { Block } from '../src/interaction/blocks';
-import { HATCH_AFTER_MS, hatchDue, type Watch, watchTurn } from '../web/src/hatch';
+import { HATCH_AFTER_MS, hatchDue, hatchKey, type Watch, watchTurn } from '../web/src/hatch';
 import { CAP_ROWS, CHICK, chickRgba, eggRows } from '../web/src/pixel/chick';
 import { eggRgba } from '../web/src/pixel/Egg';
 import { Hatch } from '../web/src/views/Hatch';
@@ -100,23 +100,40 @@ describe('watching a turn live', () => {
     expect(w.endedAt).toBeUndefined();
   });
 
-  it('does not take a replay for a live turn: a replay is folded in at once, however long its turn ran', () => {
-    // The frames of a 90 s turn arrive in the same moment, then the hatch check runs on what the page timed.
-    const w = run([
-      [at('s1', false), 0],
-      [at('s1', true), 3],
-      [at('s1', false, 't1'), 9],
-    ]);
-    expect(w.endedAt).toBeDefined();
-    const blocks = turn;
-    expect(
-      hatchDue({
-        startedAt: w.startedAt ?? 0,
-        endedAt: w.endedAt ?? 0,
-        ended: { turnId: 't1', outcome: 'done' },
-        blocks,
-      }),
-    ).toBe(false);
+  it('does not take a replay for a live turn: the reset drops the start, however far apart the replayed frames fall', () => {
+    // Live in s1 until a reconnect rebuilds it (resets 0 to 1); the replayed start and end then land more than
+    // HATCH_AFTER_MS apart on the page clock, as if the page had waited for them.
+    const w = run(
+      [
+        [at('s1', false, undefined, 1), 1000],
+        [at('s1', true, undefined, 1), 2000],
+        [at('s1', false, 't1', 1), 2000 + HATCH_AFTER_MS + 5000],
+      ],
+      run([[at('s1', false, undefined, 0), 0]]),
+    );
+    // The first look after the reset starts a new Watch, so the busy rise after it is a start the page saw...
+    expect(w.startedAt).toBe(2000);
+    // ...which is why the reset must also reach the component: a reset in the middle of a turn drops it.
+    const mid = run(
+      [
+        [at('s1', true, undefined, 1), 3000],
+        [at('s1', false, 't1', 1), 3000 + HATCH_AFTER_MS + 5000],
+      ],
+      run([
+        [at('s1', false, undefined, 0), 0],
+        [at('s1', true, undefined, 0), 1000],
+      ]),
+    );
+    expect(mid.startedAt).toBeUndefined();
+    expect(mid.endedAt).toBeUndefined();
+  });
+
+  it('names a turn by its conversation too, so a turn id another conversation shares is not taken for it', () => {
+    expect(hatchKey('a', 't3')).not.toBe(hatchKey('b', 't3'));
+    // A has hatched its t3; B's own t3 is a different turn and still hatches.
+    const hatched = hatchKey('a', 't3');
+    expect(hatchKey('b', 't3') === hatched).toBe(false);
+    expect(hatchKey('a', 't3') === hatched).toBe(true);
   });
 
   it('forgets a start when the conversation is rebuilt from a replay (a reconnect that reset it)', () => {

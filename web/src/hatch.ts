@@ -58,3 +58,9 @@ export function watchTurn(
   const turnEnded = !now.busy && prev.busy && prev.startedAt !== undefined && now.endedId !== prev.startEndedId;
   return { ...prev, ...now, ...(turnEnded ? { endedAt: at } : {}) };
 }
+
+/**
+ * Names one conversation's turn. Turn ids count up from t1 in every conversation, so a bare id from one would be taken
+ * for the same turn in another: what the page has already hatched, and a hatch's React key, use this.
+ */
+export const hatchKey = (session: string, turnId: string): string => `${session}:${turnId}`;
