@@ -183,3 +183,6 @@ this helper does not, and answers its methods `unavailable`.
   the language server's compiler errors (`… · 1 error`). A client draws it apart from a clean success and from a
   failure. It is never sent together with `isError`. A call replayed from a saved conversation has none, because the
   saved conversation does not keep it.
+- A `notice` event carries an optional `tone: "info"` when it only reports a step quail took on its own and nothing
+  went wrong: the finish check, "Continue", "Try it", and keeping thinking fixed after a switch made the model re-read
+  the conversation. Without it a notice is a warning, as before; any other `tone` is refused.

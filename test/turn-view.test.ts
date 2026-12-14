@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
-import { busyDetail, clock, lastLine, spinnerLabel, thinkingTail, toolRisk } from '../src/ui/turn';
+import { busyDetail, clock, lastLine, noticeTone, spinnerLabel, thinkingTail, toolRisk } from '../src/ui/turn';
 
 describe('spinnerLabel', () => {
   it('names the phase', () => {
@@ -59,5 +59,12 @@ describe('lastLine', () => {
   it('takes the last non-empty output line without colour codes', () => {
     expect(lastLine('one\r\n\x1b[32mtwo\x1b[0m  \n\n')).toBe('two');
     expect(lastLine('\n\n')).toBeUndefined();
+  });
+});
+
+describe('noticeTone', () => {
+  it('draws a notice about a routine step as information, and any other as a warning', () => {
+    expect(noticeTone({ tone: 'info' })).toBe('info');
+    expect(noticeTone({})).toBe('warn');
   });
 });

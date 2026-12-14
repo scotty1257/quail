@@ -367,3 +367,36 @@ describe('how a tool call ended', () => {
     expect(ended({ summary: 'done' })).toMatchObject({ state: 'done' });
   });
 });
+
+describe('a notice', () => {
+  const started: Frame = { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'go' } };
+
+  it('keeps an info tone, so a client can tell a routine step from a problem', () => {
+    const state = replay([
+      started,
+      { seq: 2, event: { type: 'notice', text: 'Finish check: asked the model to check its work', tone: 'info' } },
+    ]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', tone: 'info' });
+  });
+
+  it('keeps the tone of a notice that discards the text streamed before it', () => {
+    const state = replay([
+      started,
+      { seq: 2, event: { type: 'text', text: 'Half an ans' } },
+      { seq: 3, event: { type: 'notice', text: 'Trying again', discard: true, tone: 'info' } },
+    ]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', text: 'Trying again', tone: 'info' });
+  });
+
+  it('has no tone when the event gave none: it is a warning, as it always was', () => {
+    const state = replay([started, { seq: 2, event: { type: 'notice', text: 'Context nearly full' } }]);
+    expect(state.blocks.at(-1)).not.toHaveProperty('tone');
+    const discarded = replay([started, { seq: 2, event: { type: 'notice', text: 'Retrying', discard: true } }]);
+    expect(discarded.blocks.at(-1)).not.toHaveProperty('tone');
+  });
+
+  it('stays a warning when a frame names a tone there is not', () => {
+    const odd = { seq: 2, event: { type: 'notice', text: 'Odd', tone: 'loud' } } as unknown as Frame;
+    expect(replay([started, odd]).blocks.at(-1)).not.toHaveProperty('tone');
+  });
+});

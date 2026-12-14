@@ -52,7 +52,9 @@ export type AgentEvent =
    * `discard`: the step is being redone, so text streamed for it so far is not part of the answer.
    * `ends`: this notice explains why quail stopped the turn before the task was done (step limit, empty reply,
    * watchdog). A headless run reports it as the run's error, so scripts see a failure rather than an empty answer.
+   * `tone`: 'info' marks a notice that only reports a step quail took on its own, with nothing gone wrong (the finish
+   * check, keeping thinking fixed). Left out, a notice is a warning, as the terminal has always drawn it.
    */
-  | { type: 'notice'; text: string; discard?: boolean; ends?: true }
+  | { type: 'notice'; text: string; discard?: boolean; ends?: true; tone?: 'info' }
   /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
   | { type: 'request'; promptTokens: number; newTokens: number };

@@ -266,15 +266,21 @@ function finishAssistant(state: TranscriptState, id: string, message: Message, a
 
 /**
  * A notice that discards means the step is being redone, so the text streamed for it is dropped (a watchdog
- * retry). The notice stays, so the reader sees why the text vanished.
+ * retry). The notice stays, so the reader sees why the text vanished. Its tone is copied in both cases.
  */
-function addNotice(state: TranscriptState, id: string, event: { text: string; discard?: boolean; ends?: true }) {
+function addNotice(
+  state: TranscriptState,
+  id: string,
+  event: { text: string; discard?: boolean; ends?: true; tone?: 'info' },
+) {
   const turn = turnOf(state);
+  // Only the one tone there is: a value from some other engine leaves the notice a warning.
+  const tone = event.tone === 'info' ? { tone: event.tone } : {};
   if (event.discard) {
     const kept = state.blocks.filter((b) => !(isStreaming(b) && b.turnId === turn));
-    return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false }]);
+    return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false, ...tone }]);
   }
-  return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true });
+  return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true, ...tone });
 }
 
 function setToolProgress(state: TranscriptState, callId: string, progress: string): TranscriptState {

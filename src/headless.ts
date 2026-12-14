@@ -51,7 +51,7 @@ async function withImages(session: Session, prompt: string): Promise<{ text: str
 }
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
-function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
+export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
   switch (ev.type) {
     case 'text':
     case 'thinking':
@@ -99,6 +99,7 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
         text: ev.text,
         ...(ev.discard ? { discard: true } : {}),
         ...(ev.ends ? { ends: true } : {}),
+        ...(ev.tone ? { tone: ev.tone } : {}),
       };
     default:
       return undefined;

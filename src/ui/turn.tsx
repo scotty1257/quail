@@ -7,7 +7,7 @@ import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture
 import { runShell } from '../settings';
 import type { PlanStep, Risk } from '../tools/registry';
 import { prepareSpeech, speak } from '../voice';
-import { AssistantBlock, BusyLine, ThinkingLive, ToolLine } from './components';
+import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { truncateEnd } from './graphemes';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { theme, VERBS, verbAt } from './theme';
@@ -72,6 +72,12 @@ export function spinnerLabel(phase: Phase, verb: string): string {
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
+
+/**
+ * How the terminal draws an engine notice: as information when it only reports a step quail took on its own, else as
+ * a warning, as every notice was drawn before notices had a tone.
+ */
+export const noticeTone = (ev: { tone?: 'info' }): Tone => ev.tone ?? 'warn';
 
 /** Elapsed seconds as `42s` or `3m 05s`. */
 export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
@@ -296,7 +302,7 @@ export function useTurn({
               thoughtCommitted = false;
               firstBlock = true;
             }
-            notice(ev.text, 'warn');
+            notice(ev.text, noticeTone(ev));
             break;
         }
       }

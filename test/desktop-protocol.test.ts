@@ -42,6 +42,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-client-effect-save-html.json',
       'event-client-effect.json',
       'event-command-output.json',
+      'event-notice-info.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
       'event-status-changed-busy.json',

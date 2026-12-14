@@ -46,6 +46,9 @@ const call = (name: string, args: Record<string, unknown>) => ({
 const harness = (s: Awaited<ReturnType<typeof session>>, tag: string) =>
   s.messages.filter((m) => m.role === 'user' && m.content.startsWith(tag));
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+/** The notice event whose text starts with `start`. */
+const noticeStarting = (evs: AgentEvent[], start: string) =>
+  evs.find((e) => e.type === 'notice' && e.text.startsWith(start));
 
 describe('finish gate (checks.finishGate)', () => {
   it('sends an editing turn back once to check its work, then lets it finish', async () => {
@@ -60,6 +63,8 @@ describe('finish gate (checks.finishGate)', () => {
     expect(fake.requests).toHaveLength(3);
     expect(fake.requests[2].messages.at(-1)!.content).toMatch(/^\[finish check\] Before you finish/);
     expect(notices(evs).some((n) => /^Finish check/.test(n))).toBe(true);
+    // A step quail takes on its own, not a problem: the clients draw it as information.
+    expect(noticeStarting(evs, 'Finish check')).toMatchObject({ tone: 'info' });
     expect(s.messages.at(-1)!.content).toBe('checked: x.txt:1 has it. done');
   });
 
@@ -159,6 +164,7 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
     expect(harness(s, '[continue]')).toHaveLength(1);
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/^\[continue\] You said what you would do next/);
     expect(notices(evs).some((n) => /^Continue/.test(n))).toBe(true);
+    expect(noticeStarting(evs, 'Continue')).toMatchObject({ tone: 'info' });
     expect(s.messages.at(-1)!.content).toBe('It says hello.');
   });
 
@@ -280,6 +286,7 @@ describe('try it (checks.tryIt)', () => {
     expect(fake.requests[2].messages.at(-1)!.content).toMatch(/^\[try it\] You changed UI files/);
     expect(fake.requests[2].messages.at(-1)!.content).toContain('screen');
     expect(notices(evs)).toContain('Try it: asked the model to run what it built and use it');
+    expect(noticeStarting(evs, 'Try it')).toMatchObject({ tone: 'info' });
     expect(s.messages.at(-1)!.content).toBe('opened it, the heading shows. done');
   });
 

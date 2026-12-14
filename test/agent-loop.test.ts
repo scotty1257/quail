@@ -349,6 +349,9 @@ describe('compaction past the window', () => {
     expect(fake.requests.some(isSummary)).toBe(false);
     expect(evs.some((e) => e.type === 'compacting')).toBe(false);
     expect(notices(evs)).toContain('Context nearly full — dropped older tool output');
+    // A notice nobody marked stays a warning.
+    const dropped = evs.find((e) => e.type === 'notice' && e.text.startsWith('Context nearly full'));
+    expect(dropped).not.toHaveProperty('tone');
   });
 });
 
@@ -410,6 +413,9 @@ describe('thinking-toggle detector', () => {
     ];
     const evs = await collect(s.run('read big.txt', { signal: sig(), approve: yes }));
     expect(notices(evs).filter((t) => /re-read the whole conversation/.test(t))).toHaveLength(1);
+    // quail handled it on its own (thinking stays fixed), so it is information, not a problem.
+    const toggled = evs.find((e) => e.type === 'notice' && /re-read the whole conversation/.test(e.text));
+    expect(toggled).toMatchObject({ tone: 'info' });
   });
 });
 

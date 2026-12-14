@@ -135,11 +135,13 @@ const agentEventSchemas = {
   tool_progress: z.strictObject({ type: z.literal('tool_progress'), id: z.string(), text: z.string() }),
   plan: z.strictObject({ type: z.literal('plan'), steps: z.array(planStepSchema) }),
   mode: z.strictObject({ type: z.literal('mode'), planMode: z.boolean(), auto: z.boolean() }),
+  /** `tone` (1.5): 'info' for a notice that only reports a step quail took on its own; absent, a warning. */
   notice: z.strictObject({
     type: z.literal('notice'),
     text: z.string(),
     discard: z.boolean().optional(),
     ends: z.literal(true).optional(),
+    tone: z.literal('info').optional(),
   }),
   request: z.strictObject({ type: z.literal('request'), promptTokens: count, newTokens: count }),
 } satisfies Record<AgentEvent['type'], z.ZodType>;

@@ -1315,7 +1315,7 @@ export class Session {
       });
     if (notice) {
       this.toggleUnsafe.add(this.model);
-      yield { type: 'notice', text: notice };
+      yield { type: 'notice', text: notice, tone: 'info' };
     }
     state.lastThink = o.stepThink;
     // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
@@ -1375,7 +1375,7 @@ export class Session {
     // A reply that announces its next step hasn't finished, so it goes back before any finish check runs on it.
     if (this.continueApplies(state, assistant)) {
       state.announceNudges++;
-      yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it" };
+      yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it", tone: 'info' };
       this.messages.push({ role: 'user', content: CONTINUE_MESSAGE });
       this.nextStep = 'continue';
       return 'again';
@@ -1386,7 +1386,7 @@ export class Session {
     if (verified !== 'passed') return verified;
     if (this.finishGateApplies(state)) {
       state.finishChecked = true;
-      yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task' };
+      yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task', tone: 'info' };
       this.messages.push({ role: 'user', content: FINISH_CHECK_MESSAGE });
       this.nextStep = 'finish_check';
       return 'again';
@@ -1394,7 +1394,7 @@ export class Session {
     // After the finish gate: running the app is worth more once the code has been checked against the task.
     if (this.tryItApplies(state)) {
       state.triedIt = true;
-      yield { type: 'notice', text: 'Try it: asked the model to run what it built and use it' };
+      yield { type: 'notice', text: 'Try it: asked the model to run what it built and use it', tone: 'info' };
       const tools = { screen: state.byName.has(SCREEN_TOOL), browser: browserTools(state.byName.keys()) };
       this.messages.push({ role: 'user', content: tryItMessage(tools) });
       this.nextStep = 'try_it';
