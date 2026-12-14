@@ -1,6 +1,7 @@
 import { lexer, type Token, type Tokens } from 'marked';
-import { Fragment, type ReactNode } from 'react';
-import { CodeBlock } from './views/CodeBlock';
+import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
+import { type Cut, recentCuts, splitAtCuts } from './arrive';
+import { CodeBlock, codeBlockText } from './views/CodeBlock';
 
 /**
  * The link targets a page that can run commands may open: http, https and mailto. Everything else (javascript:,
@@ -17,55 +18,122 @@ export function safeHref(href: string): string | undefined {
 }
 
 /**
+ * Where drawing an answer has got to: the rendered length so far (what the page's textContent would read up to here)
+ * and, while the answer streams live, its recent cuts. Each text leaf is counted as it is drawn, in document order.
+ */
+interface Draw {
+  offset: number;
+  cuts?: readonly Cut[];
+  now: number;
+}
+
+/**
  * Markdown from the model or a tool, drawn as React elements from marked's tokens. React escapes every string it
  * renders and nothing here sets HTML, so raw HTML in the text (a script, an onerror attribute) shows as the text it
  * is. Images are shown as their alt text: a picture URL from a model could track the reader.
+ *
+ * `cuts` (a streaming answer the page watches live, see useArrivals) splits each text leaf where it grew: the new part
+ * is a `<span class="arrive">` that fades in from its age, and a code block that starts after a cut rises into place.
+ * Splitting only wraps text in spans, so the text is the same with cuts or without, and the one parse stays one.
  */
-export function Markdown({ text }: { text: string }): ReactNode {
-  return <div className="md">{blocks(lexer(text))}</div>;
+export function Markdown({ text, cuts }: { text: string; cuts?: readonly Cut[] }): ReactNode {
+  const draw: Draw = { offset: 0, cuts, now: Date.now() };
+  return <div className="md">{blocks(lexer(text), draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {
   return <Markdown text={text} />;
 }
 
-function blocks(tokens: Token[]): ReactNode[] {
-  return tokens.map((t, i) => block(t, i));
+/**
+ * One run of text, counted into the rendered length. Without cuts, or with none in it, it is the string itself;
+ * otherwise its pieces, each new one in an Arrive.
+ */
+function leaf(text: string, d: Draw, key?: number): ReactNode {
+  const start = d.offset;
+  d.offset += text.length;
+  if (!d.cuts?.length) return text;
+  const pieces = splitAtCuts(text, start, d.cuts, d.now);
+  if (pieces.length === 1 && pieces[0].age === undefined) return text;
+  let from = start;
+  const drawn = pieces.map((p) => {
+    const at = from;
+    from += p.text.length;
+    return p.age === undefined ? (
+      p.text
+    ) : (
+      <Arrive key={at} age={p.age}>
+        {p.text}
+      </Arrive>
+    );
+  });
+  return <Fragment key={key}>{drawn}</Fragment>;
 }
 
-function block(t: Token, key: number): ReactNode {
+/**
+ * A piece of an answer still fading in. Its age is the `--arrive-age` custom property, set through React's style (the
+ * CSSOM, so the page's `style-src 'self'` allows it), which the stylesheet's negative animation-delay reads: a piece
+ * drawn again after a re-parse goes on fading from where it was instead of starting over. The age is taken once, when
+ * the piece mounts, because a running animation whose delay changes is re-timed from its start and would jump ahead.
+ */
+function Arrive({ age, children }: { age: number; children: string }): ReactNode {
+  const [mountedAt] = useState(age);
+  return (
+    <span className="arrive" style={{ '--arrive-age': `-${Math.round(mountedAt)}ms` } as CSSProperties}>
+      {children}
+    </span>
+  );
+}
+
+function blocks(tokens: Token[], d: Draw): ReactNode[] {
+  return tokens.map((t, i) => block(t, i, d));
+}
+
+function block(t: Token, key: number, d: Draw): ReactNode {
   switch (t.type) {
     case 'heading': {
       const Tag = `h${Math.min(Math.max(t.depth, 1), 6)}` as 'h1';
-      return <Tag key={key}>{inline(t.tokens)}</Tag>;
+      return <Tag key={key}>{inline(t.tokens, d)}</Tag>;
     }
     case 'paragraph':
-      return <p key={key}>{inline(t.tokens)}</p>;
+      return <p key={key}>{inline(t.tokens, d)}</p>;
     case 'code':
-      return <CodeBlock key={key} text={t.text} lang={t.lang || undefined} />;
+      return code(t as Tokens.Code, key, d);
     case 'blockquote':
-      return <blockquote key={key}>{blocks(t.tokens ?? [])}</blockquote>;
+      return <blockquote key={key}>{blocks(t.tokens ?? [], d)}</blockquote>;
     case 'list':
-      return list(t as Tokens.List, key);
+      return list(t as Tokens.List, key, d);
     case 'table':
-      return table(t as Tokens.Table, key);
+      return table(t as Tokens.Table, key, d);
     case 'hr':
       return <hr key={key} />;
     case 'space':
       return null;
     case 'html':
-      return <p key={key}>{t.text}</p>;
+      return <p key={key}>{leaf(t.text, d)}</p>;
     case 'text':
-      return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens) : t.text}</p>;
+      return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : leaf(t.text, d)}</p>;
     default:
-      return 'raw' in t ? <p key={key}>{String(t.raw)}</p> : null;
+      return 'raw' in t ? <p key={key}>{leaf(String(t.raw), d)}</p> : null;
   }
 }
 
-function list(t: Tokens.List, key: number): ReactNode {
+/**
+ * A fenced code block, counted whole into the rendered length (its code stays one text node, which its colours need,
+ * so it is never split). It rises into place when it starts after a recent cut: it arrived with the text streaming in.
+ */
+function code(t: Tokens.Code, key: number, d: Draw): ReactNode {
+  const lang = t.lang || undefined;
+  const start = d.offset;
+  d.offset += codeBlockText(t.text, lang).length;
+  const rise = recentCuts(d.cuts ?? [], d.now).some((c) => c.at <= start);
+  return <CodeBlock key={key} text={t.text} lang={lang} rise={rise} />;
+}
+
+function list(t: Tokens.List, key: number, d: Draw): ReactNode {
   const items = t.items.map((item, i) => (
     // A tight list's items are bare text tokens: draw them inline so each item is one line, not a paragraph.
-    <li key={i}>{item.tokens.map((c, j) => (c.type === 'text' ? inlineText(c, j) : block(c, j)))}</li>
+    <li key={i}>{item.tokens.map((c, j) => (c.type === 'text' ? inlineText(c, j, d) : block(c, j, d)))}</li>
   ));
   return t.ordered ? (
     <ol key={key} start={t.start === '' || t.start === 1 ? undefined : Number(t.start)}>
@@ -76,14 +144,14 @@ function list(t: Tokens.List, key: number): ReactNode {
   );
 }
 
-function table(t: Tokens.Table, key: number): ReactNode {
+function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
   return (
     <div key={key} className="table-scroll">
       <table>
         <thead>
           <tr>
             {t.header.map((cell, i) => (
-              <th key={i}>{inline(cell.tokens)}</th>
+              <th key={i}>{inline(cell.tokens, d)}</th>
             ))}
           </tr>
         </thead>
@@ -91,7 +159,7 @@ function table(t: Tokens.Table, key: number): ReactNode {
           {t.rows.map((row, r) => (
             <tr key={r}>
               {row.map((cell, c) => (
-                <td key={c}>{inline(cell.tokens)}</td>
+                <td key={c}>{inline(cell.tokens, d)}</td>
               ))}
             </tr>
           ))}
@@ -101,33 +169,33 @@ function table(t: Tokens.Table, key: number): ReactNode {
   );
 }
 
-function inlineText(t: Token, key: number): ReactNode {
-  return <Fragment key={key}>{'tokens' in t && t.tokens ? inline(t.tokens) : t.raw}</Fragment>;
+function inlineText(t: Token, key: number, d: Draw): ReactNode {
+  return <Fragment key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : leaf(t.raw, d)}</Fragment>;
 }
 
-function inline(tokens: Token[] | undefined): ReactNode[] {
-  return (tokens ?? []).map((t, i) => span(t, i));
+function inline(tokens: Token[] | undefined, d: Draw): ReactNode[] {
+  return (tokens ?? []).map((t, i) => span(t, i, d));
 }
 
-function span(t: Token, key: number): ReactNode {
+function span(t: Token, key: number, d: Draw): ReactNode {
   switch (t.type) {
     case 'text':
-      return 'tokens' in t && t.tokens ? <Fragment key={key}>{inline(t.tokens)}</Fragment> : t.text;
+      return 'tokens' in t && t.tokens ? <Fragment key={key}>{inline(t.tokens, d)}</Fragment> : leaf(t.text, d, key);
     case 'escape':
-      return t.text;
+      return leaf(t.text, d, key);
     case 'strong':
-      return <strong key={key}>{inline(t.tokens)}</strong>;
+      return <strong key={key}>{inline(t.tokens, d)}</strong>;
     case 'em':
-      return <em key={key}>{inline(t.tokens)}</em>;
+      return <em key={key}>{inline(t.tokens, d)}</em>;
     case 'del':
-      return <del key={key}>{inline(t.tokens)}</del>;
+      return <del key={key}>{inline(t.tokens, d)}</del>;
     case 'codespan':
-      return <code key={key}>{decodeEntities(t.text)}</code>;
+      return <code key={key}>{leaf(decodeEntities(t.text), d)}</code>;
     case 'br':
       return <br key={key} />;
     case 'link': {
       const href = safeHref(t.href);
-      const label = inline(t.tokens);
+      const label = inline(t.tokens, d);
       return href ? (
         <a key={key} href={href} target="_blank" rel="noreferrer noopener">
           {label}
@@ -137,11 +205,11 @@ function span(t: Token, key: number): ReactNode {
       );
     }
     case 'image':
-      return <span key={key}>{t.text || t.href}</span>;
+      return <span key={key}>{leaf(t.text || t.href, d)}</span>;
     case 'html':
-      return t.text;
+      return leaf(t.text, d, key);
     default:
-      return 'raw' in t ? String(t.raw) : null;
+      return 'raw' in t ? leaf(String(t.raw), d, key) : null;
   }
 }
 

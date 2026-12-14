@@ -1,5 +1,5 @@
 import { Card } from '@astryxdesign/core/Card';
-import { ChatComposer } from '@astryxdesign/core/Chat';
+import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
@@ -160,6 +160,12 @@ export function Attachments({
 }
 
 /**
+ * The send button's dip after `sends` sends: none before the first, then "a" and "b" by turns. The stylesheet gives
+ * the two names one dip each, so a send restarts it even while the last one runs.
+ */
+export const sendDip = (sends: number): 'a' | 'b' | undefined => (sends === 0 ? undefined : sends % 2 ? 'a' : 'b');
+
+/**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
  * images come in by paste, drop or the plus at the left of the box, which opens the picker. An attached image opens in
@@ -217,6 +223,8 @@ export function Composer({
   const menuRef = useRef<HTMLDivElement>(null);
   const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held });
   const picker = useRef<HTMLInputElement>(null);
+  /** How many lines this composer has sent: the send button dips on each (see sendDip). */
+  const [sends, setSends] = useState(0);
 
   // A draft waiting for this composer: a suggested prompt is shown in the box, unsent; the first message home handed
   // to this conversation is sent at once, by the same path as Enter, so a failure leaves it here with this
@@ -288,6 +296,7 @@ export function Composer({
     setText('');
     setAttached([]);
     setMenu('none');
+    setSends((n) => n + 1);
     await deliver(line, images, queued);
   }
 
@@ -418,6 +427,7 @@ export function Composer({
         }}
         isStopShown={busy}
         isDisabled={held}
+        sendButton={<ChatSendButton data-dip={sendDip(sends)} />}
         elevation="none"
         placeholder={placeholder}
         drawer={

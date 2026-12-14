@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
+import { ARRIVE_MS } from '../web/src/arrive';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
 
@@ -710,6 +711,71 @@ describe('the browser stylesheet', () => {
     expect(themeValue('quail-glide')).toBe('280ms');
     expect(themeValue('quail-snap')).toBe('150ms');
     expect(themeValue('quail-fade-out')).toBe('160ms');
+  });
+
+  describe('motion through the conversation', () => {
+    /** A @keyframes block's text, whitespace collapsed. */
+    const keyframes = (name: string) =>
+      normalized(CSS.match(new RegExp(`@keyframes ${name}\\s*\\{((?:[^{}]|\\{[^{}]*\\})*)\\}`))?.[1] ?? '');
+    const stopped = (selector: string) =>
+      expect(declaredWhere(selector, 'animation'), selector).toContainEqual({ at: REDUCE_MOTION, value: 'none' });
+
+    it('fades arrivals in from their age', () => {
+      expect(themeValue('quail-arrive')).toBe(`${ARRIVE_MS}ms`);
+      expect(declaredAtTop('.arrive', 'animation-name')).toBe('arrive');
+      expect(declaredAtTop('.arrive', 'animation-duration')).toBe('var(--quail-arrive)');
+      // The negative age starts the fade as far in as the piece is old: never delayed past its arrival.
+      expect(declaredAtTop('.arrive', 'animation-delay')).toBe('var(--arrive-age)');
+      expect(keyframes('arrive')).toBe('from { opacity: 0; }');
+      stopped('.arrive');
+    });
+
+    it("raises the owner's new message 18px out of the composer, on the soft glide", () => {
+      expect(themeValue('quail-rise-message')).toBe('18px');
+      expect(declaredAtTop('.rise-message', 'animation')).toBe('rise var(--quail-glide) var(--quail-ease-soft)');
+      expect(declaredAtTop('.rise-message', '--rise-by')).toBe('var(--quail-rise-message)');
+      expect(keyframes('rise')).toBe('from { opacity: 0; transform: translateY(var(--rise-by)); }');
+      stopped('.rise-message');
+    });
+
+    it('raises a code block, an approval and a notice 6 to 12px on the same glide', () => {
+      for (const [selector, token] of [
+        ['.rise-code', 'quail-rise-code'],
+        ['.rise-card', 'quail-rise-card'],
+        ['.rise-notice', 'quail-rise-notice'],
+      ]) {
+        const px = Number.parseFloat(themeValue(token) ?? '');
+        expect(px, token).toBeGreaterThanOrEqual(6);
+        expect(px, token).toBeLessThanOrEqual(12);
+        expect(declaredAtTop(selector, 'animation'), selector).toBe('rise var(--quail-glide) var(--quail-ease-soft)');
+        expect(declaredAtTop(selector, '--rise-by'), selector).toBe(`var(--${token})`);
+        stopped(selector);
+      }
+    });
+
+    it('drops a new step 7px with a pixel of overshoot over 240ms', () => {
+      expect(themeValue('quail-step')).toBe('240ms');
+      expect(themeValue('quail-step-drop')).toBe('7px');
+      expect(themeValue('quail-step-overshoot')).toBe('1px');
+      expect(declaredAtTop('.step-in', 'animation')).toBe('step-in var(--quail-step) ease-out');
+      expect(keyframes('step-in')).toBe(
+        'from { opacity: 0; transform: translateY(calc(var(--quail-step-drop) * -1)); } 65% { opacity: 1; transform: translateY(var(--quail-step-overshoot)); }',
+      );
+      stopped('.step-in');
+    });
+
+    it('dips the send button over 220ms on each send, under two names so every send starts it again', () => {
+      expect(themeValue('quail-send-dip')).toBe('220ms');
+      expect(themeValue('quail-send-dip-scale')).toBe('0.86');
+      for (const turn of ['a', 'b']) {
+        const selector = `.astryx-chat-send-button[data-dip="${turn}"]`;
+        expect(declaredAtTop(selector, 'animation')).toBe(
+          `send-dip-${turn} var(--quail-send-dip) var(--quail-ease-soft)`,
+        );
+        expect(keyframes(`send-dip-${turn}`)).toBe('50% { transform: scale(var(--quail-send-dip-scale)); }');
+        stopped(selector);
+      }
+    });
   });
 
   it('draws a switch as a pixel track whose square thumb moves a pixel at a time', () => {

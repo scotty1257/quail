@@ -1,6 +1,5 @@
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { useAppShellMobile } from '@astryxdesign/core/AppShell';
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -54,6 +53,7 @@ import {
   Loading,
   Page,
   type Request,
+  RisingBanner,
   saveAndClose,
   useLoad,
   usePending,
@@ -531,7 +531,7 @@ export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDis
   const report = deleteReport(result.outcome, { stillSelected: result.stillSelected });
   return (
     <div ref={box} tabIndex={-1}>
-      <Banner
+      <RisingBanner
         status={failed.length ? (deleted.length + gone.length ? 'warning' : 'error') : 'success'}
         title={report.title}
         description={report.description}

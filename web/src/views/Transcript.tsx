@@ -1,7 +1,7 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import {
@@ -13,9 +13,10 @@ import {
   foldActivity,
   turnMaps,
 } from '../activity';
+import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
-import { useFrame } from '../pixel/frame';
+import { useFrame, useReducedMotion } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
@@ -83,6 +84,10 @@ interface Drawing {
   asides: ReadonlySet<string>;
   /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
   sentImages?: ReadonlyMap<string, string[]>;
+  /** The blocks that arrived while the page watched live: their rows move into place (see nextArrivals). */
+  arrived: Arrivals['arrived'];
+  /** Names the live watch while the page has one, so a streaming answer's words fade in (see useArrivals). */
+  watch?: string;
   row: MessageRow;
 }
 
@@ -95,6 +100,8 @@ export function Transcript({
   marked: startsMarked,
   sentImages,
   editing,
+  session = '',
+  caughtUp = false,
   actionsFor,
   now,
   locale,
@@ -115,10 +122,15 @@ export function Transcript({
   sentImages?: Drawing['sentImages'];
   /** The owner's message being edited in the composer. */
   editing?: string;
+  /** The conversation shown: what arrived live is told apart per conversation, whose block ids can be the same. */
+  session?: string;
+  /** The page has caught up with the conversation's replay (Conversations.caughtUp); until then nothing moves. */
+  caughtUp?: boolean;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
   useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
+  const arrivals = useArrived(session, caughtUp, blocks);
   const drawing: Drawing = {
     onAnswer,
     lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
@@ -129,6 +141,8 @@ export function Transcript({
     editing,
     asides: asideIds(blocks, live),
     sentImages,
+    arrived: arrivals.arrived,
+    watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -136,6 +150,30 @@ export function Transcript({
       <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} />
     </ol>
   );
+}
+
+/**
+ * What arrived live in the conversation shown, kept between renders (see nextArrivals). Updating the ref in render is
+ * safe: the same blocks give the same Arrivals, so a render that runs twice changes nothing.
+ */
+function useArrived(session: string, caughtUp: boolean, blocks: readonly Block[]): Arrivals {
+  const seen = useRef<Arrivals | undefined>(undefined);
+  seen.current = nextArrivals(seen.current, { session, caughtUp, ids: blocks.map((b) => b.id) }, Date.now());
+  return seen.current;
+}
+
+/**
+ * The cuts of a streaming answer, for Markdown (see nextCuts). Before each render it reads the length of the text
+ * drawn at the last commit, `ref.current.textContent`, and never writes to the DOM. `watch` is the live watch
+ * (Drawing.watch), undefined when the page is not watching this answer; `fresh` says the text it mounts with arrived
+ * live. Under reduced motion there are none.
+ */
+export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, watch?: string, fresh = false): Cut[] {
+  const reduced = useReducedMotion();
+  const last = useRef<CutState | undefined>(undefined);
+  const drawn = ref.current?.textContent?.length;
+  last.current = nextCuts(last.current, { watch: reduced ? undefined : watch, text, drawn, fresh }, Date.now());
+  return last.current.cuts;
 }
 
 /**
@@ -165,7 +203,11 @@ function Rows({
             const map = shown.get(b.id);
             return (
               <Fragment key={b.id}>
-                <ToolLine block={b} output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined} />
+                <ToolLine
+                  block={b}
+                  output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined}
+                  arrived={drawing.arrived.has(b.id)}
+                />
                 {map && <MapView map={map} locale={drawing.row.locale} />}
               </Fragment>
             );
@@ -176,7 +218,7 @@ function Rows({
     const row = (
       <li
         key={g.id}
-        className={`row row-${g.kind}`}
+        className={rowClass(g, drawing.arrived)}
         data-kind={g.kind}
         data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
         data-marked={g.id === drawing.marked ? '' : undefined}
@@ -192,6 +234,8 @@ function Rows({
             row={drawing.row}
             aside={drawing.asides.has(g.id)}
             sent={drawing.sentImages?.get(g.id)}
+            watch={drawing.watch}
+            arrived={drawing.arrived.has(g.id)}
           />
         )}
       </li>
@@ -208,6 +252,24 @@ function Rows({
       </Fragment>
     );
   });
+}
+
+/**
+ * How a row moves into place when it arrived live: the owner's message rises from the composer, an approval rises
+ * like a card, and an activity line (a chat turn's steps) drops in like a step. An activity line arrives with its
+ * first step. Every other row, and every row that did not arrive live, just appears.
+ */
+const ARRIVES: Partial<Record<Block['kind'] | 'activity', string>> = {
+  user: 'rise-message',
+  approval: 'rise-card',
+  activity: 'step-in',
+};
+
+function rowClass(g: Block | Activity, arrived: Arrivals['arrived']): string {
+  const base = `row row-${g.kind}`;
+  const move = ARRIVES[g.kind];
+  const id = g.kind === 'activity' ? g.steps[0]?.id : g.id;
+  return move && id !== undefined && arrived.has(id) ? `${base} ${move}` : base;
 }
 
 /** groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped. */
@@ -404,6 +466,8 @@ function BlockView({
   row,
   aside,
   sent,
+  watch,
+  arrived,
 }: {
   block: Block;
   onAnswer: SendAnswer;
@@ -413,6 +477,10 @@ function BlockView({
   aside: boolean;
   /** The images sent with this message, when this page sent it. */
   sent?: string[];
+  /** The live watch, which a streaming answer's words fade in under. */
+  watch?: string;
+  /** The block arrived while the page watched live, so the words an answer mounts with are new too. */
+  arrived?: boolean;
 }): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -429,9 +497,7 @@ function BlockView({
       return (
         <>
           <ChatMessage sender="assistant">
-            <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
-              <Markdown text={block.text} />
-            </div>
+            <AnswerText text={block.text} streaming={block.streaming} watch={watch} fresh={arrived} />
           </ChatMessage>
           {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} />}
         </>
@@ -482,6 +548,22 @@ function BlockView({
     case 'tool':
       return <ToolLine block={block} />;
   }
+}
+
+/**
+ * quail's words. Only an answer that streams while the page watches live passes cuts, so its words fade in as they
+ * arrive; a finished one renders as it always did. `fresh` says the answer itself arrived live, so the words it first
+ * shows with are new as well.
+ */
+function AnswerText(o: { text: string; streaming: boolean; watch?: string; fresh?: boolean }): ReactNode {
+  const { text, streaming } = o;
+  const ref = useRef<HTMLDivElement>(null);
+  const cuts = useArrivals(ref, text, streaming ? o.watch : undefined, o.fresh);
+  return (
+    <div ref={ref} className={streaming ? 'assistant streaming' : 'assistant'}>
+      <Markdown text={text} cuts={streaming ? cuts : undefined} />
+    </div>
+  );
 }
 
 /** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
@@ -545,8 +627,9 @@ function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number
  * a plain row with the same cells and an empty slot the width of the chevron, so both line up. While it runs, its
  * name shimmers as the terminal's does; only a running row listens to the page clock.
  */
-function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }): ReactNode {
+function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastOutput; arrived?: boolean }): ReactNode {
   const running = block.state === 'running';
+  const className = `tool tool-${block.state}${arrived ? ' step-in' : ''}`;
   const frame = useFrame(FRAME_MS, running);
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
   const detail = running ? (block.progress ?? 'running') : block.summary;
@@ -562,7 +645,7 @@ function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }):
   );
   if (!more) {
     return (
-      <div className={`tool tool-${block.state}`} data-kind="tool">
+      <div className={className} data-kind="tool">
         <div className="tool-row">
           <span className="tool-chevron-slot" aria-hidden="true" />
           {cells}
@@ -571,7 +654,7 @@ function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }):
     );
   }
   return (
-    <div className={`tool tool-${block.state}`} data-kind="tool">
+    <div className={className} data-kind="tool">
       <Collapsible chevronPosition="start" defaultIsOpen={false} trigger={<span className="tool-row">{cells}</span>}>
         <pre className="tool-more">{toolMore(block, detail, output)}</pre>
       </Collapsible>

@@ -2,7 +2,8 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { afterPageLoad } from '../arrive';
 import type { Connection } from '../connection';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -77,11 +78,22 @@ export function shortDate(ms: number): string {
   return new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/**
+ * A Banner that rises into place when it is shown after the page's first render: something changed, and the owner
+ * should see it arrive. One shown with the page is part of page load and stays still. Read once, when it mounts, so a
+ * banner whose words change does not rise again.
+ */
+export function RisingBanner({ className, ...props }: ComponentProps<typeof Banner>): ReactNode {
+  const [rises] = useState(afterPageLoad);
+  const classes = [className, rises ? 'rise-notice' : undefined].filter(Boolean).join(' ');
+  return <Banner {...props} className={classes || undefined} />;
+}
+
 /** An error line with a way to dismiss it. */
 export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () => void }) {
   if (!text) return null;
   return (
-    <Banner
+    <RisingBanner
       status="error"
       title={text}
       role="alert"
@@ -98,7 +110,7 @@ export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () =
 export function LoadError({ what, error, onRetry }: { what: string; error?: string; onRetry: () => void }) {
   if (!error) return null;
   return (
-    <Banner
+    <RisingBanner
       status="error"
       title={`Couldn't load ${what}: ${error}`}
       role="alert"

@@ -1,6 +1,7 @@
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
+import { pageDrawn } from '../arrive';
 import { useThemeChoice } from '../theme';
 
 /**
@@ -9,6 +10,8 @@ import { useThemeChoice } from '../theme';
  * it, since Astryx components read their tokens from the theme it sets.
  */
 export function Root({ children }: { children: ReactNode }): ReactNode {
+  // What is shown after this first render came after page load, and may rise into place (afterPageLoad).
+  useEffect(() => pageDrawn(), []);
   return (
     <Theme theme={neutralTheme} mode={useThemeChoice()}>
       {children}

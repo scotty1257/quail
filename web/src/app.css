@@ -3417,7 +3417,119 @@ li:hover > .message-meta > .message-actions {
   color: var(--color-text-secondary);
 }
 
+/*
+ * Motion through the conversation. Only what arrives while the page watches live moves: the transcript puts these
+ * classes on (web/src/arrive.ts says when), never on what a replay or a rebuild brings, nor on what was there when the
+ * page started watching. Round things glide on the soft ease; under Reduce Motion nothing moves.
+ *
+ * An answer's words fade in as they arrive. Each new piece is a span whose --arrive-age is how long ago it arrived,
+ * negative, so its fade starts that far in and is never held back past its arrival; a piece drawn again after a
+ * re-parse goes on from where it was.
+ */
+.arrive {
+  animation-name: arrive;
+  animation-duration: var(--quail-arrive);
+  animation-timing-function: ease-out;
+  animation-delay: var(--arrive-age);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The owner's new message rises out of the composer; a code block in an answer, an approval and a notice, less. */
+.rise-message,
+.rise-code,
+.rise-card,
+.rise-notice {
+  animation: rise var(--quail-glide) var(--quail-ease-soft);
+}
+
+.rise-message {
+  --rise-by: var(--quail-rise-message);
+}
+
+.rise-code {
+  --rise-by: var(--quail-rise-code);
+}
+
+.rise-card {
+  --rise-by: var(--quail-rise-card);
+}
+
+.rise-notice {
+  --rise-by: var(--quail-rise-notice);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-by));
+  }
+}
+
+/* A step (a tool row, or a chat turn's activity line) drops into place with a small hop: a pixel past, then back. */
+.step-in {
+  animation: step-in var(--quail-step) ease-out;
+}
+
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--quail-step-drop) * -1));
+  }
+
+  65% {
+    opacity: 1;
+    transform: translateY(var(--quail-step-overshoot));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrive,
+  .rise-message,
+  .rise-code,
+  .rise-card,
+  .rise-notice,
+  .step-in {
+    animation: none;
+  }
+}
+
 /* == Composer == */
+
+/*
+ * The send button dips when the owner sends, as the mockup's does. The composer marks it data-dip "a" and "b" by
+ * turns, two names for one dip, so every send starts it again; a button that has not sent yet has neither.
+ */
+.astryx-chat-send-button[data-dip="a"] {
+  animation: send-dip-a var(--quail-send-dip) var(--quail-ease-soft);
+}
+
+.astryx-chat-send-button[data-dip="b"] {
+  animation: send-dip-b var(--quail-send-dip) var(--quail-ease-soft);
+}
+
+@keyframes send-dip-a {
+  50% {
+    transform: scale(var(--quail-send-dip-scale));
+  }
+}
+
+@keyframes send-dip-b {
+  50% {
+    transform: scale(var(--quail-send-dip-scale));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-chat-send-button[data-dip="a"],
+  .astryx-chat-send-button[data-dip="b"] {
+    animation: none;
+  }
+}
 
 .composer {
   display: flex;

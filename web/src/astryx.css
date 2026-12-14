@@ -219,6 +219,22 @@
   --quail-peck-drop: 2px;
   /* An approval's pick blinks twice over this, a whole step at a time, before the answers fold. */
   --quail-blink: 440ms;
+  /*
+   * Motion through the conversation. A word fades in over --quail-arrive (ARRIVE_MS in web/src/arrive.ts). The send
+   * button dips to --quail-send-dip-scale and back. A step drops --quail-step-drop and overshoots its place by
+   * --quail-step-overshoot. The owner's message rises furthest, out of the composer; a code block, an approval and a
+   * notice rise less.
+   */
+  --quail-arrive: 200ms;
+  --quail-send-dip: 220ms;
+  --quail-send-dip-scale: 0.86;
+  --quail-step: 240ms;
+  --quail-step-drop: 7px;
+  --quail-step-overshoot: 1px;
+  --quail-rise-message: 18px;
+  --quail-rise-card: 12px;
+  --quail-rise-code: 8px;
+  --quail-rise-notice: 6px;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;
 

@@ -262,6 +262,9 @@ export function Conversation({
                 actionsFor={actionsFor}
                 onError={setError}
                 sentImages={sentImages(sessionId, blocks)}
+                // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
+                session={sessionId}
+                caughtUp={state.caughtUp}
               />
               {tail}
               {state.outputs.map((markdown, i) => (

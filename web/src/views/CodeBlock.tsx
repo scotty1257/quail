@@ -59,12 +59,22 @@ function colour(node: Node, text: string, lang: string | undefined): () => void 
 export const copyLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy code');
 
 /**
+ * The text a code block draws, as the page's textContent reads it: the language over the code, then the code. The
+ * copy button has no text of its own. Markdown counts it so that a streaming answer's cuts land where the page
+ * measured them.
+ */
+export const codeBlockText = (text: string, lang: string | undefined): string => `${lang || 'text'}${text}`;
+
+/**
  * A fenced code block: its language, a copy button and the code coloured through the Custom Highlight API. The
  * button says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the clipboard.
+ * `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so the block rises into
+ * place once and a block that was already there never does.
  */
-export function CodeBlock({ text, lang }: { text: string; lang?: string }): ReactNode {
+export function CodeBlock({ text, lang, rise = false }: { text: string; lang?: string; rise?: boolean }): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
+  const [rises] = useState(rise);
 
   useEffect(() => (ref.current ? colour(ref.current, text, lang) : undefined), [text, lang]);
   useEffect(() => {
@@ -81,7 +91,7 @@ export function CodeBlock({ text, lang }: { text: string; lang?: string }): Reac
   };
 
   return (
-    <div className="code-block">
+    <div className={rises ? 'code-block rise-code' : 'code-block'}>
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
         <IconButton

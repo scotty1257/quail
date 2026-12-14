@@ -65,6 +65,11 @@ export interface ConversationState {
   /** The last seq folded. */
   lastSeq: number;
   /**
+   * The page has caught up with the conversation: the replay or rebuild it was last sent has all arrived (see
+   * Conversations.fence), so what arrives now arrives live and may move into place. False until then.
+   */
+  caughtUp: boolean;
+  /**
    * The 3D viewer's scene and the id of the mesh it is drawn over, both null with no part open (or one a deny rule
    * keeps from clients); undefined until the engine said. From viewer.scene, which is never replayed, and from the
    * open and attach replies, which carry the current one.
@@ -86,6 +91,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     outputs: [],
     awaiting: false,
     lastSeq: 0,
+    caughtUp: false,
   };
 }
 
@@ -247,6 +253,8 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
 export class Conversations {
   private readonly states = new Map<string, ConversationState>();
   private readonly resetCounts = new Map<string, number>();
+  /** The number of the newest fence sent for each conversation; the answer to an older one says nothing. */
+  private readonly fences = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly connection: Connection) {
@@ -258,7 +266,11 @@ export class Conversations {
       if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
       const next = applyFrame(state, frame);
-      if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
+      // The rebuild comes straight after the reset, as a replay does after its reply: wait it out the same way.
+      if (next !== state && frame.controller?.kind === 'transcript.reset') {
+        this.set(frame.sessionId, { ...next, caughtUp: false });
+        this.fence(frame.sessionId);
+      } else if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
     });
   }
 
@@ -271,6 +283,11 @@ export class Conversations {
     return this.resetCounts.get(sessionId) ?? 0;
   }
 
+  /** Whether the page has caught up with a conversation's replay, so what arrives now is live (see fence). */
+  caughtUp(sessionId: string): boolean {
+    return this.states.get(sessionId)?.caughtUp ?? false;
+  }
+
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -281,8 +298,14 @@ export class Conversations {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
     const known = this.states.get(sessionId);
-    this.set(sessionId, known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) });
+    this.set(sessionId, {
+      ...(known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) }),
+      caughtUp: false,
+    });
     this.follow(sessionId);
+    // A resumed conversation's history follows the reply, and so does a running one's: the hub answers an open that
+    // resumes it with its attach reply, which says nothing of `resumed`. A new conversation pays one round trip.
+    this.fence(sessionId);
     return sessionId;
   }
 
@@ -317,10 +340,32 @@ export class Conversations {
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
       this.set(sessionId, { ...emptyConversation(status), ...viewerFrom(result) });
-      return;
+    } else {
+      const state = this.states.get(sessionId) ?? emptyConversation();
+      const next = { ...state, status: { ...state.status, ...status }, ...viewerFrom(result), caughtUp: false };
+      this.set(sessionId, next);
     }
-    const state = this.states.get(sessionId) ?? emptyConversation();
-    this.set(sessionId, { ...state, status: { ...state.status, ...status }, ...viewerFrom(result) });
+    this.fence(sessionId);
+  }
+
+  /**
+   * Waits out a replay. A replay or rebuild has no end mark: the hub writes it as one run of frames straight after
+   * the attach reply (hub.ts attachTo), the engine straight after a resumed open's reply (host.ts, its `after`) and
+   * straight after a transcript.reset (host.ts resetTranscript), with no wait between. The socket keeps order, so
+   * the answer to a request sent once the reply or reset is here (a session.snapshot, read and dropped) comes after
+   * the replay's last frame. The conversation is caught up when it does. A fence that fails leaves it not caught up
+   * until the next attach, and a newer fence makes the answer to an older one mean nothing.
+   */
+  private fence(sessionId: string): void {
+    const n = (this.fences.get(sessionId) ?? 0) + 1;
+    this.fences.set(sessionId, n);
+    this.connection.request('session.snapshot', { sessionId }).then(
+      () => {
+        const state = this.states.get(sessionId);
+        if (state && this.fences.get(sessionId) === n) this.set(sessionId, { ...state, caughtUp: true });
+      },
+      () => {},
+    );
   }
 
   private set(sessionId: string, state: ConversationState): void {

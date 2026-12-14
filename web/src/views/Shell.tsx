@@ -1,5 +1,4 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
-import { Banner } from '@astryxdesign/core/Banner';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -34,6 +33,7 @@ import { type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
 import { Bird, type BirdSize } from './Bird';
+import { RisingBanner } from './page';
 
 /**
  * The pages, with Lucide icons: the set Astryx's neutral theme draws its own icons from, so the strokes match. Each
@@ -333,8 +333,8 @@ export function Shell({
   const banners =
     notice || error ? (
       <>
-        {notice && <Banner status="info" title={notice} collapsible={false} />}
-        {error && <Banner status="error" title={error} role="alert" collapsible={false} />}
+        {notice && <RisingBanner status="info" title={notice} collapsible={false} />}
+        {error && <RisingBanner status="error" title={error} role="alert" collapsible={false} />}
       </>
     ) : undefined;
   return (

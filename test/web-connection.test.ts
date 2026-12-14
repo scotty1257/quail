@@ -204,6 +204,71 @@ describe('Connection', () => {
     ]);
   });
 
+  /** A finished turn in a conversation one page opened, and a second page attaching to it afterwards. */
+  async function attachAfterATurn() {
+    fake.script = [slowReply()];
+    const first = new Conversations(connect().connection);
+    const id = await first.open({ cwd: project(), mode: 'chat' });
+    await first.submit(id, 'count');
+    const live = await waitFor(() => ended(first.get(id)), 'the turn to end');
+    const second = new Conversations(connect().connection);
+    const caughtUpAt: number[] = [];
+    second.subscribe(() => {
+      const s = second.get(id);
+      if (s?.caughtUp && caughtUpAt.length === 0) caughtUpAt.push(s.lastSeq);
+    });
+    await second.attach(id);
+    await waitFor(() => (second.caughtUp(id) ? true : undefined), 'the fence to come back');
+    return { id, live, second, caughtUpAt };
+  }
+
+  it("catches up only once an attach's replay is all in: the fence comes back after its last frame", async () => {
+    const { id, live, second, caughtUpAt } = await attachAfterATurn();
+    expect(second.resets(id)).toBe(0);
+    expect(caughtUpAt).toEqual([live.lastSeq]);
+  });
+
+  it('catches up only once a reset replay is all in, when the hub no longer holds the frames', async () => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
+    const { id, live, second, caughtUpAt } = await attachAfterATurn();
+    // A fresh connection attaches twice (the call, then its ready re-attaching what it follows): two resets, two
+    // fences, and only the newer one's answer counts.
+    expect(second.resets(id)).toBeGreaterThan(0);
+    expect(caughtUpAt).toEqual([live.lastSeq]);
+  });
+
+  it('catches up only once a rebuild is all in: the fence after a transcript.reset comes back after its last frame', async () => {
+    fake.script = [{ content: 'First answer.' }, { content: 'Second answer.' }];
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    await waitFor(() => (conversations.caughtUp(id) ? true : undefined), 'the open to catch up');
+    await conversations.submit(id, 'one');
+    await waitFor(() => ended(conversations.get(id)), 'the first turn');
+    await conversations.submit(id, 'two');
+    await waitFor(
+      () =>
+        conversations.get(id)?.transcript.blocks.filter((b) => b.kind === 'assistant').length === 2 ? 1 : undefined,
+      'the second turn',
+    );
+    await waitFor(() => (conversations.get(id)?.status.busy === false ? 1 : undefined), 'the second turn to end');
+    const frames: EventFrame[] = [];
+    connection.onEvent((f) => frames.push(f));
+    const caughtUpAt: number[] = [];
+    conversations.subscribe(() => {
+      const s = conversations.get(id);
+      if (frames.length > 0 && s?.caughtUp && caughtUpAt.length === 0) caughtUpAt.push(s.lastSeq);
+    });
+    await connection.request('session.revise', { sessionId: id, action: 'delete', turn: 2 });
+    await waitFor(() => caughtUpAt[0], 'the fence after the reset');
+    // The rebuild is the first turn again, ending with its turn.ended; the fence comes back after all of it.
+    const reset = frames.findIndex((f) => f.controller?.kind === 'transcript.reset');
+    const rebuilt = frames.slice(reset).findLast((f) => f.controller?.kind === 'turn.ended');
+    expect(reset).toBeGreaterThanOrEqual(0);
+    expect(rebuilt?.turnId).toBe('saved-1');
+    expect(caughtUpAt[0]).toBeGreaterThanOrEqual(rebuilt?.seq ?? Number.POSITIVE_INFINITY);
+  });
+
   it('backs off from 1 s, doubling to 30 s, and says signed out when the server refuses', async () => {
     const delays: number[] = [];
     let signedIn = true;

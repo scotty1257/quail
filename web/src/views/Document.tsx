@@ -1,10 +1,9 @@
-import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopBridge } from '../desktop';
 import { documentTitle, documentView, splitMode } from '../document';
 import { Markdown } from '../markdown';
-import { LoadError, Loading } from './page';
+import { LoadError, Loading, RisingBanner } from './page';
 
 /** What the window knows about its file: the text on disk when last read or saved, and that moment's mtime. */
 interface OnDisk {
@@ -125,7 +124,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
         </div>
       </header>
       {changedOnDisk && (
-        <Banner
+        <RisingBanner
           status="warning"
           title={`${documentTitle(path, false)} changed on disk since you opened it.`}
           description="Save anyway to keep your version, or reload to take the one on disk and lose your changes here."
