@@ -889,18 +889,28 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The context meter (issue #175): before Share and the egg in the chat area's corner, the pixel bar and then the
- * tokens used out of the model's window. The bar is 63 by 7 art pixels at the corner egg's pixel size, 126 by 14px.
+ * The context meter (issue #175): in the composer's footer just before Send, the tokens used out of the model's
+ * window and then the short pixel bar. The bar is 33 by 7 art pixels at the corner egg's pixel size, 66 by 14px.
  * Its colours are in web/src/pixel/meter.ts, with the bird's and the egg's.
  *
- * The count comes first and the bar last: the box ends at Share and packs its parts to that end, so the bar keeps
+ * The count comes first and the bar last: the box ends at Send and packs its parts to that end, so the bar keeps
  * its place when the count gains a digit (9.9k to 10.0k) and only the count's own left edge moves.
  *
- * The box is one line tall and wraps in reverse: where the corner has no room for both, the bar wraps onto a line of
+ * The box is one line tall and wraps in reverse: where there is no room for both, the bar wraps onto a line of
  * its own, which the reversed, end-packed lines put inside the box, and the count's line lands a whole box below it,
  * outside the clip (the tooltip still says the count). The bar's margin makes it as tall as the box, so it stands at
  * the same height wrapped or not. Nothing here moves: the meter changes once per reply.
+ *
+ * Astryx holds Send, and the meter with it, in a group that never shrinks, so on a phone the meter kept its whole
+ * width (count, bar and Send, about 195px) and the status line wrapped into what was left. This group gives up width
+ * first: flex shares an overflow by flex-shrink times width, so at a hundred times the status line's it takes nearly
+ * all of it, and the count drops out before a chip wraps. Its automatic minimum is its parts' narrowest, the meter's
+ * widest part and then Send (about 125px), so neither the bar nor Send is ever squeezed.
  */
+.astryx-chat-composer :has(> .astryx-chat-send-button):has(.context-meter) {
+  flex-shrink: 100;
+}
+
 .meter-sm {
   --quail-pixel: var(--spacing-0-5);
 }
@@ -908,7 +918,7 @@ button.shell-account:focus-visible {
 .pixel-meter {
   display: block;
   flex: none;
-  width: calc(var(--quail-pixel) * 63);
+  width: calc(var(--quail-pixel) * 33);
   height: calc(var(--quail-pixel) * 7);
   margin-block: calc((var(--spacing-6) - var(--quail-pixel) * 7) / 2);
   image-rendering: pixelated;
@@ -924,7 +934,7 @@ button.shell-account:focus-visible {
   row-gap: var(--spacing-6);
   block-size: var(--spacing-6);
   min-inline-size: min-content;
-  margin-inline-end: var(--spacing-1);
+  margin-inline-end: var(--spacing-2);
   overflow: hidden;
   /* Figures of one width, so a digit that changes does not change the count's width; a digit more still does. */
   font-variant-numeric: tabular-nums;

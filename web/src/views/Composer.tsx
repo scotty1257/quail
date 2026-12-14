@@ -303,6 +303,7 @@ export function Composer({
   onDraftChange,
   voice = false,
   talk,
+  beforeSend,
 }: {
   connection: Pick<Connection, 'request'>;
   /** The conversation it writes to; none on the home page. */
@@ -324,6 +325,8 @@ export function Composer({
   voice?: boolean;
   /** The Talk switch, beside the mic, in a conversation. */
   talk?: ReactNode;
+  /** What sits just before Send: a conversation's context meter. */
+  beforeSend?: ReactNode;
 }): ReactNode {
   const [text, setText] = useState('');
   // What is attached, with each image's name and type; `images` is the same list as the bare base64 the engine takes.
@@ -725,6 +728,7 @@ export function Composer({
           </div>
         }
         footerActions={footer}
+        sendActions={beforeSend}
       />
       {voice && <VoiceAnnouncer text={DICTATION_ANNOUNCEMENT[dictation.phase]} />}
       {viewed && (

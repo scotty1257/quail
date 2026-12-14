@@ -45,8 +45,8 @@ import { ViewerPane } from './Viewer';
 import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
- * One conversation: the top bar (its title at the left, the egg in the corner), then the transcript, the composer and
- * the status line. ChatLayout follows
+ * One conversation: the top bar (its title at the left, Share and the egg in the corner), then the transcript and the
+ * composer, whose footer holds the status line and, before Send, the context meter. ChatLayout follows
  * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
 export function Conversation({
@@ -247,11 +247,6 @@ export function Conversation({
             onClick={() => toggleTerminal(sessionId)}
           />
         )}
-        <ContextMeter
-          used={state.status.contextUsed}
-          limit={state.status.contextLimit}
-          compactAt={state.status.contextCompactAt}
-        />
         {blocks.length > 0 && (
           <ShareMenu
             what="conversation"
@@ -302,6 +297,13 @@ export function Conversation({
                 onDraftChange={revisions.composer.onDraftChange}
                 voice={voice}
                 talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
+                beforeSend={
+                  <ContextMeter
+                    used={state.status.contextUsed}
+                    limit={state.status.contextLimit}
+                    compactAt={state.status.contextCompactAt}
+                  />
+                }
                 footer={
                   <StatusBar
                     status={state.status}

@@ -2,7 +2,7 @@ import { useTheme } from '../theme';
 import { METER_H, METER_W, meterRects } from './meter';
 
 /**
- * The context meter's bar with `lit` of its twenty cells filled and its frame notched at cell `notch` (where
+ * The context meter's bar with `lit` of its ten cells filled and its frame notched at cell `notch` (where
  * compaction starts), one rect per part. The stylesheet sizes it in whole multiples of its grid; `className` picks
  * the size, as for the bird. It is decoration here: the element around it says the count to a screen reader.
  */

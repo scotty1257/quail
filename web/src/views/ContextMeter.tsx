@@ -5,11 +5,11 @@ import { contextMeter } from '../context';
 import { MeterBar } from '../pixel/MeterBar';
 
 /**
- * How full the context is, beside the egg in the chat area's corner: the tokens the engine counts in the
- * conversation out of the model's window, then the pixel bar. Nothing until the engine has a count. Without a
+ * How full the context is, in the composer's footer just before Send: the tokens the engine counts in the
+ * conversation out of the model's window, then the short pixel bar. Nothing until the engine has a count. Without a
  * window from the engine it is the count alone.
  *
- * The count comes first and the bar last, against Share, so the bar keeps its place when the count gains a digit.
+ * The count comes first and the bar last, against Send, so the bar keeps its place when the count gains a digit.
  *
  * To a screen reader it is one picture whose name is the whole sentence: the count in full and what quail does about
  * it. The tooltip (hover, focus, tap) shows the same words, and Astryx gives a trigger no description when the
@@ -30,12 +30,13 @@ export const ContextMeter = memo(function ContextMeter({
   const view = contextMeter({ contextUsed: used, contextLimit: limit, contextCompactAt: compactAt });
   if (!view) return null;
   return (
-    <Tooltip content={view.tip} placement="below" alignment="end" hasHoverIndication={false}>
+    // Above: the composer sits at the foot of the window, with no room below it.
+    <Tooltip content={view.tip} placement="above" alignment="end" hasHoverIndication={false}>
       <div
         className="context-meter"
         role="img"
         aria-label={view.tip}
-        // Focusable so a keyboard reaches the tooltip, the only place the count shows when the corner is narrow.
+        // Focusable so a keyboard reaches the tooltip, the only place the count shows in full.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: see above; it has no action, only a value to read.
         tabIndex={0}
       >

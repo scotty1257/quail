@@ -1,14 +1,17 @@
 import { colorAt } from '../../../src/art/colour';
 import type { Theme } from '../theme';
 
-/** The cells of the context meter. Twenty, so one cell is 5% of the window. */
-export const METER_CELLS = 20;
+/**
+ * The cells of the context meter. Ten, so one cell is 10% of the window: the bar sits in the composer's footer beside
+ * Send, where twenty would take a third of a phone's row.
+ */
+export const METER_CELLS = 10;
 
 /**
  * The meter's art grid, in art pixels: a one-pixel frame with its corners cut, a pixel of room inside it, and the
- * cells in a row, each two wide and three tall with a pixel between them (2 + 20 × 2 + 19 + 2 across).
+ * cells in a row, each two wide and three tall with a pixel between them (2 + 10 × 2 + 9 + 2 across).
  */
-export const METER_W = 63;
+export const METER_W = 33;
 export const METER_H = 7;
 
 /** The colours of one theme: the stops the lit cells run through, and the frame and empty cells. */
@@ -20,8 +23,8 @@ export interface MeterPalette {
 }
 
 /**
- * Each stop is saturated and at least 3:1 from what is behind the chat area's corner: the main area's surface (white,
- * or #262626 dark) and the body colour around it (test/web-meter.test.ts computes both for every cell). On a light
+ * Each stop is saturated and at least 3:1 from what is behind the meter, the composer's surface, and from the body
+ * colour around it (test/web-meter.test.ts computes both for every cell). On a light
  * page that rules out a bright yellow, so the middle of the light ramp is a deep gold. A straight green-to-red blend
  * passes through brown, which is why the ramp names the hues between.
  */
@@ -43,7 +46,7 @@ export function litCells(used: number, limit: number, cells = METER_CELLS): numb
 /**
  * The cell of the bar the compaction point falls in, counting from zero: the count at which the engine summarises
  * the conversation, as a share of the window. Undefined when there is no such point inside the window, and then the
- * bar has no notch. With the default settings it is the fifteenth cell (73% of the window), so in ordinary use the
+ * bar has no notch. With the default settings it is the eighth cell (73% of the window), so in ordinary use the
  * fill stops there and the red end is only reached when compaction cannot keep up.
  */
 export function compactionCell(compactAt: number | undefined, limit: number, cells = METER_CELLS): number | undefined {

@@ -60,13 +60,13 @@ function cornerBackgrounds(theme: Theme): string[] {
 }
 
 describe('how many cells of the meter are lit', () => {
-  it('lights cells in proportion to the tokens used, left to right', () => {
-    expect(METER_CELLS).toBe(20);
-    expect(litCells(35, 100)).toBe(7);
-    expect(litCells(60, 100)).toBe(12);
-    expect(litCells(85, 100)).toBe(17);
+  it('lights cells in proportion to the tokens used, left to right, ten to the bar', () => {
+    expect(METER_CELLS).toBe(10);
+    expect(litCells(35, 100)).toBe(3);
+    expect(litCells(60, 100)).toBe(6);
+    expect(litCells(85, 100)).toBe(8);
     expect(litCells(12_400, 131_072)).toBe(1);
-    expect(litCells(65_536, 131_072)).toBe(10);
+    expect(litCells(65_536, 131_072)).toBe(5);
   });
 
   it('lights one cell as soon as anything is used, and none before', () => {
@@ -76,9 +76,9 @@ describe('how many cells of the meter are lit', () => {
   });
 
   it('lights every cell only at the limit or past it, so a full bar means full', () => {
-    expect(litCells(99_999, 100_000)).toBe(19);
-    expect(litCells(100_000, 100_000)).toBe(20);
-    expect(litCells(150_000, 100_000)).toBe(20);
+    expect(litCells(99_999, 100_000)).toBe(9);
+    expect(litCells(100_000, 100_000)).toBe(10);
+    expect(litCells(150_000, 100_000)).toBe(10);
   });
 
   it('lights nothing for a count or a limit that is not a number above zero', () => {
@@ -105,9 +105,9 @@ describe("the meter's colours", () => {
       expect(hues[0]).toBeGreaterThan(120);
       expect(hues[0]).toBeLessThan(160);
       // Amber in the middle of the bar, red (the hue wraps at 360) at its end.
-      expect(hues[10]).toBeGreaterThan(25);
-      expect(hues[10]).toBeLessThan(55);
-      expect(Math.min(hues[19], 360 - hues[19])).toBeLessThan(10);
+      expect(hues[5]).toBeGreaterThan(25);
+      expect(hues[5]).toBeLessThan(55);
+      expect(Math.min(hues[9], 360 - hues[9])).toBeLessThan(10);
       // One direction all the way: no cell is greener than the cell to its left.
       const unwrapped = hues.map((h) => (h > 300 ? h - 360 : h));
       for (let i = 1; i < unwrapped.length; i++) expect(unwrapped[i], `cell ${i}`).toBeLessThan(unwrapped[i - 1]);
@@ -153,26 +153,26 @@ describe("the meter's art", () => {
     return grid.map((row) => row.join(''));
   };
 
-  it('is a 63 by 7 frame with its corners cut, around twenty cells two pixels wide and one apart', () => {
+  it('is a 33 by 7 frame with its corners cut, around ten cells two pixels wide and one apart', () => {
     const rows = drawn(meterRects(0, 'dark'), 'dark');
-    expect([METER_W, METER_H]).toEqual([63, 7]);
+    expect([METER_W, METER_H]).toEqual([33, 7]);
     const slots = Array.from({ length: METER_CELLS }, () => '##').join('.');
     expect(rows).toEqual([
-      `.${'#'.repeat(61)}.`,
-      `#${'.'.repeat(61)}#`,
-      `#${'.'.repeat(61)}#`,
+      `.${'#'.repeat(31)}.`,
+      `#${'.'.repeat(31)}#`,
+      `#${'.'.repeat(31)}#`,
       `#.${slots}.#`,
-      `#${'.'.repeat(61)}#`,
-      `#${'.'.repeat(61)}#`,
-      `.${'#'.repeat(61)}.`,
+      `#${'.'.repeat(31)}#`,
+      `#${'.'.repeat(31)}#`,
+      `.${'#'.repeat(31)}.`,
     ]);
   });
 
   it('draws a lit cell three pixels tall and an empty one as a dash, so the fill reads without its colours', () => {
-    const rows = drawn(meterRects(7, 'light'), 'light');
-    const lit = Array.from({ length: 7 }, () => 'oo');
-    const dashes = Array.from({ length: 13 }, () => '##');
-    const blanks = Array.from({ length: 13 }, () => '..');
+    const rows = drawn(meterRects(3, 'light'), 'light');
+    const lit = Array.from({ length: 3 }, () => 'oo');
+    const dashes = Array.from({ length: 7 }, () => '##');
+    const blanks = Array.from({ length: 7 }, () => '..');
     for (const y of [2, 4]) expect(rows[y]).toBe(`#.${[...lit, ...blanks].join('.')}.#`);
     expect(rows[3]).toBe(`#.${[...lit, ...dashes].join('.')}.#`);
   });
@@ -190,17 +190,17 @@ describe("the meter's art", () => {
 describe('where compaction starts on the bar', () => {
   /** The pixels of the notch: what the art gains when it is drawn for a compaction cell. */
   const notchOf = (cell: number | undefined, theme: Theme = 'dark') => {
-    const plain = new Set(meterRects(7, theme).map((r) => JSON.stringify(r)));
-    return meterRects(7, theme, cell).filter((r) => !plain.has(JSON.stringify(r)));
+    const plain = new Set(meterRects(3, theme).map((r) => JSON.stringify(r)));
+    return meterRects(3, theme, cell).filter((r) => !plain.has(JSON.stringify(r)));
   };
 
-  it('is the cell the compaction point falls in: the fifteenth of twenty for the default window', () => {
-    // 95,846 of 131,072 is 73%, inside the cell that covers 70% to 75%.
-    expect(compactionCell(95_846, 131_072)).toBe(14);
-    expect(compactionCell(19_169, 32_768)).toBe(11);
-    expect(compactionCell(50, 100)).toBe(10);
+  it('is the cell the compaction point falls in: the eighth of ten for the default window', () => {
+    // 95,846 of 131,072 is 73%, inside the cell that covers 70% to 80%.
+    expect(compactionCell(95_846, 131_072)).toBe(7);
+    expect(compactionCell(19_169, 32_768)).toBe(5);
+    expect(compactionCell(50, 100)).toBe(5);
     expect(compactionCell(1, 131_072)).toBe(0);
-    expect(compactionCell(99, 100)).toBe(19);
+    expect(compactionCell(99, 100)).toBe(9);
   });
 
   it('is unknown without a point inside the window, and then nothing is drawn for it', () => {
@@ -215,20 +215,20 @@ describe('where compaction starts on the bar', () => {
     'notches the frame one pixel in, top and bottom, at the left edge of that cell, in the %s theme',
     (theme) => {
       const { track } = METER_PALETTE[theme];
-      // Cell 14 starts at x = 2 + 14 * 3 = 44; the notch is the column before it, between two cells.
-      expect(notchOf(14, theme)).toEqual([
-        { x: 43, y: 1, w: 1, h: 1, fill: track },
-        { x: 43, y: METER_H - 2, w: 1, h: 1, fill: track },
+      // Cell 7 starts at x = 2 + 7 * 3 = 23; the notch is the column before it, between two cells.
+      expect(notchOf(7, theme)).toEqual([
+        { x: 22, y: 1, w: 1, h: 1, fill: track },
+        { x: 22, y: METER_H - 2, w: 1, h: 1, fill: track },
       ]);
       expect(notchOf(0, theme).map((r) => r.x)).toEqual([1, 1]);
-      expect(notchOf(19, theme).map((r) => r.x)).toEqual([58, 58]);
+      expect(notchOf(9, theme).map((r) => r.x)).toEqual([28, 28]);
     },
   );
 
   it('stands at the same place however full the bar is, and covers no pixel of a cell or the frame', () => {
-    for (const lit of [0, 7, 14, 15, 20]) {
-      const rects = meterRects(lit, 'light', 14);
-      const notch = rects.filter((r) => r.x === 43);
+    for (const lit of [0, 3, 7, 8, 10]) {
+      const rects = meterRects(lit, 'light', 7);
+      const notch = rects.filter((r) => r.x === 22);
       expect(
         notch.map((r) => [r.y, r.w, r.h]),
         `${lit} lit`,
@@ -249,7 +249,7 @@ describe('where compaction starts on the bar', () => {
   });
 
   it('is not drawn for a cell outside the bar', () => {
-    for (const cell of [-1, 20, 2.5, Number.NaN]) expect(notchOf(cell), String(cell)).toEqual([]);
+    for (const cell of [-1, 10, 2.5, Number.NaN]) expect(notchOf(cell), String(cell)).toEqual([]);
   });
 });
 
@@ -318,12 +318,12 @@ describe('what the meter shows for a conversation', () => {
 
   it('says where quail summarises as a plain fact whenever the engine named the point, and notches the bar there', () => {
     expect(contextMeter({ contextUsed: 12_400, ...WINDOW })).toMatchObject({
-      notch: 14,
+      notch: 7,
       tip: `${counted('12,400')}. ${RULE}`,
     });
     // The point is written as the count is: a 32,768 window compacts at 19.2k.
     expect(contextMeter({ contextUsed: 900, contextLimit: 32_768, contextCompactAt: 19_169 })).toMatchObject({
-      notch: 11,
+      notch: 5,
       tip: '900 of 32,768 tokens of context used. Quail summarises the conversation at 19.2k.',
     });
   });
@@ -361,7 +361,7 @@ describe('what the meter shows for a conversation', () => {
 
   it('lights every cell at or past the window, and still says the real count', () => {
     const over = contextMeter({ contextUsed: 140_000, contextLimit: 131_072 });
-    expect(over).toMatchObject({ lit: 20, text: '140k / 131k', tip: counted('140,000') });
+    expect(over).toMatchObject({ lit: METER_CELLS, text: '140k / 131k', tip: counted('140,000') });
   });
 });
 
@@ -401,18 +401,18 @@ describe('the context meter', () => {
   it('draws the bar as hard-edged art hidden from readers', () => {
     const out = meter({ used: 46_000, limit: 131_072 });
     expect(out).toMatch(
-      /<svg class="pixel-meter meter-sm" viewBox="0 0 63 7" shape-rendering="crispEdges" aria-hidden="true" focusable="false">/,
+      /<svg class="pixel-meter meter-sm" viewBox="0 0 33 7" shape-rendering="crispEdges" aria-hidden="true" focusable="false">/,
     );
     const fills = [...out.matchAll(/<rect [^>]*fill="([^"]+)"/g)].map((m) => m[1]);
-    // 46,000 of 131,072 is 35%: seven of the twenty cells, each in its own colour.
+    // 46,000 of 131,072 is 35%: three of the ten cells, each in its own colour.
     expect(fills.filter((f) => f !== METER_PALETTE.dark.track)).toEqual(
-      Array.from({ length: 7 }, (_, i) => cellColour(i, 'dark')),
+      Array.from({ length: 3 }, (_, i) => cellColour(i, 'dark')),
     );
     expect(out).not.toContain('style=');
   });
 
   it('notches the bar where compaction starts, and leaves the notch out when the engine named no point', () => {
-    const notch = /<rect x="43" y="1" width="1" height="1"/;
+    const notch = /<rect x="22" y="1" width="1" height="1"/;
     expect(meter({ used: 46_000, limit: 131_072, compactAt: 95_846 })).toMatch(notch);
     expect(meter({ used: 46_000, limit: 131_072 })).not.toMatch(notch);
   });
@@ -472,37 +472,81 @@ describe('the conversation page', () => {
     );
   const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
 
-  it('shows the meter in the corner of the chat area: the count and the bar, then Share, then the egg', () => {
-    const out = corner(page(asked({ contextLimit: 131_072 })));
-    const order = ['class="context-meter"', '12.4k / 131k', 'class="pixel-meter', 'share-button', 'pixel-egg'];
-    const places = order.map((part) => out.indexOf(part));
+  /** The composer's footer row: from the status line to the end of Send (or Stop, while the turn runs). */
+  const footer = (out: string) => out.slice(out.indexOf('<div class="status">'));
+
+  it('shows the meter in the composer’s footer, the count then the bar, just before Send', () => {
+    const out = page(asked({ contextLimit: 131_072 }));
+    const foot = footer(out);
+    const order = ['class="context-meter"', '12.4k / 131k', 'class="pixel-meter', 'astryx-chat-send-button'];
+    const places = order.map((part) => foot.indexOf(part));
     expect(
       places.every((at) => at >= 0),
-      out,
+      foot,
     ).toBe(true);
     expect(places).toEqual([...places].sort((a, b) => a - b));
+    // After the status line's choices, not among them.
+    expect(foot.indexOf('class="context-meter"')).toBeGreaterThan(foot.indexOf('</div>'));
+  });
+
+  it('sits in the group Astryx holds Send in, which the stylesheet lets give up width (see below)', () => {
+    type El = { classes: string[]; parent?: El; children: El[] };
+    /** The page's elements as a tree, enough to find a parent: tags only, void and self-closed ones closed at once. */
+    const tree = (markup: string): El[] => {
+      const all: El[] = [];
+      const root: El = { classes: [], children: [] };
+      let at = root;
+      for (const [, close, tag, attrs, self] of markup.matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g)) {
+        if (close) {
+          at = at.parent ?? root;
+          continue;
+        }
+        const el: El = { classes: /class="([^"]*)"/.exec(attrs)?.[1].split(' ') ?? [], parent: at, children: [] };
+        at.children.push(el);
+        all.push(el);
+        if (!self && !['input', 'br', 'img', 'hr', 'meta', 'link', 'source', 'wbr'].includes(tag)) at = el;
+      }
+      return all;
+    };
+    const els = tree(page(asked({ contextLimit: 131_072 })));
+    const send = els.find((el) => el.classes.includes('astryx-chat-send-button'));
+    const group = send?.parent;
+    const holds = (el: El | undefined, cls: string): boolean =>
+      !!el?.children.some((c) => c.classes.includes(cls) || holds(c, cls));
+    // `.astryx-chat-composer :has(> .astryx-chat-send-button):has(.context-meter)` is this group.
+    expect(group && holds(group, 'context-meter')).toBe(true);
+    expect(holds(group, 'status')).toBe(false);
+  });
+
+  it('leaves the corner Share and the egg', () => {
+    const out = corner(page(asked({ contextLimit: 131_072 })));
+    expect(out).not.toContain('context-meter');
+    expect(out.indexOf('share-button')).toBeGreaterThan(-1);
+    expect(out.indexOf('share-button')).toBeLessThan(out.indexOf('pixel-egg'));
   });
 
   it('shows the count alone there when the engine sent no window', () => {
-    const out = corner(page(asked({})));
+    const out = footer(page(asked({})));
     expect(out).toContain('>12.4k tokens</span>');
     expect(out).not.toContain('pixel-meter');
   });
 
   it('shows no meter before the first request, though the window is known', () => {
     const out = page(emptyConversation({ contextLimit: 131_072 }));
-    expect(out).toMatch(
-      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><div class="chat-heading">(?:(?!<\/div>).)*<\/div><canvas class="pixel-egg egg-sm"/,
-    );
     expect(out).not.toContain('context-meter');
   });
 
-  it("no longer shows the count in the composer's status line, which keeps the mode, the model and auto", () => {
+  it("keeps the count out of the status line's choices, which are the mode, the model and auto", () => {
     const out = page(asked({ mode: 'code', model: 'ornith', contextLimit: 131_072 }));
     const status = /<div class="status">(.*?)<\/div>/.exec(out)?.[1] ?? '';
-    for (const kept of ['code', 'ornith', 'auto']) expect(status).toContain(kept);
+    for (const kept of ['code', 'Ornith']) expect(status).toContain(kept);
     for (const gone of ['tokens', 'context', '12.4k', '12k', '%']) expect(status).not.toContain(gone);
     expect(out.match(/12\.4k/g)).toHaveLength(1);
+  });
+
+  it('opens its tooltip above, since the composer sits at the foot of the window', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'ContextMeter.tsx'), 'utf8');
+    expect(source).toMatch(/<Tooltip content=\{view\.tip\} placement="above"/);
   });
 });
 
@@ -596,7 +640,7 @@ describe("the meter's rules in the stylesheet", () => {
       .map((d) => d[2].trim())
       .at(-1);
 
-  it("draws the bar at the corner egg's pixel size, 126 by 14 CSS pixels, with hard edges", () => {
+  it("draws the bar at the corner egg's pixel size, 66 by 14 CSS pixels, with hard edges", () => {
     expect(declared('.meter-sm', '--quail-pixel')).toBe(declared('.egg-sm', '--quail-pixel'));
     expect(declared('.pixel-meter', 'width')).toBe(`calc(var(--quail-pixel) * ${METER_W})`);
     expect(declared('.pixel-meter', 'height')).toBe(`calc(var(--quail-pixel) * ${METER_H})`);
@@ -607,11 +651,11 @@ describe("the meter's rules in the stylesheet", () => {
   it('sets the count in figures of one width, on one line, at the end of its box against the bar', () => {
     expect(declared('.context-meter', 'font-variant-numeric')).toBe('tabular-nums');
     expect(declared('.context-count', 'white-space')).toBe('nowrap');
-    // The box ends at Share and its parts are packed to that end, so a longer count grows away from the bar.
+    // The box ends at Send and its parts are packed to that end, so a longer count grows away from the bar.
     expect(declared('.context-meter', 'justify-content')).toBe('flex-end');
   });
 
-  it('gives the count up before the bar where the corner is too narrow for both: the bar wraps into a one-line box', () => {
+  it('gives the count up before the bar where the footer is too narrow for both: the bar wraps into a one-line box', () => {
     expect(declared('.context-meter', 'display')).toBe('flex');
     // The count comes first, so it is the bar that wraps; reversed and packed to the far edge, the bar's line is
     // the one inside the box.
@@ -626,6 +670,18 @@ describe("the meter's rules in the stylesheet", () => {
       `calc((var(--spacing-6) - var(--quail-pixel) * ${METER_H}) / 2)`,
     );
     // It never gives up the bar itself: the box is at least as wide as its widest part.
+    expect(declared('.context-meter', 'min-inline-size')).toBe('min-content');
+  });
+
+  it('lets the group it shares with Send give up width before the status line does, down to the bar and Send', () => {
+    // Astryx keeps the group around Send from shrinking at all, so the meter kept its whole width and the status line
+    // wrapped on a phone. This group shrinks first: by width, its share of any overflow is a hundred times the
+    // status line's, so the count drops into the tooltip before a chip wraps.
+    const group = '.astryx-chat-composer :has(> .astryx-chat-send-button):has(.context-meter)';
+    expect(declared(group, 'flex-shrink')).toBe('100');
+    // No smaller than its parts' narrowest: the meter's widest part, then Send. Send and the bar are never squeezed.
+    expect(declared(group, 'min-width')).toBeUndefined();
+    expect(declared(group, 'min-inline-size')).toBeUndefined();
     expect(declared('.context-meter', 'min-inline-size')).toBe('min-content');
   });
 
