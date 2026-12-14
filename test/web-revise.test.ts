@@ -45,9 +45,10 @@ const at = (blocks: Block[], id: string) => blocks.find((b) => b.id === id) as E
 const names = (offers: { action: string }[]) => offers.map((o) => o.action);
 
 describe('which revisions a message offers', () => {
-  it("offers Edit and Delete under each of the owner's numbered messages, and Retry under the last", () => {
+  it("offers Edit and Delete under each of the owner's numbered messages, and leaves Retry to the answer", () => {
     expect(names(revisionsFor(at(TWO, 'u1'), TWO, IDLE))).toEqual(['edit', 'delete']);
-    expect(names(revisionsFor(at(TWO, 'u2'), TWO, IDLE))).toEqual(['edit', 'retry', 'delete']);
+    // Edit is how to change what was asked; Retry is under the answer it would replace.
+    expect(names(revisionsFor(at(TWO, 'u2'), TWO, IDLE))).toEqual(['edit', 'delete']);
     expect(revisionsFor(at(TWO, 'u1'), TWO, IDLE).every((o) => o.turn === 1)).toBe(true);
     expect(revisionsFor(at(TWO, 'u2'), TWO, IDLE).every((o) => o.turn === 2)).toBe(true);
   });
@@ -57,6 +58,40 @@ describe('which revisions a message offers', () => {
     expect(revisionsFor(at(TWO, 'a1'), TWO, IDLE)).toEqual([]);
     // An earlier reply in the same turn is not the answer.
     expect(revisionsFor(at(TWO, 'a2a'), TWO, IDLE)).toEqual([]);
+  });
+
+  it('offers Retry under the newest message when its turn has no answer to carry it (it failed or was declined)', () => {
+    const unanswered = [...TWO.slice(0, 2), user('u2', 't2', 'Now add a test', 2), answer('a2', 't2', '  ')];
+    expect(names(revisionsFor(at(unanswered, 'u2'), unanswered, IDLE))).toEqual(['edit', 'retry', 'delete']);
+    expect(revisionsFor(at(unanswered, 'a1'), unanswered, IDLE)).toEqual([]);
+  });
+
+  it('offers Retry under the answer that has the full row, not an aside after it that has Copy alone', () => {
+    const called = (id: string, text: string, call: string): Block => ({
+      ...(answer(id, 't1', text) as Extract<Block, { kind: 'assistant' }>),
+      toolCalls: [call],
+    });
+    const ran = (id: string, name: string): Block => ({
+      id,
+      kind: 'tool',
+      turnId: 't1',
+      callId: id,
+      name,
+      label: 'src/parser.ts',
+      state: 'done',
+    });
+    // The answer called a tool; then an aside called another; then the reply after it was empty.
+    const blocks: Block[] = [
+      user('u1', 't1', 'Why does the parser drop the last token?', 1),
+      called('a1', 'It stops one short:\n\n- the loop bound is off by one\n- the tail is never flushed', 'read_file'),
+      ran('c1', 'read_file'),
+      called('a2', 'Let me also check.', 'grep'),
+      ran('c2', 'grep'),
+      answer('a3', 't1', ''),
+    ];
+    expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['edit', 'delete']);
+    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry']);
+    expect(revisionsFor(at(blocks, 'a2'), blocks, IDLE)).toEqual([]);
   });
 
   it('offers nothing for a message with no number: one still running, blocked by a hook, or a shell run', () => {
@@ -69,20 +104,17 @@ describe('which revisions a message offers', () => {
 
   it('leaves Edit off a message with no words (images only): an edit needs text', () => {
     const blocks = [user('u1', 't1', '  ', 1), answer('a1', 't1', 'A cat.')];
-    expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['retry', 'delete']);
+    expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['delete']);
   });
 
   it('names each button for what it does', () => {
-    expect(revisionsFor(at(TWO, 'u2'), TWO, IDLE).map((o) => o.label)).toEqual([
-      'Edit message',
-      'Retry',
-      'Delete message',
-    ]);
+    expect(revisionsFor(at(TWO, 'u2'), TWO, IDLE).map((o) => o.label)).toEqual(['Edit message', 'Delete message']);
+    expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE).map((o) => o.label)).toEqual(['Retry']);
   });
 
   it('keeps the buttons while quail works, each disabled with the reason', () => {
     const busy = revisionsFor(at(TWO, 'u2'), TWO, { busy: true, pending: false });
-    expect(names(busy)).toEqual(['edit', 'retry', 'delete']);
+    expect(names(busy)).toEqual(['edit', 'delete']);
     expect(busy.every((o) => o.reason === REVISE_WHILE_BUSY)).toBe(true);
     const pending = revisionsFor(at(TWO, 'a2'), TWO, { busy: false, pending: true });
     expect(pending.map((o) => o.reason)).toEqual([REVISE_PENDING]);

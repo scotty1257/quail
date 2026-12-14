@@ -54,20 +54,24 @@ type Message = Extract<Block, { kind: 'user' | 'assistant' }>;
 const message = (id: string) => BLOCKS.find((b) => b.id === id) as Message;
 
 describe('the revision buttons under a message', () => {
-  it("draws Edit, Retry and Delete after Copy under the owner's last message, each small and named", () => {
+  it("draws Edit and Delete after Copy under the owner's last message, each small and named; Retry under the answer", () => {
     const acted: string[] = [];
     const actions = revisionActions(revisionsFor(message('u2'), BLOCKS, { busy: false, pending: false }), (o) =>
       acted.push(`${o.action}:${o.turn}`),
     );
     const html = renderToStaticMarkup(createElement(MessageActions, { side: 'user', copy: 'Add a test', actions }));
     const labels = [...html.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
-    expect(labels).toEqual(['Copy message', 'Edit message', 'Retry', 'Delete message']);
+    expect(labels).toEqual(['Copy message', 'Edit message', 'Delete message']);
     expect(html).toContain('data-tooltip="Edit message"');
     expect(html).not.toContain('aria-disabled');
     press('Edit message');
-    press('Retry');
     press('Delete message');
-    expect(acted).toEqual(['edit:2', 'retry:2', 'delete:2']);
+    const retry = revisionActions(revisionsFor(message('a2'), BLOCKS, { busy: false, pending: false }), (o) =>
+      acted.push(`${o.action}:${o.turn}`),
+    );
+    renderToStaticMarkup(createElement(MessageActions, { side: 'assistant', copy: 'Added.', actions: retry }));
+    press('Retry');
+    expect(acted).toEqual(['edit:2', 'delete:2', 'retry:2']);
   });
 
   it('hands focus to a button marked to take it, and to no other', () => {
@@ -102,7 +106,7 @@ describe('the revision buttons under a message', () => {
     expect(rows.map(named)).toEqual([
       ['Copy message', 'Edit message', 'Delete message'],
       ['Copy message'],
-      ['Copy message', 'Edit message', 'Retry', 'Delete message'],
+      ['Copy message', 'Edit message', 'Delete message'],
       ['Copy message', 'Retry'],
     ]);
   });

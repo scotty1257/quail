@@ -1,5 +1,6 @@
 import type { Block } from '../../src/interaction/blocks';
 import { routeInput } from '../../src/interaction/input';
+import { asideIds } from './activity';
 
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
@@ -66,8 +67,22 @@ function lastNumbered(blocks: Block[]): { id: string; turn: number; turnId: stri
 }
 
 /**
+ * The answer of the newest turn that carries Retry: its last reply with words that is not an aside before a tool call
+ * (see asideIds), as statsAnswers chooses the answer whose row carries the stats. An aside's row has Copy alone, so
+ * Retry there would never be drawn.
+ */
+function newestAnswer(blocks: Block[], turnId: string | undefined): Block | undefined {
+  if (turnId === undefined) return undefined;
+  const turn = blocks.filter((b) => b.turnId === turnId);
+  const asides = asideIds(turn);
+  return turn.findLast((b) => b.kind === 'assistant' && b.text.trim() !== '' && !asides.has(b.id));
+}
+
+/**
  * The revisions a message offers, in the order its row draws them. Under the owner's message: Edit (when it has
- * words), Retry (when it is the newest), Delete. Under quail's last answer to the newest message: Retry. A message
+ * words), Delete. Under quail's last answer to the newest message: Retry, which redoes that answer; Edit is the way to
+ * change what was asked. Only when the newest turn has no answer to carry it (it failed or was declined before quail
+ * said anything) is Retry under the newest message, between Edit and Delete. A message
  * gets them only once the engine has numbered it (turn.ended), as the terminal's /edit and /delete count; one still
  * running, blocked by a hook or run with `!` has none.
  *
@@ -88,17 +103,18 @@ export function revisionsFor(
     ...(reason ? { reason } : {}),
   });
   const last = lastNumbered(blocks);
+  const answer = newestAnswer(blocks, last?.turnId);
+  const answered = answer !== undefined;
   if (message.kind === 'user') {
     const turn = message.turn;
     if (turn === undefined) return [];
     const actions: Revision[] = [];
     if (message.text.trim() !== '') actions.push('edit');
-    if (last?.turn === turn) actions.push('retry');
+    if (last?.turn === turn && !answered) actions.push('retry');
     actions.push('delete');
     return actions.map((action) => offer(action, turn));
   }
   if (!last || message.turnId !== last.turnId) return [];
-  const answer = blocks.findLast((b) => b.kind === 'assistant' && b.text.trim() !== '');
   return answer?.id === message.id ? [offer('retry', last.turn)] : [];
 }
 

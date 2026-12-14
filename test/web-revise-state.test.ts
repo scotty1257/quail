@@ -389,7 +389,7 @@ describe('the revisions hook', () => {
     question(d.row('u2')[0]).onCancel();
     await tick();
     expect(d.requests).toEqual([]);
-    expect(d.row('u2').map((a) => a.id)).toEqual(['edit', 'retry', 'delete']);
+    expect(d.row('u2').map((a) => a.id)).toEqual(['edit', 'delete']);
   });
 
   it('keeps the Delete question on the message it was asked about: a message that took its number gets none', () => {
@@ -425,7 +425,7 @@ describe('the revisions hook', () => {
   it('refuses an edit sent while a Retry is unanswered', async () => {
     const d = drive(TWO, { hold: true });
     d.press('u1', 'edit');
-    d.press('u2', 'retry');
+    d.press('a2', 'retry');
     await tick();
     await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(REVISE_PENDING);
     expect(d.requests.map(([, p]) => (p as { action: string }).action)).toEqual(['retry']);
@@ -458,7 +458,7 @@ describe('the revisions hook', () => {
 
   it("retries at once and says the engine's refusal", async () => {
     const d = drive(TWO, { refuse: "Didn't retry: src/a.ts changed outside quail." });
-    d.press('u2', 'retry');
+    d.press('a2', 'retry');
     await tick();
     expect(d.requests).toEqual([['session.revise', { sessionId: 's1', action: 'retry', turn: 2 }]]);
     expect(d.errors).toEqual(["Didn't retry: src/a.ts changed outside quail."]);
@@ -504,7 +504,7 @@ describe('the revisions hook', () => {
       rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
       sentImages('s1', TWO);
       const d = drive(TWO, resetFirst);
-      d.press('u2', 'retry');
+      d.press('a2', 'retry');
       await tick();
       expect(sentAgain('Now add a test')).toEqual(['TEST']);
     });
@@ -515,7 +515,7 @@ describe('the revisions hook', () => {
       sentImages('s1', TWO);
       // Another device's delete resets the transcript and its "Now add a test" starts before the retry lands.
       const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
-      d.press('u2', 'retry');
+      d.press('a2', 'retry');
       expect(sentAgain('Now add a test')).toBeUndefined();
       await tick();
       expect(d.errors).toEqual(['quail is still working.']);
@@ -527,7 +527,7 @@ describe('the revisions hook', () => {
       rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });
       sentImages('s1', TWO);
       const d = drive();
-      d.press('u2', 'retry');
+      d.press('a2', 'retry');
       await tick();
       expect(afterReset('Now add a test')).toBeUndefined();
     });
