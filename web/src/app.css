@@ -1854,6 +1854,27 @@ button.row-title:disabled {
   gap: var(--spacing-1);
 }
 
+/*
+ * A row's ⋯ shows while the row is pointed at or has the keyboard's focus, and while its menu is open, so the list
+ * reads as titles rather than a column of buttons. Hidden, it keeps its room, so no title moves, and the keyboard
+ * still reaches it (its focus shows it). A touch screen has no hover to find it with, so there it always shows.
+ */
+.session-more {
+  transition: opacity var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .session-row:not(:hover, :has(:focus-visible)) .session-more:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-more {
+    transition: none;
+  }
+}
+
 /* A phone (the shell's own narrow layout, which the page marks with data-narrow): the text keeps most of the row. */
 .session-days[data-narrow] .session-row {
   gap: var(--spacing-2);

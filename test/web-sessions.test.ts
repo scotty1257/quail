@@ -873,6 +873,10 @@ describe('a row', () => {
     });
   });
 
+  it('marks its ⋯ button, which shows while the row is pointed at or has the keyboard', () => {
+    expect(item()).toMatch(/<button[^>]*class="[^"]*\bsession-more\b[^"]*"[^>]*aria-label="More for Fix the parser"/);
+  });
+
   it('has no trash can of its own: Delete is in its menu', () => {
     expect(item()).not.toMatch(/aria-label="Delete Fix the parser"/);
   });
@@ -951,6 +955,20 @@ describe("the page's styles", () => {
     // The checkbox stays on the title's line.
     expect(lead).toMatch(/align-items:\s*flex-start/);
     expect(rule('.session-row:hover')).toMatch(/background-color:\s*var\(--color-overlay-hover\)/);
+  });
+
+  it("shows a row's ⋯ only while the row is pointed at, has the keyboard, or has its menu open; always on a touch screen", () => {
+    const hover = css.match(/@media \(hover: hover\) \{([^{}]*)\{([^}]*)\}\s*\}/g) ?? [];
+    const hiding = hover.find((block) => block.includes('.session-more'));
+    expect(hiding).toBeDefined();
+    expect(hiding).toContain(
+      '.session-row:not(:hover, :has(:focus-visible)) .session-more:not([aria-expanded="true"])',
+    );
+    expect(hiding).toMatch(/opacity:\s*0/);
+    // It fades, and holds still under Reduce Motion.
+    expect(rule('.session-more')).toMatch(/transition:\s*opacity var\(--duration-fast\)/);
+    const still = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\.session-more\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(still).toMatch(/transition:\s*none/);
   });
 
   it('marks a ticked row and cuts a long description at two lines', () => {

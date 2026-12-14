@@ -364,6 +364,8 @@ export const SessionItem = memo(function SessionItem({
             })}
             renderTrigger={(trigger) => (
               <IconButton
+                // Shown while the row is pointed at or has the keyboard (app.css).
+                className="session-more"
                 variant="ghost"
                 size="sm"
                 label={`More for ${name}`}
