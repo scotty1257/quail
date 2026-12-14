@@ -76,6 +76,12 @@ export class Connection {
   private epoch = 0;
   /** The engine's version, from the last ready frame. */
   engineVersion?: string;
+  /**
+   * What the engine offers, from the last ready frame; empty before one came. Set before the 'ready' state is heard,
+   * so a listener that reads it then sees this engine's list. The page hides what needs a capability the engine left
+   * out (`voice`: speech in and out).
+   */
+  capabilities: readonly string[] = [];
   private readonly pending = new Map<
     string,
     { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }
@@ -178,6 +184,11 @@ export class Connection {
     });
   }
 
+  /** Whether the engine this page last heard from offers `capability`. */
+  offers(capability: string): boolean {
+    return this.capabilities.includes(capability);
+  }
+
   onEvent(fn: (frame: EventFrame) => void): () => void {
     this.eventListeners.add(fn);
     return () => this.eventListeners.delete(fn);
@@ -248,6 +259,7 @@ export class Connection {
     }
     if (frame.kind === 'ready') {
       this.engineVersion = frame.engine.version;
+      this.capabilities = Array.isArray(frame.capabilities) ? frame.capabilities : [];
       this.ready();
       return;
     }
