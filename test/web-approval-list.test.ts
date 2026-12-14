@@ -416,7 +416,7 @@ describe('an answer given here', () => {
     await p.fire(folding, 'animationend');
     expect(p.folding()).toBeNull();
     expect(p.options()).toHaveLength(0);
-    expect(p.answered()).toBe('Declined');
+    expect(p.answered()).toBe('✗ Declined');
   });
 
   it('takes a fold cut short (Reduce Motion turned on mid-fold) as one that ended', async () => {
@@ -430,7 +430,7 @@ describe('an answer given here', () => {
     if (!folding) throw new Error('not folding');
     await p.fire(folding, 'animationcancel');
     expect(p.folding()).toBeNull();
-    expect(p.answered()).toBe('Declined');
+    expect(p.answered()).toBe('✗ Declined');
   });
 
   it('keeps the fold shut, with no answered line, until the engine has the answer', async () => {
@@ -447,7 +447,7 @@ describe('an answer given here', () => {
     expect(p.answered()).toBeUndefined();
     await p.render(approval({ answer: 'yes' }));
     expect(p.folding()).toBeNull();
-    expect(p.answered()).toBe('Allowed');
+    expect(p.answered()).toBe('✓ Allowed');
   });
 
   it('brings the answers back, live, when the answer is lost after the fold has shut', async () => {
@@ -478,13 +478,13 @@ describe('an answer given here', () => {
     expect(p.folding()?.hasAttribute('inert')).toBe(true);
     await p.render(approval({ answer: 'yes' }));
     expect(p.folding()).toBeNull();
-    expect(p.answered()).toBe('Allowed');
+    expect(p.answered()).toBe('✓ Allowed');
   });
 
   it('answered elsewhere, shows the answer with no blink', async () => {
     const p = await page(approval());
     await p.render(approval({ answer: 'yes' }));
     expect(p.folding()).toBeNull();
-    expect(p.answered()).toBe('Allowed');
+    expect(p.answered()).toBe('✓ Allowed');
   });
 });

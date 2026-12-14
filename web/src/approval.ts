@@ -157,6 +157,16 @@ export function answeredText(answer: string): string {
 }
 
 /**
+ * The mark before an answered approval's outcome: ✓ when the call went ahead (as asked or edited), ✗ when it didn't
+ * (declined, with or without a note, or timed out). None for an answer the page doesn't know.
+ */
+export function answeredMark(answer: string): '✓' | '✗' | undefined {
+  if (['yes', 'always', 'project', 'edit'].includes(answer)) return '✓';
+  if (['no', 'feedback', 'expired'].includes(answer)) return '✗';
+  return undefined;
+}
+
+/**
  * The error to show when decision.answer fails, or undefined when it failed only because the approval was answered
  * meanwhile (another tab, the Mac, a timeout): that frame has already turned the buttons into the answer.
  */

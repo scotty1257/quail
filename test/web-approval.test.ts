@@ -227,6 +227,20 @@ describe('the approval card', () => {
     expect(approvalKey(allow, block)).toBe('yes');
   });
 
+  it('marks an answered card’s outcome, and draws its edge as answered only once the answer shows', () => {
+    const allowed = card(approval({ answer: 'always' }));
+    expect(allowed).toMatch(/class="[^"]*\bapproval risk-exec\b[^"]*"[^>]*data-answered=""/);
+    expect(allowed).toMatch(
+      /<p class="approval-answer"><span aria-hidden="true">✓ <\/span>Allowed for this session<\/p>/,
+    );
+    for (const answer of ['no', 'feedback', 'expired']) {
+      expect(card(approval({ answer })), answer).toContain('<span aria-hidden="true">✗ </span>');
+    }
+    expect(card(approval({ answer: 'edit' }))).toContain('✓ </span>Allowed after an edit');
+    // A card that waits keeps its risk edge.
+    expect(card(approval())).not.toContain('data-answered');
+  });
+
   it('an approval answered in another tab shows as answered', () => {
     let state = emptyConversation();
     const frames = [

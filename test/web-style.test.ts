@@ -747,6 +747,18 @@ describe('the browser stylesheet', () => {
     for (const theme of THEMES) expect(token('quail-risk-network')[theme]).not.toBe(token('quail-risk-write')[theme]);
   });
 
+  it('edges an answered approval in the line colour, its outcome in muted type: the risk colour is for one that waits', () => {
+    expect(declared('.approval[data-answered]', 'box-shadow')).toBe(
+      'inset 0 0 0 var(--quail-risk-edge) var(--color-border)',
+    );
+    // As specific as a risk rule and after every one of them, so it wins whatever the risk.
+    const at = (selector: string) => rulesOf(CSS).findIndex((r) => r.at.length === 0 && r.selectors.includes(selector));
+    for (const risk of ['network', 'write', 'exec']) {
+      expect(at('.approval[data-answered]'), risk).toBeGreaterThan(at(`.approval.risk-${risk}`));
+    }
+    expect(declaredAtTop('.approval-answer', 'color')).toBe('var(--color-text-secondary)');
+  });
+
   it('mixes the hover from the ink token, not a copy of its value', () => {
     expect(themeValue('color-overlay-hover')).toBe('color-mix(in srgb, var(--color-text-primary) 6%, transparent)');
   });

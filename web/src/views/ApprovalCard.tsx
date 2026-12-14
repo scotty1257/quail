@@ -14,6 +14,7 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import {
   type ApprovalButton,
+  answeredMark,
   answeredText,
   approvalButtons,
   approvalKey,
@@ -156,7 +157,13 @@ export function ApprovalCard({
   const settled = !waiting && (mine === undefined || mine.folded);
 
   return (
-    <Card className={`approval risk-${block.risk}`} role="region" aria-label={`Approve ${block.tool}`}>
+    // Answered, the edge goes from the risk's colour to the line's (data-answered): the risk colour asks for attention.
+    <Card
+      className={`approval risk-${block.risk}`}
+      data-answered={settled ? '' : undefined}
+      role="region"
+      aria-label={`Approve ${block.tool}`}
+    >
       <p className="approval-what" id={whatId}>
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>
@@ -166,7 +173,7 @@ export function ApprovalCard({
       </Text>
       {block.preview && <pre className="approval-preview">{block.preview}</pre>}
       {settled ? (
-        <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
+        <AnsweredLine answer={block.answer ?? ''} />
       ) : (
         <div
           ref={watchFold}
@@ -209,6 +216,17 @@ export function ApprovalCard({
         </div>
       )}
     </Card>
+  );
+}
+
+/** How the approval was answered, after its mark (✓ or ✗), which a screen reader skips: the words say it. */
+function AnsweredLine({ answer }: { answer: string }): ReactNode {
+  const mark = answeredMark(answer);
+  return (
+    <p className="approval-answer">
+      {mark && <span aria-hidden="true">{`${mark} `}</span>}
+      {answeredText(answer)}
+    </p>
   );
 }
 
