@@ -2421,10 +2421,6 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-.thinking-title .twinkle {
-  color: var(--color-text-secondary);
-}
-
 /*
  * The thought itself, in muted text in the rows' small type on Astryx's line for that size: unset, it took the
  * Collapsible's body size, larger than its own title and nearly the answer's. Its own indent is for the lone thought

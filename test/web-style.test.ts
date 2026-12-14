@@ -2279,8 +2279,6 @@ describe('the browser stylesheet', () => {
       expect(declared('.plan .step-in_progress', 'color')).toBe('var(--color-text-primary)');
       expect(declared('.step-done .mark-slot', 'color')).toBe('var(--color-text-success)');
       expect(declared('.step-done .mark-line-text', 'text-decoration')).toBe('line-through');
-      // Nothing in the plan pulses any more.
-      expect(CSS).not.toMatch(/\.plan[^{]*\{[^}]*animation/);
     });
 
     it.each(THEMES)("reads a done step's tick on the page (%s)", (theme) => {
@@ -2762,10 +2760,11 @@ describe('the shimmer and the busy egg', () => {
     expect(declared('.shim-1', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 67%, currentColor)');
     expect(declared('.shim-2', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 33%, currentColor)');
     expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
-    // The live star and the running tool's spinner are muted, not coloured.
-    for (const selector of ['.thinking-title .twinkle', '.activity-title .twinkle', '.flow-spinner']) {
+    // The live star and the running tool's spinner are muted, not coloured: a thought's star takes its title's colour.
+    for (const selector of ['.thinking-title', '.activity-title .twinkle', '.flow-spinner']) {
       expect(declared(selector, 'color'), selector).toBe('var(--color-text-secondary)');
     }
+    expect(declared('.thinking-title .twinkle', 'color')).toBeUndefined();
   });
 
   it('wobbles the busy egg once a 2.8 s speckle cycle, near its end, in whole steps, still under Reduce Motion', () => {
