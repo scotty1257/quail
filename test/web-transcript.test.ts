@@ -665,12 +665,30 @@ describe('tool rows, plan steps and thinking', () => {
     expect(done).toContain('aria-expanded="false"');
   });
 
-  it('draws notices, compaction and escalation as system messages and the owner as a purple bubble', () => {
-    const out = render([FIXTURES.user, FIXTURES.notice, FIXTURES.compaction, FIXTURES.escalation]);
-    expect(count(out, 'astryx-chat-system-message')).toBe(3);
+  it('draws the owner as a purple bubble and quail as an assistant message', () => {
+    const out = render([FIXTURES.user]);
     expect(out).toContain('data-sender="user"');
     expect(out).toMatch(/class="astryx-chat-message-bubble[^"]*user-bubble"/);
     expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
+  });
+
+  /** A system line as the transcript draws it: on the rows' grid, its mark in the mark slot. */
+  const line = (tone: string, mark: string, text: string) =>
+    `<p class="mark-line system-line system-line-${tone}"><span class="chevron-slot" aria-hidden="true"></span>` +
+    `<span class="mark-slot" aria-hidden="true">${mark}</span><span class="mark-line-text">${text}</span></p>`;
+
+  it('draws a notice as the terminal does, a warning line with its ▲, not a centred system message', () => {
+    // Centred and grey, "the reply hit the token limit, so it wasn't run" looked like "Remembered 2 things".
+    const out = render([FIXTURES.notice]);
+    expect(out).not.toContain('astryx-chat-system-message');
+    expect(out).toContain(line('warn', '▲', 'Remembered 2 things about you.'));
+  });
+
+  it("draws compaction and a switch of model as quiet lines with the terminal's info mark", () => {
+    const out = render([FIXTURES.compaction, FIXTURES.escalation]);
+    expect(out).not.toContain('astryx-chat-system-message');
+    expect(out).toContain(line('info', '·', 'Summarised the earlier conversation. The context was 87% full.'));
+    expect(out).toContain(line('info', '·', 'Switched from small to big: two failed edits.'));
   });
 
   it('says how full the context was before a compaction as a share, as the terminal does', () => {

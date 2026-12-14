@@ -1,4 +1,4 @@
-import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
+import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { ChevronRight } from 'lucide-react';
@@ -665,20 +665,41 @@ function BlockView({
         </ul>
       );
     case 'notice':
-      return <ChatSystemMessage>{block.text}</ChatSystemMessage>;
+      return <SystemLine tone="warn">{block.text}</SystemLine>;
     case 'compaction':
-      return <ChatSystemMessage>{compactionLine(block.state, block.before)}</ChatSystemMessage>;
+      return <SystemLine tone="info">{compactionLine(block.state, block.before)}</SystemLine>;
     case 'escalation':
-      return (
-        <ChatSystemMessage>
-          Switched from {block.from} to {block.to}: {block.reason}.
-        </ChatSystemMessage>
-      );
+      return <SystemLine tone="info">{`Switched from ${block.from} to ${block.to}: ${block.reason}.`}</SystemLine>;
     case 'approval':
       return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} />;
     case 'tool':
       return <ToolLine block={block} />;
   }
+}
+
+/**
+ * How a system line reads, with the terminal's mark for each (src/ui/components.tsx Notice): a warning, which every
+ * notice is today as the terminal draws it, or plain information, which compaction and a switch of model are.
+ */
+type LineTone = 'warn' | 'info';
+
+const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·' };
+
+/**
+ * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn as a row on the tool rows'
+ * grid: its tone's mark in the mark slot, then its words in the tone's colour. Centred grey paragraphs all looked
+ * alike, so a reply that hit the token limit read like a routine note; the mark and colour tell them apart.
+ */
+function SystemLine({ tone, children }: { tone: LineTone; children: string }): ReactNode {
+  return (
+    <p className={`mark-line system-line system-line-${tone}`}>
+      <span className="chevron-slot" aria-hidden="true" />
+      <span className="mark-slot" aria-hidden="true">
+        {LINE_MARK[tone]}
+      </span>
+      <span className="mark-line-text">{children}</span>
+    </p>
+  );
 }
 
 /**

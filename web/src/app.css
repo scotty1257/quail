@@ -2506,9 +2506,10 @@ button.row-title:disabled {
 }
 
 /*
- * A line on the rows' grid that leads with a mark and may wrap: a plan step. Its slots and words are aligned on their
- * first line's baseline, so a step that wraps keeps its mark beside its first line and its words in their own column.
- * It is set in the rows' small type on Astryx's line for that size, so only the answer is at reading size.
+ * A line on the rows' grid that leads with a mark and may wrap: a plan step, or a line quail adds to the conversation
+ * (a notice, a compaction, a switch of model). Its slots and words are aligned on their first line's baseline, so a
+ * line that wraps keeps its mark beside its first line and its words in their own column. It is set in the rows'
+ * small type on Astryx's line for that size, so only the answer is at reading size.
  */
 .mark-line {
   display: flex;
@@ -2552,6 +2553,18 @@ button.row-title:disabled {
 
 .plan .step-done .mark-line-text {
   text-decoration: line-through;
+}
+
+/*
+ * A line quail adds to the conversation, in the terminal's colours: a notice (every one today) is a warning, in the
+ * warning colour with its triangle; compaction and a switch of model are information, in the supporting colour.
+ */
+.system-line-warn {
+  color: var(--color-text-warning);
+}
+
+.system-line-info {
+  color: var(--color-text-secondary);
 }
 
 /* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, the
@@ -2720,11 +2733,6 @@ button.row-title:disabled {
   list-style: none;
   font-family: var(--font-family-code);
   white-space: pre-wrap;
-}
-
-/* A system line (notice, compaction, escalation) stays inside its column. */
-.transcript .astryx-chat-system-message {
-  overflow-wrap: anywhere;
 }
 
 /*

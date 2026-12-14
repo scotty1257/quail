@@ -2286,6 +2286,21 @@ describe('the browser stylesheet', () => {
       const page = token('color-background-surface')[theme];
       expect(contrast(paintToken('color-text-success', theme, page), page)).toBeGreaterThanOrEqual(4.5);
     });
+
+    it('draws a notice in the warning colour and compaction or a switch of model in the supporting one', () => {
+      expect(declared('.system-line-warn', 'color')).toBe('var(--color-text-warning)');
+      expect(declared('.system-line-info', 'color')).toBe('var(--color-text-secondary)');
+      // They are rows now, left on the grid, not Astryx's centred system messages.
+      expect(CSS).not.toContain('astryx-chat-system-message');
+      expect(declared('.system-line', 'text-align')).toBeUndefined();
+    });
+
+    it.each(THEMES)('reads both kinds of system line on the page (%s)', (theme) => {
+      const page = token('color-background-surface')[theme];
+      for (const role of ['color-text-warning', 'color-text-secondary']) {
+        expect(contrast(paintToken(role, theme, page), page), role).toBeGreaterThanOrEqual(4.5);
+      }
+    });
   });
 
   describe('the activity line of a chat turn', () => {
