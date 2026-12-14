@@ -227,6 +227,8 @@ Set `statusLine = "some command"` to show your own text on the right. The comman
 
 `-p` with `--output-format json` prints a single object at the end: `result`, `is_error`, `session_id`, `model`, `tool_calls`, `usage`, `duration_ms`.
 
+Each entry of `tool_calls`, and each `tool_end` event below, has `is_error`, and `warning: true` when the call did its job but a check after it failed (an edit that left compiler errors). A `notice` event has `tone: "info"` when it only reports a routine step quail took on its own; without it, a notice is a warning.
+
 `--output-format stream-json` prints one JSON event per line as things happen (`start`, `text`, `assistant`, `tool_start`, `tool_progress`, `tool_end`, `plan`, `notice`), then a final `result` line.
 
 `--allow` and `--deny` add permission rules for a single run:
