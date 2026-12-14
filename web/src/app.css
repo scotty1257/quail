@@ -1629,6 +1629,19 @@ button.row-title:disabled {
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
 }
 
+/*
+ * A filter chip's count (Chat 2): muted after the name, 4.6:1 or more on the chip's fill and its hover in both themes.
+ * Pressed, the chip is the accent, and the count takes the chip's own words.
+ */
+.filter-count {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.astryx-toggle-button[aria-pressed="true"] .filter-count {
+  color: inherit;
+}
+
 /* Select all, the count and Delete selected stay in reach while a long list scrolls under them. */
 .session-select {
   position: sticky;

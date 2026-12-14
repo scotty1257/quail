@@ -204,16 +204,22 @@ describe('shownSessions', () => {
 describe('the filter choices', () => {
   it("offers the modes in the Mode picker's own order, from its own list", () => {
     const rows = MODES.map((m, n) => row(`r${n}`, { mode: m.value })).reverse();
-    expect(modeChoices(rows, [])).toEqual(MODES);
+    expect(modeChoices(rows, [])).toEqual(MODES.map((m) => ({ ...m, count: 1 })));
     expect(MODES.map((m) => m.value)).toContain('work');
   });
 
-  it('offers a chip for each mode the list has, and none when one mode is all there is', () => {
+  it('offers a chip for each mode the list has, with how many it has, and none when one mode is all there is', () => {
     const rows = [row('a', { mode: 'work' }), row('b', { mode: 'chat' }), row('c', { mode: 'chat' })];
-    expect(modeChoices(rows, []).map((m) => m.value)).toEqual(['chat', 'work']);
+    expect(modeChoices(rows, []).map((m) => [m.value, m.count])).toEqual([
+      ['chat', 2],
+      ['work', 1],
+    ]);
     expect(modeChoices([row('a'), row('b')], [])).toEqual([]);
     // A pressed chip stays, so it can be released after its last conversation is deleted.
-    expect(modeChoices([row('a')], ['code']).map((m) => m.value)).toEqual(['chat', 'code']);
+    expect(modeChoices([row('a')], ['code']).map((m) => [m.value, m.count])).toEqual([
+      ['chat', 1],
+      ['code', 0],
+    ]);
   });
 
   it('presses and releases a mode chip', () => {
@@ -677,6 +683,23 @@ describe('the search box', () => {
   });
 });
 
+describe('the mode chips', () => {
+  it('say how many of the loaded conversations each mode has, in quieter type after its name', () => {
+    const rows = [row('a', { mode: 'code' }), row('b', { mode: 'chat' }), row('c', { mode: 'code' })];
+    const out = renderToStaticMarkup(
+      createElement(SessionFilters, { rows, query: 'zzz', filter: NO_FILTER, onQuery() {}, onFilter() {} }),
+    );
+    // Counted over what is loaded, not what the search shows: the box holds words that match nothing.
+    const chip = (name: string) =>
+      new RegExp(
+        `<button[^>]*aria-label="${name}"[^>]*>(?:<[^>]+>)*${name.split(' ')[0]} <span class="filter-count">${name.split(' ')[1]}</span>`,
+      );
+    expect(out).toMatch(chip('Chat 1'));
+    expect(out).toMatch(chip('Code 2'));
+    expect(out).not.toMatch(/aria-label="(Work|Ask)/);
+  });
+});
+
 describe('the / key', () => {
   /** An element as focusesSearch sees it: the selectors it would answer `closest` for. */
   const element = (matches: string[] = [], editable = false) => ({
@@ -760,6 +783,11 @@ describe("the page's styles", () => {
     expect(rule('.session-count')).toMatch(/flex:\s*1/);
     expect(rule('.session-count')).toMatch(/min-width:\s*0/);
     expect(rule('.session-count')).not.toMatch(/nowrap/);
+  });
+
+  it("sets a chip's count muted, and in the chip's own words once it is pressed and filled", () => {
+    expect(rule('.filter-count')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+    expect(rule('.astryx-toggle-button[aria-pressed="true"] .filter-count')).toMatch(/(?<![-\w])color:\s*inherit/);
   });
 
   it('fills a mode chip, off in the code colour and on in the accent, with no outline its corners would cut', () => {

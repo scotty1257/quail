@@ -272,13 +272,16 @@ export function shownSessions(o: {
 }
 
 /**
- * The mode chips to show: one for each mode the rows have, in the Mode picker's order (MODES in pickers.ts, where a
- * new mode is added), and none when the rows are all in one mode (a single chip would filter nothing). A pressed
- * mode keeps its chip, so it can be released.
+ * The mode chips to show: one for each mode the rows have, with how many of them are in it, in the Mode picker's order
+ * (MODES in pickers.ts, where a new mode is added), and none when the rows are all in one mode (a single chip would
+ * filter nothing). The rows are the loaded list, so a count does not change as the search box is typed in. A mode
+ * with no rows has no chip, unless it is pressed: it keeps its chip, at 0, so it can be released.
  */
-export function modeChoices(rows: SessionRow[], pressed: string[]): { value: string; label: string }[] {
-  const present = new Set([...rows.map((s) => s.mode), ...pressed]);
-  const choices = MODES.filter((m) => present.has(m.value));
+export function modeChoices(rows: SessionRow[], pressed: string[]): { value: string; label: string; count: number }[] {
+  const count = (mode: string) => rows.filter((s) => s.mode === mode).length;
+  const choices = MODES.map((m) => ({ ...m, count: count(m.value) })).filter(
+    (m) => m.count > 0 || pressed.includes(m.value),
+  );
   return choices.length > 1 ? choices : [];
 }
 

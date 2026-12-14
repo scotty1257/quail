@@ -85,7 +85,8 @@ export function sessionActions(
 }
 
 /**
- * The search box, then the chips that narrow the list: one per mode the conversations are in, and the projects when
+ * The search box, then the chips that narrow the list: one per mode the conversations are in, each with its count, and
+ * the projects when
  * they are in more than one folder. The box filters the loaded rows as it is typed in and asks the engine to search
  * the messages too (shownSessions has the rule); it spans the list it filters. It is one field, a magnifier and a
  * placeholder that says what it searches, as Settings' is; its label is for a screen reader. While it is empty its end
@@ -141,10 +142,12 @@ export function SessionFilters({
               key={mode.value}
               className="pix-l"
               size="sm"
-              label={mode.label}
+              label={`${mode.label} ${mode.count}`}
               isPressed={filter.modes.includes(mode.value)}
               onPressedChange={() => onFilter(toggleMode(filter, mode.value))}
-            />
+            >
+              {mode.label} <span className="filter-count">{mode.count}</span>
+            </ToggleButton>
           ))}
           {projects.length > 0 && (
             <Selector
