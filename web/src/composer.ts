@@ -86,11 +86,18 @@ export function holdFocus(e: { preventDefault: () => void }): void {
 
 /**
  * The composer's hint. `@` completes paths in a conversation's folder, so it is offered only where there is one (not
- * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn, and
- * while home holds the box it says why nothing can be typed.
+ * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn,
+ * and while an approval waits it points at the card, since the turn waits on the owner, not on Quail. While home
+ * holds the box it says why nothing can be typed.
  */
-export function composerPlaceholder(o: { busy: boolean; files: boolean; held?: boolean }): string {
+export function composerPlaceholder(o: {
+  busy: boolean;
+  files: boolean;
+  held?: boolean;
+  approvalWaiting?: boolean;
+}): string {
   if (o.held) return 'Opening the conversation…';
+  if (o.approvalWaiting) return 'Answer the card above, or type to queue a message.';
   if (o.busy) return 'Quail is working. Type to queue a message';
   return o.files ? 'Message Quail, / for commands, @ for files' : 'Message Quail, / for commands';
 }

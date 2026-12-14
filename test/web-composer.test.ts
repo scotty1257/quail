@@ -249,6 +249,14 @@ describe('the placeholder', () => {
     expect(composerPlaceholder({ busy: true, files: true })).toBe('Quail is working. Type to queue a message');
   });
 
+  it('points at the card while an approval waits, and says a message typed meanwhile is queued', () => {
+    const waiting = composerPlaceholder({ busy: true, files: true, approvalWaiting: true });
+    expect(waiting).toBe('Answer the card above, or type to queue a message.');
+    expect(composerPlaceholder({ busy: true, files: true, approvalWaiting: false })).toBe(
+      'Quail is working. Type to queue a message',
+    );
+  });
+
   it('says the conversation is opening while home holds the box', () => {
     expect(composerPlaceholder({ busy: false, files: false, held: true })).toBe('Opening the conversation…');
   });

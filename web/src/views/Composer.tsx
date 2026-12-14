@@ -196,6 +196,7 @@ export function Composer({
   footer,
   onSend,
   held = false,
+  approvalWaiting = false,
   onDraftChange,
   voice = false,
   talk,
@@ -212,6 +213,8 @@ export function Composer({
   onSend?: ComposerTarget['onSend'];
   /** Home is opening a conversation: the box is read-only and nothing sends or attaches until it opens. */
   held?: boolean;
+  /** An approval card waits for an answer: the hint points at it. */
+  approvalWaiting?: boolean;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
   onDraftChange?: (text: string, images: string[]) => void;
   /** The engine offers voice: the mic button shows. */
@@ -239,7 +242,7 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
-  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held });
+  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held, approvalWaiting });
   const picker = useRef<HTMLInputElement>(null);
   /** How many lines this composer has sent: the send button dips on each (see sendDip). */
   const [sends, setSends] = useState(0);

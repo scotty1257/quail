@@ -283,6 +283,7 @@ export function Conversation({
                 connection={connection}
                 sessionId={sessionId}
                 busy={state.status.busy}
+                approvalWaiting={approvalWaiting}
                 queue={state.queue}
                 onError={setError}
                 onSend={revisions.composer.onSend}
