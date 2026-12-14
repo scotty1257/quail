@@ -1257,6 +1257,17 @@ describe('the browser stylesheet', () => {
     ]);
   });
 
+  it.each(THEMES)("tags a model picker's row in the accent on its own ground, readable on any row, in %s", (theme) => {
+    // The tint is laid over the surface in the tag, so the highlighted row's darker fill does not darken it.
+    expect(declaredAtTop('.model-tag', 'background-color')).toBe('var(--color-background-surface)');
+    expect(declaredAtTop('.model-tag', 'background-image')).toBe(
+      'linear-gradient(var(--color-accent-muted), var(--color-accent-muted))',
+    );
+    expect(declaredAtTop('.model-tag', 'color')).toBe('var(--color-text-accent)');
+    const tag = composite(token('color-accent-muted')[theme], token('color-background-surface')[theme]);
+    expect(contrast(token('color-text-accent')[theme], tag)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("casts a menu's shadow from a wrapper, since its corners would clip a box shadow", () => {
     // The drop shadow of Covey's mockup (screens.html's model picker), which follows the stepped corners.
     expect(themeValue('quail-popover-shadow')).toBe('drop-shadow(0 14px 26px rgb(0 0 0 / 0.28))');

@@ -1,9 +1,9 @@
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModelChoice } from '../src/interaction/models';
 import type { EventFrame } from '../web/src/connection';
-import { forgetModels, rememberModels } from '../web/src/modelpicker';
+import { forgetModels, type PickerRow, rememberModels } from '../web/src/modelpicker';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { SessionModelPicker } from '../web/src/views/ModelPicker';
 
@@ -12,7 +12,7 @@ import { SessionModelPicker } from '../web/src/views/ModelPicker';
  * that keeps its props: the test presses a row by calling its onClick, as a click or Enter would.
  */
 const seen = vi.hoisted(() => ({
-  rows: [] as { label: string; onClick?: () => void; endContent?: unknown }[],
+  rows: [] as { label: ReactElement<{ row: PickerRow }>; onClick?: () => void }[],
 }));
 
 vi.mock('@astryxdesign/core/Dialog', () => ({
@@ -60,17 +60,25 @@ function picker(current: string, over: { blocked?: boolean } = {}) {
       onError: () => {},
     }),
   );
-  const press = (id: string) => seen.rows.find((r) => r.label === id)?.onClick?.();
-  const marked = () => seen.rows.filter((r) => r.endContent !== undefined).map((r) => r.label);
-  return { sent, closed, press, marked };
+  // Each row's label is its name with its tags, drawn from the picker's row.
+  const rows = () => seen.rows.map((r) => ({ ...r.label.props.row, press: r.onClick }));
+  const press = (id: string) =>
+    rows()
+      .find((r) => r.id === id)
+      ?.press?.();
+  const marked = () =>
+    rows()
+      .filter((r) => r.current)
+      .map((r) => r.id);
+  return { sent, closed, press, marked, rows };
 }
 
 describe("a conversation's model picker", () => {
   afterEach(() => forgetModels());
 
   it('shows the remembered list at once, and a picked row runs /model <id> in the conversation', () => {
-    const { sent, closed, press } = picker(LOCAL.id);
-    expect(seen.rows.map((r) => r.label)).toEqual([LOCAL.id, HOSTED.id]);
+    const { sent, closed, press, rows } = picker(LOCAL.id);
+    expect(rows().map((r) => r.id)).toEqual([LOCAL.id, HOSTED.id]);
     press(HOSTED.id);
     expect(sent).toEqual([['command.invoke', { sessionId: 's1', line: '/model openrouter/qwen/qwen3-coder' }]]);
     expect(closed).toHaveBeenCalledTimes(1);

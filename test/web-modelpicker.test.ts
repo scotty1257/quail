@@ -12,6 +12,7 @@ import {
   followOpen,
   forgetModels,
   INCOMPLETE_TEXT,
+  isLoaded,
   labOptions,
   liveLine,
   modelFilter,
@@ -131,17 +132,39 @@ describe("the model picker's filters", () => {
     expect(ids(MIXED, { text: 'claude', cost: 'free' })).toEqual([]);
   });
 
-  it("gives each row the model's label, its facts and details, and marks the current one", () => {
+  it("gives each row the model's label, its facts and details, and marks the one in use", () => {
     const { rows, hidden } = pickerRows(MIXED, EMPTY_FILTER, SONNET.id);
     expect(hidden).toBe(0);
-    expect(rows[0]).toEqual({ id: ORNITH.id, label: ORNITH.label, hint: 'local · free · 21 GB', current: false });
-    expect(rows[3]).toEqual({
+    expect(rows[0]).toEqual({
       id: SONNET.id,
       label: SONNET.label,
       hint: 'anthropic · remote · $3.00/$15.00 per M',
       current: true,
     });
+    expect(rows[1]).toEqual({ id: ORNITH.id, label: ORNITH.label, hint: 'local · free · 21 GB', current: false });
     expect(rows.filter((r) => r.current)).toHaveLength(1);
+  });
+
+  it('puts the model in use first, the loaded one next, then the rest in the order the list has them', () => {
+    const loaded = { ...local('qwen3-coder', 'qwen'), detail: 'loaded · vision' };
+    const models = [ORNITH, GEMMA, loaded, QWEN, SONNET];
+    const order = (current?: string, f: Partial<PickerFilter> = {}) =>
+      pickerRows(models, filter(f), current).rows.map((r) => r.id);
+    expect(order(SONNET.id)).toEqual([SONNET.id, loaded.id, ORNITH.id, GEMMA.id, QWEN.id]);
+    // The loaded model in use is first once.
+    expect(order(loaded.id)).toEqual([loaded.id, ORNITH.id, GEMMA.id, QWEN.id, SONNET.id]);
+    // A model in use that the list does not hold leaves the loaded one first.
+    expect(order('local/gone')).toEqual([loaded.id, ORNITH.id, GEMMA.id, QWEN.id, SONNET.id]);
+    // The order holds while a filter narrows the list.
+    expect(order(SONNET.id, { location: 'remote' })).toEqual([SONNET.id, QWEN.id]);
+  });
+
+  it('knows a model is loaded from the word the engine puts in its details', () => {
+    expect(isLoaded({ detail: 'loaded · vision' })).toBe(true);
+    expect(isLoaded({ detail: 'vision · loaded' })).toBe(true);
+    expect(isLoaded({ detail: '21 GB' })).toBe(false);
+    expect(isLoaded({ detail: 'unloaded' })).toBe(false);
+    expect(isLoaded({})).toBe(false);
   });
 
   it('shows the first rows of a long list and counts the rest, which typing narrows', () => {
@@ -156,7 +179,8 @@ describe("the model picker's filters", () => {
 describe("the model picker's keys", () => {
   it('starts on the current model when it is listed, else on the first row', () => {
     const { rows } = pickerRows(MIXED, EMPTY_FILTER, SONNET.id);
-    expect(startCursor(rows)).toBe(3);
+    expect(startCursor(rows)).toBe(0);
+    expect(startCursor(rows.map((r, i) => ({ ...r, current: i === 3 })))).toBe(3);
     expect(startCursor(pickerRows(MIXED, EMPTY_FILTER, 'local/gone').rows)).toBe(0);
     expect(startCursor([])).toBe(0);
   });
@@ -354,7 +378,11 @@ describe('the model picker', () => {
     expect(html).toContain('Any cost');
     for (const m of MIXED) expect(html).toContain(m.label);
     expect(html).toContain('anthropic · remote · $3.00/$15.00 per M');
-    expect(html.match(/>current</g)).toHaveLength(1);
+    // The model in use is marked by a tag after its name.
+    expect(html.match(/>In use</g)).toHaveLength(1);
+    expect(html).toMatch(
+      /claude-sonnet-4\.5<\/span><span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*In use</,
+    );
     expect(html).not.toContain(INCOMPLETE_TEXT);
     expect(html).not.toContain(EMPTY_TEXT);
   });

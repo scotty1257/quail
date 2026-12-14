@@ -92,17 +92,36 @@ export interface PickerRow {
   label: string;
   /** The model's facts and details: "qwen · remote · $0.20/$0.80 per M · 262k context". */
   hint: string;
-  /** The model the conversation is on, or the one chosen on home. */
+  /** The model in use: the conversation's, the one chosen on home, or the one a setting holds. */
   current: boolean;
 }
 
-/** The rows that pass the filter, at most SHOWN of them, and how many more matched. */
+/**
+ * Whether a model is loaded in quail's llama-server, so it answers without a load first. The engine says so with a
+ * word among the model's details (`folderChoice` in src/interaction/modellist.ts), which is all the list carries.
+ */
+export function isLoaded(m: Pick<ModelChoice, 'detail'>): boolean {
+  return (m.detail ?? '').split(' · ').includes('loaded');
+}
+
+/** Where a model sorts in the picker: the one in use, then a loaded one, then the rest. */
+const placeOf = (m: ModelChoice, current: string | undefined): number => (m.id === current ? 0 : isLoaded(m) ? 1 : 2);
+
+/**
+ * The models in the order the picker lists them: the one in use first, where the button that opened the picker
+ * named it, then the loaded one, which answers at once, then the rest in the list's own order.
+ */
+export function pickerOrder(models: ModelChoice[], current?: string): ModelChoice[] {
+  return [...models].sort((a, b) => placeOf(a, current) - placeOf(b, current));
+}
+
+/** The rows that pass the filter, in the picker's order, at most SHOWN of them, and how many more matched. */
 export function pickerRows(
   models: ModelChoice[],
   filter: PickerFilter,
   current?: string,
 ): { rows: PickerRow[]; hidden: number } {
-  const matches = filterModels(models, modelFilter(models, filter));
+  const matches = pickerOrder(filterModels(models, modelFilter(models, filter)), current);
   const rows = matches.slice(0, SHOWN).map((m) => ({
     id: m.id,
     label: m.label,

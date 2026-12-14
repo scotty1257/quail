@@ -4032,6 +4032,29 @@ button.row-title:disabled {
   background-color: var(--color-overlay-pressed);
 }
 
+/* A row's name with its tags after it (In use, Loaded). The name gives way to them when the row is too narrow. */
+.model-row-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.model-row-name > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A tag on a row: the accent, as the mode badge has it, so the model in use and the loaded one stand out. The tint
+   is laid over the dialog's surface in the tag itself, so on the highlighted row it stays as light and as readable. */
+.model-tag {
+  flex: none;
+  background-color: var(--color-background-surface);
+  background-image: linear-gradient(var(--color-accent-muted), var(--color-accent-muted));
+  color: var(--color-text-accent);
+}
+
 /* -- The image viewer: the thumbnails that open it (attached in the composer, or under a sent message), and the
    dialog with its canvas, tools and zoom. Its colours for marks are the inks' own and live in annotate.ts. -- */
 

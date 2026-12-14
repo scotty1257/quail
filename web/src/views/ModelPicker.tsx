@@ -23,6 +23,7 @@ import {
   moveCursor,
   NEVER_OPENED,
   type PickerFilter,
+  type PickerRow,
   pickerRows,
   readsList,
   rememberedModels,
@@ -70,6 +71,16 @@ export function EmptyRows({ onClear }: { onClear: () => void }): ReactNode {
       <Text type="supporting">{EMPTY_TEXT}</Text>
       <Button variant="ghost" size="sm" label="Clear filters" onClick={onClear} />
     </div>
+  );
+}
+
+/** A row's name, then the tag that marks the model in use. */
+function RowName({ row }: { row: PickerRow }): ReactNode {
+  return (
+    <span className="model-row-name">
+      <span>{row.label}</span>
+      {row.current && <Badge className="model-tag" variant="neutral" label="In use" />}
+    </span>
   );
 }
 
@@ -194,9 +205,8 @@ function ModelRows({
           {rows.map((row, i) => (
             <ListItem
               key={row.id}
-              label={row.label}
+              label={<RowName row={row} />}
               description={row.hint && <Text type="supporting">{row.hint}</Text>}
-              endContent={row.current ? <Badge variant="neutral" label="current" /> : undefined}
               className={i === cursor ? 'model-cursor' : undefined}
               aria-current={i === cursor ? 'true' : undefined}
               // The pointer and the arrows move one highlight, so two rows never look chosen.
