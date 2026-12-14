@@ -62,8 +62,11 @@ export const KOKORO_VOICES: readonly string[] = [
 
 export const DEFAULT_KOKORO_VOICE = 'af_heart';
 
-/** The longest chunk `speechChunks` gives: one chunk's WAV must fit a protocol frame. */
-export const MAX_CHUNK = 300;
+/**
+ * The longest chunk `speechChunks` gives: one chunk's WAV must fit a protocol frame, so it matches the protocol's
+ * VOICE_LIMITS.speechChars (a test keeps the two in step; this module doesn't import the protocol).
+ */
+export const MAX_CHUNK = 200;
 
 /** Everything needed to make speech. */
 export interface SpeechPlan {

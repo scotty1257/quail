@@ -51,16 +51,16 @@ describe('speechChunks: an answer as sentences to speak', () => {
     const long = `${Array(8).fill(clause).join(', ')}.`;
     const chunks = speechChunks(long);
     expect(chunks.length).toBeGreaterThan(1);
-    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(300);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(200);
     expect(chunks.join(' ')).toBe(long);
     expect(chunks[0].endsWith(',')).toBe(true);
   });
 
   it('cuts at spaces when there is no comma, and anywhere as a last resort', () => {
     const words = Array(100).fill('word').join(' ');
-    for (const c of speechChunks(words)) expect(c.length).toBeLessThanOrEqual(300);
-    const blob = 'x'.repeat(650);
-    expect(speechChunks(blob).map((c) => c.length)).toEqual([300, 300, 50]);
+    for (const c of speechChunks(words)) expect(c.length).toBeLessThanOrEqual(200);
+    const blob = 'x'.repeat(450);
+    expect(speechChunks(blob).map((c) => c.length)).toEqual([200, 200, 50]);
   });
 
   it('says nothing for an answer that is all code', () => {

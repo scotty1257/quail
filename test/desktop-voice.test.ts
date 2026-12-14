@@ -402,7 +402,7 @@ describe('speech', () => {
     expect(Buffer.from(wav, 'base64').toString()).toBe('RIFF:Hello there.');
   });
 
-  it('refuses more than 300 characters', async () => {
+  it('refuses more than 200 characters', async () => {
     const c = client();
     const text = 'a'.repeat(VOICE_LIMITS.speechChars + 1);
     expect((await c.refusal('voice.synthesize', { text }))?.code).toBe('tooLarge');

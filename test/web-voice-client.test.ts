@@ -8,7 +8,7 @@ import { listen } from '../web/src/voice/listen';
 import { SpeechQueue, type SpeechSink, synthesizer } from '../web/src/voice/player';
 import { READ_ALOUD_KEY, readReadAloud } from '../web/src/voice/readaloud';
 import { finalAnswer, TALK_IDLE_MS, TALK_OFF, type TalkEvent, type TalkState, talkStep } from '../web/src/voice/talk';
-import { STREAMED_SIZE } from '../web/src/voice/wav';
+import { readWav, STREAMED_SIZE } from '../web/src/voice/wav';
 import { FakeVoiceEngine } from './fake-voice-engine';
 
 const asRequest = (engine: FakeVoiceEngine) => engine.request as unknown as VoiceRequest;
@@ -142,6 +142,27 @@ function fakeSink() {
   };
   return { sink, played, end: () => finish?.() };
 }
+
+describe('speech too long for one frame', () => {
+  it('is asked for again in halves, split at a space, and played as one WAV', async () => {
+    const engine = new FakeVoiceEngine();
+    engine.maxSpeechChars = 20;
+    const text = 'one two three four five six seven eight nine';
+    const wav = await synthesizer(asRequest(engine))(text);
+    const asked = engine.calls.map((c) => c.params.text as string);
+    expect(asked[0]).toBe(text);
+    const made = asked.filter((t) => t.length <= 20);
+    expect(made.join(' ')).toBe(text);
+    // The fake makes 10 samples a character: the halves together, without the spaces they were split at.
+    expect(readWav(wav).samples.length).toBe(made.join('').length * 10);
+    expect(readWav(wav).rate).toBe(24_000);
+  });
+  it('gives up on a word that is still too long, saying so', async () => {
+    const engine = new FakeVoiceEngine();
+    engine.maxSpeechChars = 3;
+    await expect(synthesizer(asRequest(engine))('abcdefgh')).rejects.toThrow('more speech than one frame');
+  });
+});
 
 describe('the speech player', () => {
   it('asks for one chunk ahead while one plays, never more', async () => {

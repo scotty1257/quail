@@ -29,7 +29,7 @@ better than macOS `say`'s default voice.
 - `src/voice/tts.ts`: `resolveSpeech(config)` finds the Kokoro model (`[voice] ttsModel`, default
   `voiceDir()/kokoro-int8-multi-lang-v1_0`) and says how to get it when missing. `synthesize(text)` returns 16-bit
   mono PCM at 24 kHz. `sherpa-onnx-node` is loaded lazily, so a terminal that never speaks doesn't pay for it.
-  `speechChunks(markdown)` = `speakable()` then split into sentences (long ones at commas), each ≤ 300 characters,
+  `speechChunks(markdown)` = `speakable()` then split into sentences (long ones at commas), each ≤ 200 characters,
   so one chunk's WAV fits a frame.
 - Settings under `[voice]`: `name` is now a Kokoro voice (default `af_heart`), `rate` is a speed (1.0), `engine`
   is `kokoro` | `say`, and `ttsModel` is a path.
@@ -49,7 +49,7 @@ The capability is offered only when whisper and Kokoro both resolve.
   16 kHz mono 16-bit WAV, each ≤ 512 KiB, with the whole clip capped at `maxSeconds`.
   `voice.transcribe.finish { clipId }` → `{ text }`. `voice.transcribe.cancel { clipId }`. Clips are per client and
   are dropped when the client detaches.
-- `voice.synthesize { text }` (≤ 300 characters) → `{ wav }`, base64. The client pulls one chunk at a time and
+- `voice.synthesize { text }` (≤ 200 characters; 300 overflowed a frame, measured 2026-12-14) → `{ wav }`, base64. The client pulls one chunk at a time and
   fetches one ahead: that gives backpressure, and cancelling is just "stop asking".
 - The host-side `speak` hook (`say` on the Mac that runs the engine) goes away: the device the person holds plays
   the answer.

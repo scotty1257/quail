@@ -225,9 +225,9 @@ describe('the voice methods (1.5)', () => {
     expect(Buffer.byteLength(big)).toBeLessThan(MAX_FRAME_BYTES);
   });
 
-  it('speaks at most 300 characters at a time, and never nothing', () => {
-    expect(ok('voice.synthesize', { text: 'a'.repeat(300) })).toBe(true);
-    expect(ok('voice.synthesize', { text: 'a'.repeat(301) })).toBe(false);
+  it('speaks at most 200 characters at a time, and never nothing', () => {
+    expect(ok('voice.synthesize', { text: 'a'.repeat(200) })).toBe(true);
+    expect(ok('voice.synthesize', { text: 'a'.repeat(201) })).toBe(false);
     expect(ok('voice.synthesize', { text: '  ' })).toBe(false);
     expect(ok('voice.synthesize', { text: 'Hi.', voice: 'af_heart' })).toBe(false);
   });

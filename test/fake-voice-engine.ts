@@ -19,6 +19,8 @@ export class FakeVoiceEngine {
   failing = new Set<string>();
   /** Synthesize waits for release() when held, so a test can see what is asked for while a chunk plays. */
   hold = false;
+  /** When set, synthesize refuses longer text as tooLarge, as the engine does when its WAV would not fit a frame. */
+  maxSpeechChars?: number;
   private waiting: (() => void)[] = [];
   private nextClip = 0;
 
@@ -60,6 +62,9 @@ export class FakeVoiceEngine {
       case 'voice.synthesize': {
         if (this.hold) await new Promise<void>((resolve) => this.waiting.push(resolve));
         if (this.failing.has(params.text as string)) throw new RequestError('unavailable', 'Speech failed.');
+        if (this.maxSpeechChars !== undefined && (params.text as string).length > this.maxSpeechChars) {
+          throw new RequestError('tooLarge', 'That text makes more speech than one frame holds.');
+        }
         return { wav: bytesToBase64(encodeWav(new Int16Array((params.text as string).length * 10), 24_000)) };
       }
       default:

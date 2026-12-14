@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { validateConfig } from '../src/configcheck';
+import { VOICE_LIMITS } from '../src/desktop/protocol';
 import { voiceOutputCheck } from '../src/doctor/voice';
 import {
   DEFAULT_KOKORO_VOICE,
   defaultTtsModel,
   KOKORO_URL,
   KOKORO_VOICES,
+  MAX_CHUNK,
   pcm16,
   resolveSpeech,
   speechChunks,
@@ -73,12 +75,15 @@ describe('speechChunks', () => {
       'run quail',
     ]);
   });
-  it('splits a long sentence at commas and semicolons, each chunk at most 300 characters', () => {
+  it('makes chunks no longer than the protocol lets a client ask to speak', () => {
+    expect(MAX_CHUNK).toBe(VOICE_LIMITS.speechChars);
+  });
+  it('splits a long sentence at commas and semicolons, each chunk at most 200 characters', () => {
     const clause = 'this clause is about forty characters long';
     const long = `${Array.from({ length: 12 }, () => clause).join(', ')}; ${clause}.`;
     const chunks = speechChunks(long);
     expect(chunks.length).toBeGreaterThan(1);
-    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(300);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(200);
     expect(chunks.join(' ').replace(/\s+/g, ' ')).toBe(long);
   });
   it('splits a long run without punctuation at spaces', () => {

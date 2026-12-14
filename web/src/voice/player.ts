@@ -1,5 +1,6 @@
+import { RequestError } from '../connection';
 import type { VoiceRequest } from './clip';
-import { base64ToBytes } from './wav';
+import { base64ToBytes, encodeWav, readWav } from './wav';
 
 /** Where speech is heard: plays one WAV and resolves when it has finished or was stopped. */
 export interface SpeechSink {
@@ -14,13 +15,46 @@ export type Synthesize = (text: string) => Promise<Uint8Array>;
 /** How speaking a list of chunks ended. */
 export type SpeechOutcome = 'done' | 'stopped' | 'failed';
 
-/** voice.synthesize over the connection, as bytes. */
+/**
+ * voice.synthesize over the connection, as bytes. The engine refuses text whose speech would not fit one frame
+ * (`tooLarge`): a long chunk at a slow `[voice] rate`, say. That text is asked for again in two halves, split at the
+ * space nearest the middle, and the halves are joined into one WAV, so the answer is still heard whole.
+ */
 export function synthesizer(request: VoiceRequest): Synthesize {
-  return async (text) => {
-    const reply = await request('voice.synthesize', { text });
-    if (typeof reply.wav !== 'string') throw new Error('The server sent no speech.');
-    return base64ToBytes(reply.wav);
+  const make = async (text: string): Promise<Uint8Array> => {
+    try {
+      const reply = await request('voice.synthesize', { text });
+      if (typeof reply.wav !== 'string') throw new Error('The server sent no speech.');
+      return base64ToBytes(reply.wav);
+    } catch (e) {
+      const halves = e instanceof RequestError && e.code === 'tooLarge' ? splitInHalf(text) : undefined;
+      if (!halves) throw e;
+      return joinWavs(await make(halves[0]), await make(halves[1]));
+    }
   };
+  return make;
+}
+
+/** `text` cut at the space nearest its middle, or undefined when it is one word and can't be cut. */
+function splitInHalf(text: string): [string, string] | undefined {
+  const mid = text.length / 2;
+  let best = -1;
+  for (let i = text.indexOf(' '); i !== -1; i = text.indexOf(' ', i + 1)) {
+    if (best === -1 || Math.abs(i - mid) < Math.abs(best - mid)) best = i;
+  }
+  if (best === -1) return undefined;
+  const halves: [string, string] = [text.slice(0, best).trim(), text.slice(best + 1).trim()];
+  return halves[0] && halves[1] ? halves : undefined;
+}
+
+/** Two WAVs of the same format, one after the other, as one WAV. */
+function joinWavs(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const first = readWav(a);
+  const second = readWav(b);
+  const samples = new Int16Array(first.samples.length + second.samples.length);
+  samples.set(first.samples);
+  samples.set(second.samples, first.samples.length);
+  return encodeWav(samples, first.rate);
 }
 
 /**
