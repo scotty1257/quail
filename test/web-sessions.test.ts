@@ -787,6 +787,44 @@ describe('a search’s words, marked', () => {
   });
 });
 
+describe('when nothing matches', () => {
+  const none = (query: string, filter = NO_FILTER) =>
+    renderToStaticMarkup(
+      createElement(SessionList, {
+        groups: [],
+        query,
+        filter,
+        selected: new Set<string>(),
+        actions: {} as never,
+        onSelect() {},
+        onDelete() {},
+        onInspect() {},
+        onClearSearch() {},
+        onClearFilters() {},
+      }),
+    );
+  /** Each button's words: Astryx draws a label twice, once hidden to hold its width, so the first is taken. */
+  const buttons = (markup: string) =>
+    [...markup.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs)].map((m) => /<span[^>]*>([^<]+)</.exec(m[1])?.[1]);
+
+  it('follows the line with Clear search, so the way back is beside it', () => {
+    const out = none('tea');
+    expect(out).toContain('No conversations match “tea”.');
+    expect(buttons(out)).toEqual(['Clear search']);
+    expect(out.indexOf('Clear search')).toBeGreaterThan(out.indexOf('No conversations match'));
+  });
+
+  it('adds Clear filters when a filter is on, and offers only that when there are no words', () => {
+    const code = { modes: ['code'], project: '' };
+    expect(buttons(none('tea', code))).toEqual(['Clear search', 'Clear filters']);
+    expect(buttons(none('', code))).toEqual(['Clear filters']);
+  });
+
+  it('keeps the empty state for a page with nothing saved: there is nothing to clear', () => {
+    expect(buttons(none(''))).toEqual([]);
+  });
+});
+
 describe('asking the engine', () => {
   it('loads the newest conversations, or searches with the same limit', async () => {
     const sent: unknown[] = [];

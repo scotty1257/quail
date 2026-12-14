@@ -539,6 +539,8 @@ export function SessionList({
   onDelete,
   onInspect,
   onPin = nothing,
+  onClearSearch = nothing,
+  onClearFilters = nothing,
 }: {
   groups: ListGroup[];
   /** The time the groups were worked out for, which a row that says its own day is worded for too. */
@@ -555,11 +557,19 @@ export function SessionList({
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
   onPin?: (session: ShownSession, pinned: boolean) => void;
+  /** Empties the search box: the way back when a search found nothing. */
+  onClearSearch?: () => void;
+  /** Releases the chips and the project: the way back when a filter found nothing. */
+  onClearFilters?: () => void;
 }): ReactNode {
   const id = useId();
   const words = useMemo(() => searchWords(query), [query]);
   if (!groups.length) {
-    return query.trim() || isFiltered(filter) ? <NoMatches query={query.trim()} filter={filter} /> : <SessionsEmpty />;
+    return query.trim() || isFiltered(filter) ? (
+      <NoMatches query={query.trim()} filter={filter} onClearSearch={onClearSearch} onClearFilters={onClearFilters} />
+    ) : (
+      <SessionsEmpty />
+    );
   }
   return (
     <div className="session-days" data-narrow={narrow || undefined}>
@@ -603,15 +613,32 @@ export function SessionsEmpty(): ReactNode {
   return <NothingYet text="No conversations yet. Start one from New." />;
 }
 
-/** The line in place of the list when a search or a filter found nothing. The way back is Clear filters, just above. */
-function NoMatches({ query, filter }: { query: string; filter: SessionFilter }) {
+/**
+ * The line in place of the list when a search or a filter found nothing, followed by the way back: Clear search when
+ * there are words in the box, and Clear filters when a filter is on.
+ */
+function NoMatches({
+  query,
+  filter,
+  onClearSearch,
+  onClearFilters,
+}: {
+  query: string;
+  filter: SessionFilter;
+  onClearSearch: () => void;
+  onClearFilters: () => void;
+}) {
   const filtered = isFiltered(filter);
   return (
-    <Text type="supporting">
-      {query
-        ? `No conversations match “${query}”${filtered ? ' with these filters' : ''}.`
-        : 'No conversations match these filters.'}
-    </Text>
+    <div className="session-nomatch">
+      <Text type="supporting">
+        {query
+          ? `No conversations match “${query}”${filtered ? ' with these filters' : ''}.`
+          : 'No conversations match these filters.'}
+      </Text>
+      {query && <Button variant="secondary" size="sm" label="Clear search" onClick={onClearSearch} />}
+      {filtered && <Button variant="secondary" size="sm" label="Clear filters" onClick={onClearFilters} />}
+    </div>
   );
 }
 
@@ -856,6 +883,15 @@ export function SessionsPage({
     anchor.current = id;
   }, []);
   const askToDelete = useCallback((session: ShownSession) => setAsking([session]), []);
+  // The buttons that pressed these go with the line they followed: the focus goes to the search box instead.
+  const clearSearch = () => {
+    onQuery('');
+    searchBox.current?.focus();
+  };
+  const clearFilters = () => {
+    setFilter(NO_FILTER);
+    searchBox.current?.focus();
+  };
   // A pin moves the row under another heading, where it is drawn anew, and the focus on its ⋯ would drop to the top
   // of the page: once the reloaded list shows it moved, the focus goes to the moved row's ⋯.
   const moving = useRef<{ id: string; pinned: boolean }>(undefined);
@@ -963,6 +999,8 @@ export function SessionsPage({
             onDelete={askToDelete}
             onInspect={setInspecting}
             onPin={pin}
+            onClearSearch={clearSearch}
+            onClearFilters={clearFilters}
           />
           {newest && (
             <Text type="supporting">

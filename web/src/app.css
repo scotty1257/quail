@@ -1696,6 +1696,15 @@ button.row-title:disabled {
   color: inherit;
 }
 
+/* When nothing matches: the line, then the way back beside it, wrapping under it on a narrow screen. */
+.session-nomatch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-2);
+}
+
 /* Select all, the count and Delete selected stay in reach while a long list scrolls under them. */
 .session-select {
   position: sticky;
