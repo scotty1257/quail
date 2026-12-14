@@ -2553,11 +2553,11 @@ button.row-title:disabled {
   color: var(--color-text-primary);
 }
 
-.plan .step-done .mark-slot {
+.step-done .mark-slot {
   color: var(--color-text-success);
 }
 
-.plan .step-done .mark-line-text {
+.step-done .mark-line-text {
   text-decoration: line-through;
 }
 
@@ -2645,8 +2645,18 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+/*
+ * A call that failed, or did its job but left a failed check (an edit that left compiler errors), has its mark and
+ * what it reported in the error or the warning colour. The mark's shape says it too, so the colour is not alone.
+ */
+.tool-error .mark-slot,
 .tool-error .tool-detail {
   color: var(--color-text-error);
+}
+
+.tool-warning .mark-slot,
+.tool-warning .tool-detail {
+  color: var(--color-text-warning);
 }
 
 .tool-more {

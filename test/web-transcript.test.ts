@@ -593,7 +593,24 @@ describe('tool rows, plan steps and thinking', () => {
       ),
     );
     expect(running).not.toContain('astryx-spinner');
-    expect(render([tool({ state: 'error' })])).toMatch(/role="img" aria-label="Failed"[^>]*data-variant="error"/);
+  });
+
+  it('marks a failed call and one that left a failed check by shape, as the terminal does: ✗ and ▲', () => {
+    // A red square differed from the green one by colour alone; the terminal draws ● ▲ ✗.
+    const mark = (glyph: string, word: string) =>
+      `<span class="mark-slot"><span aria-hidden="true">${glyph}</span><span class="sr-only">${word}</span></span>`;
+    const failed = render([tool({ state: 'error', summary: 'no such file' })]);
+    expect(failed).toMatch(/<div class="tool tool-error" data-kind="tool">/);
+    expect(failed).toContain(mark('✗', 'Failed'));
+    expect(failed).not.toContain('astryx-status-dot');
+    // A warning: the edit was made, but a check after it failed.
+    const warned = render([tool({ name: 'edit_file', state: 'warning', summary: 'done · 1 error' })]);
+    expect(warned).toMatch(/<div class="tool tool-warning" data-kind="tool">/);
+    expect(warned).toContain(mark('▲', 'Check failed'));
+    expect(warned).toContain('<span class="tool-cell tool-detail">done · 1 error</span>');
+    expect(warned).not.toContain('astryx-status-dot');
+    // A call that worked keeps its success square, named for a screen reader.
+    expect(render([FIXTURES.tool])).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
   });
 
   it("shimmers a running tool's name, said once, and leaves a finished one plain", () => {
@@ -607,10 +624,11 @@ describe('tool rows, plan steps and thinking', () => {
     )?.[1];
     expect(letters?.replace(/<[^>]+>/g, '')).toBe('read_file');
     expect(out).toContain('reading');
-    for (const state of ['done', 'error']) {
+    for (const state of ['done', 'warning', 'error']) {
       const finished = render([tool({ state })]);
       expect(finished).toContain('<span class="tool-cell tool-name">read_file</span>');
-      expect(finished).not.toMatch(/shimmer|flow-spinner|aria-hidden="true">.<\/span>/);
+      expect(finished).not.toMatch(/shimmer|flow-spinner/);
+      for (const frame of SPINNER) expect(finished).not.toContain(`>${frame}<`);
     }
   });
 

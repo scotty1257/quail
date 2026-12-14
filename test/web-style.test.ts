@@ -2277,8 +2277,8 @@ describe('the browser stylesheet', () => {
     it('tells plan steps apart by more than colour: a done one is ticked and struck through, the current one is ink', () => {
       expect(declared('.plan .step', 'color')).toBe('var(--color-text-secondary)');
       expect(declared('.plan .step-in_progress', 'color')).toBe('var(--color-text-primary)');
-      expect(declared('.plan .step-done .mark-slot', 'color')).toBe('var(--color-text-success)');
-      expect(declared('.plan .step-done .mark-line-text', 'text-decoration')).toBe('line-through');
+      expect(declared('.step-done .mark-slot', 'color')).toBe('var(--color-text-success)');
+      expect(declared('.step-done .mark-line-text', 'text-decoration')).toBe('line-through');
       // Nothing in the plan pulses any more.
       expect(CSS).not.toMatch(/\.plan[^{]*\{[^}]*animation/);
     });
@@ -2299,6 +2299,21 @@ describe('the browser stylesheet', () => {
       const page = token('color-background-surface')[theme];
       for (const role of ['color-text-warning', 'color-text-secondary']) {
         expect(contrast(paintToken(role, theme, page), page), role).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it('colours a failed call and one that left a failed check by their outcome: the mark and what it reported', () => {
+      expect(declared('.tool-error .mark-slot', 'color')).toBe('var(--color-text-error)');
+      expect(declared('.tool-error .tool-detail', 'color')).toBe('var(--color-text-error)');
+      expect(declared('.tool-warning .mark-slot', 'color')).toBe('var(--color-text-warning)');
+      expect(declared('.tool-warning .tool-detail', 'color')).toBe('var(--color-text-warning)');
+    });
+
+    it.each(THEMES)("reads a warning or failed call's report on the page (%s)", (theme) => {
+      const page = token('color-background-surface')[theme];
+      for (const row of ['.tool-warning', '.tool-error']) {
+        const words = paint(declared(`${row} .tool-detail`, 'color') ?? '', theme, page);
+        expect(contrast(words, page), row).toBeGreaterThanOrEqual(4.5);
       }
     });
 

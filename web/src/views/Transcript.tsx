@@ -765,18 +765,31 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
 }
 
 /**
- * The status mark of a tool row, each with its word: while it runs, the terminal's braille spinner in the muted text
- * colour; after, an ok or danger dot.
+ * How a finished call that did not simply succeed is marked, as the terminal marks it (src/ui/components.tsx): a
+ * triangle for one that did its job but left a failed check (an edit that left compiler errors), a cross for one that
+ * failed. They differ from a success's square by shape, not only by colour; the stylesheet colours them by the row.
+ */
+const TROUBLE_MARK = {
+  warning: { glyph: '▲', word: 'Check failed' },
+  error: { glyph: '✗', word: 'Failed' },
+} as const;
+
+/**
+ * The status mark of a tool row, each with its word for a screen reader: while it runs, the terminal's braille
+ * spinner in the muted text colour; after, the success square, or a warning's or a failure's mark (TROUBLE_MARK).
  */
 function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number }): ReactNode {
-  const mark =
-    state === 'running' ? (
-      <FlowSpinner frame={frame} label="Running" />
-    ) : state === 'error' ? (
-      <StatusDot variant="error" label="Failed" />
-    ) : (
-      <StatusDot variant="success" label="Done" />
+  if (state === 'warning' || state === 'error') {
+    const { glyph, word } = TROUBLE_MARK[state];
+    return (
+      <span className="mark-slot">
+        <span aria-hidden="true">{glyph}</span>
+        <span className="sr-only">{word}</span>
+      </span>
     );
+  }
+  const mark =
+    state === 'running' ? <FlowSpinner frame={frame} label="Running" /> : <StatusDot variant="success" label="Done" />;
   return <span className="mark-slot">{mark}</span>;
 }
 
