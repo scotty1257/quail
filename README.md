@@ -306,7 +306,7 @@ In `ask` and `chat` modes quail can answer questions about where you are and whe
 
 Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
 
-Places and routes are drawn on a map in the page (quail web and the desktop app): numbered markers, the route's line, and a legend with each place's distance and direction that opens it in Apple Maps. Pan and zoom by dragging, with two fingers, Ctrl and the wheel, or the arrow and plus/minus keys. It shows positions only, with no street map under it yet, and it fetches nothing from another site. In the terminal, a place or route result ends with an "Open in Maps" link.
+Places and routes are drawn on a map in the page (quail web and the desktop app): numbered markers, the route's line, and a legend with each place's distance and direction that opens it in Apple Maps. Pan and zoom by dragging, with two fingers, Ctrl and the wheel, or the arrow and plus/minus keys. OpenStreetMap streets are drawn under it. The engine (quail web's server, or the desktop app) fetches the tiles from tile.openstreetmap.org, sends only signed-in browsers a tile, and keeps each one in `~/.local/share/quail/tiles` for seven days, so the page itself talks to no other site. If the tiles can't load, the places still show on a grid. In the terminal, a place or route result ends with an "Open in Maps" link.
 
 ### Shell: `??`
 
