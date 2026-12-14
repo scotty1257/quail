@@ -1,20 +1,20 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { FRAME_MS, verbAt } from '../../../src/art/motion';
-import { FlowSpinner } from '../pixel/FlowSpinner';
-import { FlowText } from '../pixel/FlowText';
+import { Egg } from '../pixel/Egg';
 import { useFrame } from '../pixel/frame';
+import { Shimmer } from '../pixel/Shimmer';
 
 /**
- * The line shown while quail works, as the terminal draws it: the braille spinner and a bird word ("Pecking…"), both
- * flowing through the twilight gradient. The word starts at `seed` (busySeed) and moves on every few seconds while
- * the line stays up. A screen reader hears each word once; the spinner and the coloured letters are hidden from it.
+ * The line shown while quail works: the egg speckling in, then a bird word ("Pecking…") with a light sweeping across
+ * it from muted to ink. The word starts at `seed` (busySeed) and moves on every few seconds while the line stays up.
+ * A screen reader hears each word once; the egg and the lit letters are hidden from it.
  */
 export function BusyLine({ seed }: { seed: number }): ReactNode {
   const frame = useFrame(FRAME_MS);
   const [shownAt] = useState(() => Date.now());
   return (
     <p className="busy-line" role="status">
-      <FlowSpinner frame={frame} /> <FlowText text={`${verbAt(seed, Date.now() - shownAt)}…`} frame={frame} />
+      <Egg className="egg-busy" mode="busy" /> <Shimmer text={`${verbAt(seed, Date.now() - shownAt)}…`} frame={frame} />
     </p>
   );
 }

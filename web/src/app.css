@@ -1,8 +1,7 @@
 /*
- * What quail adds on top of Astryx (astryx.css loads first): the screen-reader-only text, the pixel art, the twilight
- * gradient, and a section for each area of the app. Rules use Astryx tokens only (var(--spacing-4),
- * var(--color-text-secondary)), never raw colours or sizes; quail's own colours (the accent and the twilight) live in
- * astryx.css.
+ * What quail adds on top of Astryx (astryx.css loads first): the screen-reader-only text, the pixel art, the shimmer,
+ * and a section for each area of the app. Rules use Astryx tokens only (var(--spacing-4),
+ * var(--color-text-secondary)), never raw colours or sizes; quail's own colours live in astryx.css.
  */
 
 .sr-only {
@@ -80,48 +79,12 @@
 }
 
 /*
- * The twilight gradient and the shimmer, a character at a time as the terminal draws them. A tw-N class colours one
- * character with the Nth of the ten bands (astryx.css sets --tw-0 to --tw-9). A shim-N class lights a character N
- * steps from the shimmer's head, fading from --quail-shimmer-bright, which the row sets, back to the text's colour.
+ * The shimmer, a character at a time, from muted towards ink. A shim-N class lights a character N steps from the
+ * shimmer's head, fading from --quail-shimmer-bright back to the text's colour.
  */
-.tw-0 {
-  color: var(--tw-0);
-}
-
-.tw-1 {
-  color: var(--tw-1);
-}
-
-.tw-2 {
-  color: var(--tw-2);
-}
-
-.tw-3 {
-  color: var(--tw-3);
-}
-
-.tw-4 {
-  color: var(--tw-4);
-}
-
-.tw-5 {
-  color: var(--tw-5);
-}
-
-.tw-6 {
-  color: var(--tw-6);
-}
-
-.tw-7 {
-  color: var(--tw-7);
-}
-
-.tw-8 {
-  color: var(--tw-8);
-}
-
-.tw-9 {
-  color: var(--tw-9);
+.shimmer {
+  --quail-shimmer-bright: var(--color-text-primary);
+  color: var(--color-text-secondary);
 }
 
 .shim-0 {
@@ -306,7 +269,8 @@
  * the collapsed rail and the phone bar, as is the chat area's corner egg, and 3x in the sidebar heading.
  */
 .bird-sm,
-.egg-sm {
+.egg-sm,
+.egg-busy {
   --quail-pixel: var(--spacing-0-5);
 }
 
@@ -661,7 +625,7 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The chat area's corner: the spinning egg at the top right, in a row of its own so nothing scrolls under it. In a
+ * The chat area's corner: the egg at the top right, in a row of its own so nothing scrolls under it. In a
  * conversation the row is the egg's height, above the conversation's column and as wide as the main area. On home it
  * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks
  * through.
@@ -1074,8 +1038,7 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Links are one of the few places quail's purple accent shows (the twilight on the live rows is a gradient of its
- * own). Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
+ * Links are one of the few places quail's accent shows. Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
  * a class: the row titles, and `page-link` for the rest. A bare `a` rule would beat the sidebar items' own colour. A
  * row title that is an action (a button) matches them.
  */
@@ -2390,7 +2353,7 @@ li:hover > .message-meta > .message-actions {
   font-weight: var(--font-weight-medium);
 }
 
-/* While it streams, the title shimmers from its grey to the primary text, after the star in the twilight's orchid. */
+/* While it streams, the title shimmers from its grey to the primary text. */
 .thinking-title {
   --quail-shimmer-bright: var(--color-text-primary);
   display: inline-flex;
@@ -2403,7 +2366,7 @@ li:hover > .message-meta > .message-actions {
 .thinking-title .twinkle {
   display: inline-block;
   width: var(--spacing-3);
-  color: var(--tw-4);
+  color: var(--color-text-secondary);
   text-align: center;
 }
 
@@ -2432,7 +2395,7 @@ li:hover > .message-meta > .message-actions {
   min-width: 0;
 }
 
-/* While the turn runs, the words shimmer from their grey to the primary text, after the twilight's star. */
+/* While the turn runs, the words shimmer from their grey to the primary text. */
 .activity-title {
   --quail-shimmer-bright: var(--color-text-primary);
   display: flex;
@@ -2446,7 +2409,7 @@ li:hover > .message-meta > .message-actions {
 .activity-title .twinkle {
   flex: none;
   width: var(--spacing-3);
-  color: var(--tw-4);
+  color: var(--color-text-secondary);
   text-align: center;
 }
 
@@ -2567,9 +2530,9 @@ li:hover > .message-meta > .message-actions {
   font-weight: var(--font-weight-medium);
 }
 
-/* A running tool's name shimmers towards the twilight's peach, as the terminal's catches its colour. */
+/* A running tool's name shimmers from its muted grey to ink, as a thought does. */
 .tool-running .tool-name {
-  --quail-shimmer-bright: var(--tw-8);
+  --quail-shimmer-bright: var(--color-text-primary);
 }
 
 .tool-label {
@@ -2607,13 +2570,48 @@ li:hover > .message-meta > .message-actions {
   overflow-wrap: anywhere;
 }
 
-/* The busy line: the spinner and the turn's verb, each letter in its twilight band, bold like the terminal's. */
+/*
+ * The busy line: the egg speckling in and the turn's verb, its letters lit from muted to ink in a pass of the shimmer.
+ * The egg wobbles once a cycle: it shifts an art pixel left, then right, then back, each a whole step so it stays crisp.
+ */
 .busy-line {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
   margin: 0;
-  font-weight: var(--font-weight-semibold);
+}
+
+.egg-busy {
+  animation: egg-wobble var(--quail-speckle-cycle) steps(1) infinite;
+}
+
+@keyframes egg-wobble {
+  0% {
+    translate: 0;
+  }
+
+  90% {
+    translate: calc(var(--quail-pixel) * -1);
+  }
+
+  93% {
+    translate: var(--quail-pixel);
+  }
+
+  96%,
+  100% {
+    translate: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .egg-busy {
+    animation: none;
+  }
+}
+
+.flow-spinner {
+  color: var(--color-text-secondary);
 }
 
 /* An approval: a card with its risk on the edge (warning for a change or the network, error for a command). */
@@ -3079,7 +3077,7 @@ li:hover > .message-meta > .message-actions {
   font-size: var(--font-size-xs);
 }
 
-/* The route: a line in the twilight's blue, cased in the surface colour so it reads over the grid. */
+/* The route: a line in the accent's slate blue, cased in the surface colour so it reads over the grid. */
 .map-route,
 .map-route-casing {
   fill: none;
@@ -3093,18 +3091,18 @@ li:hover > .message-meta > .message-actions {
 }
 
 .map-route {
-  stroke: var(--tw-1);
+  stroke: var(--color-accent);
   stroke-width: 4;
 }
 
-/* Where the owner is (or the place a search measured from): a dot in the twilight's sky blue with a soft ring. */
+/* Where the owner is (or the place a search measured from): a dot in the accent with a soft ring. */
 .map-origin-halo {
-  fill: var(--tw-0);
+  fill: var(--color-accent);
   fill-opacity: 0.2;
 }
 
 .map-origin-disc {
-  fill: var(--tw-0);
+  fill: var(--color-accent);
   stroke: var(--color-background-surface);
   stroke-width: 2;
 }
@@ -3138,7 +3136,7 @@ li:hover > .message-meta > .message-actions {
  */
 .map-marker-lit .map-marker-disc,
 .map-marker[data-active] .map-marker-disc {
-  fill: var(--tw-2);
+  fill: var(--quail-map-lit);
 }
 
 /* A name is outlined in the ground's colour, so it stays legible where a grid line or the route passes under it. */
@@ -3232,7 +3230,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 .map-legend-row[data-active] .map-legend-mark {
-  background-color: var(--tw-2);
+  background-color: var(--quail-map-lit);
 }
 
 /* The owner's row has the map's blue dot where the others have a number, centred in the same column. */
@@ -3240,7 +3238,7 @@ li:hover > .message-meta > .message-actions {
   width: var(--spacing-3);
   height: var(--spacing-3);
   margin-inline: var(--spacing-1);
-  background-color: var(--tw-0);
+  background-color: var(--color-accent);
 }
 
 .map-legend-row .page-link {

@@ -78,3 +78,13 @@ export function useFrame(tickMs: number, active = true): number {
   );
   return useSyncExternalStore(frameSubscriber(active), snapshot, () => 0);
 }
+
+const subscribeReduced = (fn: () => void): (() => void) => {
+  if (typeof matchMedia !== 'function') return () => {};
+  const media = matchMedia(REDUCED);
+  media.addEventListener('change', fn);
+  return () => media.removeEventListener('change', fn);
+};
+
+/** Whether the owner asked for reduced motion, for a component that draws something other than frame 0 then. */
+export const useReducedMotion = (): boolean => useSyncExternalStore(subscribeReduced, reducedMotion, () => false);

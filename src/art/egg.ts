@@ -124,6 +124,15 @@ const shellHits = () => (shell ??= castShell());
 
 // ── speckles ──
 
+/** How many speckles the egg carries. */
+export const SPOT_COUNT = 22;
+
+/**
+ * How many speckles the busy egg shows at a frame (one frame per 350 ms): none, then one more a tick until all are
+ * on, then back to none. One cycle is SPOT_COUNT + 1 ticks, about eight seconds.
+ */
+export const speckleCount = (frame: number): number => frame % (SPOT_COUNT + 1);
+
 /** A spot on the shell: its height (u, −1 bottom to 1 top), its angle round the axis, its radius, how dark. */
 interface Spot {
   u: number;
@@ -142,7 +151,7 @@ const SPOTS: Spot[] = (() => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;
   };
-  return Array.from({ length: 22 }, () => ({
+  return Array.from({ length: SPOT_COUNT }, () => ({
     u: rand() * 1.7 - 0.85,
     phi: rand() * 2 * Math.PI,
     r: 0.75 + rand() * 0.85,
@@ -157,13 +166,13 @@ const SPOT_POINTS: Vec[] = SPOTS.map(({ u, phi }) => {
 });
 
 /** How a shell point is marked: 0 plain shell, up to 1 the core of a dark blotch. */
-function speckle(at: Vec, angle: number): number {
+function speckle(at: Vec, angle: number, spots: number): number {
   // Undo the spin so the point is in the shell's own coordinates, where the spots are fixed.
   const c = Math.cos(angle);
   const s = Math.sin(angle);
   const p: Vec = [at[0] * c - at[2] * s, at[1], at[0] * s + at[2] * c];
   let mark = 0;
-  SPOTS.forEach((spot, i) => {
+  SPOTS.slice(0, spots).forEach((spot, i) => {
     const q = SPOT_POINTS[i];
     const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     if (d < spot.r) mark = Math.max(mark, d < spot.r * 0.55 ? 0.6 + 0.4 * spot.dark : 0.45);
@@ -175,14 +184,15 @@ function speckle(at: Vec, angle: number): number {
 
 /**
  * The egg at a spin angle (radians) as an EGG_H × EGG_W grid of '#rrggbb', undefined where the card shows through.
- * The outline is the same at every angle; only the speckles move.
+ * The outline is the same at every angle; only the speckles move. Only the first `spots` speckles are drawn, which is
+ * how the busy egg speckles in.
  */
-export function eggPixels(angle: number, light = false): (string | undefined)[][] {
+export function eggPixels(angle: number, light = false, spots = SPOT_COUNT): (string | undefined)[][] {
   const colours = light ? EGG_LIGHT : EGG_DARK;
   return shellHits().map((row) =>
     row.map((hit) => {
       if (!hit) return undefined;
-      const base = mix(colours.shell, colours.spot, speckle(hit.at, angle));
+      const base = mix(colours.shell, colours.spot, speckle(hit.at, angle, spots));
       const lit = mix(colours.shade, base, hit.light);
       return mix(lit, colours.shine, hit.shine * 0.6);
     }),

@@ -8,8 +8,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
-import { bands } from '../src/art/colour';
-import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK, rampStops } from '../src/art/palette';
+import { SPECKLE_TICK_MS } from '../src/art/motion';
+import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
 
@@ -52,6 +52,45 @@ function contrast(a: string, b: string): number {
   };
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
+}
+
+/** A #rrggbb colour as OKLab, and back as linear sRGB; the map's ground is mixed in OKLab, as the stylesheet says. */
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+function toOklab(hex: string): number[] {
+  const [r, g, b] = [1, 3, 5].map((i) => srgbToLinear(Number.parseInt(hex.slice(i, i + 2), 16) / 255));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+function oklabToHex([L, a, b]: number[]): string {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  const channel = (v: number) => {
+    const c = Math.min(1, Math.max(0, v));
+    return Math.round((c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) * 255);
+  };
+  return `#${linear.map((v) => channel(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The map's ground in a theme: 24% of the theme's green over the muted background, mixed in OKLab. */
+function mapLand(theme: Theme): string {
+  expect(declared('.map', '--map-land')).toBe(
+    'color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted))',
+  );
+  const green = toOklab(token('color-background-green')[theme]);
+  const muted = toOklab(token('color-background-muted')[theme]);
+  return oklabToHex(green.map((v, i) => v * 0.24 + muted[i] * 0.76));
 }
 
 /** An #rrggbbaa colour laid over an opaque #rrggbb one, as #rrggbb. */
@@ -1807,12 +1846,13 @@ describe('the browser stylesheet', () => {
       expect(CSS).not.toContain('.map-grid-label');
       expect(CSS).not.toContain('.map-tiles');
       expect(declared('.map-scale-label', 'fill')).toBe('var(--color-text-secondary)');
-      expect(declared('.map-route', 'stroke')).toBe('var(--tw-1)');
+      expect(declared('.map-route', 'stroke')).toBe('var(--color-accent)');
       expect(declared('.map-route', 'fill')).toBe('none');
       expect(declared('.map-route-casing', 'stroke')).toBe('var(--color-background-surface)');
       expect(declared('.map-marker-disc', 'fill')).toBe('var(--color-text-primary)');
       expect(declared('.map-marker-number', 'fill')).toBe('var(--color-background-surface)');
-      expect(declared('.map-origin-disc', 'fill')).toBe('var(--tw-0)');
+      expect(declared('.map-origin-disc', 'fill')).toBe('var(--color-accent)');
+      expect(declared('.map-origin-halo', 'fill')).toBe('var(--color-accent)');
       expect(declared('.map-label', 'fill')).toBe('var(--color-text-primary)');
       // A name is legible over a grid line or the route: it is outlined in the ground's colour.
       expect(declared('.map-label', 'paint-order')).toBe('stroke');
@@ -1826,10 +1866,13 @@ describe('the browser stylesheet', () => {
       expect(CSS.indexOf('.map-view:focus-visible')).toBeGreaterThan(CSS.indexOf('.map-view:focus {'));
       // Markers take no focus: the legend's links do, and light them.
       expect(CSS).not.toContain('.map-marker:focus');
-      expect(declared('.map-marker[data-active] .map-marker-disc', 'fill')).toBe('var(--tw-2)');
-      expect(declared('.map-marker-lit .map-marker-disc', 'fill')).toBe('var(--tw-2)');
+      expect(declared('.map-marker[data-active] .map-marker-disc', 'fill')).toBe('var(--quail-map-lit)');
+      expect(declared('.map-marker-lit .map-marker-disc', 'fill')).toBe('var(--quail-map-lit)');
       expect(declared('.map-legend-row[data-active]', 'background-color')).toBe('var(--color-overlay-hover)');
-      expect(declared('.map-legend-row[data-active] .map-legend-mark', 'background-color')).toBe('var(--tw-2)');
+      expect(declared('.map-legend-row[data-active] .map-legend-mark', 'background-color')).toBe(
+        'var(--quail-map-lit)',
+      );
+      expect(declared('.map-legend-mark[data-origin]', 'background-color')).toBe('var(--color-accent)');
     });
 
     it('sets the legend as a list of rows that cut a long name, with the distance at the end', () => {
@@ -2067,25 +2110,71 @@ describe('the title line', () => {
   });
 });
 
-describe('the twilight gradient', () => {
-  it('sets --tw-0 to --tw-9 beside the accent: the ten bands of the twilight, light then dark', () => {
-    const light = bands(rampStops(LIGHT_PALETTE), 10);
-    const dark = bands(rampStops(DARK_PALETTE), 10);
-    for (let i = 0; i < 10; i++) expect(token(`tw-${i}`), `--tw-${i}`).toEqual({ light: light[i], dark: dark[i] });
+describe('the shimmer and the busy egg', () => {
+  it('has no twilight left', () => {
+    for (const [name, css] of [
+      ['astryx.css', ASTRYX],
+      ['app.css', CSS],
+    ]) {
+      expect(css, name).not.toContain('--tw-');
+      expect(css, name).not.toMatch(/\.tw-\d/);
+    }
   });
 
-  it('colours each band class with its own token', () => {
-    for (let i = 0; i < 10; i++) expect(declared(`.tw-${i}`, 'color'), `.tw-${i}`).toBe(`var(--tw-${i})`);
-  });
-
-  it('lights the shimmer from tokens, fading from the bright colour back to the text', () => {
+  it('shimmers from muted towards ink', () => {
+    expect(declared('.shimmer', 'color')).toBe('var(--color-text-secondary)');
+    expect(declared('.shimmer', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
     expect(declared('.shim-0', 'color')).toBe('var(--quail-shimmer-bright)');
     expect(declared('.shim-1', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 67%, currentColor)');
     expect(declared('.shim-2', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 33%, currentColor)');
-    // Thinking brightens from its secondary grey to the primary text; a running tool's name catches the twilight's peach.
-    expect(declared('.thinking-title', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
-    expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--tw-8)');
-    expect(declared('.thinking-title .twinkle', 'color')).toBe('var(--tw-4)');
+    expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
+    // The live star and the running tool's spinner are muted, not coloured.
+    for (const selector of ['.thinking-title .twinkle', '.activity-title .twinkle', '.flow-spinner']) {
+      expect(declared(selector, 'color'), selector).toBe('var(--color-text-secondary)');
+    }
+  });
+
+  it('speckles the busy egg every 350 ms and wobbles it once a cycle in whole steps, still under Reduce Motion', () => {
+    expect(themeValue('quail-speckle')).toBe('350ms');
+    expect(SPECKLE_TICK_MS).toBe(350);
+    // A cycle is 23 ticks of the speckle clock.
+    expect(Number.parseInt(themeValue('quail-speckle-cycle') ?? '', 10)).toBe(23 * SPECKLE_TICK_MS);
+    expect(declared('.egg-busy', 'animation')).toBe('egg-wobble var(--quail-speckle-cycle) steps(1) infinite');
+    expect(declared('.egg-busy', '--quail-pixel')).toBe(declared('.egg-sm', '--quail-pixel'));
+    // One art pixel left, then right, then back: four whole steps, never a glide.
+    const keyframes = CSS.match(/@keyframes egg-wobble\s*\{([\s\S]*?\n)\}/)?.[1] ?? '';
+    const shifts = [...keyframes.matchAll(/translate:\s*([^;]+);/g)].map((m) => m[1]);
+    expect(shifts).toEqual(['0', 'calc(var(--quail-pixel) * -1)', 'var(--quail-pixel)', '0']);
+    expect(unstoppedMotion(CSS).unstopped).toEqual([]);
+  });
+});
+
+describe("the map's marks", () => {
+  it.each(THEMES)('reads every mark at 3:1 or more on the map and the legend in the %s theme', (theme) => {
+    const land = mapLand(theme);
+    const surface = token('color-background-surface')[theme];
+    const marks: Record<string, string> = {
+      route: token('color-accent')[theme],
+      origin: token('color-accent')[theme],
+      'plain marker': token('color-text-primary')[theme],
+      'lit marker': token('quail-map-lit')[theme],
+    };
+    for (const [name, colour] of Object.entries(marks)) {
+      expect(contrast(colour, land), `${theme}: ${name} on the map`).toBeGreaterThanOrEqual(3);
+    }
+    // The legend's marks sit on the surface, and the lit one carries the surface colour's number at text contrast.
+    expect(contrast(token('quail-map-lit')[theme], surface), `${theme}: lit mark on the legend`).toBeGreaterThanOrEqual(
+      4.5,
+    );
+    expect(contrast(token('color-accent')[theme], surface), `${theme}: origin on the legend`).toBeGreaterThanOrEqual(3);
+  });
+
+  it('lights a marker in a colour of its own: the chestnut flank, apart from ink and the accent', () => {
+    expect(token('quail-map-lit')).toEqual({ light: LIGHT_PALETTE.accent2, dark: DARK_PALETTE.accent2 });
+    for (const theme of THEMES) {
+      expect(token('quail-map-lit')[theme]).not.toBe(token('color-text-primary')[theme]);
+      expect(token('quail-map-lit')[theme]).not.toBe(token('color-accent')[theme]);
+    }
   });
 });
 

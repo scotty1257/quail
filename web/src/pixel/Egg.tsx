@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef } from 'react';
-import { EGG_FRAMES, EGG_H, EGG_W, eggAngle, eggPixels } from '../../../src/art/egg';
-import { EGG_TICK_MS } from '../../../src/art/motion';
+import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT, speckleCount } from '../../../src/art/egg';
+import { SPECKLE_TICK_MS } from '../../../src/art/motion';
 import { useTheme } from '../theme';
-import { useFrame } from './frame';
+import { useFrame, useReducedMotion } from './frame';
 
-/** The egg's RGBA bytes at an animation frame: alpha 255 where the shell is, 0 where the page shows through. */
-export function eggRgba(frame: number, light: boolean): Uint8ClampedArray {
+/**
+ * The egg's RGBA bytes at the start angle with `spots` speckles on: alpha 255 where the shell is, 0 where the page
+ * shows through. Every egg on the page holds this one angle; only the busy egg changes how many speckles it has.
+ */
+export function eggRgba(light: boolean, spots = SPOT_COUNT): Uint8ClampedArray {
   const bytes = new Uint8ClampedArray(EGG_W * EGG_H * 4);
-  const pixels = eggPixels(eggAngle(frame % EGG_FRAMES), light);
+  const pixels = eggPixels(eggAngle(0), light, spots);
   for (let y = 0; y < EGG_H; y++) {
     for (let x = 0; x < EGG_W; x++) {
       const hex = pixels[y][x];
@@ -22,28 +25,38 @@ export function eggRgba(frame: number, light: boolean): Uint8ClampedArray {
   return bytes;
 }
 
-/** The 64 frames of each theme, built the first time they are shown. */
+/** The egg for each speckle count (0 to SPOT_COUNT) of each theme, built the first time it is shown. */
 const cache: Record<'dark' | 'light', ImageData[]> = { dark: [], light: [] };
 
-function imageFor(frame: number, theme: 'dark' | 'light'): ImageData {
-  const i = frame % EGG_FRAMES;
-  cache[theme][i] ??= new ImageData(eggRgba(i, theme === 'light') as Uint8ClampedArray<ArrayBuffer>, EGG_W, EGG_H);
-  return cache[theme][i];
+function imageFor(spots: number, theme: 'dark' | 'light'): ImageData {
+  cache[theme][spots] ??= new ImageData(
+    eggRgba(theme === 'light', spots) as Uint8ClampedArray<ArrayBuffer>,
+    EGG_W,
+    EGG_H,
+  );
+  return cache[theme][spots];
 }
 
+/** `still` is the egg as it sits, speckled; `busy` is the same egg speckling in while quail works. */
+export type EggMode = 'still' | 'busy';
+
 /**
- * The spinning speckled egg from the terminal's banner, on a canvas of its own 14 by 16 pixels; `className` picks the
- * size the stylesheet draws it at (see BirdAndEgg). It turns on the page's shared clock and holds still under reduced
- * motion. It is decoration, so it is hidden from screen readers.
+ * The speckled quail egg on a canvas of its own 14 by 16 pixels; `className` picks the size the stylesheet draws it
+ * at (see BirdAndEgg). It is still everywhere but the busy line, where it starts bare and gains a speckle every
+ * SPECKLE_TICK_MS; under reduced motion that egg shows every speckle, as a still one does. It is decoration, so it is
+ * hidden from screen readers.
  */
-export function Egg({ className }: { className: string }) {
+export function Egg({ className, mode = 'still' }: { className: string; mode?: EggMode }) {
   const theme = useTheme();
-  const frame = useFrame(EGG_TICK_MS);
+  const busy = mode === 'busy';
+  const frame = useFrame(SPECKLE_TICK_MS, busy);
+  const reduced = useReducedMotion();
+  const spots = busy && !reduced ? speckleCount(frame) : SPOT_COUNT;
   const canvas = useRef<HTMLCanvasElement>(null);
   // Drawn before paint, so a newly shown egg never flashes as an empty box for a frame.
   useLayoutEffect(() => {
-    canvas.current?.getContext('2d')?.putImageData(imageFor(frame, theme), 0, 0);
-  }, [frame, theme]);
+    canvas.current?.getContext('2d')?.putImageData(imageFor(spots, theme), 0, 0);
+  }, [spots, theme]);
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a plain canvas with no fallback content takes no focus; it is decoration.
   return <canvas ref={canvas} className={`pixel-egg ${className}`} width={EGG_W} height={EGG_H} aria-hidden="true" />;
 }

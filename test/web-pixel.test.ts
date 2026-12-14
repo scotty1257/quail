@@ -1,28 +1,32 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bands, colorAt, mix } from '../src/art/colour';
-import { EGG_FRAMES, EGG_H, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
-import { flowT, SHIMMER_WIDTH, SPINNER, TWINKLE } from '../src/art/motion';
-import { DARK_PALETTE, rampStops } from '../src/art/palette';
+import { mix } from '../src/art/colour';
+import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT } from '../src/art/egg';
+import { SHIMMER_WIDTH, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
-import { bandIndex } from '../web/src/pixel/bands';
 import { Egg, eggRgba } from '../web/src/pixel/Egg';
 import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
-import { FlowText } from '../web/src/pixel/FlowText';
 import { frameAt, frameSubscriber, subscribeFrame } from '../web/src/pixel/frame';
 import { QUAIL_DARK, QUAIL_LIGHT, shades } from '../web/src/pixel/quail';
 import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
 import { iconSvg } from '../web/src/pixel/svg';
 import { Twinkle } from '../web/src/pixel/Twinkle';
+import { BirdAndEgg, ChatCorner } from '../web/src/views/Bird';
 
 const ICON_PATH = join(__dirname, '..', 'web', 'icon.svg');
 const ICON_BACKGROUND = '#1a1815';
 /** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from the art module before the comparison. */
 if (process.env.UPDATE_ICON === '1') writeFileSync(ICON_PATH, iconSvg(FEATHERS_DARK, ICON_BACKGROUND));
+
+/** Every .tsx file under `dir`. */
+const files = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.tsx') ? [join(dir, e.name)] : [],
+  );
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -34,7 +38,7 @@ function rects(markup: string) {
   });
 }
 
-/** The copy a reader never hears: the aria-hidden half of a FlowText or Shimmer. */
+/** The copy a reader never hears: the aria-hidden half of a Shimmer. */
 const hiddenCopy = (out: string) => /<span aria-hidden="true">(.*)<\/span><\/span>$/.exec(out)?.[1] ?? '';
 
 describe("the quail's colours", () => {
@@ -100,25 +104,25 @@ describe('the pixel components', () => {
     expect(out).not.toContain('style=');
   });
 
-  it('eggRgba is the egg as RGBA bytes: the shell opaque, the page showing through, only the speckles moving', () => {
-    const f0 = eggRgba(0, false);
-    expect(f0).toHaveLength(EGG_W * EGG_H * 4);
+  it('eggRgba is the egg as RGBA bytes: the shell opaque, the page showing through, only the speckles varying', () => {
+    const full = eggRgba(false);
+    expect(full).toHaveLength(EGG_W * EGG_H * 4);
     const px = eggPixels(eggAngle(0), false);
     const alpha = (b: Uint8ClampedArray) => Array.from(b).filter((_, i) => i % 4 === 3);
-    expect(alpha(f0)).toEqual(px.flat().map((c) => (c ? 255 : 0)));
-    expect(alpha(f0)).toContain(0);
+    expect(alpha(full)).toEqual(px.flat().map((c) => (c ? 255 : 0)));
+    expect(alpha(full)).toContain(0);
     const y = px.findIndex((row) => row.some(Boolean));
     const x = px[y].findIndex(Boolean);
     const hex = px[y][x] as string;
     const o = (y * EGG_W + x) * 4;
-    expect(Array.from(f0.slice(o, o + 3))).toEqual([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
-    const f16 = eggRgba(16, false);
-    expect(Array.from(f16)).not.toEqual(Array.from(f0));
-    expect(alpha(f16)).toEqual(alpha(f0));
-    expect(Array.from(eggRgba(EGG_FRAMES, false))).toEqual(Array.from(f0));
-    // The light theme's shell is its own colour, on the same outline.
-    expect(Array.from(eggRgba(0, true))).not.toEqual(Array.from(f0));
-    expect(alpha(eggRgba(0, true))).toEqual(alpha(f0));
+    expect(Array.from(full.slice(o, o + 3))).toEqual([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+    // A bare egg has the same outline with no speckles; the light theme's shell is its own colour.
+    const bare = eggRgba(false, 0);
+    expect(Array.from(bare)).not.toEqual(Array.from(full));
+    expect(alpha(bare)).toEqual(alpha(full));
+    expect(Array.from(eggRgba(true))).not.toEqual(Array.from(full));
+    expect(alpha(eggRgba(true))).toEqual(alpha(full));
+    expect(Array.from(eggRgba(false, SPOT_COUNT))).toEqual(Array.from(full));
   });
 
   it('Egg is a 14 by 16 canvas hidden from screen readers, sized by the class it is given', () => {
@@ -128,35 +132,12 @@ describe('the pixel components', () => {
     );
   });
 
-  it('bandIndex wraps and matches the stepped colours', () => {
-    const stops = rampStops(DARK_PALETTE);
-    for (const t of [-2.37, -0.01, 0, 0.05, 0.5, 0.99, 1, 1.3, 7.77]) {
-      const i = bandIndex(t);
-      expect(i).toBeGreaterThanOrEqual(0);
-      expect(i).toBeLessThanOrEqual(9);
-      const wrapped = ((t % 1) + 1) % 1;
-      expect(bands(stops, 10)[i]).toBe(colorAt(stops, Math.floor(wrapped * 10) / 10, true));
-    }
-  });
-
-  it('FlowText gives the words once to readers and colours the copy by band', () => {
-    const out = html(createElement(FlowText, { text: 'ab c', frame: 5 }));
-    expect(out.match(/ab c/g)).toHaveLength(1);
-    expect(out).toContain('<span class="sr-only">ab c</span>');
-    const copy = hiddenCopy(out);
-    const classes = [...copy.matchAll(/<span class="([^"]+)">(.)<\/span>/g)].map((m) => [m[2], m[1]]);
-    expect(classes).toEqual([
-      ['a', `tw-${bandIndex(flowT(0, 4, 5))}`],
-      ['b', `tw-${bandIndex(flowT(1, 4, 5))}`],
-      ['c', `tw-${bandIndex(flowT(3, 4, 5))}`],
-    ]);
-    expect(copy).toContain('</span> <span');
-    expect(out).not.toContain('style=');
-  });
-
   it('Shimmer lights the characters near its head and gives the words once to readers', () => {
     const text = 'abcdefghij';
-    const out = html(createElement(Shimmer, { text, frame: 6 }));
+    // The head's step for a frame, so that a pass of the word takes SHIMMER_PASS_MS: frame 7 is step 6 for ten letters.
+    const frame6 = 7;
+    expect(shimmerStep(frame6, 10)).toBe(6);
+    const out = html(createElement(Shimmer, { text, frame: frame6 }));
     expect(out).toContain(`<span class="sr-only">${text}</span>`);
     const copy = hiddenCopy(out);
     const lit = [...copy.matchAll(/<span class="(shim-\d)">(.)<\/span>/g)].map((m) => [m[2], m[1]]);
@@ -171,6 +152,37 @@ describe('the pixel components', () => {
     expect(copy.replace(/<[^>]+>/g, '')).toBe(text);
   });
 
+  it('shimmerStep sweeps a word in 2.2 s whatever its length, as the head wraps once every length + 8 steps', () => {
+    for (const length of [4, 9, 30]) {
+      const ticks = Math.ceil(2200 / 120);
+      expect(shimmerStep(0, length)).toBe(0);
+      expect(shimmerStep(ticks, length)).toBeGreaterThanOrEqual(length + 7);
+      expect(shimmerStep(ticks, length)).toBeLessThanOrEqual(length + 9);
+    }
+  });
+
+  it("keeps the corner egg still, and every other egg but the busy line's", () => {
+    const eggs = (node: unknown): { type: unknown; props: Record<string, unknown> }[] => {
+      if (Array.isArray(node)) return node.flatMap(eggs);
+      if (!node || typeof node !== 'object' || !('props' in node)) return [];
+      const el = node as { type: unknown; props: { children?: unknown } & Record<string, unknown> };
+      return [...(el.type === Egg ? [el] : []), ...eggs(el.props.children)];
+    };
+    for (const tree of [ChatCorner({}), ChatCorner({ over: true }), BirdAndEgg()]) {
+      const found = eggs(tree);
+      expect(found).toHaveLength(1);
+      expect(found[0].props.mode).toBe('still');
+    }
+    // Any other place an egg is drawn (the nest, the sign-in card) says its mode too: only the busy line's moves.
+    const uses = files(join(__dirname, '..', 'web', 'src')).flatMap((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/<Egg\b[^>]*>/g)].map((m) => [file.replace(/^.*web\/src\//, ''), m[0]]),
+    );
+    expect(uses.length).toBeGreaterThanOrEqual(4);
+    for (const [file, tag] of uses) {
+      expect(tag, file).toContain(file === 'views/BusyLine.tsx' ? 'mode="busy"' : 'mode="still"');
+    }
+  });
+
   it('Twinkle is the star at its frame, hidden from readers', () => {
     expect(html(createElement(Twinkle, { frame: 3 }))).toBe(
       `<span class="twinkle" aria-hidden="true">${TWINKLE[3]}</span>`,
@@ -178,14 +190,13 @@ describe('the pixel components', () => {
     expect(html(createElement(Twinkle, { frame: TWINKLE.length }))).toContain(`>${TWINKLE[0]}<`);
   });
 
-  it('FlowSpinner is the braille frame in its twilight band, hidden or named', () => {
-    const band = `tw-${bandIndex(flowT(0, 1, 7))}`;
+  it('FlowSpinner is the braille frame, hidden or named', () => {
     expect(html(createElement(FlowSpinner, { frame: 7 }))).toBe(
-      `<span aria-hidden="true" class="flow-spinner ${band}">${SPINNER[7]}</span>`,
+      `<span aria-hidden="true" class="flow-spinner">${SPINNER[7]}</span>`,
     );
     expect(html(createElement(FlowSpinner, { frame: 7, label: 'Running' }))).toBe(
       // Named, its glyph is hidden inside, as Astryx's Spinner hides its drawing: the name alone is announced.
-      `<span role="progressbar" aria-label="Running" class="flow-spinner ${band}"><span aria-hidden="true">${SPINNER[7]}</span></span>`,
+      `<span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[7]}</span></span>`,
     );
     expect(html(createElement(FlowSpinner, { frame: SPINNER.length }))).toContain(`>${SPINNER[0]}<`);
   });

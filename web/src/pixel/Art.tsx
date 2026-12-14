@@ -48,7 +48,7 @@ export function EmptyNest({ className }: { className: string }): ReactNode {
 }
 
 /**
- * The nest with the spinning egg sitting in it: the far rim, then the egg, then the near wall over the egg's lower
+ * The nest with the egg sitting in it: the far rim, then the egg, then the near wall over the egg's lower
  * end. All three are drawn at whatever --quail-pixel the element around them sets, so they scale as one drawing.
  */
 export function NestWithEgg(): ReactNode {
@@ -56,7 +56,7 @@ export function NestWithEgg(): ReactNode {
   return (
     <span className="nest-with-egg" aria-hidden="true">
       <PixelArt rows={NEST_BACK} palette={palette} className="pixel-nest nest-back" />
-      <Egg className="nest-egg" />
+      <Egg className="nest-egg" mode="still" />
       <PixelArt rows={NEST_FRONT} palette={palette} className="pixel-nest nest-front" />
     </span>
   );

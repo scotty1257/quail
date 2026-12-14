@@ -12,6 +12,19 @@ export const EGG_TICK_MS = 110;
  */
 export const flowT = (i: number, n: number, frame: number, span = 0.6): number => (i / n) * span - frame * 0.04;
 
+/** How often the web's busy egg gains a speckle; --quail-speckle in astryx.css is the same 350 ms. */
+export const SPECKLE_TICK_MS = 350;
+
+/** How long the web's shimmer takes to sweep once across a word. */
+export const SHIMMER_PASS_MS = 2200;
+
+/**
+ * The shimmer's step at the UI frame `frame` (FRAME_MS each) for a word of `length` characters, so that one pass of
+ * the head (length + 8 steps, see shimmerDistance) takes SHIMMER_PASS_MS whatever the word's length.
+ */
+export const shimmerStep = (frame: number, length: number): number =>
+  Math.floor((frame * FRAME_MS) / (SHIMMER_PASS_MS / (length + 8)));
+
 /** Characters from the bright band's head that the shimmer covers: a distance below this is lit. */
 export const SHIMMER_WIDTH = 3;
 

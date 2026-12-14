@@ -213,21 +213,14 @@
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;
 
+  /* The busy egg gains a speckle every --quail-speckle (SPECKLE_TICK_MS in src/art/motion.ts) and wobbles once a cycle. */
+  --quail-speckle: 350ms;
+  --quail-speckle-cycle: 8050ms;
   /*
-   * The Covey ramp, light then dark: bands(rampStops(palette), 10) from src/art/colour.ts, slate-blue through
-   * blue-grey and buff to chestnut. The busy line, a live thought and a running tool flow through these ten hard steps, as
-   * the terminal colours them a cell at a time; app.css's .tw-N classes read them.
+   * The map's active and lit marker, and its legend mark: the chestnut flank (accent2 in src/art/palette.ts), so a lit
+   * place differs from a plain one (ink) and from the route and the owner's dot (the accent) by hue as well as depth.
    */
-  --tw-0: light-dark(#2f5288, #9ab6e0);
-  --tw-1: light-dark(#425f8b, #95aed4);
-  --tw-2: light-dark(#556c8e, #90a7c8);
-  --tw-3: light-dark(#68707f, #9da8b8);
-  --tw-4: light-dark(#7a6d5c, #bab3a3);
-  --tw-5: light-dark(#8c6a3a, #d8bd8e);
-  --tw-6: light-dark(#925e34, #d5a97d);
-  --tw-7: light-dark(#97512f, #d2946c);
-  --tw-8: light-dark(#854c3e, #c5937c);
-  --tw-9: light-dark(#5a4f63, #b0a4ae);
+  --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
    * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with an optical-size axis,

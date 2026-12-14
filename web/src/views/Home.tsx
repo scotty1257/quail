@@ -115,7 +115,7 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
- * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
+ * centred in the main area with its contents on the column's left edge, and the egg in the area's top right
  * corner. The greeting is another line each visit and holds while the page is open (useGreeting); the bird chirps
  * when it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
  * composer's footer, and for Code and Work in the project) and goes to it as its first turn. A suggested prompt only

@@ -548,10 +548,10 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('<span class="tool-chevron-slot" aria-hidden="true"></span>');
     expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
     const running = render([tool({ state: 'running' })]);
-    // Running is the terminal's braille spinner flowing through the twilight, still named for a screen reader.
+    // Running is the terminal's braille spinner in the muted grey, still named for a screen reader.
     expect(running).toMatch(
       new RegExp(
-        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner tw-\\d"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
+        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
       ),
     );
     expect(running).not.toContain('astryx-spinner');

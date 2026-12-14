@@ -4,13 +4,40 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EGG_H, EGG_LIGHT, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
+import { EGG_H, EGG_LIGHT, EGG_W, eggAngle, eggPixels, SPOT_COUNT, speckleCount } from '../src/art/egg';
 import { BANNER_FULL, Banner } from '../src/ui/components';
 import { bannerRows } from '../src/ui/quail';
 
 const silhouette = (g: (string | undefined)[][]) => g.map((row) => row.map((c) => (c ? '#' : '.')).join(''));
 
 describe('the egg', () => {
+  it('draws only the first n speckles', () => {
+    const bare = eggPixels(0.9, false, 0);
+    const full = eggPixels(0.9);
+    expect(eggPixels(0.9, false, SPOT_COUNT)).toEqual(full);
+    expect(SPOT_COUNT).toBe(22);
+    // A speckle only darkens the shell it sits on: no pixel of the full egg is lighter than the bare one's.
+    const lum = (c: string) => [1, 3, 5].reduce((sum, i) => sum + parseInt(c.slice(i, i + 2), 16), 0);
+    const pairs = bare.flatMap((row, y) => row.map((c, x) => [c, full[y][x]] as const));
+    const changed = pairs.filter(([a, b]) => a !== b);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.filter(([a, b]) => lum(b as string) > lum(a as string))).toEqual([]);
+    expect(silhouette(bare)).toEqual(silhouette(full));
+    // More speckles are more marks: half of them sit between none and all.
+    const half = eggPixels(0.9, false, SPOT_COUNT / 2);
+    const marks = (g: typeof bare) => g.flat().filter((c, i) => c !== bare.flat()[i]).length;
+    expect(marks(half)).toBeGreaterThan(0);
+    expect(marks(half)).toBeLessThan(marks(full));
+  });
+
+  it('speckles in one at a time and starts over', () => {
+    expect(speckleCount(0)).toBe(0);
+    expect(speckleCount(1)).toBe(1);
+    expect(speckleCount(SPOT_COUNT)).toBe(SPOT_COUNT);
+    expect(speckleCount(SPOT_COUNT + 1)).toBe(0);
+    expect(speckleCount(2 * (SPOT_COUNT + 1) + 5)).toBe(5);
+  });
+
   it('paints the egg in Covey shell and speckle', () => {
     const px = eggPixels(0.9, true)
       .flat()

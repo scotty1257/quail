@@ -1,10 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { flowT, SPINNER, VERB_MS, VERBS, verbAt } from '../src/art/motion';
+import { SPINNER, VERB_MS, VERBS, verbAt } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import { BUSY_HOLD_MS, busyLineState, busySeed } from '../web/src/busy';
-import { bandIndex } from '../web/src/pixel/bands';
 import { BusyLine, Held } from '../web/src/views/BusyLine';
 
 describe('the busy line', () => {
@@ -39,28 +38,27 @@ describe('the busy line', () => {
     expect(busySeed('s-1', 1)).toBeGreaterThanOrEqual(0);
   });
 
-  it('is a status: the braille spinner and the verb, both flowing through the twilight bands', () => {
+  it('shows the busy egg and an ink shimmer, with no braille or twilight', () => {
     const out = renderToStaticMarkup(createElement(BusyLine, { seed: 0 }));
     expect(out).toMatch(/^<p class="busy-line" role="status">/);
-    // The page renders frame 0 on the server, so the bands are frame 0's.
-    expect(out).toContain(
-      `<span aria-hidden="true" class="flow-spinner tw-${bandIndex(flowT(0, 1, 0))}">${SPINNER[0]}</span>`,
-    );
-    const word = `${VERBS[0]}…`;
-    const letters = [...out.matchAll(/<span class="(tw-\d)">(.)<\/span>/g)].map((m) => [m[2], m[1]]);
-    expect(letters).toEqual(Array.from(word, (ch, i) => [ch, `tw-${bandIndex(flowT(i, word.length, 0))}`]));
+    expect(out).toContain('egg-busy');
+    expect(out).toContain('class="shimmer"');
+    expect(out).not.toMatch(/\btw-/);
+    for (const glyph of SPINNER) expect(out).not.toContain(glyph);
+    expect(out).not.toContain('flow-spinner');
     expect(out).not.toContain('astryx-spinner');
     expect(out).not.toContain('Working');
     expect(out).not.toMatch(/\sstyle=/);
   });
 
-  it('is said once: the plain words for a screen reader, every letter and the spinner hidden', () => {
+  it('is said once: the plain words for a screen reader, every letter and the egg hidden', () => {
     const out = renderToStaticMarkup(createElement(BusyLine, { seed: 3 }));
     const word = `${VERBS[3]}…`;
     expect(out.split(`<span class="sr-only">${word}</span>`)).toHaveLength(2);
-    // Outside the screen-reader copy, nothing a reader hears: the letters and the spinner sit in aria-hidden spans.
+    // Outside the screen-reader copy, nothing a reader hears: the letters and the egg sit in aria-hidden spans.
     const heard = out
       .replace(`<span class="sr-only">${word}</span>`, '')
+      .replace(/<canvas[^>]*><\/canvas>/g, '')
       .replace(/<span aria-hidden="true"[^>]*>(?:<span[^>]*>.<\/span>|[^<])*<\/span>/g, '')
       .replace(/<[^>]+>/g, '')
       .trim();
