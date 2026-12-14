@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
+import { VOICE_LIMITS } from './version';
 
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
@@ -65,6 +66,11 @@ export const methodSchemas = {
     images: z.array(z.string()).optional(),
     /** While a turn runs, queue the message to run after it instead of answering busy (1.1). */
     queue: z.boolean().optional(),
+    /**
+     * 1.5: the owner said this message aloud in Talk mode and will hear the answer. The engine adds a line to the
+     * message's <context> block (never the system prompt) asking for short spoken sentences.
+     */
+    spoken: z.boolean().optional(),
   }),
   'turn.interrupt': z.strictObject({ sessionId }),
   /** Auto mode on or off, the terminal's shift+tab. */
@@ -85,6 +91,7 @@ export const methodSchemas = {
   'prompt.answer': z.strictObject({ sessionId, promptId: z.string().min(1), value: z.string().nullable() }),
   ...dataMethodSchemas(),
   ...viewerMethodSchemas(),
+  ...voiceMethodSchemas(),
 } as const;
 
 /**
@@ -163,6 +170,33 @@ function viewerMethodSchemas() {
       text: z.string().max(MAX_FLAG_TEXT).optional(),
       remove: z.boolean().optional(),
     }),
+  };
+}
+
+/**
+ * Speech in and out (1.5, capability `voice`, hub only). A clip is recorded on the owner's device and sent as a
+ * 16 kHz mono 16-bit WAV in base64 pieces: start names it, each append carries the next bytes (≤ VOICE_LIMITS.chunkChars
+ * characters, so a request stays well inside one frame), finish answers with the words, cancel drops it. The whole
+ * clip is at most VOICE_LIMITS.maxSeconds of audio; the engine refuses more. A streamed clip's header cannot know
+ * its length, so its RIFF and data sizes are 0xFFFFFFFF and the engine takes the length from the bytes it got.
+ * synthesize makes one chunk of speech (≤ VOICE_LIMITS.speechChars characters, one sentence or so) and answers
+ * `{ wav }`, base64 of a 24 kHz mono 16-bit WAV; the client asks for the next chunk while one plays.
+ */
+function voiceMethodSchemas() {
+  const clipId = z.string().min(1).max(64);
+  return {
+    'voice.transcribe.start': z.strictObject({}),
+    'voice.transcribe.append': z.strictObject({
+      clipId,
+      data: z
+        .string()
+        .min(1)
+        .max(VOICE_LIMITS.chunkChars)
+        .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'must be base64'),
+    }),
+    'voice.transcribe.finish': z.strictObject({ clipId }),
+    'voice.transcribe.cancel': z.strictObject({ clipId }),
+    'voice.synthesize': z.strictObject({ text: z.string().trim().min(1).max(VOICE_LIMITS.speechChars) }),
   };
 }
 

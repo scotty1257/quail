@@ -84,6 +84,15 @@ describe('serveChannel', () => {
     expect(m.posted.some((f) => f.kind === 'ready')).toBe(true);
   });
 
+  it('does not offer voice in its ready frame before the hub serves speech', () => {
+    const m = memoryPort();
+    serveChannel(m.port, hub, { operator: false });
+    m.send(hello);
+    const ready = m.posted.find((f) => f.kind === 'ready') as { capabilities: string[] };
+    expect(ready.capabilities).toContain('hub');
+    expect(ready.capabilities).not.toContain('voice');
+  });
+
   it('an oversized frame gets a tooLarge reply, and five invalid frames close the port', async () => {
     const m = memoryPort();
     serveChannel(m.port, hub, { operator: false });

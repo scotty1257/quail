@@ -5,7 +5,7 @@ import { isInside } from '../tools/fs';
 import { type DataContext, isDataRequest, serveData } from './data';
 import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
-import type { Frame } from './protocol/frames';
+import { type Frame, isVoiceRequest } from './protocol/frames';
 
 export type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -222,6 +222,9 @@ export class SessionHub {
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
       return reply(client, frame.requestId, served.error.code, served.error.message);
     }
+    // The schemas are in protocol 1.5 so the browser client and the engine share them; until the hub serves speech it
+    // does not offer `voice`, and a client that asks anyway hears so.
+    if (isVoiceRequest(frame)) return reply(client, frame.requestId, 'unavailable', 'This server does not do speech.');
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
     if (!conversation || !client.following.has(sessionId)) {

@@ -75,6 +75,11 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('viewer.clip'),
   requestFor('viewer.select'),
   requestFor('viewer.flag'),
+  requestFor('voice.transcribe.start'),
+  requestFor('voice.transcribe.append'),
+  requestFor('voice.transcribe.finish'),
+  requestFor('voice.transcribe.cancel'),
+  requestFor('voice.synthesize'),
 ]);
 
 const readyFrame = z.strictObject({
@@ -162,6 +167,14 @@ export const frameSchema = z.union([
 ]);
 
 export type Frame = z.infer<typeof frameSchema>;
+
+/** A voice.* request (1.5): speech in and out, which needs no conversation. */
+export type VoiceRequest = Extract<Frame, { kind: 'request'; method: `voice.${string}` }>;
+
+/** Whether a request is one of the voice methods, which the hub serves only while it offers the `voice` capability. */
+export function isVoiceRequest(frame: Extract<Frame, { kind: 'request' }>): frame is VoiceRequest {
+  return frame.method.startsWith('voice.');
+}
 
 /** The result of decoding one line: the frame, or why it was refused. */
 export type DecodeResult =

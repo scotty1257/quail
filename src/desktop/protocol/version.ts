@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 4 } as const;
+export const PROTOCOL = { major: 1, minor: 5 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -13,9 +13,23 @@ export const MAX_FRAME_BYTES = 1_048_576;
 /**
  * What an engine can offer. A hello that requires anything else is refused, naming the missing capability. `hub`
  * (1.1) is the session hub's: many conversations, attach and replay, prompts. `viewer3d` (1.4) is the 3D viewer's
- * frames and the binary mesh message, which only the hub serves. The stdio helper offers neither.
+ * frames and the binary mesh message, which only the hub serves. `voice` (1.5) is speech in and out (the voice.*
+ * methods); the hub offers it only when transcription and speech both work on its machine, so a client hides every
+ * voice control when a ready frame leaves it out. The stdio helper offers none of the three.
  */
-export const CAPABILITIES = ['session', 'turn', 'decision', 'commands', 'hub', 'viewer3d'] as const;
+export const CAPABILITIES = ['session', 'turn', 'decision', 'commands', 'hub', 'viewer3d', 'voice'] as const;
 
 /** What the one-conversation stdio helper offers in its ready frame. */
-export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => c !== 'hub' && c !== 'viewer3d');
+export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => c !== 'hub' && c !== 'viewer3d' && c !== 'voice');
+
+/**
+ * The voice methods' limits (1.5), shared by the engine's schemas and the browser client, which cuts what it sends to
+ * fit: an append's base64 is at most 512 KiB characters, a clip at most 60 s of 16 kHz audio, and a piece of text to
+ * speak at most 300 characters (a sentence or two; its WAV fits a frame).
+ */
+export const VOICE_LIMITS = {
+  chunkChars: 512 * 1024,
+  maxSeconds: 60,
+  sampleRate: 16_000,
+  speechChars: 300,
+} as const;

@@ -81,7 +81,8 @@ export function serveChannel(
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
         engine: { version: pkg.version },
-        capabilities: [...CAPABILITIES],
+        // `voice` is in the protocol for the browser client, but the hub does not serve speech yet (voice.* is refused).
+        capabilities: CAPABILITIES.filter((c) => c !== 'voice'),
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
     }

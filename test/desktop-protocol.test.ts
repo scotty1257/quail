@@ -9,6 +9,7 @@ import {
   MAX_FRAME_BYTES,
   methodSchemas,
   PROTOCOL,
+  VOICE_LIMITS,
 } from '../src/desktop/protocol';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
@@ -154,7 +155,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(44);
+    expect(Object.keys(methodSchemas)).toHaveLength(49);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -165,6 +166,8 @@ describe('request params are checked against their method', () => {
         'files.complete',
         'viewer.mesh',
         'viewer.snapshot',
+        'voice.transcribe.start',
+        'voice.synthesize',
       ]),
     );
   });
@@ -187,11 +190,51 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.4 and offers viewer3d from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 4 });
+  it('is 1.5 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 5 });
     expect(CAPABILITIES).toContain('viewer3d');
+    expect(CAPABILITIES).toContain('voice');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');
     expect(HELPER_CAPABILITIES).not.toContain('hub');
+    expect(HELPER_CAPABILITIES).not.toContain('voice');
+  });
+});
+
+describe('the voice methods (1.5)', () => {
+  const line = (method: string, params: unknown) =>
+    JSON.stringify({ kind: 'request', requestId: 'r1', method, params });
+  const ok = (method: string, params: unknown) => decodeFrame(line(method, params)).ok;
+
+  it('opens, feeds, finishes and cancels a clip named by its id', () => {
+    expect(ok('voice.transcribe.start', {})).toBe(true);
+    expect(ok('voice.transcribe.start', { seconds: 5 })).toBe(false);
+    expect(ok('voice.transcribe.append', { clipId: 'c1', data: 'UklGRg==' })).toBe(true);
+    expect(ok('voice.transcribe.finish', { clipId: 'c1' })).toBe(true);
+    expect(ok('voice.transcribe.cancel', { clipId: 'c1' })).toBe(true);
+    expect(ok('voice.transcribe.finish', { clipId: '' })).toBe(false);
+  });
+
+  it('takes base64 pieces of at most 512 KiB characters, and nothing that is not base64', () => {
+    const piece = (n: number) => 'A'.repeat(n);
+    expect(ok('voice.transcribe.append', { clipId: 'c1', data: piece(VOICE_LIMITS.chunkChars) })).toBe(true);
+    expect(ok('voice.transcribe.append', { clipId: 'c1', data: piece(VOICE_LIMITS.chunkChars + 4) })).toBe(false);
+    expect(ok('voice.transcribe.append', { clipId: 'c1', data: 'not base64!' })).toBe(false);
+    expect(ok('voice.transcribe.append', { clipId: 'c1', data: '' })).toBe(false);
+    // The largest append still fits a frame, with room for its envelope.
+    const big = line('voice.transcribe.append', { clipId: 'c'.repeat(64), data: piece(VOICE_LIMITS.chunkChars) });
+    expect(Buffer.byteLength(big)).toBeLessThan(MAX_FRAME_BYTES);
+  });
+
+  it('speaks at most 300 characters at a time, and never nothing', () => {
+    expect(ok('voice.synthesize', { text: 'a'.repeat(300) })).toBe(true);
+    expect(ok('voice.synthesize', { text: 'a'.repeat(301) })).toBe(false);
+    expect(ok('voice.synthesize', { text: '  ' })).toBe(false);
+    expect(ok('voice.synthesize', { text: 'Hi.', voice: 'af_heart' })).toBe(false);
+  });
+
+  it('lets a message say it was spoken, as a boolean', () => {
+    expect(ok('turn.submit', { sessionId: 's1', text: 'hi', spoken: true })).toBe(true);
+    expect(ok('turn.submit', { sessionId: 's1', text: 'hi', spoken: 'yes' })).toBe(false);
   });
 });
 

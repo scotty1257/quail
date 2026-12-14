@@ -32,7 +32,7 @@ import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
-import type { Frame } from './protocol/frames';
+import { type Frame, isVoiceRequest } from './protocol/frames';
 import { MAX_FRAME_BYTES } from './protocol/version';
 import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
@@ -277,7 +277,8 @@ export class SessionHost {
       frame.method === 'session.live' ||
       frame.method === 'session.attach' ||
       frame.method === 'viewer.mesh' ||
-      isDataRequest(frame)
+      isDataRequest(frame) ||
+      isVoiceRequest(frame)
     ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }

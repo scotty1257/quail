@@ -115,6 +115,11 @@ function scriptApprovalTurn(cwd: string): void {
 }
 
 describe('the session hub', () => {
+  it('refuses the voice methods until it serves speech (protocol 1.5)', async () => {
+    const r = await client().call('voice.transcribe.start', {});
+    expect(r.ok === false && r.error.code).toBe('unavailable');
+  });
+
   it('a turn survives its client leaving', async () => {
     // An uninterrupted run, for comparison.
     fake.script = [slowReply()];
