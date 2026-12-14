@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covey across quail</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap">
+<style>
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; font-style: normal; src: url("../../../../web/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; font-style: italic; src: url("../../../../web/fonts/instrument-sans-latin-wght-italic.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url("../../../../web/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #dcdcdf; color: #1b1b1f; font: 15px/1.55 system-ui, -apple-system, sans-serif; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.board { max-width: 1200px; margin: 0 auto; padding: 40px 24px 96px; }
+.board > h1 { font-size: 26px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+.lede { margin: 0 0 8px; max-width: 72ch; color: #46464d; }
+.shot { margin: 56px 0 0; }
+.shot-head { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; margin: 0 0 12px; }
+.shot-head h2 { margin: 0; font-size: 19px; }
+.shot-head p { margin: 0; max-width: 78ch; color: #46464d; font-size: 14px; }
+
+/* ---------- Covey tokens ---------- */
+.screen {
+  --soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --pix: polygon(0 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 3px, calc(100% - 3px) 3px,
+    calc(100% - 3px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 3px), 3px calc(100% - 3px),
+    3px calc(100% - 6px), 0 calc(100% - 6px));
+  --pix-s: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px,
+    calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px),
+    2px calc(100% - 4px), 0 calc(100% - 4px));
+  background: var(--page); color: var(--ink); font: 15px/1.6 "Instrument Sans", system-ui, sans-serif;
+  border-radius: 14px; overflow: hidden; position: relative;
+  box-shadow: 0 18px 36px -22px rgb(0 0 0 / 0.45);
+}
+.screen.light {
+  --page: #e8e5e0; --side: #dedad3; --surface: #f6f4f0; --ink: #26221e; --muted: #5d564e; --line: #d3cdc4; --code: #ebe7e1;
+  --hover: rgb(38 34 30 / 0.06); --sel: #d4cec5; --accent: #2f5288; --on-accent: #ffffff; --you: #f0dccd;
+  --shell: #efe3cc; --egg-line: #cdbb98; --speckle: #4a3226; --danger: #9a2f22; --on-danger: #ffffff; --ok: #2f6f4a;
+  --safe: #2f5288; --network: #2f6f5a; --write: #8a5a12; --exec: #8f3320;
+  --scrim: rgb(30 26 22 / 0.35); --toast: #26221e; --on-toast: #f4f1ec;
+  --q-plume: #2e2622; --q-crown: #7d6b5b; --q-face: #fbf8f2; --q-black: #1b1614; --q-beak: #3a302a; --q-body: #5f7290;
+  --q-spot: #c8d2df; --q-breast: #7f90a8; --q-tail: #44536a; --q-belly: #efe3cc; --q-scallop: #9a4b2c;
+}
+.screen.dark {
+  --page: #1a1815; --side: #141210; --surface: #24211d; --ink: #ece7df; --muted: #a29889; --line: #38322b; --code: #1f1c18;
+  --hover: rgb(236 231 223 / 0.06); --sel: #2f2a24; --accent: #9ab6e0; --on-accent: #1a1815; --you: #4a3128;
+  --shell: #e9dcc4; --egg-line: transparent; --speckle: #3b2a20; --danger: #ef9c86; --on-danger: #141920; --ok: #9fd1ae;
+  --safe: #9ab6e0; --network: #8fcbb0; --write: #e3b46a; --exec: #ec9a83;
+  --scrim: rgb(0 0 0 / 0.5); --toast: #ece7df; --on-toast: #1a1815;
+  --q-plume: #6b584a; --q-crown: #9a8572; --q-face: #f4efe6; --q-black: #0f0d0c; --q-beak: #8a7a6c; --q-body: #7d90ad;
+  --q-spot: #d5dde8; --q-breast: #9aabc3; --q-tail: #5d6d86; --q-belly: #e9dcc4; --q-scallop: #c0673f;
+}
+.screen a { color: inherit; text-decoration: none; }
+.mono, .screen code, .screen pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-ligatures: none; }
+.pix { clip-path: var(--pix); }
+.pix-s { clip-path: var(--pix-s); }
+.screen :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.screen .pix:focus-visible, .screen .pix-s:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.sprite { display: block; flex: none; }
+.muted { color: var(--muted); }
+
+/* ---------- Desktop frame and sidebar ---------- */
+.desk { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 620px; }
+.side { display: flex; flex-direction: column; gap: 2px; padding: 16px 12px 12px; background: var(--side); font-size: 14px; }
+.brand { display: flex; align-items: center; gap: 8px; padding: 2px 8px 14px; font: 500 18px/1 Literata, Georgia, serif; }
+.new { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 12px; background: var(--surface); font-weight: 500; clip-path: var(--pix-s); }
+.new:hover { background: var(--sel); }
+.nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; color: var(--ink); text-decoration: none; }
+.nav:hover { background: var(--hover); }
+.nav.sel { background: var(--sel); font-weight: 500; clip-path: var(--pix-s); }
+.recent { margin-top: 16px; }
+.recent-label { display: flex; align-items: center; gap: 6px; padding: 0 10px 4px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.day { padding: 8px 10px 2px; font-size: 12px; color: var(--muted); }
+.rrow { display: block; padding: 5px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.rrow:hover { background: var(--hover); }
+.rrow.sel { background: var(--sel); clip-path: var(--pix-s); }
+.foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 10px 6px 0; border-top: 1px solid var(--line); }
+.avatar { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--sel); }
+.foot .gear { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; clip-path: var(--pix-s); }
+.foot .gear:hover { background: var(--hover); }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.page { width: 100%; max-width: 820px; padding: 28px 36px 40px; }
+.page-title { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; }
+.page-title h1 { margin: 0; font: 450 28px/1.2 Literata, Georgia, serif; letter-spacing: -0.015em; }
+.page-title .acts { margin-left: auto; display: flex; gap: 8px; }
+
+/* ---------- Shared controls ---------- */
+/* Buttons are pressed, so they're pixel-cornered like every other control, and filled: a stepped corner can't carry an
+   outline cleanly. */
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 13.5px; font-weight: 500; background: var(--code); white-space: nowrap; clip-path: var(--pix-s); }
+.btn:hover { background: var(--sel); }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.danger { background: var(--danger); color: var(--on-danger); }
+.field { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 10px; background: var(--surface); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; background: var(--code); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.chip:hover { background: var(--sel); }
+.chip.quiet { font-weight: 500; color: var(--muted); }
+.tog { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 11px; background: var(--code); font-size: 13px; font-weight: 500; color: var(--muted); }
+.tog.on { background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.send { width: 32px; height: 32px; flex: none; display: grid; place-items: center; clip-path: var(--pix-s); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.attach { width: 30px; height: 30px; flex: none; display: grid; place-items: center; clip-path: var(--pix-s); color: var(--muted); }
+.attach:hover { background: var(--hover); }
+
+/* The segmented control: a pixel bar that snaps from choice to choice. */
+.seg { position: relative; display: inline-flex; padding: 3px; background: var(--code); font-size: 13px; }
+.seg button { position: relative; z-index: 1; height: 26px; padding: 0 12px; color: var(--muted); font-weight: 500; }
+.seg button.on { color: var(--on-accent); font-weight: 500; }
+.seg-bar { position: absolute; top: 3px; left: 0; height: 26px; width: 0; background: var(--accent); }
+
+/* The switch: a square thumb that moves a pixel at a time. */
+.switch { position: relative; width: 38px; height: 22px; flex: none; background: var(--line); clip-path: var(--pix-s); transition: background 0.12s steps(2, end); }
+.switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 14px; height: 14px; background: var(--surface); clip-path: var(--pix-s); transition: transform 0.14s steps(4, end); }
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(16px); }
+
+/* The checkbox: stepped corners, and the tick draws in two strokes. */
+/* A small box takes a one-pixel notch at each corner, the way pixel art draws a box; a bigger step would read as a circle. The border is a filled shape with a square inside it, so the stepped corner never cuts it. */
+.check { position: relative; width: 18px; height: 18px; flex: none; display: grid; place-items: center; background: var(--muted); clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px)); }
+.check::before { content: ""; position: absolute; inset: 2px; background: var(--surface); }
+.check svg { position: relative; width: 12px; height: 12px; fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: square; stroke-dasharray: 20; stroke-dashoffset: 20; transition: stroke-dashoffset 0.16s steps(2, end); }
+.check.on, .check.on::before { background: var(--accent); }
+.check.on svg { stroke-dashoffset: 0; }
+
+/* ---------- Home ---------- */
+.home { align-items: center; justify-content: center; padding: 40px 36px 80px; }
+.bird { position: relative; display: block; margin: 0 0 10px; }
+.bird .sprite { width: 80px; height: 68px; }
+.bird .chirp {
+  position: absolute; left: 78px; top: -4px; padding: 5px 12px; border-radius: 14px 14px 14px 4px; background: var(--surface);
+  font-style: italic; font-size: 14px; white-space: nowrap; opacity: 0; pointer-events: none;
+}
+.greet { margin: 0 0 28px; font: 450 34px/1.2 Literata, Georgia, serif; letter-spacing: -0.02em; text-align: center; }
+.composer { width: 100%; max-width: 680px; padding: 14px 12px 10px 18px; background: var(--surface); border-radius: 24px; }
+.composer .ph { min-height: 48px; color: var(--muted); }
+.composer .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.composer .row .send { margin-left: auto; }
+
+/* ---------- Conversation (for the picker) ---------- */
+.convo { flex: 1; display: flex; flex-direction: column; padding: 22px 36px 18px; }
+.convo-title { margin: 0 0 16px; font: 500 21px/1.25 Literata, Georgia, serif; }
+.you { align-self: flex-end; max-width: 72%; padding: 10px 16px; background: var(--you); border-radius: 20px 20px 6px 20px; }
+.answer { max-width: 64ch; margin: 14px 0 0; }
+.answer p { margin: 0 0 10px; }
+.screen code { font-size: 0.86em; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+.dock { margin-top: auto; position: relative; }
+.dock .composer { max-width: none; }
+.under { display: flex; align-items: center; gap: 10px; padding: 6px 12px 0; font-size: 12.5px; color: var(--muted); }
+.under .chip { height: 24px; font-size: 12.5px; }
+.pop-wrap { position: absolute; left: 0; bottom: calc(100% + 8px); width: 520px; max-width: 100%; z-index: 5; filter: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28)); }
+.pop { padding: 12px; background: var(--surface); }
+.pop .field { height: 34px; margin: 0 0 10px; background: var(--page); }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.mlist { position: relative; font-size: 13.5px; }
+.mlist .bar { position: absolute; left: 0; right: 0; top: 0; height: 40px; background: var(--sel); }
+.mrow { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 90px 62px 86px; align-items: center; gap: 8px; height: 40px; padding: 0 10px; cursor: pointer; }
+.mrow b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow span { color: var(--muted); }
+.mrow .cost { text-align: right; }
+.mrow .here::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--ok); vertical-align: 1px; }
+.pop-note { margin: 10px 2px 0; font-size: 12.5px; color: var(--muted); }
+
+/* ---------- Conversations ---------- */
+.tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.tools .field { flex: 1 1 240px; }
+.list-head { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; font-size: 13px; color: var(--muted); }
+.group { margin: 10px 0 0; }
+.group h3 { margin: 0 0 4px; padding: 0 12px; font: 500 15px/1.4 Literata, Georgia, serif; }
+.crow { display: grid; grid-template-columns: 18px 26px minmax(0, 1fr) auto auto 30px 30px; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; }
+.crow:hover { background: var(--hover); }
+.crow.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.crow .n { font: 12.5px "JetBrains Mono", monospace; color: var(--muted); text-align: right; }
+.crow .t { font-weight: 500; }
+.crow .s { display: block; font-size: 13.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crow .mode { padding: 1px 8px; border-radius: 6px; background: var(--code); font-size: 12px; color: var(--muted); }
+.crow .when { font-size: 12.5px; color: var(--muted); }
+.iconbtn { width: 30px; height: 30px; display: grid; place-items: center; clip-path: var(--pix-s); color: var(--muted); }
+.iconbtn:hover { background: var(--hover); color: var(--ink); }
+.selbar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 18px; border-radius: 14px; background: var(--toast); color: var(--on-toast); font-size: 14px; box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.5); }
+.selbar .btn:not(.danger) { background: color-mix(in srgb, var(--on-toast) 16%, transparent); color: var(--on-toast); }
+
+/* ---------- Memory ---------- */
+.add { display: flex; gap: 8px; margin: 0 0 22px; }
+.add .field { flex: 1; }
+.kind { margin: 0 0 20px; }
+.kind h3 { margin: 0 0 6px; font: 500 16px/1.4 Literata, Georgia, serif; }
+.fact { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 14px; border-radius: 12px; background: var(--surface); margin: 0 0 6px; }
+.fact .src { grid-column: 1; font-size: 12.5px; color: var(--muted); }
+.fact .acts { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 2px; align-self: center; opacity: 0; }
+.fact:hover .acts, .fact.fresh .acts { opacity: 1; }
+.fact .acts button { padding: 4px 10px; clip-path: var(--pix-s); font-size: 13px; color: var(--muted); }
+.fact .acts button:hover { background: var(--hover); color: var(--ink); }
+/* An edge marker only ever sits on a square side: the marked side loses its rounding. */
+.fact.fresh { border-radius: 0 12px 12px 0; box-shadow: inset 3px 0 0 var(--q-scallop); }
+.toast { position: absolute; left: 50%; bottom: 20px; display: flex; align-items: center; gap: 14px; padding: 9px 9px 9px 16px; border-radius: 14px; background: var(--toast); color: var(--on-toast); font-size: 14px; transform: translateX(-50%); box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.5); }
+.toast .egg { width: 16px; height: 19px; }
+.toast button { padding: 4px 12px; font-weight: 500; background: color-mix(in srgb, var(--on-toast) 16%, transparent); clip-path: var(--pix-s); }
+
+/* ---------- Settings ---------- */
+.settings { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 28px; }
+.sections { position: relative; display: flex; flex-direction: column; font-size: 14px; align-self: start; }
+.sections .bar { position: absolute; left: 0; right: 0; top: 0; height: 34px; background: var(--sel); }
+.sections button { position: relative; z-index: 1; height: 34px; padding: 0 12px; text-align: left; color: var(--muted); }
+.sections button.on { color: var(--ink); font-weight: 500; }
+.banner { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ok) 14%, var(--surface)); font-size: 14px; }
+.banner .ico { color: var(--ok); }
+.sect { margin: 0 0 22px; }
+.sect h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 500 18px/1.3 Literata, Georgia, serif; }
+.sect h2 .ico { color: var(--muted); }
+.setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 18px; padding: 12px 16px; background: var(--surface); }
+.setting:first-of-type { border-radius: 14px 14px 0 0; }
+.setting:last-child { border-radius: 0 0 14px 14px; }
+.setting + .setting { border-top: 1px solid var(--line); }
+.setting .lbl { font-weight: 500; font-size: 14.5px; }
+.setting .help { grid-column: 1; font-size: 13px; color: var(--muted); }
+.setting .key { grid-column: 1; font: 12px "JetBrains Mono", monospace; color: var(--muted); }
+.setting .ctl { grid-column: 2; grid-row: 1 / span 3; }
+
+/* ---------- Phones ---------- */
+.phones { display: flex; flex-wrap: wrap; gap: 28px; }
+.phone { width: 360px; height: 760px; border-radius: 38px; display: flex; flex-direction: column; box-shadow: 0 0 0 8px #2a2a2e, 0 26px 50px -24px rgb(0 0 0 / 0.6); }
+.topbar { display: flex; align-items: center; gap: 10px; height: 54px; padding: 18px 16px 0; margin-bottom: 8px; }
+.topbar .t { flex: 1; font: 500 16px/1.2 Literata, Georgia, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plog { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 8px 16px; overflow: hidden; font-size: 15px; }
+.plog .you { max-width: 86%; }
+.steps { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); }
+.step { display: flex; align-items: center; gap: 8px; }
+.step .mono { color: var(--ink); font-size: 12px; }
+.sq { width: 8px; height: 8px; flex: none; background: currentColor; }
+.safe { color: var(--safe); } .exec { color: var(--exec); }
+.ask { padding: 12px 14px; background: var(--surface); border-radius: 18px; }
+.ask .q { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-weight: 500; font-size: 14.5px; }
+.risk { font-size: 12px; font-weight: 500; color: var(--exec); }
+.ask pre { margin: 0 0 8px; padding: 8px 10px; background: var(--code); border-radius: 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.opts { position: relative; font-size: 14px; }
+.opts .bar { position: absolute; left: 0; right: 0; top: 0; height: 36px; background: var(--accent); }
+.opt { position: relative; z-index: 1; display: grid; grid-template-columns: 22px 1fr; align-items: center; width: 100%; height: 36px; padding: 0 10px; text-align: left; }
+.opt .n { font: 12px "JetBrains Mono", monospace; color: var(--muted); }
+.opt.sel { color: var(--on-accent); font-weight: 500; }
+.opt.sel .n { color: var(--on-accent); opacity: 0.75; }
+.pdock { padding: 8px 12px 26px; }
+.pdock .composer { padding: 12px 10px 8px 16px; border-radius: 22px; }
+.pdock .composer .ph { min-height: 26px; }
+.note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.note .egg { width: 14px; height: 16px; }
+.egg .shell { fill: var(--shell); stroke: var(--egg-line); stroke-width: 0.8; }
+.egg .sp { fill: var(--speckle); }
+.sheet-wrap { position: relative; flex: 1; overflow: hidden; border-radius: 38px; }
+.sheet-wrap .under-page { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); }
+.sheet { position: absolute; top: 0; bottom: 0; left: 0; width: 290px; display: flex; flex-direction: column; padding: 56px 14px 26px; background: var(--side); }
+
+@media (prefers-reduced-motion: reduce) {
+  .switch, .switch::after, .check svg { transition: none; }
+}
+@media (max-width: 900px) {
+  .desk { grid-template-columns: 1fr; }
+  .desk .side { display: none; }
+  .settings { grid-template-columns: 1fr; }
+  .page { padding: 22px 18px 32px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="quail" viewBox="5 7 20 17" shape-rendering="crispEdges"><rect x="18" y="8" width="2" height="1" fill="#e879f9"/><rect x="17" y="9" width="4" height="1" fill="#e879f9"/><rect x="16" y="10" width="1" height="1" fill="#e879f9"/><rect x="18" y="10" width="3" height="1" fill="#e879f9"/><rect x="16" y="11" width="1" height="1" fill="#e879f9"/><rect x="15" y="12" width="6" height="1" fill="#c4b5fd"/><rect x="14" y="13" width="1" height="1" fill="#c4b5fd"/><rect x="15" y="13" width="6" height="1" fill="#f5f0ff"/><rect x="21" y="13" width="1" height="1" fill="#c4b5fd"/><rect x="14" y="14" width="5" height="1" fill="#c4b5fd"/><rect x="19" y="14" width="1" height="1" fill="#1e1530"/><rect x="20" y="14" width="2" height="1" fill="#c4b5fd"/><rect x="22" y="14" width="1" height="1" fill="#fdba74"/><rect x="14" y="15" width="3" height="1" fill="#c4b5fd"/><rect x="17" y="15" width="2" height="1" fill="#f5f0ff"/><rect x="19" y="15" width="3" height="1" fill="#1e1530"/><rect x="22" y="15" width="2" height="1" fill="#fdba74"/><rect x="12" y="16" width="4" height="1" fill="#8b7fd8"/><rect x="16" y="16" width="1" height="1" fill="#c4b5fd"/><rect x="17" y="16" width="1" height="1" fill="#f5f0ff"/><rect x="18" y="16" width="3" height="1" fill="#1e1530"/><rect x="21" y="16" width="1" height="1" fill="#f5f0ff"/><rect x="10" y="17" width="8" height="1" fill="#8b7fd8"/><rect x="18" y="17" width="3" height="1" fill="#f5f0ff"/><rect x="21" y="17" width="2" height="1" fill="#93a4f8"/><rect x="8" y="18" width="2" height="1" fill="#8b7fd8"/><rect x="10" y="18" width="1" height="1" fill="#e0d7ff"/><rect x="11" y="18" width="3" height="1" fill="#8b7fd8"/><rect x="14" y="18" width="1" height="1" fill="#e0d7ff"/><rect x="15" y="18" width="2" height="1" fill="#8b7fd8"/><rect x="17" y="18" width="7" height="1" fill="#93a4f8"/><rect x="6" y="19" width="1" height="1" fill="#6d5bd0"/><rect x="7" y="19" width="5" height="1" fill="#8b7fd8"/><rect x="12" y="19" width="1" height="1" fill="#e0d7ff"/><rect x="13" y="19" width="3" height="1" fill="#8b7fd8"/><rect x="16" y="19" width="1" height="1" fill="#e0d7ff"/><rect x="17" y="19" width="7" height="1" fill="#93a4f8"/><rect x="7" y="20" width="1" height="1" fill="#6d5bd0"/><rect x="8" y="20" width="1" height="1" fill="#8b7fd8"/><rect x="9" y="20" width="1" height="1" fill="#e0d7ff"/><rect x="10" y="20" width="3" height="1" fill="#8b7fd8"/><rect x="13" y="20" width="1" height="1" fill="#e0d7ff"/><rect x="14" y="20" width="2" height="1" fill="#8b7fd8"/><rect x="16" y="20" width="1" height="1" fill="#f9c4d8"/><rect x="17" y="20" width="1" height="1" fill="#f472b6"/><rect x="18" y="20" width="2" height="1" fill="#f9c4d8"/><rect x="20" y="20" width="1" height="1" fill="#f472b6"/><rect x="21" y="20" width="2" height="1" fill="#f9c4d8"/><rect x="23" y="20" width="1" height="1" fill="#93a4f8"/><rect x="8" y="21" width="6" height="1" fill="#8b7fd8"/><rect x="14" y="21" width="2" height="1" fill="#f9c4d8"/><rect x="16" y="21" width="1" height="1" fill="#f472b6"/><rect x="17" y="21" width="2" height="1" fill="#f9c4d8"/><rect x="19" y="21" width="1" height="1" fill="#f472b6"/><rect x="20" y="21" width="2" height="1" fill="#f9c4d8"/><rect x="22" y="21" width="1" height="1" fill="#f472b6"/><rect x="10" y="22" width="5" height="1" fill="#8b7fd8"/><rect x="15" y="22" width="3" height="1" fill="#f9c4d8"/><rect x="18" y="22" width="1" height="1" fill="#f472b6"/><rect x="19" y="22" width="3" height="1" fill="#f9c4d8"/><rect x="13" y="23" width="1" height="1" fill="#fdba74"/><rect x="18" y="23" width="1" height="1" fill="#fdba74"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-chats" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="egg" viewBox="0 0 24 28"><path style="fill: var(--shell); stroke: var(--egg-line); stroke-width: 0.8" d="M12 1C6.2 1 2 9.4 2 16.2 2 22.6 6.4 27 12 27s10-4.4 10-10.8C22 9.4 17.8 1 12 1Z"/><g style="fill: var(--speckle)"><ellipse cx="8" cy="12" rx="2.2" ry="1.6"/><ellipse cx="15" cy="9" rx="1.6" ry="1.2"/><ellipse cx="13" cy="17" rx="2.6" ry="1.9"/><ellipse cx="7" cy="20" rx="1.5" ry="1.2"/><ellipse cx="17" cy="21" rx="1.8" ry="1.4"/></g></symbol>
+</svg>
+
+<main class="board">
+  <h1>Covey across quail</h1>
+  <p class="lede">The reference for colour, type and shape in the Covey design (docs/superpowers/specs/2026-12-13-covey-design-system-design.md): six screens, alternating light and dark. Anything you press or choose is pixel-cornered and snaps when it moves; anything that holds words is round and glides. The controls are live: press the segmented controls, switches, tick boxes, the model button and the rows in lists. The conversations and memories are made-up examples.</p>
+
+  <section class="shot">
+    <div class="shot-head"><h2>Home</h2><p>Point at the quail or press it. Mode, project and model are choices, so they're pixel-cornered; the box you type in is round.</p></div>
+    <div class="screen light desk">
+      <aside class="side" data-sel="home"></aside>
+      <div class="main home">
+        <button class="bird" type="button" aria-label="Quail">
+          <svg class="sprite" width="80" height="68"><use href="#quail"/></svg>
+          <span class="chirp">Chi-ca-go.</span>
+        </button>
+        <h1 class="greet">Bring me the hard part.</h1>
+        <div class="composer">
+          <div class="ph">Message Quail</div>
+          <div class="row">
+            <button class="attach" type="button" aria-label="Attach an image"><svg class="ico"><use href="#i-plus"/></svg></button>
+            <div class="seg pix" data-seg><span class="seg-bar pix"></span><button type="button">Chat</button><button type="button" class="on">Code</button><button type="button">Work</button><button type="button">Ask</button></div>
+            <button class="chip pix" type="button">quail <svg class="ico" style="width:14px;height:14px"><use href="#i-down"/></svg></button>
+            <button class="chip quiet pix" type="button">Ornith-1.5-35B <svg class="ico" style="width:14px;height:14px"><use href="#i-down"/></svg></button>
+            <span class="send">↑</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shot">
+    <div class="shot-head"><h2>The model picker</h2><p>Press the model's name under the box to open and close it. The menu snaps open in pixel steps; the rows are a list you choose from, so the highlight is pixel-cornered and jumps.</p></div>
+    <div class="screen dark desk">
+      <aside class="side" data-sel="bench"></aside>
+      <div class="main">
+        <div class="convo">
+          <h2 class="convo-title">Bench slower since Tuesday</h2>
+          <div class="you">The bench on Ornith got slower on Tuesday. Can you find out why?</div>
+          <div class="answer"><p>The cache prefix stopped being stable. Since Tuesday the system prompt carries the current time, so its bytes change every turn and llama-server re-reads all 6,200 tokens of it at each step.</p><p>Moving the time into the per-message <code>&lt;context&gt;</code> block keeps the prefix byte-identical, and warm prefill drops back to about 0.4 s.</p></div>
+          <div class="dock">
+            <div class="pop-wrap" data-pop>
+              <div class="pop pix">
+                <div class="field"><svg class="ico"><use href="#i-search"/></svg>Filter models</div>
+                <div class="filters">
+                  <button class="tog pix on" type="button" data-toggle>Local</button>
+                  <button class="tog pix" type="button" data-toggle>Remote</button>
+                  <button class="tog pix" type="button">Any lab <svg class="ico" style="width:13px;height:13px"><use href="#i-down"/></svg></button>
+                  <button class="tog pix" type="button">Any cost <svg class="ico" style="width:13px;height:13px"><use href="#i-down"/></svg></button>
+                </div>
+                <div class="mlist" data-list="40">
+                  <span class="bar pix"></span>
+                  <div class="mrow on"><b>Ornith-1.5-35B-A3B</b><span>Ornith</span><span class="here">Local</span><span class="cost">Free</span></div>
+                  <div class="mrow"><b>Qwen3-Coder-30B-A3B</b><span>Qwen</span><span class="here">Local</span><span class="cost">Free</span></div>
+                  <div class="mrow"><b>gpt-oss-20b</b><span>OpenAI</span><span class="here">Local</span><span class="cost">Free</span></div>
+                  <div class="mrow"><b>Claude Sonnet 5.5</b><span>Anthropic</span><span>Remote</span><span class="cost">$3/M in</span></div>
+                  <div class="mrow"><b>Kimi K2</b><span>Moonshot</span><span>Remote</span><span class="cost">$0.60/M in</span></div>
+                </div>
+                <p class="pop-note">Messages to a remote model leave this Mac.</p>
+              </div>
+            </div>
+            <div class="composer">
+              <div class="ph" style="min-height:28px">Reply to Quail</div>
+              <div class="row"><button class="attach" type="button" aria-label="Attach an image"><svg class="ico"><use href="#i-plus"/></svg></button><span class="send">↑</span></div>
+            </div>
+            <div class="under"><button class="chip quiet pix" type="button" data-opens>Ornith-1.5-35B <svg class="ico" style="width:13px;height:13px"><use href="#i-down"/></svg></button><span>Code</span><span>18.2k of 64k</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shot">
+    <div class="shot-head"><h2>Conversations</h2><p>Tick rows to select them: the boxes are pixel-cornered and the tick draws in two strokes. The mode filters are toggles, so they're pixel too. Rows themselves hold words, so they stay round.</p></div>
+    <div class="screen light desk">
+      <aside class="side" data-sel="sessions"></aside>
+      <div class="main">
+        <div class="page">
+          <div class="page-title"><h1>Conversations</h1></div>
+          <div class="tools">
+            <div class="field"><svg class="ico"><use href="#i-search"/></svg>Search conversations</div>
+            <button class="tog pix" type="button" data-toggle>Chat</button>
+            <button class="tog pix on" type="button" data-toggle>Code</button>
+            <button class="tog pix" type="button" data-toggle>Work</button>
+            <button class="tog pix" type="button" data-toggle>Ask</button>
+            <button class="chip quiet pix" type="button">Any project <svg class="ico" style="width:14px;height:14px"><use href="#i-down"/></svg></button>
+          </div>
+          <div class="list-head"><button class="check" type="button" data-check aria-label="Select all"><svg viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3"/></svg></button>Select all</div>
+          <div class="group">
+            <h3>Today</h3>
+            <div class="crow picked"><button class="check on" type="button" data-check aria-label="Select"><svg viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3"/></svg></button><span class="n">12</span><div><span class="t">Bench slower since Tuesday</span><span class="s">Found the time in the system prompt breaking the cache prefix, and committed the fix.</span></div><span class="mode">Code</span><span class="when">10:42</span><button class="iconbtn" type="button" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></button><button class="iconbtn" type="button" aria-label="Delete"><svg class="ico"><use href="#i-trash"/></svg></button></div>
+            <div class="crow"><button class="check" type="button" data-check aria-label="Select"><svg viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3"/></svg></button><span class="n">11</span><div><span class="t">Context bar notches</span><span class="s">Marked where compaction starts on the context bar, and kept its place as the count grows.</span></div><span class="mode">Code</span><span class="when">09:15</span><button class="iconbtn" type="button" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></button><button class="iconbtn" type="button" aria-label="Delete"><svg class="ico"><use href="#i-trash"/></svg></button></div>
+          </div>
+          <div class="group">
+            <h3>Yesterday</h3>
+            <div class="crow picked"><button class="check on" type="button" data-check aria-label="Select"><svg viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3"/></svg></button><span class="n">10</span><div><span class="t">Passkey on a new phone</span><span class="s">Walked through quail web enroll and why its link only works once.</span></div><span class="mode">Ask</span><span class="when">21:03</span><button class="iconbtn" type="button" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></button><button class="iconbtn" type="button" aria-label="Delete"><svg class="ico"><use href="#i-trash"/></svg></button></div>
+            <div class="crow"><button class="check" type="button" data-check aria-label="Select"><svg viewBox="0 0 12 12"><path d="M2 6.5 5 9.5 10.5 3"/></svg></button><span class="n">9</span><div><span class="t">Finding a setting by its key</span><span class="s">Planned a search box that finds a setting by name, config key or description.</span></div><span class="mode">Work</span><span class="when">16:40</span><button class="iconbtn" type="button" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></button><button class="iconbtn" type="button" aria-label="Delete"><svg class="ico"><use href="#i-trash"/></svg></button></div>
+          </div>
+        </div>
+        <div class="selbar"><span data-count>2 selected</span><button class="btn" type="button">Cancel</button><button class="btn danger" type="button">Delete selected</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shot">
+    <div class="shot-head"><h2>Memory</h2><p>Facts are words, so they sit on round cards. The one just remembered carries a chestnut edge, and the notice that says so slides up from the bottom with the egg in it.</p></div>
+    <div class="screen dark desk">
+      <aside class="side" data-sel="memory"></aside>
+      <div class="main">
+        <div class="page">
+          <div class="page-title"><h1>Memory</h1><div class="acts"><button class="btn" type="button">Undo last change</button><button class="btn" type="button">Export</button></div></div>
+          <div class="add"><div class="field">Prefers tea in the morning</div><button class="btn primary" type="button">Add a fact</button></div>
+          <div class="kind"><h3>Who you are</h3>
+            <div class="fact"><span>Builds quail, a terminal harness for local models, on a 48 GB Mac.</span><span class="src">Saved automatically, 2 weeks ago</span><div class="acts"><button type="button">Edit</button><button type="button">History</button><button type="button">Forget</button></div></div>
+          </div>
+          <div class="kind"><h3>Preferences</h3>
+            <div class="fact fresh"><span>Likes commit messages that say why, not only what.</span><span class="src">Saved automatically, just now</span><div class="acts"><button type="button">Edit</button><button type="button">History</button><button type="button">Forget</button></div></div>
+            <div class="fact"><span>Prefers metric units.</span><span class="src">You added this, last month</span><div class="acts"><button type="button">Edit</button><button type="button">History</button><button type="button">Forget</button></div></div>
+          </div>
+          <div class="kind"><h3>Routines</h3>
+            <div class="fact"><span>The bins go out on Thursdays.</span><span class="src">Saved when you asked, 3 days ago</span><div class="acts"><button type="button">Edit</button><button type="button">History</button><button type="button">Forget</button></div></div>
+          </div>
+        </div>
+        <div class="toast" data-toast><svg class="egg" viewBox="0 0 24 28"><use href="#egg"/></svg><span>Remembered 1 thing about you</span><button type="button">Undo</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shot">
+    <div class="shot-head"><h2>Settings</h2><p>The section list, the switches and the three-way choice are all things you pick, so they're pixel-cornered and snap. The setting rows and the saved notice hold words, so they're round.</p></div>
+    <div class="screen light desk">
+      <aside class="side" data-sel=""></aside>
+      <div class="main">
+        <div class="page" style="max-width:900px">
+          <div class="page-title"><h1>Settings</h1></div>
+          <div class="settings">
+            <div class="sections" data-list="34">
+              <span class="bar pix"></span>
+              <button type="button">Models</button>
+              <button type="button">Local server</button>
+              <button type="button" class="on">Approvals</button>
+              <button type="button">Agent</button>
+              <button type="button">You</button>
+              <button type="button">Voice</button>
+              <button type="button">Appearance</button>
+            </div>
+            <div>
+              <div class="field" style="margin:0 0 16px"><svg class="ico"><use href="#i-search"/></svg>Search settings</div>
+              <div class="banner"><svg class="ico"><use href="#i-check"/></svg>Saved.</div>
+              <div class="sect">
+                <h2><svg class="ico"><use href="#i-down"/></svg>Approvals</h2>
+                <div class="setting"><span class="lbl">Start code and work mode in auto mode</span><span class="help">Code and work mode start with edits and commands approved without asking.</span><span class="key">autoApprove</span><button class="ctl switch" type="button" data-switch aria-label="Start code and work mode in auto mode"></button></div>
+                <div class="setting"><span class="lbl">Run web tools without asking</span><span class="help">Web search and page fetches run without an approval prompt.</span><span class="key">autoApproveNetwork</span><button class="ctl switch on" type="button" data-switch aria-label="Run web tools without asking"></button></div>
+                <div class="setting"><span class="lbl">Sandbox auto-run commands</span><span class="help">Auto-approved commands run in a sandbox that only writes inside the project.</span><span class="key">sandbox</span><button class="ctl switch on" type="button" data-switch aria-label="Sandbox auto-run commands"></button></div>
+              </div>
+              <div class="sect">
+                <h2><svg class="ico"><use href="#i-down"/></svg>You</h2>
+                <div class="setting"><span class="lbl">Remember things about you</span><span class="help">Auto saves facts as you talk, Ask offers them when a chat ends, Off saves only what you ask for.</span><span class="key">memory.capture</span><div class="ctl seg pix" data-seg><span class="seg-bar pix"></span><button type="button" class="on">Auto</button><button type="button">Ask</button><button type="button">Off</button></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="shot">
+    <div class="shot-head"><h2>On a phone</h2><p>The approval keeps its numbered pixel answers, sized for a thumb. The menu slides in as a sheet over the page; the open page in it is pixel-cornered like any other choice.</p></div>
+    <div class="phones">
+      <div class="screen dark phone">
+        <div class="topbar"><svg class="ico" style="width:22px;height:22px"><use href="#i-menu"/></svg><span class="t">Bench slower since Tuesday</span><svg class="sprite" width="26" height="22"><use href="#quail"/></svg></div>
+        <div class="plog">
+          <div class="you">The bench on Ornith got slower on Tuesday. Can you find out why?</div>
+          <div class="steps">
+            <div class="step"><span class="sq safe"></span>Read <span class="mono">src/agent/request.ts</span></div>
+            <div class="step"><span class="sq exec"></span>Ran <span class="mono">quail bench verify</span></div>
+          </div>
+          <div class="answer" style="margin:0"><p style="margin:0">The system prompt carries the current time, so the cache prefix changes every turn. Moving the time into the per-message <code>&lt;context&gt;</code> block fixes it.</p></div>
+          <div class="note"><svg class="egg" viewBox="0 0 24 28"><use href="#egg"/></svg>Remembered 1 thing about you</div>
+          <div class="ask">
+            <p class="q">Quail wants to run a command <span class="risk">Runs code</span></p>
+            <pre>git commit -am "fix(agent): keep the time out of the system prompt"</pre>
+            <div class="opts" data-list="36">
+              <span class="bar pix"></span>
+              <button class="opt sel" type="button"><span class="n">1</span><span>Yes</span></button>
+              <button class="opt" type="button"><span class="n">2</span><span>Yes, for this session</span></button>
+              <button class="opt" type="button"><span class="n">3</span><span>No, tell Quail what to do instead</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="pdock">
+          <div class="composer"><div class="ph">Reply to Quail</div><div class="row"><button class="attach" type="button" aria-label="Attach an image"><svg class="ico"><use href="#i-plus"/></svg></button><button class="chip quiet pix" type="button">Ornith-1.5-35B</button><span class="send">↑</span></div></div>
+        </div>
+      </div>
+
+      <div class="screen light phone">
+        <div class="sheet-wrap">
+          <div class="under-page">
+            <div class="topbar"><svg class="ico" style="width:22px;height:22px"><use href="#i-menu"/></svg><span class="t">Conversations</span></div>
+          </div>
+          <div class="scrim"></div>
+          <div class="sheet side" data-sel="sessions" data-phone></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  // The sprite's colours become roles the theme fills in, so the bird follows light and dark.
+  const ROLES = {
+    '#e879f9': 'plume', '#c4b5fd': 'crown', '#f5f0ff': 'face', '#1e1530': 'black', '#fdba74': 'beak', '#8b7fd8': 'body',
+    '#e0d7ff': 'spot', '#93a4f8': 'breast', '#6d5bd0': 'tail', '#f9c4d8': 'belly', '#f472b6': 'scallop',
+  };
+  document.querySelectorAll('#quail rect').forEach((r) => {
+    const role = ROLES[r.getAttribute('fill')];
+    if (role) r.setAttribute('style', 'fill: var(--q-' + role + ')');
+  });
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const SOFT = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+  const SNAP = 'steps(3, end)';
+  const anim = (el, frames, opts) => (reduced ? null : el.animate(frames, opts));
+
+  // The sidebar, drawn once for every frame that has one.
+  const icon = (id) => `<svg class="ico"><use href="#i-${id}"/></svg>`;
+  function sidebar(sel) {
+    const nav = [['home', 'home', 'Home'], ['sessions', 'chats', 'Conversations'], ['projects', 'folder', 'Projects'], ['memory', 'memory', 'Memory']];
+    const recent = [['Today', [['bench', 'Bench slower since Tuesday'], ['ctx', 'Context bar notches']]], ['Yesterday', [['pk', 'Passkey on a new phone'], ['keys', 'Finding a setting by its key']]]];
+    return `
+      <div class="brand"><svg class="sprite" width="24" height="20"><use href="#quail"/></svg>Quail</div>
+      <a class="new" href="#">${icon('plus')}New conversation</a>
+      ${nav.map(([k, i, l]) => `<a class="nav${sel === k ? ' sel' : ''}" href="#">${icon(i)}${l}</a>`).join('')}
+      <div class="recent"><div class="recent-label">Recent ${icon('down').replace('class="ico"', 'class="ico" style="width:12px;height:12px"')}</div>
+        ${recent.map(([d, rows]) => `<div class="day">${d}</div>${rows.map(([k, t]) => `<a class="rrow${sel === k ? ' sel' : ''}" href="#">${t}</a>`).join('')}`).join('')}
+      </div>
+      <div class="foot"><span class="avatar">${icon('user')}</span><span>You</span><button class="gear" type="button" aria-label="Settings">${icon('gear')}</button></div>`;
+  }
+  document.querySelectorAll('[data-sel]').forEach((el) => { el.innerHTML = sidebar(el.dataset.sel); });
+  document.querySelectorAll('a[href="#"]').forEach((a) => a.addEventListener('click', (e) => e.preventDefault()));
+
+  // Segmented controls: the bar snaps to the pressed choice.
+  function placeBar(seg, btn, animate) {
+    const bar = seg.querySelector('.seg-bar');
+    const from = { transform: bar.style.transform || 'translateX(0px)', width: bar.style.width || btn.offsetWidth + 'px' };
+    const to = { transform: `translateX(${btn.offsetLeft}px)`, width: btn.offsetWidth + 'px' };
+    Object.assign(bar.style, to);
+    if (animate) anim(bar, [from, to], { duration: 150, easing: SNAP });
+  }
+  document.querySelectorAll('[data-seg]').forEach((seg) => {
+    seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+      seg.querySelector('button.on')?.classList.remove('on');
+      b.classList.add('on');
+      placeBar(seg, b, true);
+    }));
+  });
+
+  // Lists you choose from: the highlight jumps row to row in steps.
+  document.querySelectorAll('[data-list]').forEach((list) => {
+    const h = Number(list.dataset.list);
+    const bar = list.querySelector('.bar');
+    const rows = [...list.children].filter((c) => c !== bar);
+    const onClass = rows[0].classList.contains('opt') ? 'sel' : 'on';
+    let at = rows.findIndex((r) => r.classList.contains(onClass) || r.classList.contains('on') || r.classList.contains('sel'));
+    bar.style.transform = `translateY(${at * h}px)`;
+    rows.forEach((r, i) => r.addEventListener('click', () => {
+      rows[at].classList.remove(onClass);
+      anim(bar, [{ transform: `translateY(${at * h}px)` }, { transform: `translateY(${i * h}px)` }], { duration: 150, easing: SNAP });
+      bar.style.transform = `translateY(${i * h}px)`;
+      at = i;
+      setTimeout(() => r.classList.add(onClass), reduced ? 0 : 150);
+    }));
+  });
+
+  // Switches, toggles and checkboxes.
+  document.querySelectorAll('[data-switch]').forEach((s) => s.addEventListener('click', () => s.classList.toggle('on')));
+  document.querySelectorAll('[data-toggle]').forEach((t) => t.addEventListener('click', () => t.classList.toggle('on')));
+  document.querySelectorAll('[data-check]').forEach((c) => c.addEventListener('click', () => {
+    c.classList.toggle('on');
+    const row = c.closest('.crow');
+    if (row) row.classList.toggle('picked', c.classList.contains('on'));
+    const n = document.querySelectorAll('.crow .check.on').length;
+    document.querySelector('[data-count]').textContent = n + ' selected';
+  }));
+
+  // Home's quail hops two pixels and chirps.
+  const bird = document.querySelector('.bird');
+  let chirping = false;
+  function chirp() {
+    if (chirping) return;
+    chirping = true;
+    const sprite = bird.querySelector('.sprite');
+    const say = bird.querySelector('.chirp');
+    anim(sprite, [{ transform: 'none' }, { transform: 'translateY(-8px)' }, { transform: 'none' }, { transform: 'translateY(-4px)' }, { transform: 'none' }], { duration: 520, easing: 'steps(5, end)' });
+    const s = anim(say, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none', offset: 0.15 }, { opacity: 1, transform: 'none', offset: 0.8 }, { opacity: 0, transform: 'none' }], { duration: 1900, easing: SOFT });
+    if (s) s.finished.then(() => { chirping = false; });
+    else chirping = false;
+  }
+  bird.addEventListener('mouseenter', chirp);
+  bird.addEventListener('click', chirp);
+
+  // The model picker snaps open and shut.
+  const pop = document.querySelector('[data-pop]');
+  document.querySelector('[data-opens]').addEventListener('click', () => {
+    if (pop.hidden) {
+      pop.hidden = false;
+      anim(pop, [{ opacity: 0, transform: 'translateY(9px)' }, { opacity: 1, transform: 'none' }], { duration: 150, easing: SNAP });
+    } else {
+      const a = anim(pop, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(9px)' }], { duration: 120, easing: SNAP });
+      if (a) a.finished.then(() => { pop.hidden = true; });
+      else pop.hidden = true;
+    }
+  });
+
+  // Memory's notice slides up when it comes into view.
+  const toast = document.querySelector('[data-toast]');
+  new IntersectionObserver((entries, obs) => {
+    if (!entries[0].isIntersecting) return;
+    obs.disconnect();
+    anim(toast, [{ opacity: 0, transform: 'translate(-50%, 16px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 320, easing: SOFT, delay: 400, fill: 'backwards' });
+  }, { threshold: 0.6 }).observe(toast.closest('.screen'));
+
+  // Bars sit under their chosen item once the fonts have set the widths.
+  document.fonts.ready.then(() => {
+    document.querySelectorAll('[data-seg]').forEach((seg) => placeBar(seg, seg.querySelector('button.on'), false));
+  });
+</script>
+</body>
+</html>
