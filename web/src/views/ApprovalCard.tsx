@@ -2,14 +2,43 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { type ReactNode, useEffect, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import type { Block } from '../../../src/interaction/blocks';
-import { answeredText, approvalButtons, approvalKey, type ButtonAnswer } from '../approval';
+import {
+  type ApprovalButton,
+  answeredText,
+  approvalButtons,
+  approvalKey,
+  type ButtonAnswer,
+  listKey,
+} from '../approval';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
 /** An approval answer as decision.answer takes it. */
 export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
+
+/**
+ * Sends an answer to the engine. It may return a promise of whether the answer got there: false (or a rejection) when
+ * it didn't, and the conversation shows the error, so the card asks again instead of showing an answer the engine
+ * never had.
+ */
+export type SendAnswer = (decisionId: string, answer: Answer) => unknown;
+
+/** The answer this card sent, for one decision; `folded` once its answers have folded into the answered line. */
+interface Given {
+  decisionId: string;
+  answer: ButtonAnswer;
+  folded: boolean;
+}
 
 const RISK_TEXT: Record<string, string> = {
   read: 'Reads',
@@ -18,20 +47,20 @@ const RISK_TEXT: Record<string, string> = {
   network: 'Uses the network',
 };
 
-/** Yes is the one primary button; declining is destructive; the wider grants and the edit and note flows are quiet. */
-const BUTTON_VARIANT: Record<ButtonAnswer, 'primary' | 'secondary' | 'destructive'> = {
-  yes: 'primary',
-  always: 'secondary',
-  project: 'secondary',
-  edit: 'secondary',
-  feedback: 'secondary',
-  no: 'destructive',
-};
+/** The button an answer was given with: its own, or Edit or the note for one that carries words. */
+const shownAs = (answer: Answer): ButtonAnswer =>
+  typeof answer === 'string' ? answer : 'edit' in answer ? 'edit' : 'feedback';
+
+/** Whether the owner asked for reduced motion: then an answer shows at once, with no blink and no fold. */
+const holdsStill = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered,
- * declining on the left. Enter never allows; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting
- * card (`autoFocus`). Answered here, in another tab or on the Mac, the buttons give way to the answer.
+ * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered, as
+ * the terminal's numbered list. Enter never allows from outside the list; Cmd/Ctrl+Enter allows once and Escape
+ * declines, for the newest waiting card (`autoFocus`, which owns those window-wide keys and never moves the focus).
+ * A card sends one answer: its pick blinks and the answers fold into the answer. Answered in another tab or on the
+ * Mac, the answers give way to the answer at once.
  */
 export function ApprovalCard({
   block,
@@ -39,12 +68,36 @@ export function ApprovalCard({
   autoFocus,
 }: {
   block: Approval;
-  onAnswer: (decisionId: string, answer: Answer) => void;
+  onAnswer: SendAnswer;
   autoFocus: boolean;
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
   const [text, setText] = useState('');
+  const [given, setGiven] = useState<Given>();
+  /**
+   * The decision this card has sent an answer for. A ref, set before React draws anything, so a second press in the
+   * same moment (a double click, Yes then No, Ctrl+Enter during the blink) finds it and sends nothing.
+   */
+  const sentFor = useRef<string>(undefined);
+  const whatId = useId();
+  const { decisionId } = block;
   const waiting = block.answer === undefined;
+  const mine = given?.decisionId === decisionId ? given : undefined;
+
+  const send = useCallback(
+    (answer: Answer) => {
+      if (sentFor.current === decisionId) return;
+      sentFor.current = decisionId;
+      setGiven({ decisionId, answer: shownAs(answer), folded: holdsStill() });
+      const lost = () => {
+        if (sentFor.current !== decisionId) return;
+        sentFor.current = undefined;
+        setGiven(undefined);
+      };
+      void Promise.resolve(onAnswer(decisionId, answer)).then((reached) => reached === false && lost(), lost);
+    },
+    [decisionId, onAnswer],
+  );
 
   useEffect(() => {
     if (!autoFocus || !waiting) return;
@@ -52,32 +105,37 @@ export function ApprovalCard({
       if (e.key === 'Escape' && open) return;
       const answer = approvalKey(e, block);
       if (!answer) return;
+      // Taken here, in the capture phase, the key never reaches the list's own keydown as well.
       e.preventDefault();
       e.stopPropagation();
-      onAnswer(block.decisionId, answer);
+      send(answer);
     };
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
-  }, [autoFocus, waiting, open, block, onAnswer]);
+  }, [autoFocus, waiting, open, block, send]);
 
-  function choose(answer: string) {
+  /** An answer chosen in the list: Edit and the note open their forms, which answer only when they are sent. */
+  function choose(answer: ButtonAnswer) {
+    if (sentFor.current === decisionId) return;
     if (answer === 'edit' || answer === 'feedback') {
       setOpen(answer);
       setText(answer === 'edit' ? (block.command ?? '') : '');
       return;
     }
-    onAnswer(block.decisionId, answer as Answer);
+    send(answer);
   }
 
   function sendText() {
     const value = text.trim();
     if (!value) return;
-    onAnswer(block.decisionId, open === 'edit' ? { edit: { command: value } } : { feedback: value });
+    send(open === 'edit' ? { edit: { command: value } } : { feedback: value });
   }
+
+  const settled = mine ? mine.folded : !waiting;
 
   return (
     <Card className={`approval risk-${block.risk}`} role="region" aria-label={`Approve ${block.tool}`}>
-      <p className="approval-what">
+      <p className="approval-what" id={whatId}>
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>
       <Text as="p" type="supporting">
@@ -85,47 +143,121 @@ export function ApprovalCard({
         {block.reason && <>. Quail asks because it {block.reason}</>}
       </Text>
       {block.preview && <pre className="approval-preview">{block.preview}</pre>}
-      {!waiting ? (
-        <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
-      ) : open ? (
-        <form
-          className="approval-note"
-          onSubmit={(e) => {
-            e.preventDefault();
-            sendText();
+      {settled ? (
+        <p className="approval-answer">{answeredText(block.answer ?? mine?.answer ?? '')}</p>
+      ) : (
+        <div
+          className="approval-fold"
+          data-folding={mine ? (open ? 'form' : 'list') : undefined}
+          inert={mine !== undefined}
+          onAnimationEnd={(e) => {
+            // The pick's blink ends inside the fold; only the fold's own end draws the answered line.
+            if (e.target === e.currentTarget) setGiven((g) => g && { ...g, folded: true });
           }}
         >
-          <TextArea
-            label={open === 'edit' ? 'The command to run' : 'What Quail should do instead'}
-            isLabelHidden
-            value={text}
-            rows={open === 'edit' ? 2 : 1}
-            onChange={setText}
-            placeholder={open === 'edit' ? '' : 'Tell Quail what to do instead'}
-          />
-          <div className="approval-choices">
-            <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
-            <Button
-              type="submit"
-              variant={open === 'edit' ? 'primary' : 'destructive'}
-              label={open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
-              isDisabled={!text.trim()}
-            />
+          <div className="approval-ask">
+            {open ? (
+              <form
+                className="approval-note"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendText();
+                }}
+              >
+                <TextArea
+                  label={open === 'edit' ? 'The command to run' : 'What Quail should do instead'}
+                  isLabelHidden
+                  value={text}
+                  rows={open === 'edit' ? 2 : 1}
+                  onChange={setText}
+                  placeholder={open === 'edit' ? '' : 'Tell Quail what to do instead'}
+                />
+                <div className="approval-choices">
+                  <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
+                  <Button
+                    type="submit"
+                    variant={open === 'edit' ? 'primary' : 'destructive'}
+                    label={open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
+                    isDisabled={!text.trim()}
+                  />
+                </div>
+              </form>
+            ) : (
+              <AnswerList buttons={approvalButtons(block)} given={mine?.answer} labelledBy={whatId} onChoose={choose} />
+            )}
+            {!open && autoFocus && <p className="approval-keys">Ctrl+Enter allows once. Esc declines.</p>}
           </div>
-        </form>
-      ) : (
-        <div className="approval-choices">
-          {approvalButtons(block).map((b) => (
-            <Button
-              key={b.answer}
-              variant={BUTTON_VARIANT[b.answer]}
-              label={b.label}
-              onClick={() => choose(b.answer)}
-            />
-          ))}
         </div>
       )}
-      {waiting && !open && autoFocus && <p className="approval-keys">Ctrl+Enter allows once. Esc declines.</p>}
     </Card>
+  );
+}
+
+/**
+ * The answers, numbered as the terminal numbers them, with the bar on one: the first, to begin with. The list is one
+ * stop for Tab, the answer the bar is on. The bar follows the pointer, and the focus once the owner has put it in the
+ * list (Tab, or a click); the arrows and the pointer move the focus only from inside the list, never into it, since
+ * Enter or Space on an answer answers with it. Once an answer is `given`, the bar sits on it and the list takes no
+ * more presses.
+ */
+function AnswerList({
+  buttons,
+  given,
+  labelledBy,
+  onChoose,
+}: {
+  buttons: ApprovalButton[];
+  given: ButtonAnswer | undefined;
+  labelledBy: string;
+  onChoose: (answer: ButtonAnswer) => void;
+}): ReactNode {
+  const [bar, setBar] = useState(0);
+  const list = useRef<HTMLOListElement>(null);
+  const items = useRef<(HTMLLIElement | null)[]>([]);
+  const picked = given === undefined ? -1 : buttons.findIndex((b) => b.answer === given);
+  const at = picked === -1 ? Math.min(bar, buttons.length - 1) : picked;
+
+  /** Puts the bar on answer `i`, and the focus with it when the owner already has the focus in the list. */
+  function moveTo(i: number) {
+    setBar(i);
+    if (list.current?.contains(document.activeElement)) items.current[i]?.focus();
+  }
+
+  /** A key pressed on answer `i`, which has the focus. */
+  function onKey(e: ReactKeyboardEvent<HTMLLIElement>, i: number) {
+    // Cmd/Ctrl+Enter and Escape are the window's keys (approvalKey): one it took, or one with a modifier, is not the
+    // list's as well.
+    if (given !== undefined || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const next = listKey(e.key, i, buttons.length);
+    if (next === undefined) return;
+    e.preventDefault();
+    if (next === 'answer') onChoose(buttons[i].answer);
+    else moveTo(next);
+  }
+
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox, numbered as the terminal's answers are.
+    <ol ref={list} className="approval-answers" role="listbox" aria-labelledby={labelledBy}>
+      {buttons.map((b, i) => (
+        <li
+          key={b.answer}
+          ref={(item) => {
+            items.current[i] = item;
+          }}
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an answer in that listbox.
+          role="option"
+          aria-selected={i === at}
+          tabIndex={i === at ? 0 : -1}
+          data-given={i === picked ? '' : undefined}
+          onClick={() => given === undefined && onChoose(b.answer)}
+          onKeyDown={(e) => onKey(e, i)}
+          onFocus={() => given === undefined && setBar(i)}
+          onMouseMove={() => given === undefined && i !== at && moveTo(i)}
+        >
+          <span className="approval-number">{i + 1}.</span>
+          <span>{b.label}</span>
+        </li>
+      ))}
+    </ol>
   );
 }

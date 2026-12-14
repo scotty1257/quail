@@ -83,12 +83,15 @@ export function Conversation({
 
   if (!state) return <Loading text="Opening the conversation…" />;
 
-  const answer = (decisionId: string, value: Answer) =>
-    void connection
-      .request('decision.answer', { sessionId, decisionId, answer: value })
-      .catch((e: Error) =>
-        setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message)),
-      );
+  // Says whether the engine took the answer, so a card whose answer was lost asks again.
+  const answer = (decisionId: string, value: Answer): Promise<boolean> =>
+    connection.request('decision.answer', { sessionId, decisionId, answer: value }).then(
+      () => true,
+      (e: Error) => {
+        setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message));
+        return false;
+      },
+    );
   const request: ShareRequest = (method, params) => connection.request(method, params);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const source = { title: state.status.title, model: state.status.model || undefined };

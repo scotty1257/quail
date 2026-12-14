@@ -91,9 +91,9 @@ describe('the transcript', () => {
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*Yes.*<\/button>/);
+    expect(render([FIXTURES.approval])).toMatch(/<li[^>]*role="option"[^>]*>.*?Yes.*?<\/li>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
-    expect(answered).not.toContain('<button');
+    expect(answered).not.toContain('role="option"');
     expect(answered).toContain('Allowed');
   });
 
@@ -500,7 +500,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(css).toMatch(/\.activity-trouble\s*\{[^}]*color:\s*var\(--color-text-error\)/);
   });
 
-  it('never folds an approval card: it is a row of its own after the line, with its buttons', () => {
+  it('never folds an approval card: it is a row of its own after the line, with its answers', () => {
     const asking = [
       FIXTURES.user,
       search('s1', 'quail census 2026'),
@@ -511,7 +511,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity', 'approval']);
     const card = out.slice(out.indexOf('data-kind="approval"'));
     expect(card).toContain('Approve fetch_url');
-    expect(card).toMatch(/<button[^>]*>.*Yes.*<\/button>/);
+    expect(card).toMatch(/<li[^>]*role="option"[^>]*>.*?Yes.*?<\/li>/);
     expect(out.indexOf('</ol>')).toBeLessThan(out.indexOf('data-kind="approval"'));
   });
 

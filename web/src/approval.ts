@@ -11,11 +11,9 @@ export interface ApprovalButton {
   label: string;
 }
 
-/**
- * Display order, declining on the left and allowing on the right, so the hand that reaches for the right-most button
- * takes the narrowest grant.
- */
-const ORDER: ButtonAnswer[] = ['no', 'feedback', 'edit', 'project', 'always', 'yes'];
+/** Whether a frame's answer is one the page can show: an answer it does not know is never offered. */
+const isButtonAnswer = (answer: string): answer is ButtonAnswer =>
+  ['yes', 'always', 'project', 'edit', 'feedback', 'no'].includes(answer);
 
 /**
  * A label in the web app's spelling of the name: the terminal writes "quail", the web app "Quail". Only the decline
@@ -24,25 +22,39 @@ const ORDER: ButtonAnswer[] = ['no', 'feedback', 'edit', 'project', 'always', 'y
 const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
 
 /**
- * The buttons for an approval: exactly the answers its frame offered, labelled as the terminal labels them
- * (src/interaction/approvals.ts) so the two never word a grant differently.
+ * The answers for an approval: exactly the ones its frame offered, labelled as the terminal labels them
+ * (src/interaction/approvals.ts) so the two never word a grant differently, and in the terminal's order, No last.
+ * An answer the frame offers that the page can't reconstruct (a sandbox rerun's grant: the page has no sandbox
+ * details) keeps its place before No.
  */
 export function approvalButtons(block: Approval): ApprovalButton[] {
-  const labels = new Map<string, string>(
-    approvalChoices({
-      tool: { name: block.tool },
-      args: block.command ? { command: block.command } : {},
-      reason: block.reason,
-      rule: block.rule,
-    }).map((c) => [c.answer, c.label]),
-  );
+  const choices = approvalChoices({
+    tool: { name: block.tool },
+    args: block.command ? { command: block.command } : {},
+    reason: block.reason,
+    rule: block.rule,
+  });
+  const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
   labels.set('no', 'No');
   labels.set('edit', 'Edit the command first');
   labels.set('feedback', webName(labels.get('feedback') ?? 'No, tell Quail what to do instead'));
-  return ORDER.filter((a) => block.choices.includes(a)).map((answer) => ({
-    answer,
-    label: labels.get(answer) ?? answer,
-  }));
+  const order = new Set<string>([...choices.map((c) => c.answer), ...block.choices.filter((a) => a !== 'no'), 'no']);
+  return [...order]
+    .filter((a) => block.choices.includes(a))
+    .filter(isButtonAnswer)
+    .map((answer) => ({ answer, label: labels.get(answer) ?? answer }));
+}
+
+/**
+ * What a key pressed inside the answer list does: the arrows move the bar (the new index, held at the ends), and
+ * Enter or Space answer with the answer under it. Undefined for any other key. Only the list's own keydown asks
+ * this, so the arrows typed in the composer keep moving through its text and history.
+ */
+export function listKey(key: string, index: number, count: number): number | 'answer' | undefined {
+  if (key === 'ArrowDown') return Math.max(0, Math.min(index + 1, count - 1));
+  if (key === 'ArrowUp') return Math.max(0, index - 1);
+  if (key === 'Enter' || key === ' ') return 'answer';
+  return undefined;
 }
 
 /**

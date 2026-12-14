@@ -1,0 +1,323 @@
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import type { Answer } from '../web/src/views/ApprovalCard';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+
+/*
+ * The approval's answer list in a running page: React's client renderer on a fake document, with a composer that has
+ * the focus as the card arrives. The approval is the human gate, so these hold the lead's rulings: the list never
+ * takes the focus by itself, keys typed in the composer never answer, a card sends one answer, the window's keys and
+ * the list's never both act on one key, and Edit and the note open their forms without answering.
+ */
+
+type Approval = Extract<Block, { kind: 'approval' }>;
+
+const REDUCE_MOTION = '(prefers-reduced-motion: reduce)';
+
+const approval = (over: Partial<Approval> = {}): Approval => ({
+  id: 't:2',
+  kind: 'approval',
+  turnId: 't',
+  decisionId: 'd1',
+  tool: 'run_command',
+  label: 'rm -rf build',
+  risk: 'exec',
+  choices: ['yes', 'edit', 'always', 'feedback', 'no'],
+  command: 'rm -rf build',
+  ...over,
+});
+
+const win = installFakeWindow();
+let createRoot: typeof import('react-dom/client').createRoot;
+let ApprovalCard: typeof import('../web/src/views/ApprovalCard').ApprovalCard;
+const mounted: { root: Root; nodes: FakeNode[] }[] = [];
+
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  ({ ApprovalCard } = await import('../web/src/views/ApprovalCard'));
+});
+
+afterEach(async () => {
+  for (const { root, nodes } of mounted.splice(0)) {
+    await act(async () => root.unmount());
+    for (const node of nodes) node.parentNode?.removeChild(node);
+  }
+  win.matching.clear();
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+/**
+ * A page with the composer focused and a card under it. `send` stands in for the conversation's decision.answer:
+ * what it returns is what the card hears back.
+ */
+async function page(
+  block: Approval,
+  { autoFocus = true, send }: { autoFocus?: boolean; send?: () => Promise<boolean> } = {},
+) {
+  const answers: Answer[] = [];
+  const composer = win.document.createElement('textarea');
+  const container = win.document.createElement('div');
+  win.document.body.appendChild(composer);
+  win.document.body.appendChild(container);
+  composer.focus();
+  const root = createRoot(container as unknown as Element);
+  mounted.push({ root, nodes: [composer, container] });
+  const onAnswer = (_decisionId: string, answer: Answer) => {
+    answers.push(answer);
+    return send?.();
+  };
+  const render = (b: Approval, focus = autoFocus) =>
+    act(async () => root.render(createElement(ApprovalCard, { block: b, onAnswer, autoFocus: focus })));
+  await render(block);
+  const options = () => container.querySelectorAll('[role="option"]');
+  const option = (label: string) => {
+    const found = options().find((o) => o.textContent.endsWith(label));
+    if (!found) throw new Error(`no answer ${label} in ${options().map((o) => o.textContent)}`);
+    return found;
+  };
+  const fire = (node: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) =>
+    act(async () => {
+      node.dispatchEvent(new FakeEvent(type, init));
+    });
+  return {
+    answers,
+    composer,
+    container,
+    render,
+    options,
+    option,
+    /** The index of the answer the bar is on. */
+    bar: () => options().findIndex((o) => o.getAttribute('aria-selected') === 'true'),
+    focused: () => win.document.activeElement,
+    fire,
+    click: (node: FakeNode) => fire(node, 'click'),
+    key: (node: FakeNode, key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) =>
+      fire(node, 'keydown', { key, ...mods }),
+    /** Tab into the list: the browser focuses its one tab stop, the answer the bar is on. */
+    tabIn: () => {
+      const stop = options().find((o) => o.getAttribute('tabindex') === '0');
+      if (!stop) throw new Error('the list has no tab stop');
+      return act(async () => stop.focus());
+    },
+    folding: () => container.querySelector('[data-folding]'),
+    answered: () => container.querySelector('.approval-answer')?.textContent,
+  };
+}
+
+describe('the approval answer list never takes the focus', () => {
+  it('leaves the focus in the composer as a card arrives, as the turn moves on, and once it is answered', async () => {
+    for (const autoFocus of [true, false]) {
+      const p = await page(approval(), { autoFocus });
+      expect(p.options()).toHaveLength(5);
+      expect(p.focused(), `autoFocus ${autoFocus}`).toBe(p.composer);
+      // The next approval, in a new turn, takes this card's place.
+      await p.render(approval({ id: 'u:4', turnId: 'u', decisionId: 'd2', label: 'ls' }));
+      expect(p.focused()).toBe(p.composer);
+      await p.render(approval({ id: 'u:4', turnId: 'u', decisionId: 'd2', answer: 'yes' }));
+      expect(p.focused()).toBe(p.composer);
+    }
+  });
+
+  it('moves the bar under the pointer without taking the focus from the composer', async () => {
+    const p = await page(approval());
+    expect(p.bar()).toBe(0);
+    await p.fire(p.options()[3], 'mousemove');
+    expect(p.bar()).toBe(3);
+    expect(p.focused()).toBe(p.composer);
+    // The list's tab stop follows the bar, so Tab comes in on the answer the bar is on.
+    await p.tabIn();
+    expect(p.focused()).toBe(p.options()[3]);
+  });
+
+  it('moves the bar and the focus with the arrows and the pointer once the owner is in the list', async () => {
+    const p = await page(approval());
+    await p.tabIn();
+    expect(p.focused()).toBe(p.options()[0]);
+    await p.key(p.options()[0], 'ArrowDown');
+    expect(p.bar()).toBe(1);
+    expect(p.focused()).toBe(p.options()[1]);
+    await p.key(p.options()[1], 'ArrowUp');
+    await p.key(p.options()[0], 'ArrowUp');
+    expect(p.bar()).toBe(0);
+    await p.fire(p.options()[2], 'mousemove');
+    expect(p.bar()).toBe(2);
+    expect(p.focused()).toBe(p.options()[2]);
+    // A click on an answer focuses it, and the bar follows the focus.
+    await act(async () => p.options()[4].focus());
+    expect(p.bar()).toBe(4);
+    expect(p.answers).toEqual([]);
+  });
+});
+
+describe('keys typed in the composer', () => {
+  it('never answer: not Enter, not Space, and the arrows do not move the bar', async () => {
+    const p = await page(approval());
+    for (const key of ['Enter', ' ', 'ArrowDown', 'ArrowUp', 'a']) await p.key(p.composer, key);
+    expect(p.answers).toEqual([]);
+    expect(p.bar()).toBe(0);
+    expect(p.focused()).toBe(p.composer);
+    // Ctrl+Enter still allows once from there, and the bar blinks on Yes.
+    await p.key(p.composer, 'Enter', { ctrlKey: true });
+    expect(p.answers).toEqual(['yes']);
+  });
+});
+
+describe('a card sends one answer', () => {
+  it('for a double click', async () => {
+    const p = await page(approval());
+    const yes = p.option('Yes');
+    // Both clicks land before React has drawn the first answer, as a fast double click can.
+    await act(async () => {
+      yes.dispatchEvent(new FakeEvent('click'));
+      yes.dispatchEvent(new FakeEvent('click'));
+    });
+    await p.click(yes);
+    expect(p.answers).toEqual(['yes']);
+  });
+
+  it('for a click on Yes then a quick one on No, and for the window’s keys during the blink and the fold', async () => {
+    const p = await page(approval());
+    await p.click(p.option('Yes'));
+    await p.click(p.option('No'));
+    await p.key(p.composer, 'Escape');
+    await p.key(p.composer, 'Enter', { ctrlKey: true });
+    expect(p.answers).toEqual(['yes']);
+  });
+
+  it('for Enter pressed twice in the list', async () => {
+    const p = await page(approval());
+    await p.tabIn();
+    await p.key(p.options()[0], 'Enter');
+    await p.key(p.options()[0], 'Enter');
+    await p.key(p.options()[0], ' ');
+    expect(p.answers).toEqual(['yes']);
+  });
+
+  it('asks again when the answer did not reach the engine', async () => {
+    let reached = false;
+    const p = await page(approval(), { send: async () => reached });
+    await p.click(p.option('Yes'));
+    // The conversation shows the error; the card offers its answers again, with nothing folding.
+    expect(p.folding()).toBeNull();
+    expect(p.options()).toHaveLength(5);
+    reached = true;
+    await p.click(p.option('No'));
+    await p.click(p.option('Yes'));
+    expect(p.answers).toEqual(['yes', 'no']);
+    // A sender that fails outright counts as one that did not get there.
+    const failed = await page(approval(), { send: () => Promise.reject(new Error('The connection closed.')) });
+    await failed.click(failed.option('Yes'));
+    expect(failed.folding()).toBeNull();
+    await failed.click(failed.option('No'));
+    expect(failed.answers).toEqual(['yes', 'no']);
+  });
+});
+
+describe('the window’s keys and the list’s', () => {
+  it('decline once on Escape inside the list', async () => {
+    const p = await page(approval());
+    await p.tabIn();
+    await p.key(p.options()[0], 'Escape');
+    expect(p.answers).toEqual(['no']);
+  });
+
+  it('allow once on Ctrl or Cmd+Enter inside the list, wherever the bar is', async () => {
+    for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
+      const p = await page(approval());
+      await p.tabIn();
+      await p.key(p.options()[0], 'ArrowDown');
+      await p.key(p.options()[1], 'Enter', mods);
+      expect(p.answers).toEqual(['yes']);
+    }
+  });
+
+  it('leave Ctrl+Enter alone in a card that does not own the window’s keys', async () => {
+    const p = await page(approval(), { autoFocus: false });
+    await p.tabIn();
+    await p.key(p.options()[0], 'Enter', { ctrlKey: true });
+    await p.key(p.options()[0], 'Escape');
+    expect(p.answers).toEqual([]);
+    // Its own list still answers.
+    await p.key(p.options()[0], 'Enter');
+    expect(p.answers).toEqual(['yes']);
+  });
+});
+
+describe('answers that need words', () => {
+  it('open the Edit form without answering, blinking or folding, and send once when it is submitted', async () => {
+    const p = await page(approval());
+    await p.tabIn();
+    await p.key(p.options()[0], 'ArrowDown');
+    await p.key(p.options()[1], 'Enter');
+    expect(p.answers).toEqual([]);
+    expect(p.folding()).toBeNull();
+    expect(p.container.querySelector('[data-given]')).toBeNull();
+    const form = p.container.querySelector('form');
+    expect(form?.querySelector('textarea')).not.toBeNull();
+    expect(p.options()).toHaveLength(0);
+    if (!form) throw new Error('no form');
+    await p.fire(form, 'submit');
+    await p.fire(form, 'submit');
+    expect(p.answers).toEqual([{ edit: { command: 'rm -rf build' } }]);
+  });
+
+  it('open the note form on a click, and Back returns to the list with nothing sent', async () => {
+    const p = await page(approval());
+    await p.click(p.option('No, tell Quail what to do instead'));
+    expect(p.answers).toEqual([]);
+    expect(p.folding()).toBeNull();
+    const back = p.container.querySelectorAll('button').find((b) => b.textContent === 'Back');
+    if (!back) throw new Error('no Back button');
+    await p.click(back);
+    expect(p.options()).toHaveLength(5);
+    await p.click(p.option('No'));
+    expect(p.answers).toEqual(['no']);
+  });
+});
+
+describe('an answer given here', () => {
+  it('blinks on the pick, then folds the answers into the answered line', async () => {
+    const p = await page(approval());
+    await p.fire(p.options()[2], 'mousemove');
+    await p.click(p.option('No'));
+    expect(p.answers).toEqual(['no']);
+    // The bar jumps to the pick and blinks there; the list takes no more presses.
+    expect(p.bar()).toBe(4);
+    expect(p.option('No').hasAttribute('data-given')).toBe(true);
+    expect(p.folding()?.getAttribute('data-folding')).toBe('list');
+    expect(p.folding()?.hasAttribute('inert')).toBe(true);
+    expect(p.answered()).toBeUndefined();
+    // The engine's answer arrives mid-blink: the fold still plays out.
+    await p.render(approval({ answer: 'no' }));
+    expect(p.folding()).not.toBeNull();
+    // The blink ending is not the fold ending.
+    await p.fire(p.option('No'), 'animationend');
+    expect(p.answered()).toBeUndefined();
+    const folding = p.folding();
+    if (!folding) throw new Error('not folding');
+    await p.fire(folding, 'animationend');
+    expect(p.folding()).toBeNull();
+    expect(p.options()).toHaveLength(0);
+    expect(p.answered()).toBe('Declined');
+  });
+
+  it('shows the answered line at once under Reduce Motion', async () => {
+    win.matching.add(REDUCE_MOTION);
+    const p = await page(approval());
+    await p.click(p.option('Yes'));
+    expect(p.folding()).toBeNull();
+    expect(p.answered()).toBe('Allowed');
+  });
+
+  it('answered elsewhere, shows the answer with no blink', async () => {
+    const p = await page(approval());
+    await p.render(approval({ answer: 'yes' }));
+    expect(p.folding()).toBeNull();
+    expect(p.answered()).toBe('Allowed');
+  });
+});

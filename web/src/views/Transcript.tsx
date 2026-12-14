@@ -18,7 +18,7 @@ import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
-import { type Answer, ApprovalCard } from './ApprovalCard';
+import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { SentImages } from './SentImages';
@@ -67,7 +67,7 @@ interface MessageRow {
 
 /** What every row needs from the transcript, whether it is drawn at the top or inside an activity line. */
 interface Drawing {
-  onAnswer: (decisionId: string, answer: Answer) => void;
+  onAnswer: SendAnswer;
   /** The newest tool call, which can open to its full output. */
   lastToolId?: string;
   lastOutput?: LastOutput;
@@ -101,7 +101,7 @@ export function Transcript({
   onError,
 }: {
   blocks: Block[];
-  onAnswer: (decisionId: string, answer: Answer) => void;
+  onAnswer: SendAnswer;
   lastOutput?: LastOutput;
   /**
    * Fold each turn's thoughts and tool calls into one activity line (chat and ask; see foldsActivity). Left out,
@@ -406,7 +406,7 @@ function BlockView({
   sent,
 }: {
   block: Block;
-  onAnswer: (id: string, a: Answer) => void;
+  onAnswer: SendAnswer;
   focused: boolean;
   row: MessageRow;
   /** The block is an aside before a tool call (see asideIds). */

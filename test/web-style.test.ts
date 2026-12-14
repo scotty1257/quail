@@ -231,7 +231,15 @@ function unstoppedMotion(css: string): { moving: number; unstopped: string[] } {
 const FOCUSED_BY: Record<string, string> = {
   '.astryx-segmented-control': '.astryx-segmented-control-item',
   '.menu': '.menu .astryx-list-item',
+  // The approval's list is one tab stop, its selected answer, and the focus moves with the bar inside it.
+  '.approval-answers': '.approval-answers [aria-selected="true"]',
 };
+
+/**
+ * Pixel controls that have the accent fill whenever they have the focus. An accent ring would not show on them, so
+ * theirs is drawn in the colour that goes on the accent, as on a primary button.
+ */
+const ACCENT_FILLED = ['.approval-answers [aria-selected="true"]'];
 
 /**
  * Pixel rows that never take the focus at all: the arrows move a highlight while the focus stays on the button that
@@ -282,6 +290,9 @@ const PIXEL_SELECTORS: string[] = [
   '.model-rows .astryx-list-item',
   // The model picker, which Covey draws as a popover: its surface, inside the dialog that casts its shadow.
   '.model-dialog > div',
+  // The approval's numbered answers, and the bar: the selected answer's fill.
+  '.approval-answers',
+  '.approval-answers [aria-selected="true"]',
 ];
 
 describe("the stylesheet tests' own readers", () => {
@@ -583,6 +594,7 @@ describe('the browser stylesheet', () => {
 
   it('rings a focused pixel control inside its corners', () => {
     const ring = /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-accent\)/;
+    const onAccentRing = /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-on-accent\)/;
     const rules = rulesOf(CSS);
     // The pixel classes and Astryx's button lose the outline, which the corners would cut, for a ring inside them.
     const own = ['.pix-l', '.pix-m', '.pix-s', '.astryx-button'].map((s) => `${s}:focus-visible`);
@@ -626,7 +638,7 @@ describe('the browser stylesheet', () => {
         r.selectors.some((s) => s.includes(':focus-visible') && naming(target).test(s.replace(/:focus-visible/g, ''))),
       );
       expect(
-        focused.some((r) => ring.test(r.body)),
+        focused.some((r) => (ACCENT_FILLED.includes(target) ? onAccentRing : ring).test(r.body)),
         `${selector} is ringed inside its corners`,
       ).toBe(true);
     }
@@ -636,6 +648,7 @@ describe('the browser stylesheet', () => {
       '.astryx-button[data-variant="primary"]:focus-visible',
       ':focus-visible + .astryx-switch[data-checked]',
       ':focus-visible + * > .astryx-checkbox-indicator[data-checked]::before',
+      ...ACCENT_FILLED.map((s) => `${s}:focus-visible`),
     ]) {
       expect(declared(selector, 'box-shadow'), selector).toBe(
         'inset 0 0 0 var(--focus-outline-width) var(--color-on-accent)',
@@ -829,6 +842,78 @@ describe('the browser stylesheet', () => {
     const at = (selector: string) =>
       rulesOf(CSS).find((r) => r.selectors.includes(selector) && /clip-path/.test(r.body))?.offset ?? -1;
     expect(at('.composer-pick')).toBeGreaterThan(at('.astryx-button'));
+  });
+
+  describe('the approval’s answers', () => {
+    const answer = '.approval-answers [role="option"]';
+    const bar = '.approval-answers [aria-selected="true"]';
+
+    it('are a numbered list whose bar, in the accent, snaps from answer to answer in three steps', () => {
+      // Every answer has the large corner, so the fill the bar leaves steps out inside it as the next steps in.
+      expect(declaredAtTop(answer, 'clip-path')).toBe('var(--quail-pix-l)');
+      expect(declaredAtTop(answer, 'border-radius')).toBe('0');
+      expect(normalized(declaredAtTop(answer, 'transition') ?? '')).toBe(
+        'background-color var(--quail-snap) steps(3), color var(--quail-snap) steps(3)',
+      );
+      expect(declaredAtTop(bar, 'background-color')).toBe('var(--color-accent)');
+      expect(declaredAtTop(bar, 'color')).toBe('var(--color-on-accent)');
+      // The number is quiet beside the words, and takes the bar's colour on it.
+      expect(declaredAtTop('.approval-number', 'color')).toBe('var(--color-text-secondary)');
+      expect(declaredAtTop('.approval-number', 'transition')).toBe('color var(--quail-snap) steps(3)');
+      expect(declaredAtTop(`${bar} .approval-number`, 'color')).toBe('var(--color-on-accent)');
+      for (const theme of THEMES) {
+        const onBar = contrast(token('color-on-accent')[theme], token('color-accent')[theme]);
+        expect(onBar, `${theme}: an answer on the bar`).toBeGreaterThanOrEqual(4.5);
+        for (const bg of ['color-background-card', 'color-background-surface']) {
+          const number = contrast(token('color-text-secondary')[theme], token(bg)[theme]);
+          expect(number, `${theme}: a number on the ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+
+    it('are at least 36px tall under a finger', () => {
+      const coarse = rulesOf(CSS).filter(
+        (r) => r.at.length === 1 && r.at[0] === '@media (pointer: coarse)' && r.selectors.includes(answer),
+      );
+      const height = coarse.flatMap((r) => decls(r.body)).find(([p]) => p === 'min-height')?.[1];
+      expect(lengthPx(height)).toBeGreaterThanOrEqual(36);
+    });
+
+    it('blink twice on the pick in whole steps, then fold away on the soft glide, and hold still under Reduce Motion', () => {
+      expect(themeValue('quail-blink')).toBe('440ms');
+      expect(declaredAtTop('.approval-answers [data-given]', 'animation')).toBe(
+        'approval-blink var(--quail-blink) steps(1)',
+      );
+      // On, off, on, off, on: two blinks, each step held, as the mockup's bar blinks.
+      expect(CSS).toMatch(
+        /@keyframes approval-blink\s*\{\s*25%,\s*75%\s*\{\s*opacity:\s*0;?\s*\}\s*50%\s*\{\s*opacity:\s*1;?\s*\}\s*\}/,
+      );
+      // The list folds after the blink, and a form (Edit, the note) as soon as it is sent.
+      expect(declaredAtTop('.approval-fold[data-folding="list"]', 'animation')).toBe(
+        'approval-fold var(--quail-glide) var(--quail-ease-soft) var(--quail-blink) forwards',
+      );
+      expect(declaredAtTop('.approval-fold[data-folding="form"]', 'animation')).toBe(
+        'approval-fold var(--quail-glide) var(--quail-ease-soft) forwards',
+      );
+      expect(CSS).toMatch(
+        /@keyframes approval-fold\s*\{\s*to\s*\{\s*grid-template-rows:\s*0fr;\s*opacity:\s*0;?\s*\}\s*\}/,
+      );
+      // The fold closes the row the answers sit in, which clips them as it closes.
+      expect(declaredAtTop('.approval-fold', 'display')).toBe('grid');
+      expect(declaredAtTop('.approval-fold', 'grid-template-rows')).toBe('1fr');
+      expect(declaredAtTop('.approval-ask', 'min-height')).toBe('0');
+      expect(declaredAtTop('.approval-fold[data-folding] .approval-ask', 'overflow')).toBe('hidden');
+      for (const moving of [
+        answer,
+        '.approval-number',
+        '.approval-answers [data-given]',
+        '.approval-fold[data-folding="list"]',
+        '.approval-fold[data-folding="form"]',
+      ]) {
+        const property = [answer, '.approval-number'].includes(moving) ? 'transition' : 'animation';
+        expect(declaredWhere(moving, property), moving).toContainEqual({ at: REDUCE_MOTION, value: 'none' });
+      }
+    });
   });
 
   it('draws a tick box as a filled shape with a square inside, and its tick in two strokes', () => {

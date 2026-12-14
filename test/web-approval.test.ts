@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
-import { answerError, approvalButtons, approvalKey } from '../web/src/approval';
+import { answerError, approvalButtons, approvalKey, listKey } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
@@ -40,21 +40,81 @@ describe('the approval card waiting state', () => {
 });
 
 describe('the approval card', () => {
-  it('offers only the choices in the frame', () => {
+  it('offers only the choices in the frame, in the terminal’s order with No last', () => {
     const offered = approvalButtons(approval({ choices: ['yes', 'feedback', 'no'], command: undefined }));
-    expect(offered.map((b) => b.answer)).toEqual(['no', 'feedback', 'yes']);
-    expect(offered.at(-1)?.label).toBe('Yes');
+    expect(offered.map((b) => b.answer)).toEqual(['yes', 'feedback', 'no']);
+    expect(offered[0]?.label).toBe('Yes');
+    expect(offered.at(-1)?.label).toBe('No');
+    // normalChoices lists Yes, the edit, the session grant, the project rule, then the note; No comes last.
     const all = approvalButtons(
       approval({ rule: 'cat *', choices: ['yes', 'edit', 'always', 'project', 'feedback', 'no'] }),
     );
-    expect(all.map((b) => b.answer)).toEqual(['no', 'feedback', 'edit', 'project', 'always', 'yes']);
+    expect(all.map((b) => b.answer)).toEqual(['yes', 'edit', 'always', 'project', 'feedback', 'no']);
     expect(all.find((b) => b.answer === 'project')?.label).toContain('cat *');
     const html = card(approval({ choices: ['yes', 'no'], command: undefined }));
-    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html.match(/role="option"/g)).toHaveLength(2);
     expect(html).not.toContain('Edit the command');
   });
 
-  it('enter alone sends nothing; ctrl+enter sends yes; escape sends no', () => {
+  it('puts a plan approval’s first answer first', () => {
+    const plan = approvalButtons(
+      approval({ tool: 'exit_plan', command: undefined, choices: ['always', 'yes', 'feedback', 'no'] }),
+    );
+    expect(plan.map((b) => b.answer)).toEqual(['always', 'yes', 'feedback', 'no']);
+    expect(plan[0]?.label).toBe('Yes, and auto-approve edits');
+  });
+
+  it('keeps an answer the frame offers that the page cannot reconstruct, before No', () => {
+    // The sandbox's rerun offers "always" for a command with a reason; the page, which has no sandbox details, would
+    // list no grant for it. The frame decides what is offered, so the answer stays.
+    const rerun = approvalButtons(
+      approval({
+        command: undefined,
+        reason: 'it would run outside the sandbox',
+        choices: ['yes', 'always', 'feedback', 'no'],
+      }),
+    );
+    expect(rerun.map((b) => b.answer)).toEqual(['yes', 'feedback', 'always', 'no']);
+    // An answer the page does not know is never offered.
+    expect(approvalButtons(approval({ choices: ['yes', 'later', 'no'] })).map((b) => b.answer)).toEqual(['yes', 'no']);
+  });
+
+  it('lists the answers numbered, with the bar on the first and the list one stop for Tab', () => {
+    const html = card(approval());
+    expect(html).toMatch(/<ol class="approval-answers" role="listbox" aria-labelledby="[^"]+"/);
+    const options = [...html.matchAll(/<li ([^>]*)>(.*?)<\/li>/g)];
+    expect(options.map((o) => o[2].replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'"))).toEqual([
+      '1.Yes',
+      '2.Edit the command first',
+      "3.Yes, and don't ask again for run this session",
+      '4.No, tell Quail what to do instead',
+      '5.No',
+    ]);
+    expect(options.map((o) => o[1].match(/aria-selected="(\w+)"/)?.[1])).toEqual([
+      'true',
+      'false',
+      'false',
+      'false',
+      'false',
+    ]);
+    expect(options.map((o) => o[1].match(/tabindex="(-?\d)"/)?.[1])).toEqual(['0', '-1', '-1', '-1', '-1']);
+    // Nothing in the card takes the focus as it appears: the owner may be typing in the composer.
+    expect(html).not.toMatch(/autofocus/i);
+  });
+
+  it('moves the bar with the arrows and answers with Enter or Space, inside the list only', () => {
+    expect(listKey('ArrowDown', 0, 3)).toBe(1);
+    expect(listKey('ArrowUp', 0, 3)).toBe(0);
+    expect(listKey('ArrowDown', 2, 3)).toBe(2);
+    expect(listKey('ArrowUp', 2, 3)).toBe(1);
+    expect(listKey('Enter', 1, 3)).toBe('answer');
+    expect(listKey(' ', 1, 3)).toBe('answer');
+    expect(listKey('a', 1, 3)).toBeUndefined();
+    expect(listKey('Escape', 1, 3)).toBeUndefined();
+    expect(listKey('Tab', 1, 3)).toBeUndefined();
+  });
+
+  it('still never allows on plain Enter from the composer', () => {
     const block = approval();
     const key = (k: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) =>
       approvalKey({ key: k, ctrlKey: false, metaKey: false, ...mods }, block);
@@ -63,6 +123,10 @@ describe('the approval card', () => {
     expect(key('Enter', { metaKey: true })).toBe('yes');
     expect(key('Escape')).toBe('no');
     expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, approval({ answer: 'no' }))).toBeUndefined();
+    // The arrows keep moving through the composer's text and history, and Space types a space.
+    expect(key('ArrowDown')).toBeUndefined();
+    expect(key('ArrowUp')).toBeUndefined();
+    expect(key(' ')).toBeUndefined();
   });
 
   it('leaves Escape to a map that has the focus, and to a field with text in it', () => {
@@ -117,6 +181,7 @@ describe('the approval card', () => {
     const block = state.transcript.blocks.at(-1) as Approval;
     const html = card(block);
     expect(html).not.toContain('<button');
+    expect(html).not.toContain('role="option"');
     expect(html).toContain('Allowed');
     expect(card({ ...block, answer: 'expired' })).toContain('Timed out');
   });

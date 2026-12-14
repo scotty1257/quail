@@ -2669,6 +2669,139 @@ li:hover > .message-meta > .message-actions {
   color: var(--color-text-secondary);
 }
 
+/*
+ * The answers: the terminal's numbered list, one answer a row, with a pixel bar in the accent on the one the pointer
+ * or the keys are on. Every answer has the large corner, so the fill the bar leaves steps out inside it as the next
+ * steps in: the bar jumps in three steps. The focus moves with the bar inside the list, so a focused answer is ringed
+ * inside its corners in the colour that goes on the accent; one the bar has left (a pick made with Escape) in the
+ * accent.
+ */
+.approval-answers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+}
+
+.approval-answers [role="option"] {
+  display: grid;
+  grid-template-columns: var(--spacing-6) 1fr;
+  align-items: center;
+  min-height: var(--size-element-sm);
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+  cursor: pointer;
+  transition:
+    background-color var(--quail-snap) steps(3),
+    color var(--quail-snap) steps(3);
+}
+
+.approval-answers [aria-selected="true"] {
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+/* The number changes colour in the bar's steps, so it never shows on the page in the bar's colour or the other way. */
+.approval-number {
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  transition: color var(--quail-snap) steps(3);
+}
+
+.approval-answers [aria-selected="true"] .approval-number {
+  color: var(--color-on-accent);
+}
+
+.approval-answers [role="option"]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+.approval-answers [aria-selected="true"]:focus-visible {
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
+}
+
+/* A finger gets a row as tall as a large control for each answer. */
+@media (pointer: coarse) {
+  .approval-answers [role="option"] {
+    min-height: var(--spacing-9);
+  }
+}
+
+/* The pick blinks twice, a whole step at a time, as the terminal's bar does. */
+.approval-answers [data-given] {
+  animation: approval-blink var(--quail-blink) steps(1);
+}
+
+@keyframes approval-blink {
+  25%,
+  75% {
+    opacity: 0;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+/*
+ * Then the answers fold into the answer: the grid row they sit in closes on the soft glide, after the blink (the Edit
+ * and note forms have no bar to blink, so a sent form folds at once). The card draws the answered line when the fold
+ * ends.
+ */
+.approval-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+/* What asks: the answers (or the Edit and note forms) and the keys' hint. */
+.approval-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-height: 0;
+}
+
+.approval-fold[data-folding] .approval-ask {
+  overflow: hidden;
+}
+
+.approval-fold[data-folding="list"] {
+  animation: approval-fold var(--quail-glide) var(--quail-ease-soft) var(--quail-blink) forwards;
+}
+
+.approval-fold[data-folding="form"] {
+  animation: approval-fold var(--quail-glide) var(--quail-ease-soft) forwards;
+}
+
+@keyframes approval-fold {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* Under Reduce Motion the bar moves at once, and the answered line takes the answers' place with no blink or fold. */
+@media (prefers-reduced-motion: reduce) {
+  .approval-answers [role="option"],
+  .approval-number {
+    transition: none;
+  }
+
+  .approval-answers [data-given],
+  .approval-fold[data-folding="list"],
+  .approval-fold[data-folding="form"] {
+    animation: none;
+  }
+}
+
 /* Code blocks: a card surface, the code font and Astryx's syntax colours on the Custom Highlight ranges. */
 .code-block {
   margin-block: var(--spacing-3);

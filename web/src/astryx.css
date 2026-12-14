@@ -208,6 +208,8 @@
   --quail-menu-shut: 120ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
+  /* An approval's pick blinks twice over this, a whole step at a time, before the answers fold. */
+  --quail-blink: 440ms;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;
 
