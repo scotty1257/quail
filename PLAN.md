@@ -500,10 +500,10 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   notifications), with menus, a quit question and a signed package that keeps its permissions
   (docs/desktop/app.md). Spec and plan: docs/superpowers/specs/2026-12-12-desktop-app-design.md,
   docs/superpowers/plans/2026-12-12-desktop-app.md.
-- [x] **A 3D viewer** (2026-12-13). The `view3d` tool and `/view3d` open STEP, IGES, BREP, STL, OBJ and PLY parts;
-  the engine names every face, edge and vertex and owns the scene (view, clip, colours, selection, flags), and the
-  browser client draws it with WebGL and answers snapshot requests with a numbered, flagged picture. A pane in the
-  Quail app and quail web; a loopback viewer window from the terminal. Spec and plan:
+- [x] **A 3D viewer** (2026-12-13). The `view3d` tool and `/view3d` open STEP, IGES, BREP, STL, OBJ, PLY, 3MF and
+  glTF parts; the engine names every face, edge and vertex and owns the scene (view, clip, colours, selection,
+  flags), and the browser client draws it with WebGL and answers snapshot requests with a numbered, flagged picture.
+  A pane in the Quail app and quail web; a loopback viewer window from the terminal. Spec and plan:
   docs/superpowers/specs/2026-12-13-3d-viewer-design.md, docs/superpowers/plans/2026-12-13-3d-viewer.md.
 - [ ] Retire the SwiftUI app (the plan's Task 15) once the owner says Quail.app has replaced it.
 

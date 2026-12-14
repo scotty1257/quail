@@ -399,7 +399,8 @@ screen tool isn't available to `quail serve` clients.
 In chat and code mode the model has a `view3d` tool for looking at a 3D part with you. Ask "open bracket.step and
 show me the underside", or type `/view3d bracket.step` yourself.
 
-- **Formats.** STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`), BREP, STL (text and binary), OBJ and PLY. CAD files
+- **Formats.** STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`), BREP, STL (text and binary), OBJ, PLY, 3MF and glTF
+  (`.glb`, or a `.gltf` with its data inside it; export without Draco or meshopt compression). CAD files
   keep the faces their author drew; for mesh files quail groups triangles into faces where the surface bends by less
   than 30°. Files up to 500 MB and 5 million triangles open; a large STEP file can take a minute or two.
 - **Names.** Every face, edge and vertex gets a short name, `f12`, `e40`, `v7`, the same each time the file is
