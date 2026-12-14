@@ -11,10 +11,13 @@ import { isReplayedTurn } from '../../src/interaction/blocks';
  * behind a running turn, which has no turn yet, is matched by its words, to the first new message that says them.
  *
  * Every Edit, Retry and Delete, /compact and a reconnect that finds the conversation rebuilt reset the transcript: the
- * engine replays what is left as new blocks. The images of a message whose number is known are carried over the reset
- * and given back to the replayed message with the same number and the same words; the first message after the replay
- * ends it, and what was not given back goes. A message the revise sent again (an edit, a retry) keeps the images the
- * engine resends with it, which the page knows when it sent them itself (expectResend).
+ * engine replays what is left as new blocks. Over a reset the page heard in order (a `transcript.reset` frame), the
+ * images of a message whose number is known are carried and given back to the replayed message with the same number
+ * and the same words; the first message after the replay ends it, and what was not given back goes. A message the
+ * revise sent again (an edit, a retry) keeps the images the engine resends with it, which the page knows when it sent
+ * them itself (expectResend). Over a reset the page did not hear (an attach that finds frames missed, a restarted
+ * server), number and words prove nothing: another device may have deleted a message and sent its words again. Every
+ * image goes, and the messages show none.
  */
 
 /** A message sent with images that the transcript has not shown yet. */
@@ -152,20 +155,30 @@ export function forgetResend(state: SentState, id: number): SentState {
 }
 
 /**
- * The transcript was rebuilt from the saved conversation (`transcript.reset`), which has no images: the blocks and
- * what was looked at go. The images of each message whose number is known are carried, for the replay to give back
- * (settleSent); images carried over an earlier reset and not given back yet go. A send still waiting for its reply
+ * How the page learned that the transcript was rebuilt: a `transcript.reset` frame it heard in order on its socket
+ * (`heard`), or an attach reply that says the frames it missed are gone (`missed`: the socket was away, or the server
+ * restarted and reopened the conversation).
+ */
+export type ResetCause = 'heard' | 'missed';
+
+/**
+ * The transcript was rebuilt from the saved conversation, which has no images: the blocks and what was looked at go.
+ * Over a reset the page heard, the images of each message whose number is known are carried, for the replay to give
+ * back (settleSent); images carried over an earlier reset and not given back yet go. Over a reset that followed
+ * frames the page missed, nothing is carried: a replayed message with an old number and words may be another
+ * device's, sent after it deleted this page's (and an edit or retry this page asked for goes too). A send still waiting for its reply
  * stays, since the reply binds it to its own turn. A queued one goes, and its message shows without images: it is
  * matched by its words, and every message in the rebuilt transcript is new to the page, so an earlier message with
  * the same words would take its images. An edit or retry this page asked for waits for the reset it makes; a second
  * reset before its message shows means something else happened, and its images go.
  */
-export function resetSent(state: SentState): SentState {
+export function resetSent(state: SentState, cause: ResetCause = 'heard'): SentState {
   const carried = Object.entries(state.byBlock).flatMap(([id, images]): Carried[] => {
     const said = state.said[id];
-    return said?.turn === undefined ? [] : [{ turn: said.turn, text: said.text, images }];
+    return cause === 'missed' || said?.turn === undefined ? [] : [{ turn: said.turn, text: said.text, images }];
   });
-  const resend = state.resend && !state.resend.armed ? { ...state.resend, armed: true } : undefined;
+  const resend =
+    cause === 'heard' && state.resend && !state.resend.armed ? { ...state.resend, armed: true } : undefined;
   return {
     pending: state.pending.filter((s) => s.turnId === undefined && !s.queued),
     seen: new Set(),
@@ -287,11 +300,11 @@ export function resendingSent(sessionId: string, turn: number, text?: string): {
 }
 
 /**
- * A conversation's transcript was rebuilt: the images under its messages wait for the replay to draw the messages
- * again (resetSent).
+ * A conversation's transcript was rebuilt: after a reset the page heard, the images under its messages wait for the
+ * replay to draw the messages again; after one that followed missed frames they go (resetSent).
  */
-export function resetSentImages(sessionId: string): void {
-  if (sessions.has(sessionId)) update(sessionId, resetSent);
+export function resetSentImages(sessionId: string, cause: ResetCause): void {
+  if (sessions.has(sessionId)) update(sessionId, (state) => resetSent(state, cause));
 }
 
 /** A conversation closed: everything remembered for it goes. */

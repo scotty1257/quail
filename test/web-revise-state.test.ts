@@ -467,7 +467,7 @@ describe('the revisions hook', () => {
       sentImages('s1', TWO);
     };
     const afterReset = (text: string) => {
-      resetSentImages('s1');
+      resetSentImages('s1', 'heard');
       return sentImages('s1', [user('again', 't3', text)]).get('again');
     };
     afterEach(() => forgetSentImages('s1'));

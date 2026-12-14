@@ -417,6 +417,18 @@ describe('the images under messages a revise leaves alone', () => {
     expect(tabB.byBlock).toEqual({});
   });
 
+  it('carries nothing over a reset the page did not hear in order, and drops the edit it asked for', () => {
+    const state = resetSent(expectResend(threeSent(), { id: 8, turn: 2, text: 'edited' }), 'missed');
+    expect(state.carried).toEqual([]);
+    expect(state.resend).toBeUndefined();
+    const after = settleSent(state, [
+      replayed(1, 20, 'first', 1),
+      replayed(2, 22, 'second', 2),
+      numbered('t4', 30, 'edited'),
+    ]);
+    expect(after.byBlock).toEqual({});
+  });
+
   it('carries no more than it kept, so a reset cannot grow what the page holds', () => {
     let state = EMPTY_SENT;
     const blocks = [];
@@ -461,16 +473,54 @@ describe('a revise in the page, end to end', () => {
     edit.refused();
   });
 
-  it('shows message 1’s image after a reconnect finds the conversation rebuilt', async () => {
-    const connection = {
+  /** A page whose attach reply says the frames it missed are gone: the transcript is rebuilt from the save. */
+  const rebuiltOnAttach = () =>
+    new Conversations({
       onEvent: () => {},
       follow: () => {},
       request: async () => ({ reset: true }),
-    } as unknown as Connection;
-    const conversations = new Conversations(connection);
+    } as unknown as Connection);
+
+  it('shows no image after a reconnect finds the conversation rebuilt: what it missed may have changed any message', async () => {
+    const conversations = rebuiltOnAttach();
     rememberSent('s-reattach', 'first', ['ONE']).answered({ turnId: 't1' });
     sentImages('s-reattach', [numbered('t1', 1, 'first', 1)]);
     await conversations.attach('s-reattach');
-    expect(sentImages('s-reattach', [replayed(1, 1, 'first', 1)]).get('saved-1:1')).toEqual(['ONE']);
+    expect(sentImages('s-reattach', [replayed(1, 1, 'first', 1)]).size).toBe(0);
+  });
+
+  it('shows no image under a message another device deleted and sent again with the same words while the page was away', async () => {
+    const conversations = rebuiltOnAttach();
+    for (const [i, [text, image]] of [
+      ['one', 'RED'],
+      ['two', 'GREEN'],
+      ['three', 'BLUE'],
+    ].entries()) {
+      rememberSent('s-away', text, [image]).answered({ turnId: `t${i + 1}` });
+    }
+    sentImages('s-away', [numbered('t1', 1, 'one', 1), numbered('t2', 5, 'two', 2), numbered('t3', 9, 'three', 3)]);
+    // Away, the page missed another device deleting message 2 and sending "two" again with no image.
+    await conversations.attach('s-away');
+    const after = sentImages('s-away', [replayed(1, 1, 'one', 1), replayed(2, 3, 'two', 2)]);
+    expect(after.get('saved-2:3')).toBeUndefined();
+    expect(after.size).toBe(0);
+  });
+
+  it('shows no image after a reconnect that follows the page’s own retry and two deletes made elsewhere', async () => {
+    const emit = hub();
+    const conversations = rebuiltOnAttach();
+    rememberSent('s-two', 'one', ['RED']).answered({ turnId: 't1' });
+    rememberSent('s-two', 'two', ['GREEN']).answered({ turnId: 't2' });
+    rememberSent('s-two', 'three', ['BLUE']).answered({ turnId: 't3' });
+    sentImages('s-two', [numbered('t1', 1, 'one', 1), numbered('t2', 5, 'two', 2), numbered('t3', 9, 'three', 3)]);
+    // The page retries message 3 and hears it all, in order.
+    resendingSent('s-two', 3);
+    emit('s-two', { kind: 'transcript.reset' });
+    const retried = [replayed(1, 1, 'one', 1), replayed(2, 3, 'two', 2), numbered('t4', 9, 'three', 3)];
+    expect([...sentImages('s-two', retried).values()]).toEqual([['RED'], ['GREEN'], ['BLUE']]);
+    // Away, it misses another device deleting messages 3 and 2 and sending "two" and "three" again with none.
+    await conversations.attach('s-two');
+    const after = sentImages('s-two', [replayed(1, 1, 'one', 1), replayed(2, 3, 'two', 2), replayed(3, 5, 'three', 3)]);
+    expect(after.size).toBe(0);
   });
 });
