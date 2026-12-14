@@ -44,21 +44,49 @@
   --color-icon-accent: light-dark(#2f5288, #9ab6e0);
   --color-info: light-dark(#2f5288, #9ab6e0);
   --color-text-info: light-dark(#2f5288, #9ab6e0);
+  --color-on-info: light-dark(#ffffff, #1a1815);
 
   /* Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. */
-  --color-overlay-hover: light-dark(
-    color-mix(in srgb, #26221e 6%, transparent),
-    color-mix(in srgb, #ece7df 6%, transparent)
-  );
+  --color-overlay-hover: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
   --color-overlay-pressed: light-dark(#d4cec5, #2f2a24);
 
+  /*
+   * The statuses: info is the accent, error danger, warning the writes colour and success ok, each with the words
+   * that go on it (a badge). A banner, a field's status line and the composer's warning take the role 14% over the
+   * surface, with ink on it, as the Covey mockup's banner does; the neutral theme draws a destructive button from the
+   * error pair too. A field's status ring is the role itself. Astryx's secondary fill (a secondary button, a
+   * dropdown's trigger, a neutral badge) is Covey's code, as its table has secondary buttons and chips.
+   */
   --color-error: light-dark(#9a2f22, #ef9c86);
   --color-text-error: light-dark(#9a2f22, #ef9c86);
   --color-on-error: light-dark(#ffffff, #1a1815);
   --color-success: light-dark(#2f6f4a, #9fd1ae);
   --color-text-success: light-dark(#2f6f4a, #9fd1ae);
+  --color-on-success: light-dark(#ffffff, #1a1815);
   --color-warning: light-dark(#8a5a12, #e3b46a);
   --color-text-warning: light-dark(#8a5a12, #e3b46a);
+  --color-on-warning: light-dark(#ffffff, #1a1815);
+  --color-info-muted: color-mix(in srgb, var(--color-info) 14%, var(--color-background-surface));
+  --color-error-muted: color-mix(in srgb, var(--color-error) 14%, var(--color-background-surface));
+  --color-warning-muted: color-mix(in srgb, var(--color-warning) 14%, var(--color-background-surface));
+  --color-success-muted: color-mix(in srgb, var(--color-success) 14%, var(--color-background-surface));
+  --color-on-info-muted: var(--color-text-primary);
+  --color-on-error-muted: var(--color-text-primary);
+  --color-on-warning-muted: var(--color-text-primary);
+  --color-on-success-muted: var(--color-text-primary);
+  --shadow-inset-warning: inset 0 0 0 2px var(--color-warning);
+  --shadow-inset-error: inset 0 0 0 2px var(--color-error);
+  --shadow-inset-success: inset 0 0 0 2px var(--color-success);
+  --color-neutral: var(--color-background-muted);
+
+  /*
+   * An approval's risk, on its card's edge: the network, a change and a command each in its own colour from RISK,
+   * 4.5:1 or more against the card. A read asks with no edge.
+   */
+  --quail-risk-network: light-dark(#2f6f5a, #8fcbb0);
+  --quail-risk-write: light-dark(#8a5a12, #e3b46a);
+  --quail-risk-exec: light-dark(#8f3320, #ec9a83);
+  --quail-risk-edge: 2px;
 
   /*
    * Code in Covey's family: the accent for functions, chestnut for keywords, buff for numbers, ok for strings, danger

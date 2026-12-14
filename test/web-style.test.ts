@@ -102,6 +102,97 @@ function composite(fg: string, bg: string): string {
   return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
+/** A CSS function's arguments, split at its top-level commas: `f(a, g(b, c))` → ['a', 'g(b, c)']. */
+function args(call: string): string[] {
+  const inner = call.slice(call.indexOf('(') + 1, call.lastIndexOf(')'));
+  const out = [''];
+  let depth = 0;
+  for (const ch of inner) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) out.push('');
+    else out[out.length - 1] += ch;
+  }
+  return out.map((a) => a.trim());
+}
+
+const NEUTRAL_THEME_CSS = readFileSync(join(ROOT, 'node_modules/@astryxdesign/theme-neutral/dist/theme.css'), 'utf8');
+
+/**
+ * A custom property's value as the page sees it: Covey's (the `[data-astryx-theme]` block of astryx.css), else the
+ * neutral theme's, else Astryx's own default. Undefined where none of them declares it.
+ */
+function tokenValue(name: string): string | undefined {
+  const declaredIn = (css: string) => css.match(new RegExp(`--${name}:\\s*([^;}]+)[;}]`))?.[1];
+  const value =
+    themeValue(name) ??
+    neutralTheme.tokens[`--${name}`] ??
+    declaredIn(NEUTRAL_THEME_CSS) ??
+    declaredIn(readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/astryx.css'), 'utf8'));
+  return value === undefined ? undefined : normalized(value);
+}
+
+/** Whether Covey sets a token: in its own block, or by the neutral theme pointing it at a token Covey sets. */
+function coveySets(name: string): boolean {
+  if (themeValue(name) !== undefined) return true;
+  const alias = tokenValue(name)?.match(/^var\(--([\w-]+)\)$/)?.[1];
+  return alias !== undefined && coveySets(alias);
+}
+
+/**
+ * A colour (a value, or a token by name) as the opaque #rrggbb it paints over `ground` in a theme. It follows var()
+ * to the token, picks light-dark()'s half for the theme, mixes color-mix() in sRGB, and lays a translucent colour
+ * over the ground; a 2px inset shadow paints its colour. A mix of a translucent colour is linear in the colours laid
+ * over the ground, so the order makes no difference.
+ */
+function paint(colour: string, theme: Theme, ground: string): string {
+  const value = normalized(colour);
+  const variable = value.match(/^var\(--([\w-]+)(?:,\s*(.+))?\)$/);
+  if (variable) {
+    const resolved = tokenValue(variable[1]) ?? variable[2];
+    if (resolved === undefined) throw new Error(`--${variable[1]} is declared nowhere`);
+    return paint(resolved, theme, ground);
+  }
+  const shadow = value.match(/^inset 0(?:px)? 0(?:px)? 0(?:px)? \d+px (.+)$/);
+  if (shadow) return paint(shadow[1], theme, ground);
+  if (value === 'transparent') return ground;
+  if (/^#[0-9a-f]{8}$/i.test(value)) return composite(value, ground);
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+  if (value.startsWith('light-dark(')) return paint(args(value)[theme === 'light' ? 0 : 1], theme, ground);
+  if (value.startsWith('color-mix(in srgb,')) {
+    const [, first, second] = args(value);
+    const m = first.match(/^(.+) (\d+(?:\.\d+)?)%$/);
+    if (!m || /%$/.test(second)) throw new Error(`paint reads only color-mix(in srgb, a p%, b): ${value}`);
+    const [a, b] = [paint(m[1], theme, ground), paint(second, theme, ground)];
+    const p = Number(m[2]) / 100;
+    const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
+    const out = [1, 3, 5].map((i) => Math.round(channel(a, i) * p + channel(b, i) * (1 - p)));
+    return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  }
+  throw new Error(`paint cannot read ${value}`);
+}
+
+/** A token by name, painted over `ground`: see paint. */
+const paintToken = (name: string, theme: Theme, ground: string) => paint(`var(--${name})`, theme, ground);
+
+/**
+ * The colour and shadow tokens a compiled Astryx module's styles read: StyleX compiles each style to atomic classes,
+ * which the module names and Astryx's stylesheet defines.
+ */
+function tokensRead(module: string): string[] {
+  const dist = join(ROOT, 'node_modules/@astryxdesign/core/dist');
+  const js = readFileSync(join(dist, module), 'utf8');
+  const sheet = readFileSync(join(dist, 'astryx.css'), 'utf8');
+  const classes = new Set([...js.matchAll(/:\s*"(x[a-z0-9]+(?: x[a-z0-9]+)*)"/g)].flatMap((m) => m[1].split(' ')));
+  const read = new Set<string>();
+  for (const c of classes) {
+    for (const rule of sheet.matchAll(new RegExp(`\\.${c}(?![\\w-])[^{]*\\{([^}]*)\\}`, 'g'))) {
+      for (const v of rule[1].matchAll(/var\(--((?:color|shadow)-[\w-]+)/g)) read.add(v[1]);
+    }
+  }
+  return [...read].sort();
+}
+
 /** Every .tsx file under `dir`. */
 const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -410,8 +501,14 @@ describe('the browser stylesheet', () => {
       [['color-overlay-pressed'], (t) => COVEY[t].sel],
       [['color-error', 'color-text-error'], (t) => COVEY[t].danger],
       [['color-on-error'], (t) => COVEY[t].onDanger],
+      [['color-on-info'], (t) => COVEY[t].onAccent],
       [['color-success', 'color-text-success'], (t) => COVEY[t].ok],
+      [['color-on-success'], (t) => COVEY[t].onOk],
       [['color-warning', 'color-text-warning'], (t) => RISK[t].write],
+      [['color-on-warning'], (t) => COVEY[t].onWarning],
+      [['quail-risk-network'], (t) => RISK[t].network],
+      [['quail-risk-write'], (t) => RISK[t].write],
+      [['quail-risk-exec'], (t) => RISK[t].exec],
       [['quail-bubble-user'], (t) => COVEY[t].you],
       [['quail-switch-on'], (t) => COVEY[t].accent],
       [['quail-switch-thumb-off'], (t) => COVEY[t].muted],
@@ -450,6 +547,136 @@ describe('the browser stylesheet', () => {
       const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
       expect(block, `--${name} is set by Covey`).toMatch(new RegExp(`--${name}:`));
     }
+  });
+
+  describe("the status colours Astryx's banners, badges, field statuses, fields and composer read", () => {
+    /** The Astryx modules that draw a status: their every colour must be Covey's, and readable. */
+    const READERS = [
+      'Banner/Banner.js',
+      'Badge/Badge.js',
+      'FieldStatus/FieldStatus.js',
+      'Field/inputStyles.stylex.js',
+      'Chat/ChatComposer.js',
+    ];
+    // A badge's nine hues (blue, purple…) are tags quail never draws; the test below holds it to that.
+    const HUES = ['blue', 'cyan', 'green', 'orange', 'pink', 'purple', 'red', 'teal', 'yellow'];
+    const hue = (name: string) => HUES.some((h) => name === `color-background-${h}` || name === `color-text-${h}`);
+    // Elevation is a shadow, black on any page, as Covey's own popover shadow is.
+    const ELEVATION = ['shadow-low', 'shadow-med', 'shadow-high'];
+    // Hairlines (Covey's line, 1.4:1 by design) and the focus glow around a field mark no state of their own.
+    const DECOR = ['color-border', 'color-border-control', 'color-accent-muted'];
+    /** What each status colour is drawn on, and the contrast it needs: 4.5:1 for words, 3:1 for a mark. */
+    const PAIRS: [fg: string, bg: string, least: number][] = [
+      // A badge: its words on the role's fill.
+      ['color-on-info', 'color-info', 4.5],
+      ['color-on-success', 'color-success', 4.5],
+      ['color-on-warning', 'color-warning', 4.5],
+      ['color-on-error', 'color-error', 4.5],
+      // A neutral badge.
+      ['color-text-primary', 'color-neutral', 4.5],
+      // A banner, a field's status line, the composer's warning and error: ink on a tint of the role.
+      ['color-on-info-muted', 'color-info-muted', 4.5],
+      ['color-on-success-muted', 'color-success-muted', 4.5],
+      ['color-on-warning-muted', 'color-warning-muted', 4.5],
+      ['color-on-error-muted', 'color-error-muted', 4.5],
+      // A banner's card and the composer's popover.
+      ['color-text-primary', 'color-background-card', 4.5],
+      ['color-text-secondary', 'color-background-card', 4.5],
+      ['color-text-secondary', 'color-background-popover', 4.5],
+      // A field's status edge and its ring, and the focus ring, against the field.
+      ['color-border-error', 'color-background-surface', 3],
+      ['color-border-success', 'color-background-surface', 3],
+      ['color-border-warning', 'color-background-surface', 3],
+      ['shadow-inset-error', 'color-background-surface', 3],
+      ['shadow-inset-success', 'color-background-surface', 3],
+      ['shadow-inset-warning', 'color-background-surface', 3],
+      ['color-accent', 'color-background-surface', 3],
+    ];
+    const read = [...new Set(READERS.flatMap(tokensRead))];
+
+    it('finds what they read in Astryx’s own source', () => {
+      for (const name of ['color-on-warning', 'color-warning-muted', 'color-on-error-muted', 'shadow-inset-error']) {
+        expect(read).toContain(name);
+      }
+    });
+
+    it('are every one Covey’s: none is left at the neutral theme’s value', () => {
+      for (const name of read.filter((n) => !hue(n) && !ELEVATION.includes(n))) {
+        expect(coveySets(name), `--${name} is set by Covey`).toBe(true);
+        const paired = PAIRS.some(([fg, bg]) => fg === name || bg === name);
+        expect(paired || DECOR.includes(name), `--${name} has a contrast to meet`).toBe(true);
+      }
+    });
+
+    it('read at 4.5:1 for words and 3:1 for a mark, on the page and on the surface, in both themes', () => {
+      for (const theme of THEMES) {
+        for (const ground of [COVEY[theme].page, COVEY[theme].surface]) {
+          for (const [fg, bg, least] of PAIRS) {
+            const under = paintToken(bg, theme, ground);
+            const ratio = contrast(paintToken(fg, theme, under), under);
+            expect(ratio, `${theme}: --${fg} on --${bg}`).toBeGreaterThanOrEqual(least);
+          }
+        }
+      }
+    });
+
+    it('draw no badge in a hue: quail’s badges are neutral or a status', () => {
+      const badges = files(join(ROOT, 'web', 'src')).flatMap((file) =>
+        [...readFileSync(file, 'utf8').matchAll(/<Badge\b[^>]*>/g)].map((m) => m[0]),
+      );
+      expect(badges.length).toBeGreaterThan(0);
+      for (const badge of badges) expect(badge, badge).toMatch(/variant="(neutral|info|success|warning|error)"/);
+    });
+
+    it('tint a banner with its role 14% over the surface, as the mockup does, and set its words in ink', () => {
+      const roles = { info: 'color-info', error: 'color-error', warning: 'color-warning', success: 'color-success' };
+      for (const [status, role] of Object.entries(roles)) {
+        expect(themeValue(`color-${status}-muted`), status).toBe(
+          `color-mix(in srgb, var(--${role}) 14%, var(--color-background-surface))`,
+        );
+        expect(themeValue(`color-on-${status}-muted`), status).toBe('var(--color-text-primary)');
+      }
+      // The roles are Covey's: info the accent, error danger, warning the writes colour, success ok.
+      for (const theme of THEMES) {
+        expect(token('color-info')[theme]).toBe(COVEY[theme].accent);
+        expect(token('color-error')[theme]).toBe(COVEY[theme].danger);
+        expect(token('color-warning')[theme]).toBe(RISK[theme].write);
+        expect(token('color-success')[theme]).toBe(COVEY[theme].ok);
+      }
+    });
+
+    it("rings a field's status in the role's own colour, and fills a secondary control in Covey's code", () => {
+      for (const [status, role] of [
+        ['warning', 'color-warning'],
+        ['error', 'color-error'],
+        ['success', 'color-success'],
+      ]) {
+        expect(themeValue(`shadow-inset-${status}`), status).toBe(`inset 0 0 0 2px var(--${role})`);
+      }
+      // Astryx's secondary fill: a secondary button, a dropdown's trigger, a neutral badge. Covey's table has
+      // secondary buttons and chips in the code colour.
+      expect(themeValue('color-neutral')).toBe('var(--color-background-muted)');
+      for (const theme of THEMES) expect(paintToken('color-neutral', theme, '#000000')).toBe(COVEY[theme].code);
+    });
+  });
+
+  it("edges an approval in its risk's own colour, 3:1 or more against the card in both themes", () => {
+    expect(themeValue('quail-risk-edge')).toBe('2px');
+    for (const risk of ['network', 'write', 'exec'] as const) {
+      expect(declared(`.approval.risk-${risk}`, 'box-shadow'), risk).toBe(
+        `inset 0 0 0 var(--quail-risk-edge) var(--quail-risk-${risk})`,
+      );
+      for (const theme of THEMES) {
+        const card = token('color-background-card')[theme];
+        expect(contrast(token(`quail-risk-${risk}`)[theme], card), `${theme}: ${risk}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    // The network has a colour of its own, apart from the writes colour it used to share.
+    for (const theme of THEMES) expect(token('quail-risk-network')[theme]).not.toBe(token('quail-risk-write')[theme]);
+  });
+
+  it('mixes the hover from the ink token, not a copy of its value', () => {
+    expect(themeValue('color-overlay-hover')).toBe('color-mix(in srgb, var(--color-text-primary) 6%, transparent)');
   });
 
   it('reads the syntax colours at 4.5:1 on the code background in both themes', () => {
@@ -1093,13 +1320,8 @@ describe('the browser stylesheet', () => {
     it('is styled in app.css alone', () => {
       expect(ASTRYX).not.toContain('.astryx-side-nav-item');
     });
-    /** --color-overlay-hover is ink at 6% over the page, so the test works that mix out. */
-    const hoverFill = (theme: Theme) => {
-      const { ink, page } = COVEY[theme];
-      const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
-      const mixed = [1, 3, 5].map((i) => Math.round(channel(ink, i) * 0.06 + channel(page, i) * 0.94));
-      return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-    };
+    /** A hovered row: --color-overlay-hover, ink at 6%, over the page. */
+    const hoverFill = (theme: Theme) => paintToken('color-overlay-hover', theme, COVEY[theme].page);
 
     it('is a neutral fill with the primary text colour, not purple', () => {
       expect(rule).toMatch(/background-color:\s*var\(--color-overlay-pressed\);/);
@@ -2260,7 +2482,7 @@ describe('the settings page', () => {
     // --color-neutral. What identifies the control is then its value text and its chevron, which Astryx draws in the
     // primary and the secondary text colours, so those are held to their ratios over the fill on the page.
     for (const theme of THEMES) {
-      const fill = composite(token('color-neutral')[theme], token('color-background-surface')[theme]);
+      const fill = paintToken('color-neutral', theme, token('color-background-surface')[theme]);
       expect(contrast(token('color-text-primary')[theme], fill), `${theme}: value`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(token('color-text-secondary')[theme], fill), `${theme}: chevron`).toBeGreaterThanOrEqual(3);
     }

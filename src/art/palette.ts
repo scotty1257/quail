@@ -19,6 +19,10 @@ export interface CoveyRoles {
   danger: string;
   onDanger: string;
   ok: string;
+  /** Text on ok: a success badge's words. */
+  onOk: string;
+  /** Text on the writes risk colour, which Astryx's warning is: a warning badge's words. */
+  onWarning: string;
   toast: string;
   onToast: string;
 }
@@ -40,6 +44,8 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     danger: '#9a2f22',
     onDanger: '#ffffff',
     ok: '#2f6f4a',
+    onOk: '#ffffff',
+    onWarning: '#ffffff',
     toast: '#26221e',
     onToast: '#f4f1ec',
   },
@@ -58,12 +64,17 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     danger: '#ef9c86',
     onDanger: '#1a1815',
     ok: '#9fd1ae',
+    onOk: '#1a1815',
+    onWarning: '#1a1815',
     toast: '#ece7df',
     onToast: '#1a1815',
   },
 };
 
-/** Risk colours for tool calls and approvals. Network, write and exec keep 4.7:1 on page and surface only (3:1 on sel). */
+/**
+ * Risk colours for tool calls and approvals. Network, write and exec keep 4.7:1 on page and surface only (3:1 on
+ * sel).
+ */
 export const RISK: Record<'light' | 'dark', { safe: string; network: string; write: string; exec: string }> = {
   light: { safe: '#2f5288', network: '#2f6f5a', write: '#8a5a12', exec: '#8f3320' },
   dark: { safe: '#9ab6e0', network: '#8fcbb0', write: '#e3b46a', exec: '#ec9a83' },
@@ -90,7 +101,10 @@ export const DARK_PALETTE = {
   card1: '#24211d',
   card2: '#29241f',
   card3: '#2f2720',
-  /** Filled panels in place of borders: messages and the input (panel), code and tool output (panel2), the status bar. */
+  /**
+   * Filled panels in place of borders: messages and the input (panel), code and tool output (panel2), the status
+   * bar.
+   */
   panel: COVEY.dark.surface,
   panel2: COVEY.dark.code,
   bar: COVEY.dark.side,

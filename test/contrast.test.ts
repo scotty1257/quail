@@ -61,6 +61,8 @@ describe('Covey reads at WCAG contrast', () => {
     }
     expect(contrast(c.onAccent, c.accent)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.onDanger, c.danger)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.onOk, c.ok)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.onWarning, RISK[mode].write)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.onToast, c.toast)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(c.ink, c.you)).toBeGreaterThanOrEqual(4.5);
     // The spec bars muted text from the dark theme's bubble (4.2:1 there).
