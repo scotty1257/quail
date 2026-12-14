@@ -46,9 +46,14 @@
   --color-text-info: light-dark(#2f5288, #9ab6e0);
   --color-on-info: light-dark(#ffffff, #1a1815);
 
-  /* Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. */
+  /*
+   * Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. On a solid fill (a destructive
+   * button) sel would hide the fill and the words on it, so the press there is ink at 20%: ink is dark where the words
+   * are light and light where they are dark, so the press only moves the fill further from them.
+   */
   --color-overlay-hover: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
   --color-overlay-pressed: light-dark(#d4cec5, #2f2a24);
+  --quail-solid-pressed: color-mix(in srgb, var(--color-text-primary) 20%, transparent);
 
   /*
    * The statuses: info is the accent, error danger, warning the writes colour and success ok, each with the words

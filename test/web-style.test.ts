@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
 import { SideNavSection } from '@astryxdesign/core/SideNav';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { type ComponentProps, createElement } from 'react';
@@ -664,6 +665,72 @@ describe('the browser stylesheet', () => {
     });
   });
 
+  describe('a destructive button: Delete, Remove, Discard', () => {
+    /** Astryx reflects a Button's variant onto the button as data-variant, which the neutral theme's own rule reads. */
+    const DESTRUCTIVE = '.astryx-button[data-variant="destructive"]';
+
+    it('is the element that selector names: Astryx marks the variant on the button itself', () => {
+      const markup = renderToStaticMarkup(createElement(Button, { variant: 'destructive', label: 'Delete' }));
+      const button = markup.match(/^<button [^>]*>/)?.[0] ?? '';
+      expect(button.match(/class="([^"]*)"/)?.[1].split(' ')).toContain('astryx-button');
+      expect(button).toContain('data-variant="destructive"');
+    });
+
+    it("is solid danger with on-danger words, as the Covey mockup's .btn.danger is, in both themes", () => {
+      // The neutral theme draws it in a banner's error tint, in its own layer, which quail's unlayered rules beat.
+      const neutral = NEUTRAL_THEME_CSS.match(/\.astryx-button\[data-variant="destructive"\]\s*\{([^}]*)\}/)?.[1] ?? '';
+      expect(normalized(neutral)).toBe(
+        'background-color: var(--color-error-muted); color: var(--color-on-error-muted);',
+      );
+      expect(declaredAtTop(DESTRUCTIVE, 'background-color')).toBe('var(--color-error)');
+      expect(declaredAtTop(DESTRUCTIVE, 'color')).toBe('var(--color-on-error)');
+      for (const theme of THEMES) {
+        expect(paintToken('color-error', theme, COVEY[theme].page), theme).toBe(COVEY[theme].danger);
+        expect(paintToken('color-on-error', theme, COVEY[theme].page), theme).toBe(COVEY[theme].onDanger);
+      }
+    });
+
+    it('reads on-danger at 4.5:1 on the fill, and under the hover and the press Astryx lays over it', () => {
+      // Astryx paints a button's hover and press as images of the overlay tokens over its fill, at :hover and :active
+      // and, under a finger, from its press controller. Covey's press is sel, a solid that would hide the danger fill
+      // and leave the words on grey, so the button may set overlays of its own.
+      expect(tokensRead('utils/interactionOverlay.stylex.js')).toEqual(
+        expect.arrayContaining(['color-overlay-hover', 'color-overlay-pressed']),
+      );
+      const overlay = (name: string) => declaredAtTop(DESTRUCTIVE, `--${name}`) ?? `var(--${name})`;
+      for (const theme of THEMES) {
+        const rest = paintToken('color-error', theme, COVEY[theme].page);
+        const hovered = paint(overlay('color-overlay-hover'), theme, rest);
+        const pressed = paint(overlay('color-overlay-pressed'), theme, rest);
+        const words = paintToken('color-on-error', theme, rest);
+        for (const [state, fill] of Object.entries({ rest, hovered, pressed })) {
+          expect(contrast(words, fill), `${theme}: on-danger ${state}`).toBeGreaterThanOrEqual(4.5);
+        }
+        // Each state shows: the hover moves the fill, and the press moves it further.
+        expect(hovered, theme).not.toBe(rest);
+        expect(contrast(pressed, rest), theme).toBeGreaterThan(contrast(hovered, rest));
+      }
+    });
+
+    it('rings its focus inside its corners in on-danger, as a primary button is ringed in on-accent', () => {
+      // An accent ring would not show on the fill: slate blue and danger red are within 1.1:1 of each other.
+      expect(declared(`${DESTRUCTIVE}:focus-visible`, 'box-shadow')).toBe(
+        'inset 0 0 0 var(--focus-outline-width) var(--color-on-error)',
+      );
+      for (const theme of THEMES) {
+        expect(contrast(token('color-on-error')[theme], token('color-error')[theme]), theme).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it('leaves banners, field statuses and badges their tints: no quail rule redefines a status tint', () => {
+      expect(CSS).not.toMatch(/--color-(?:on-)?(?:info|error|warning|success)-muted\s*:/);
+      expect(themeValue('color-error-muted')).toBe(
+        'color-mix(in srgb, var(--color-error) 14%, var(--color-background-surface))',
+      );
+      expect(themeValue('color-on-error-muted')).toBe('var(--color-text-primary)');
+    });
+  });
+
   it("edges an approval in its risk's own colour, 3:1 or more against the card in both themes", () => {
     expect(themeValue('quail-risk-edge')).toBe('2px');
     for (const risk of ['network', 'write', 'exec'] as const) {
@@ -770,14 +837,14 @@ describe('the browser stylesheet', () => {
         ).toBe(true);
       }
       // The steps would cut a border, or a hairline drawn as a shadow; the one shadow allowed is the focus ring, which
-      // is drawn inside them.
+      // is drawn inside them: in the accent, or in the words' colour on an accent or danger fill.
       for (const rule of rules.filter((r) => r.selectors.some((s) => naming(selector).test(s)))) {
         for (const [property, value] of decls(rule.body)) {
           const where = `${rule.selectors.join(', ')}: ${property}`;
           if (/^border(?!.*radius)/.test(property)) expect(value, where).toMatch(/^(0|none)$/);
           if (property === 'box-shadow') {
             expect(value, where).toMatch(
-              /^(none|inset 0 0 0 var\(--focus-outline-width\) var\(--color-(on-)?accent\))$/,
+              /^(none|inset 0 0 0 var\(--focus-outline-width\) var\(--color-(accent|on-accent|on-error)\))$/,
             );
           }
         }
