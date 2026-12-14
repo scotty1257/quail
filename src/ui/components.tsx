@@ -1,8 +1,9 @@
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
+import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { fileLink, webLink } from '../links';
 import type { Risk, ToolResult } from '../tools/registry';
 import { duration, tildify } from '../util/format';
@@ -353,41 +354,52 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
   );
 }
 
+const cacheColor = { good: theme.ok, fair: theme.warn, poor: theme.err } as const;
+
+/**
+ * The faint line under an answer: the model, then the turn line every surface shares (interaction/turnstats.ts), the
+ * cache share coloured by how much was reused. With tool output expanded (ctrl+o) each model request gets a row, to
+ * show where a slow turn's time went.
+ */
 export function StatsLine({
   model,
-  tokens,
-  tps,
-  seconds,
-  cached,
-  prefill,
-  wall,
+  stats,
+  wallMs,
+  expanded = false,
 }: {
   model: string;
-  tokens: number;
-  tps: number;
-  seconds: number;
-  cached?: number;
-  prefill?: number;
+  stats: TurnStats;
   /** Whole turn, tools and approvals included: shown when it differs from model time. */
-  wall?: number;
+  wallMs?: number;
+  expanded?: boolean;
 }) {
+  const summary = summarizeTurn(stats, wallMs);
+  const parts = turnLineParts(summary);
+  if (!parts.length) return null;
   return (
-    <Box marginBottom={1}>
+    <Box marginBottom={1} flexDirection="column">
       <Text color={theme.faint}>
         {'  '}
-        {model} · {tokens.toLocaleString()} token{tokens === 1 ? '' : 's'} · {tps.toFixed(0)} tok/s ·{' '}
-        {seconds.toFixed(1)}s
-        {cached !== undefined ? (
-          <>
+        {model}
+        {parts.map((p) => (
+          <Fragment key={p.kind}>
             {' · '}
-            <Text color={cached >= 0.8 ? theme.ok : cached >= 0.5 ? theme.warn : theme.err}>
-              ⚡{Math.round(cached * 100)}% cached
-            </Text>
-            {prefill !== undefined && prefill >= 0.05 ? ` · prefill ${prefill.toFixed(1)}s` : ''}
-          </>
-        ) : null}
-        {wall !== undefined && wall - seconds >= 1 ? ` · ${duration(wall)} total` : ''}
+            {p.kind === 'cache' && summary.cacheShare !== undefined ? (
+              <Text color={cacheColor[cacheTone(summary.cacheShare)]}>{p.text}</Text>
+            ) : (
+              p.text
+            )}
+          </Fragment>
+        ))}
       </Text>
+      {expanded
+        ? formatRequestRows(stats).map((row) => (
+            <Text key={row} color={theme.faint}>
+              {'    '}
+              {row}
+            </Text>
+          ))
+        : null}
     </Box>
   );
 }

@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
 import { replayedCall, storedMaps } from '../interaction/replay';
+import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
@@ -20,17 +21,8 @@ export type Item =
   | { id: number; kind: 'thought'; seconds: number; text?: string }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
-  | {
-      id: number;
-      kind: 'stats';
-      model: string;
-      tokens: number;
-      tps: number;
-      seconds: number;
-      cached?: number;
-      prefill?: number;
-      wall?: number;
-    };
+  /** The turn's numbers under its answer; `wallMs` is the whole turn as the terminal timed it. */
+  | { id: number; kind: 'stats'; model: string; stats: TurnStats; wallMs?: number };
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 

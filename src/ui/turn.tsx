@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellContext } from '../attachments';
+import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import type { PlanStep, Risk } from '../tools/registry';
@@ -175,12 +176,8 @@ export function useTurn({
     let thinkStart = 0;
     let thoughtCommitted = false;
     let firstBlock = true;
-    let tokens = 0;
     let tps = 0;
-    let modelSeconds = 0;
-    let promptTok = 0;
-    let cachedTok = 0;
-    let prefillMs = 0;
+    let turnStats = EMPTY_TURN_STATS;
     let model = s.model;
 
     const commitThought = () => {
@@ -236,11 +233,7 @@ export function useTurn({
             if (ev.message.content.trim()) spoken = ev.message.content;
             commitThought();
             commitText(true);
-            tokens += ev.stats.evalTokens;
-            modelSeconds += ev.stats.seconds;
-            promptTok += ev.stats.metrics.promptTokens;
-            cachedTok += ev.stats.metrics.cachedTokens;
-            prefillMs += ev.stats.metrics.prefillMs;
+            turnStats = addRequest(turnStats, ev.stats);
             tps = ev.stats.tokensPerSec;
             model = s.model;
             setLastStats((p) => ({ ...p, tps }));
@@ -310,17 +303,8 @@ export function useTurn({
       if (s.config.voice.speak && spoken) speak(spoken, s.config.voice);
       const wall = (Date.now() - turnStarted) / 1000;
       setLastStats((p) => ({ tps: p?.tps ?? 0, wall }));
-      if (tokens)
-        push({
-          kind: 'stats',
-          model,
-          tokens,
-          tps,
-          seconds: modelSeconds,
-          cached: promptTok ? cachedTok / promptTok : undefined,
-          prefill: prefillMs / 1000,
-          wall,
-        });
+      if (turnStats.requests.some((r) => r.decodeTokens > 0))
+        push({ kind: 'stats', model, stats: turnStats, wallMs: wall * 1000 });
       finished(wall, spoken);
     } catch (e) {
       commitThought();

@@ -83,18 +83,7 @@ export function useItemRenderer({
       case 'notice':
         return <Notice key={it.id} text={it.text} tone={it.tone} />;
       case 'stats':
-        return (
-          <StatsLine
-            key={it.id}
-            model={it.model}
-            tokens={it.tokens}
-            tps={it.tps}
-            seconds={it.seconds}
-            cached={it.cached}
-            prefill={it.prefill}
-            wall={it.wall}
-          />
-        );
+        return <StatsLine key={it.id} model={it.model} stats={it.stats} wallMs={it.wallMs} expanded={expanded} />;
     }
   };
   return (it: Item) => (it.kind === 'banner' ? draw(it) : <Inset key={it.id}>{draw(it)}</Inset>);
