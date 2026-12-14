@@ -1,6 +1,9 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { dirname } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { llamaLogPath } from '../src/llamalog';
 import type { BackendError } from '../src/llm/backend';
 import { OpenAIBackend } from '../src/llm/openai';
 import type { RemoteModel } from '../src/llm/providers';
@@ -47,6 +50,25 @@ async function errorFor(status: number, type: string, body: string): Promise<Bac
 }
 
 describe('OpenAI-compatible error replies', () => {
+  it('names the cause from llama-server.log when the router answers that a model failed to load', async () => {
+    mkdirSync(dirname(llamaLogPath()), { recursive: true });
+    writeFileSync(
+      llamaLogPath(),
+      [
+        '0.06.047.804 I srv          load: spawning server instance with name=nb on port 4242',
+        "[4242] 0.00.052.338 E llama_model_load: error loading model architecture: unknown model architecture: 'nb4'",
+      ].join('\n'),
+    );
+    const err = await errorFor(
+      500,
+      'application/json',
+      JSON.stringify({ error: { code: 500, message: 'model name=nb failed to load', type: 'server_error' } }),
+    );
+    expect(err.message).toMatch(
+      /^llama-server couldn't load nb: error loading model architecture: unknown model architecture: 'nb4'\. This llama\.cpp is too old/,
+    );
+  });
+
   it('says a 429 is a rate limit, with what to do', async () => {
     const err = await errorFor(
       429,

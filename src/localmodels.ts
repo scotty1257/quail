@@ -2,6 +2,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { ggufArchitecture, hasMtpLayers } from './gguf';
+import { loadFailureMessage } from './llamalog';
 import {
   LlamaStartError,
   llamaLogPath,
@@ -289,25 +290,17 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
   );
   if (missing) throw new Error(missing);
   if (statusOf(list.find((e) => e.id === id)!) === 'loaded') return;
-  // "model is already running" (another quail asked first) is fine: the wait below sees it through.
-  const accepted = await fetch(`http://127.0.0.1:${local.port}/models/load`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: id }),
-    signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
-  })
-    .then(async (r) => {
-      await r.body?.cancel();
-      return r.ok;
-    })
-    .catch(() => false);
+  const first = await askToLoad(local.port, id, o.signal);
+  if (first.kind === 'refused') throw new Error(`llama-server refused to load ${id}: ${first.message}`);
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? 180_000;
   // The router answers 200 only once it has marked the model as loading (llama.cpp's server_models::load), so the
   // load counts as seen from then on. Waiting for a poll to see it missed a model that finished loading and was
   // evicted for another within one poll, and the wait then ran to the timeout (#190). The router never evicts a model
   // that is still loading, so on a large model this is rare; it is what made the test miss on a busy Mac.
-  let seenLoading = accepted;
+  let seenLoading = first.kind === 'accepted';
+  // A load refused because another model is still loading is dropped, not queued: it has to be asked for again.
+  let busy = first.kind === 'busy';
   while (Date.now() - started < timeoutMs) {
     o.signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
@@ -316,13 +309,66 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
     if (!e) continue;
     const status = statusOf(e);
     if (status === 'loaded') return;
-    if (status === 'loading') seenLoading = true;
-    else if (e.status?.failed) throw new Error(`llama-server couldn't load ${id}. Its output is in ${llamaLogPath()}.`);
-    else if (seenLoading) throw new Error(`${id} was unloaded while loading (another quail may have switched models).`);
+    if (status === 'loading') {
+      seenLoading = true;
+      continue;
+    }
+    if (seenLoading) {
+      if (e.status?.failed) throw new Error(loadFailureMessage(id));
+      throw new Error(`${id} was unloaded while loading (another quail may have switched models).`);
+    }
+    // Not loading and never seen loading: the router refused or dropped the request. Ask again.
+    const again = await askToLoad(local.port, id, o.signal);
+    if (again.kind === 'refused') throw new Error(`llama-server refused to load ${id}: ${again.message}`);
+    busy = again.kind === 'busy';
+    if (again.kind === 'accepted') seenLoading = true;
   }
+  const why = busy ? ': llama-server kept answering that another model was still loading' : '';
   throw new Error(
-    `${id} didn't finish loading within ${Math.round(timeoutMs / 1000)} s. Check ${llamaLogPath()} for what llama-server is doing.`,
+    `${id} didn't finish loading within ${Math.round(timeoutMs / 1000)} s${why}. Check ${llamaLogPath()} for what llama-server is doing.`,
   );
+}
+
+/**
+ * How the router answered POST /models/load: 'accepted' once it has marked the model loading; 'busy' for its 500
+ * "model limit reached" (another model is still loading and `--models-max 1` leaves no room) or no answer at all,
+ * both worth asking again; 'running' for "model is already running" (another quail asked first: the wait sees it
+ * through); 'refused' with the router's message for anything else.
+ */
+async function askToLoad(
+  port: number,
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ kind: 'accepted' | 'busy' | 'running' } | { kind: 'refused'; message: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/models/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: id }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
+    });
+  } catch {
+    signal?.throwIfAborted();
+    return { kind: 'busy' };
+  }
+  if (res.ok) {
+    await res.body?.cancel();
+    return { kind: 'accepted' };
+  }
+  const message = routerMessage(await res.text().catch(() => ''));
+  if (/model limit reached/i.test(message)) return { kind: 'busy' };
+  if (/already running/i.test(message)) return { kind: 'running' };
+  return { kind: 'refused', message: message || `HTTP ${res.status}` };
+}
+
+/** The message in a router error body (`{ error: { message } }`), or the body itself. */
+function routerMessage(body: string): string {
+  try {
+    const m = (JSON.parse(body) as { error?: { message?: unknown } }).error?.message;
+    if (typeof m === 'string') return m;
+  } catch {}
+  return body.trim().slice(0, 300);
 }
 
 /**

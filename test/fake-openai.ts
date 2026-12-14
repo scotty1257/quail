@@ -35,8 +35,12 @@ export class FakeOpenAI {
    * as loading (0: before any list can). A test of what a poll sees must not depend on how fast the polls come.
    */
   loadPolls?: number;
-  /** Router: answer every load with the 500 the real router gives when it has no room for another model. */
-  refuseLoads = false;
+  /**
+   * Router: how many loads to answer with a 500 before taking one (Infinity: every one). By default the 500 is the
+   * real router's when another model is still loading and `--models-max 1` leaves no room; `refusal` changes it.
+   */
+  refuseLoads = 0;
+  refusal = 'model limit reached, try again later';
   /**
    * Router: how a load ends. 'failed': the model's server exits, as with a broken GGUF. 'unloaded': it goes back to
    * unloaded without failing, as when it finished loading and was evicted for another model meanwhile.
@@ -231,7 +235,10 @@ export class FakeOpenAI {
       const m = models.find((x) => x.id === body.model);
       if (!m) return error(404, 'File Not Found');
       if (m.status === 'loaded') return error(400, 'model is already running');
-      if (this.refuseLoads) return error(500, 'model limit reached, try again later');
+      if (this.refuseLoads > 0) {
+        this.refuseLoads--;
+        return error(500, this.refusal);
+      }
       this.loads.push(m.id);
       for (const other of models) if (other.status === 'loaded') other.status = 'unloaded';
       m.status = 'loading';

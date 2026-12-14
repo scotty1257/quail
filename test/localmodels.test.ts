@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { ensureLlamaServer, llamaServerArgv, modelsFolderPath } from '../src/llamastart';
+import { ensureLlamaServer, llamaLogPath, llamaServerArgv, modelsFolderPath } from '../src/llamastart';
 import { modelCapabilities } from '../src/llm/client';
 import { isRouterList } from '../src/llm/llamaserver';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
@@ -235,12 +235,53 @@ describe('loadLocalModel', () => {
     );
   });
 
-  it('keeps waiting when the router refused the load and the model is not loading', async () => {
+  it('asks again when the router refused the load because another model was still loading', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
     const { f, port } = await router(dir, { b: 'unloaded' });
-    f.refuseLoads = true;
+    f.refuseLoads = 2;
+    await loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 });
+    expect(f.loads).toEqual(['b']);
+    expect(f.routerModels?.find((m) => m.id === 'b')?.status).toBe('loaded');
+  });
+
+  it('says another model was loading when the router refused the load until the timeout', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.refuseLoads = Number.POSITIVE_INFINITY;
     await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10, timeoutMs: 100 })).rejects.toThrow(
-      /b didn't finish loading within 0 s/,
+      /b didn't finish loading within 0 s: llama-server kept answering that another model was still loading/,
+    );
+  });
+
+  it('fails at once, with the reason, when the router refuses the load for any other reason', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.refuseLoads = 1;
+    f.refusal = 'server is shutting down';
+    const started = Date.now();
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10, timeoutMs: 5000 })).rejects.toThrow(
+      /llama-server refused to load b: server is shutting down/,
+    );
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("names the cause from llama-server.log when the model's server exits while loading", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.loadOutcome = 'failed';
+    mkdirSync(dirname(llamaLogPath()), { recursive: true });
+    writeFileSync(
+      llamaLogPath(),
+      [
+        '0.06.047.804 I srv          load: spawning server instance with name=b on port 54734',
+        "[54734] 0.00.052.338 E gguf_init_from_reader: invalid magic characters: 'nbj?', expected 'GGUF'",
+        '[54734] 0.00.052.523 E srv    load_model: failed to load model',
+        '0.06.164.787 I srv           run: instance name=b exited with status 1',
+        '',
+      ].join('\n'),
+    );
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 })).rejects.toThrow(
+      /couldn't load b: invalid magic characters: 'nbj\?', expected 'GGUF'\. The GGUF looks damaged or incomplete: download it again from \/model\. Its output is in .*llama-server\.log/,
     );
   });
 

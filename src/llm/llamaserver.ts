@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { explainRouterError } from '../llamalog';
 import type { Capabilities, ChatRequest } from './backend';
 import { BackendError } from './backend';
 import { OpenAIBackend, toOpenAIMessages } from './openai';
@@ -115,7 +116,7 @@ export class LlamaServerBackend extends OpenAIBackend {
     }
     if (!res.ok)
       throw new BackendError(
-        `llama-server ${path} ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`,
+        explainRouterError(`llama-server ${path} ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`),
         res.status < 500 ? 'bad_request' : 'server',
         res.status,
       );

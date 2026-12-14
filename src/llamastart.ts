@@ -3,6 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } fr
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
+import { llamaLogPath } from './llamalog';
 import { isRouterList } from './llm/llamaserver';
 import { localBaseUrl } from './llm/providers';
 import { mtpModelIds, noFlashAttnModelIds, qwen4ModelIds } from './localmodels';
@@ -83,7 +84,7 @@ export function managedLocal(config: Config, model: string): LocalServer | undef
 }
 
 /** Where a started llama-server writes its output, appended run after run. */
-export const llamaLogPath = () => join(dataDir(), 'llama-server.log');
+export { llamaLogPath } from './llamalog';
 
 /** Folders searched after PATH: Homebrew's, for a quail started by an app with a short PATH. */
 const BREW_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];

@@ -1,4 +1,5 @@
 import type { Message, ToolCall } from 'ollama';
+import { explainRouterError } from '../llamalog';
 import {
   abortError,
   type Backend,
@@ -250,7 +251,8 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
       `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. Wait a moment, or check your plan's limits.`,
       s,
     );
-  let text = `${r.provider} ${s}: ${msg.slice(0, 400)}`;
+  // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
+  let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
   if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
