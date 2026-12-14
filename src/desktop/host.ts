@@ -885,8 +885,9 @@ export class SessionHost {
     // output without another request to follow.
     this.contextChanged(live);
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
+    // Saying so is routine, not a problem, so the notice is information (the terminal draws it with a tick).
     scheduleCapture(live.session.config, live.session, (saved) =>
-      this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved) }),
+      this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved), tone: 'info' }),
     );
     // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
     if (outcome !== 'interrupted') this.runQueued(live);

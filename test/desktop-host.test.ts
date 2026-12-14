@@ -335,6 +335,8 @@ describe('session host', () => {
     expect(notice?.kind === 'event' && notice.event?.type === 'notice' && notice.event.text).toBe(
       'Remembered 1 thing about you. /memory undo takes it back.',
     );
+    // Remembering is routine, not a problem: the page draws it as information, as the terminal draws it with a tick.
+    expect(notice?.kind === 'event' && notice.event?.type === 'notice' && notice.event.tone).toBe('info');
   });
 
   it('denies an edit with no and changes it with yes, one approval per turn', async () => {
