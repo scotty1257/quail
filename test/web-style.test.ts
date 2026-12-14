@@ -2313,6 +2313,35 @@ describe('the browser stylesheet', () => {
       expect(declared('.tool-name', 'flex')).toBe('none');
       expect(declared('.tool-time', 'flex')).toBe('none');
     });
+
+    it("sets a thought's text in the rows' small type, so only the answer is at reading size", () => {
+      // Unset, it took the Collapsible's 14px body size: larger than its own title, a step under the answer.
+      expect(declared('.thinking-text', 'font-size')).toBe('var(--font-size-sm)');
+      expect(declared('.thinking-text', 'line-height')).toBe('var(--text-supporting-leading)');
+      expect(declared('.mark-line', 'font-size')).toBe(declared('.thinking-text', 'font-size'));
+      expect(declared('.mark-line', 'line-height')).toBe(declared('.thinking-text', 'line-height'));
+      // Astryx's supporting text pairs that line with that size.
+      expect(tokenValue('text-supporting-size')).toBe('var(--font-size-sm)');
+    });
+  });
+
+  describe("an answer's line length", () => {
+    const PROSE = ['p', 'ul', 'ol', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+    it('caps the prose of an answer at a comfortable measure, named once as a token', () => {
+      // The column is 832px, so at 15px a line ran 93 to 110 characters.
+      expect(themeValue('quail-measure')).toBe('70ch');
+      for (const block of PROSE) {
+        expect(declared(`.assistant .md > ${block}`, 'max-width'), block).toBe('var(--quail-measure)');
+      }
+    });
+
+    it('leaves code blocks, tables and rules the whole column, since they read across', () => {
+      const capped = rulesOf(CSS)
+        .filter((r) => decls(r.body).some(([, v]) => v.includes('--quail-measure')))
+        .flatMap((r) => r.selectors);
+      expect(capped.sort()).toEqual(PROSE.map((b) => `.assistant .md > ${b}`).sort());
+    });
   });
 
   describe('the activity line of a chat turn', () => {

@@ -2425,11 +2425,17 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* The lone thought of a chat turn's activity line, opened under the line's words. */
+/*
+ * The thought itself, in muted text in the rows' small type on Astryx's line for that size: unset, it took the
+ * Collapsible's body size, larger than its own title and nearly the answer's. Its own indent is for the lone thought
+ * of a chat turn's activity line, opened under the line's words.
+ */
 .thinking-text {
   margin: 0;
   padding-inline-start: var(--spacing-6);
   color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--text-supporting-leading);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3268,6 +3274,23 @@ button.row-title:disabled {
   padding: var(--spacing-1) var(--spacing-3);
   border-block-end: var(--spacing-0-5) solid var(--color-border);
   text-align: start;
+}
+
+/*
+ * An answer's prose stops at a comfortable line length (--quail-measure) though the column is wider. Code blocks,
+ * tables and rules keep the whole column: they are read across, and a code line cut short would wrap or scroll.
+ */
+.assistant .md > p,
+.assistant .md > ul,
+.assistant .md > ol,
+.assistant .md > blockquote,
+.assistant .md > h1,
+.assistant .md > h2,
+.assistant .md > h3,
+.assistant .md > h4,
+.assistant .md > h5,
+.assistant .md > h6 {
+  max-width: var(--quail-measure);
 }
 
 /*
