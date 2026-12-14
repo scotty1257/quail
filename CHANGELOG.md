@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- quail web and the desktop app: Edit, Retry and Delete under your messages, and Retry under quail's last answer. Edit puts the message back in the message box with what you had typed set aside; Delete asks first; a change made meanwhile on another device is refused with a sentence rather than applied to the wrong message. Images you sent stay under the messages an edit, retry or delete leaves alone.
 - quail web and the desktop app: press an attached image to open it in a viewer where you can zoom, highlight, write on, black out and crop it before sending. What you see is what is sent: black-outs are solid and hide everything under them. The image you sent shows under your message, and a photo the browser can't preview shows its file name.
 - `/edit [n]` changes a message you sent and sends it again; `/delete [n]` deletes a message, its answer and everything after it. Neither touches files; each says which files the dropped turns changed, and `/rewind` can put them back.
 - quail web and the desktop app: places and routes the agent finds are drawn on a map, with numbered markers, the route's line and its road distance and time, and a legend that opens each place in Apple Maps. Pan and zoom by dragging, with two fingers or with the keys. It shows positions only, with no street map yet. In the terminal, place and route results get an "Open in Maps" link.
