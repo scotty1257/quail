@@ -10,7 +10,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { Ellipsis, Eye, MessageSquare, Pencil, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, MessageSquare, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   confirmText,
@@ -546,11 +546,11 @@ export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDis
 const nothing = () => {};
 
 /**
- * The Conversations page: the search box and filters, the selection row, then the list by day. Opening a row resumes
- * it (the conversation page attaches or reopens). The query comes from the address (?q=) and goes back to it through
- * onQuery, so a refresh or Back keeps the search. The engine decides what may be deleted (a conversation that is
- * open may not): each delete is its own request, and the page says how many went and why the rest did not. With
- * nothing saved there is only the empty state.
+ * The Conversations page: New conversation beside its title, the search box and filters, the selection row, then the
+ * list by day. Opening a row resumes it (the conversation page attaches or reopens). The query comes from the address
+ * (?q=) and goes back to it through onQuery, so a refresh or Back keeps the search. The engine decides what may be
+ * deleted (a conversation that is open may not): each delete is its own request, and the page says how many went and
+ * why the rest did not. With nothing saved there is only the empty state.
  */
 export function SessionsPage({
   request,
@@ -655,7 +655,11 @@ export function SessionsPage({
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = rows.length >= SESSIONS_LIMIT && !text;
   return (
-    <Page title="Conversations">
+    <Page
+      title="Conversations"
+      // The sidebar's New, with its icon: the page about conversations can start one.
+      actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
+    >
       {state !== 'empty' && (
         <SessionFilters rows={rows} query={query} filter={filter} onQuery={onQuery} onFilter={setFilter} />
       )}

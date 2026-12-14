@@ -610,6 +610,13 @@ describe('the page', () => {
   it('is the standard reading width, not the wide one: its search and row buttons stay near the titles', () => {
     expect(page()).toMatch(/^<div class="page-frame page-frame-form">/);
   });
+
+  it('starts a conversation from the end of its title line, as the sidebar’s New does', () => {
+    const actions = /<div class="page-actions">(.*?)<\/div>/s.exec(page())?.[1] ?? '';
+    const button = /<a\b[^>]*>.*?<\/a>/s.exec(actions)?.[0] ?? '';
+    expect(button).toMatch(/^<a[^>]*data-variant="primary"[^>]*href="\/"/);
+    expect(button).toContain('New conversation');
+  });
 });
 
 describe("the page's styles", () => {
