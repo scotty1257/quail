@@ -32,7 +32,7 @@ import {
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
-import { filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
+import { blankIn, type Draft, filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import {
   commandMenu,
@@ -374,6 +374,8 @@ export function Composer({
   beforeSend?: ReactNode;
 }): ReactNode {
   const [text, setText] = useState('');
+  /** The suggestion that last filled the box, whose … the box selects. */
+  const [suggestion, setSuggestion] = useState<Pick<Draft, 'text' | 'append'>>();
   // What is attached, with each image's name and type; `images` is the same list as the bare base64 the engine takes.
   const [attached, setAttached] = useState<Attachment[]>([]);
   const images = useMemo(() => attached.map((a) => a.data), [attached]);
@@ -433,6 +435,14 @@ export function Composer({
     else dictation.cancel();
   }
 
+  // A suggestion's … is the words to fill in: selected as the box shows it, so typing replaces it. The suggestion is
+  // a new object each time one fills the box, so the same one picked twice is selected again.
+  useLayoutEffect(() => {
+    const box = area.current;
+    const blank = box && suggestion ? blankIn(box.value, suggestion) : undefined;
+    if (blank) box?.setSelectionRange(blank.start, blank.end);
+  }, [suggestion]);
+
   // A draft waiting for this composer: a suggested prompt is shown in the box, unsent; the first message home handed
   // to this conversation is sent at once, by the same path as Enter, so a failure leaves it here with this
   // conversation's error line. The draft is taken, so it is sent once however often this runs. Either way the box
@@ -443,6 +453,7 @@ export function Composer({
       receiveDraft(sessionId, {
         fill: (draft) => {
           setText((now) => filledText(now, draft));
+          if (draft.suggested) setSuggestion({ text: draft.text, append: draft.append });
           setAttached((now) => {
             const first = draft.replace ? 0 : now.length;
             return filledImages(now, { ...draft, images: draft.images.map((d, i) => attachmentFrom(d, first + i)) });

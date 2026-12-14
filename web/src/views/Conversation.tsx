@@ -12,7 +12,7 @@ import { answerError } from '../approval';
 import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
-import { setDraft } from '../draft';
+import { suggest } from '../draft';
 import { hatchDue, hatchKey, type Watch, watchTurn } from '../hatch';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
@@ -327,7 +327,7 @@ export function Conversation({
                 mode={state.status.mode}
                 model={state.status.model || undefined}
                 cwd={state.status.cwd}
-                onPick={(text) => setDraft(text)}
+                onPick={suggest}
               />
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
               {tail}

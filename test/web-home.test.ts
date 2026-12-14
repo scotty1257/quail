@@ -51,7 +51,12 @@ describe('the home page', () => {
     takeDraft();
     const { starts } = home();
     seen.pick?.('find the failing test here and fix it');
-    expect(takeDraft()).toEqual({ text: 'find the failing test here and fix it', images: [], send: false });
+    expect(takeDraft()).toEqual({
+      text: 'find the failing test here and fix it',
+      images: [],
+      send: false,
+      suggested: true,
+    });
     expect(starts).toEqual([]);
   });
 

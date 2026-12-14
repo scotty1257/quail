@@ -13,6 +13,8 @@ export interface Draft {
   replace?: boolean;
   /** Add the text after what the box already holds, rather than in its place (the terminal's Attach to message). */
   append?: boolean;
+  /** A suggested prompt: its … stands for the words to fill in, and is selected when it shows (blankIn). */
+  suggested?: boolean;
 }
 
 let waiting: (Draft & { sessionId?: string }) | undefined;
@@ -25,7 +27,7 @@ const listeners = new Set<() => void>();
 export function setDraft(
   text: string,
   sessionId?: string,
-  o: { send?: boolean; images?: string[]; replace?: boolean; append?: boolean } = {},
+  o: { send?: boolean; images?: string[]; replace?: boolean; append?: boolean; suggested?: boolean } = {},
 ): void {
   waiting = {
     text,
@@ -33,9 +35,15 @@ export function setDraft(
     send: o.send ?? false,
     ...(o.replace ? { replace: true } : {}),
     ...(o.append ? { append: true } : {}),
+    ...(o.suggested ? { suggested: true } : {}),
     sessionId,
   };
   for (const fn of [...listeners]) fn();
+}
+
+/** Leaves a suggested prompt (home's chips, an empty conversation's suggestions) for the composer showing, unsent. */
+export function suggest(text: string): void {
+  setDraft(text, undefined, { suggested: true });
 }
 
 /**
@@ -65,6 +73,18 @@ export function filledImages<T>(now: T[], draft: Omit<Draft, 'images'> & { image
 export function filledText(now: string, draft: Pick<Draft, 'text' | 'append'>): string {
   if (!draft.append || now.trim() === '') return draft.text;
   return `${now.trimEnd()}\n\n${draft.text}`;
+}
+
+/**
+ * Where a suggestion's … sits in the box once the box shows it (`box`, from filledText), to select so typing replaces
+ * it: the first one in the suggestion's own words, which are the end of the box. Undefined when it has none.
+ */
+export function blankIn(
+  box: string,
+  draft: Pick<Draft, 'text' | 'append'>,
+): { start: number; end: number } | undefined {
+  const at = box.indexOf('…', box.length - draft.text.length);
+  return at < 0 ? undefined : { start: at, end: at + 1 };
 }
 
 /**

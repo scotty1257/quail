@@ -4,7 +4,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
-import { type Draft, setDraft } from '../draft';
+import { type Draft, setDraft, suggest } from '../draft';
 import { chosenModel, modelLabel, modelTip, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { useGreeting } from '../useGreeting';
@@ -280,12 +280,7 @@ export function HomePage({
           voice={voice}
         />
       </div>
-      <SuggestionChips
-        mode={mode}
-        disabled={!data || starting}
-        onPick={(text) => setDraft(text)}
-        onBriefing={briefing}
-      />
+      <SuggestionChips mode={mode} disabled={!data || starting} onPick={suggest} onBriefing={briefing} />
     </div>
   );
 }

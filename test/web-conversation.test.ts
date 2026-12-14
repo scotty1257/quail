@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -109,5 +111,12 @@ describe('the fade under the top bar', () => {
     p.scroller.scrollTop = 900;
     watchScroll(p.host, p.scroller);
     expect(p.marks.has('data-scrolled')).toBe(true);
+  });
+});
+
+describe("an empty conversation's suggestions", () => {
+  it('fill the box as suggestions, so a … in one is selected for typing over', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Conversation.tsx'), 'utf8');
+    expect(source).toMatch(/<EmptyConversation[^>]*onPick=\{suggest\}/s);
   });
 });

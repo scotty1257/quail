@@ -4,7 +4,17 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { type Draft, filledImages, receiveDraft, setDraft, subscribeDraft, takeDraft } from '../web/src/draft';
+import {
+  blankIn,
+  type Draft,
+  filledImages,
+  filledText,
+  receiveDraft,
+  setDraft,
+  subscribeDraft,
+  suggest,
+  takeDraft,
+} from '../web/src/draft';
 import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
@@ -29,6 +39,28 @@ describe('the draft store', () => {
     expect(replacing).toEqual({ text: 'back', images: ['b'], send: false, replace: true });
     expect(filledImages(['a'], replacing as Draft)).toEqual(['b']);
     expect(filledImages(['a'], { text: 'hi', images: ['b'], send: false })).toEqual(['a', 'b']);
+  });
+
+  it('leaves a suggestion unsent, with its … marked as the words to fill in, selected once it shows', () => {
+    takeDraft();
+    suggest('search the web for … and cite what you find');
+    const draft = takeDraft() as Draft;
+    expect(draft).toEqual({
+      text: 'search the web for … and cite what you find',
+      images: [],
+      send: false,
+      suggested: true,
+    });
+    expect(blankIn(filledText('an old line', draft), draft)).toEqual({ start: 19, end: 20 });
+  });
+
+  it("finds the blank in the suggestion's own words, never in what the box already held", () => {
+    const draft = { text: 'explain how … works in this repo', append: true };
+    const box = filledText('wait… first this', draft);
+    const at = blankIn(box, draft);
+    expect(at && box.slice(at.start, at.end)).toBe('…');
+    expect(at?.start).toBe('wait… first this\n\nexplain how '.length);
+    expect(blankIn('what did we work on last week?', { text: 'what did we work on last week?' })).toBeUndefined();
   });
 
   it('tells subscribers until they unsubscribe', () => {
