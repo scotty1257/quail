@@ -13,6 +13,7 @@ import {
   deleteEach,
   deleteReport,
   findSessions,
+  focusesSearch,
   inspectSession,
   keepShown,
   modeChoices,
@@ -668,6 +669,54 @@ describe('the search box', () => {
     expect(out).toMatch(/<svg[^>]*lucide-search[^>]*>.*?<\/svg><input[^>]*type="search"/s);
     expect(out).toMatch(/<input[^>]*placeholder="Search titles and messages"/);
   });
+
+  it('shows its key, /, at its end while it is empty, and tells a screen reader the key', () => {
+    expect(filters()).toMatch(/<input[^>]*aria-keyshortcuts="\/"/);
+    expect(filters()).toContain('<span class="session-search-key" aria-hidden="true">/</span>');
+    expect(filters('tea')).not.toContain('session-search-key');
+  });
+});
+
+describe('the / key', () => {
+  /** An element as focusesSearch sees it: the selectors it would answer `closest` for. */
+  const element = (matches: string[] = [], editable = false) => ({
+    isContentEditable: editable,
+    closest: (selectors: string) => (matches.some((m) => selectors.split(/,\s*/).includes(m)) ? {} : null),
+  });
+  const press = (over: Partial<Parameters<typeof focusesSearch>[0]> = {}) =>
+    focusesSearch({
+      key: '/',
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      target: element(),
+      ...over,
+    });
+
+  it('focuses the search from anywhere on the page', () => {
+    expect(press()).toBe(true);
+    expect(press({ target: null })).toBe(true);
+    // A row's checkbox or button has the focus: nothing is being typed.
+    expect(press({ target: element(['button']) })).toBe(true);
+  });
+
+  it('is typed as itself in a field, a text area, an editable element, a dialog or a menu', () => {
+    expect(press({ target: element(['input:not([type="checkbox"]):not([type="radio"])']) })).toBe(false);
+    expect(press({ target: element(['textarea']) })).toBe(false);
+    expect(press({ target: element(['select']) })).toBe(false);
+    expect(press({ target: element([], true) })).toBe(false);
+    expect(press({ target: element(['dialog']) })).toBe(false);
+    expect(press({ target: element(['[role="menu"]']) })).toBe(false);
+  });
+
+  it('leaves another key, a shortcut with a modifier, and a key something else took', () => {
+    expect(press({ key: '?' })).toBe(false);
+    expect(press({ metaKey: true })).toBe(false);
+    expect(press({ ctrlKey: true })).toBe(false);
+    expect(press({ altKey: true })).toBe(false);
+    expect(press({ defaultPrevented: true })).toBe(false);
+  });
 });
 
 describe("the page's styles", () => {
@@ -680,6 +729,18 @@ describe("the page's styles", () => {
     expect(count).toMatch(/font-family:\s*var\(--font-family-body\)/);
     expect(count).toMatch(/font-size:\s*var\(--quail-reading-size\)/);
     expect(count).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+  });
+
+  it("draws the search's key small and quiet at the box's end, takes no press on it, and hides it under a finger", () => {
+    const key = rule('.session-search-key');
+    expect(rule('.session-search')).toMatch(/position:\s*relative/);
+    expect(key).toMatch(/position:\s*absolute/);
+    expect(key).toMatch(/inset-inline-end:/);
+    expect(key).toMatch(/pointer-events:\s*none/);
+    expect(key).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+    expect(key).toMatch(/font-family:\s*var\(--font-family-code\)/);
+    const coarse = css.match(/@media \(pointer: coarse\) \{\s*\.session-search-key\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/display:\s*none/);
   });
 
   it('keeps Select all and Delete selected in view over a long list, with nothing showing through above them', () => {

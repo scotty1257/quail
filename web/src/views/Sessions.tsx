@@ -11,7 +11,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Ellipsis, Eye, MessageSquare, Pencil, Search, SquarePen, Trash2 } from 'lucide-react';
-import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, type Ref, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   confirmText,
   countLine,
@@ -22,6 +22,7 @@ import {
   deleteEach,
   deleteReport,
   findSessions,
+  focusesSearch,
   inspectSession,
   isFiltered,
   keepShown,
@@ -87,7 +88,8 @@ export function sessionActions(
  * The search box, then the chips that narrow the list: one per mode the conversations are in, and the projects when
  * they are in more than one folder. The box filters the loaded rows as it is typed in and asks the engine to search
  * the messages too (shownSessions has the rule); it spans the list it filters. It is one field, a magnifier and a
- * placeholder that says what it searches, as Settings' is; its label is for a screen reader. Clear filters releases the chips and
+ * placeholder that says what it searches, as Settings' is; its label is for a screen reader. While it is empty its end
+ * shows its key, /, which the page listens for (focusesSearch). Clear filters releases the chips and
  * the project, not the box, and is there whenever a filter is on: after the last conversation of a project or a
  * mode is deleted there are no choices left to draw, and the list must not be left empty with no way back.
  */
@@ -95,6 +97,7 @@ export function SessionFilters({
   rows,
   query,
   filter,
+  searchRef,
   onQuery,
   onFilter,
 }: {
@@ -102,6 +105,8 @@ export function SessionFilters({
   rows: SessionRow[];
   query: string;
   filter: SessionFilter;
+  /** The search box's input, for the page's / key. */
+  searchRef?: Ref<HTMLInputElement>;
   onQuery: (query: string) => void;
   onFilter: (filter: SessionFilter) => void;
 }): ReactNode {
@@ -109,15 +114,25 @@ export function SessionFilters({
   const projects = projectChoices(rows, filter.project);
   return (
     <>
-      <TextInput
-        type="search"
-        label="Search conversations"
-        isLabelHidden
-        placeholder="Search titles and messages"
-        startIcon={Search}
-        value={query}
-        onChange={onQuery}
-      />
+      <div className="session-search">
+        <TextInput
+          ref={searchRef}
+          type="search"
+          label="Search conversations"
+          isLabelHidden
+          placeholder="Search titles and messages"
+          startIcon={Search}
+          value={query}
+          onChange={onQuery}
+          aria-keyshortcuts="/"
+        />
+        {/* The key is said by aria-keyshortcuts; this is its picture. A typed query takes the room. */}
+        {!query && (
+          <span className="session-search-key" aria-hidden="true">
+            /
+          </span>
+        )}
+      </div>
       {(modes.length > 0 || projects.length > 0 || isFiltered(filter)) && (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
         <div className="session-filters" role="group" aria-label="Filter conversations">
@@ -587,6 +602,18 @@ export function SessionsPage({
 
   const text = query.trim();
   const loaded = useLoad(() => findSessions(request, ''), []);
+  // / puts the focus in the search box from anywhere on the page, unless it is being typed somewhere.
+  const searchBox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const box = searchBox.current;
+      if (!box || !focusesSearch(e)) return;
+      e.preventDefault();
+      box.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   // The engine's search of every conversation's messages. It is asked once the typing pauses, not on each key, and
   // its answer is kept with its text, so one for earlier words is not shown (searchRunner has the rules).
   const [found, setFound] = useState<SearchAnswer<SessionRow[]>>();
@@ -672,7 +699,14 @@ export function SessionsPage({
       actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
     >
       {state !== 'empty' && (
-        <SessionFilters rows={rows} query={query} filter={filter} onQuery={onQuery} onFilter={setFilter} />
+        <SessionFilters
+          rows={rows}
+          query={query}
+          filter={filter}
+          searchRef={searchBox}
+          onQuery={onQuery}
+          onFilter={setFilter}
+        />
       )}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />

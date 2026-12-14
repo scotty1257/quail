@@ -1577,6 +1577,33 @@ button.row-title:disabled {
   margin-block-end: var(--spacing-3);
 }
 
+/* The search box holds its key, /, at its end while it is empty: small and quiet, and not in the way of a press. */
+.session-search {
+  position: relative;
+}
+
+.session-search-key {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--spacing-2);
+  translate: 0 -50%;
+  padding-inline: var(--spacing-1-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-inner);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  line-height: var(--text-supporting-leading);
+  pointer-events: none;
+}
+
+/* A phone or a tablet has no / key to press, as a rule. */
+@media (pointer: coarse) {
+  .session-search-key {
+    display: none;
+  }
+}
+
 /*
  * A toggle chip, a ToggleButton cut at the large corner (the mode chips on Conversations, Local and Remote in the
  * model picker), is filled in Covey's code colour when it is off, so it reads as something to press without an

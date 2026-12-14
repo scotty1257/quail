@@ -118,6 +118,34 @@ export function searchRunner<T>(o: {
   };
 }
 
+/**
+ * Where a key press is typed rather than pressed: a text field (a checkbox or a radio button is pressed), a text area,
+ * a select, an editable element, and a dialog or a menu open over the page, which have the keyboard to themselves.
+ */
+const TYPING_TARGETS = [
+  'input:not([type="checkbox"]):not([type="radio"])',
+  'textarea',
+  'select',
+  '[contenteditable]:not([contenteditable="false"])',
+  'dialog',
+  '[role="dialog"]',
+  '[role="menu"]',
+].join(', ');
+
+/**
+ * Whether a key press should put the focus in the search box: / from anywhere on the page, as many sites have it, but
+ * not while it is being typed (in a field, a dialog or a menu), nor with a modifier, which makes it some other
+ * shortcut. The press is a KeyboardEvent, or anything shaped like one.
+ */
+export function focusesSearch(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'defaultPrevented'> & { target: unknown },
+): boolean {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return false;
+  const target = e.target as { closest?: (selectors: string) => unknown; isContentEditable?: boolean } | null;
+  if (target?.isContentEditable) return false;
+  return !target?.closest?.(TYPING_TARGETS);
+}
+
 /** What the page draws: a spinner until the list arrives, the empty state when nothing is saved, else the list. */
 export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty' | 'list' {
   if (!loaded) return 'loading';
