@@ -2613,6 +2613,120 @@ li:hover > .message-meta > .message-actions {
   }
 }
 
+/*
+ * The hatch, in place of the busy line when a long task finishes: the egg wobbles, its cap (the top five art rows)
+ * lifts away on the soft ease and the chick pops up in two steps, beside the time it took. The egg is 14 by 16 art
+ * pixels: the base is rows 5 to 15, the cap rows 0 to 4, and the chick sits in the opening. After a few seconds the
+ * line fades out over --quail-fade-out. Under Reduce Motion the page renders only the line, and these hold still.
+ */
+.hatch-hold {
+  transition: opacity var(--quail-fade-out) linear;
+}
+
+.hatch-leaving {
+  opacity: 0;
+}
+
+.done-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.hatch-egg {
+  --quail-pixel: var(--spacing-0-5);
+
+  position: relative;
+  flex: none;
+  width: calc(var(--quail-pixel) * 14);
+  height: calc(var(--quail-pixel) * 16);
+}
+
+.hatch-egg canvas {
+  position: absolute;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.hatch-base {
+  top: calc(var(--quail-pixel) * 5);
+  left: 0;
+  width: calc(var(--quail-pixel) * 14);
+  height: calc(var(--quail-pixel) * 11);
+}
+
+.hatch-cap {
+  top: 0;
+  left: 0;
+  width: calc(var(--quail-pixel) * 14);
+  height: calc(var(--quail-pixel) * 5);
+  animation: hatch-lift var(--quail-hatch-cap) var(--quail-ease-soft) var(--quail-hatch-wobble) both;
+}
+
+.hatch-chick {
+  top: calc(var(--quail-pixel) * 2);
+  left: calc(var(--quail-pixel) * 3);
+  width: calc(var(--quail-pixel) * 8);
+  height: calc(var(--quail-pixel) * 7);
+  animation: hatch-pop var(--quail-hatch-chick) steps(2, end)
+    calc(var(--quail-hatch-wobble) + var(--quail-hatch-cap) / 3) both;
+}
+
+.hatch-wobble {
+  animation: hatch-wobble var(--quail-hatch-wobble) steps(1) 1;
+}
+
+@keyframes hatch-wobble {
+  0%,
+  100% {
+    translate: 0;
+  }
+
+  15%,
+  45% {
+    translate: calc(var(--quail-pixel) * -1);
+  }
+
+  30%,
+  60% {
+    translate: var(--quail-pixel);
+  }
+
+  75% {
+    translate: calc(var(--quail-pixel) * -1);
+  }
+
+  90% {
+    translate: 0;
+  }
+}
+
+@keyframes hatch-lift {
+  to {
+    opacity: 0;
+    translate: calc(var(--quail-pixel) * -2) calc(var(--quail-pixel) * -3);
+  }
+}
+
+@keyframes hatch-pop {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--quail-pixel) * 2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hatch-hold,
+  .hatch-wobble,
+  .hatch-cap,
+  .hatch-chick {
+    animation: none;
+    transition: none;
+  }
+}
+
 .flow-spinner {
   color: var(--color-text-secondary);
 }

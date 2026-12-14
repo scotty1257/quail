@@ -8,6 +8,7 @@ import { answerError } from '../approval';
 import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
+import { hatchDue, type Watch, watchTurn } from '../hatch';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
@@ -19,6 +20,7 @@ import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
 import { ContextMeter } from './ContextMeter';
+import { HatchHold } from './Hatch';
 import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
@@ -81,6 +83,23 @@ export function Conversation({
     onError: setError,
   });
 
+  // The hatch follows only a turn this page watched run: what it has seen is page-local, and opening or switching to a
+  // conversation (or a replay that rebuilt it) starts from nothing. Updating the ref in render is safe: the same
+  // inputs give the same Watch, so a render that runs twice changes nothing.
+  const watch = useRef<Watch | undefined>(undefined);
+  watch.current = watchTurn(
+    watch.current,
+    {
+      session: sessionId,
+      resets: conversations.resets(sessionId),
+      busy: state?.status.busy ?? false,
+      endedId: state?.ended?.turnId,
+    },
+    Date.now(),
+  );
+  const [hatched, setHatched] = useState<string>();
+  const dropHatch = useCallback(() => setHatched(state?.ended?.turnId), [state?.ended?.turnId]);
+
   if (!state) return <Loading text="Opening the conversation…" />;
 
   // Says whether the engine took the answer, so a card whose answer was lost asks again.
@@ -134,6 +153,20 @@ export function Conversation({
         </Held>
       )
     );
+  const { startedAt, endedAt } = watch.current;
+  const hatching =
+    !state.status.busy &&
+    state.ended !== undefined &&
+    state.ended.turnId !== hatched &&
+    startedAt !== undefined &&
+    endedAt !== undefined &&
+    hatchDue({ startedAt, endedAt, ended: state.ended, blocks });
+  // Where the busy line was, the egg hatches, and its line fades out a few seconds later.
+  const tail =
+    busyLine ||
+    (hatching && (
+      <HatchHold key={state.ended?.turnId} seconds={((endedAt ?? 0) - (startedAt ?? 0)) / 1000} onDone={dropHatch} />
+    ));
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   const chat = (
@@ -214,7 +247,7 @@ export function Conversation({
                 onPick={(text) => setDraft(text)}
               />
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
-              {busyLine}
+              {tail}
             </>
           }
         >
@@ -231,7 +264,7 @@ export function Conversation({
                 onError={setError}
                 sentImages={sentImages(sessionId, blocks)}
               />
-              {busyLine}
+              {tail}
               {state.outputs.map((markdown, i) => (
                 <Card key={i} className="command-output">
                   <Markdown text={markdown} />

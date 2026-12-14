@@ -40,7 +40,7 @@ const connection = {
 describe('the conversation page and its revisions', () => {
   it("sends the composer's lines through the edit while one is open, and lets it hear the box", () => {
     const state = emptyConversation();
-    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
     expect(seen.composer.onSend).toBe(hook.onSend);
     expect(seen.composer.onDraftChange).toBe(hook.onDraftChange);
@@ -55,7 +55,7 @@ describe('the conversation page and its revisions', () => {
         blocks: [{ id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 }],
       },
     } as typeof empty;
-    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     const html = renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
     expect(html).toMatch(/<li[^>]*data-message="u1"[^>]*data-editing=""/);
   });

@@ -86,5 +86,8 @@ export const subscribeReduced = (fn: () => void): (() => void) => {
   return () => media.removeEventListener('change', fn);
 };
 
-/** Whether the owner asked for reduced motion, for a component that draws something other than frame 0 then. */
-export const useReducedMotion = (): boolean => useSyncExternalStore(subscribeReduced, reducedMotion, () => false);
+/**
+ * Whether the owner asked for reduced motion, for a component that draws something other than frame 0 then. A
+ * server render (a test) reads the same query, so what it renders is what a reduced-motion browser would show.
+ */
+export const useReducedMotion = (): boolean => useSyncExternalStore(subscribeReduced, reducedMotion, reducedMotion);

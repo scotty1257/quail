@@ -1,0 +1,234 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EGG_H, EGG_W } from '../src/art/egg';
+import { FEATHERS_DARK } from '../src/art/sprite';
+import type { Block } from '../src/interaction/blocks';
+import { HATCH_AFTER_MS, hatchDue, type Watch, watchTurn } from '../web/src/hatch';
+import { CAP_ROWS, CHICK, chickRgba, eggRows } from '../web/src/pixel/chick';
+import { eggRgba } from '../web/src/pixel/Egg';
+import { Hatch } from '../web/src/views/Hatch';
+
+const tool = (turnId: string): Block => ({
+  id: `${turnId}:2`,
+  kind: 'tool',
+  turnId,
+  callId: 'c1',
+  name: 'read_file',
+  label: 'a.ts',
+  state: 'done',
+});
+const answer = (turnId: string, o: Partial<Extract<Block, { kind: 'assistant' }>> = {}): Block => ({
+  id: `${turnId}:3`,
+  kind: 'assistant',
+  turnId,
+  text: 'Done.',
+  streaming: false,
+  toolCalls: [],
+  ...o,
+});
+const turn = [tool('t1'), answer('t1')];
+const long = { startedAt: 0, endedAt: HATCH_AFTER_MS + 1, ended: { turnId: 't1', outcome: 'done' }, blocks: turn };
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('hatchDue', () => {
+  it('hatches after a long turn that ran a tool', () => {
+    expect(hatchDue(long)).toBe(true);
+  });
+
+  it('does not hatch a quick turn', () => {
+    expect(hatchDue({ ...long, endedAt: 19_000 })).toBe(false);
+    expect(hatchDue({ ...long, endedAt: HATCH_AFTER_MS })).toBe(false);
+  });
+
+  it('does not hatch a turn with no tool, or one whose tool belongs to another turn', () => {
+    expect(hatchDue({ ...long, blocks: [answer('t1')] })).toBe(false);
+    expect(hatchDue({ ...long, blocks: [tool('t0'), answer('t1')] })).toBe(false);
+  });
+
+  it('does not hatch a turn that failed or was stopped', () => {
+    for (const outcome of ['error', 'interrupted']) {
+      expect(hatchDue({ ...long, ended: { turnId: 't1', outcome } })).toBe(false);
+    }
+  });
+
+  it('does not hatch a turn that ended on an approval nobody answered', () => {
+    const asked: Block = { id: 't1:4', kind: 'approval', turnId: 't1', decisionId: 'd1' } as Block;
+    expect(hatchDue({ ...long, ended: { turnId: 't1', outcome: 'interrupted' }, blocks: [tool('t1'), asked] })).toBe(
+      false,
+    );
+    expect(hatchDue({ ...long, blocks: [tool('t1'), asked] })).toBe(false);
+  });
+
+  it('does not hatch while the answer still streams, or before it has words', () => {
+    expect(hatchDue({ ...long, blocks: [tool('t1'), answer('t1', { streaming: true })] })).toBe(false);
+    expect(hatchDue({ ...long, blocks: [tool('t1'), answer('t1', { text: '  ' })] })).toBe(false);
+    expect(hatchDue({ ...long, blocks: [answer('t1'), tool('t1')] })).toBe(false);
+  });
+});
+
+describe('watching a turn live', () => {
+  const at = (session: string, busy: boolean, endedId?: string, resets = 0) => ({ session, resets, busy, endedId });
+  const run = (steps: [ReturnType<typeof at>, number][], from?: Watch): Watch => {
+    let w = from;
+    for (const [now, time] of steps) w = watchTurn(w, now, time);
+    return w as Watch;
+  };
+
+  it('times a turn the page saw start and end', () => {
+    const w = run([
+      [at('s1', false), 0],
+      [at('s1', true), 1000],
+      [at('s1', false, 't1'), 31_000],
+    ]);
+    expect(w.startedAt).toBe(1000);
+    expect(w.endedAt).toBe(31_000);
+  });
+
+  it('does nothing for a turn.ended with no live start: a conversation opened already finished', () => {
+    const w = run([[at('s1', false, 't1'), 5000]]);
+    expect(w.startedAt).toBeUndefined();
+    expect(w.endedAt).toBeUndefined();
+  });
+
+  it('does nothing for a turn the page joined part way, which ends while it is busy from the first look', () => {
+    const w = run([
+      [at('s1', true, 't0'), 0],
+      [at('s1', false, 't1'), 30_000],
+    ]);
+    expect(w.endedAt).toBeUndefined();
+  });
+
+  it('does not take a replay for a live turn: a replay is folded in at once, however long its turn ran', () => {
+    // The frames of a 90 s turn arrive in the same moment, then the hatch check runs on what the page timed.
+    const w = run([
+      [at('s1', false), 0],
+      [at('s1', true), 3],
+      [at('s1', false, 't1'), 9],
+    ]);
+    expect(w.endedAt).toBeDefined();
+    const blocks = turn;
+    expect(
+      hatchDue({
+        startedAt: w.startedAt ?? 0,
+        endedAt: w.endedAt ?? 0,
+        ended: { turnId: 't1', outcome: 'done' },
+        blocks,
+      }),
+    ).toBe(false);
+  });
+
+  it('forgets a start when the conversation is rebuilt from a replay (a reconnect that reset it)', () => {
+    const live = run([
+      [at('s1', false), 0],
+      [at('s1', true), 1000],
+    ]);
+    const w = run([[at('s1', false, 't1', 1), 50_000]], live);
+    expect(w.startedAt).toBeUndefined();
+    expect(w.endedAt).toBeUndefined();
+  });
+
+  it('forgets a start when the page switches to another conversation, and hatches nothing there', () => {
+    const live = run([
+      [at('s1', false), 0],
+      [at('s1', true), 1000],
+    ]);
+    const other = run([[at('s2', false, 't9'), 40_000]], live);
+    expect(other.startedAt).toBeUndefined();
+    expect(other.endedAt).toBeUndefined();
+    // Coming back to s1 is opening it: the turn it saw start is not watched any more.
+    const back = run([[at('s1', false, 't1'), 41_000]], other);
+    expect(back.endedAt).toBeUndefined();
+  });
+
+  it('does not take a command that holds the conversation (busy again, no new turn.ended) for a finished turn', () => {
+    const w = run([
+      [at('s1', false, 't1'), 0],
+      [at('s1', true, 't1'), 1000],
+      [at('s1', false, 't1'), 40_000],
+    ]);
+    expect(w.endedAt).toBeUndefined();
+  });
+
+  it('clears the last turn when the next one starts', () => {
+    const w = run([
+      [at('s1', false), 0],
+      [at('s1', true), 1000],
+      [at('s1', false, 't1'), 31_000],
+      [at('s1', true, 't1'), 40_000],
+    ]);
+    expect(w.startedAt).toBe(40_000);
+    expect(w.endedAt).toBeUndefined();
+  });
+});
+
+describe('the chick and the egg that hatches it', () => {
+  it('is a pixel grid of at most 8 by 7 in down, beak and eye', () => {
+    expect(CHICK.length).toBeLessThanOrEqual(7);
+    for (const row of CHICK) {
+      expect(row.length).toBeLessThanOrEqual(8);
+      expect(row).toMatch(/^[.wbe]*$/);
+    }
+    const letters = new Set(CHICK.join(''));
+    for (const l of ['w', 'b', 'e']) expect(letters.has(l)).toBe(true);
+  });
+
+  it('colours the chick from the feathers, and leaves the rest clear', () => {
+    const rgba = chickRgba(false);
+    expect(rgba).toHaveLength(8 * CHICK.length * 4);
+    const hex = (o: number) => `#${[0, 1, 2].map((i) => rgba[o + i].toString(16).padStart(2, '0')).join('')}`;
+    const eye = CHICK.findIndex((r) => r.includes('e'));
+    const o = (eye * 8 + CHICK[eye].indexOf('e')) * 4;
+    expect(rgba[o + 3]).toBe(255);
+    expect(hex(o)).not.toBe(hex(0));
+    expect(rgba[3]).toBe(0);
+    expect(Array.from(chickRgba(true))).not.toEqual(Array.from(chickRgba(false)));
+  });
+
+  it('cuts the cap from the egg’s top five art rows, fully speckled, and the base from the rest', () => {
+    const egg = eggRgba(false);
+    expect(CAP_ROWS).toBe(5);
+    const cap = eggRows(egg, 0, CAP_ROWS);
+    const base = eggRows(egg, CAP_ROWS, EGG_H);
+    expect(cap).toHaveLength(EGG_W * CAP_ROWS * 4);
+    expect(base).toHaveLength(EGG_W * (EGG_H - CAP_ROWS) * 4);
+    expect(Array.from([...cap, ...base])).toEqual(Array.from(egg));
+  });
+
+  it('uses the feather palette', () => {
+    expect(Object.keys(FEATHERS_DARK)).toEqual(expect.arrayContaining(['w', 'b', 'e']));
+  });
+});
+
+describe('Hatch', () => {
+  const html = (seconds: number) => renderToStaticMarkup(createElement(Hatch, { seconds }));
+
+  it('words the line as the terminal does', () => {
+    expect(html(41)).toContain('Done in 41.0s');
+    expect(html(75)).toContain('Done in 1m 15s');
+  });
+
+  it('is one status line a screen reader hears once, with the art hidden from it', () => {
+    const out = html(41);
+    expect(out.match(/role="status"/g)).toHaveLength(1);
+    expect(out).toContain('hatch-wobble');
+    expect(out).toContain('hatch-cap');
+    expect(out).toContain('hatch-chick');
+    expect(out.match(/<canvas/g)).toHaveLength(3);
+    expect(out.match(/aria-hidden="true"/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('shows nothing animated under reduced motion: the plain line', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const out = html(41);
+    expect(out).toContain('Done in 41.0s');
+    expect(out).not.toMatch(/hatch-/);
+    expect(out).not.toContain('<canvas');
+    expect(out).toContain('role="status"');
+  });
+});

@@ -459,7 +459,7 @@ describe('the conversation page', () => {
     engineVersion: '0.4.0',
   } as unknown as Connection;
   const page = (state: ReturnType<typeof emptyConversation>) => {
-    const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     return html(createElement(Conversation, { connection, conversations, sessionId: 's' }));
   };
   const frame = (seq: number, body: object) =>

@@ -404,6 +404,21 @@ describe('applyFrame', () => {
     expect(s.transcript.blocks[2]).not.toHaveProperty('at');
   });
 
+  it('records how the last turn ended, and clears it when the next starts', () => {
+    const at = (seq: number, controller: unknown) =>
+      ({ kind: 'event', sessionId: 's1', seq, controller }) as EventFrame;
+    let s = emptyConversation();
+    expect(s.ended).toBeUndefined();
+    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'hi' }));
+    expect(s.ended).toBeUndefined();
+    s = applyFrame(s, at(2, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }));
+    expect(s.ended).toEqual({ turnId: 't1', outcome: 'done' });
+    s = applyFrame(s, at(3, { kind: 'turn.started', turnId: 't2', input: 'again' }));
+    expect(s.ended).toBeUndefined();
+    s = applyFrame(s, at(4, { kind: 'turn.ended', turnId: 't2', outcome: 'interrupted' }));
+    expect(s.ended).toEqual({ turnId: 't2', outcome: 'interrupted' });
+  });
+
   it('tracks approvals, prompts, the queue and the status line', () => {
     let s = emptyConversation();
     const at = (seq: number, controller: unknown) =>

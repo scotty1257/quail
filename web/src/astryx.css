@@ -204,6 +204,10 @@
   --quail-glide: 280ms;
   --quail-snap: 150ms;
   --quail-fade-out: 160ms;
+  /* The hatch: the egg wobbles, its cap lifts away, then the chick pops up in two steps. */
+  --quail-hatch-wobble: 700ms;
+  --quail-hatch-cap: 480ms;
+  --quail-hatch-chick: 260ms;
   /* A menu or popover snaps open over --quail-snap and shut over this, both in three steps. */
   --quail-menu-shut: 120ms;
   --quail-switch: 140ms;

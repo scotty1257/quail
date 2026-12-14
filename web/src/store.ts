@@ -57,6 +57,11 @@ export interface ConversationState {
    * shows through it, whatever the transcript ends with.
    */
   awaiting: boolean;
+  /**
+   * How the last turn ended, from its turn.ended; cleared when the next turn starts. The hatch reads it (hatchDue),
+   * and only for a turn this page watched run.
+   */
+  ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error' };
   /** The last seq folded. */
   lastSeq: number;
   /**
@@ -133,9 +138,14 @@ function awaitingAfter(s: ConversationState, f: EventFrame): boolean {
 function applyController(s: ConversationState, c: Controller): ConversationState {
   switch (c.kind) {
     case 'turn.started':
-      return { ...s, status: { ...s.status, busy: true } };
+      return { ...s, status: { ...s.status, busy: true }, ended: undefined };
     case 'turn.ended':
-      return { ...s, status: { ...s.status, busy: false }, pending: [] };
+      return {
+        ...s,
+        status: { ...s.status, busy: false },
+        pending: [],
+        ended: { turnId: c.turnId, outcome: c.outcome },
+      };
     case 'approval.requested':
       return { ...s, pending: [...s.pending.filter((p) => p.decisionId !== c.decisionId), c] };
     case 'approval.answered':

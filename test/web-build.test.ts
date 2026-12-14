@@ -81,7 +81,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/desktop/protocol, src/art and src/model3d (not its readers), and the packages it needs', () => {
+  it('imports only from src/interaction, src/desktop/protocol, src/art, src/util/duration and src/model3d (not its readers), and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -95,6 +95,7 @@ describe('the browser client', () => {
             target.startsWith('src/interaction/') ||
             target.startsWith('src/desktop/protocol') ||
             target.startsWith('src/art/') ||
+            target === 'src/util/duration' ||
             isBrowserModel3d(target);
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);
