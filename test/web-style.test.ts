@@ -2741,6 +2741,16 @@ describe('the title line', () => {
     );
   });
 
+  it('stands a page with a title 32px off the sidebar: the main area pads 16px and the frame 16px more', () => {
+    const beside = '.astryx-app-shell:has(.astryx-app-shell-sidenav) .page-frame';
+    expect(SHELL).toContain('contentPadding={4}');
+    expect(tokenPx('spacing-4') + lengthPx(declared(beside, 'margin-inline-start'))).toBe(32);
+    // Only beside the sidebar: on a phone it is a top bar, and the page keeps the main area's 16px on both sides.
+    expect(declared('.page-frame', 'margin-inline-start')).toBeUndefined();
+    // A width of 100% would push the frame past the main area's far edge by the margin; it fills what is left.
+    expect(declared('.page-frame', 'width')).toBeUndefined();
+  });
+
   it("is the line the corner egg and the collapsed rail's bird stand on too", () => {
     const line = lengthPx(declared(':root', '--quail-title-line'));
     const pixel = lengthPx(declared('.egg-sm', '--quail-pixel'));

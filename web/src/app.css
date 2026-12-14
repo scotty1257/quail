@@ -714,13 +714,24 @@ button.shell-account:focus-visible {
   color: var(--color-text-secondary);
 }
 
-/* A page: a column of at most one reading width (form) or two (wide), left-aligned in the main area. */
+/*
+ * A page: a column of at most one reading width (form) or two (wide), left-aligned in the main area. It is a block in
+ * the main area's flow, so it fills the width the main area has left beside its margin, up to the cap.
+ */
 .page-frame {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
-  width: 100%;
   min-width: 0;
+}
+
+/*
+ * Beside the sidebar, a page with a title stands 32px off its edge: the main area's 16px padding and 16px more, so
+ * the title, the fields and the lists do not hug the line. Home and a conversation centre their columns instead. On
+ * a phone the sidebar is a top bar, so the page keeps the main area's 16px on both sides.
+ */
+.astryx-app-shell:has(.astryx-app-shell-sidenav) .page-frame {
+  margin-inline-start: var(--spacing-4);
 }
 
 .page-frame-form {
