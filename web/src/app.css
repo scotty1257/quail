@@ -1903,7 +1903,8 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * Above the composer while it holds a message being edited: what Send and Cancel do, then Cancel. It wears the
- * owner's tint, as his bubble does, so it reads as his message come back.
+ * owner's tint, as his bubble does, so it reads as his message come back. The tint is translucent and the dock floats
+ * over the transcript, so it is laid on the page's colour.
  */
 .editing-bar {
   display: flex;
@@ -1911,7 +1912,8 @@ li:hover > .message-meta > .message-actions {
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3);
   border-radius: var(--radius-md, var(--spacing-2));
-  background-color: var(--color-accent-muted);
+  background-color: var(--color-background-body);
+  background-image: linear-gradient(var(--color-accent-muted), var(--color-accent-muted));
   color: var(--color-text-primary);
   font-size: var(--font-size-sm);
 }

@@ -696,6 +696,14 @@ describe('the browser stylesheet', () => {
       );
     });
 
+    it("paints the editing bar opaque: the owner's tint over the page, so the transcript never shows through it", () => {
+      // The dock floats over the transcript, and the tint alone is translucent.
+      expect(declared('.editing-bar', 'background-color')).toBe('var(--color-background-body)');
+      expect(declared('.editing-bar', 'background-image')).toBe(
+        'linear-gradient(var(--color-accent-muted), var(--color-accent-muted))',
+      );
+    });
+
     it("gives a phone's Delete question the whole row, its buttons on a line of their own at the end", () => {
       const coarse = media('(pointer: coarse)');
       const hidden = (selector: string) => declaredIn(coarse, selector, 'display');
