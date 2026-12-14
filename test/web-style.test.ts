@@ -12,6 +12,7 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
+import { Markdown } from '../web/src/markdown';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
 
@@ -2326,21 +2327,55 @@ describe('the browser stylesheet', () => {
   });
 
   describe("an answer's line length", () => {
-    const PROSE = ['p', 'ul', 'ol', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+    const PROSE = ['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+    /** What Markdown draws other blocks inside (a list item, a quote): capped only when it holds no wide block. */
+    const HOLDERS = ['ul > li', 'ol > li', 'blockquote'];
+    const NOTHING_WIDE = ':not(:has(.code-block)):not(:has(.table-scroll))';
+    const capped = () =>
+      rulesOf(CSS)
+        .filter((r) => decls(r.body).some(([, v]) => v.includes('--quail-measure')))
+        .flatMap((r) => r.selectors);
 
     it('caps the prose of an answer at a comfortable measure, named once as a token', () => {
       // The column is 832px, so at 15px a line ran 93 to 110 characters.
       expect(themeValue('quail-measure')).toBe('70ch');
-      for (const block of PROSE) {
+      for (const block of [...PROSE, ...HOLDERS.map((h) => `${h}${NOTHING_WIDE}`)]) {
         expect(declared(`.assistant .md > ${block}`, 'max-width'), block).toBe('var(--quail-measure)');
       }
     });
 
     it('leaves code blocks, tables and rules the whole column, since they read across', () => {
-      const capped = rulesOf(CSS)
-        .filter((r) => decls(r.body).some(([, v]) => v.includes('--quail-measure')))
-        .flatMap((r) => r.selectors);
-      expect(capped.sort()).toEqual(PROSE.map((b) => `.assistant .md > ${b}`).sort());
+      // A whole list or quote is never capped: a code block inside it would be cut short with it.
+      expect(capped().sort()).toEqual(
+        [...PROSE, ...HOLDERS.map((h) => `${h}${NOTHING_WIDE}`)].map((b) => `.assistant .md > ${b}`).sort(),
+      );
+    });
+
+    it('caps a list item or quote by whether it holds a code block or a table, as Markdown draws them', () => {
+      const text = [
+        '1. Run this:',
+        '',
+        '   ```sh',
+        '   npm test',
+        '   ```',
+        '',
+        '2. Then read what it says.',
+        '',
+        '- | a |',
+        '  |---|',
+        '  | b |',
+        '',
+        '> ```ts',
+        '> const x = 1;',
+        '> ```',
+      ].join('\n');
+      const md = renderToStaticMarkup(createElement(Markdown, { text }));
+      const holders = [...md.matchAll(/<(li|blockquote)>(.*?)<\/\1>/gs)].map((m) => m[2]);
+      // The classes the rules leave uncapped are the ones Markdown gives a code block and a table.
+      const wide = [...NOTHING_WIDE.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
+      const holdsWide = (html: string) => wide.some((c) => new RegExp(`class="${c}"`).test(html));
+      // "Run this:" with its code block, "Then read…", the item holding a table, the quote holding code.
+      expect(holders.map(holdsWide)).toEqual([true, false, true, true]);
     });
   });
 

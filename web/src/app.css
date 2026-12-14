@@ -3279,11 +3279,13 @@ button.row-title:disabled {
 /*
  * An answer's prose stops at a comfortable line length (--quail-measure) though the column is wider. Code blocks,
  * tables and rules keep the whole column: they are read across, and a code line cut short would wrap or scroll.
+ * Markdown draws a code block or a table inside a list item or a quote ("1. Run this:" and its command), so those are
+ * capped one by one, and only when they hold neither; a whole list is never capped.
  */
+.assistant .md > ul > li:not(:has(.code-block)):not(:has(.table-scroll)),
+.assistant .md > ol > li:not(:has(.code-block)):not(:has(.table-scroll)),
+.assistant .md > blockquote:not(:has(.code-block)):not(:has(.table-scroll)),
 .assistant .md > p,
-.assistant .md > ul,
-.assistant .md > ol,
-.assistant .md > blockquote,
 .assistant .md > h1,
 .assistant .md > h2,
 .assistant .md > h3,
