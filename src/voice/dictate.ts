@@ -1,5 +1,15 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import {
+  accessSync,
+  closeSync,
+  constants,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Config } from '../config';
@@ -31,6 +41,26 @@ export const MODEL_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/m
 
 /** Where the model is looked for when `[voice] model` is empty (read when called, like every quail path). */
 export const defaultVoiceModel = () => join(voiceDir(), MODEL_FILE);
+
+/** Every ggml whisper model starts with these bytes (the magic 0x67676d6c, little-endian). */
+const GGML_MAGIC = 'lmgg';
+
+/**
+ * Whether `path` starts like a whisper.cpp model. A failed download can save the server's error text (Hugging Face's
+ * `Entry not found` is 15 bytes) under the model's name, and whisper.cpp then fails on every recording.
+ */
+export function isWhisperModel(path: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const head = Buffer.alloc(GGML_MAGIC.length);
+    return readSync(fd, head, 0, head.length, 0) === head.length && head.toString('latin1') === GGML_MAGIC;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** A WAV header alone is 44 bytes: anything that size or smaller holds no audio. */
 const WAV_HEADER_BYTES = 44;
@@ -152,7 +182,8 @@ export function resolveVoice(
   const model = v.model ? expandHome(v.model) : defaultVoiceModel();
   const hasModel = existsSync(model);
 
-  if (found && whisper && hasModel) {
+  const validModel = hasModel && isWhisperModel(model);
+  if (found && whisper && validModel) {
     return {
       ok: true,
       plan: {
@@ -167,7 +198,15 @@ export function resolveVoice(
   }
   const modelHint = v.model
     ? `the model ${model} does not exist: download one from https://huggingface.co/ggerganov/whisper.cpp or fix [voice] model`
-    : `download the speech model ${MODEL_FILE} (about 150 MB) to ${model}: curl -L --create-dirs -o "${model}" ${MODEL_URL}`;
+    : `download the speech model ${MODEL_FILE} (about 150 MB) to ${model}: curl -fL --create-dirs -o "${model}" ${MODEL_URL}`;
+  if (hasModel && !validModel) {
+    const fix = v.model
+      ? 'download one from https://huggingface.co/ggerganov/whisper.cpp or fix [voice] model'
+      : `download it again: curl -fL -o "${model}" ${MODEL_URL}`;
+    const problem = `Voice input can't use ${model}: ${model} is not a whisper model (a failed download?); ${fix}.`;
+    if (found && whisper) return { ok: false, message: problem };
+    return { ok: false, message: `${installHint(!found, !whisper, v, platform)}. ${problem}` };
+  }
   if (found && whisper) return { ok: false, message: `Voice input needs a speech model: ${modelHint}.` };
   const install = installHint(!found, !whisper, v, platform);
   return { ok: false, message: hasModel ? `${install}.` : `${install}, then ${modelHint}.` };

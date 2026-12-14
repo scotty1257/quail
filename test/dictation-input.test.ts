@@ -94,7 +94,7 @@ describe('push-to-talk in the input box', { timeout: 30_000 }, () => {
       'whisper-cli': 'echo " [BLANK_AUDIO]"; echo " the failing test"',
     });
     const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
-    writeFileSync(model, 'x');
+    writeFileSync(model, 'lmgg');
     const { stdin, last, app, onSubmit } = mount({ ...DEFAULTS.voice, model });
     stdin.write('fix');
     await until(() => last().includes('fix'));
@@ -113,7 +113,7 @@ describe('push-to-talk in the input box', { timeout: 30_000 }, () => {
       'whisper-cli': 'echo "should not run"',
     });
     const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
-    writeFileSync(model, 'x');
+    writeFileSync(model, 'lmgg');
     const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
     stdin.write('draft');
     await until(() => last().includes('draft'));
@@ -135,7 +135,7 @@ describe('push-to-talk in the input box', { timeout: 30_000 }, () => {
   }
   const modelFile = () => {
     const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
-    writeFileSync(model, 'x');
+    writeFileSync(model, 'lmgg');
     return model;
   };
 

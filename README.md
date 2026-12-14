@@ -82,7 +82,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 
 ```sh
 brew install sox whisper-cpp
-curl -L --create-dirs -o ~/.local/share/quail/voice/ggml-base.en.bin \
+curl -fL --create-dirs -o ~/.local/share/quail/voice/ggml-base.en.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
 ```
 

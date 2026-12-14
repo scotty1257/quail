@@ -37,7 +37,7 @@ function fakeBin(scripts: Record<string, string>): string {
 /** A model file that exists, at a path set in the config. */
 function fakeModel(): string {
   const path = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'ggml-base.en.bin');
-  writeFileSync(path, 'model');
+  writeFileSync(path, 'lmgg model');
   return path;
 }
 
@@ -199,6 +199,16 @@ describe('resolveVoice', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.message).toContain('sox');
   });
+  it('refuses a model file that is not a whisper model, such as a saved download error', () => {
+    fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
+    const model = fakeModel();
+    writeFileSync(model, 'Entry not found');
+    const r = resolveVoice(voice({ model }), 'darwin');
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.message).toContain(`${model} is not a whisper model`);
+    expect(r.message).toContain('download');
+  });
   it('is off when [voice] input is false', () => {
     const r = resolveVoice(voice({ input: false }), 'darwin');
     expect(r.ok).toBe(false);
@@ -340,6 +350,14 @@ describe('voiceCheck (doctor)', () => {
     expect(c.status).toBe('ok');
     // brew on macOS, the package manager elsewhere (CI runs on Linux).
     expect(c.detail).toMatch(INSTALL_HINT);
+  });
+  it('warns about a model file that is not a whisper model', () => {
+    fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
+    const model = fakeModel();
+    writeFileSync(model, 'Entry not found');
+    const c = voiceCheck({ voice: voice({ model }) } as never);
+    expect(c.status).toBe('warn');
+    expect(c.detail).toContain('not a whisper model');
   });
   it('names the tools it found', () => {
     fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
