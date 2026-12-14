@@ -9,6 +9,7 @@ import {
   chosenModel,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  followOpen,
   forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
@@ -18,6 +19,7 @@ import {
   modelsToShow,
   modelToOpen,
   moveCursor,
+  NEVER_OPENED,
   type PickerFilter,
   pickerRows,
   pickFor,
@@ -167,6 +169,21 @@ describe("the model picker's keys", () => {
     // A list that shrank under the cursor brings it back inside.
     expect(moveCursor(9, 'ArrowUp', 3)).toBe(1);
     expect(moveCursor(0, 'ArrowDown', 0)).toBe(0);
+  });
+});
+
+describe("the picker's openings", () => {
+  it('numbers each opening, so its contents start afresh, and keeps the number while it shuts', () => {
+    // Nothing is in the picker until it first opens.
+    expect(followOpen(NEVER_OPENED, false)).toEqual({ open: false, opening: 0 });
+    const first = followOpen(NEVER_OPENED, true);
+    expect(first).toEqual({ open: true, opening: 1 });
+    // A render that changes nothing keeps the same state, so React does not render again.
+    expect(followOpen(first, true)).toBe(first);
+    // Shutting keeps the opening: the rows stay in the dialog for the shut's three steps.
+    const shut = followOpen(first, false);
+    expect(shut).toEqual({ open: false, opening: 1 });
+    expect(followOpen(shut, true)).toEqual({ open: true, opening: 2 });
   });
 });
 

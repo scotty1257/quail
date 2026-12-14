@@ -3319,6 +3319,67 @@ li:hover > .message-meta > .message-actions {
   white-space: nowrap;
 }
 
+/*
+ * Covey draws the picker as a popover (screens.html), so its surface has the large pixel corner and casts the menus'
+ * drop shadow. Astryx shows it as a modal <dialog>, in the top layer, where nothing around it is drawn with it: the
+ * dialog itself is the wrapper, clear and casting the shadow without a box shadow of its own, and the one box in it
+ * (Astryx's content box, which fills it) is the clipped surface.
+ */
+.model-dialog {
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  filter: var(--quail-popover-shadow);
+  animation-duration: var(--quail-snap);
+  animation-timing-function: steps(3);
+}
+
+.model-dialog > div {
+  border-radius: 0;
+  background-color: var(--color-background-surface);
+  clip-path: var(--quail-pix-l);
+}
+
+/*
+ * It snaps open as a menu does: Astryx's entrance (a fade in from a step towards its button) in three steps over
+ * --quail-snap. Closing, Astryx hides it at once, so the class the picker adds as it closes keeps it shown and on top
+ * while it and the shade behind it fade out in three steps over --quail-menu-shut. Only a browser that can move
+ * overlay keeps it; another (Safari) would draw it under the page, so there it closes at once. While it shuts it takes
+ * no presses, and lets them through to the page.
+ */
+.model-dialog-shut,
+.model-dialog-shut::backdrop {
+  pointer-events: none;
+}
+
+.model-dialog-shut::backdrop {
+  opacity: 0;
+}
+
+@supports (overlay: auto) {
+  .model-dialog-shut {
+    transition:
+      opacity var(--quail-menu-shut) steps(3),
+      display var(--quail-menu-shut) allow-discrete,
+      overlay var(--quail-menu-shut) allow-discrete;
+  }
+
+  .model-dialog-shut::backdrop {
+    transition: opacity var(--quail-menu-shut) steps(3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-dialog {
+    animation: none;
+  }
+
+  .model-dialog-shut,
+  .model-dialog-shut::backdrop {
+    transition: none;
+  }
+}
+
 /* Astryx insets a dialog's header a step further than its body; the title comes back to the filter box's edge. */
 .model-title {
   margin-inline-start: calc(var(--spacing-4) * -1);

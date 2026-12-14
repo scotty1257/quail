@@ -14,12 +14,14 @@ import {
   type CostChoice,
   EMPTY_FILTER,
   EMPTY_TEXT,
+  followOpen,
   INCOMPLETE_TEXT,
   labOptions,
   liveLine,
   type ModelList,
   modelsToShow,
   moveCursor,
+  NEVER_OPENED,
   type PickerFilter,
   pickerRows,
   readsList,
@@ -225,8 +227,9 @@ const PICKER_MAX_HEIGHT = 'max(75dvh, min(100dvh - var(--spacing-8), calc(var(--
  * does a click or tap on the page behind it: `purpose="info"` is the Astryx dialog that takes a press on its
  * backdrop as a dismissal (a press that starts inside and is dragged out does not count). It is Astryx's default,
  * named here so the picker never becomes a `form` or `required` dialog, which ignore that press. Focus then goes
- * back to the button that opened it. Its contents mount when it opens, so each opening starts with no filter and the
- * highlight on the current model.
+ * back to the button that opened it. Its contents mount afresh at each opening, so each starts with no filter and
+ * the highlight on the current model, and stay while it shuts: `model-dialog-shut` keeps it shown for the shut's
+ * three steps (see app.css).
  */
 export function ModelPicker({
   open,
@@ -239,13 +242,23 @@ export function ModelPicker({
   current?: string;
   onPick: (id: string) => void;
 }): ReactNode {
+  const [shown, setShown] = useState(() => followOpen(NEVER_OPENED, open));
+  // Set while rendering, not in an effect, so a new opening's contents are there when the dialog opens.
+  if (shown.open !== open) setShown(followOpen(shown, open));
   const onOpenChange = (isOpen: boolean) => {
     if (!isOpen) onClose();
   };
   return (
-    <Dialog isOpen={open} onOpenChange={onOpenChange} purpose="info" width={560} maxHeight={PICKER_MAX_HEIGHT}>
+    <Dialog
+      className={open ? 'model-dialog' : 'model-dialog model-dialog-shut'}
+      isOpen={open}
+      onOpenChange={onOpenChange}
+      purpose="info"
+      width={560}
+      maxHeight={PICKER_MAX_HEIGHT}
+    >
       <DialogHeader title={<span className="model-title">Model</span>} onOpenChange={onOpenChange} />
-      {open && <ModelPickerPanel {...panel} />}
+      {shown.opening > 0 && <ModelPickerPanel key={shown.opening} {...panel} />}
     </Dialog>
   );
 }

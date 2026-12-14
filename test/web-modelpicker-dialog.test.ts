@@ -6,7 +6,13 @@ import { ModelPicker } from '../web/src/views/ModelPicker';
 /** What the picker last handed Astryx's Dialog: a static render cannot press, so the test calls what a press would. */
 const seen = vi.hoisted(() => ({
   dialog: undefined as
-    | { purpose?: string; maxHeight?: string; isOpen: boolean; onOpenChange?: (isOpen: boolean) => void }
+    | {
+        purpose?: string;
+        maxHeight?: string;
+        className?: string;
+        isOpen: boolean;
+        onOpenChange?: (isOpen: boolean) => void;
+      }
     | undefined,
 }));
 
@@ -31,6 +37,18 @@ describe('closing the model picker', () => {
     expect(onClose).not.toHaveBeenCalled();
     seen.dialog?.onOpenChange?.(false);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the dialog as the picker, and as shutting once it is closed, which keeps it shown for the shut', () => {
+    const render = (open: boolean) =>
+      renderToStaticMarkup(
+        createElement(ModelPicker, { open, onClose: () => {}, loaded: { reload: () => {} }, onPick: () => {} }),
+      );
+    render(true);
+    expect(seen.dialog?.className).toBe('model-dialog');
+    render(false);
+    expect(seen.dialog?.isOpen).toBe(false);
+    expect(seen.dialog?.className).toBe('model-dialog model-dialog-shut');
   });
 
   it('may use nearly all of a short window, where three quarters of it would leave the list a row or two', () => {

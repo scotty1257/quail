@@ -112,6 +112,25 @@ export function pickerRows(
   return { rows, hidden: matches.length - rows.length };
 }
 
+/** Whether the picker is open, and which opening its contents belong to (none before the first). */
+export interface PickerOpening {
+  open: boolean;
+  opening: number;
+}
+
+/** The picker before it has ever opened: nothing in it yet. */
+export const NEVER_OPENED: PickerOpening = { open: false, opening: 0 };
+
+/**
+ * The picker's opening once `open` is as given. Each opening is a new one, so its contents mount afresh (no filter,
+ * the highlight on the current model); closing keeps the opening, so the contents stay while the picker shuts, rather
+ * than leave it an empty box for the shut's few frames.
+ */
+export function followOpen(was: PickerOpening, open: boolean): PickerOpening {
+  if (open === was.open) return was;
+  return { open, opening: open ? was.opening + 1 : was.opening };
+}
+
 /** Where the cursor starts: on the current model when it is listed, else on the first row. */
 export function startCursor(rows: PickerRow[]): number {
   return Math.max(

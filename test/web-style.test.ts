@@ -239,6 +239,13 @@ const FOCUSED_BY: Record<string, string> = {
  */
 const MARKED_BY_HIGHLIGHT = ['.astryx-selector-option-row'];
 
+/**
+ * Pixel surfaces that hold controls and never take the focus: the model picker's surface is a box inside its dialog,
+ * and the focus goes to the controls in it, each ringed as its own (the rows, the chips, the buttons) or holding words
+ * and keeping Astryx's ring (the filter box).
+ */
+const HOLDS_CONTROLS = ['.model-dialog > div'];
+
 /** A rule body's declarations, as [property, value] pairs. */
 const decls = (body: string): [string, string][] =>
   [...body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2].trim()]);
@@ -273,6 +280,8 @@ const PIXEL_SELECTORS: string[] = [
   '.astryx-selector-option-row',
   '.menu .astryx-list-item',
   '.model-rows .astryx-list-item',
+  // The model picker, which Covey draws as a popover: its surface, inside the dialog that casts its shadow.
+  '.model-dialog > div',
 ];
 
 describe("the stylesheet tests' own readers", () => {
@@ -605,7 +614,12 @@ describe('the browser stylesheet', () => {
     expect(marked.get('outline-width')).toBe('var(--focus-outline-width)');
     expect(marked.get('outline-color')).toBe('var(--focus-outline-color)');
     expect(marked.get('outline-offset')).toBe('calc(-1 * var(--focus-outline-width))');
-    for (const selector of PIXEL_SELECTORS.filter((s) => !MARKED_BY_HIGHLIGHT.includes(s))) {
+    // The picker's surface holds its controls, each of them ringed as a pixel control of its own.
+    for (const control of ['.model-rows .astryx-list-item', '.pix-l', '.astryx-button']) {
+      expect(PIXEL_SELECTORS, control).toContain(control);
+    }
+    const unfocused = [...MARKED_BY_HIGHLIGHT, ...HOLDS_CONTROLS];
+    for (const selector of PIXEL_SELECTORS.filter((s) => !unfocused.includes(s))) {
       const target = FOCUSED_BY[selector] ?? selector;
       if (target !== selector) expect(PIXEL_SELECTORS, `${selector} is focused by ${target}`).toContain(target);
       const focused = rules.filter((r) =>
@@ -730,6 +744,47 @@ describe('the browser stylesheet', () => {
     );
     expect(item).not.toMatch(/isOpen|:popover-open/);
     expect(declaredAtTop('[popover]:not(:popover-open) > .astryx-popover', 'pointer-events')).toBe('none');
+    for (const shut of ['.model-dialog-shut', '.model-dialog-shut::backdrop']) {
+      expect(declaredAtTop(shut, 'pointer-events'), shut).toBe('none');
+    }
+  });
+
+  it("draws the model picker as a popover: the large corner, the menus' shadow, and their snap", () => {
+    const dialog = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Dialog/Dialog.js'), 'utf8');
+    // Astryx's dialog is a native <dialog> with the picker's class, a surface with a box shadow, in the top layer;
+    // inside it is one box (around context providers that draw nothing), which fills it and takes its corners.
+    expect(dialog).toContain('return /*#__PURE__*/_jsx("dialog", {');
+    expect(dialog).toMatch(/opensSettled && styles\.openSettled, xstyle\), className, style\)/);
+    expect(dialog).toContain('const innerContent = /*#__PURE__*/_jsx("div", {');
+    expect(dialog).toMatch(/LayerContentBoundary, \{\s*children: innerContent\s*\}/);
+    expect(dialog).toContain('kGVxlE: "x1kcpxr7"');
+    expect(ASTRYX_CORE).toMatch(/\.x1kcpxr7[^{]*\{box-shadow:var\(--shadow-high\)\}/);
+    // The dialog is the wrapper, as nothing outside the top layer is drawn with it: clear, with the drop shadow.
+    expect(declaredAtTop('.model-dialog', 'background-color')).toBe('transparent');
+    expect(declaredAtTop('.model-dialog', 'box-shadow')).toBe('none');
+    expect(declaredAtTop('.model-dialog', 'border-radius')).toBe('0');
+    expect(declaredAtTop('.model-dialog', 'filter')).toBe('var(--quail-popover-shadow)');
+    expect(declaredAtTop('.model-dialog > div', 'clip-path')).toBe('var(--quail-pix-l)');
+    expect(declaredAtTop('.model-dialog > div', 'background-color')).toBe('var(--color-background-surface)');
+    // It snaps open in three steps over --quail-snap, and shuts in three over --quail-menu-shut with the shade behind
+    // it, kept on top only where the browser can move overlay. Under Reduce Motion it opens and shuts at once.
+    expect(declaredAtTop('.model-dialog', 'animation-duration')).toBe('var(--quail-snap)');
+    expect(declaredAtTop('.model-dialog', 'animation-timing-function')).toBe('steps(3)');
+    expect(declaredWhere('.model-dialog', 'animation')).toEqual([{ at: REDUCE_MOTION, value: 'none' }]);
+    expect(declaredWhere('.model-dialog-shut', 'transition')).toEqual([
+      {
+        at: MOVES_OVERLAY,
+        value:
+          'opacity var(--quail-menu-shut) steps(3), display var(--quail-menu-shut) allow-discrete, ' +
+          'overlay var(--quail-menu-shut) allow-discrete',
+      },
+      { at: REDUCE_MOTION, value: 'none' },
+    ]);
+    expect(declaredAtTop('.model-dialog-shut::backdrop', 'opacity')).toBe('0');
+    expect(declaredWhere('.model-dialog-shut::backdrop', 'transition')).toEqual([
+      { at: MOVES_OVERLAY, value: 'opacity var(--quail-menu-shut) steps(3)' },
+      { at: REDUCE_MOTION, value: 'none' },
+    ]);
   });
 
   it("casts a menu's shadow from a wrapper, since its corners would clip a box shadow", () => {
