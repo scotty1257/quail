@@ -54,8 +54,11 @@ export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
 /** Input history shared by every session. */
 export const historyPath = () => join(dataDir(), 'history.jsonl');
 
-/** Speech-to-text models for voice input (whisper.cpp ggml files). */
-export const voiceDir = () => join(dataDir(), 'voice');
+/**
+ * The voice models (whisper.cpp's ggml file, the Kokoro folder): QUAIL_VOICE_DIR, else voice in the data directory.
+ * The Fly image bakes them into /app/voice, off the volume, so a deploy updates them and they cost no volume space.
+ */
+export const voiceDir = () => process.env.QUAIL_VOICE_DIR || join(dataDir(), 'voice');
 
 /** The repositories `quail web` clones to work on: QUAIL_PROJECTS_DIR, else projects in the data directory. */
 export const projectsDir = () => process.env.QUAIL_PROJECTS_DIR || join(dataDir(), 'projects');

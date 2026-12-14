@@ -48,6 +48,14 @@ describe('paths', () => {
     expect(paths.dbPath()).toBe('/d/quail.db');
   });
 
+  it('QUAIL_VOICE_DIR overrides the voice models folder, else it is voice in the data directory', () => {
+    vi.stubEnv('QUAIL_DATA_DIR', '/d');
+    vi.stubEnv('QUAIL_VOICE_DIR', '');
+    expect(paths.voiceDir()).toBe('/d/voice');
+    vi.stubEnv('QUAIL_VOICE_DIR', '/app/voice');
+    expect(paths.voiceDir()).toBe('/app/voice');
+  });
+
   it('loads config.toml and persona.md from the config directory set after import', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-paths-'));
     vi.stubEnv('QUAIL_CONFIG_DIR', dir);

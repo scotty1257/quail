@@ -6,7 +6,8 @@ import { join } from 'node:path';
  * Runs before every test file: a fresh temp HOME with quail's config and data directories inside it, so no test can
  * read or write the developer's real ~/.config/quail or ~/.local/share/quail, or pick up their config.toml and keys.
  * Plain assignments, not vi.stubEnv, so a test's vi.unstubAllEnvs() comes back to these values, not the real ones.
- * QUAIL_DB and QUAIL_PROFILES_DIR are cleared so a value exported in the developer's shell can't leak in.
+ * QUAIL_DB, QUAIL_PROFILES_DIR and QUAIL_VOICE_DIR are cleared so a value exported in the developer's shell can't
+ * leak in.
  */
 const home = mkdtempSync(join(tmpdir(), 'quail-test-home-'));
 const config = join(home, '.config');
@@ -23,3 +24,4 @@ process.env.QUAIL_DATA_DIR = join(data, 'quail');
 process.env.QUAIL_SCREEN_HELPER = join(home, 'no-screen-helper');
 delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;
+delete process.env.QUAIL_VOICE_DIR;
