@@ -114,6 +114,19 @@ describe('the browser client', () => {
     expect(nodeImports).toEqual([]);
   });
 
+  it('has no purple left in the web or the terminal', () => {
+    const OLD_PURPLE = /#(7c3aed|b794f6|e879f9|c026d3)/i;
+    const SOURCE = /\.(ts|tsx|css|html|js|mjs)$/;
+    const roots = [join(ROOT, 'src'), join(ROOT, 'web', 'src')];
+    const hits: string[] = [];
+    for (const root of roots) {
+      for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => SOURCE.test(f))) {
+        if (OLD_PURPLE.test(readFileSync(join(root, file), 'utf8'))) hits.push(`${root}/${file}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
   it("ships Astryx's popover placement rules as a file, because the page's policy refuses the injected style", async () => {
     const outdir = mkdtempSync(join(tmpdir(), 'quail-web-static-'));
     try {

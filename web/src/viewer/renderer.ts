@@ -32,6 +32,7 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { COVEY } from '../../../src/art/palette';
 import type { Camera } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
@@ -145,7 +146,8 @@ export class PartRenderer {
   };
   /** The flags drawn on the pane's overlay, in CSS pixels, for flagAt. */
   private paneFlags: FlagBox[] = [];
-  private colors: ViewerColors = { background: '#ffffff', accent: '#7c3aed' };
+  /** Covey's light surface and accent, until the pane's theme is read; see themeColors in views/Viewer.tsx. */
+  private colors: ViewerColors = { background: COVEY.light.surface, accent: COVEY.light.accent };
   private size = { width: 1, height: 1, ratio: 1 };
   private readonly targets = new Map<string, WebGLRenderTarget>();
 

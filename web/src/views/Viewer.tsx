@@ -4,6 +4,7 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { COVEY } from '../../../src/art/palette';
 import { type Camera, fitDistance, PRESETS } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
@@ -469,7 +470,10 @@ function themeColors(pane: HTMLElement): ViewerColors {
   pane.append(probe);
   const accent = getComputedStyle(probe).color;
   probe.remove();
-  return { background: hexOf(getComputedStyle(pane).backgroundColor, '#ffffff'), accent: hexOf(accent, '#7c3aed') };
+  return {
+    background: hexOf(getComputedStyle(pane).backgroundColor, COVEY.light.surface),
+    accent: hexOf(accent, COVEY.light.accent),
+  };
 }
 
 function hexOf(css: string, fallback: string): string {
