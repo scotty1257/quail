@@ -139,9 +139,9 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
 }
 
 /**
- * Whether quail is working on a conversation, as the sidebar's pecking bird shows it: a turn (or a command that holds
- * the conversation) is running and no approval waits on the owner. While one waits, the turn is stopped on the owner,
- * not on quail.
+ * Whether quail is working on a conversation, as the sidebar logo's nodding topknot shows it: a turn (or a command
+ * that holds the conversation) is running and no approval waits on the owner. While one waits, the turn is stopped on
+ * the owner, not on quail.
  */
 export function isWorking(state: ConversationState | undefined): boolean {
   return state?.status.busy === true && state.pending.length === 0;

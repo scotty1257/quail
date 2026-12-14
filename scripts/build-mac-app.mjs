@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { drawMacIcon } from './mac-icon.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
@@ -49,12 +50,8 @@ chmodSync(join(contents, 'MacOS', 'Quail'), 0o755);
 writeFileSync(join(contents, 'Info.plist'), JSON.stringify(infoPlist(pkg.version), null, 2));
 run('plutil', ['-convert', 'xml1', join(contents, 'Info.plist')]);
 
-step('Drawing the icon (scripts/mac-app-icon.swift)');
-const iconset = join(repo, 'dist', 'AppIcon.iconset');
-rmSync(iconset, { recursive: true, force: true });
-run('swift', [join(repo, 'scripts', 'mac-app-icon.swift'), iconset], { env: swiftEnv });
-run('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')]);
-rmSync(iconset, { recursive: true, force: true });
+step('Drawing the icon (scripts/mac-icon.mjs)');
+drawMacIcon(repo, join(resources, 'AppIcon.icns'), swiftEnv);
 
 if (bundleNode) {
   step('Staging a self-contained engine (scripts/bundle-helper.mjs)');

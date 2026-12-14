@@ -109,7 +109,7 @@
 /*
  * The title line: how far under the top of the window the sidebar's name and a page's title both stand, so the two
  * read as one line of type across the sidebar's edge. It is 48px: the main area's 16px padding and the 32px corner
- * egg, which therefore stands on the same line, as does the bird in the collapsed rail.
+ * egg, which therefore stands on the same line, as does the logo's letter in the collapsed rail.
  */
 :root {
   --quail-title-line: var(--spacing-12);
@@ -280,8 +280,8 @@
 }
 
 /*
- * The art's sizes, always a whole multiple of its grid: the small bird is 2x (an art pixel is --spacing-0-5, 2px) in
- * the collapsed rail and the phone bar, as is the chat area's corner egg, and 3x in the sidebar heading.
+ * The art's sizes, always a whole multiple of its grid: the small bird (Talk's) is 2x, an art pixel being
+ * --spacing-0-5 (2px), as is the chat area's corner egg.
  */
 .bird-sm,
 .egg-sm,
@@ -289,8 +289,30 @@
   --quail-pixel: var(--spacing-0-5);
 }
 
-.bird-md {
-  --quail-pixel: calc(var(--spacing-0-5) * 1.5);
+/*
+ * The logo (web/src/logo.ts) by its height: 48px in the sidebar heading and 32px in the collapsed rail and the phone
+ * bar. Its width follows from its 859 by 963 frame. It is a drawing, not pixel art, so any size stays sharp.
+ */
+.logo {
+  flex: none;
+  block-size: var(--logo-size);
+  inline-size: calc(var(--logo-size) * 859 / 963);
+}
+
+.logo-sm {
+  --logo-size: var(--spacing-8);
+}
+
+.logo-md {
+  --logo-size: var(--spacing-12);
+}
+
+/*
+ * How far the 32px logo's tail hangs below the letter's baseline: 160 of its 963 units (web/src/logo.ts). The phone
+ * bar's words and the collapsed rail's logo are placed by it, so they stand on the letter's baseline.
+ */
+:root {
+  --logo-sm-descent: calc(var(--spacing-8) * 160 / 963);
 }
 
 /*
@@ -304,7 +326,7 @@
   --quail-pixel: calc(var(--spacing-0-5) * 2);
 }
 
-/* The small empty nest of an empty page, 144 by 60: the sidebar bird's own pixel. */
+/* The small empty nest of an empty page, 144 by 60, at 3px an art pixel. */
 .nest-sm {
   --quail-pixel: calc(var(--spacing-0-5) * 1.5);
 }
@@ -320,20 +342,20 @@
 }
 
 /*
- * The sidebar heading: the name stands beside the bird, close to it, since the art already ends in two empty pixel
- * columns. Astryx gives the name's spans no class of their own (StyleX generates them), so the name is reached by
- * position: the heading's second child holds it. The collapsed rail's heading is the bird alone.
- *
- * In the phone bar, beside the 2x bird, the name stands on the bird's belly line, one art pixel up from the bottom of
- * the box, instead of centring on the whole box (which put it level with the crest).
+ * The sidebar heading: the name stands beside the logo, on the letter's baseline, so the logo's Q and the name read
+ * as one line of type with the Q's tail hanging below it. Astryx gives the name's spans no class of their own (StyleX
+ * generates them), so the name is reached by position: the heading's second child holds it. The text's box is trimmed
+ * to its capitals and its baseline, so the box's bottom edge is the baseline whatever the font. In the phone bar,
+ * beside the 32px logo, the name stands the logo's descent up from the bottom of the box. The collapsed rail's
+ * heading is the logo alone.
  */
 .shell-heading {
   align-items: flex-end;
-  gap: var(--spacing-1);
+  gap: var(--spacing-2);
 }
 
 .shell-heading > :nth-child(2) {
-  padding-block-end: var(--spacing-0-5);
+  padding-block-end: var(--logo-sm-descent);
 }
 
 .shell-heading > :nth-child(2) span {
@@ -343,27 +365,24 @@
   font-weight: var(--quail-weight-title);
   line-height: var(--quail-brand-leading);
   letter-spacing: var(--quail-tracking-brand);
+  text-box: trim-both cap alphabetic;
 }
 
 /*
- * Beside the 3x bird of the wide sidebar and the drawer, the name is a step larger and stands on the title line, the
+ * Beside the 48px logo of the wide sidebar and the drawer, the name is a step larger and stands on the title line, the
  * line every page's title stands on. Its box (a column, in Astryx's markup) starts at the header's own 8px padding
- * and ends on the line, with the name at its foot; the text's box is trimmed to its capitals and its baseline, so the
- * box's bottom edge is the baseline whatever the font.
+ * and ends on the line, with the name at its foot. The logo starts on that padding too, so the letter's baseline, 40px
+ * down it, is the same line.
  */
-.shell-heading:has(.bird-md) > :nth-child(2) {
+.shell-heading:has(.logo-md) > :nth-child(2) {
   align-self: flex-start;
   justify-content: flex-end;
   block-size: calc(var(--quail-title-line) - var(--spacing-2));
   padding-block-end: 0;
 }
 
-.shell-heading:has(.bird-md) > :nth-child(2) span {
-  text-box: trim-both cap alphabetic;
-}
-
 /*
- * The phone drawer's header is 48px tall with no padding of its own, so the 48px bird would touch its top edge and
+ * The phone drawer's header is 48px tall with no padding of its own, so the 48px logo would touch its top edge and
  * the line under it. This gives it the 8px the wide sidebar leaves above the heading.
  */
 .astryx-mobile-nav-drawer .shell-heading {
@@ -371,28 +390,22 @@
 }
 
 /*
- * In the collapsed rail the heading link holds the bird alone. Astryx centres its 40px box in the 48px rail, but the
- * art's two right-hand columns are empty, so the bird looks 2px left of the icons below; this moves it by that much.
- *
- * Astryx also puts the 32px bird hard under the header's 8px padding, with the first icon 16px below it: it sat
- * cramped against the top of the window. The margins stand it on the title line, with the same room above it as the
- * main area leaves above a page, and keep the header as tall as the wide sidebar's (64px), so the icons under it do
- * not jump when the sidebar folds.
- */
-.shell-heading > :only-child {
-  translate: var(--spacing-0-5) 0;
-}
-
-/*
- * The rail itself is 8px wider than Astryx draws it (56px for 48px), so the 40px bird has 8px on each side where it
- * had 4px, and the icons under it a little more air too.
+ * The rail itself is 8px wider than Astryx draws it (56px for 48px), so the logo has room at its sides, and the icons
+ * under it a little more air too.
  */
 .astryx-side-nav:has(.shell-heading > :only-child) {
   width: calc(var(--spacing-12) + var(--spacing-2));
 }
 
+/*
+ * In the collapsed rail the heading link holds the 32px logo alone. Astryx puts it hard under the header's 8px
+ * padding, with the first icon 16px below it, cramped against the top of the window. The margins stand the letter on
+ * the title line, as every page's title stands, and keep the header as tall as the wide sidebar's (64px), so the
+ * icons under it do not jump when the sidebar folds.
+ */
 .shell-heading:has(> :only-child) {
-  margin-block: calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8)) var(--spacing-2);
+  margin-block: calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8) + var(--logo-sm-descent))
+    calc(var(--spacing-2) - var(--logo-sm-descent));
 }
 
 /*
@@ -734,8 +747,9 @@ button.shell-account:focus-visible {
 
 /*
  * The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. The
- * title sits on the bottom edge with the name's line height and bottom padding, so the two words share a baseline.
- * Its line box is 1.25 em, so the padding above gives tall glyphs (accented capitals, emoji) room inside its clip.
+ * title's box is trimmed to its capitals and its baseline, as the name's is, and stands the logo's descent up from the
+ * bottom edge, so the logo's letter, the name and the title share a baseline. Its padding keeps every glyph inside its
+ * clip: 8px above for tall ones (accented capitals, emoji) and the descent below for g, p and y.
  */
 .shell-phone-head {
   display: flex;
@@ -756,7 +770,8 @@ button.shell-account:focus-visible {
   font-weight: var(--quail-weight-title);
   line-height: var(--quail-brand-leading);
   letter-spacing: var(--quail-tracking-brand);
-  padding-block: var(--spacing-1) var(--spacing-0-5);
+  padding-block: var(--spacing-2) var(--logo-sm-descent);
+  text-box: trim-both cap alphabetic;
   color: var(--color-text-secondary);
 }
 
@@ -2381,7 +2396,7 @@ button.row-title:disabled {
 }
 
 /*
- * The pecking bird: while the conversation on screen works, the head (the sprite's rows 0 to 8) drops two art pixels
+ * Talk's pecking bird: while quail thinks or transcribes, the head (the sprite's rows 0 to 8) drops two art pixels
  * twice and rests, in whole jumps. The offset is in the SVG's own units, so it stays crisp at every bird size.
  */
 @keyframes quail-peck {
@@ -2402,12 +2417,43 @@ button.row-title:disabled {
   animation: quail-peck var(--quail-peck) steps(1) infinite;
 }
 
+/*
+ * The working logo: while the conversation on screen works, the topknot nods forward twice and rests, in the pecking
+ * bird's rhythm, turning on its root where it meets the letter (its box's bottom right corner).
+ */
+@keyframes quail-nod {
+  0%,
+  16%,
+  32%,
+  100% {
+    rotate: 0deg;
+  }
+
+  8%,
+  24% {
+    rotate: -10deg;
+  }
+}
+
+.logo-plume {
+  transform-box: fill-box;
+  transform-origin: 100% 100%;
+}
+
+.logo-working .logo-plume {
+  animation: quail-nod var(--quail-peck) ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-bird-hop .pixel-quail {
     animation: none;
   }
 
   .bird-pecking .sprite-head {
+    animation: none;
+  }
+
+  .logo-working .logo-plume {
     animation: none;
   }
 

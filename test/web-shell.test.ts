@@ -96,34 +96,38 @@ describe('the app shell', () => {
     }
   });
 
-  it('puts the bird and the name Quail in the sidebar heading, linking home', () => {
+  it('puts the logo and the name Quail in the sidebar heading, linking home', () => {
     const html = render({ current: 'home' });
-    expect(html.match(/class="pixel-sprite[ "]/g)).toHaveLength(1);
+    expect(html.match(/class="logo[ "]/g)).toHaveLength(1);
     const heading = html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
     expect(heading).toContain('href="/"');
-    expect(heading).toContain('pixel-sprite');
+    expect(heading).toContain('class="logo ');
     expect(heading).toContain('>Quail<');
     expect(html).not.toContain('>quail<');
   });
 
-  describe('the heading bird', () => {
-    /** The size class of the bird in the sidebar heading's link. */
-    const headingBird = (html: string) =>
+  describe('the heading logo', () => {
+    /** The size class of the logo in the sidebar heading's link. */
+    const headingLogo = (html: string) =>
       html
         .match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0]
-        .match(/class="pixel-sprite (bird-\w+)"/)?.[1];
+        .match(/class="logo (logo-\w+)"/)?.[1];
     const inMode = (mode: 'topbar' | 'drawer') =>
       renderToStaticMarkup(createElement(SideNavRenderContext, { value: mode }, createElement(ShellHeading, {})));
 
-    it('is 3x where the sidebar has room: the wide sidebar and the phone drawer', () => {
-      expect(headingBird(render({ current: 'home' }))).toBe('bird-md');
-      expect(headingBird(inMode('drawer'))).toBe('bird-md');
+    it('is 48px where the sidebar has room: the wide sidebar and the phone drawer', () => {
+      expect(headingLogo(render({ current: 'home' }))).toBe('logo-md');
+      expect(headingLogo(inMode('drawer'))).toBe('logo-md');
     });
 
-    it('stays 2x in the 48px rail and on the phone bar', () => {
+    it('is 32px in the 48px rail and on the phone bar', () => {
       stored({ 'quail.sidebar.collapsed': 'true' });
-      expect(headingBird(render({ current: 'home' }))).toBe('bird-sm');
-      expect(headingBird(inMode('topbar'))).toBe('bird-sm');
+      expect(headingLogo(render({ current: 'home' }))).toBe('logo-sm');
+      expect(headingLogo(inMode('topbar'))).toBe('logo-sm');
+    });
+
+    it("has taken the pixel bird's place", () => {
+      expect(render({ current: 'home' })).not.toContain('pixel-sprite');
     });
 
     it('has no egg beside it, open or collapsed', () => {
@@ -133,7 +137,7 @@ describe('the app shell', () => {
     });
   });
 
-  it('marks the heading so the stylesheet can set the name on the bird', () => {
+  it('marks the heading so the stylesheet can set the name beside the logo', () => {
     expect(render({ current: 'home' })).toMatch(/<a [^>]*class="astryx-side-nav-heading[^"]*\bshell-heading\b/);
   });
 
@@ -157,11 +161,11 @@ describe('the app shell', () => {
       expect(item.inner).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
     }
     expect(links(html).find((l) => l.current)?.href).toBe('/memory');
-    // The heading is the bird alone, linking home.
+    // The heading is the logo alone, linking home.
     const heading = html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
     expect(heading).toContain('aria-label="Quail"');
     expect(heading).toContain('href="/"');
-    expect(heading).toContain('pixel-sprite');
+    expect(heading).toContain('class="logo ');
     expect(heading).not.toContain('>Quail<');
     // Recent is a button that opens its conversations beside the rail.
     expect(html).toMatch(/<button[^>]*aria-label="Recent"/);

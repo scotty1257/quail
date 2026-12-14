@@ -11,6 +11,7 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
+import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
@@ -2095,10 +2096,8 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/height:\s*var\(--viewport-height,\s*100dvh\)/);
   });
 
-  it('centres the bird in the collapsed rail by its two empty right-hand columns, and only there', () => {
-    // The rail's heading link holds the bird alone; everywhere else it also holds the name.
-    const rule = CSS.match(/\.shell-heading > :only-child\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/translate:\s*var\(--spacing-0-5\) 0/);
+  it("leaves the collapsed rail's logo where Astryx centres it: its box is the drawing, with no empty columns", () => {
+    expect(CSS).not.toMatch(/\.shell-heading > :only-child\s*\{/);
   });
 
   it('rules a hairline above Recent with room on both sides, so it does not read as a fifth page', () => {
@@ -2198,10 +2197,11 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/border-inline-end:\s*1px solid var\(--color-border\)/);
   });
 
-  it("leaves room above the phone bar's title, so its clipping box does not shave accents or emoji", () => {
+  it("leaves room around the phone bar's trimmed title, so its clipping box does not shave accents, emoji or g", () => {
     const rule = CSS.match(/\.shell-title\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/overflow:\s*hidden/);
-    expect(rule).toMatch(/padding-block:\s*var\(--spacing-1\) var\(--spacing-0-5\)/);
+    expect(rule).toMatch(/text-box:\s*trim-both cap alphabetic/);
+    expect(rule).toMatch(/padding-block:\s*var\(--spacing-2\) var\(--logo-sm-descent\)/);
   });
 
   // Structural names the tests read (or that mark a part) and that need no rule of their own.
@@ -2819,14 +2819,29 @@ describe('the pixel art', () => {
   const box = (selector: string, scale: number) =>
     ['width', 'height'].map((side) => lengthPx(declared(selector, side), { 'quail-pixel': scale }));
 
-  it('draws the small bird 3x in the sidebar heading and 2x in the rail, in whole pixels, and nowhere larger', () => {
-    expect(pixel('.bird-md')).toBe(3);
+  it("draws Talk's small bird 2x, in whole pixels, and no larger: the sidebar draws the logo", () => {
     expect(pixel('.bird-sm')).toBe(2);
-    // The start screens and the sign-in card draw the larger quail (test/web-art.test.ts); no rule is left for a 6x bird.
+    // The start screens and the sign-in card draw the larger quail (test/web-art.test.ts); no rule is left for a 3x
+    // or 6x bird.
+    expect(declared('.bird-md', '--quail-pixel')).toBeUndefined();
     expect(declared('.bird-lg', '--quail-pixel')).toBeUndefined();
     expect(declared('.egg-lg', '--quail-pixel')).toBeUndefined();
-    expect(box('.pixel-sprite', pixel('.bird-md'))).toEqual([60, 48]);
     expect(box('.pixel-sprite', pixel('.bird-sm'))).toEqual([40, 32]);
+  });
+
+  it('sizes the logo by its height, 48px in the sidebar heading and 32px in the rail and the phone bar', () => {
+    expect(lengthPx(declared('.logo-md', '--logo-size'))).toBe(48);
+    expect(lengthPx(declared('.logo-sm', '--logo-size'))).toBe(32);
+    expect(declared('.logo', 'block-size')).toBe('var(--logo-size)');
+    // The width keeps the drawing's frame (web/src/logo.ts).
+    expect(declared('.logo', 'inline-size')).toBe(`calc(var(--logo-size) * ${LOGO_WIDTH} / ${LOGO_HEIGHT})`);
+    expect(declared('.logo', 'flex')).toBe('none');
+  });
+
+  it("knows how far the 32px logo's tail hangs below the letter's baseline", () => {
+    expect(declared(':root', '--logo-sm-descent')).toBe(
+      `calc(var(--spacing-8) * ${LOGO_HEIGHT - LOGO_BASELINE} / ${LOGO_HEIGHT})`,
+    );
   });
 
   it("draws the sign-in card's egg at the large quail's own pixel size, standing on the same line beside it", () => {
@@ -2880,18 +2895,25 @@ describe('the pixel art', () => {
     expect(declared('.chat-facts', 'color')).toBe('var(--color-text-secondary)');
   });
 
-  it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
+  it("gives the 48px logo room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });
 
-  it("stands the phone bar's name on the belly line of its 2x bird, one art pixel up", () => {
-    expect(lengthPx(declared('.shell-heading > :nth-child(2)', 'padding-block-end'))).toBe(pixel('.bird-sm'));
+  it("stands the phone bar's name and title on the 32px logo's baseline, the logo's descent up", () => {
+    expect(declared('.shell-heading > :nth-child(2)', 'padding-block-end')).toBe('var(--logo-sm-descent)');
+    expect(declared('.shell-title', 'padding-block')).toBe('var(--spacing-2) var(--logo-sm-descent)');
+    // Each box is trimmed to its capitals and its baseline, so the padding is measured from the baseline itself.
+    for (const selector of ['.shell-heading > :nth-child(2) span', '.shell-title'])
+      expect(declared(selector, 'text-box'), selector).toBe('trim-both cap alphabetic');
+    // The heading and the bar's title both stand on the bar's bottom edge.
+    expect(declared('.shell-heading', 'align-items')).toBe('flex-end');
+    expect(declared('.shell-phone-head', 'align-items')).toBe('flex-end');
   });
 });
 
 describe('the title line', () => {
   const SHELL = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
-  const name = '.shell-heading:has(.bird-md) > :nth-child(2)';
+  const name = '.shell-heading:has(.logo-md) > :nth-child(2)';
 
   it('is one token, 48px under the top of the window, named once', () => {
     expect(lengthPx(declared(':root', '--quail-title-line'))).toBe(48);
@@ -2904,7 +2926,13 @@ describe('the title line', () => {
     expect(declared(name, 'justify-content')).toBe('flex-end');
     expect(lengthPx(declared(name, 'padding-block-end'))).toBe(0);
     // Trimmed to its capitals and its baseline, the text's box ends on the baseline whatever the font's metrics.
-    expect(declared(`${name} span`, 'text-box')).toBe('trim-both cap alphabetic');
+    expect(declared('.shell-heading > :nth-child(2) span', 'text-box')).toBe('trim-both cap alphabetic');
+  });
+
+  it("stands the 48px logo's letter on it beside the name: the logo starts on the header's 8px padding too", () => {
+    const line = lengthPx(declared(':root', '--quail-title-line'));
+    const logo = lengthPx(declared('.logo-md', '--logo-size'));
+    expect(tokenPx('spacing-2') + (logo * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(line, 1);
   });
 
   it("stands every page's title on it: the head ends on the line under the main area's 16px padding", () => {
@@ -2937,26 +2965,34 @@ describe('the title line', () => {
     expect(declared('.page-frame', 'width')).toBeUndefined();
   });
 
-  it("is the line the corner egg and the collapsed rail's bird stand on too", () => {
+  it("is the line the corner egg and the letter of the collapsed rail's logo stand on too", () => {
     const line = lengthPx(declared(':root', '--quail-title-line'));
     const pixel = lengthPx(declared('.egg-sm', '--quail-pixel'));
     // The egg hangs from the main area's 16px padding and is 32px tall.
     expect(tokenPx('spacing-4') + 16 * pixel).toBe(line);
-    // The rail's 32px bird is pushed down from the header's 8px padding to end on the line, with 8px under it.
-    expect(declared('.shell-heading:has(> :only-child)', 'margin-block')).toBe(
-      'calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8)) var(--spacing-2)',
+    // The rail's 32px logo is pushed down from the header's 8px padding until its letter's baseline is on the line,
+    // and the margin under it keeps the header 64px tall, as the wide sidebar's is.
+    expect(declared('.shell-heading:has(> :only-child)', 'margin-block')?.replace(/\s+/g, ' ')).toBe(
+      'calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8) + var(--logo-sm-descent)) ' +
+        'calc(var(--spacing-2) - var(--logo-sm-descent))',
     );
-    expect(tokenPx('spacing-8')).toBe(16 * pixel);
+    const logo = lengthPx(declared('.logo-sm', '--logo-size'));
+    const descent = (logo * (LOGO_HEIGHT - LOGO_BASELINE)) / LOGO_HEIGHT;
+    const top = line - tokenPx('spacing-2') - logo + descent;
+    expect(tokenPx('spacing-2') + top + logo - descent).toBeCloseTo(line, 6);
+    expect(tokenPx('spacing-2') + top + logo + (tokenPx('spacing-2') - descent) + tokenPx('spacing-2')).toBeCloseTo(
+      64,
+      6,
+    );
   });
 
-  it('gives the collapsed rail 8px more width, so the bird has room at its sides', () => {
+  it('gives the collapsed rail 8px more width, so the logo has room at its sides', () => {
     expect(declared('.astryx-side-nav:has(.shell-heading > :only-child)', 'width')).toBe(
       'calc(var(--spacing-12) + var(--spacing-2))',
     );
-    // Astryx's own rail is --spacing-12 wide; the 40px bird had 4px a side in it.
-    expect(tokenPx('spacing-12') + tokenPx('spacing-2') - 20 * lengthPx(declared('.bird-sm', '--quail-pixel'))).toBe(
-      16,
-    );
+    // Astryx's own rail is --spacing-12 wide; the 32px logo is about 28.5px wide, with 13px or more a side in this one.
+    const logo = lengthPx(declared('.logo-sm', '--logo-size'));
+    expect((tokenPx('spacing-12') + tokenPx('spacing-2') - (logo * LOGO_WIDTH) / LOGO_HEIGHT) / 2).toBeGreaterThan(13);
     expect(declared('button.shell-recent', 'align-self')).toBe('center');
   });
 });

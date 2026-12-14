@@ -37,7 +37,7 @@ details live in the page each section links to.
 | `npm run deploy:logs` | Follows the deployed server's output. |
 | `npm run deploy:doctor` | Runs `quail doctor` inside the deployed machine. |
 | `npm run deploy:enroll` | Prints a one-time link to enrol a device's passkey on the deployed site. |
-| `npm run icon` | Redraws `web/icon.svg` from the quail sprite in `src/art`. |
+| `npm run icon` | Redraws `web/icon.svg`, the favicon the Mac app's icon is also drawn from, from the logo in `web/src/logo.ts`. |
 | `npm run parity` | Regenerates `docs/parity/` (see [architecture.md](architecture.md)). |
 
 Arguments after `--` go to the script, as in `npm run build:all -- --check`.

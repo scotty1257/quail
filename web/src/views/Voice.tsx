@@ -132,7 +132,7 @@ export function TalkStatus({
   if (phase === 'off') return null;
   const body = (
     <>
-      <Bird size="sm" pecking={phase === 'thinking' || phase === 'transcribing'} />
+      <Bird pecking={phase === 'thinking' || phase === 'transcribing'} />
       <span className="talk-words">{TALK_LABEL[phase]}</span>
       {phase === 'listening' && <LevelBars level={level} />}
     </>
@@ -155,7 +155,7 @@ export function TalkStatus({
 export function ReadingAloud({ onStop }: { onStop: () => void }): ReactNode {
   return (
     <button type="button" className="talk-status talk-speaking pix-m" onClick={onStop}>
-      <Bird size="sm" />
+      <Bird />
       <span className="talk-words">Reading the answer aloud. Tap or press Escape to stop</span>
     </button>
   );

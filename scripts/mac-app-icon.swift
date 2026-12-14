@@ -1,18 +1,23 @@
-// Draws Quail.app's icon into an .iconset folder: `swift scripts/mac-app-icon.swift <out.iconset>`, then
-// `iconutil -c icns <out.iconset>`. scripts/build-mac-app.mjs runs both, so no binary icon lives in the repo.
+// Draws Quail.app's icon into an .iconset folder: `swift scripts/mac-app-icon.swift <icon.svg> <out.iconset>`, then
+// `iconutil -c icns <out.iconset>`. scripts/mac-icon.mjs runs both for the desktop builds, so no binary icon lives in
+// the repo.
 //
-// The drawing is original (SF Symbols may not be used in app icons): a round quail with its curled topknot, on the
-// macOS icon grid (a 1024 canvas with an 824-point rounded square, so it sits with other apps in the Dock).
+// The drawing is quail's logo (web/src/logo.ts), read back out of the favicon's path data, so the Dock and the browser
+// tab show the same mark: the letter in the page's light ink on its dark background, on the macOS icon grid (a 1024
+// canvas with an 824-point rounded square, so it sits with other apps in the Dock).
 
 import AppKit
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: swift scripts/mac-app-icon.swift <out.iconset>\n".utf8))
+guard arguments.count == 3 else {
+    FileHandle.standardError.write(Data("usage: swift scripts/mac-app-icon.swift <icon.svg> <out.iconset>\n".utf8))
     exit(2)
 }
-let output = URL(fileURLWithPath: arguments[1], isDirectory: true)
-try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("mac-app-icon: \(message)\n".utf8))
+    exit(1)
+}
 
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(
@@ -20,9 +25,65 @@ func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
         blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
 }
 
+/// The `d` of every <path> in the SVG: the logo's parts, in its own frame with y downwards.
+func pathData(_ svg: String) -> [String] {
+    let regex = try! NSRegularExpression(pattern: #"<path[^>]*\sd="([^"]+)""#)
+    let range = NSRange(svg.startIndex..., in: svg)
+    return regex.matches(in: svg, range: range).compactMap { match in
+        Range(match.range(at: 1), in: svg).map { String(svg[$0]) }
+    }
+}
+
+/// One path's data as a Bezier path, still y downwards. The favicon uses only absolute M, L, Q, C and Z
+/// (test/web-logo.test.ts holds it to that), so anything else stops the build rather than drawing a broken icon.
+func bezier(_ d: String) -> NSBezierPath {
+    let path = NSBezierPath()
+    let scanner = Scanner(string: d)
+    scanner.charactersToBeSkipped = CharacterSet(charactersIn: " ,\n")
+    var command: Character = "M"
+    func number() -> CGFloat {
+        guard let value = scanner.scanDouble() else { fail("expected a number at \(scanner.currentIndex) in \(d)") }
+        return CGFloat(value)
+    }
+    func point() -> NSPoint { NSPoint(x: number(), y: number()) }
+    while !scanner.isAtEnd {
+        let before = scanner.currentIndex
+        if let next = scanner.scanCharacter(), next.isLetter {
+            command = next
+        } else {
+            scanner.currentIndex = before
+        }
+        switch command {
+        case "M":
+            path.move(to: point())
+            command = "L"  // Further pairs after a move are lines, as SVG reads them.
+        case "L":
+            path.line(to: point())
+        case "C":
+            let (c1, c2, end) = (point(), point(), point())
+            path.curve(to: end, controlPoint1: c1, controlPoint2: c2)
+        case "Q":
+            // A quadratic as the cubic that draws the same curve: each control point two thirds of the way to it.
+            let (control, end) = (point(), point())
+            let start = path.currentPoint
+            func toward(_ from: NSPoint) -> NSPoint {
+                NSPoint(x: from.x + 2 / 3 * (control.x - from.x), y: from.y + 2 / 3 * (control.y - from.y))
+            }
+            path.curve(to: end, controlPoint1: toward(start), controlPoint2: toward(end))
+        case "Z":
+            path.close()
+            command = "?"  // Z takes no numbers: one after it is malformed, not a repeat.
+        default:
+            fail("cannot read the path data at \(scanner.currentIndex.utf16Offset(in: d)) in \(d)")
+        }
+    }
+    return path
+}
+
 /// Draws the icon in a 1024-point space; the caller scales the context to the target size.
-func drawIcon() {
-    // The tile: a warm dusk gradient on the standard rounded square, with a soft drop shadow.
+func drawIcon(_ logo: [NSBezierPath]) {
+    // The tile: the page's dark background, a shade lighter at the top, on the standard rounded square with a soft
+    // drop shadow.
     let tile = NSRect(x: 100, y: 100, width: 824, height: 824)
     let tilePath = NSBezierPath(roundedRect: tile, xRadius: 185, yRadius: 185)
     NSGraphicsContext.saveGraphicsState()
@@ -31,91 +92,27 @@ func drawIcon() {
     shadow.shadowBlurRadius = 24
     shadow.shadowOffset = NSSize(width: 0, height: -10)
     shadow.set()
-    color(0x2b3a55).setFill()
+    color(0x1a1815).setFill()
     tilePath.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(colors: [color(0xf6c177), color(0xe07a5f), color(0x3d405b)])?.draw(in: tilePath, angle: -90)
+    NSGradient(starting: color(0x2c2823), ending: color(0x1a1815))?.draw(in: tilePath, angle: -90)
 
-    // Ground line the bird stands on.
-    color(0x2b2d42, 0.35).setFill()
-    NSBezierPath(ovalIn: NSRect(x: 270, y: 228, width: 500, height: 60)).fill()
-
-    let ink = color(0x3b2f2f)
-    let body = color(0x6b4f3f)
-    let cream = color(0xf4e9d8)
-
-    // Body: a plump oval, darker back.
-    let bodyRect = NSRect(x: 250, y: 260, width: 500, height: 380)
-    body.setFill()
-    NSBezierPath(ovalIn: bodyRect).fill()
-
-    // Wing: a darker teardrop on the back, behind the breast.
-    let wing = NSBezierPath()
-    wing.move(to: NSPoint(x: 270, y: 500))
-    wing.curve(to: NSPoint(x: 470, y: 420), controlPoint1: NSPoint(x: 330, y: 360), controlPoint2: NSPoint(x: 450, y: 350))
-    wing.curve(to: NSPoint(x: 280, y: 470), controlPoint1: NSPoint(x: 440, y: 470), controlPoint2: NSPoint(x: 330, y: 520))
-    color(0x4a3a30).setFill()
-    wing.fill()
-
-    // Breast: a cream oval with scaled speckles, the quail's spotted front.
-    let breast = NSRect(x: 420, y: 280, width: 300, height: 280)
-    cream.setFill()
-    NSBezierPath(ovalIn: breast).fill()
-    ink.withAlphaComponent(0.55).setFill()
-    for (x, y) in [(500, 470), (560, 430), (620, 470), (520, 370), (590, 340), (650, 395), (470, 410)] {
-        NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 26, height: 18)).fill()
-    }
-
-    // Head.
-    let head = NSRect(x: 560, y: 560, width: 200, height: 190)
-    body.setFill()
-    NSBezierPath(ovalIn: head).fill()
-
-    // Face: the cream cheek stripe.
-    let cheek = NSBezierPath()
-    cheek.move(to: NSPoint(x: 640, y: 600))
-    cheek.curve(to: NSPoint(x: 752, y: 640), controlPoint1: NSPoint(x: 690, y: 585), controlPoint2: NSPoint(x: 735, y: 600))
-    cheek.curve(to: NSPoint(x: 640, y: 600), controlPoint1: NSPoint(x: 720, y: 630), controlPoint2: NSPoint(x: 680, y: 625))
-    cream.setFill()
-    cheek.fill()
-
-    // Topknot: the curled plume that makes it a quail, leaning forward over the beak.
-    let plume = NSBezierPath()
-    plume.move(to: NSPoint(x: 655, y: 735))
-    plume.curve(to: NSPoint(x: 760, y: 845), controlPoint1: NSPoint(x: 640, y: 800), controlPoint2: NSPoint(x: 690, y: 860))
-    plume.curve(to: NSPoint(x: 790, y: 790), controlPoint1: NSPoint(x: 805, y: 835), controlPoint2: NSPoint(x: 810, y: 800))
-    plume.curve(to: NSPoint(x: 680, y: 742), controlPoint1: NSPoint(x: 760, y: 815), controlPoint2: NSPoint(x: 700, y: 800))
-    plume.close()
-    ink.setFill()
-    plume.fill()
-
-    // Beak and eye.
-    let beak = NSBezierPath()
-    beak.move(to: NSPoint(x: 752, y: 668))
-    beak.line(to: NSPoint(x: 800, y: 650))
-    beak.line(to: NSPoint(x: 748, y: 636))
-    beak.close()
-    ink.setFill()
-    beak.fill()
-    NSBezierPath(ovalIn: NSRect(x: 690, y: 665, width: 26, height: 26)).fill()
-    cream.setFill()
-    NSBezierPath(ovalIn: NSRect(x: 699, y: 677, width: 8, height: 8)).fill()
-
-    // Legs.
-    ink.setStroke()
-    for x in [440.0, 520.0] {
-        let leg = NSBezierPath()
-        leg.lineWidth = 14
-        leg.lineCapStyle = .round
-        leg.move(to: NSPoint(x: x, y: 290))
-        leg.line(to: NSPoint(x: x - 10, y: 252))
-        leg.line(to: NSPoint(x: x + 22, y: 252))
-        leg.stroke()
+    // The logo, centred on the tile at 560 points tall, flipped from the SVG's y-down frame into AppKit's y-up one.
+    let bounds = logo.reduce(NSRect.null) { $0.union($1.bounds) }
+    let scale = 560 / bounds.height
+    var place = AffineTransform(translationByX: 512, byY: 512)
+    place.scale(x: scale, y: -scale)
+    place.translate(x: -bounds.midX, y: -bounds.midY)
+    color(0xece7df).setFill()
+    for part in logo {
+        let drawn = part.copy() as! NSBezierPath
+        drawn.transform(using: place)
+        drawn.fill()
     }
 }
 
 /// One PNG of the icon at `pixels` square.
-func render(pixels: Int) throws -> Data {
+func render(_ logo: [NSBezierPath], pixels: Int) throws -> Data {
     guard
         let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
@@ -127,14 +124,21 @@ func render(pixels: Int) throws -> Data {
     context.imageInterpolation = .high
     let scale = CGFloat(pixels) / 1024
     context.cgContext.scaleBy(x: scale, y: scale)
-    drawIcon()
+    drawIcon(logo)
     NSGraphicsContext.restoreGraphicsState()
     guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
     return png
 }
 
+guard let svg = try? String(contentsOfFile: arguments[1], encoding: .utf8) else { fail("cannot read \(arguments[1])") }
+let logo = pathData(svg).map(bezier)
+if logo.isEmpty { fail("\(arguments[1]) has no paths to draw") }
+
+let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
+try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
 // The sizes iconutil expects in an .iconset.
 for points in [16, 32, 128, 256, 512] {
-    try render(pixels: points).write(to: output.appendingPathComponent("icon_\(points)x\(points).png"))
-    try render(pixels: points * 2).write(to: output.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
+    try render(logo, pixels: points).write(to: output.appendingPathComponent("icon_\(points)x\(points).png"))
+    try render(logo, pixels: points * 2).write(to: output.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
 }

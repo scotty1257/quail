@@ -4,18 +4,13 @@ import { Egg } from '../pixel/Egg';
 import { Sprite } from '../pixel/Sprite';
 
 /**
- * The bird's sizes, as multiples of its 20 by 16 art grid: sm is 2x (40 by 32 px, the collapsed rail and the phone
- * bar), md 3x (60 by 48, the sidebar heading). Anywhere larger draws the quail made for that size (pixel/quail.ts).
+ * The small pixel quail of Talk, 2x its 20 by 16 art grid (40 by 32 px), so its edges stay hard. Anywhere larger draws
+ * the quail made for that size (pixel/quail.ts); the sidebar draws the logo (Logo.tsx). It is decoration, so it is
+ * hidden from screen readers. Its size lives in the Frame section of app.css. With `pecking` the head bobs, to show
+ * the conversation is working.
  */
-export type BirdSize = 'sm' | 'md';
-
-/**
- * The small pixel quail at one of two whole-multiple sizes, so its edges stay hard. It is decoration (the name next to it
- * says what it is), so it is hidden from screen readers. The sizes live in the Frame section of app.css. With
- * `pecking` the head bobs, to show the conversation on screen is working.
- */
-export function Bird({ size = 'sm', pecking = false }: { size?: BirdSize; pecking?: boolean }): ReactNode {
-  return <Sprite className={pecking ? `bird-${size} bird-pecking` : `bird-${size}`} />;
+export function Bird({ pecking = false }: { pecking?: boolean }): ReactNode {
+  return <Sprite className={pecking ? 'bird-sm bird-pecking' : 'bird-sm'} />;
 }
 
 /**

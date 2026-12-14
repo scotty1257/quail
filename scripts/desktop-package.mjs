@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { drawMacIcon } from './mac-icon.mjs';
 import { productionPackageDirs } from './production-deps.mjs';
 
 /** The keychain identity a build signs with when it exists; docs/desktop/app.md says how to make it. */
@@ -24,6 +25,9 @@ export const MARKDOWN_TYPE = 'net.daringfireball.markdown';
 
 /** The main process, as the app's package.json names it. */
 const MAIN = 'dist/desktop-main.mjs';
+
+/** Where the build draws the app's icon (scripts/mac-icon.mjs) before the packager copies it into the bundle. */
+export const APP_ICON = 'dist/Quail.icns';
 
 /**
  * What the app runs from dist/: the main process, the preload, the engine, the CAD reader's worker, the screen
@@ -114,7 +118,8 @@ export function signingOptionsFor(file) {
  * Signing never validates the identity, since a self-signed certificate is "not trusted" and osx-sign would skip it,
  * and a signing failure stops the build instead of leaving an app macOS would treat as new. No hardened runtime
  * (Apple Events would then need an entitlement) and no timestamp (it needs Apple's server and isn't needed here).
- * With no identity the app is signed ad hoc.
+ * With no identity the app is signed ad hoc. The icon is quail's logo, which main draws to APP_ICON first; without
+ * one the Dock would show Electron's own.
  */
 export function packagerOptions({ repo, out, identity }) {
   const pkg = readJson(join(repo, 'package.json'));
@@ -127,6 +132,7 @@ export function packagerOptions({ repo, out, identity }) {
     electronVersion: readJson(join(repo, 'node_modules', 'electron', 'package.json')).version,
     platform: 'darwin',
     arch: 'arm64',
+    icon: join(repo, APP_ICON),
     asar: false,
     prune: false,
     overwrite: true,
@@ -244,6 +250,8 @@ async function main() {
         '(docs/desktop/app.md, "The signing certificate"), then run npm run desktop:app again.',
     );
   }
+
+  drawMacIcon(repo, join(repo, APP_ICON));
 
   // The packager refuses an output folder that holds the app's own files, so it writes beside them and the result
   // is moved into place. A rename keeps the signature intact.

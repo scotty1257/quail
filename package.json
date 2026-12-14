@@ -26,7 +26,7 @@
     "deploy:logs": "fly logs",
     "deploy:doctor": "fly ssh console --user quail -C \"node /app/dist/quail.js doctor\"",
     "deploy:enroll": "fly ssh console --user quail -C \"node /app/dist/quail.js web enroll\"",
-    "icon": "UPDATE_ICON=1 vitest run test/web-pixel.test.ts",
+    "icon": "UPDATE_ICON=1 vitest run test/web-logo.test.ts",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",
     "prepack": "npm run build"
   },

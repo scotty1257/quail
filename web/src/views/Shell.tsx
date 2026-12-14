@@ -32,7 +32,7 @@ import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, g
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
-import { Bird, type BirdSize } from './Bird';
+import { Logo, type LogoSize } from './Logo';
 import { RisingBanner } from './page';
 
 /**
@@ -51,23 +51,23 @@ const NAV: [Route['page'], string, LucideIcon][] = [
 const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], LucideIcon> = { settings: Settings, health: Activity };
 
 /**
- * The heading bird's size: 3x where the sidebar has room (the wide sidebar and the phone's drawer), 2x in the 48px
- * rail, where a 60px bird would not fit, and on the phone's top bar, which stays one slim row.
+ * The heading logo's size: 48px where the sidebar has room (the wide sidebar and the phone's drawer), 32px in the
+ * 48px rail and on the phone's top bar, which stays one slim row.
  */
-const headingBirdSize = (mode: SideNavRenderMode, collapsed: boolean): BirdSize =>
+const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize =>
   collapsed || mode === 'topbar' ? 'sm' : 'md';
 
 /**
- * The sidebar's heading: the bird and the name, linking home. SideNav draws its header in three places (the wide
+ * The sidebar's heading: the logo and the name, linking home. SideNav draws its header in three places (the wide
  * sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
  * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
- * In the collapsed rail Astryx shows the bird alone, still linking home, with the name as its label. While `working`
- * (the open conversation is busy) the bird pecks.
+ * In the collapsed rail Astryx shows the logo alone, still linking home, with the name as its label. While `working`
+ * (the open conversation is busy) the logo's topknot nods.
  */
 export function ShellHeading({ title, working = false }: { title?: string; working?: boolean }): ReactNode {
   const mode = useSideNavRenderMode();
-  const bird = <Bird size={headingBirdSize(mode, useSideNavCollapse().isCollapsed)} pecking={working} />;
-  const heading = <SideNavHeading heading="Quail" headingHref="/" icon={bird} className="shell-heading" />;
+  const logo = <Logo size={headingLogoSize(mode, useSideNavCollapse().isCollapsed)} working={working} />;
+  const heading = <SideNavHeading heading="Quail" headingHref="/" icon={logo} className="shell-heading" />;
   if (mode !== 'topbar' || !title) return heading;
   return (
     <div className="shell-phone-head">
@@ -319,7 +319,7 @@ export function Shell({
   currentId?: string;
   /** The open conversation's title, shown in the top bar on a phone. */
   title?: string;
-  /** The open conversation is busy: the heading's bird pecks. */
+  /** The open conversation is busy: the heading logo's topknot nods. */
   working?: boolean;
   children: ReactNode;
 }): ReactNode {

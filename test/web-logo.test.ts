@@ -1,0 +1,87 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { drawMacIcon, ICON_SOURCE } from '../scripts/mac-icon.mjs';
+import { LOGO, LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, logoIconSvg, logoPaths } from '../web/src/logo';
+import { Logo } from '../web/src/views/Logo';
+
+const ROOT = join(__dirname, '..');
+const ICON_PATH = join(ROOT, 'web', 'icon.svg');
+const ASTRYX = readFileSync(join(ROOT, 'web', 'src', 'astryx.css'), 'utf8');
+
+/** A token's dark value, from its light-dark() pair in astryx.css. */
+const darkValue = (token: string) => ASTRYX.match(new RegExp(`--${token}:\\s*light-dark\\(#\\w+,\\s*(#\\w+)\\)`))?.[1];
+
+/** The favicon's tile and ink: the dark page's background and text. */
+const ICON_TILE = '#1a1815';
+const ICON_INK = '#ece7df';
+
+/** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from logo.ts before the comparison. */
+if (process.env.UPDATE_ICON === '1') writeFileSync(ICON_PATH, logoIconSvg(ICON_INK, ICON_TILE));
+
+describe('the logo', () => {
+  it('is drawn in the colour of the text around it and hidden from screen readers, every part in its frame', () => {
+    const html = renderToStaticMarkup(createElement(Logo, { size: 'md' }));
+    expect(html).toMatch(
+      new RegExp(
+        `^<svg class="logo logo-md" viewBox="0 0 ${LOGO_WIDTH} ${LOGO_HEIGHT}" fill="currentColor" ` +
+          'aria-hidden="true" focusable="false">',
+      ),
+    );
+    expect([...html.matchAll(/ d="([^"]+)"/g)].map((m) => m[1])).toEqual(logoPaths());
+    // No part brings a colour of its own, so the theme's text colour draws all of it.
+    expect(html).not.toMatch(/<path[^>]*fill=/);
+  });
+
+  it('marks the topknot, and nods it only while working', () => {
+    const still = renderToStaticMarkup(createElement(Logo, { size: 'sm' }));
+    expect(still).toContain(`<path class="logo-plume" d="${LOGO.plume}">`);
+    expect(still).toContain('class="logo logo-sm"');
+    expect(renderToStaticMarkup(createElement(Logo, { size: 'sm', working: true }))).toContain(
+      'class="logo logo-sm logo-working"',
+    );
+  });
+
+  it("stands the letter's baseline 40px down a 48px logo, so beside the name it is on the title line", () => {
+    expect((48 * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(40, 1);
+    // The letter's tail hangs below the baseline; the topknot and the letter's top are above it.
+    expect(LOGO_BASELINE).toBeLessThan(LOGO_HEIGHT);
+  });
+});
+
+describe('the favicon', () => {
+  it("is the logo in the dark page's text colour on its background, as the manifest's colours are", () => {
+    expect(readFileSync(ICON_PATH, 'utf8')).toBe(logoIconSvg(ICON_INK, ICON_TILE));
+    expect(darkValue('color-background-body')).toBe(ICON_TILE);
+    expect(darkValue('color-text-primary')).toBe(ICON_INK);
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'web', 'manifest.webmanifest'), 'utf8'));
+    expect(manifest.theme_color).toBe(ICON_TILE);
+    expect(manifest.background_color).toBe(ICON_TILE);
+    expect(manifest.icons).toEqual([{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }]);
+  });
+
+  it('carries the logo in absolute M, L, Q, C and Z alone, the commands the Mac icon script reads', () => {
+    const paths = [...readFileSync(join(ROOT, ICON_SOURCE), 'utf8').matchAll(/<path[^>]*\sd="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(paths).toEqual(logoPaths());
+    for (const d of paths) expect(d).toMatch(/^M[\d .MLQCZ-]+$/);
+  });
+});
+
+describe('the Mac app icon', () => {
+  // swift and iconutil come with macOS; the Linux CI runner has neither.
+  it.runIf(process.platform === 'darwin')(
+    'is drawn from the favicon into an .icns',
+    () => {
+      const out = join(mkdtempSync(join(tmpdir(), 'quail-icon-')), 'Quail.icns');
+      drawMacIcon(ROOT, out);
+      expect(readFileSync(out).subarray(0, 4).toString('latin1')).toBe('icns');
+    },
+    60_000,
+  );
+});

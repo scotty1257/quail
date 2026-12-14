@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,15 +14,9 @@ import { frameAt, frameSubscriber, subscribeFrame, subscribeReduced } from '../w
 import { QUAIL_DARK, QUAIL_LIGHT, shades } from '../web/src/pixel/quail';
 import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
-import { iconSvg } from '../web/src/pixel/svg';
 import { Twinkle } from '../web/src/pixel/Twinkle';
 import { applyFrame, emptyConversation, isWorking } from '../web/src/store';
 import { BirdAndEgg, ChatCorner } from '../web/src/views/Bird';
-
-const ICON_PATH = join(__dirname, '..', 'web', 'icon.svg');
-const ICON_BACKGROUND = '#1a1815';
-/** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from the art module before the comparison. */
-if (process.env.UPDATE_ICON === '1') writeFileSync(ICON_PATH, iconSvg(FEATHERS_DARK, ICON_BACKGROUND));
 
 /** Every .tsx file under `dir`. */
 const files = (dir: string): string[] =>
@@ -239,13 +233,6 @@ describe('the pixel components', () => {
     );
     expect(html(createElement(FlowSpinner, { frame: SPINNER.length }))).toContain(`>${SPINNER[0]}<`);
   });
-
-  it('the app icon is the sprite on the page background', () => {
-    expect(readFileSync(ICON_PATH, 'utf8')).toBe(iconSvg(FEATHERS_DARK, ICON_BACKGROUND));
-    const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'web', 'manifest.webmanifest'), 'utf8'));
-    expect(manifest.theme_color).toBe(ICON_BACKGROUND);
-    expect(manifest.background_color).toBe(ICON_BACKGROUND);
-  });
 });
 
 describe('the page clock', () => {
@@ -334,12 +321,12 @@ describe('the page clock', () => {
   });
 });
 
-describe('the pecking bird', () => {
-  it('pecks only while the conversation on screen works', async () => {
+describe('working', () => {
+  it("nods the heading logo's topknot only while the conversation on screen works", async () => {
     const { ShellHeading } = await import('../web/src/views/Shell');
-    expect(html(createElement(ShellHeading, { working: true }))).toContain('bird-pecking');
-    expect(html(createElement(ShellHeading, { working: false }))).not.toContain('bird-pecking');
-    expect(html(createElement(ShellHeading, {}))).not.toContain('bird-pecking');
+    expect(html(createElement(ShellHeading, { working: true }))).toContain('logo-working');
+    expect(html(createElement(ShellHeading, { working: false }))).not.toContain('logo-working');
+    expect(html(createElement(ShellHeading, {}))).not.toContain('logo-working');
   });
 
   it('counts a turn as working only while no approval waits on the owner', () => {

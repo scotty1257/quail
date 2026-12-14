@@ -24,6 +24,7 @@ type Options = {
   appBundleId: string;
   platform: string;
   arch: string;
+  icon: string;
   asar: boolean;
   prune: boolean;
   dir: string;
@@ -54,6 +55,10 @@ describe('packagerOptions', () => {
       dir: ROOT,
       out: '/tmp/quail-out',
     });
+  });
+
+  it("takes quail's logo for its icon, drawn into dist/ before packaging, so the Dock does not show Electron's", () => {
+    expect(options(LOCAL_IDENTITY).icon).toBe(join(ROOT, 'dist', 'Quail.icns'));
   });
 
   it('carries the Reminders and microphone usage strings, and no camera or speech-recognition string', () => {
