@@ -41,8 +41,18 @@ function imageFor(spots: number, theme: 'dark' | 'light'): ImageData {
 export type EggMode = 'still' | 'busy';
 
 /**
+ * How many speckles an egg shows. A still egg, and any egg under reduced motion, shows them all; a busy egg counts
+ * from `start`, the frame it mounted on, so every turn's egg begins bare and the speckles and the CSS wobble (also
+ * counted from mount) keep step.
+ */
+export function speckleFor(busy: boolean, reduced: boolean, frame: number, start: number): number {
+  if (!busy || reduced) return SPOT_COUNT;
+  return speckleCount(Math.max(0, frame - start));
+}
+
+/**
  * The speckled quail egg on a canvas of its own 14 by 16 pixels; `className` picks the size the stylesheet draws it
- * at (see BirdAndEgg). It is still everywhere but the busy line, where it starts bare and gains a speckle every
+ * at (see BirdAndEgg). It is still everywhere but the busy line, where it starts bare when it appears and gains a speckle every
  * SPECKLE_TICK_MS; under reduced motion that egg shows every speckle, as a still one does. It is decoration, so it is
  * hidden from screen readers.
  */
@@ -51,7 +61,9 @@ export function Egg({ className, mode = 'still' }: { className: string; mode?: E
   const busy = mode === 'busy';
   const frame = useFrame(SPECKLE_TICK_MS, busy);
   const reduced = useReducedMotion();
-  const spots = busy && !reduced ? speckleCount(frame) : SPOT_COUNT;
+  // The page's clock started long before this egg did; count from the frame it mounted on.
+  const start = useRef(frame).current;
+  const spots = speckleFor(busy, reduced, frame, start);
   const canvas = useRef<HTMLCanvasElement>(null);
   // Drawn before paint, so a newly shown egg never flashes as an empty box for a frame.
   useLayoutEffect(() => {

@@ -2150,24 +2150,31 @@ describe('the shimmer and the busy egg', () => {
 });
 
 describe("the map's marks", () => {
-  it.each(THEMES)('reads every mark at 3:1 or more on the map and the legend in the %s theme', (theme) => {
-    const land = mapLand(theme);
-    const surface = token('color-background-surface')[theme];
-    const marks: Record<string, string> = {
-      route: token('color-accent')[theme],
-      origin: token('color-accent')[theme],
-      'plain marker': token('color-text-primary')[theme],
-      'lit marker': token('quail-map-lit')[theme],
-    };
-    for (const [name, colour] of Object.entries(marks)) {
-      expect(contrast(colour, land), `${theme}: ${name} on the map`).toBeGreaterThanOrEqual(3);
-    }
-    // The legend's marks sit on the surface, and the lit one carries the surface colour's number at text contrast.
-    expect(contrast(token('quail-map-lit')[theme], surface), `${theme}: lit mark on the legend`).toBeGreaterThanOrEqual(
-      4.5,
-    );
-    expect(contrast(token('color-accent')[theme], surface), `${theme}: origin on the legend`).toBeGreaterThanOrEqual(3);
-  });
+  it.each(THEMES)(
+    'reads the route, the origin and the plain and lit markers at 3:1 or more on the map in the %s theme',
+    (theme) => {
+      const land = mapLand(theme);
+      const surface = token('color-background-surface')[theme];
+      // The marker's ring casing and the origin's halo are decoration in the surface colour or a faint tint: not read.
+      const marks: Record<string, string> = {
+        route: token('color-accent')[theme],
+        origin: token('color-accent')[theme],
+        'plain marker': token('color-text-primary')[theme],
+        'lit marker': token('quail-map-lit')[theme],
+      };
+      for (const [name, colour] of Object.entries(marks)) {
+        expect(contrast(colour, land), `${theme}: ${name} on the map`).toBeGreaterThanOrEqual(3);
+      }
+      // The legend's marks sit on the surface, and the lit one carries the surface colour's number at text contrast.
+      expect(
+        contrast(token('quail-map-lit')[theme], surface),
+        `${theme}: lit mark on the legend`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(token('color-accent')[theme], surface), `${theme}: origin on the legend`).toBeGreaterThanOrEqual(
+        3,
+      );
+    },
+  );
 
   it('lights a marker in a colour of its own: the chestnut flank, apart from ink and the accent', () => {
     expect(token('quail-map-lit')).toEqual({ light: LIGHT_PALETTE.accent2, dark: DARK_PALETTE.accent2 });

@@ -7,9 +7,9 @@ import { mix } from '../src/art/colour';
 import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT } from '../src/art/egg';
 import { SHIMMER_WIDTH, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
-import { Egg, eggRgba } from '../web/src/pixel/Egg';
+import { Egg, eggRgba, speckleFor } from '../web/src/pixel/Egg';
 import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
-import { frameAt, frameSubscriber, subscribeFrame } from '../web/src/pixel/frame';
+import { frameAt, frameSubscriber, subscribeFrame, subscribeReduced } from '../web/src/pixel/frame';
 import { QUAIL_DARK, QUAIL_LIGHT, shades } from '../web/src/pixel/quail';
 import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
@@ -181,6 +181,42 @@ describe('the pixel components', () => {
     for (const [file, tag] of uses) {
       expect(tag, file).toContain(file === 'views/BusyLine.tsx' ? 'mode="busy"' : 'mode="still"');
     }
+  });
+
+  it('starts a busy egg bare on the frame it mounts, whatever the page clock says, and wraps after every speckle', () => {
+    for (const start of [0, 5, 40, 1001]) {
+      expect(speckleFor(true, false, start, start)).toBe(0);
+      expect(speckleFor(true, false, start + 1, start)).toBe(1);
+      expect(speckleFor(true, false, start + SPOT_COUNT, start)).toBe(SPOT_COUNT);
+      expect(speckleFor(true, false, start + SPOT_COUNT + 1, start)).toBe(0);
+    }
+  });
+
+  it('shows every speckle on a still egg and on a busy one under Reduce Motion, whatever the frame', () => {
+    for (const frame of [0, 3, 22, 23, 500]) {
+      expect(speckleFor(false, false, frame, 0)).toBe(SPOT_COUNT);
+      expect(speckleFor(true, true, frame, 0)).toBe(SPOT_COUNT);
+    }
+  });
+
+  it('useReducedMotion listens to the preference and lets go when the egg goes', () => {
+    const listeners = new Set<() => void>();
+    const media = {
+      addEventListener: vi.fn((_: string, fn: () => void) => listeners.add(fn)),
+      removeEventListener: vi.fn((_: string, fn: () => void) => listeners.delete(fn)),
+    };
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => media),
+    );
+    const changed = vi.fn();
+    const stop = subscribeReduced(changed);
+    expect(listeners.size).toBe(1);
+    for (const fn of listeners) fn();
+    expect(changed).toHaveBeenCalledTimes(1);
+    stop();
+    expect(listeners.size).toBe(0);
+    vi.unstubAllGlobals();
   });
 
   it('Twinkle is the star at its frame, hidden from readers', () => {

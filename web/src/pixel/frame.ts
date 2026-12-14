@@ -79,7 +79,7 @@ export function useFrame(tickMs: number, active = true): number {
   return useSyncExternalStore(frameSubscriber(active), snapshot, () => 0);
 }
 
-const subscribeReduced = (fn: () => void): (() => void) => {
+export const subscribeReduced = (fn: () => void): (() => void) => {
   if (typeof matchMedia !== 'function') return () => {};
   const media = matchMedia(REDUCED);
   media.addEventListener('change', fn);

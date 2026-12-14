@@ -1038,9 +1038,9 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Links are one of the few places quail's accent shows. Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
- * a class: the row titles, and `page-link` for the rest. A bare `a` rule would beat the sidebar items' own colour. A
- * row title that is an action (a button) matches them.
+ * Links are one of the few places quail's accent shows. Astryx's reset makes `a` inherit its colour and only
+ * Markdown sets one, so each link outside Markdown carries a class: the row titles, and `page-link` for the rest. A
+ * bare `a` rule would beat the sidebar items' own colour. A row title that is an action (a button) matches them.
  */
 a.row-title,
 a.page-link {
@@ -2571,14 +2571,17 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * The busy line: the egg speckling in and the turn's verb, its letters lit from muted to ink in a pass of the shimmer.
- * The egg wobbles once a cycle: it shifts an art pixel left, then right, then back, each a whole step so it stays crisp.
+ * The busy line: the egg speckling in and the turn's verb, its letters lit from muted to ink in a pass of the
+ * shimmer; the word is italic 500, as the spec's type table has it. The egg wobbles once a cycle: it shifts an art
+ * pixel left, then right, then back, each a whole step so it stays crisp.
  */
 .busy-line {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
   margin: 0;
+  font-style: italic;
+  font-weight: var(--font-weight-medium);
 }
 
 .egg-busy {
