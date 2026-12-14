@@ -21,6 +21,8 @@ export interface SessionRow {
   description?: string;
   /** When the owner pinned it to the top of the list (sessions.pin); absent when it is not pinned. */
   pinnedAt?: number;
+  /** For a search's hit found in its messages: the text round the words, from the engine (searchSnippet). */
+  snippet?: string;
 }
 
 /** A row of the list as shown. */
@@ -224,10 +226,10 @@ const folderNameOf = (path: string) => path.split('/').filter(Boolean).at(-1) ??
 /**
  * What a row's meta line says after its mode's tag: the folder, unless it is one of `defaults` (findDefaultFolders),
  * where it would say nothing about which project; the time it was last active; and, for a search's hit, that it was
- * found in its messages. "site, 2:30 PM", or "2:30 PM" for a conversation in the projects folder itself. `says` is
- * what the heading over the row already says (ListGroup): under a day's heading the row gives only the time, and
- * under any other it says its day too ("site, Yesterday, 2:30 PM"), as of `now`; under a project's it leaves out the
- * folder, which the heading names.
+ * found in its messages, when the engine sent no matching line to show. "site, 2:30 PM", or "2:30 PM" for a
+ * conversation in the projects folder itself. `says` is what the heading over the row already says (ListGroup): under
+ * a day's heading the row gives only the time, and under any other it says its day too ("site, Yesterday, 2:30 PM"),
+ * as of `now`; under a project's it leaves out the folder, which the heading names.
  */
 export function rowMeta(
   session: ShownSession,
@@ -239,7 +241,9 @@ export function rowMeta(
   const where = inDefault || says === 'folder' ? '' : `${folderNameOf(session.cwd)}, `;
   const day = says === 'day' ? '' : shortDay(session.updated, o.now ?? Date.now());
   const when = day ? `${day}, ${timeOfDay(session.updated)}` : timeOfDay(session.updated);
-  return `${where}${when}${session.inMessages ? '. Found in its messages.' : ''}`;
+  // A hit with its matching line shows the line instead (SessionItem).
+  const found = session.inMessages && !session.snippet;
+  return `${where}${when}${found ? '. Found in its messages.' : ''}`;
 }
 
 /**
@@ -407,6 +411,35 @@ export const NO_FILTER: SessionFilter = { modes: [], project: '' };
 export const isFiltered = (filter: SessionFilter): boolean => filter.modes.length > 0 || filter.project !== '';
 
 const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** The words the search box filters on, lower-cased: what a row marks (markedParts). */
+export const searchWords = (query: string): string[] => wordsOf(query);
+
+/** A piece of a text, marked when it is one of the search's words. */
+export interface MarkedPart {
+  text: string;
+  mark: boolean;
+}
+
+/**
+ * A text in pieces, with each place it holds one of `words` (in any case) marked, so a row can wrap those in <mark>
+ * elements while React writes every piece as text. Where two words overlap, the longer is marked. The whole text,
+ * unmarked, when there are no words or none is in it.
+ */
+export function markedParts(text: string, words: string[]): MarkedPart[] {
+  const unique = [...new Set(words.filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!unique.length) return [{ text, mark: false }];
+  const pattern = new RegExp(unique.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'giu');
+  const parts: MarkedPart[] = [];
+  let from = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > from) parts.push({ text: text.slice(from, match.index), mark: false });
+    parts.push({ text: match[0], mark: true });
+    from = match.index + match[0].length;
+  }
+  if (from < text.length || !parts.length) parts.push({ text: text.slice(from), mark: false });
+  return parts;
+}
 
 function matchesWords(session: SessionRow, words: string[]): boolean {
   const hay = `${sessionName(session)} ${session.description ?? ''}`.toLowerCase();

@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
+import { stripContext } from '../interaction/strip';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
@@ -615,7 +616,18 @@ export function sessionStats(): { count: number } {
   return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions`).get() as { count: number };
 }
 
-export function searchSessions(q: string, limit = 20): SessionRow[] {
+/** A search's hit: the row, and for one found in its messages rather than its title, the text around the words. */
+export type SearchHit = SessionRow & { snippet?: string };
+
+/** How many characters of a message the search reads round the words for a hit's snippet, before and after them. */
+const AROUND_CHARS = 200;
+
+/**
+ * The saved sessions whose title or message text holds `q`, newest first. A session found in its messages carries
+ * `snippet`: about SNIPPET_CHARS of the first message that holds the words, round them (searchSnippet), read as quail
+ * shows the message. None when the words are only in what quail added to it (hitSnippet).
+ */
+export function searchSessions(q: string, limit = 20): SearchHit[] {
   const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
@@ -624,21 +636,93 @@ export function searchSessions(q: string, limit = 20): SessionRow[] {
   // that parses is opened, and only a message whose content is text is read; such a session is still found by its
   // title. The guards are CASE expressions because SQLite promises their order of evaluation, and not AND's.
   // They cost a second parse of each row (measured with 300 saved conversations of 200 KB: 65 ms, from 42 ms).
-  return getDb()
+  // The first message that holds the words is found once and kept, both to choose the row and for its snippet: the
+  // CTE is MATERIALIZED so SQLite does not copy the subquery into the WHERE and run it twice. Measured with 300
+  // saved conversations of 180 KB, this costs what the EXISTS it replaced did (31 ms against 30 for words in every
+  // first message, 59 against 55 for words deep in each, 65 against 63 for words in none); a snippet found by a
+  // second pass over the hits took 53 and 104 ms.
+  // Of a user's message the whole text is copied out, marked `u`, because the context quail put in front of it and
+  // the files after it come off before a line is taken from it (hitSnippet), and only the whole message says where
+  // they end. Of any other message only AROUND_CHARS on each side of the words is, marked `m`. On the same 300
+  // conversations the whole user messages cost nothing that the run-to-run noise does not hide.
+  const text = `CASE WHEN m.type = 'object' THEN
+                  CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
+                END`;
+  const role = `CASE WHEN m.type = 'object' THEN json_extract(m.value, '$.role') END`;
+  const rows = getDb()
     .prepare(
-      `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-       WHERE title LIKE ? ESCAPE '\\' OR CASE WHEN json_valid(sessions.messages) THEN EXISTS (
-         SELECT 1 FROM json_each(sessions.messages) m
-         WHERE CASE WHEN m.type = 'object' THEN
-                 CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
-               END LIKE ? ESCAPE '\\'
-       ) END ORDER BY updated DESC LIMIT ?`,
+      `WITH found AS MATERIALIZED (
+         SELECT id, mode, model, title, cwd, created, updated, title LIKE ?1 ESCAPE '\\' AS byTitle,
+           CASE WHEN title LIKE ?1 ESCAPE '\\' THEN NULL WHEN json_valid(sessions.messages) THEN (
+             SELECT CASE WHEN role = 'user' THEN 'u' || text ELSE 'm' || substr(
+               text, max(1, instr(lower(text), lower(?2)) - ${AROUND_CHARS}), ${AROUND_CHARS * 2} + length(?2)
+             ) END
+             FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m)
+             WHERE text LIKE ?1 ESCAPE '\\' LIMIT 1
+           ) END AS around
+         FROM sessions
+       )
+       SELECT id, mode, model, title, cwd, created, updated, around FROM found
+       WHERE byTitle OR around IS NOT NULL ORDER BY updated DESC LIMIT ?3`,
     )
-    .all(like, like, limit) as unknown as SessionRow[];
+    .all(like, q, limit) as unknown as (SessionRow & { around: string | null })[];
+  return rows.map(({ around, ...row }) => {
+    const snippet = around === null ? undefined : hitSnippet(around, q);
+    return snippet === undefined ? row : { ...row, snippet };
+  });
 }
 
-/** A saved conversation as a list shows it: the row, and a sentence about it when there is one to give. */
-export type DescribedSession = SessionRow & { description?: string };
+/**
+ * The snippet for what the search copied out of a hit's first message that holds the words: after `u`, a user's
+ * whole message, read as quail shows it (stripContext), or after `m`, the text round the words in any other. None
+ * when the words are only in what quail added to a user's message, such as a remembered fact in its <context> or an
+ * attached file: a line from those would read as the owner's words, and the list says "Found in its messages." then.
+ */
+function hitSnippet(found: string, words: string): string | undefined {
+  const text = found.slice(1);
+  return searchSnippet(found.startsWith('u') ? stripContext(text) : text, words);
+}
+
+/** About how long a search hit's snippet is, ellipses aside. */
+const SNIPPET_CHARS = 120;
+
+/** How far a snippet's end may move to fall between words rather than in one. */
+const WORD_SLACK = 16;
+
+/**
+ * About SNIPPET_CHARS of `text` round the first place it holds `words` (in any case), for a list to show under a
+ * search's hit: the words near the middle, or with more after them when they come early, its whitespace run
+ * together, cut between words where it can be, with an ellipsis at each end that was cut. None when the words are not
+ * in it, since a line without them would say they were there.
+ */
+export function searchSnippet(text: string, words: string): string | undefined {
+  const line = text.replace(/\s+/g, ' ');
+  const phrase = words
+    .trim()
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\s+/g, '\\s+');
+  const found = phrase ? new RegExp(phrase, 'i').exec(line) : null;
+  if (!found) return undefined;
+  const at = found.index;
+  const length = found[0].length;
+  const room = Math.max(0, SNIPPET_CHARS - length);
+  let start = Math.max(0, at - Math.floor(room / 2));
+  const end = Math.min(line.length, start + Math.max(SNIPPET_CHARS, length));
+  // Near the end of the text, the room after the words goes before them instead.
+  start = Math.max(0, Math.min(start, end - SNIPPET_CHARS));
+  let from = start;
+  let to = end;
+  if (from > 0) {
+    const space = line.indexOf(' ', from);
+    if (space >= 0 && space < Math.min(at, from + WORD_SLACK)) from = space + 1;
+  }
+  if (to < line.length) {
+    const space = line.lastIndexOf(' ', to);
+    if (space > Math.max(at + length, to - WORD_SLACK)) to = space;
+  }
+  const cut = line.slice(from, to).trim();
+  return `${from > 0 ? '…' : ''}${cut}${to < line.length ? '…' : ''}`;
+}
 
 /**
  * How many user-role messages a description may read from one conversation. The first is nearly always the one the
@@ -653,8 +737,8 @@ const DESCRIPTION_READS = 5;
 export const DAMAGED_DESCRIPTION = 'Its saved messages are damaged and cannot be read.';
 
 /**
- * The rows of a list, each with its one-sentence description (src/interaction/describe.ts). It costs no model call
- * and no scan: each row is found by its primary key.
+ * The rows of a list as it shows them, each with its one-sentence description (src/interaction/describe.ts). It
+ * costs no model call and no scan: each row is found by its primary key.
  * A session whose saved messages cannot be read is marked with DAMAGED_DESCRIPTION, whatever else is known about
  * it. That is decided by readMessages, the check loadSession makes, so a list marks exactly the sessions that
  * opening refuses. It means every listed row's messages are read and parsed (measured: 2 ms for 200 conversations
@@ -666,7 +750,7 @@ export const DAMAGED_DESCRIPTION = 'Its saved messages are damaged and cannot be
  * the read would run for every saved conversation before the sort (measured with 300 saved: 25 ms whatever the
  * limit, against 1 ms for a page of 20 described afterwards).
  */
-export function describeSessions(rows: SessionRow[]): DescribedSession[] {
+export function describeSessions<Row extends SessionRow>(rows: Row[]): (Row & { description?: string })[] {
   if (!rows.length) return [];
   const handle = getDb();
   const stored = handle.prepare('SELECT messages FROM sessions WHERE id = ?');

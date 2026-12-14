@@ -262,6 +262,121 @@ describe('searching sessions matches the text of messages, not their JSON', () =
   });
 });
 
+describe('a search hit in the messages carries the text around the words', () => {
+  const words = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `w${from + i}`).join(' ');
+
+  it('sends the start of the first message that holds them, with the words in it, about 120 characters long', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'snip0001', mode: 'chat', model: 'm', title: 'Trip', cwd: '/x' }, [
+      { role: 'user', content: 'plan the trip' },
+      { role: 'assistant', content: `${words(60)} the Passkey\n\nenrolment   link ${words(60, 100)}` },
+      { role: 'user', content: 'a later passkey that is not the first' },
+    ]);
+    const [hit] = store.searchSessions('passkey');
+    expect(hit.snippet).toBeDefined();
+    const snippet = hit.snippet ?? '';
+    // Cut at both ends, between words, with the whitespace of the message run together.
+    expect(snippet).toMatch(/^…w\d+ .* the Passkey enrolment link w\d+.*…$/);
+    expect(snippet.length).toBeGreaterThan(100);
+    expect(snippet.length).toBeLessThanOrEqual(124);
+    // The match sits near the middle.
+    const at = snippet.indexOf('Passkey');
+    expect(Math.abs(at - (snippet.length - at))).toBeLessThan(40);
+  });
+
+  it('cuts nothing from a short message, and gives more after the words when they open it', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'snip0002', mode: 'chat', model: 'm', title: 'Short', cwd: '/x' }, [
+      { role: 'user', content: 'the lexer drops a token' },
+    ]);
+    store.saveSession({ id: 'snip0003', mode: 'chat', model: 'm', title: 'Long', cwd: '/x' }, [
+      { role: 'user', content: `zebrafish ${words(80)}` },
+    ]);
+    const byId = Object.fromEntries(store.searchSessions('lexer').map((r) => [r.id, r.snippet]));
+    expect(byId).toEqual({ snip0002: 'the lexer drops a token' });
+    const [long] = store.searchSessions('zebrafish');
+    expect(long.snippet).toMatch(/^zebrafish w0 w1 .*…$/);
+    expect((long.snippet ?? '').length).toBeGreaterThan(100);
+  });
+
+  it('sends none for a conversation found by its title, and none for a damaged one', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'snip0004', mode: 'chat', model: 'm', title: 'Passkey notes', cwd: '/x' }, [
+      { role: 'user', content: 'the passkey again' },
+    ]);
+    store.saveSession({ id: 'snip0005', mode: 'chat', model: 'm', title: 'passkey lost', cwd: '/x' }, []);
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"passkey' WHERE id = ?`)
+      .run('snip0005');
+    const hits = store.searchSessions('passkey');
+    expect(hits.map((r) => r.id).sort()).toEqual(['snip0004', 'snip0005']);
+    expect(hits.every((r) => !('snippet' in r))).toBe(true);
+  });
+
+  it('shows a message as quail shows it: words only in what quail put in front or after it have no line', () => {
+    store.getDb(tempDb());
+    const remembered = [
+      '<context>',
+      'Current time: Mon 14 Dec 2026, 09:00',
+      'What you remember about the user:',
+      '- lives in Lisbon (#3)',
+      '</context>',
+    ].join('\n');
+    const attached = '\n\n<attached_files>\n<file path="notes.md">Lisbon trip, May</file>\n</attached_files>';
+    store.saveSession({ id: 'snip0007', mode: 'chat', model: 'm', title: 'Weekend', cwd: '/x' }, [
+      { role: 'user', content: `${remembered}\n\nwhat should I do this weekend?${attached}` },
+      { role: 'assistant', content: 'A walk by the river.' },
+    ]);
+    store.saveSession({ id: 'snip0008', mode: 'chat', model: 'm', title: 'Dinner', cwd: '/x' }, [
+      { role: 'user', content: `${remembered}\n\nbook a table in Lisbon for Friday` },
+    ]);
+    store.saveSession({ id: 'snip0009', mode: 'code', model: 'm', title: 'Branch', cwd: '/x' }, [
+      { role: 'user', content: '<git_status>\nbranch lisbon-trip, clean\n</git_status>\n\nfix the build' },
+    ]);
+    const byId = Object.fromEntries(store.searchSessions('lisbon').map((r) => [r.id, r]));
+    // Still found: the words are in what was saved. Only the line is left out, and the list says where they were.
+    expect(Object.keys(byId).sort()).toEqual(['snip0007', 'snip0008', 'snip0009']);
+    expect(byId.snip0007).not.toHaveProperty('snippet');
+    expect(byId.snip0009).not.toHaveProperty('snippet');
+    // The line is the message as typed, without the remembered fact in front of it.
+    expect(byId.snip0008.snippet).toBe('book a table in Lisbon for Friday');
+  });
+
+  it('finds the words as typed: % and _ are not wildcards there either', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'snip0006', mode: 'chat', model: 'm', title: 'Odds', cwd: '/x' }, [
+      { role: 'user', content: 'growth was 50% over plan' },
+      { role: 'user', content: 'a 50_ or 50x reading' },
+    ]);
+    expect(store.searchSessions('50%').map((r) => r.snippet)).toEqual(['growth was 50% over plan']);
+  });
+});
+
+describe('the text around a search hit', () => {
+  it('is about 120 characters round the words, cut between words, with an ellipsis where it was cut', () => {
+    const text = `${'alpha '.repeat(30)}needle ${'omega '.repeat(30)}`;
+    const snippet = store.searchSnippet(text, 'needle') ?? '';
+    expect(snippet.startsWith('…alpha')).toBe(true);
+    expect(snippet.endsWith('omega…')).toBe(true);
+    expect(snippet).toContain('needle');
+    expect(snippet.length).toBeLessThanOrEqual(124);
+  });
+
+  it('finds the words in any case, and keeps the message’s own', () => {
+    expect(store.searchSnippet('Use the PassKey here', 'passkey')).toBe('Use the PassKey here');
+  });
+
+  it('runs the whitespace of a message together, so the line reads as one', () => {
+    expect(store.searchSnippet('one\n\n  two\tthree', 'two')).toBe('one two three');
+  });
+
+  it('is none when the text does not hold the words: a line without them would say they were there', () => {
+    expect(store.searchSnippet('nothing to see here', 'passkey')).toBeUndefined();
+    expect(store.searchSnippet('nothing to see here', '  ')).toBeUndefined();
+  });
+});
+
 describe('searching sessions when one has damaged saved messages', () => {
   /** Stored messages that do not parse, and ones that parse but are not a list of messages. */
   const DAMAGED = [

@@ -358,6 +358,17 @@ describe('sessions', () => {
     expect(inspected.ok === false && inspected.error.message).toBe(store.damagedSessionText('s-cut'));
   });
 
+  it('sends the text round the words with a conversation a search found in its messages', async () => {
+    saveSession('s-msg', 'Lisbon', 'The tram to Belém leaves from Praça da Figueira every ten minutes.');
+    saveSession('s-title', 'Belém by tram', 'hello');
+    type Hit = { id: string; snippet?: string };
+    const hits = (await result('sessions.list', { query: 'belém' })).sessions as Hit[];
+    expect(Object.fromEntries(hits.map((h) => [h.id, h.snippet]))).toEqual({
+      's-msg': 'The tram to Belém leaves from Praça da Figueira every ten minutes.',
+      's-title': undefined,
+    });
+  });
+
   describe('pinned to the top', () => {
     type Listed = { id: string; pinnedAt?: number; updated: number };
     const listed = async (params: Record<string, unknown> = {}) =>

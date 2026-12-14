@@ -1859,6 +1859,28 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/*
+ * A search's words, marked in a row's title, its sentence and its matching line: in ink and at the medium weight on
+ * the accent's tint, so the mark is more than a colour. It holds words, so its corners are round.
+ */
+.session-row mark {
+  border-radius: var(--radius-inner);
+  background-color: var(--color-accent-muted);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+/* A hit found in its messages: the line that holds the words, under the meta line, two lines at most. */
+.session-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
 /* The mode's tag, then where and when. */
 .session-meta {
   display: flex;

@@ -11,7 +11,18 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Ellipsis, Eye, MessageSquare, Pencil, Pin, PinOff, Search, SquarePen, Trash2 } from 'lucide-react';
-import { memo, type ReactNode, type Ref, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   allModes,
   confirmText,
@@ -31,6 +42,7 @@ import {
   keepShown,
   type ListGroup,
   listGroups,
+  markedParts,
   modeChoices,
   modeLabel,
   NO_FILTER,
@@ -48,6 +60,7 @@ import {
   type SessionRow,
   type ShownSession,
   searchRunner,
+  searchWords,
   selectAllState,
   selectionLine,
   sessionName,
@@ -333,6 +346,21 @@ const NO_FOLDERS: readonly string[] = [];
 
 const nothing = () => {};
 
+/** No search: nothing in a row is marked. */
+const NO_WORDS: string[] = [];
+
+/**
+ * A text with the search's words in it marked (markedParts). Each piece is written as text, so a title or an
+ * engine's snippet is never read as markup.
+ */
+function Marked({ text, words }: { text: string; words: string[] }): ReactNode {
+  if (!words.length) return text;
+  return markedParts(text, words).map((part, i) =>
+    // The pieces of one text, in order: their place is their key.
+    part.mark ? <mark key={i}>{part.text}</mark> : <Fragment key={i}>{part.text}</Fragment>,
+  );
+}
+
 /**
  * One saved conversation as a list row: its checkbox, the title, the sentence about it, its mode as a tag, where and
  * when, then its ⋯ menu (rowMenu), which holds Delete too. The title is the row's one link, and app.css stretches it
@@ -349,6 +377,7 @@ export const SessionItem = memo(function SessionItem({
   defaultFolders = NO_FOLDERS,
   says = 'day',
   now,
+  words = NO_WORDS,
   selected,
   actions,
   deleting = false,
@@ -365,6 +394,8 @@ export const SessionItem = memo(function SessionItem({
   says?: GroupSays;
   /** The time the row's day is worded for, when it says one. */
   now?: number;
+  /** The search's words (searchWords), marked wherever the row shows them. */
+  words?: string[];
   selected: boolean;
   actions: SessionActions;
   /** A delete is running: the menu's Delete waits for it, so its question is never one whose Delete does nothing. */
@@ -413,9 +444,13 @@ export const SessionItem = memo(function SessionItem({
         </div>
         <div className="session-text">
           <a className="row-title" href={`/c/${session.id}`}>
-            {name}
+            <Marked text={name} words={words} />
           </a>
-          {session.description && <span className="session-description">{session.description}</span>}
+          {session.description && (
+            <span className="session-description">
+              <Marked text={session.description} words={words} />
+            </span>
+          )}
           <span className="session-meta">
             {/* Pixel-cornered, like the composer's mode chip, in the mode's own colour (app.css). */}
             <span className="session-mode pix-s" data-mode={session.mode}>
@@ -423,6 +458,12 @@ export const SessionItem = memo(function SessionItem({
             </span>
             <span>{rowMeta(session, defaultFolders, { says, now })}</span>
           </span>
+          {/* Found in its messages: the line that holds the words, in place of saying so. */}
+          {session.inMessages && session.snippet && (
+            <span className="session-snippet">
+              <Marked text={session.snippet} words={words} />
+            </span>
+          )}
         </div>
         <div className="row-actions session-actions" ref={buttons}>
           <DropdownMenu
@@ -516,6 +557,7 @@ export function SessionList({
   onPin?: (session: ShownSession, pinned: boolean) => void;
 }): ReactNode {
   const id = useId();
+  const words = useMemo(() => searchWords(query), [query]);
   if (!groups.length) {
     return query.trim() || isFiltered(filter) ? <NoMatches query={query.trim()} filter={filter} /> : <SessionsEmpty />;
   }
@@ -536,6 +578,7 @@ export function SessionList({
                 defaultFolders={defaultFolders}
                 says={group.says}
                 now={group.says === 'day' ? undefined : now}
+                words={words}
                 selected={selected.has(session.id)}
                 actions={actions}
                 deleting={deleting}

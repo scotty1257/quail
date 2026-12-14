@@ -21,6 +21,7 @@ import {
   inspectSession,
   keepShown,
   listGroups,
+  markedParts,
   modeChoices,
   modeLabel,
   NO_FILTER,
@@ -35,6 +36,7 @@ import {
   type SessionRow,
   type ShownSession,
   searchRunner,
+  searchWords,
   selectAllState,
   selectionLine,
   shortDay,
@@ -703,6 +705,88 @@ describe('grouping by project', () => {
   });
 });
 
+describe('a search’s words, marked', () => {
+  it('splits a text into its parts, the words marked wherever they are, in any case', () => {
+    expect(markedParts('Fix the Parser, then the parser tests', ['parser'])).toEqual([
+      { text: 'Fix the ', mark: false },
+      { text: 'Parser', mark: true },
+      { text: ', then the ', mark: false },
+      { text: 'parser', mark: true },
+      { text: ' tests', mark: false },
+    ]);
+    expect(markedParts('nothing here', [])).toEqual([{ text: 'nothing here', mark: false }]);
+    expect(markedParts('nothing here', ['tea'])).toEqual([{ text: 'nothing here', mark: false }]);
+  });
+
+  it('marks the longer of two words that overlap, and takes a word’s characters literally', () => {
+    expect(markedParts('passkeys', ['pass', 'passkey']).filter((p) => p.mark)).toEqual([
+      { text: 'passkey', mark: true },
+    ]);
+    expect(
+      markedParts('a (b) c.d', ['(b)', 'c.d'])
+        .filter((p) => p.mark)
+        .map((p) => p.text),
+    ).toEqual(['(b)', 'c.d']);
+  });
+
+  it('takes the words the box filters on', () => {
+    expect(searchWords('  Tea  cups ')).toEqual(['tea', 'cups']);
+    expect(searchWords('')).toEqual([]);
+  });
+
+  describe('in a row', () => {
+    const item = (session: ShownSession, query: string) =>
+      renderToStaticMarkup(
+        createElement(
+          'ul',
+          null,
+          createElement(SessionItem, {
+            session,
+            words: searchWords(query),
+            selected: false,
+            actions: {} as never,
+            onSelect() {},
+            onDelete() {},
+            onInspect() {},
+          }),
+        ),
+      );
+
+    it('marks the words in the title and the sentence about it', () => {
+      const out = item(row('s1', { title: 'Fix the parser', description: 'The parser dropped a token.' }), 'parser');
+      expect(out).toContain('<a class="row-title" href="/c/s1">Fix the <mark>parser</mark></a>');
+      expect(out).toContain('The <mark>parser</mark> dropped a token.');
+      expect(item(row('s1', { title: 'Fix the parser' }), '')).not.toContain('<mark>');
+    });
+
+    it('shows the matching line of a conversation found in its messages, under the row, with the words marked', () => {
+      const hit = { ...row('s1', { title: 'Lisbon' }), inMessages: true, snippet: '…take the tram to Belém at ten…' };
+      const out = item(hit, 'tram');
+      expect(out).toContain('<span class="session-snippet">…take the <mark>tram</mark> to Belém at ten…</span>');
+      expect(out).not.toContain('Found in its messages');
+      // The line comes after the meta line.
+      expect(out.indexOf('session-snippet')).toBeGreaterThan(out.indexOf('session-meta'));
+    });
+
+    it('still says it was found in its messages when the engine sent no line', () => {
+      expect(item({ ...row('s1'), inMessages: true }, 'tram')).toContain('Found in its messages.');
+    });
+
+    it('draws a snippet’s text as text, never as markup', () => {
+      const hit = { ...row('s1'), inMessages: true, snippet: 'run <b onclick="x()">tram</b> & go' };
+      const out = item(hit, 'tram');
+      expect(out).toContain('run &lt;b onclick=&quot;x()&quot;&gt;<mark>tram</mark>&lt;/b&gt; &amp; go');
+      expect(out).not.toContain('<b ');
+    });
+  });
+
+  it('keeps the engine’s line with a hit the page adds', () => {
+    const hit = row('old', { title: 'Lisbon', snippet: 'the tram' });
+    const shown = shownSessions({ loaded: [], hits: [hit], text: 'tram', filter: NO_FILTER });
+    expect(shown).toEqual([{ ...hit, inMessages: true }]);
+  });
+});
+
 describe('asking the engine', () => {
   it('loads the newest conversations, or searches with the same limit', async () => {
     const sent: unknown[] = [];
@@ -1246,6 +1330,39 @@ describe("the page's styles", () => {
     expect(rule('.session-more')).toMatch(/transition:\s*opacity var\(--duration-fast\)/);
     const still = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\.session-more\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(still).toMatch(/transition:\s*none/);
+  });
+
+  it('marks a search’s words in ink at the medium weight on the accent’s tint, readable in both themes', () => {
+    const mark = rule('.session-row mark');
+    expect(mark).toMatch(/background-color:\s*var\(--color-accent-muted\)/);
+    expect(mark).toMatch(/(?<![-\w])color:\s*var\(--color-text-primary\)/);
+    expect(mark).toMatch(/font-weight:\s*var\(--font-weight-medium\)/);
+    expect(mark).toMatch(/border-radius:\s*var\(--radius-inner\)/);
+    const astryx = readFileSync(join(__dirname, '..', 'web', 'src', 'astryx.css'), 'utf8');
+    const pair = (name: string, digits: number) =>
+      astryx
+        .match(new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-f]{${digits}}),\\s*(#[0-9a-f]{${digits}})\\)`))
+        ?.slice(1) ?? [];
+    const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    const luminance = (c: number[]) =>
+      c
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [ink, tint, surface] = [
+      pair('color-text-primary', 6),
+      pair('color-accent-muted', 8),
+      pair('color-background-surface', 6),
+    ];
+    expect(tint).toHaveLength(2);
+    for (const theme of [0, 1]) {
+      const alpha = Number.parseInt(tint[theme].slice(7, 9), 16) / 255;
+      const under = rgb(tint[theme]).map((c, i) => c * alpha + rgb(surface[theme])[i] * (1 - alpha));
+      const [hi, lo] = [luminance(rgb(ink[theme])), luminance(under)].sort((a, b) => b - a);
+      expect((hi + 0.05) / (lo + 0.05), theme ? 'dark' : 'light').toBeGreaterThanOrEqual(4.5);
+    }
+    expect(rule('.session-snippet')).toMatch(/-webkit-line-clamp:\s*2/);
+    expect(rule('.session-snippet')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
   });
 
   it('marks a ticked row and cuts a long description at two lines', () => {

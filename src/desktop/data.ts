@@ -193,16 +193,17 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
 
 /**
  * The saved conversations, each with its optional one-sentence `description`: the pinned ones first, most recently
- * pinned first and however old, then the newest of the rest, `limit` in all. A search's hits stay in their own order.
- * A pinned row carries `pinnedAt`, when it was pinned. Only the rows that are sent are described, after the limit and
- * the mode filter (see describeSessions for what a description costs).
+ * pinned first and however old, then the newest of the rest, `limit` in all. A search's hits stay in their own order,
+ * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
+ * was pinned. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
+ * for what a description costs).
  */
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const pinned = store.pinnedSessions(params.mode);
   const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
-  let rows: store.SessionRow[];
+  let rows: store.SearchHit[];
   if (query) {
     rows = store.searchSessions(query, limit);
     if (params.mode) rows = rows.filter((r) => r.mode === params.mode);
