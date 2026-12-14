@@ -97,12 +97,12 @@ describe('the home page', () => {
     expect(footer).toMatch(/home-model[^>]*>.*Model/);
   });
 
-  it('keeps the large quail over the greeting and puts the egg in the top right corner, over nothing', () => {
+  it('keeps the large quail over the greeting, with no egg in the top right corner: the column is all there is', () => {
     const { html } = home();
-    expect(html).toMatch(
-      /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="home">/,
-    );
-    expect(html.match(/pixel-egg/g)).toHaveLength(1);
+    // In a conversation the egg sits beside the context meter and Share; on home it was alone in an empty corner.
+    expect(html).toMatch(/^<div class="home">/);
+    expect(html).not.toContain('pixel-egg');
+    expect(html).not.toContain('chat-corner');
     expect(html).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);
     expect(html.indexOf('pixel-quail')).toBeLessThan(html.indexOf('home-greeting'));
     expect(html).not.toContain('bird-and-egg');

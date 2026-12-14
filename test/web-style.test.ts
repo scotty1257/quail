@@ -2684,12 +2684,6 @@ describe('the pixel art', () => {
     expect(declared('.conversation', 'min-height')).toBe('0');
   });
 
-  it('on home the corner takes no height, so the column still centres in the whole main area', () => {
-    expect(declared('.chat-corner-over', 'block-size')).toBe('0');
-    // Clicks meant for the page pass through the box the egg hangs from.
-    expect(declared('.chat-corner-over', 'pointer-events')).toBe('none');
-  });
-
   it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });

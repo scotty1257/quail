@@ -173,7 +173,7 @@ describe('the pixel components', () => {
       const el = node as { type: unknown; props: { children?: unknown } & Record<string, unknown> };
       return [...(el.type === Egg ? [el] : []), ...eggs(el.props.children)];
     };
-    for (const tree of [ChatCorner({}), ChatCorner({ over: true }), BirdAndEgg()]) {
+    for (const tree of [ChatCorner({}), BirdAndEgg()]) {
       const found = eggs(tree);
       expect(found).toHaveLength(1);
       expect(found[0].props.mode).toBe('still');

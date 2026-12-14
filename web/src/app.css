@@ -662,10 +662,8 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The chat area's corner: the egg at the top right, in a row of its own so nothing scrolls under it. In a
- * conversation the row is the egg's height, above the conversation's column and as wide as the main area. On home it
- * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks
- * through.
+ * The chat area's corner: the egg at the top right, in a row of its own so nothing scrolls under it. The row is the
+ * egg's height, above the conversation's column and as wide as the main area. Home has no corner.
  */
 .chat-area {
   display: flex;
@@ -688,17 +686,6 @@ button.shell-account:focus-visible {
   align-items: center;
   gap: var(--spacing-1);
   min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
-}
-
-/*
- * On home the row has no height, and what is in it hangs down from its top edge. It used to centre on the row, which
- * lifted the egg half its height above it: to the very top of the window, where it touched the frame.
- */
-.chat-corner-over {
-  align-items: flex-start;
-  block-size: 0;
-  min-block-size: 0;
-  pointer-events: none;
 }
 
 /*

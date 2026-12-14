@@ -261,17 +261,14 @@ describe('the home page', () => {
   const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
 
   it('is one column: the bird, a greeting, the composer, the briefing, then the prompts', () => {
-    // The spinning egg is in the chat area's corner, before the column and outside it; the bird stands alone.
-    expect(home).toMatch(
-      /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*><\/canvas><\/div><div class="home">/,
-    );
+    // The column is the whole page: no egg in the corner, and the bird stands alone.
+    expect(home).toMatch(/^<div class="home">/);
     expect(home).not.toContain('page-frame');
     expect(home.match(/class="pixel-art pixel-quail quail-lg"/g)).toHaveLength(1);
     expect(home).not.toContain('pixel-sprite');
-    expect(home.match(/pixel-egg/g)).toHaveLength(1);
+    expect(home).not.toContain('pixel-egg');
     expect(home).not.toContain('bird-and-egg');
     const order = [
-      home.indexOf('pixel-egg'),
       home.indexOf('pixel-quail'),
       home.indexOf('home-greeting'),
       home.indexOf('<textarea'),

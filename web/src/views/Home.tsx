@@ -8,7 +8,6 @@ import { type Draft, setDraft } from '../draft';
 import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { useGreeting } from '../useGreeting';
-import { ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
 import { HomeBird } from './HomeBird';
@@ -115,11 +114,12 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
- * centred in the main area with its contents on the column's left edge, and the egg in the area's top right
- * corner. The greeting is another line each visit and holds while the page is open (useGreeting); the bird chirps
- * when it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
- * composer's footer, and for Code and Work in the project) and goes to it as its first turn. A suggested prompt only
- * fills the composer, and the prompts follow the Mode picker; today's briefing opens a chat of its own.
+ * centred in the main area with its contents on the column's left edge. The top right corner is empty: the egg that
+ * stands there in a conversation, beside the context meter and Share, would be alone here. The greeting is another
+ * line each visit and holds while the page is open (useGreeting); the bird chirps when it is pointed at (HomeBird).
+ * The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and for
+ * Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and the
+ * prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -247,41 +247,38 @@ export function HomePage({
   );
 
   return (
-    <>
-      <ChatCorner over />
-      <div className="home">
-        <h1 className="sr-only">New conversation</h1>
-        <HomeBird />
-        <Text as="p" type="display-3" className="home-greeting">
-          {opening}
-        </Text>
-        <div className="home-compose">
-          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
-          <ModelPicker
-            open={pickingModel}
-            onClose={() => setPickingModel(false)}
-            loaded={models}
-            current={model}
-            onPick={(id) => {
-              setPickedModel(pickFor(mode, models.data?.defaults, id));
-              setPickingModel(false);
-            }}
-          />
-          <Composer
-            connection={connection}
-            onSend={send}
-            onError={setError}
-            footer={pickers}
-            held={starting}
-            onDraftChange={onDraftChange}
-            voice={voice}
-          />
-        </div>
-        <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
-        <Suggestions mode={mode} disabled={!data || starting} onPick={(text) => setDraft(text)} />
+    <div className="home">
+      <h1 className="sr-only">New conversation</h1>
+      <HomeBird />
+      <Text as="p" type="display-3" className="home-greeting">
+        {opening}
+      </Text>
+      <div className="home-compose">
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
+        <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+        <ModelPicker
+          open={pickingModel}
+          onClose={() => setPickingModel(false)}
+          loaded={models}
+          current={model}
+          onPick={(id) => {
+            setPickedModel(pickFor(mode, models.data?.defaults, id));
+            setPickingModel(false);
+          }}
+        />
+        <Composer
+          connection={connection}
+          onSend={send}
+          onError={setError}
+          footer={pickers}
+          held={starting}
+          onDraftChange={onDraftChange}
+          voice={voice}
+        />
       </div>
-    </>
+      <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
+      <Suggestions mode={mode} disabled={!data || starting} onPick={(text) => setDraft(text)} />
+    </div>
   );
 }

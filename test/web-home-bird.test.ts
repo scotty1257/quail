@@ -155,14 +155,8 @@ describe("the suggested prompts' icons", () => {
 });
 
 describe("the chat corner's egg", () => {
-  it('hangs from the top of its row on home, not centred on a row with no height', () => {
-    // Centred on home's zero-height row, the 32px egg rose 16px above it, to the very top of the window.
-    expect(declared('.chat-corner-over', 'block-size')).toBe('0');
-    expect(declared('.chat-corner-over', 'min-block-size')).toBe('0');
-    expect(declared('.chat-corner-over', 'align-items')).toBe('flex-start');
-    // Nothing lifts or drops it from there: it starts at the main area's own padding, as in a conversation.
+  it("starts at the main area's own padding: nothing lifts or drops it", () => {
     for (const property of ['translate', 'transform', 'margin-block-start', 'padding-block-start']) {
-      expect(declared('.chat-corner-over', property), property).toBeUndefined();
       expect(declared('.chat-corner', property), property).toBeUndefined();
     }
   });

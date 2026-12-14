@@ -33,14 +33,13 @@ export function BirdAndEgg(): ReactNode {
 }
 
 /**
- * The still egg in the top right corner of the chat area, 2x. In a conversation it has a slim row of its own above
- * the transcript, so no text scrolls under it at any width and it stays below the phone's top bar. Home's column
- * has nothing in that corner (the bird stands on its left edge), so with `over` the row takes no height and the
- * column still centres in the whole main area. A conversation puts its own actions (the Share menu) before the egg.
+ * The still egg in the top right corner of a conversation's chat area, 2x. It has a slim row of its own above the
+ * transcript, so no text scrolls under it at any width and it stays below the phone's top bar. A conversation puts
+ * its own actions (the Share menu) before the egg. Home leaves the corner empty.
  */
-export function ChatCorner({ over = false, children }: { over?: boolean; children?: ReactNode }): ReactNode {
+export function ChatCorner({ children }: { children?: ReactNode }): ReactNode {
   return (
-    <div className={over ? 'chat-corner chat-corner-over' : 'chat-corner'}>
+    <div className="chat-corner">
       {children}
       <Egg className="egg-sm" mode="still" />
     </div>
