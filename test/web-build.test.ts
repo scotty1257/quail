@@ -7,6 +7,7 @@ import { SLIDE_RULES_ID, slideRulesCss } from '../node_modules/@astryxdesign/cor
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { copyWebStatic, FONT_FILES, FONT_LICENSES, webBuildOptions } from '../scripts/web-build.mjs';
 import { resolveStatic } from '../src/web/static';
+import { VIEWER_FONT_PATHS } from '../src/web/viewerserver';
 
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
@@ -68,6 +69,16 @@ describe('the browser client', () => {
       (m) => /href="([^"]+)"/.exec(m[0])?.[1],
     );
     expect(sheets).toEqual(['/viewer.css', '/layer-rules.css']);
+  });
+
+  it("names in viewer.css exactly the font paths the viewer's server serves without the cookie, and copies them all", async () => {
+    const result = await build({ ...webBuildOptions(join(ROOT, 'dist', 'web')), write: false, logLevel: 'silent' });
+    const css = result.outputFiles?.find((f) => f.path.endsWith('/viewer.css'))?.text ?? '';
+    const urls = [...css.matchAll(/url\(["']?([^"')]+)["']?\)/g)]
+      .map((m) => m[1])
+      .filter((u) => !u.startsWith('data:'));
+    expect(new Set(urls)).toEqual(VIEWER_FONT_PATHS);
+    expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
   it('imports only from src/interaction, src/desktop/protocol, src/art and src/model3d (not its readers), and the packages it needs', () => {

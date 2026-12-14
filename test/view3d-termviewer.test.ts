@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFil
 import { request as httpRequest } from 'node:http';
 import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { Session } from '../src/agent/session';
@@ -16,6 +16,7 @@ import type { Viewer3d } from '../src/model3d/viewer';
 import { decodePart } from '../src/model3d/wire';
 import { NO_VIEWER, VIEW3D_TOOL } from '../src/tools/view3d';
 import { startTermViewer, TERMINAL_VIEWER_SESSION, TermViewer, type TermViewerOptions } from '../src/web/termviewer';
+import { VIEWER_FONT_PATHS } from '../src/web/viewerserver';
 import { FakeOllama } from './fake-ollama';
 import { SNAPSHOT_PNG } from './fake-viewer';
 
@@ -48,11 +49,18 @@ beforeEach(() => {
     'viewer.js.map': '{}',
     'viewer.css': 'body{}',
     'layer-rules.css': '@position-try --x {}',
+    // A font file left at the root by an older build, and the fonts folder's licence and a face viewer.css doesn't
+    // name: none is the page's, so none is served without the cookie.
     'figtree-latin-400-normal-PORFSHKN.woff2': 'font',
+    'fonts/OFL-besley.txt': 'licence',
+    'fonts/other-face.woff2': 'font',
+    ...Object.fromEntries([...VIEWER_FONT_PATHS].map((path) => [path.slice(1), 'font'])),
     'app.js': 'console.log("the whole app")',
     'index.html': '<!doctype html><title>app</title>',
-  }))
+  })) {
+    mkdirSync(dirname(join(staticDir, name)), { recursive: true });
     writeFileSync(join(staticDir, name), text);
+  }
 });
 afterEach(() => {
   for (const c of cleanups.splice(0)) c();
@@ -239,15 +247,10 @@ describe('the terminal viewer server', () => {
     expect(Buffer.from(token, 'base64url')).toHaveLength(32);
   });
 
-  it('serves the page shell, its script and its styles without the cookie, with the security headers', async () => {
+  it('serves the page shell, its script, its styles and their fonts without the cookie, with the security headers', async () => {
     const { port } = await served();
-    for (const path of [
-      '/viewer.html',
-      '/viewer.js',
-      '/viewer.css',
-      '/layer-rules.css',
-      '/figtree-latin-400-normal-PORFSHKN.woff2',
-    ]) {
+    expect(VIEWER_FONT_PATHS.size).toBeGreaterThan(0);
+    for (const path of ['/viewer.html', '/viewer.js', '/viewer.css', '/layer-rules.css', ...VIEWER_FONT_PATHS]) {
       const res = await raw(port, { path, headers: { host: hostOf(port) } });
       expect(res.status, path).toBe(200);
       expect(res.headers['content-security-policy'], path).toContain("default-src 'self'");
@@ -257,7 +260,28 @@ describe('the terminal viewer server', () => {
 
   it('refuses everything else without the cookie: 403 and no detail', async () => {
     const { port } = await served();
-    for (const path of ['/viewer/alive', '/viewer.js.map', '/app.js', '/index.html', '/', '/sessions/x', '/../x']) {
+    for (const path of [
+      '/viewer/alive',
+      '/viewer.js.map',
+      '/app.js',
+      '/index.html',
+      '/',
+      '/sessions/x',
+      '/../x',
+      // Only the fonts viewer.css names, at exactly the paths it names them: matched before any path is resolved.
+      '/figtree-latin-400-normal-PORFSHKN.woff2',
+      '/besley-latin-wght-normal.woff2',
+      '/fonts/',
+      '/fonts/OFL-besley.txt',
+      '/fonts/other-face.woff2',
+      '/fonts/missing.woff2',
+      '/fonts//besley-latin-wght-normal.woff2',
+      '/fonts/./besley-latin-wght-normal.woff2',
+      '/fonts/../viewer.js.map',
+      '/fonts/%2e%2e/viewer.js.map',
+      '/fonts/besley-latin-wght-normal.woff2/',
+      '/FONTS/besley-latin-wght-normal.woff2',
+    ]) {
       const res = await raw(port, { path, headers: { host: hostOf(port) } });
       expect(res.status, path).toBe(403);
       expect(res.body, path).toBe('');

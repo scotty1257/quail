@@ -24,7 +24,25 @@ const SOCKET = '/viewer/ws';
  * the fonts they name). None says anything about the part or the conversation.
  */
 const OPEN_FILES = new Set([PAGE, '/viewer.js', '/viewer.css', '/layer-rules.css']);
-const FONT_FILE = /^\/[A-Za-z0-9_-]+\.woff2$/;
+
+/**
+ * The font files viewer.css names, by the paths it names them at: quail's vendored faces under /fonts/, the same
+ * names as FONT_FILES in scripts/web-build.mjs (test/web-build.test.ts holds the two lists and the built viewer.css
+ * to each other). Matched exactly, before any path is resolved, so nothing else under /fonts/ (the licence texts, a
+ * stray file, a `..`) is served without the cookie.
+ */
+export const VIEWER_FONT_PATHS: ReadonlySet<string> = new Set(
+  [
+    'instrument-sans-latin-wght-normal.woff2',
+    'instrument-sans-latin-wght-italic.woff2',
+    'instrument-sans-latin-ext-wght-normal.woff2',
+    'instrument-sans-latin-ext-wght-italic.woff2',
+    'besley-latin-wght-normal.woff2',
+    'jetbrains-mono-latin-wght-normal.woff2',
+    'jetbrains-mono-latin-ext-wght-normal.woff2',
+  ].map((file) => `/fonts/${file}`),
+);
+
 /** Files served only with the cookie; nothing else of the built client is reachable here. */
 const COOKIE_FILES = new Set(['/viewer.js.map', '/viewer.css.map']);
 
@@ -150,7 +168,7 @@ export class ViewerServer {
     if (path === undefined) return refuse(res);
     if (path === TRADE) return this.trade(req, res);
     const reading = req.method === 'GET' || req.method === 'HEAD';
-    if (reading && (OPEN_FILES.has(path) || FONT_FILE.test(path))) return serveFile(req, res, this.root, path);
+    if (reading && (OPEN_FILES.has(path) || VIEWER_FONT_PATHS.has(path))) return serveFile(req, res, this.root, path);
     if (!this.cookieOk(req)) return refuse(res);
     if (path === ALIVE && req.method === 'GET') return void res.writeHead(204).end();
     if (reading && COOKIE_FILES.has(path)) return serveFile(req, res, this.root, path);
