@@ -83,6 +83,8 @@ interface MessageRow {
 /** What every row needs from the transcript, whether it is drawn at the top or inside an activity line. */
 interface Drawing {
   onAnswer: SendAnswer;
+  /** The conversation's working folder, which an approval card names. */
+  folder?: string;
   /** The newest tool call, which can open to its full output. */
   lastToolId?: string;
   lastOutput?: LastOutput;
@@ -111,6 +113,7 @@ interface Drawing {
 export function Transcript({
   blocks,
   onAnswer,
+  folder,
   lastOutput,
   fold = false,
   live = false,
@@ -128,6 +131,8 @@ export function Transcript({
 }: {
   blocks: Block[];
   onAnswer: SendAnswer;
+  /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
+  folder?: string;
   lastOutput?: LastOutput;
   /**
    * Fold each turn's thoughts and tool calls into one activity line (chat and ask; see foldsActivity). Left out,
@@ -156,6 +161,7 @@ export function Transcript({
   const arrivals = useArrived(session, caughtUp, blocks);
   const drawing: Drawing = {
     onAnswer,
+    folder,
     lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
     lastOutput,
     waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
@@ -353,6 +359,7 @@ function RowItem({ g, drawing, maps }: { g: Row; drawing: Drawing; maps: boolean
         <BlockView
           block={g}
           onAnswer={drawing.onAnswer}
+          folder={drawing.folder}
           focused={g.id === drawing.waiting}
           row={drawing.row}
           aside={drawing.asides.has(g.id)}
@@ -598,6 +605,7 @@ function MessageRowView({ block, row, aside }: { block: MessageBlock; row: Messa
 function BlockView({
   block,
   onAnswer,
+  folder,
   focused,
   row,
   aside,
@@ -607,6 +615,7 @@ function BlockView({
 }: {
   block: Block;
   onAnswer: SendAnswer;
+  folder?: string;
   focused: boolean;
   row: MessageRow;
   /** The block is an aside before a tool call (see asideIds). */
@@ -676,7 +685,7 @@ function BlockView({
     case 'escalation':
       return <SystemLine tone="warn">{`Switched from ${block.from} to ${block.to}: ${block.reason}.`}</SystemLine>;
     case 'approval':
-      return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} />;
+      return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} folder={folder} />;
     case 'tool':
       return <ToolLine block={block} />;
   }

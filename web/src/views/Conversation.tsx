@@ -324,6 +324,7 @@ export function Conversation({
               <Transcript
                 blocks={blocks}
                 onAnswer={answer}
+                folder={state.status.cwd}
                 lastOutput={state.lastOutput}
                 fold={fold}
                 live={state.status.busy}

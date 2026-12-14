@@ -99,6 +99,33 @@ export function approvalKey(
   return undefined;
 }
 
+const RISK_TEXT: Record<string, string> = {
+  read: 'Reads',
+  write: 'Changes files',
+  exec: 'Runs a command',
+  network: 'Uses the network',
+};
+
+/** The tools that change files, which write in the conversation's folder unless they carry a reason. */
+const FILE_TOOLS = new Set(['edit_file', 'write_file']);
+
+/**
+ * Whether a call happens in the conversation's folder: a command starts there, and a file tool's write without a
+ * reason lands there (one outside the project always carries a reason). Other writes (a reminder), reads and the
+ * network may reach anywhere.
+ */
+const happensInFolder = (block: Pick<Approval, 'tool' | 'reason'>): boolean =>
+  block.tool === 'run_command' || (FILE_TOOLS.has(block.tool) && !block.reason);
+
+/**
+ * The card's line under the call: what kind of thing it does, and in which folder ("Runs a command in projects") when
+ * it happens in the conversation's folder, named by its last part. With no folder known, the kind alone.
+ */
+export function riskLine(block: Pick<Approval, 'tool' | 'risk' | 'reason'>, folder: string | undefined): string {
+  const what = RISK_TEXT[block.risk] ?? block.risk;
+  return folder && happensInFolder(block) ? `${what} in ${folder}` : what;
+}
+
 /** How an answered approval reads once its buttons are gone. */
 export function answeredText(answer: string): string {
   const text: Record<string, string> = {

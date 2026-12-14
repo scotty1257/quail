@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
-import { answerError, approvalButtons, approvalKey, listKey } from '../web/src/approval';
+import { answerError, approvalButtons, approvalKey, listKey, riskLine } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
@@ -231,6 +231,30 @@ describe('the approval card', () => {
     const blocks = [approval({ answer: 'yes' })];
     expect(answerError(blocks, 'd1', 'That decision was already answered.')).toBeUndefined();
     expect(answerError([approval()], 'd1', 'The connection closed.')).toBe('The connection closed.');
+  });
+
+  it('names the conversation’s folder where the call happens there, and leaves the line as it is otherwise', () => {
+    expect(riskLine({ tool: 'run_command', risk: 'exec' }, 'projects')).toBe('Runs a command in projects');
+    expect(riskLine({ tool: 'edit_file', risk: 'write' }, 'quail')).toBe('Changes files in quail');
+    // A write outside the project always carries a reason, so the folder would be wrong there.
+    expect(riskLine({ tool: 'write_file', risk: 'write', reason: 'writes outside the project (../x)' }, 'quail')).toBe(
+      'Changes files',
+    );
+    // A write that isn't a file in the project (a reminder in Apple Reminders) happens nowhere in the folder.
+    expect(riskLine({ tool: 'reminders', risk: 'write' }, 'quail')).toBe('Changes files');
+    // The network may reach anywhere; and with no folder known the line stays as it was.
+    expect(riskLine({ tool: 'fetch_url', risk: 'network' }, 'quail')).toBe('Uses the network');
+    expect(riskLine({ tool: 'run_command', risk: 'exec' }, undefined)).toBe('Runs a command');
+    const html = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        block: approval(),
+        onAnswer: async () => true,
+        autoFocus: false,
+        folder: '/Users/someone/projects',
+      }),
+    );
+    expect(html).toContain('Runs a command in projects');
+    expect(card(approval())).toContain('Runs a command<');
   });
 
   it('shows the reason and the rule a grant would add', () => {

@@ -19,7 +19,9 @@ import {
   approvalKey,
   type ButtonAnswer,
   listKey,
+  riskLine,
 } from '../approval';
+import { folderName } from './page';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
@@ -39,13 +41,6 @@ interface Given {
   answer: ButtonAnswer;
   folded: boolean;
 }
-
-const RISK_TEXT: Record<string, string> = {
-  read: 'Reads',
-  write: 'Changes files',
-  exec: 'Runs a command',
-  network: 'Uses the network',
-};
 
 /** The button an answer was given with: its own, or Edit or the note for one that carries words. */
 const shownAs = (answer: Answer): ButtonAnswer =>
@@ -67,10 +62,13 @@ export function ApprovalCard({
   block,
   onAnswer,
   autoFocus,
+  folder,
 }: {
   block: Approval;
   onAnswer: SendAnswer;
   autoFocus: boolean;
+  /** The conversation's working folder, which the line under the call names when the call happens there. */
+  folder?: string;
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
   const [text, setText] = useState('');
@@ -159,7 +157,7 @@ export function ApprovalCard({
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>
       <Text as="p" type="supporting">
-        {RISK_TEXT[block.risk] ?? block.risk}
+        {riskLine(block, folder && folderName(folder))}
         {block.reason && <>. Quail asks because it {block.reason}</>}
       </Text>
       {block.preview && <pre className="approval-preview">{block.preview}</pre>}
