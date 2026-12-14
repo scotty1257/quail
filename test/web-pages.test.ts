@@ -971,13 +971,12 @@ describe('the sessions page', () => {
     expect(none).toContain('Clear filters');
   });
 
-  it('the selection bar counts, offers Select all, and only deletes once something is selected', () => {
+  it('the selection bar counts what is selected, offers Select all, and only deletes once something is selected', () => {
     const bar = (over: Record<string, unknown>) =>
       html(
         createElement(SelectionBar, {
           selected: 0,
           shown: 40,
-          total: 40,
           state: false,
           onSelectAll() {},
           onDelete() {},
@@ -986,7 +985,8 @@ describe('the sessions page', () => {
       );
     const none = bar({});
     expect(none).toContain('Select all');
-    expect(none).toContain('40 conversations');
+    // The list's own count is beside the page's title; this row speaks only of the selection.
+    expect(none).toMatch(/<span class="session-count" aria-live="polite"><\/span>/);
     // Astryx keeps a disabled button focusable and says so with aria-disabled.
     expect(none).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:<[^>]+>)*Delete selected/);
     const some = bar({ selected: 3, state: 'indeterminate' });
@@ -996,8 +996,6 @@ describe('the sessions page', () => {
     const variant = (markup: string) => markup.match(/<button[^>]*session-delete[^>]*data-variant="(\w+)"/)?.[1];
     expect(variant(none)).toBe('ghost');
     expect(variant(some)).toBe('destructive');
-    expect(bar({ shown: 12 })).toContain('12 of 40 shown');
-    expect(bar({ shown: 200, total: 200, newest: true })).toContain('The newest 200');
     expect(badNesting(none)).toEqual([]);
   });
 
@@ -1006,7 +1004,6 @@ describe('the sessions page', () => {
       createElement(SelectionBar, {
         selected: 3,
         shown: 40,
-        total: 40,
         state: 'indeterminate',
         deleting: { done: 2, total: 8 },
         onSelectAll() {},
@@ -1022,7 +1019,6 @@ describe('the sessions page', () => {
       createElement(SelectionBar, {
         selected: 3,
         shown: 40,
-        total: 40,
         state: 'indeterminate',
         narrow: true,
         onSelectAll() {},

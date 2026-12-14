@@ -47,12 +47,18 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
  */
 export function Page({
   title,
+  count,
   actions,
   width = 'form',
   headWidth,
   children,
 }: {
   title: string;
+  /**
+   * A count after the title, in smaller muted type ("Conversations 7"). It is part of the heading, after a pause for
+   * a screen reader, and is said again when it changes, as a filter narrows the list.
+   */
+  count?: string;
   actions?: ReactNode;
   width?: 'form' | 'wide';
   headWidth?: 'form';
@@ -63,7 +69,15 @@ export function Page({
       <header className={headWidth === 'form' ? 'page-head page-head-form' : 'page-head'}>
         {/* The title's own box carries the height that stands it on the title line (app.css), wherever buttons wrap. */}
         <div className="page-title">
-          <Heading level={1}>{title}</Heading>
+          <Heading level={1}>
+            {title}
+            {count !== undefined && (
+              <span className="page-count" aria-live="polite">
+                <span className="sr-only">, </span>
+                {count}
+              </span>
+            )}
+          </Heading>
         </div>
         {actions && <div className="page-actions">{actions}</div>}
       </header>

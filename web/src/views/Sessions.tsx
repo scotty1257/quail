@@ -14,6 +14,7 @@ import { Ellipsis, Eye, MessageSquare, Pencil, SquarePen, Trash2 } from 'lucide-
 import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   confirmText,
+  countLine,
   type DayGroup,
   type DeleteOutcome,
   dayGroups,
@@ -26,6 +27,7 @@ import {
   keepShown,
   modeChoices,
   NO_FILTER,
+  onlyNewest,
   pageState,
   projectChoices,
   SESSIONS_LIMIT,
@@ -140,14 +142,13 @@ export function SessionFilters({
 }
 
 /**
- * The row above the list: Select all (of what is shown), the count, and Delete selected, which asks once. While a
- * delete runs the count goes through it and the button can't be pressed again. On a phone the button reads Delete,
- * so the row stays on one line; its name is still Delete selected.
+ * The row above the list: Select all (of what is shown), how many are selected, and Delete selected, which asks once.
+ * While a delete runs the line counts through it and the button can't be pressed again. On a phone the button reads
+ * Delete, so the row stays on one line; its name is still Delete selected.
  */
 export function SelectionBar({
   selected,
   shown,
-  total,
   newest = false,
   state,
   deleting,
@@ -157,9 +158,7 @@ export function SelectionBar({
 }: {
   selected: number;
   shown: number;
-  /** How many conversations there are to show from (totalConversations). */
-  total: number;
-  /** The list is the newest SESSIONS_LIMIT of what is saved, not all of it. */
+  /** The rows shown are all of a list that is only the newest of what is saved (selectionLine). */
   newest?: boolean;
   state: boolean | 'indeterminate';
   /** A delete in progress: how many of how many are done. */
@@ -173,7 +172,7 @@ export function SelectionBar({
     <div className="session-select" role="group" aria-label="Selection">
       <CheckboxInput label="Select all" size="sm" value={state} isDisabled={shown === 0} onChange={onSelectAll} />
       <span className="session-count" aria-live="polite">
-        {selectionLine({ selected, shown, total, newest, deleting })}
+        {selectionLine({ selected, shown, newest, deleting })}
       </span>
       <Button
         // Red only once it would delete something; until then it is one more quiet control in the row.
@@ -653,10 +652,13 @@ export function SessionsPage({
   const state = pageState(loaded.data);
   const rows = loaded.data ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
-  const newest = rows.length >= SESSIONS_LIMIT && !text;
+  const newest = onlyNewest(rows, text);
   return (
     <Page
       title="Conversations"
+      count={
+        state === 'list' ? countLine({ shown: shown.length, total: totalConversations(rows, hits), newest }) : undefined
+      }
       // The sidebar's New, with its icon: the page about conversations can start one.
       actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
     >
@@ -674,8 +676,8 @@ export function SessionsPage({
           <SelectionBar
             selected={selection.size}
             shown={shown.length}
-            total={totalConversations(rows, hits)}
-            newest={newest}
+            // A filter that hides some says how many it shows beside the title; Select all is of those.
+            newest={newest && shown.length === rows.length}
             state={selectAllState(selection, order)}
             deleting={deleting}
             narrow={isMobile}

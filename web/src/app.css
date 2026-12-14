@@ -814,6 +814,17 @@ button.shell-account:focus-visible {
   text-box: trim-both cap alphabetic;
 }
 
+/* A count after a page's title ("Conversations 7"): the interface face at the reading size, muted, on its baseline. */
+.page-count {
+  margin-inline-start: var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--quail-reading-size);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+
 .page-actions {
   display: flex;
   flex-wrap: wrap;

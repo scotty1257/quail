@@ -329,22 +329,39 @@ export function totalConversations(loaded: SessionRow[], hits: SessionRow[] | un
 }
 
 /**
- * The line beside Select all: a delete's progress while one runs, else what is selected, else how many rows are
- * shown (of how many there are). `newest` says the list is only the newest SESSIONS_LIMIT of what is saved, so
- * Select all is not taken to mean every conversation there is.
+ * Whether the list is only the newest SESSIONS_LIMIT of what is saved: the page loaded as many as it asks for, and no
+ * search is reaching past them (a search asks the engine about every saved conversation).
+ */
+export function onlyNewest(loaded: SessionRow[], text: string): boolean {
+  return loaded.length >= SESSIONS_LIMIT && text.trim() === '';
+}
+
+/**
+ * The count beside the page's title: how many conversations there are ("7"), or how many of them a search or a
+ * filter shows ("3 of 7"). `total` is totalConversations. When the list is only the newest of what is saved
+ * (onlyNewest) it says so, "newest 200" or "12 of the newest 200", so 200 is not taken for all there are.
+ */
+export function countLine(o: { shown: number; total: number; newest?: boolean }): string {
+  const total = o.newest ? `the newest ${o.total}` : `${o.total}`;
+  if (o.shown === o.total) return o.newest ? `newest ${o.total}` : total;
+  return `${o.shown} of ${total}`;
+}
+
+/**
+ * The line beside Select all: a delete's progress while one runs, else what is selected, else nothing (the list's own
+ * count is beside the title, countLine). `newest` says the rows shown are the whole of a list that is only the newest
+ * of what is saved, so Select all is not taken to mean every conversation: "200 of the newest 200 selected". On a
+ * phone a long line breaks onto a second line rather than push the button under the row (app.css).
  */
 export function selectionLine(o: {
   selected: number;
   shown: number;
-  total: number;
   newest?: boolean;
   deleting?: { done: number; total: number };
 }): string {
   if (o.deleting) return `Deleting ${Math.min(o.deleting.done + 1, o.deleting.total)} of ${o.deleting.total}…`;
-  if (o.selected > 0) return `${o.selected} of ${o.shown} selected`;
-  if (o.newest) return o.shown === o.total ? `The newest ${o.total}` : `${o.shown} of newest ${o.total}`;
-  // Under a filter the line is as short as "3 of 40 selected", so the row still fits a phone with its button.
-  return o.shown === o.total ? `${o.total} conversation${o.total === 1 ? '' : 's'}` : `${o.shown} of ${o.total} shown`;
+  if (o.selected === 0) return '';
+  return `${o.selected} of ${o.newest ? 'the newest ' : ''}${o.shown} selected`;
 }
 
 // ── deleting ────────────────────────────────────────────────────────────────

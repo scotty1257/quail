@@ -7,6 +7,7 @@ import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
 import {
   confirmText,
+  countLine,
   dayGroups,
   dayLabel,
   deleteEach,
@@ -16,6 +17,7 @@ import {
   keepShown,
   modeChoices,
   NO_FILTER,
+  onlyNewest,
   projectChoices,
   SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
@@ -29,7 +31,8 @@ import {
   toggleSelected,
   totalConversations,
 } from '../web/src/sessions';
-import { SessionsPage } from '../web/src/views/Sessions';
+import { Page } from '../web/src/views/page';
+import { SelectionBar, SessionsPage } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -281,34 +284,58 @@ describe('selection', () => {
     expect(keepShown(same, ['a', 'b'])).toBe(same);
   });
 
-  it('counts what is selected, or else what is shown', () => {
-    expect(selectionLine({ selected: 0, shown: 40, total: 40 })).toBe('40 conversations');
-    expect(selectionLine({ selected: 0, shown: 1, total: 1 })).toBe('1 conversation');
-    expect(selectionLine({ selected: 3, shown: 40, total: 40 })).toBe('3 of 40 selected');
-    expect(selectionLine({ selected: 0, shown: 12, total: 40 })).toBe('12 of 40 shown');
+  it('says what is selected, and nothing while nothing is: the count of the list is beside the title', () => {
+    expect(selectionLine({ selected: 3, shown: 40 })).toBe('3 of 40 selected');
+    expect(selectionLine({ selected: 0, shown: 40 })).toBe('');
+  });
+
+  it('counts the conversations beside the title, and how many of them a search or a filter shows', () => {
+    expect(countLine({ shown: 7, total: 7 })).toBe('7');
+    expect(countLine({ shown: 3, total: 7 })).toBe('3 of 7');
+    expect(countLine({ shown: 0, total: 7 })).toBe('0 of 7');
   });
 
   it('says so when the list is only the newest of what is saved', () => {
-    expect(selectionLine({ selected: 0, shown: 200, total: 200, newest: true })).toBe('The newest 200');
-    expect(selectionLine({ selected: 0, shown: 12, total: 200, newest: true })).toBe('12 of newest 200');
-    expect(selectionLine({ selected: 5, shown: 200, total: 200, newest: true })).toBe('5 of 200 selected');
+    // With 350 saved the page loads the newest 200: no count may read as all of them.
+    expect(countLine({ shown: 200, total: 200, newest: true })).toBe('newest 200');
+    expect(countLine({ shown: 12, total: 200, newest: true })).toBe('12 of the newest 200');
+    expect(selectionLine({ selected: 200, shown: 200, newest: true })).toBe('200 of the newest 200 selected');
+    expect(selectionLine({ selected: 5, shown: 200, newest: true })).toBe('5 of the newest 200 selected');
+    expect(selectionLine({ selected: 0, shown: 200, newest: true })).toBe('');
+    // The selection row says it too: Select all there is not every conversation.
+    const bar = renderToStaticMarkup(
+      createElement(SelectionBar, {
+        selected: 200,
+        shown: 200,
+        newest: true,
+        state: true,
+        onSelectAll() {},
+        onDelete() {},
+      }),
+    );
+    expect(bar).toContain('200 of the newest 200 selected');
+  });
+
+  it('knows the list is only the newest when it holds as many as the page asks for and no search reaches past it', () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => row(`s${i}`));
+    expect(onlyNewest(rows(SESSIONS_LIMIT), '')).toBe(true);
+    expect(onlyNewest(rows(SESSIONS_LIMIT - 1), '')).toBe(false);
+    // A search asks the engine about every saved conversation.
+    expect(onlyNewest(rows(SESSIONS_LIMIT), 'parser')).toBe(false);
+    expect(onlyNewest(rows(SESSIONS_LIMIT), '   ')).toBe(true);
   });
 
   it('counts through a delete while it runs', () => {
-    expect(selectionLine({ selected: 8, shown: 40, total: 40, deleting: { done: 2, total: 8 } })).toBe(
-      'Deleting 3 of 8…',
-    );
-    expect(selectionLine({ selected: 8, shown: 40, total: 40, deleting: { done: 8, total: 8 } })).toBe(
-      'Deleting 8 of 8…',
-    );
+    expect(selectionLine({ selected: 8, shown: 40, deleting: { done: 2, total: 8 } })).toBe('Deleting 3 of 8…');
+    expect(selectionLine({ selected: 8, shown: 40, deleting: { done: 8, total: 8 } })).toBe('Deleting 8 of 8…');
   });
 
   it("counts the engine's hits that are older than the loaded rows in the total, never more shown than there are", () => {
     const loaded = [row('a'), row('b')];
     expect(totalConversations(loaded, undefined)).toBe(2);
     expect(totalConversations(loaded, [row('b'), row('old-1'), row('old-2')])).toBe(4);
-    // 200 loaded and 10 older hits, all shown by a broad search: "210 conversations", not "210 of 200".
-    expect(selectionLine({ selected: 0, shown: 210, total: 210 })).toBe('210 conversations');
+    // 200 loaded and 10 older hits, all shown by a broad search: "210", not "210 of 200".
+    expect(countLine({ shown: 210, total: 210 })).toBe('210');
   });
 });
 
@@ -611,6 +638,15 @@ describe('the page', () => {
     expect(page()).toMatch(/^<div class="page-frame page-frame-form">/);
   });
 
+  it('puts the count in the title, after a pause for a screen reader, and says when it changes', () => {
+    const titled = (count?: string) =>
+      renderToStaticMarkup(createElement(Page, { title: 'Conversations', count } as Parameters<typeof Page>[0], 'x'));
+    expect(titled('3 of 7')).toMatch(
+      /<h1[^>]*>Conversations<span class="page-count" aria-live="polite"><span class="sr-only">, <\/span>3 of 7<\/span><\/h1>/,
+    );
+    expect(titled()).toMatch(/<h1[^>]*>Conversations<\/h1>/);
+  });
+
   it('starts a conversation from the end of its title line, as the sidebar’s New does', () => {
     const actions = /<div class="page-actions">(.*?)<\/div>/s.exec(page())?.[1] ?? '';
     const button = /<a\b[^>]*>.*?<\/a>/s.exec(actions)?.[0] ?? '';
@@ -623,6 +659,13 @@ describe("the page's styles", () => {
   const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (selector: string) =>
     css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.:[\]]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+
+  it("sets a title's count in the interface face at the reading size, muted", () => {
+    const count = rule('.page-count');
+    expect(count).toMatch(/font-family:\s*var\(--font-family-body\)/);
+    expect(count).toMatch(/font-size:\s*var\(--quail-reading-size\)/);
+    expect(count).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+  });
 
   it('keeps Select all and Delete selected in view over a long list, with nothing showing through above them', () => {
     expect(rule('.session-select')).toMatch(/position:\s*sticky/);
