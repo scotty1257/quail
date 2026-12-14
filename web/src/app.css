@@ -1831,16 +1831,23 @@ button.row-title:disabled {
 
 /*
  * The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row.
- * They are as quiet as the time beside them, so a long conversation is not a column of icons, and come to full
+ * They are quieter than the time beside them, so a long conversation is not a column of icons, and come to full
  * strength when the row can be acted on: its message is under the pointer, something in it has focus, a click marked
  * it, or its Share menu is open.
  */
 .message-actions {
-  --size-element-sm: var(--spacing-6);
+  --size-element-sm: var(--spacing-5);
   display: flex;
   align-items: center;
   gap: var(--spacing-0-5);
-  opacity: 0.7;
+  opacity: 0.45;
+}
+
+/* The icons themselves a step smaller than Astryx's small icon (see --quail-message-icon). */
+.message-actions .astryx-icon {
+  width: var(--quail-message-icon);
+  height: var(--quail-message-icon);
+  font-size: var(--quail-message-icon);
 }
 
 /* A Delete's question shares the row with Copy and narrows there, its words wrapping, rather than going under it. */
@@ -1849,11 +1856,11 @@ button.row-title:disabled {
 }
 
 /*
- * Under an answer the first icon lines up with the answer's text, not the button's box, which is wider than its icon
- * by this much each side. The column's own inset leaves the focus ring room.
+ * Under an answer the first icon lines up with the bubble's edge, not the button's box, which is wider than its icon
+ * by half the difference each side. The column's own inset leaves the focus ring room.
  */
 .message-meta-assistant .message-actions {
-  margin-inline-start: calc(-1 * var(--spacing-1));
+  margin-inline-start: calc((var(--quail-message-icon) - var(--spacing-5)) / 2);
 }
 
 /* Where nothing can hover (a phone), there is no pointing at a row first, so the icons are always at full strength. */

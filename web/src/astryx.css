@@ -76,6 +76,10 @@
    * is the plain surface, a step off the page. Both share one radius; the corner on the speaker's side is sharp.
    */
   --quail-bubble-radius: 1.125rem;
+
+  /* The icons in the row under a message (Copy, Share, Edit…): a step under Astryx's 16px, so they stay in the
+     background of the conversation. */
+  --quail-message-icon: 0.875rem;
   --quail-bubble-user: light-dark(
     color-mix(in srgb, var(--color-accent) 18%, var(--color-background-surface)),
     color-mix(in srgb, var(--color-accent) 30%, var(--color-background-surface))

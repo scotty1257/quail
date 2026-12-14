@@ -670,7 +670,7 @@ describe('the browser stylesheet', () => {
 
   describe('the row under a message', () => {
     it("draws its buttons smaller than Astryx's small size, and no taller than the row", () => {
-      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBe(24);
+      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBe(20);
       expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBeLessThan(
         Number.parseFloat(ASTRYX_CORE.match(/--size-element-sm:\s*([\d.]+)px/)?.[1] ?? '0'),
       );
@@ -685,12 +685,20 @@ describe('the browser stylesheet', () => {
       expect(lengthPx(declared('.message-meta', 'margin-block-start'))).toBeLessThanOrEqual(4);
     });
 
-    it("lines the first icon under an answer up with the answer's text", () => {
-      // A 24px button holds a 16px icon, so the icon sits 4px inside the button's box.
+    it("draws the row's icons a step under Astryx's 16px small icon", () => {
+      const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+      expect(block).toMatch(/--quail-message-icon:\s*0\.875rem;/);
+      for (const property of ['width', 'height', 'font-size']) {
+        expect(declared('.message-actions .astryx-icon', property), property).toBe('var(--quail-message-icon)');
+      }
+    });
+
+    it("lines the first icon under an answer up with the answer bubble's edge", () => {
+      // A 20px button holds a 14px icon, so the icon sits 3px inside the button's box.
       expect(declared('.message-meta-assistant .message-actions', 'margin-inline-start')).toBe(
-        'calc(-1 * var(--spacing-1))',
+        'calc((var(--quail-message-icon) - var(--spacing-5)) / 2)',
       );
-      expect(tokenPx('spacing-1')).toBe(4);
+      expect(tokenPx('spacing-5')).toBe(20);
     });
 
     it("ends quail's row with the time, and sets the owner's just before Copy at the end of his bubble", () => {
@@ -703,8 +711,11 @@ describe('the browser stylesheet', () => {
       expect(declared('.message-meta-user', 'justify-content')).toBe('flex-start');
     });
 
-    it('keeps the icons as quiet as the time until the row is pointed at, focused or marked by a click', () => {
-      expect(declared('.message-actions', 'opacity')).toBe(declared('.message-time', 'opacity'));
+    it('keeps the icons quieter than the time until the row is pointed at, focused or marked by a click', () => {
+      expect(Number(declared('.message-actions', 'opacity'))).toBeLessThan(
+        Number(declared('.message-time', 'opacity')),
+      );
+      expect(Number(declared('.message-actions', 'opacity'))).toBeGreaterThanOrEqual(0.4);
       for (const lit of [
         'li:hover > .message-meta > .message-actions',
         '.message-meta:focus-within > .message-actions',
