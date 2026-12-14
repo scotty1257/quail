@@ -14,6 +14,8 @@ export interface RequestStat {
   prefillMs: number;
   promptTokens: number;
   cachedTokens: number;
+  /** cachedTokens was inferred, not reported: a hosted API that says nothing about its cache estimates 0. */
+  cachedEstimated: boolean;
   evaluatedTokens: number;
   decodeTokens: number;
   decodeMs: number;
@@ -51,6 +53,7 @@ export function requestStat(stats: { metrics: RequestMetrics }): RequestStat {
     prefillMs: num(m.prefillMs),
     promptTokens: num(m.promptTokens),
     cachedTokens: num(m.cachedTokens),
+    cachedEstimated: m.cachedEstimated === true,
     evaluatedTokens: num(m.evaluatedTokens),
     decodeTokens: num(m.decodeTokens),
     decodeMs: num(m.decodeMs),
@@ -77,6 +80,12 @@ export const addRequest = (t: TurnStats, stats: { metrics: RequestMetrics }): Tu
  * which would show the same wait twice and a made-up prefill speed. Only a request whose two differ has measured it.
  */
 const measuredPrefill = (r: RequestStat) => r.prefillMs > 0 && r.prefillMs !== r.ttftMs;
+
+/**
+ * Nothing in the turn reported its cache: every request's cached count is an estimate of zero, which is what a hosted
+ * API that doesn't say yields. Showing that as a red "0% cached" would blame a cache nobody measured.
+ */
+const cacheUnknown = (rs: readonly RequestStat[]) => rs.every((r) => r.cachedEstimated && r.cachedTokens === 0);
 
 /** A turn's numbers, summed over its requests. Optional fields are absent when nothing measured them. */
 export interface TurnSummary {
@@ -132,7 +141,7 @@ export function summarizeTurn(t: TurnStats, wallMs?: number): TurnSummary {
     s.prefillTokens = prefillTokens;
     s.prefillTps = (prefillTokens / prefillMs) * 1000;
   }
-  if (promptTokens > 0) s.cacheShare = sum((r) => r.cachedTokens) / promptTokens;
+  if (promptTokens > 0 && !cacheUnknown(rs)) s.cacheShare = sum((r) => r.cachedTokens) / promptTokens;
   if (proposed > 0) s.draftAcceptance = sum((r) => r.draftAccepted ?? 0) / proposed;
   if (wall !== undefined && wall >= 0) s.wallMs = wall;
   if (t.outcome) s.outcome = t.outcome;
@@ -205,7 +214,7 @@ export function formatRequestRows(t: TurnStats): string[] {
     if (r.loadMs >= SHOWN_MS) parts.push(`loaded ${secs(r.loadMs)}`);
     else if (r.reloaded) parts.push('reloaded');
     if (r.draftProposed) parts.push(`drafts ${Math.round(((r.draftAccepted ?? 0) / r.draftProposed) * 100)}% accepted`);
-    return `#${i + 1}  ${parts.join(' · ')}`;
+    return `#${i + 1}  ${parts.length ? parts.join(' · ') : 'no timing reported'}`;
   });
 }
 
@@ -237,7 +246,7 @@ const isOutcome = (o: unknown): o is NonNullable<TurnStats['outcome']> =>
 
 /**
  * Folds one frame into the stats, for a client that sees only frames (the web page's store): turn.started opens a
- * turn (startedAt from the frame's time), each assistant event adds a request to the open turn, turn.ended closes it,
+ * turn (startedAt from the frame's time), each assistant event adds a request to the open turn, turn.ended closes the open turn,
  * and transcript.reset starts over, as the transcript does. Immutable; a frame that changes nothing returns `s`
  * itself, so a store can skip a re-render.
  */
@@ -249,7 +258,9 @@ export function foldTurnStats(s: TurnStatsState, f: TurnStatsFrame): TurnStatsSt
     const opened: TurnStats = f.at === undefined ? EMPTY_TURN_STATS : { requests: [], startedAt: f.at };
     return { turns: { ...s.turns, [c.turnId]: opened }, current: c.turnId };
   }
-  if (c?.kind === 'turn.ended' && c.turnId) {
+  if (c?.kind === 'turn.ended') {
+    // Only the open turn closes: a late or repeated end for an older turn must not cut off the one running now.
+    if (!c.turnId || c.turnId !== s.current) return s;
     const t = s.turns[c.turnId] ?? EMPTY_TURN_STATS;
     const closed: TurnStats = {
       ...t,

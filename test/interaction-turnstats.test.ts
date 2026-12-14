@@ -126,6 +126,15 @@ describe('summarizeTurn', () => {
     expect(s.draftAcceptance).toBeCloseTo(0.72);
   });
 
+  it('has no cache share when no request reported its cache (a hosted API estimates zero)', () => {
+    const hosted = metrics({ cachedEstimated: true, cachedTokens: 0 });
+    const s = summarizeTurn(turnOf(hosted, hosted));
+    expect(s.cacheShare).toBeUndefined();
+    expect(formatTurnLine(s)).not.toContain('cached');
+    expect(summarizeTurn(turnOf(hosted, metrics())).cacheShare).toBeCloseTo(13_800 / 30_000);
+    expect(summarizeTurn(turnOf(metrics({ cachedEstimated: true }))).cacheShare).toBeCloseTo(0.92);
+  });
+
   it('has no cache share when the server counted no prompt tokens', () => {
     expect(summarizeTurn(turnOf(metrics({ promptTokens: 0, cachedTokens: 0 }))).cacheShare).toBeUndefined();
   });
@@ -189,6 +198,11 @@ describe('formatRequestRows', () => {
     ]);
   });
 
+  it('says so when a request reported no timing at all', () => {
+    const [row] = formatRequestRows(turnOf(metrics({ ttftMs: 0, prefillMs: 0, decodeTokens: 0 })));
+    expect(row).toBe('#1  no timing reported');
+  });
+
   it('leaves prefill out of a hosted request', () => {
     const [row] = formatRequestRows(turnOf(metrics({ prefillMs: 800, ttftMs: 800 })));
     expect(row).toBe('#1  first token 0.80s · 340 tok in 3.9s (87 tok/s)');
@@ -221,6 +235,21 @@ describe('foldTurnStats', () => {
     expect(t).toMatchObject({ startedAt: 1000, endedAt: 13_300, outcome: 'done' });
     expect(summarizeTurn(t).wallMs).toBe(12_300);
     expect(s.current).toBeNull();
+  });
+
+  it('ignores an end for a turn that is not the open one', () => {
+    const s = fold([started(1, 't1'), ended(2, 't1', 'done', 10), started(3, 't2', 20), assistant(4, metrics())]);
+    expect(
+      fold([
+        started(1, 't1'),
+        ended(2, 't1', 'done', 10),
+        started(3, 't2', 20),
+        assistant(4, metrics()),
+        ended(5, 't1', 'error', 99),
+      ]),
+    ).toEqual(s);
+    expect(foldTurnStats(s, ended(5, 't1', 'error', 99))).toBe(s);
+    expect(foldTurnStats(s, ended(5, 't2', 'done', 30)).turns.t2).toMatchObject({ endedAt: 30, outcome: 'done' });
   });
 
   it('keeps each turn apart', () => {
