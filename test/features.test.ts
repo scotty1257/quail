@@ -129,8 +129,112 @@ describe('stripContext leading blocks', () => {
   });
 });
 
+describe('searchableText', () => {
+  const shell = '<user_shell command="ls -a" exit="0">\na.txt\n</user_shell>';
+
+  it('skips the blocks stripContext skips', () => {
+    const message = [
+      '<context>\nt\n</context>\n\n<git_status>\nM a\n</git_status>\n\nfix it',
+      '<attached_files>\n<file path="a">x</file>\n</attached_files>',
+      '<reminder>\nr\n</reminder>',
+    ].join('\n\n');
+    expect(searchableText(message)).toBe('fix it');
+    expect(stripContext(message)).toBe('fix it');
+  });
+
+  it('keeps the text of a compaction summary, without its tags, in front of what was typed', () => {
+    const message = withSummary('Task: name fruit', '<context>\nt\n</context>\n\nname a fruit');
+    expect(searchableText(message)).toBe('Task: name fruit\n\nname a fruit');
+    expect(stripContext(message)).toBe('name a fruit');
+  });
+
+  it('keeps a ! run’s command and its output, without the tags, and a summary riding on it', () => {
+    expect(searchableText(shell)).toBe('! ls -a\n\na.txt');
+    expect(searchableText(withSummary('Task: list the files', shell))).toBe('Task: list the files\n\n! ls -a\n\na.txt');
+    expect(stripContext(shell)).toBe('! ls -a');
+  });
+
+  it('skips an <api_reference> quail appended to an automatic check, with a reminder after it', () => {
+    const check = '[automatic check] `npm test` failed: no member named useStat';
+    const message = `${check}\n\n<api_reference>\nuseState, useEffect\n</api_reference>\n\n<reminder>\nr\n</reminder>`;
+    expect(searchableText(message)).toBe(check);
+  });
+});
+
+describe('searchableToolText', () => {
+  it('skips the reminder and the <api_reference> quail appended to a tool’s result', () => {
+    expect(searchableToolText('a.txt\nb.txt\n\n<reminder>\nPLAN MODE (read-only)\n</reminder>')).toBe('a.txt\nb.txt');
+    expect(
+      searchableToolText('wrote a.ts\n\nerror: no member useStat\n\n<api_reference>\nuseState\n</api_reference>'),
+    ).toBe('wrote a.ts\n\nerror: no member useStat');
+    expect(searchableToolText('const a = "<reminder>";')).toBe('const a = "<reminder>";');
+  });
+});
+
+describe('stripping a stored message', () => {
+  /** stripContext as it was written with regular expressions, which took seconds on the crafted messages below. */
+  const regexStrip = (content: string): string => {
+    const shell = content.replace(LEADING_SUMMARY, '').match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
+    if (shell) {
+      try {
+        return `! ${JSON.parse(shell[1])}`;
+      } catch {}
+    }
+    let out = content
+      .replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '')
+      .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
+    for (let prev = ''; prev !== out; ) {
+      prev = out;
+      out = out
+        .replace(LEADING_SUMMARY, '')
+        .replace(/^<context>[\s\S]*?<\/context>\n\n/, '')
+        .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
+        .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
+        .replace(/^<api_reference>[\s\S]*?<\/api_reference>\n\n/, '')
+        .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '');
+    }
+    return out;
+  };
+
+  it('shows every message as the regular expressions did', () => {
+    const pieces = [
+      '\n\n<reminder>',
+      '</reminder>',
+      '\n\n<attached_files>',
+      '</attached_files>',
+      '<context>\n',
+      '</context>\n\n',
+      'x',
+      '\n',
+    ];
+    // Every message of up to five pieces: 37,448 of them.
+    const messages: string[] = [];
+    let level = [''];
+    for (let length = 1; length <= 5; length++) {
+      level = level.flatMap((start) => pieces.map((piece) => start + piece));
+      messages.push(...level);
+    }
+    expect(messages.filter((m) => stripContext(m) !== regexStrip(m))).toEqual([]);
+  });
+
+  it('takes well under 100 ms for a 1 MB message holding many openings of an appended block and no closing tag', () => {
+    const crafted = ['reminder', 'attached_files', 'api_reference'].map((tag) => {
+      const open = `\n\n<${tag}>`;
+      return `typed${open.repeat(1_000_000 / open.length)}tail`;
+    });
+    for (const message of crafted) {
+      for (const strip of [stripContext, searchableText, searchableToolText]) {
+        const start = performance.now();
+        expect(strip(message).startsWith('typed')).toBe(true);
+        expect(performance.now() - start).toBeLessThan(100);
+      }
+    }
+  });
+});
+
 import { withSummary } from '../src/agent/compaction';
 import { isHarnessMessage } from '../src/attachments';
+import { LEADING_SUMMARY, searchableText, searchableToolText } from '../src/interaction/strip';
 
 describe('isHarnessMessage', () => {
   it('tells quail-added messages from typed ones', () => {

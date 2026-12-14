@@ -369,6 +369,14 @@ describe('sessions', () => {
     });
   });
 
+  it('finds a conversation by what was said in it, not by a fact quail put in front of a message', async () => {
+    const context = '<context>\nWhat you remember about the user:\n- lives in Lisbon (#3)\n</context>\n\n';
+    saveSession('s-context', 'Weekend', `${context}what should I do this weekend?`);
+    saveSession('s-typed', 'Dinner', `${context}book a table in Lisbon`);
+    const hits = (await result('sessions.list', { query: 'lisbon' })).sessions as { id: string; snippet?: string }[];
+    expect(hits).toMatchObject([{ id: 's-typed', snippet: 'book a table in Lisbon' }]);
+  });
+
   describe('pinned to the top', () => {
     type Listed = { id: string; pinnedAt?: number; updated: number };
     const listed = async (params: Record<string, unknown> = {}) =>

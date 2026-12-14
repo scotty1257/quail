@@ -1,27 +1,90 @@
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
+  return withoutAdded(content, false);
+}
+
+/**
+ * A stored user message as a search matches it (searchSessions in src/store/db.ts): what stripContext shows, less an
+ * <api_reference> appended to an automatic check, and with the two things quail adds that are a record of the
+ * conversation rather than context for the next turn. A compaction summary is the only record left of the turns it
+ * replaced, and a `!` run's output is what the owner ran, as a tool's result is. Their tags are left out, so `exit`
+ * does not find every `!` run.
+ */
+export function searchableText(content: string): string {
+  return withoutAdded(content, true);
+}
+
+/**
+ * A stored tool result as a search matches it: without the reminder quail appends to the newest message before each
+ * request (src/agent/session.ts, writeReminder) or the <api_reference> it appends to a failed check (withHints in
+ * src/agent/feedback.ts), which would otherwise match most conversations for words such as "read-only".
+ */
+export function searchableToolText(content: string): string {
+  return cutTrailing(cutTrailing(content, ...REMINDER), ...API_REFERENCE);
+}
+
+/** The blocks quail appends to a stored message, each as the text that opens it and the tag that closes it. */
+const REMINDER = ['\n\n<reminder>', '</reminder>'] as const;
+const ATTACHED_FILES = ['\n\n<attached_files>', '</attached_files>'] as const;
+const API_REFERENCE = ['\n\n<api_reference>', '</api_reference>'] as const;
+
+/**
+ * `s` cut at the first `open` when it ends with `close` after it: what /open[\s\S]*close$/ removes, in linear time.
+ * That expression is tried again from every `open`, so a message holding many of them and not ending in `close`
+ * took 28 s to strip at 1 MB, and a search strips every message that holds its words.
+ */
+function cutTrailing(s: string, open: string, close: string): string {
+  if (!s.endsWith(close)) return s;
+  const at = s.indexOf(open);
+  return at >= 0 && at + open.length <= s.length - close.length ? s.slice(0, at) : s;
+}
+
+/** A `!` run as shellContext (src/attachments.ts) stores it: the command, then the rest of the opening tag. */
+const USER_SHELL = /^<user_shell command=("(?:[^"\\]|\\.)*")/;
+
+/**
+ * A stored user message without what quail added to it: stripContext's text, or with `record` searchableText's,
+ * which also leaves out an appended <api_reference> and keeps a compaction summary's text and a `!` run's output.
+ */
+function withoutAdded(content: string, record: boolean): string {
   // A summary rides on whatever message comes first after a compaction, a `!` run included.
-  const shell = content.replace(LEADING_SUMMARY, '').match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
+  const leading = LEADING_SUMMARY.exec(content)?.[0] ?? '';
+  const run = content.slice(leading.length);
+  const shell = run.match(USER_SHELL);
   if (shell) {
     try {
-      return `! ${JSON.parse(shell[1])}`;
+      const command = `! ${JSON.parse(shell[1])}`;
+      if (!record) return command;
+      const output = cutTrailing(run, ...REMINDER)
+        .slice(shell[0].length)
+        .replace(/^[^>\n]*>\n?/, '')
+        .replace(/\n?<\/user_shell>\s*$/, '');
+      return [...(leading ? [summaryText(leading)] : []), command, output].join('\n\n');
     } catch {}
   }
-  let out = content
-    .replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '')
-    .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
+  const summaries: string[] = [];
+  let out = cutTrailing(cutTrailing(content, ...REMINDER), ...ATTACHED_FILES);
+  if (record) out = cutTrailing(out, ...API_REFERENCE);
   // Blocks the harness puts in front of what you typed, in whatever order they were added.
   for (let prev = ''; prev !== out; ) {
     prev = out;
     out = out
-      .replace(LEADING_SUMMARY, '')
+      .replace(LEADING_SUMMARY, (block) => {
+        if (record) summaries.push(summaryText(block));
+        return '';
+      })
       .replace(/^<context>[\s\S]*?<\/context>\n\n/, '')
       .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
       .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
       .replace(/^<api_reference>[\s\S]*?<\/api_reference>\n\n/, '')
       .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '');
   }
-  return out;
+  return [...summaries, out].join('\n\n');
+}
+
+/** The text of a summary block (LEADING_SUMMARY), without its tags. */
+function summaryText(block: string): string {
+  return block.replace(/^<conversation_summary>\n?/, '').replace(/\n?<\/conversation_summary>\n\n$/, '');
 }
 
 /**

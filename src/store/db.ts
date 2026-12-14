@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
-import { stripContext } from '../interaction/strip';
+import { searchableText, searchableToolText } from '../interaction/strip';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
@@ -142,6 +142,8 @@ export function takeDbRecovery(): string | undefined {
 function openWithSchema(path: string, busyMs: number): DB {
   const handle = new DatabaseSync(path, { timeout: busyMs });
   try {
+    // directOnly: only this process's own statements may call it, never a trigger or view stored in the file.
+    handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
     initSchema(handle);
   } catch (e) {
     handle.close();
@@ -622,10 +624,38 @@ export type SearchHit = SessionRow & { snippet?: string };
 /** How many characters of a message the search reads round the words for a hit's snippet, before and after them. */
 const AROUND_CHARS = 200;
 
+/** The name searchSessions calls searchableMessageText by in SQL; openWithSchema registers it on every handle. */
+const SEARCHABLE = 'quail_searchable_text';
+
 /**
- * The saved sessions whose title or message text holds `q`, newest first. A session found in its messages carries
- * `snippet`: about SNIPPET_CHARS of the first message that holds the words, round them (searchSnippet), read as quail
- * shows the message. None when the words are only in what quail added to it (hitSnippet).
+ * A saved user's message or tool result as searchSessions matches it: a user's without the <context>, <git_status>,
+ * web results, reminder, API hints and attached files quail added to what the owner typed, which would otherwise
+ * match every conversation since a fact was remembered, but with a compaction summary's text and a `!` run's output
+ * (searchableText); a tool's without the reminder or API hints quail appended (searchableToolText). Any other role's
+ * text is as saved. Fails closed: anything but text, or text that cannot be read, is NULL, which matches nothing.
+ * SQLite asks again for the hit's text to cut its snippet from, so the last answer is kept (lastSearched).
+ */
+function searchableMessageText(role: unknown, saved: unknown): string | null {
+  if (typeof saved !== 'string') return null;
+  const last = lastSearched;
+  if (last && last.role === role && last.saved === saved) return last.text;
+  try {
+    const text = role === 'user' ? searchableText(saved) : role === 'tool' ? searchableToolText(saved) : saved;
+    lastSearched = { role, saved, text };
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/** searchableMessageText's last answer, for the same message asked again; searchSessions clears it when done. */
+let lastSearched: { role: unknown; saved: string; text: string } | undefined;
+
+/**
+ * The saved sessions whose title or messages hold `q`, newest first. A message holds it when what was said or run
+ * does: a user's message or a tool's result without what quail added to it (searchableMessageText), or any other
+ * message's text. A session found in its messages carries `snippet`: about SNIPPET_CHARS of the first message that
+ * holds the words, round them (searchSnippet).
  */
 export function searchSessions(q: string, limit = 20): SearchHit[] {
   const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
@@ -641,24 +671,38 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
   // saved conversations of 180 KB, this costs what the EXISTS it replaced did (31 ms against 30 for words in every
   // first message, 59 against 55 for words deep in each, 65 against 63 for words in none); a snippet found by a
   // second pass over the hits took 53 and 104 ms.
-  // Of a user's message the whole text is copied out, marked `u`, because the context quail put in front of it and
-  // the files after it come off before a line is taken from it (hitSnippet), and only the whole message says where
-  // they end. Of any other message only AROUND_CHARS on each side of the words is, marked `m`. On the same 300
-  // conversations the whole user messages cost nothing that the run-to-run noise does not hide.
+  // A user's message or a tool's result is matched without what quail added to it inside the scan, so one that holds
+  // the words only there is passed over for the next message, and LIMIT counts only real hits; a pass in JS after
+  // the query would have to page past dropped rows. searchableMessageText runs only on such a message whose saved
+  // text holds the words at all.
+  // Measured on the same 300 conversations, before and after: the same within noise for words that were said (29,
+  // 54 and 57 ms against 28, 53 and 57; with a <context> in front of every user message, 32, 71 and 75 against 31,
+  // 69 and 75). The worst case measured is words in the <context> of every user message: 109 to 114 ms, finding
+  // none, where it took 31 ms to find all 300 before by stopping at each first message. That is the whole scan
+  // (75 ms) and about 2.5 µs for each of the 15,000 messages handed to it, nearly all of it the call into JS:
+  // searchableText alone takes 7 ms for them. A crafted 1 MB message that holds the words and 83,000 reminder
+  // openings with no closing tag is searched in 7 to 10 ms (cutTrailing in src/interaction/strip.ts), where the
+  // regular expressions stripContext used before took 28 s to strip it.
   const text = `CASE WHEN m.type = 'object' THEN
                   CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
                 END`;
   const role = `CASE WHEN m.type = 'object' THEN json_extract(m.value, '$.role') END`;
+  const said = `CASE WHEN text LIKE ?1 ESCAPE '\\' THEN
+                  CASE WHEN role IN ('user', 'tool') THEN ${SEARCHABLE}(role, text) ELSE text END
+                END`;
   const rows = getDb()
     .prepare(
       `WITH found AS MATERIALIZED (
          SELECT id, mode, model, title, cwd, created, updated, title LIKE ?1 ESCAPE '\\' AS byTitle,
            CASE WHEN title LIKE ?1 ESCAPE '\\' THEN NULL WHEN json_valid(sessions.messages) THEN (
-             SELECT CASE WHEN role = 'user' THEN 'u' || text ELSE 'm' || substr(
-               text, max(1, instr(lower(text), lower(?2)) - ${AROUND_CHARS}), ${AROUND_CHARS * 2} + length(?2)
-             ) END
-             FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m)
-             WHERE text LIKE ?1 ESCAPE '\\' LIMIT 1
+             SELECT substr(
+               said, max(1, instr(lower(said), lower(?2)) - ${AROUND_CHARS}), ${AROUND_CHARS * 2} + length(?2)
+             )
+             FROM (
+               SELECT ${said} AS said
+               FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m)
+             )
+             WHERE said LIKE ?1 ESCAPE '\\' LIMIT 1
            ) END AS around
          FROM sessions
        )
@@ -666,21 +710,11 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
        WHERE byTitle OR around IS NOT NULL ORDER BY updated DESC LIMIT ?3`,
     )
     .all(like, q, limit) as unknown as (SessionRow & { around: string | null })[];
+  lastSearched = undefined;
   return rows.map(({ around, ...row }) => {
-    const snippet = around === null ? undefined : hitSnippet(around, q);
+    const snippet = around === null ? undefined : searchSnippet(around, q);
     return snippet === undefined ? row : { ...row, snippet };
   });
-}
-
-/**
- * The snippet for what the search copied out of a hit's first message that holds the words: after `u`, a user's
- * whole message, read as quail shows it (stripContext), or after `m`, the text round the words in any other. None
- * when the words are only in what quail added to a user's message, such as a remembered fact in its <context> or an
- * attached file: a line from those would read as the owner's words, and the list says "Found in its messages." then.
- */
-function hitSnippet(found: string, words: string): string | undefined {
-  const text = found.slice(1);
-  return searchSnippet(found.startsWith('u') ? stripContext(text) : text, words);
 }
 
 /** About how long a search hit's snippet is, ellipses aside. */

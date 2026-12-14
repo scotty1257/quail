@@ -262,6 +262,166 @@ describe('searching sessions matches the text of messages, not their JSON', () =
   });
 });
 
+describe('searching sessions skips what quail added to a message', () => {
+  /** The <context> chat mode puts in front of each message the owner sends, with one remembered fact in it. */
+  const remembered = (fact: string) =>
+    [
+      '<context>',
+      'Current time: Mon 14 Dec 2026, 09:00',
+      'What you remember about the user:',
+      `- ${fact} (#3)`,
+      '</context>',
+      '',
+      '',
+    ].join('\n');
+  /** Saves a conversation last touched at `updated`, so the order of the hits is known. */
+  const save = (id: string, updated: number, messages: { role: string; content: string }[], title = 'Untitled') => {
+    store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: '/x' }, messages);
+    store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(updated, id);
+  };
+  const ids = (q: string, limit?: number) => store.searchSessions(q, limit).map((r) => r.id);
+
+  it('does not match a remembered fact in a message’s <context>, and matches the words typed or answered', () => {
+    store.getDb(tempDb());
+    const fact = remembered('lives in Lisbon');
+    save('ctx-only', 1, [
+      { role: 'user', content: `${fact}what should I do this weekend?` },
+      { role: 'assistant', content: 'A walk by the river.' },
+    ]);
+    save('typed', 2, [{ role: 'user', content: `${fact}book a table in Lisbon for Friday` }]);
+    save('answered', 3, [
+      { role: 'user', content: `${fact}where should we eat?` },
+      { role: 'assistant', content: 'Try the tascas of Lisbon’s Alfama.' },
+    ]);
+    expect(ids('lisbon')).toEqual(['answered', 'typed']);
+  });
+
+  it('finds words typed in a later message when an earlier one has them only in its context, with that line', () => {
+    store.getDb(tempDb());
+    const fact = remembered('lives in Lisbon');
+    save('later', 1, [
+      { role: 'user', content: `${fact}what should I do this weekend?` },
+      { role: 'assistant', content: 'A walk by the river.' },
+      { role: 'user', content: `${fact}and is the tram to Lisbon airport quick?` },
+    ]);
+    const [hit, ...rest] = store.searchSessions('lisbon');
+    expect(rest).toEqual([]);
+    expect(hit).toMatchObject({ id: 'later', snippet: 'and is the tram to Lisbon airport quick?' });
+  });
+
+  it('does not match words only in git status, web results, an attached file or a reminder', () => {
+    store.getDb(tempDb());
+    save('git', 1, [
+      { role: 'user', content: '<git_status>\nbranch lisbon-trip, clean\n</git_status>\n\nfix the build' },
+    ]);
+    save('web', 2, [
+      {
+        role: 'user',
+        content:
+          '<web_results query="trams">\n[1] Lisbon trams\nURL: https://x\n</web_results>\nUse these.\n\nhow late?',
+      },
+    ]);
+    save('file', 3, [
+      {
+        role: 'user',
+        content: 'read @notes.md\n\n<attached_files>\n<file path="notes.md">Lisbon trip</file>\n</attached_files>',
+      },
+    ]);
+    save('reminder', 4, [{ role: 'user', content: 'go on\n\n<reminder>\nThe trip is to Lisbon.\n</reminder>' }]);
+    save('typed', 5, [{ role: 'user', content: '<git_status>\nclean\n</git_status>\n\nrename lisbon.ts' }]);
+    expect(ids('lisbon')).toEqual(['typed']);
+  });
+
+  it('still finds a conversation by its title when its messages hold the words only in their context', () => {
+    store.getDb(tempDb());
+    save('titled', 1, [{ role: 'user', content: `${remembered('lives in Lisbon')}hello` }], 'Moving to Lisbon');
+    const [hit, ...rest] = store.searchSessions('lisbon');
+    expect(rest).toEqual([]);
+    expect(hit.id).toBe('titled');
+    expect(hit).not.toHaveProperty('snippet');
+  });
+
+  it('returns as many real hits as the limit asks, however many newer conversations hold the words in context', () => {
+    store.getDb(tempDb());
+    const fact = remembered('lives in Lisbon');
+    for (let n = 1; n <= 3; n++) save(`real${n}`, n, [{ role: 'user', content: `${fact}flights to Lisbon ${n}` }]);
+    for (let n = 1; n <= 25; n++) save(`ctx${n}`, 100 + n, [{ role: 'user', content: `${fact}something else` }]);
+    expect(ids('lisbon', 2)).toEqual(['real3', 'real2']);
+    expect(ids('lisbon', 20)).toEqual(['real3', 'real2', 'real1']);
+  });
+
+  it('finds words only in a compaction summary, the one record left of the turns it replaced', () => {
+    store.getDb(tempDb());
+    const summary =
+      '<conversation_summary>\nTask: plan the Lisbon trip. Booked the flights.\n</conversation_summary>\n\n';
+    save('summed', 1, [
+      { role: 'user', content: `${summary}${remembered('likes trams')}what next?` },
+      { role: 'assistant', content: 'The hotel.' },
+    ]);
+    const [hit, ...rest] = store.searchSessions('lisbon');
+    expect(rest).toEqual([]);
+    expect(hit.id).toBe('summed');
+    expect(hit.snippet).toContain('Task: plan the Lisbon trip.');
+    // The <context> after the summary is still skipped, and so are the summary's own tags.
+    expect(ids('trams')).toEqual([]);
+    expect(ids('conversation_summary')).toEqual([]);
+  });
+
+  it('finds words in a ! command the owner ran and in its output, but not in the tags around them', () => {
+    store.getDb(tempDb());
+    save('ran', 1, [
+      {
+        role: 'user',
+        content: '<user_shell command="cat trip.txt" exit="0">\nFlights to Lisbon on Friday\n</user_shell>',
+      },
+      { role: 'assistant', content: 'Noted.' },
+    ]);
+    expect(store.searchSessions('lisbon')).toMatchObject([
+      { id: 'ran', snippet: '! cat trip.txt Flights to Lisbon on Friday' },
+    ]);
+    expect(ids('cat trip')).toEqual(['ran']);
+    expect(ids('exit')).toEqual([]);
+    expect(ids('user_shell')).toEqual([]);
+  });
+
+  it('does not match the reminder quail appended to a tool’s result, and matches the result itself', () => {
+    store.getDb(tempDb());
+    const reminder = '\n\n<reminder>\nPLAN MODE (read-only): investigate with the plan tool\n</reminder>';
+    save('listed', 1, [
+      { role: 'user', content: 'what is in here?' },
+      { role: 'assistant', content: '' },
+      { role: 'tool', content: `notes.md\ntrip.txt${reminder}` },
+    ]);
+    expect(ids('read-only')).toEqual([]);
+    expect(ids('plan tool')).toEqual([]);
+    expect(store.searchSessions('trip.txt')).toMatchObject([{ id: 'listed', snippet: 'notes.md trip.txt' }]);
+  });
+
+  it('does not match the <api_reference> quail appended to an automatic check or a tool’s result', () => {
+    store.getDb(tempDb());
+    const hints = '\n\n<api_reference>\nuseState, useEffect\n</api_reference>';
+    save('checked', 1, [
+      { role: 'user', content: 'add the hook' },
+      { role: 'tool', content: `wrote app.tsx\n\nerror: no member useStat${hints}` },
+      {
+        role: 'user',
+        content: `[automatic check] \`tsc\` failed: no member useStat${hints}\n\n<reminder>\nr\n</reminder>`,
+      },
+    ]);
+    expect(ids('useEffect')).toEqual([]);
+    expect(ids('useStat')).toEqual(['checked']);
+  });
+
+  it('searches a crafted 1 MB message, many openings of a reminder and no closing tag, in well under a second', () => {
+    store.getDb(tempDb());
+    const open = '\n\n<reminder>';
+    save('crafted', 1, [{ role: 'user', content: `Lisbon${open.repeat(1_000_000 / open.length)}` }]);
+    const start = performance.now();
+    expect(ids('lisbon')).toEqual(['crafted']);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
 describe('a search hit in the messages carries the text around the words', () => {
   const words = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `w${from + i}`).join(' ');
 
@@ -314,7 +474,7 @@ describe('a search hit in the messages carries the text around the words', () =>
     expect(hits.every((r) => !('snippet' in r))).toBe(true);
   });
 
-  it('shows a message as quail shows it: words only in what quail put in front or after it have no line', () => {
+  it('shows a message as quail shows it: words only in what quail put in front or after it are no hit', () => {
     store.getDb(tempDb());
     const remembered = [
       '<context>',
@@ -329,18 +489,16 @@ describe('a search hit in the messages carries the text around the words', () =>
       { role: 'assistant', content: 'A walk by the river.' },
     ]);
     store.saveSession({ id: 'snip0008', mode: 'chat', model: 'm', title: 'Dinner', cwd: '/x' }, [
-      { role: 'user', content: `${remembered}\n\nbook a table in Lisbon for Friday` },
+      { role: 'user', content: `${remembered}\n\nbook a table in Lisbon for Friday${attached}` },
     ]);
     store.saveSession({ id: 'snip0009', mode: 'code', model: 'm', title: 'Branch', cwd: '/x' }, [
       { role: 'user', content: '<git_status>\nbranch lisbon-trip, clean\n</git_status>\n\nfix the build' },
     ]);
-    const byId = Object.fromEntries(store.searchSessions('lisbon').map((r) => [r.id, r]));
-    // Still found: the words are in what was saved. Only the line is left out, and the list says where they were.
-    expect(Object.keys(byId).sort()).toEqual(['snip0007', 'snip0008', 'snip0009']);
-    expect(byId.snip0007).not.toHaveProperty('snippet');
-    expect(byId.snip0009).not.toHaveProperty('snippet');
-    // The line is the message as typed, without the remembered fact in front of it.
-    expect(byId.snip0008.snippet).toBe('book a table in Lisbon for Friday');
+    const hits = store.searchSessions('lisbon');
+    // The other two hold the words only in what quail added, which the owner never typed.
+    expect(hits.map((r) => r.id)).toEqual(['snip0008']);
+    // The line is the message as typed, without the remembered fact in front of it or the file after it.
+    expect(hits[0].snippet).toBe('book a table in Lisbon for Friday');
   });
 
   it('finds the words as typed: % and _ are not wildcards there either', () => {

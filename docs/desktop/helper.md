@@ -195,6 +195,7 @@ this helper does not, and answers its methods `unavailable`.
   milliseconds since 1970.
 - A row `sessions.list` sends for a `query` that found the words in the conversation's messages, and not in its
   title, carries `snippet`: about 120 characters of the first message that holds them, round the words, with its
-  whitespace run together and an ellipsis at each end that was cut. A user's message is read as quail shows it, without
-  the context and files quail added to it; when the words are only in those, the row has no `snippet`. Finding it
-  costs the search no second reading of the messages.
+  whitespace run together and an ellipsis at each end that was cut. A user's message is searched without the context,
+  git status, web results, reminder, API hints and files quail added to it, and a tool's result without the reminder
+  and API hints, so words only in those find nothing; a compaction summary's text and a `!` command's output are
+  searched, as records of the conversation. Finding the line costs the search no second reading of the messages.
