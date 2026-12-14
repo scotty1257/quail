@@ -32,7 +32,7 @@ import {
   totalConversations,
 } from '../web/src/sessions';
 import { Page } from '../web/src/views/page';
-import { SelectionBar, SessionsPage } from '../web/src/views/Sessions';
+import { SelectionBar, SessionFilters, SessionsPage } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -652,6 +652,21 @@ describe('the page', () => {
     const button = /<a\b[^>]*>.*?<\/a>/s.exec(actions)?.[0] ?? '';
     expect(button).toMatch(/^<a[^>]*data-variant="primary"[^>]*href="\/"/);
     expect(button).toContain('New conversation');
+  });
+});
+
+describe('the search box', () => {
+  const filters = (query = '') =>
+    renderToStaticMarkup(
+      createElement(SessionFilters, { rows: [row('a')], query, filter: NO_FILTER, onQuery() {}, onFilter() {} }),
+    );
+
+  it('is one field with a magnifier and a placeholder, named Search conversations for a screen reader', () => {
+    const out = filters();
+    // The label is there for a screen reader and hidden from sight: Astryx draws a visible one with a span inside.
+    expect(out).toMatch(/<label for="[^"]+"[^>]*>Search conversations<\/label>/);
+    expect(out).toMatch(/<svg[^>]*lucide-search[^>]*>.*?<\/svg><input[^>]*type="search"/s);
+    expect(out).toMatch(/<input[^>]*placeholder="Search titles and messages"/);
   });
 });
 

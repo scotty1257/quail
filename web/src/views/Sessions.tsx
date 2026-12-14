@@ -10,7 +10,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { Ellipsis, Eye, MessageSquare, Pencil, SquarePen, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, MessageSquare, Pencil, Search, SquarePen, Trash2 } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   confirmText,
@@ -86,7 +86,8 @@ export function sessionActions(
 /**
  * The search box, then the chips that narrow the list: one per mode the conversations are in, and the projects when
  * they are in more than one folder. The box filters the loaded rows as it is typed in and asks the engine to search
- * the messages too (shownSessions has the rule); it spans the list it filters. Clear filters releases the chips and
+ * the messages too (shownSessions has the rule); it spans the list it filters. It is one field, a magnifier and a
+ * placeholder that says what it searches, as Settings' is; its label is for a screen reader. Clear filters releases the chips and
  * the project, not the box, and is there whenever a filter is on: after the last conversation of a project or a
  * mode is deleted there are no choices left to draw, and the list must not be left empty with no way back.
  */
@@ -108,7 +109,15 @@ export function SessionFilters({
   const projects = projectChoices(rows, filter.project);
   return (
     <>
-      <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
+      <TextInput
+        type="search"
+        label="Search conversations"
+        isLabelHidden
+        placeholder="Search titles and messages"
+        startIcon={Search}
+        value={query}
+        onChange={onQuery}
+      />
       {(modes.length > 0 || projects.length > 0 || isFiltered(filter)) && (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset would draw a frame round three chips.
         <div className="session-filters" role="group" aria-label="Filter conversations">

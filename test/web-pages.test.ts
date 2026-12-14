@@ -155,7 +155,8 @@ describe('labels, loading and empty states', () => {
     expect(home).toMatch(/<label for="[^"]+"[^>]*>Mode<\/label>/);
     expect(home).toMatch(/<label for="[^"]+"[^>]*>Project<\/label>/);
     expect(home).toMatch(/<label for="[^"]+"[^>]*>Message<\/label>/);
-    expect(html(pages[1])).toMatch(/>Search conversations<\/span><\/label>/);
+    // Conversations' search box is a magnifier and a placeholder, as Settings' is; its label is for a screen reader.
+    expect(html(pages[1])).toMatch(/<label for="[^"]+"[^>]*>Search conversations<\/label>/);
     expect(html(pages[2])).toMatch(/>Add a fact<\/span><\/label>/);
     expect(html(pages[2])).toMatch(/>Search memory<\/span><\/label>/);
     expect(html(pages[3])).toMatch(/>Repository address<\/span><\/label>/);
