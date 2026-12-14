@@ -284,6 +284,19 @@
   --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
+   * A conversation's mode, on its tag in the Conversations list: four of Covey's colours that read apart. Chat is the
+   * accent, code the chestnut flank (accent2, the keyword colour), work the rust of a command (RISK's exec) and ask
+   * the teal of the network, as its answers so often come from the web. The ok green is left out: it sits a few
+   * degrees from the teal. A tag is filled with its colour at --quail-mode-tint over the surface, and each colour
+   * reads at 4.5:1 or more on that fill in both themes, which test/web-sessions.test.ts measures.
+   */
+  --quail-mode-chat: light-dark(#2f5288, #9ab6e0);
+  --quail-mode-code: light-dark(#9a4b2c, #d08a63);
+  --quail-mode-work: light-dark(#8f3320, #ec9a83);
+  --quail-mode-ask: light-dark(#2f6f5a, #8fcbb0);
+  --quail-mode-tint: 12%;
+
+  /*
    * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with
    * an optical-size axis, as the display face for the home greeting and page titles alone. Every Astryx component
    * reads the body, heading and code tokens, so these are the whole change; each stack falls back to the system's

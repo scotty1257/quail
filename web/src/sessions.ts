@@ -222,6 +222,11 @@ export function dayGroups(sessions: ShownSession[], now: number): DayGroup[] {
 
 // ── filtering ───────────────────────────────────────────────────────────────
 
+/** A mode as a row's tag names it: the Mode picker's word, or for a mode the page does not know, its own. */
+export function modeLabel(mode: string): string {
+  return MODES.find((m) => m.value === mode)?.label ?? `${mode.charAt(0).toUpperCase()}${mode.slice(1)}`;
+}
+
 /** What narrows the list besides the search box: the pressed mode chips (none is every mode) and one folder. */
 export interface SessionFilter {
   modes: string[];

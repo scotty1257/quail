@@ -19,12 +19,14 @@ import {
   inspectSession,
   keepShown,
   modeChoices,
+  modeLabel,
   NO_FILTER,
   onlyNewest,
   projectChoices,
   SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
   type SessionRow,
+  type ShownSession,
   searchRunner,
   selectAllState,
   selectionLine,
@@ -35,7 +37,7 @@ import {
   totalConversations,
 } from '../web/src/sessions';
 import { Page } from '../web/src/views/page';
-import { SelectionBar, SessionFilters, SessionsPage } from '../web/src/views/Sessions';
+import { SelectionBar, SessionFilters, SessionItem, SessionsPage } from '../web/src/views/Sessions';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -785,6 +787,37 @@ describe('the / key', () => {
   });
 });
 
+describe('a row', () => {
+  const item = (over: Partial<ShownSession> = {}) =>
+    renderToStaticMarkup(
+      createElement(
+        'ul',
+        null,
+        createElement(SessionItem, {
+          session: row('s1', { title: 'Fix the parser', mode: 'code', cwd: '/srv/site', ...over }),
+          selected: false,
+          actions: {} as never,
+          onSelect() {},
+          onDelete() {},
+          onInspect() {},
+        }),
+      ),
+    );
+  const meta = (markup: string) => /<span class="session-meta">(.*?)<\/span><\/div>/s.exec(markup)?.[1] ?? '';
+
+  it('starts its meta line with its mode as a tag, in the mode’s own colour', () => {
+    expect(meta(item())).toMatch(/^<span class="session-mode pix-s" data-mode="code">Code<\/span>/);
+    expect(meta(item({ mode: 'ask' }))).toMatch(/^<span class="session-mode pix-s" data-mode="ask">Ask<\/span>/);
+    expect(meta(item())).not.toMatch(/\bin site\b/);
+  });
+
+  it('names a mode by the Mode picker’s word for it, and one the page does not know by its own', () => {
+    expect(modeLabel('chat')).toBe('Chat');
+    expect(modeLabel('work')).toBe('Work');
+    expect(modeLabel('plan')).toBe('Plan');
+  });
+});
+
 describe("the page's styles", () => {
   const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (selector: string) =>
@@ -888,6 +921,65 @@ describe("the page's styles", () => {
   it('keeps the two row buttons a touch band apart under a finger', () => {
     const coarse = css.match(/@media \(pointer: coarse\) \{\s*\.session-actions\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(coarse).toMatch(/gap:\s*var\(--spacing-4\)/);
+  });
+
+  describe('the mode tags', () => {
+    const astryx = readFileSync(join(__dirname, '..', 'web', 'src', 'astryx.css'), 'utf8');
+    /** A colour token's [light, dark] values, from the theme block of astryx.css. */
+    const token = (name: string) => {
+      const value = astryx
+        .match(new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`))
+        ?.slice(1);
+      if (!value) throw new Error(`--${name} is not a light-dark() pair in astryx.css`);
+      return value;
+    };
+    const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    const luminance = (hex: string) => {
+      const [r, g, b] = channels(hex).map((c) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (a: string, b: string) => {
+      const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+      return (x + 0.05) / (y + 0.05);
+    };
+    /** `a` at `p` (0 to 1) over `b`, as color-mix(in srgb, …) mixes it. */
+    const mix = (a: string, b: string, p: number) =>
+      `#${channels(a)
+        .map((c, i) => Math.round(c * p + channels(b)[i] * (1 - p)))
+        .map((c) => c.toString(16).padStart(2, '0'))
+        .join('')}`;
+    const MODES_SHOWN = ['chat', 'code', 'work', 'ask'];
+
+    it('give each mode its own colour token, light and dark, that its tag reads', () => {
+      const values = MODES_SHOWN.map((mode) => token(`quail-mode-${mode}`).join());
+      expect(new Set(values).size).toBe(4);
+      for (const mode of MODES_SHOWN) {
+        expect(rule(`.session-mode[data-mode="${mode}"]`), mode).toMatch(
+          new RegExp(`--quail-mode:\\s*var\\(--quail-mode-${mode}\\)`),
+        );
+      }
+      expect(rule('.session-mode')).toMatch(/(?<![-\w])color:\s*var\(--quail-mode\)/);
+    });
+
+    it('read at 4.5:1 or more on their own tint, in both themes', () => {
+      // The tint is a token beside the colours, so a change to it is measured here too.
+      expect(rule('.session-mode')).toMatch(
+        /background-color:\s*color-mix\(in srgb, var\(--quail-mode\) var\(--quail-mode-tint\), var\(--color-background-surface\)\)/,
+      );
+      const tint = astryx.match(/--quail-mode-tint:\s*(\d+)%;/);
+      expect(tint).not.toBeNull();
+      const share = Number(tint?.[1]) / 100;
+      const surface = token('color-background-surface');
+      for (const mode of MODES_SHOWN) {
+        token(`quail-mode-${mode}`).forEach((colour, theme) => {
+          const ratio = contrast(colour, mix(colour, surface[theme], share));
+          expect(ratio, `${mode} in the ${theme ? 'dark' : 'light'} theme`).toBeGreaterThanOrEqual(4.5);
+        });
+      }
+    });
   });
 
   it("starts Quick inspect's contents on the line of its heading", () => {

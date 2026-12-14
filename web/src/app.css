@@ -1805,9 +1805,46 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/* The mode's tag, then where and when. */
 .session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
   color: var(--color-text-secondary);
   font-size: var(--text-supporting-size);
+}
+
+/*
+ * A row's mode, as a small tag at the start of its meta line: pixel corners, like the composer's mode chip, and each
+ * mode in its own colour (--quail-mode-* in astryx.css) on a tint of it over the surface (--quail-mode-tint), 4.5:1
+ * or more in both themes. A mode without a colour of its own is muted.
+ */
+.session-mode {
+  --quail-mode: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  padding-inline: var(--spacing-1-5);
+  color: var(--quail-mode);
+  background-color: color-mix(in srgb, var(--quail-mode) var(--quail-mode-tint), var(--color-background-surface));
+  font-weight: var(--font-weight-medium);
+  line-height: var(--text-supporting-leading);
+}
+
+.session-mode[data-mode="chat"] {
+  --quail-mode: var(--quail-mode-chat);
+}
+
+.session-mode[data-mode="code"] {
+  --quail-mode: var(--quail-mode-code);
+}
+
+.session-mode[data-mode="work"] {
+  --quail-mode: var(--quail-mode-work);
+}
+
+.session-mode[data-mode="ask"] {
+  --quail-mode: var(--quail-mode-ask);
 }
 
 .session-actions {

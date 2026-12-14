@@ -29,6 +29,7 @@ import {
   isFiltered,
   keepShown,
   modeChoices,
+  modeLabel,
   NO_FILTER,
   onlyNewest,
   pageState,
@@ -231,9 +232,9 @@ export function SelectionBar({
 }
 
 /**
- * One saved conversation as a list row: its checkbox, the title, the sentence about it, where and when, then a
- * three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The title is the row's one link,
- * and app.css stretches it over the row, so a press anywhere but the checkbox and the buttons opens the conversation.
+ * One saved conversation as a list row: its checkbox, the title, the sentence about it, its mode as a tag, where and
+ * when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The title is the row's
+ * one link, and app.css stretches it over the row, so a press anywhere but the checkbox and the buttons opens it.
  * The row is quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field.
  * Renaming opens its form in a second list item under the row; when the form closes, the focus goes back to the menu
  * button it came from.
@@ -303,8 +304,14 @@ export const SessionItem = memo(function SessionItem({
           </a>
           {session.description && <span className="session-description">{session.description}</span>}
           <span className="session-meta">
-            {session.mode} in {folderName(session.cwd)}, {timeOfDay(session.updated)}
-            {session.inMessages && '. Found in its messages.'}
+            {/* Pixel-cornered, like the composer's mode chip, in the mode's own colour (app.css). */}
+            <span className="session-mode pix-s" data-mode={session.mode}>
+              {modeLabel(session.mode)}
+            </span>
+            <span>
+              {folderName(session.cwd)}, {timeOfDay(session.updated)}
+              {session.inMessages && '. Found in its messages.'}
+            </span>
           </span>
         </div>
         <div className="row-actions session-actions" ref={buttons}>

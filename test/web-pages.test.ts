@@ -672,7 +672,7 @@ describe('rows on the Conversations and Projects pages', () => {
     expect(out).not.toContain('session-number');
     expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
     expect(out).toContain('The last token was dropped at the end of the file.');
-    expect(out).toContain('code in site, 09:05');
+    expect(out).toMatch(/<span class="session-mode pix-s" data-mode="code">Code<\/span><span>site, 09:05<\/span>/);
     expect(item({ session: { ...session, description: undefined } })).not.toContain('session-description');
     expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
   });
