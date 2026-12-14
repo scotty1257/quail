@@ -41,10 +41,12 @@ const APP_FILES = [
 
 /**
  * The app's Info.plist additions. Reminders goes through osascript, so macOS asks for Apple Events in Quail's name
- * and needs a reason to show. Apple's list of usage-description keys (Bundle Resources, "Protected resources") has
- * none for screen capture or Accessibility: macOS asks for those without one. There is no microphone or speech
- * string, because nothing in the app records audio (system Dictation asks on its own), and withoutElectronUsageStrings
- * removes the ones Electron's own Info.plist carries. Folders are a document type
+ * and needs a reason to show. The web client records speech for the mic button and Talk, so macOS asks for the
+ * microphone and shows NSMicrophoneUsageDescription; without it macOS would end the app at the first recording.
+ * Apple's list of usage-description keys (Bundle Resources, "Protected resources") has none for screen capture or
+ * Accessibility: macOS asks for those without one. There is no camera or speech-recognition string, because the app
+ * uses neither, and withoutElectronUsageStrings removes the ones Electron's own Info.plist carries. Folders are a
+ * document type
  * so a folder dropped on the Dock icon, Open With and `open -a Quail <folder>` reach the app's `open-file` handler;
  * the rank is Alternate so Quail is offered for folders but never becomes their default app. Markdown is a document
  * type Quail edits, ranked Default so Launch Services offers it first; `npm run desktop:default-markdown` makes it
@@ -53,6 +55,8 @@ const APP_FILES = [
  */
 const INFO = {
   NSAppleEventsUsageDescription: 'Quail uses Reminders when you ask it to add or read one.',
+  NSMicrophoneUsageDescription:
+    'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
   CFBundleDocumentTypes: [
     {
       CFBundleTypeName: 'Folder',
@@ -79,6 +83,29 @@ const INFO = {
     },
   ],
 };
+
+/**
+ * The entitlements of the app, its plain helper and the other code it signs: JIT for V8, and the microphone, which the
+ * hardened runtime refuses without com.apple.security.device.audio-input. They replace osx-sign's defaults, which also
+ * grant the camera, Bluetooth, location, photos, USB and printing the app never uses. Entitlements are enforced only
+ * under the hardened runtime, which is off for now (see packagerOptions), so these keep the microphone working when it
+ * is turned on.
+ */
+export const APP_ENTITLEMENTS = ['com.apple.security.cs.allow-jit', 'com.apple.security.device.audio-input'];
+
+/** The Chromium helpers osx-sign gives their own narrower entitlements, left to it. */
+const OWN_ENTITLEMENT_HELPERS = ['(GPU).app', '(Renderer).app', '(Plugin).app'];
+
+/**
+ * The per-file signing options: no hardened runtime and no timestamp for every file, and APP_ENTITLEMENTS for every
+ * file but the GPU, renderer and plugin helpers.
+ */
+export function signingOptionsFor(file) {
+  const options = { hardenedRuntime: false, timestamp: 'none' };
+  return OWN_ENTITLEMENT_HELPERS.some((helper) => file.includes(helper))
+    ? options
+    : { ...options, entitlements: [...APP_ENTITLEMENTS] };
+}
 
 /**
  * The options for @electron/packager. The files stay on disk rather than in an asar archive, because programs the
@@ -111,7 +138,7 @@ export function packagerOptions({ repo, out, identity }) {
       identity: identity ?? '-',
       identityValidation: false,
       continueOnError: false,
-      optionsForFile: () => ({ hardenedRuntime: false, timestamp: 'none' }),
+      optionsForFile: signingOptionsFor,
     },
   };
 }

@@ -56,11 +56,35 @@ describe('packagerOptions', () => {
     });
   });
 
-  it('carries the Reminders usage string and no microphone or speech-recognition string', () => {
+  it('carries the Reminders and microphone usage strings, and no camera or speech-recognition string', () => {
     const info = options(LOCAL_IDENTITY).extendInfo;
     expect(info.NSAppleEventsUsageDescription).toBe('Quail uses Reminders when you ask it to add or read one.');
-    expect(Object.keys(info)).not.toContain('NSMicrophoneUsageDescription');
+    expect(info.NSMicrophoneUsageDescription).toBe(
+      'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
+    );
+    expect(Object.keys(info)).not.toContain('NSCameraUsageDescription');
     expect(Object.keys(info)).not.toContain('NSSpeechRecognitionUsageDescription');
+  });
+
+  it('gives the app and its plain helpers JIT and the microphone, and no camera, Bluetooth or location', () => {
+    const { optionsForFile } = options(LOCAL_IDENTITY).osxSign;
+    for (const file of [
+      '/x/Quail.app',
+      '/x/Quail.app/Contents/Frameworks/Quail Helper.app',
+      '/x/Quail.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib',
+    ])
+      expect(optionsForFile(file).entitlements, file).toEqual([
+        'com.apple.security.cs.allow-jit',
+        'com.apple.security.device.audio-input',
+      ]);
+  });
+
+  it("leaves the GPU, renderer and plugin helpers on osx-sign's own entitlements for them", () => {
+    const { optionsForFile } = options(LOCAL_IDENTITY).osxSign;
+    for (const kind of ['GPU', 'Renderer', 'Plugin'])
+      expect(optionsForFile(`/x/Quail.app/Contents/Frameworks/Quail Helper (${kind}).app`), kind).not.toHaveProperty(
+        'entitlements',
+      );
   });
 
   // plutil ships with macOS, where the app is packaged; the Linux CI runner has none.

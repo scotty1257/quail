@@ -88,8 +88,11 @@ auto-approve, the sandbox and permissions. It shows where config.toml is, with *
 version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
 devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
 
-**Voice.** `/say` reads each answer aloud when its turn ends. To talk instead of typing, use macOS Dictation in the
-message box (Edit ▸ Start Dictation, or the Dictation key); macOS asks for its own permission.
+**Voice.** The app's pages may use the microphone, for speech only: the page can record when you press the mic
+button or turn on Talk, and the microphone is open only while it records. The first time, macOS asks whether Quail may
+use the microphone. If you say no, recording fails until you turn Quail on under System Settings ▸ Privacy & Security
+▸ Microphone. Only the app's own pages (`quail://app`) get the microphone, never the camera, and no other page gets
+either. macOS Dictation (Edit ▸ Start Dictation, or the Dictation key) still works in the message box too.
 
 **Closing a window never stops work.** The conversation keeps running in the engine and stays under Recent, and an
 approval waits for you however long you take. The app keeps running with no window open; click the Dock icon for a
@@ -135,8 +138,9 @@ notification says so, and Settings shows when it stopped and its last output. If
 config.toml it can't read, say), the app stops restarting it and Settings says why. Fix the cause, then quit and
 reopen Quail.
 
-**Its own permissions.** macOS asks for Screen Recording, Accessibility and Reminders in Quail's name, and lists Quail
-under System Settings ▸ Privacy & Security. The app asks for no camera, microphone or Bluetooth access.
+**Its own permissions.** macOS asks for Screen Recording, Accessibility, Reminders and, the first time you record,
+the microphone in Quail's name, and lists Quail under System Settings ▸ Privacy & Security. The app asks for no camera
+or Bluetooth access.
 
 **Electron's runAsNode fuse stays on.** Electron can be built so its binary refuses to run as plain Node
 (`ELECTRON_RUN_AS_NODE=1`). Quail is not built that way, because it runs as Node twice: the app reads your login

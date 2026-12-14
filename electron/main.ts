@@ -31,6 +31,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   utilityProcess,
   type WebContents,
 } from 'electron';
@@ -63,6 +64,7 @@ import { IPC } from './ipc';
 import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
+import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget, schemeTile } from './scheme';
 import { loginShellEnv } from './shellenv';
@@ -90,9 +92,6 @@ const DIST = dirname(fileURLToPath(import.meta.url));
 const PRELOAD = join(DIST, 'desktop-preload.cjs');
 const ENGINE = join(DIST, 'desktop-engine.mjs');
 const STATIC_DIR = join(DIST, 'web');
-
-/** The one permission a page may have: writing to the clipboard, for the copy buttons. */
-const PAGE_PERMISSIONS = new Set(['clipboard-sanitized-write']);
 
 /** How long window moves and navigations settle before windows.json is written. */
 const SAVE_WINDOWS_DELAY_MS = 500;
@@ -245,8 +244,20 @@ async function launch(): Promise<void> {
   if (!staticRoot) return;
   const tiles = new TileSource();
   protocol.handle(SCHEME, (request) => serve(staticRoot, tiles, request));
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
-    callback(PAGE_PERMISSIONS.has(permission)),
+  // Pages get the clipboard, and the app's own pages the microphone alone (electron/permissions.ts). The first
+  // microphone request asks macOS; once the user says no there, the page gets NotAllowedError.
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const origin = 'securityOrigin' in details ? details.securityOrigin : undefined;
+    if (!allowPermission(permission, details, origin)) return callback(false);
+    if (permission !== 'media') return callback(true);
+    microphoneGrant(microphoneStatus(), () => systemPreferences.askForMediaAccess('microphone')).then(callback, () =>
+      callback(false),
+    );
+  });
+  session.defaultSession.setPermissionCheckHandler(
+    (_contents, permission, requestingOrigin, details) =>
+      allowPermission(permission, details, requestingOrigin) &&
+      (permission !== 'media' || microphoneCheck(microphoneStatus())),
   );
   listenToPages();
   updateMenu();
@@ -881,4 +892,12 @@ function writeJson(file: string, value: unknown): void {
   } catch (e) {
     console.error(`Quail could not save ${file}: ${e instanceof Error ? e.message : String(e)}`);
   }
+}
+
+/**
+ * macOS's microphone access for the app. The app is built for macOS only; elsewhere there is no answer to read, so
+ * the status is unknown and the microphone refused.
+ */
+function microphoneStatus(): string {
+  return process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('microphone') : 'unknown';
 }
