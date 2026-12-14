@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { bands } from '../src/art/colour';
-import { DARK_PALETTE, LIGHT_PALETTE, rampStops } from '../src/art/palette';
+import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK, rampStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
 
@@ -29,16 +29,15 @@ function lightDark(value: string): Record<Theme, string> {
   return { light: m[1], dark: m[2] };
 }
 
-/** The accent block's declaration for a token, as its light and dark colours. */
-function accentToken(name: string): Record<Theme, string> {
+/**
+ * A colour token as its light and dark colours: the `[data-astryx-theme]` block's declaration in astryx.css, or the
+ * neutral theme's where Covey leaves it alone.
+ */
+function token(name: string): Record<Theme, string> {
   const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
   const value = block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
-  if (!value) throw new Error(`--${name} is not set on [data-astryx-theme]`);
-  return lightDark(value.trim());
+  return value ? lightDark(value.trim()) : lightDark(neutralTheme.tokens[`--${name}`]);
 }
-
-/** A neutral theme token, as its light and dark colours. */
-const neutral = (name: string): Record<Theme, string> => lightDark(neutralTheme.tokens[`--${name}`]);
 
 /** WCAG contrast between two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -79,13 +78,52 @@ describe('the browser stylesheet', () => {
     expect(MAIN.indexOf("import './astryx.css'")).toBeLessThan(MAIN.indexOf("import './app.css'"));
   });
 
-  it("re-points the accent to the palette's plumage blue in both modes", () => {
-    for (const name of ['color-accent', 'color-icon-accent']) {
-      expect(accentToken(name)).toEqual({ light: LIGHT_PALETTE.accent, dark: DARK_PALETTE.accent });
+  it('maps Covey onto Astryx’s tokens, value for value', () => {
+    const roles: [string[], (theme: Theme) => string][] = [
+      [['color-background-body'], (t) => COVEY[t].page],
+      [['color-background-surface', 'color-background-card', 'color-background-popover'], (t) => COVEY[t].surface],
+      [['color-background-muted'], (t) => COVEY[t].code],
+      [['color-border', 'color-border-control'], (t) => COVEY[t].line],
+      [['color-text-primary'], (t) => COVEY[t].ink],
+      [['color-text-secondary', 'color-icon-secondary'], (t) => COVEY[t].muted],
+      [['color-accent', 'color-icon-accent', 'color-text-accent', 'color-info'], (t) => COVEY[t].accent],
+      [['color-on-accent'], (t) => COVEY[t].onAccent],
+      [['color-overlay-pressed'], (t) => COVEY[t].sel],
+      [['color-error', 'color-text-error'], (t) => COVEY[t].danger],
+      [['color-on-error'], (t) => COVEY[t].onDanger],
+      [['color-success', 'color-text-success'], (t) => COVEY[t].ok],
+      [['color-warning', 'color-text-warning'], (t) => RISK[t].write],
+      [['quail-bubble-user'], (t) => COVEY[t].you],
+      [['quail-switch-on'], (t) => COVEY[t].accent],
+    ];
+    for (const [names, expected] of roles) {
+      for (const name of names) {
+        expect(token(name), `--${name}`).toEqual({ light: expected('light'), dark: expected('dark') });
+      }
     }
-    expect(accentToken('color-on-accent')).toEqual({ light: '#ffffff', dark: '#1a1815' });
-    expect(accentToken('color-text-accent')).toEqual({ light: '#2f5288', dark: '#9ab6e0' });
-    expect(accentToken('color-accent-muted')).toEqual({ light: '#2f528824', dark: '#9ab6e033' });
+  });
+
+  it('reads the syntax colours at 4.5:1 on the code background in both themes', () => {
+    const names = [...new Set([...ASTRYX.matchAll(/--(color-syntax-[a-z-]+):/g)].map((m) => m[1]))].filter(
+      (n) => !/-(background|marker)$/.test(n),
+    );
+    expect(names.length).toBeGreaterThanOrEqual(13);
+    for (const theme of THEMES) {
+      expect(token('color-syntax-background')[theme]).toBe(COVEY[theme].code);
+      for (const name of names) {
+        const ratio = contrast(token(name)[theme], COVEY[theme].code);
+        expect(ratio, `${theme}: --${name}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('puts no secondary text inside your bubble', () => {
+    // Muted text on the dark bubble reaches only 4.2:1.
+    const rules = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => selector.includes('.user-bubble'));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const [, selector, body] of rules) {
+      expect(body, selector.trim()).not.toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+    }
   });
 
   it('squares the corners off: every rounded radius is smaller than the neutral theme, and none passes 12px', () => {
@@ -102,13 +140,13 @@ describe('the browser stylesheet', () => {
   });
 
   it.each(THEMES)('reads accent text at 4.5:1 in the %s theme', (theme) => {
-    const body = neutral('color-background-body')[theme];
-    const surface = neutral('color-background-surface')[theme];
-    const accent = accentToken('color-accent')[theme];
-    const onAccent = accentToken('color-on-accent')[theme];
-    const textAccent = accentToken('color-text-accent')[theme];
-    const muted = composite(accentToken('color-accent-muted')[theme], body);
-    const textPrimary = neutral('color-text-primary')[theme];
+    const body = token('color-background-body')[theme];
+    const surface = token('color-background-surface')[theme];
+    const accent = token('color-accent')[theme];
+    const onAccent = token('color-on-accent')[theme];
+    const textAccent = token('color-text-accent')[theme];
+    const muted = composite(token('color-accent-muted')[theme], body);
+    const textPrimary = token('color-text-primary')[theme];
 
     expect(contrast(onAccent, accent), 'on-accent on accent').toBeGreaterThanOrEqual(4.5);
     expect(contrast(textAccent, body), 'text-accent on body').toBeGreaterThanOrEqual(4.5);
@@ -120,8 +158,13 @@ describe('the browser stylesheet', () => {
 
   describe('the selected sidebar row', () => {
     const rule = ASTRYX.match(/\.astryx-side-nav-item\[data-selected\]\s*\{([^}]*)\}/)?.[1] ?? '';
-    const fill = (token: string, theme: Theme) =>
-      composite(neutral(token)[theme], neutral('color-background-body')[theme]);
+    /** --color-overlay-hover is ink at 6% over the page, so the test works that mix out. */
+    const hoverFill = (theme: Theme) => {
+      const { ink, page } = COVEY[theme];
+      const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
+      const mixed = [1, 3, 5].map((i) => Math.round(channel(ink, i) * 0.06 + channel(page, i) * 0.94));
+      return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    };
 
     it('is a neutral fill with the primary text colour, not purple', () => {
       expect(rule).toMatch(/background-color:\s*var\(--color-overlay-pressed\);/);
@@ -130,11 +173,11 @@ describe('the browser stylesheet', () => {
     });
 
     it.each(THEMES)('stands out from the sidebar more than a hovered row does, in the %s theme', (theme) => {
-      const body = neutral('color-background-body')[theme];
-      const selected = fill('color-overlay-pressed', theme);
-      const hovered = fill('color-overlay-hover', theme);
+      const body = token('color-background-body')[theme];
+      const selected = token('color-overlay-pressed')[theme];
+      const hovered = hoverFill(theme);
       expect(contrast(selected, body)).toBeGreaterThan(contrast(hovered, body) * 1.05);
-      expect(contrast(neutral('color-text-primary')[theme], selected)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(token('color-text-primary')[theme], selected)).toBeGreaterThanOrEqual(4.5);
     });
   });
 
@@ -146,16 +189,16 @@ describe('the browser stylesheet', () => {
     expect(lengths.filter((v) => v !== '1px')).toEqual([]);
   });
 
-  it('keeps the theme-color meta on the neutral body colour', () => {
-    expect(THEME_COLOR).toEqual({ dark: '#1b1b1b', light: '#f1f1f1' });
-    for (const theme of THEMES) expect(THEME_COLOR[theme], theme).toBe(neutral('color-background-body')[theme]);
+  it('keeps the theme-color meta on Covey’s page', () => {
+    expect(THEME_COLOR).toEqual({ light: COVEY.light.page, dark: COVEY.dark.page });
+    expect(THEME_COLOR).toEqual({ light: '#e8e5e0', dark: '#1a1815' });
     expect(HTML).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}"`);
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
   });
 
   describe('the type', () => {
     const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
-    const token = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+    const raw = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
     const faces = [...FONTS.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => ({
       family: /font-family:\s*"([^"]+)"/.exec(m[1])?.[1],
       style: /font-style:\s*(\w+)/.exec(m[1])?.[1],
@@ -201,10 +244,10 @@ describe('the browser stylesheet', () => {
     });
 
     it("points Astryx's font tokens at the three faces, each with a system fallback stack", () => {
-      expect(token('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
-      expect(token('font-family-heading')).toBe('var(--font-family-body)');
-      expect(token('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
-      expect(token('font-family-display')).toMatch(/^"Besley", .*Georgia, serif$/);
+      expect(raw('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
+      expect(raw('font-family-heading')).toBe('var(--font-family-body)');
+      expect(raw('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
+      expect(raw('font-family-display')).toMatch(/^"Besley", .*Georgia, serif$/);
     });
 
     it("declares the serif over the whole of its weight axis, and carries the Besley project's own licence", () => {
@@ -248,12 +291,12 @@ describe('the browser stylesheet', () => {
     });
 
     it('sets a reply at 15 to 16px on a 1.55 to 1.6 line, a step up from the interface size', () => {
-      const px = Number.parseFloat(token('quail-reading-size')) * 16;
+      const px = Number.parseFloat(raw('quail-reading-size')) * 16;
       expect(px).toBeGreaterThanOrEqual(15);
       expect(px).toBeLessThanOrEqual(16);
       expect(px).toBeGreaterThan(Number.parseFloat(neutralTheme.tokens['--font-size-base']) * 16);
-      expect(Number(token('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
-      expect(Number(token('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
+      expect(Number(raw('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
+      expect(Number(raw('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
       expect(rule('.md')).toMatch(/font-size:[^;]*var\(--quail-reading-size\)/);
       expect(rule('.md')).toContain('line-height: var(--quail-reading-leading)');
     });
@@ -276,9 +319,9 @@ describe('the browser stylesheet', () => {
     });
 
     it('tracks headings tighter than text, and shows code without ligatures', () => {
-      expect(Number.parseFloat(token('quail-tracking-heading'))).toBeLessThan(0);
-      expect(Number.parseFloat(token('quail-tracking-display'))).toBeLessThan(
-        Number.parseFloat(token('quail-tracking-heading')),
+      expect(Number.parseFloat(raw('quail-tracking-heading'))).toBeLessThan(0);
+      expect(Number.parseFloat(raw('quail-tracking-display'))).toBeLessThan(
+        Number.parseFloat(raw('quail-tracking-heading')),
       );
       expect(ASTRYX).toMatch(/h1,\s*h2,\s*h3\s*\{\s*letter-spacing:\s*var\(--quail-tracking-heading\);/);
       expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
@@ -362,9 +405,7 @@ describe('the browser stylesheet', () => {
       /background-color:\s*light-dark\(var\(--color-background-surface\),\s*var\(--color-background-gray\)\)/,
     );
     const level = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
-    expect(level(neutral('color-background-gray').dark)).toBeGreaterThan(
-      level(neutral('color-background-surface').dark),
-    );
+    expect(level(token('color-background-gray').dark)).toBeGreaterThan(level(token('color-background-surface').dark));
     expect(rule).toMatch(/border-color:\s*var\(--color-border\)/);
     expect(rule).toMatch(/box-shadow:\s*none/);
     // Astryx draws the border (inside the padding) only for a flat composer.
@@ -421,18 +462,18 @@ describe('the browser stylesheet', () => {
     const base = neutralTheme.components?.switch?.base as Record<string, string> | undefined;
     const offToken = base?.['--color-background-gray'] ?? '';
     expect(offToken).toBe('var(--color-border-emphasized)');
-    const off = neutral(offToken.replace(/^var\(--(.*)\)$/, '$1'));
+    const off = token(offToken.replace(/^var\(--(.*)\)$/, '$1'));
     for (const theme of THEMES) {
-      const on = accentToken('quail-switch-on')[theme];
-      const surface = neutral('color-background-surface')[theme];
+      const on = token('quail-switch-on')[theme];
+      const surface = token('color-background-surface')[theme];
       // Astryx draws the on thumb with --color-background-surface, which is also what the main area is painted.
       expect(contrast(on, surface), `${theme}: thumb and page`).toBeGreaterThanOrEqual(3);
-      expect(contrast(on, neutral('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
+      expect(contrast(on, token('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
       // On reads apart from off by more than the thumb's place: 6.27 light, 3.98 dark.
       expect(contrast(on, off[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
       // Softer than the primary text colour (black, or white in the dark theme) it was painted with.
       expect(contrast(on, surface), `${theme}: softer`).toBeLessThan(
-        contrast(neutral('color-text-primary')[theme], surface) * 0.6,
+        contrast(token('color-text-primary')[theme], surface) * 0.6,
       );
     }
   });
@@ -613,26 +654,9 @@ describe('the browser stylesheet', () => {
 
   describe('the two-sided transcript', () => {
     const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
-    const token = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+    const raw = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
 
-    /** The owner's bubble colour in a theme: --quail-bubble-user's mix of the accent into the surface, worked out. */
-    function userBubble(theme: Theme): { share: number; colour: string } {
-      const mixes = [
-        ...token('quail-bubble-user').matchAll(
-          /color-mix\(in srgb, var\(--color-accent\) (\d+)%, var\(--color-background-surface\)\)/g,
-        ),
-      ];
-      expect(token('quail-bubble-user')).toMatch(/^light-dark\(/);
-      expect(mixes).toHaveLength(2);
-      const share = Number(mixes[theme === 'light' ? 0 : 1][1]) / 100;
-      const accent = accentToken('color-accent')[theme];
-      const surface = neutral('color-background-surface')[theme];
-      const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
-      const out = [1, 3, 5].map((i) => Math.round(channel(accent, i) * share + channel(surface, i) * (1 - share)));
-      return { share, colour: `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}` };
-    }
-
-    it("puts the owner's bubble in the muted purple, with its bottom-right corner sharp", () => {
+    it("puts the owner's bubble in the you colour, with its bottom-right corner sharp", () => {
       expect(declared('.user-bubble', 'background-color')).toBe('var(--quail-bubble-user)');
       expect(declared('.user-bubble', 'border-radius')).toBe(
         'var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner) var(--quail-bubble-radius)',
@@ -647,24 +671,20 @@ describe('the browser stylesheet', () => {
       expect(declared('.assistant', 'width')).toBe('fit-content');
       expect(declared('.assistant', 'max-width')).toBe('100%');
       expect(declared('.assistant', 'padding')).toBe('var(--spacing-2) var(--spacing-4)');
-      expect(token('quail-bubble-radius')).toBe('1.125rem');
+      expect(raw('quail-bubble-radius')).toBe('1.125rem');
     });
 
-    it.each(THEMES)('keeps the purple muted and the text easy to read on both bubbles (%s)', (theme) => {
-      const { share, colour } = userBubble(theme);
-      // A third of the accent at most: the colour says whose turn it is, it is not a fill to shout with.
-      expect(share).toBeGreaterThan(0);
-      expect(share).toBeLessThanOrEqual(0.33);
-      const text = neutral('color-text-primary')[theme];
-      expect(contrast(text, colour)).toBeGreaterThanOrEqual(7);
-      expect(contrast(text, neutral('color-background-surface')[theme])).toBeGreaterThanOrEqual(7);
+    it.each(THEMES)('keeps the text easy to read on both bubbles (%s)', (theme) => {
+      const text = COVEY[theme].ink;
+      expect(contrast(text, COVEY[theme].you)).toBeGreaterThanOrEqual(7);
+      expect(contrast(text, COVEY[theme].surface)).toBeGreaterThanOrEqual(7);
     });
 
     it.each(THEMES)('sets both bubbles off from the page behind them (%s)', (theme) => {
-      const page = neutral('color-background-body')[theme];
-      expect(neutral('color-background-surface')[theme]).not.toBe(page);
-      expect(userBubble(theme).colour).not.toBe(page);
-      expect(userBubble(theme).colour).not.toBe(neutral('color-background-surface')[theme]);
+      const { page, surface, you } = COVEY[theme];
+      expect(surface).not.toBe(page);
+      expect(you).not.toBe(page);
+      expect(you).not.toBe(surface);
     });
   });
 
@@ -943,7 +963,7 @@ describe('the browser stylesheet', () => {
       expect(rule(selector), selector).toMatch(/background-color:\s*var\(--color-background-gray\)/);
     }
     for (const theme of THEMES) {
-      expect(neutral('color-background-gray')[theme], theme).not.toBe(neutral('color-background-card')[theme]);
+      expect(token('color-background-gray')[theme], theme).not.toBe(token('color-background-card')[theme]);
     }
   });
 
@@ -1136,8 +1156,7 @@ describe('the twilight gradient', () => {
   it('sets --tw-0 to --tw-9 beside the accent: the ten bands of the twilight, light then dark', () => {
     const light = bands(rampStops(LIGHT_PALETTE), 10);
     const dark = bands(rampStops(DARK_PALETTE), 10);
-    for (let i = 0; i < 10; i++)
-      expect(accentToken(`tw-${i}`), `--tw-${i}`).toEqual({ light: light[i], dark: dark[i] });
+    for (let i = 0; i < 10; i++) expect(token(`tw-${i}`), `--tw-${i}`).toEqual({ light: light[i], dark: dark[i] });
   });
 
   it('colours each band class with its own token', () => {
@@ -1164,9 +1183,9 @@ describe('the settings page', () => {
     // --color-neutral. What identifies the control is then its value text and its chevron, which Astryx draws in the
     // primary and the secondary text colours, so those are held to their ratios over the fill on the page.
     for (const theme of THEMES) {
-      const fill = composite(neutral('color-neutral')[theme], neutral('color-background-surface')[theme]);
-      expect(contrast(neutral('color-text-primary')[theme], fill), `${theme}: value`).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(neutral('color-text-secondary')[theme], fill), `${theme}: chevron`).toBeGreaterThanOrEqual(3);
+      const fill = composite(token('color-neutral')[theme], token('color-background-surface')[theme]);
+      expect(contrast(token('color-text-primary')[theme], fill), `${theme}: value`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(token('color-text-secondary')[theme], fill), `${theme}: chevron`).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -1429,7 +1448,7 @@ describe('the image viewer and the attached images', () => {
     expect(remove).toMatch(/color:\s*var\(--color-text-primary\)/);
     for (const theme of THEMES) {
       expect(
-        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
+        contrast(token('color-text-primary')[theme], token('color-background-surface')[theme]),
         theme,
       ).toBeGreaterThanOrEqual(4.5);
     }

@@ -9,16 +9,65 @@
 @import "@astryxdesign/theme-neutral/theme.css";
 
 /*
- * Covey's plumage blue, light then dark: LIGHT_PALETTE.accent and DARK_PALETTE.accent from src/art/palette.ts. Astryx's
- * primary buttons, links, focus ring and selected states all read these tokens, so re-pointing them is the whole
- * theme change. text-accent is the accent itself, which reads at 4.5:1 as text.
+ * Covey on Astryx's tokens: src/art/palette.ts's COVEY and RISK, light then dark, written onto every colour token
+ * Astryx's components read, so every page is warm and nothing falls back to the neutral theme's greys. Roles map as
+ * page to the body, surface to cards and popovers, code to muted areas, line to borders, ink and muted to text and
+ * icons, the accent to links, the focus ring and primary buttons, and sel to the pressed and selected fill.
+ * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {
+  --color-background-body: light-dark(#e8e5e0, #1a1815);
+  --color-background-surface: light-dark(#f6f4f0, #24211d);
+  --color-background-card: light-dark(#f6f4f0, #24211d);
+  --color-background-popover: light-dark(#f6f4f0, #24211d);
+  --color-background-muted: light-dark(#ebe7e1, #1f1c18);
+  --color-border: light-dark(#d3cdc4, #38322b);
+  --color-border-control: light-dark(#d3cdc4, #38322b);
+  --color-text-primary: light-dark(#26221e, #ece7df);
+  --color-text-secondary: light-dark(#5d564e, #a29889);
+  --color-icon-secondary: light-dark(#5d564e, #a29889);
+
   --color-accent: light-dark(#2f5288, #9ab6e0);
   --color-accent-muted: light-dark(#2f528824, #9ab6e033);
   --color-on-accent: light-dark(#ffffff, #1a1815);
   --color-text-accent: light-dark(#2f5288, #9ab6e0);
   --color-icon-accent: light-dark(#2f5288, #9ab6e0);
+  --color-info: light-dark(#2f5288, #9ab6e0);
+
+  /* Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. */
+  --color-overlay-hover: light-dark(
+    color-mix(in srgb, #26221e 6%, transparent),
+    color-mix(in srgb, #ece7df 6%, transparent)
+  );
+  --color-overlay-pressed: light-dark(#d4cec5, #2f2a24);
+
+  --color-error: light-dark(#9a2f22, #ef9c86);
+  --color-text-error: light-dark(#9a2f22, #ef9c86);
+  --color-on-error: light-dark(#ffffff, #1a1815);
+  --color-success: light-dark(#2f6f4a, #9fd1ae);
+  --color-text-success: light-dark(#2f6f4a, #9fd1ae);
+  --color-warning: light-dark(#8a5a12, #e3b46a);
+  --color-text-warning: light-dark(#8a5a12, #e3b46a);
+
+  /*
+   * Code in Covey's family: the accent for functions, chestnut for keywords, buff for numbers, ok for strings, danger
+   * for tags, mist for types and properties, and muted for comments and punctuation. Each reads at 4.5:1 or more on the
+   * code background, which test/web-style.test.ts measures.
+   */
+  --color-syntax-background: light-dark(#ebe7e1, #1f1c18);
+  --color-syntax-keyword: light-dark(#9a4b2c, #d08a63);
+  --color-syntax-string: light-dark(#2f6f4a, #9fd1ae);
+  --color-syntax-comment: light-dark(#5d564e, #a29889);
+  --color-syntax-number: light-dark(#7a5a1c, #d8bd8e);
+  --color-syntax-function: light-dark(#2f5288, #9ab6e0);
+  --color-syntax-type: light-dark(#4d6380, #9aaac0);
+  --color-syntax-variable: light-dark(#26221e, #ece7df);
+  --color-syntax-operator: light-dark(#5d564e, #a29889);
+  --color-syntax-constant: light-dark(#7a5a1c, #d8bd8e);
+  --color-syntax-tag: light-dark(#9a2f22, #ef9c86);
+  --color-syntax-attribute: light-dark(#7a5a1c, #d8bd8e);
+  --color-syntax-property: light-dark(#4d6380, #8ea3c2);
+  --color-syntax-punctuation: light-dark(#5d564e, #a29889);
 
   /*
    * Tighter corners than the neutral theme's soft ones (10px rows and buttons, a 28px composer): rows, buttons and
@@ -71,37 +120,30 @@
   --quail-tracking-display: -0.02em;
 
   /*
-   * The transcript's two bubbles. The owner's is the accent mixed well down into the surface, a step stronger in the
-   * dark theme, where a light mix would vanish: muted, so the colour marks whose turn it is without shouting. quail's
-   * is the plain surface, a step off the page. Both share one radius; the corner on the speaker's side is sharp.
+   * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark
+   * chestnut in the dark one; quail's is the plain surface, a step off the page. Both share one radius; the corner on
+   * the speaker's side is sharp.
    */
   --quail-bubble-radius: 1.125rem;
 
   /* The icons in the row under a message (Copy, Share, Edit…): a step under Astryx's 16px, so they stay in the
      background of the conversation. */
   --quail-message-icon: 0.875rem;
-  --quail-bubble-user: light-dark(
-    color-mix(in srgb, var(--color-accent) 18%, var(--color-background-surface)),
-    color-mix(in srgb, var(--color-accent) 30%, var(--color-background-surface))
-  );
+  --quail-bubble-user: light-dark(#f0dccd, #4a3128);
 
-  /*
-   * A softer grey for an on switch; app.css reads it. A charcoal (light) or a pale grey (dark) in place of pure
-   * black or white: 9:1 and 7:1 against the surface the page is painted with, which is also the thumb's colour.
-   * test/web-style.test.ts computes it.
-   */
-  --quail-switch-on: light-dark(#474747, #b9b9b9);
+  /* An on switch is the accent; app.css reads it. */
+  --quail-switch-on: light-dark(#2f5288, #9ab6e0);
 }
 
 /*
  * The page before the app draws, and behind it after: light or dark by the reader's system unless <html> carries a
  * choice. /theme.js writes data-theme from the stored choice before the first paint, and Astryx's root Theme keeps
- * it (and removes it for System). The colours are the neutral theme's body colour (THEME_COLOR in web/src/theme.ts),
+ * it (and removes it for System). The colours are Covey's page colour (THEME_COLOR in web/src/theme.ts),
  * written out because the theme's tokens only exist once Astryx has drawn.
  */
 :root {
   color-scheme: light dark;
-  background-color: light-dark(#f1f1f1, #1b1b1b);
+  background-color: light-dark(#e8e5e0, #1a1815);
 }
 
 :root[data-theme="light"] {
@@ -140,7 +182,7 @@ samp {
 
 /*
  * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
- * so purple stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
+ * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
  * this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
  */
 .astryx-side-nav-item[data-selected] {
