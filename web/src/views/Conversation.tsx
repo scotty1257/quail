@@ -333,6 +333,8 @@ export function Conversation({
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}
+                stats={state.stats}
+                turnModels={state.turnModels}
               />
               {tail}
               {state.outputs.map((markdown, i) => (

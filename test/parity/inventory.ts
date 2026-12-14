@@ -231,6 +231,10 @@ const WEB: Record<string, WebMapping> = {
   'flag:--no-draft': notInBrowser(LOCAL_SERVER),
   'event:checkpoint': ENGINE,
   'event:request': native('Context use in the status line', T.connection),
+  'event:assistant': native(
+    'The transcript, and the stats line under each finished turn that opens to a row per request',
+    T.transcript,
+  ),
   'event:mode': native('Auto and plan in the status line', T.transcript),
   'tool:chat:screen': notInBrowser(MAC_TOOL),
   'tool:code:screen': notInBrowser(MAC_TOOL),

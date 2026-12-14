@@ -331,7 +331,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:voice.ttsModel | config | Settings page, generated from config.fields |
 | config:web.provider | config | Settings page, generated from config.fields |
 | config:web.searxngUrl | config | Settings page, generated from config.fields |
-| event:assistant | event | The transcript |
+| event:assistant | event | The transcript, and the stats line under each finished turn that opens to a row per request |
 | event:compacted | event | The transcript |
 | event:compacting | event | The transcript |
 | event:escalated | event | The transcript |

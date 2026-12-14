@@ -1,6 +1,7 @@
 import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
+import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
 import type { Scene } from '../../src/model3d/scene';
 import type { Connection, EventFrame, MethodParams } from './connection';
 import { isMode, type Mode } from './pickers';
@@ -41,6 +42,14 @@ export interface StatusLine {
 /** One conversation as the page shows it. Immutable: applyFrame returns a new state, or the same one for a repeat. */
 export interface ConversationState {
   transcript: TranscriptState;
+  /**
+   * How each turn performed (tok/s, time to first token, prefill, requests), folded from the same frames as the
+   * transcript (src/interaction/turnstats.ts), so the line under a finished answer says what the terminal's does and
+   * comes back with a replay.
+   */
+  stats: TurnStatsState;
+  /** The model each finished turn used, by turn id: the status line's model when the turn ended. */
+  turnModels: Readonly<Record<string, string>>;
   status: StatusLine;
   /** Approvals waiting for an answer, oldest first. */
   pending: PendingDecision[];
@@ -85,6 +94,8 @@ export interface ViewerState {
 export function emptyConversation(status?: Partial<StatusLine>): ConversationState {
   return {
     transcript: EMPTY_TRANSCRIPT,
+    stats: EMPTY_TURN_STATS_STATE,
+    turnModels: {},
     status: { mode: 'chat', model: '', auto: false, planMode: false, busy: false, ...status },
     pending: [],
     queue: [],
@@ -112,6 +123,7 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
   const next: ConversationState = {
     ...s,
     transcript: reduce(base, line),
+    stats: foldTurnStats(s.stats, f),
     awaiting: awaitingAfter(s, f),
     lastSeq: f.seq,
   };
@@ -160,7 +172,10 @@ function applyController(s: ConversationState, c: Controller): ConversationState
         status: { ...s.status, busy: false },
         pending: [],
         ended: { turnId: c.turnId, outcome: c.outcome },
+        turnModels: s.status.model ? { ...s.turnModels, [c.turnId]: s.status.model } : s.turnModels,
       };
+    case 'transcript.reset':
+      return { ...s, turnModels: {} };
     case 'approval.requested':
       return { ...s, pending: [...s.pending.filter((p) => p.decisionId !== c.decisionId), c] };
     case 'approval.answered':

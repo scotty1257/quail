@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
+import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
 import {
@@ -832,5 +833,106 @@ describe('the images sent with a message', () => {
     expect(withImages(new Map())).not.toContain('sent-image');
     expect(withImages(new Map([['zz', ['iVBORw0KGgo=']]]))).not.toContain('sent-image');
     expect(render([FIXTURES.user])).not.toContain('sent-image');
+  });
+});
+
+describe('the stats line under a finished turn', () => {
+  const metrics = (over: Partial<RequestStat> = {}): RequestStat => ({
+    backend: 'llama-server',
+    promptTokens: 15_000,
+    cachedTokens: 13_800,
+    cachedEstimated: false,
+    evaluatedTokens: 1200,
+    prefillMs: 210,
+    decodeTokens: 340,
+    decodeMs: 3900,
+    reasoningTokens: 0,
+    loadMs: 0,
+    reloaded: false,
+    wallMs: 4300,
+    ttftMs: 400,
+    ...over,
+  });
+  const finished = (...requests: RequestStat[]): TurnStats => ({
+    requests,
+    startedAt: 1000,
+    endedAt: 6000,
+    outcome: 'done',
+  });
+  const user2 = { ...FIXTURES.user, id: 'u2', turnId: 't2', text: 'And the lexer?' } as Block;
+  const answer2 = { ...FIXTURES.assistant, id: 'b2', turnId: 't2', text: 'Looking.', streaming: true } as Block;
+  const draw = (blocks: Block[], stats: TurnStatsState, o: { fold?: boolean; models?: Record<string, string> } = {}) =>
+    renderToStaticMarkup(
+      createElement(Transcript, { blocks, onAnswer: async () => true, stats, turnModels: o.models, fold: o.fold }),
+    );
+  const LINE = '340 tokens · 87 tok/s · 4.3s · first token 0.4s · prefill 0.2s · ⚡92% cached';
+  const text = (html: string) => html.replace(/<[^>]+>/g, '');
+
+  it("shows the terminal's line, led by the model, after the turn's last block", () => {
+    const stats = { turns: { t1: finished(metrics()) }, current: null };
+    const out = draw([FIXTURES.user, FIXTURES.tool, FIXTURES.assistant], stats, { models: { t1: 'ornith-35b' } });
+    const footer = out.slice(out.indexOf('data-kind="turn-stats"'));
+    expect(text(footer)).toContain(`ornith-35b · ${LINE}`);
+    expect(out.indexOf('data-kind="turn-stats"')).toBeGreaterThan(out.indexOf('data-kind="assistant"'));
+  });
+
+  it('leaves the model out when the page does not know it', () => {
+    const out = draw([FIXTURES.user, FIXTURES.assistant], { turns: { t1: finished(metrics()) }, current: null });
+    expect(text(out.slice(out.indexOf('data-kind="turn-stats"')))).toContain(LINE);
+  });
+
+  it('colours the cache share by how good it is', () => {
+    const good = draw([FIXTURES.assistant], { turns: { t1: finished(metrics()) }, current: null });
+    expect(good).toMatch(/<span class="turn-stats-cache turn-stats-good">⚡92% cached<\/span>/);
+    const poor = draw([FIXTURES.assistant], {
+      turns: { t1: finished(metrics({ cachedTokens: 1500 })) },
+      current: null,
+    });
+    expect(poor).toContain('turn-stats-cache turn-stats-poor');
+  });
+
+  it('draws one line per finished turn, each under its own turn, and none for the turn still running', () => {
+    const stats: TurnStatsState = {
+      turns: { t1: finished(metrics()), t2: { requests: [metrics()], startedAt: 7000 } },
+      current: 't2',
+    };
+    const out = draw([FIXTURES.user, FIXTURES.assistant, user2, answer2], stats);
+    expect(count(out, 'data-kind="turn-stats"')).toBe(1);
+    expect(out.indexOf('data-kind="turn-stats"')).toBeLessThan(out.indexOf('And the lexer?'));
+  });
+
+  it('draws no line for a turn that produced no tokens, or one the page has no stats for', () => {
+    const silent = { turns: { t1: finished(metrics({ decodeTokens: 0 })) }, current: null };
+    expect(draw([FIXTURES.user, FIXTURES.assistant], silent)).not.toContain('turn-stats');
+    expect(draw([FIXTURES.user, FIXTURES.assistant], { turns: {}, current: null })).not.toContain('turn-stats');
+  });
+
+  it("sits after a folded turn's activity line and answer, outside the line", () => {
+    const out = draw(
+      [FIXTURES.user, FIXTURES.tool, FIXTURES.assistant],
+      {
+        turns: { t1: finished(metrics()) },
+        current: null,
+      },
+      { fold: true },
+    );
+    expect(count(out, 'data-kind="turn-stats"')).toBe(1);
+    expect(out.indexOf('data-kind="turn-stats"')).toBeGreaterThan(out.indexOf('data-kind="assistant"'));
+    expect(out).toMatch(/<\/li><li class="row-turn-stats" data-kind="turn-stats">/);
+  });
+
+  it('opens to one row per request, as a disclosure the keyboard reaches', () => {
+    const stats = { turns: { t1: finished(metrics(), metrics({ ttftMs: 300 })) }, current: null };
+    const out = draw([FIXTURES.user, FIXTURES.assistant], stats);
+    const footer = out.slice(out.indexOf('data-kind="turn-stats"'));
+    expect(footer).toMatch(/^[^>]*><details class="turn-stats"><summary class="turn-stats-line">/);
+    expect(footer).not.toMatch(/<details[^>]* open/);
+    const rows = [...footer.matchAll(/<li class="turn-stats-request">([^<]*)<\/li>/g)].map((m) => m[1]);
+    expect(rows).toEqual([
+      '#1  first token 0.40s · prefill 1,200 tok in 0.21s (5,714 tok/s) · 340 tok in 3.9s (87 tok/s)',
+      '#2  first token 0.30s · prefill 1,200 tok in 0.21s (5,714 tok/s) · 340 tok in 3.9s (87 tok/s)',
+    ]);
+    expect(text(footer)).toContain('2 requests');
+    expect(badNesting(out)).toEqual([]);
   });
 });

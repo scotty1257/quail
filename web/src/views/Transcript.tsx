@@ -5,6 +5,14 @@ import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState }
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import {
+  cacheTone,
+  formatRequestRows,
+  summarizeTurn,
+  type TurnStats,
+  type TurnStatsState,
+  turnLineParts,
+} from '../../../src/interaction/turnstats';
+import {
   type Activity,
   activityPhase,
   activitySummary,
@@ -88,6 +96,9 @@ interface Drawing {
   arrived: Arrivals['arrived'];
   /** Names the live watch while the page has one, so a streaming answer's words fade in (see useArrivals). */
   watch?: string;
+  /** Each turn's stats and model, for the line under a finished turn; left out, no turn has one. */
+  stats?: TurnStatsState['turns'];
+  turnModels?: Readonly<Record<string, string>>;
   row: MessageRow;
 }
 
@@ -102,6 +113,8 @@ export function Transcript({
   editing,
   session = '',
   caughtUp = false,
+  stats,
+  turnModels,
   actionsFor,
   now,
   locale,
@@ -126,6 +139,10 @@ export function Transcript({
   session?: string;
   /** The page has caught up with the conversation's replay (Conversations.caughtUp); until then nothing moves. */
   caughtUp?: boolean;
+  /** How each turn performed (ConversationState.stats): a finished turn gets its stats line under it. */
+  stats?: TurnStatsState;
+  /** The model each finished turn used, which leads its stats line. */
+  turnModels?: Readonly<Record<string, string>>;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
@@ -143,11 +160,13 @@ export function Transcript({
     sentImages,
     arrived: arrivals.arrived,
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
+    stats: stats?.turns,
+    turnModels,
     row: { actionsFor, now, locale, onError },
   };
   return (
     <ol className="transcript" ref={list}>
-      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} />
+      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} footers />
     </ol>
   );
 }
@@ -193,69 +212,143 @@ function Rows({
   rows,
   drawing,
   maps = true,
+  footers = false,
 }: {
   rows: (Block | Activity)[];
   drawing: Drawing;
   maps?: boolean;
+  /** Draw the stats line under each finished turn: the transcript's own rows, not the steps inside an activity line. */
+  footers?: boolean;
 }): ReactNode {
-  return groupRows(rows).map((g) => {
-    if (Array.isArray(g)) {
-      const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
-      return (
-        <li key={g[0].id} className="tools">
-          {g.map((b) => {
-            const map = shown.get(b.id);
-            return (
-              <Fragment key={b.id}>
-                <ToolLine
-                  block={b}
-                  output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined}
-                  arrived={drawing.arrived.has(b.id)}
-                />
-                {map && <MapView map={map} locale={drawing.row.locale} />}
-              </Fragment>
-            );
-          })}
-        </li>
-      );
-    }
-    const row = (
-      <li
-        key={g.id}
-        className={rowClass(g, drawing.arrived)}
-        data-kind={g.kind}
-        data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
-        data-marked={g.id === drawing.marked ? '' : undefined}
-        data-editing={g.id === drawing.editing ? '' : undefined}
-      >
-        {g.kind === 'activity' ? (
-          <ActivityLine activity={g} drawing={drawing} />
-        ) : (
-          <BlockView
-            block={g}
-            onAnswer={drawing.onAnswer}
-            focused={g.id === drawing.waiting}
-            row={drawing.row}
-            aside={drawing.asides.has(g.id)}
-            sent={drawing.sentImages?.get(g.id)}
-            watch={drawing.watch}
-            arrived={drawing.arrived.has(g.id)}
-          />
-        )}
-      </li>
-    );
-    if (g.kind !== 'activity') return row;
+  const groups = groupRows(rows);
+  // Every row is a fragment of the row and its line, so a turn that finishes adds the line without remounting the
+  // row above it: a remount would replay its arrival and close what the owner had opened.
+  return groups.map((g, i) => {
+    const turnId = turnOf(g);
+    const stats = footers && endsTurn(groups, i) ? drawing.stats?.[turnId] : undefined;
     return (
-      <Fragment key={g.id}>
-        {row}
-        {turnMaps(g.steps).map(({ id, map }) => (
-          <li key={`map-${id}`} className="row-map" data-kind="map">
-            <MapView map={map} locale={drawing.row.locale} />
-          </li>
-        ))}
+      <Fragment key={rowKey(g)}>
+        <RowItem g={g} drawing={drawing} maps={maps} />
+        {stats && turnFinished(stats) && <TurnStatsLine stats={stats} model={drawing.turnModels?.[turnId]} />}
       </Fragment>
     );
   });
+}
+
+type Row = Block | ToolBlock[] | Activity;
+
+const rowKey = (g: Row) => (Array.isArray(g) ? g[0].id : g.id);
+const turnOf = (g: Row) => (Array.isArray(g) ? (g.at(-1)?.turnId ?? '') : g.turnId);
+
+/** Whether row `i` is the last of its turn: the turn ends with it, so a finished turn's stats line goes after it. */
+const endsTurn = (groups: readonly Row[], i: number) =>
+  i === groups.length - 1 || turnOf(groups[i + 1]) !== turnOf(groups[i]);
+
+/** A turn has ended (its turn.ended arrived), so its numbers are final; a running turn has no line yet. */
+export const turnFinished = (t: TurnStats) => t.endedAt !== undefined || t.outcome !== undefined;
+
+/**
+ * The faint line under a finished turn, as the terminal's StatsLine: the model, then the shared turn line
+ * (src/interaction/turnstats.ts) with the cache share coloured by how good it is. It is a disclosure that opens to one
+ * row per model request. Nothing for a turn with no output tokens.
+ */
+function TurnStatsLine({ stats, model }: { stats: TurnStats; model?: string }): ReactNode {
+  const summary = summarizeTurn(stats);
+  const parts = turnLineParts(summary);
+  if (!parts.length) return null;
+  const tone = summary.cacheShare === undefined ? undefined : cacheTone(summary.cacheShare);
+  const texts = [
+    ...(model ? [<span key="model">{model}</span>] : []),
+    ...parts.map((p) =>
+      p.kind === 'cache' && tone ? (
+        <span key={p.kind} className={`turn-stats-cache turn-stats-${tone}`}>
+          {p.text}
+        </span>
+      ) : (
+        <span key={p.kind}>{p.text}</span>
+      ),
+    ),
+  ];
+  return (
+    <li className="row-turn-stats" data-kind="turn-stats">
+      <details className="turn-stats">
+        <summary className="turn-stats-line">
+          {texts.map((t, i) => (
+            <Fragment key={t.key}>
+              {i > 0 && ' · '}
+              {t}
+            </Fragment>
+          ))}
+        </summary>
+        <ol className="turn-stats-requests">
+          {formatRequestRows(stats).map((row) => (
+            <li key={row} className="turn-stats-request">
+              {row}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </li>
+  );
+}
+
+/** One row of the transcript: a tool group, an activity line (with the maps it found) or another block. */
+function RowItem({ g, drawing, maps }: { g: Row; drawing: Drawing; maps: boolean }): ReactNode {
+  if (Array.isArray(g)) {
+    const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
+    return (
+      <li className="tools">
+        {g.map((b) => {
+          const map = shown.get(b.id);
+          return (
+            <Fragment key={b.id}>
+              <ToolLine
+                block={b}
+                output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined}
+                arrived={drawing.arrived.has(b.id)}
+              />
+              {map && <MapView map={map} locale={drawing.row.locale} />}
+            </Fragment>
+          );
+        })}
+      </li>
+    );
+  }
+  const row = (
+    <li
+      className={rowClass(g, drawing.arrived)}
+      data-kind={g.kind}
+      data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
+      data-marked={g.id === drawing.marked ? '' : undefined}
+      data-editing={g.id === drawing.editing ? '' : undefined}
+    >
+      {g.kind === 'activity' ? (
+        <ActivityLine activity={g} drawing={drawing} />
+      ) : (
+        <BlockView
+          block={g}
+          onAnswer={drawing.onAnswer}
+          focused={g.id === drawing.waiting}
+          row={drawing.row}
+          aside={drawing.asides.has(g.id)}
+          sent={drawing.sentImages?.get(g.id)}
+          watch={drawing.watch}
+          arrived={drawing.arrived.has(g.id)}
+        />
+      )}
+    </li>
+  );
+  if (g.kind !== 'activity') return row;
+  return (
+    <>
+      {row}
+      {turnMaps(g.steps).map(({ id, map }) => (
+        <li key={`map-${id}`} className="row-map" data-kind="map">
+          <MapView map={map} locale={drawing.row.locale} />
+        </li>
+      ))}
+    </>
+  );
 }
 
 /**

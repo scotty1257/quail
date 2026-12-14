@@ -1091,7 +1091,7 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "The transcript",
+      "destination": "The transcript, and the stats line under each finished turn that opens to a row per request",
       "test": "test/web-transcript.test.ts"
     }
   },
