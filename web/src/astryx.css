@@ -158,6 +158,37 @@
   );
 
   /*
+   * A control's touch hit band reaches past its box (Astryx draws it under a coarse pointer, utils/hitArea.js), and
+   * a clip cuts the band with the box: clip-path clips hit-testing as well as paint. Astryx grows a target to its
+   * 44px minimum from the centre, so no band reaches more than half that past any box. A clipped part that holds
+   * controls with bands (a segmented control) takes its corner with its straight edges moved out by that much, which
+   * paints nothing more, since nothing it draws lies outside its box, and leaves its controls' bands whole.
+   */
+  --quail-touch-reach: 22px;
+  --quail-pix-l-reach: polygon(
+    calc(var(--quail-touch-reach) * -1) 6px,
+    3px 6px,
+    3px 3px,
+    6px 3px,
+    6px calc(var(--quail-touch-reach) * -1),
+    calc(100% - 6px) calc(var(--quail-touch-reach) * -1),
+    calc(100% - 6px) 3px,
+    calc(100% - 3px) 3px,
+    calc(100% - 3px) 6px,
+    calc(100% + var(--quail-touch-reach)) 6px,
+    calc(100% + var(--quail-touch-reach)) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% + var(--quail-touch-reach)),
+    6px calc(100% + var(--quail-touch-reach)),
+    6px calc(100% - 3px),
+    3px calc(100% - 3px),
+    3px calc(100% - 6px),
+    calc(var(--quail-touch-reach) * -1) calc(100% - 6px)
+  );
+
+  /*
    * Covey's motion: round things glide on the soft ease, pixel things move in whole steps (steps(n)), and under
    * Reduce Motion nothing moves. A glide takes --quail-glide, a pixel jump --quail-snap, a fade out --quail-fade-out.
    * A moment with a timing of its own adds a --quail-<moment> token here: a switch's thumb crosses in four steps, a
@@ -250,6 +281,80 @@
    */
   --quail-switch-on: light-dark(#2f5288, #9ab6e0);
   --quail-switch-thumb-off: light-dark(#5d564e, #a29889);
+}
+
+/*
+ * The pixel corners on a control that has its own touch hit band: an Astryx button (and so every icon button, toggle
+ * and chip) and a segmented control's choice. Astryx writes the band's reach past each side on the control as
+ * --astryx-hit-inset-* (utils/hitArea.js, under a coarse pointer only), and these polygons move their straight edges
+ * out by it, keeping the steps at the box's corners: the box paints the same shape, and a finger keeps the band. A
+ * custom property resolves var() where it is declared, so these are declared on the controls themselves; on the theme
+ * they would resolve once, with no insets. The 0px fallbacks are lengths, as calc() needs: a bare 0 would void the
+ * whole clip. The pix-* classes take them too, and resolve to the plain corners where nothing writes the insets.
+ */
+.astryx-button,
+.astryx-segmented-control-item,
+.pix-l,
+.pix-m,
+.pix-s {
+  --quail-pix-l-hit: polygon(
+    calc(var(--astryx-hit-inset-left, 0px) * -1) 6px,
+    3px 6px,
+    3px 3px,
+    6px 3px,
+    6px calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 6px) calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 6px) 3px,
+    calc(100% - 3px) 3px,
+    calc(100% - 3px) 6px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) 6px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 6px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% - 3px),
+    calc(100% - 6px) calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    6px calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    6px calc(100% - 3px),
+    3px calc(100% - 3px),
+    3px calc(100% - 6px),
+    calc(var(--astryx-hit-inset-left, 0px) * -1) calc(100% - 6px)
+  );
+  --quail-pix-m-hit: polygon(
+    calc(var(--astryx-hit-inset-left, 0px) * -1) 4px,
+    2px 4px,
+    2px 2px,
+    4px 2px,
+    4px calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 4px) calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 4px) 2px,
+    calc(100% - 2px) 2px,
+    calc(100% - 2px) 4px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) 4px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) calc(100% - 4px),
+    calc(100% - 2px) calc(100% - 4px),
+    calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 4px) calc(100% - 2px),
+    calc(100% - 4px) calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    4px calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    4px calc(100% - 2px),
+    2px calc(100% - 2px),
+    2px calc(100% - 4px),
+    calc(var(--astryx-hit-inset-left, 0px) * -1) calc(100% - 4px)
+  );
+  --quail-pix-s-hit: polygon(
+    calc(var(--astryx-hit-inset-left, 0px) * -1) 2px,
+    2px 2px,
+    2px calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 2px) calc(var(--astryx-hit-inset-top, 0px) * -1),
+    calc(100% - 2px) 2px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) 2px,
+    calc(100% + var(--astryx-hit-inset-right, 0px)) calc(100% - 2px),
+    calc(100% - 2px) calc(100% - 2px),
+    calc(100% - 2px) calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    2px calc(100% + var(--astryx-hit-inset-bottom, 0px)),
+    2px calc(100% - 2px),
+    calc(var(--astryx-hit-inset-left, 0px) * -1) calc(100% - 2px)
+  );
 }
 
 /*

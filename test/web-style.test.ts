@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Badge } from '@astryxdesign/core/Badge';
 import { SideNavSection } from '@astryxdesign/core/SideNav';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { type ComponentProps, createElement } from 'react';
@@ -67,28 +68,40 @@ const files = (dir: string): string[] =>
     e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.tsx') ? [join(dir, e.name)] : [],
   );
 
+/** A CSS value with its whitespace collapsed, as the tests compare it: `polygon(\n  0 4px,\n …)` → `polygon(0 4px, …)`. */
+const normalized = (value: string) => value.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')').trim();
+
 /** A token as astryx.css writes it in the `[data-astryx-theme]` block, its whitespace collapsed. */
 function themeValue(name: string): string | undefined {
   const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
-  return block
-    .match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1]
-    .replace(/\s+/g, ' ')
-    .replace(/\( /g, '(')
-    .replace(/ \)/g, ')')
-    .trim();
+  const value = block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
+  return value === undefined ? undefined : normalized(value);
 }
 
-/** A style rule: its selector list, its declarations, and the at-rules it sits in, outermost first. */
+/**
+ * A style rule: its selector list, its declarations, the at-rules it sits in (outermost first, whitespace collapsed),
+ * and where it starts in the stylesheet, which orders it in the cascade.
+ */
 interface Rule {
   selectors: string[];
   body: string;
   at: string[];
+  offset: number;
 }
 
-/** Every style rule in `css`, nested ones included. A @keyframes block's frames are not style rules. */
+/** The at-rules whose blocks hold style rules that rulesOf reads. */
+const DESCENDED_AT_RULES = ['@media', '@supports'];
+/** The at-rules whose blocks hold no style rules: keyframes and font descriptors. */
+const SKIPPED_AT_RULES = ['@keyframes', '@font-face'];
+
+/**
+ * Every style rule in `css`, nested ones included. Any other at-rule (@container, @layer, @scope, @starting-style, a
+ * statement other than @import) is an error, so a rule can't sit where these tests don't look.
+ */
 function rulesOf(css: string): Rule[] {
   const out: Rule[] = [];
-  const walk = (text: string, at: string[]) => {
+  const atName = (head: string) => head.match(/^@[\w-]+/)?.[0] ?? '';
+  const walk = (text: string, at: string[], base: number) => {
     let start = 0;
     for (let open = text.indexOf('{'); open !== -1; open = text.indexOf('{', start)) {
       let close = open + 1;
@@ -96,16 +109,112 @@ function rulesOf(css: string): Rule[] {
         if (text[close] === '{') depth++;
         else if (text[close] === '}') depth--;
       }
-      const head = text.slice(start, open).trim();
+      // Statements (`@import …;`) end in a semicolon and run straight into the next rule's head.
+      const statements = text.slice(start, open).split(';');
+      const head = (statements.pop() ?? '').trim().replace(/\s+/g, ' ');
+      for (const statement of statements.map((s) => s.trim()).filter(Boolean)) {
+        if (atName(statement) !== '@import') throw new Error(`rulesOf cannot read the statement: ${statement}`);
+      }
       const inner = text.slice(open + 1, close - 1);
-      if (head.startsWith('@media') || head.startsWith('@supports')) walk(inner, [...at, head]);
-      else if (!head.startsWith('@')) out.push({ selectors: head.split(',').map((s) => s.trim()), body: inner, at });
+      if (DESCENDED_AT_RULES.includes(atName(head))) walk(inner, [...at, head], base + open + 1);
+      else if (head.startsWith('@') && !SKIPPED_AT_RULES.includes(atName(head))) {
+        throw new Error(`rulesOf does not read inside ${atName(head)}, so a rule there would be missed: ${head}`);
+      } else if (!head.startsWith('@')) {
+        out.push({ selectors: head.split(',').map((s) => s.trim()), body: inner, at, offset: base + open });
+      }
       start = close;
     }
   };
-  walk(css, []);
+  walk(css, [], 0);
   return out;
 }
+
+/** `selector` as a whole compound in a longer selector: `.a` is in `.a:hover` and `.a::before`, not in `.a-b`. */
+const naming = (selector: string) => new RegExp(`${escapeRegExp(selector)}(?![\\w-])`);
+
+/** The last value of `property` in a top-level rule (in no at-rule) whose selector list names `selector` as written. */
+function declaredAtTop(selector: string, property: string): string | undefined {
+  return rulesOf(CSS)
+    .filter((r) => r.at.length === 0 && r.selectors.includes(selector))
+    .flatMap((r) => decls(r.body))
+    .filter(([p]) => p === property)
+    .map(([, v]) => v)
+    .at(-1);
+}
+
+/** A custom property declared in astryx.css on `selector` itself (not on the theme block), whitespace collapsed. */
+function hostValue(selector: string, name: string): string | undefined {
+  const value = rulesOf(ASTRYX)
+    .filter((r) => r.selectors.includes(selector))
+    .flatMap((r) => decls(r.body))
+    .find(([p]) => p === name)?.[1];
+  return value === undefined ? undefined : normalized(value);
+}
+
+/** A polygon()'s points, each as its x and its y. */
+function polygonPoints(polygon: string): [string, string][] {
+  const points: string[] = [];
+  let depth = 0;
+  let point = '';
+  for (const ch of polygon.replace(/^polygon\(/, '').replace(/\)$/, '')) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      points.push(point.trim());
+      point = '';
+    } else point += ch;
+  }
+  points.push(point.trim());
+  return points.map((p) => {
+    const m = p.match(/^(calc\((?:[^()]|\([^()]*\))*\)|\S+)\s+(.+)$/);
+    if (!m) throw new Error(`not an x and a y: ${p}`);
+    return [m[1], m[2]];
+  });
+}
+
+/** A -hit corner polygon where no insets are written (a mouse, or an element that is not a control): the box's own. */
+const withoutInsets = (polygon: string) =>
+  polygon
+    .replace(/calc\(var\(--astryx-hit-inset-(?:left|top), 0px\) \* -1\)/g, '0')
+    .replace(/calc\(100% \+ var\(--astryx-hit-inset-(?:right|bottom), 0px\)\)/g, '100%');
+
+/** The media query that turns motion off. A rule counts as its override only directly in it: no other query, no nesting. */
+const REDUCE_MOTION = '@media (prefers-reduced-motion: reduce)';
+
+/**
+ * Where something in `css` moves and Reduce Motion doesn't stop it: a selector that sets an animation or a transition
+ * with no rule for that selector later in the sheet, directly in REDUCE_MOTION, setting it to none; or a reduce rule
+ * that itself moves. With the count of moving selectors, so a test can tell an empty sheet from a still one.
+ */
+function unstoppedMotion(css: string): { moving: number; unstopped: string[] } {
+  const rules = rulesOf(css);
+  const reducing = (r: Rule) => r.at.length === 1 && r.at[0] === REDUCE_MOTION;
+  let moving = 0;
+  const unstopped: string[] = [];
+  for (const kind of ['animation', 'transition']) {
+    const moves = (r: Rule) =>
+      decls(r.body).some(([p, v]) => (p === kind || p.startsWith(`${kind}-`)) && !/^none\b/.test(v));
+    const stops = (r: Rule, selector: string, after: number) =>
+      reducing(r) &&
+      r.offset > after &&
+      r.selectors.includes(selector) &&
+      decls(r.body).some(([p, v]) => p === kind && v === 'none');
+    for (const rule of rules.filter(moves)) {
+      for (const selector of rule.selectors) {
+        if (reducing(rule)) {
+          unstopped.push(`${kind} on ${selector}, under Reduce Motion itself`);
+          continue;
+        }
+        moving++;
+        if (!rules.some((r) => stops(r, selector, rule.offset))) unstopped.push(`${kind} on ${selector}`);
+      }
+    }
+  }
+  return { moving, unstopped };
+}
+
+/** Pixel controls that never take the focus themselves, and the part of them that does, which is ringed for them. */
+const FOCUSED_BY: Record<string, string> = { '.astryx-segmented-control': '.astryx-segmented-control-item' };
 
 /** A rule body's declarations, as [property, value] pairs. */
 const decls = (body: string): [string, string][] =>
@@ -130,6 +239,52 @@ const PIXEL_SELECTORS: string[] = [
   '.astryx-checkbox-indicator',
   '.attachment-remove::before',
 ];
+
+describe("the stylesheet tests' own readers", () => {
+  it('read rules inside @media and @supports in order, and refuse an at-rule they would not read inside', () => {
+    const rules = rulesOf('@import "a.css";\n.a { color: red }\n@media (hover: hover) { .b { color: red } }');
+    expect(rules.map((r) => [r.selectors, r.at])).toEqual([
+      [['.a'], []],
+      [['.b'], ['@media (hover: hover)']],
+    ]);
+    expect(rules[0].offset).toBeLessThan(rules[1].offset);
+    expect(rulesOf('@keyframes k { from { opacity: 0 } }')).toEqual([]);
+    for (const hidden of [
+      '@layer x { .a { color: red } }',
+      '@container (min-width: 1px) { .a { color: red } }',
+      '@scope (.x) { .a { color: red } }',
+      '@starting-style { .a { opacity: 0 } }',
+      '@layer x, y;\n.a { color: red }',
+    ]) {
+      expect(() => rulesOf(hidden), hidden).toThrow(/rulesOf/);
+    }
+  });
+
+  it('find motion that Reduce Motion does not stop: before the override, or outside a plain reduce query', () => {
+    const moving = '.a { transition: opacity 1s }';
+    const stop = '@media (prefers-reduced-motion: reduce) { .a { transition: none } }';
+    expect(unstoppedMotion(`${moving}\n${stop}`)).toEqual({ moving: 1, unstopped: [] });
+    expect(unstoppedMotion(moving).unstopped).toEqual(['transition on .a']);
+    // An override earlier in the sheet loses to the rule after it.
+    expect(unstoppedMotion(`${stop}\n${moving}`).unstopped).toEqual(['transition on .a']);
+    for (const query of [
+      '@media not all and (prefers-reduced-motion: reduce)',
+      '@media (prefers-reduced-motion: reduce) and (min-width: 1px)',
+      '@media (prefers-reduced-motion: no-preference)',
+    ]) {
+      expect(unstoppedMotion(`${moving}\n${query} { .a { transition: none } }`).unstopped, query).toEqual([
+        'transition on .a',
+      ]);
+    }
+    expect(unstoppedMotion(`${moving}\n@media (hover: hover) { ${stop} }`).unstopped).toEqual(['transition on .a']);
+    // A longhand moves too, and the override must name the same selector.
+    expect(unstoppedMotion(`.b { animation-name: k }\n${stop}`).unstopped).toEqual(['animation on .b']);
+    // Motion inside the reduce query is motion.
+    expect(
+      unstoppedMotion('@media (prefers-reduced-motion: reduce) { .a { transition: opacity 1s } }').unstopped,
+    ).toEqual(['transition on .a, under Reduce Motion itself']);
+  });
+});
 
 describe('the browser stylesheet', () => {
   it("loads quail's fonts, then Astryx's reset, components and neutral theme, in that order, before quail rules", () => {
@@ -233,16 +388,26 @@ describe('the browser stylesheet', () => {
     expect(themeValue('radius-chat')).toBe('1.375rem');
     expect(themeValue('radius-inner')).toBe('0.375rem');
     expect(themeValue('quail-bubble-radius')).toBe('1.25rem');
-    // Nothing is a pill. --radius-full keeps Astryx's value and quail's rules never read it; the only things drawn
-    // fully round are the avatar, and the map legend's marks, which are the map's own round markers.
+    // Nothing is a pill. --radius-full keeps Astryx's value and quail's rules never read it; the avatar is the only
+    // thing drawn fully round, whichever way a rule might write it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
     const round = rulesOf(CSS)
-      .filter((r) => /border-radius:\s*(50%|9999px)/.test(r.body))
+      .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
-    expect(round.sort()).toEqual(['.map-legend-mark', '.shell-avatar']);
+    expect(round).toEqual(['.shell-avatar']);
     // Astryx draws a status dot as a disc; in Covey it is a square, a pixel.
     expect(declared('.astryx-status-dot', 'border-radius')).toBe('0');
+    // A map legend's number and a badge hold words: round, at a tag's 6px.
+    expect(declared('.map-legend-mark', 'border-radius')).toBe('var(--radius-inner)');
+    expect(declared('.astryx-badge', 'border-radius')).toBe('var(--radius-inner)');
+    // Astryx draws a badge as a pill, on the element that carries the class this rule reads.
+    const badge = renderToStaticMarkup(createElement(Badge, { variant: 'neutral', label: 'auto' }));
+    const classes = badge.match(/^<span class="([^"]+)"/)?.[1].split(' ') ?? [];
+    expect(classes).toContain('astryx-badge');
+    const pill = (c: string) =>
+      new RegExp(`\\.${c}(?![\\w-])[^{]*\\{[^}]*border-radius:\\s*var\\(--radius-full\\)`).test(ASTRYX_CORE);
+    expect(classes.some(pill)).toBe(true);
   });
 
   it('gives every control you press or choose pixel corners, filled and unoutlined', () => {
@@ -268,7 +433,7 @@ describe('the browser stylesheet', () => {
     for (const selector of PIXEL_SELECTORS) {
       const own = rules.filter((r) => r.selectors.includes(selector));
       expect(
-        own.some((r) => /clip-path:\s*var\(--quail-pix-[lms]\)/.test(r.body)),
+        own.some((r) => /clip-path:\s*var\(--quail-pix-[lms](?:-hit)?\)/.test(r.body)),
         `${selector} is clipped`,
       ).toBe(true);
       // A rounded fill would show inside the steps. A pseudo-element of quail's own has no radius to take off.
@@ -280,8 +445,7 @@ describe('the browser stylesheet', () => {
       }
       // The steps would cut a border, or a hairline drawn as a shadow; the one shadow allowed is the focus ring, which
       // is drawn inside them.
-      const naming = new RegExp(`${escapeRegExp(selector)}(?![\\w-])`);
-      for (const rule of rules.filter((r) => r.selectors.some((s) => naming.test(s)))) {
+      for (const rule of rules.filter((r) => r.selectors.some((s) => naming(selector).test(s)))) {
         for (const [property, value] of decls(rule.body)) {
           const where = `${rule.selectors.join(', ')}: ${property}`;
           if (/^border(?!.*radius)/.test(property)) expect(value, where).toMatch(/^(0|none)$/);
@@ -295,6 +459,71 @@ describe('the browser stylesheet', () => {
     }
   });
 
+  it("keeps a control's touch hit band whole on a phone: its corners reach out over the band", () => {
+    const core = (file: string) => readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist', file), 'utf8');
+    // Under a coarse pointer Astryx grows a button and a segmented choice to a 44px target with a band past its box,
+    // and writes how far the band reaches past each side on the control itself. A clip cuts hit-testing too.
+    const hitArea = core('utils/hitArea.js');
+    const SIDES = ['top', 'right', 'bottom', 'left'];
+    for (const side of SIDES) expect(hitArea).toContain(`${side}: '--astryx-hit-inset-${side}'`);
+    for (const host of ['Button/Button.js', 'SegmentedControl/SegmentedControlItem.js']) {
+      expect(core(host), host).toContain('touchHitAreaStyles.layer');
+    }
+    // The -hit corners are declared on the controls, not on the theme: a custom property resolves var() where it is
+    // declared, so on the theme the insets would read as none.
+    const hosts = ['.astryx-button', '.astryx-segmented-control-item', '.pix-l', '.pix-m', '.pix-s'];
+    for (const size of ['l', 'm', 's']) {
+      const name = `--quail-pix-${size}-hit`;
+      expect(themeValue(name.slice(2)), `${name} is not on the theme`).toBeUndefined();
+      for (const host of hosts) expect(hostValue(host, name), `${name} on ${host}`).toBeDefined();
+      const polygon = hostValue('.astryx-button', name) ?? '';
+      // Every side's inset, each with a length fallback: a bare 0 in calc() would void the whole clip.
+      for (const side of SIDES) expect(polygon, name).toContain(`var(--astryx-hit-inset-${side}, 0px)`);
+      expect(polygon.match(/var\(--astryx-hit-inset-[a-z]+\b(?!, 0px\))/g), name).toBeNull();
+      // Each inset moves its own edge: left and right in x, top and bottom in y.
+      for (const [x, y] of polygonPoints(polygon)) {
+        expect(x, `${name}: ${x} ${y}`).not.toMatch(/top|bottom/);
+        expect(y, `${name}: ${x} ${y}`).not.toMatch(/left|right/);
+      }
+      // With no insets the corners are the plain ones, so the steps stay at the box's corners.
+      expect(withoutInsets(polygon), name).toBe(themeValue(`quail-pix-${size}`));
+    }
+    // Those controls are clipped by them, and lose the outer shadow that would now show beside the box.
+    expect(declared('.astryx-button', 'clip-path')).toBe('var(--quail-pix-m-hit)');
+    expect(declared('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
+    for (const size of ['l', 'm', 's'])
+      expect(declared(`.pix-${size}`, 'clip-path')).toBe(`var(--quail-pix-${size}-hit)`);
+    for (const selector of ['.astryx-button', '.astryx-segmented-control-item', '.astryx-segmented-control']) {
+      expect(declared(selector, 'box-shadow'), selector).toBe('none');
+    }
+    for (const host of ['.astryx-button', '.astryx-segmented-control-item']) {
+      for (const rule of rulesOf(CSS).filter((r) =>
+        r.selectors.some((s) => naming(host).test(s) && !s.includes('::')),
+      )) {
+        const clip = decls(rule.body).find(([p]) => p === 'clip-path')?.[1];
+        if (clip !== undefined) expect(clip, rule.selectors.join(', ')).toMatch(/^var\(--quail-pix-[lms]-hit\)$/);
+      }
+    }
+    // A segmented control's own clip would cut its choices' bands, and their insets are not on it: under a coarse
+    // pointer its straight edges reach out by the furthest a band can reach, half Astryx's 44px minimum target.
+    expect(hitArea).toContain('MIN_TOUCH_TARGET = 44');
+    expect(themeValue('quail-touch-reach')).toBe('22px');
+    const coarse = rulesOf(CSS).filter(
+      (r) =>
+        r.at.length === 1 &&
+        r.at[0] === '@media (pointer: coarse)' &&
+        r.selectors.includes('.astryx-segmented-control'),
+    );
+    expect(coarse.flatMap((r) => decls(r.body)).find(([p]) => p === 'clip-path')?.[1]).toBe('var(--quail-pix-l-reach)');
+    const reach = themeValue('quail-pix-l-reach') ?? '';
+    expect(
+      reach
+        .replace(/calc\(var\(--quail-touch-reach\) \* -1\)/g, '0')
+        .replace(/calc\(100% \+ var\(--quail-touch-reach\)\)/g, '100%'),
+    ).toBe(themeValue('quail-pix-l'));
+    expect(reach).toContain('--quail-touch-reach');
+  });
+
   it('rings a focused pixel control inside its corners', () => {
     const ring = /box-shadow:\s*inset 0 0 0 var\(--focus-outline-width\) var\(--color-accent\)/;
     const rules = rulesOf(CSS);
@@ -303,11 +532,13 @@ describe('the browser stylesheet', () => {
     const shared = rules.find((r) => own.every((s) => r.selectors.includes(s)));
     expect(shared?.body).toMatch(ring);
     expect(shared?.body).toMatch(/outline:\s*none/);
-    // Every pixel control has the ring, on itself or on the part of it that takes the focus: 2px wide, Astryx's own
-    // focus outline width (a literal length may not appear in app.css).
+    // Every pixel control has the ring, on itself or on the part of it that takes the focus, named as a whole: 2px
+    // wide, Astryx's own focus outline width (a literal length may not appear in app.css).
     for (const selector of PIXEL_SELECTORS) {
+      const target = FOCUSED_BY[selector] ?? selector;
+      if (target !== selector) expect(PIXEL_SELECTORS, `${selector} is focused by ${target}`).toContain(target);
       const focused = rules.filter((r) =>
-        r.selectors.some((s) => s.includes(':focus-visible') && s.replace(/:focus-visible/g, '').includes(selector)),
+        r.selectors.some((s) => s.includes(':focus-visible') && naming(target).test(s.replace(/:focus-visible/g, ''))),
       );
       expect(
         focused.some((r) => ring.test(r.body)),
@@ -331,24 +562,8 @@ describe('the browser stylesheet', () => {
   });
 
   it('stops every animation and transition under Reduce Motion', () => {
-    const rules = rulesOf(CSS);
-    const reduced = (r: Rule) => r.at.some((a) => /prefers-reduced-motion:\s*reduce/.test(a));
-    let moving = 0;
-    for (const kind of ['animation', 'transition']) {
-      const moves = (r: Rule) =>
-        decls(r.body).some(([p, v]) => (p === kind || p.startsWith(`${kind}-`)) && !/^none\b/.test(v));
-      const still = new Set(
-        rules
-          .filter((r) => reduced(r) && decls(r.body).some(([p, v]) => p === kind && v === 'none'))
-          .flatMap((r) => r.selectors),
-      );
-      for (const rule of rules.filter((r) => !reduced(r) && moves(r))) {
-        for (const selector of rule.selectors) {
-          moving++;
-          expect(still.has(selector), `${kind} on ${selector} has no reduce rule`).toBe(true);
-        }
-      }
-    }
+    const { moving, unstopped } = unstoppedMotion(CSS);
+    expect(unstopped).toEqual([]);
     // The bird's hop, the bubble, the nest, the chevron, the thumbnails, and the pixel controls' own steps.
     expect(moving).toBeGreaterThanOrEqual(10);
   });
@@ -390,10 +605,10 @@ describe('the browser stylesheet', () => {
   });
 
   it("snaps a segmented control's bar from choice to choice in three steps", () => {
-    expect(declared('.astryx-segmented-control', 'clip-path')).toBe('var(--quail-pix-l)');
+    expect(declaredAtTop('.astryx-segmented-control', 'clip-path')).toBe('var(--quail-pix-l)');
     // The bar is the chosen item's own fill, and while it moves, the control's ::before, which copies that fill.
-    expect(declared('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m)');
-    expect(declared('.astryx-segmented-control::before', 'clip-path')).toBe('var(--quail-pix-m)');
+    expect(declaredAtTop('.astryx-segmented-control-item', 'clip-path')).toBe('var(--quail-pix-m-hit)');
+    expect(declaredAtTop('.astryx-segmented-control::before', 'clip-path')).toBe('var(--quail-pix-m)');
     // Astryx times the bar's move by the item's own transition, steps() included.
     expect(declared('.astryx-segmented-control-item', 'transition-duration')).toBe('var(--quail-snap)');
     expect(declared('.astryx-segmented-control-item', 'transition-timing-function')).toBe('steps(3)');
@@ -415,6 +630,11 @@ describe('the browser stylesheet', () => {
     expect(declared('.astryx-checkbox-indicator[data-checked]::before', 'background-color')).toBe(
       'var(--color-accent)',
     );
+    // The frame and the square change colour together, in the tick's two steps: Astryx's own ease on the frame
+    // would glide while the square stepped. Reduce Motion stops both (the Reduce Motion test holds every rule to that).
+    for (const layer of ['.astryx-checkbox-indicator', '.astryx-checkbox-indicator::before']) {
+      expect(declaredAtTop(layer, 'transition'), layer).toBe('background-color var(--quail-tick) steps(2)');
+    }
     // An empty box's edge reads at 3:1 on the surface and the page.
     for (const theme of THEMES) {
       for (const bg of ['color-background-surface', 'color-background-body']) {
@@ -425,10 +645,9 @@ describe('the browser stylesheet', () => {
       }
     }
     // The tick draws in two steps from the end of Astryx's path, its short arm, so it reads as a hand draws one.
-    const tick = rulesOf(CSS).find(
-      (r) => r.at.length === 0 && r.selectors.includes('.astryx-checkbox-indicator[data-checked="checked"] path'),
+    expect(declaredAtTop('.astryx-checkbox-indicator[data-checked="checked"] path', 'animation')).toBe(
+      'quail-tick var(--quail-tick) steps(2)',
     );
-    expect(tick?.body).toMatch(/animation:\s*quail-tick var\(--quail-tick\) steps\(2\);/);
     expect(CSS).toMatch(
       /@keyframes quail-tick\s*\{\s*from\s*\{\s*stroke-dashoffset:\s*calc\(var\(--quail-tick-path\) \* -1\);?\s*\}\s*\}/,
     );
@@ -1316,7 +1535,7 @@ describe('the browser stylesheet', () => {
       expect(declared('.map-legend-row .page-link', 'white-space')).toBe('nowrap');
       expect(declared('.map-legend-detail', 'flex')).toBe('none');
       expect(declared('.map-legend-detail', 'margin-inline-start')).toBe('auto');
-      expect(declared('.map-legend-mark', 'border-radius')).toBe('50%');
+      expect(declared('.map-legend-mark', 'border-radius')).toBe('var(--radius-inner)');
       expect(declared('.map-legend-mark', 'flex')).toBe('none');
     });
 

@@ -167,25 +167,30 @@
  * buttons, send and attach included, here; switches, tick boxes and segmented controls on the Pages section). A clip
  * cuts a rounded fill, a border and an outline alike, so a pixel control is square under its corners, filled and never
  * outlined. The pix-* rules come after the button's, so a button given a larger corner takes it.
+ *
+ * A button keeps the touch hit band Astryx gives it on a phone: its corners are the -hit polygons, whose straight
+ * edges reach out over the band. They paint the same shape, since a button draws nothing outside its box once its
+ * outer shadow is gone (the clip used to hide that shadow; now it would show beside the box).
  */
 .astryx-button {
   border-radius: 0;
-  clip-path: var(--quail-pix-m);
+  box-shadow: none;
+  clip-path: var(--quail-pix-m-hit);
 }
 
 .pix-l {
   border-radius: 0;
-  clip-path: var(--quail-pix-l);
+  clip-path: var(--quail-pix-l-hit);
 }
 
 .pix-m {
   border-radius: 0;
-  clip-path: var(--quail-pix-m);
+  clip-path: var(--quail-pix-m-hit);
 }
 
 .pix-s {
   border-radius: 0;
-  clip-path: var(--quail-pix-s);
+  clip-path: var(--quail-pix-s-hit);
 }
 
 /*
@@ -208,6 +213,11 @@
 /* Astryx draws a status dot as a disc; a Covey dot is a square, one pixel of the art. */
 .astryx-status-dot {
   border-radius: 0;
+}
+
+/* Astryx draws a badge as a pill. A Covey tag holds words, so it is round, but at a tag's 6px: nothing is a pill. */
+.astryx-badge {
+  border-radius: var(--radius-inner);
 }
 
 /*
@@ -1019,8 +1029,9 @@ button.row-title:disabled {
 /*
  * A tick box has the small corner, one 2px notch. A clip would cut its border, so the border is a filled shape, muted
  * (5.6:1 or more on the surface and the page), with the surface colour in a square 2px inside it; ticked, both are the
- * accent. The tick and the dash sit above that square. The tick draws in two steps from the end of its path, the short
- * arm first: a dash as long as the path hides all of it, and the animation moves the dash back into place.
+ * accent, and the two change together in the tick's two steps (Astryx's own ease on the frame would glide while the
+ * square stepped). The tick and the dash sit above that square. The tick draws in two steps from the end of its path,
+ * the short arm first: a dash as long as the path hides all of it, and the animation moves the dash back into place.
  */
 .astryx-checkbox-indicator {
   position: relative;
@@ -1040,6 +1051,11 @@ button.row-title:disabled {
 .astryx-checkbox-indicator[data-checked],
 .astryx-checkbox-indicator[data-checked]::before {
   background-color: var(--color-accent);
+}
+
+.astryx-checkbox-indicator,
+.astryx-checkbox-indicator::before {
+  transition: background-color var(--quail-tick) steps(2);
 }
 
 .astryx-checkbox-indicator-check,
@@ -1074,19 +1090,34 @@ button.row-title:disabled {
  * A segmented control (the 3D viewer's Face, Edge and Vertex) has the large corner and its choices the medium one.
  * The bar that moves to a new choice is the control's ::before, which copies the chosen item's fill and is timed by
  * the item's own transition, so the item's snap moves the bar in three whole steps.
+ *
+ * A choice keeps its touch hit band as a button does: the -hit corners, and no outer shadow (Astryx lifts the chosen
+ * one with --shadow-low, which the corners would now show at its sides). The control's own clip would still cut those
+ * bands, and its band-reading form can't help, since the insets are written on the choices, not on it. Both of its
+ * pseudo-elements are Astryx's (the bar, and the fade Reduce Motion uses), so none is free to draw the stepped track
+ * instead. Under a coarse pointer, where the bands are, its straight edges move out by the furthest any band reaches.
  */
 .astryx-segmented-control {
   border-radius: 0;
+  box-shadow: none;
   clip-path: var(--quail-pix-l);
 }
 
-.astryx-segmented-control::before,
-.astryx-segmented-control-item {
+@media (pointer: coarse) {
+  .astryx-segmented-control {
+    clip-path: var(--quail-pix-l-reach);
+  }
+}
+
+.astryx-segmented-control::before {
   border-radius: 0;
   clip-path: var(--quail-pix-m);
 }
 
 .astryx-segmented-control-item {
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: var(--quail-pix-m-hit);
   transition-duration: var(--quail-snap);
   transition-timing-function: steps(3);
 }
@@ -1098,7 +1129,9 @@ button.row-title:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .astryx-switch-thumb,
-  .astryx-segmented-control-item {
+  .astryx-segmented-control-item,
+  .astryx-checkbox-indicator,
+  .astryx-checkbox-indicator::before {
     transition: none;
   }
 
@@ -2924,6 +2957,7 @@ li:hover > .message-meta > .message-actions {
   background-color: var(--color-overlay-hover);
 }
 
+/* A place's number sits in a small tag, rounded as tags are: only the avatar is fully round. */
 .map-legend-mark {
   display: inline-flex;
   flex: none;
@@ -2931,7 +2965,7 @@ li:hover > .message-meta > .message-actions {
   justify-content: center;
   width: var(--spacing-5);
   height: var(--spacing-5);
-  border-radius: 50%;
+  border-radius: var(--radius-inner);
   background-color: var(--color-text-primary);
   color: var(--color-background-surface);
   font-size: var(--font-size-xs);
