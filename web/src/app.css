@@ -1858,6 +1858,45 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/*
+ * Renaming in place: the title's line becomes the field, with what Enter and Esc do beside it in muted type. The
+ * field takes the room; the words go under it when the row is too narrow for both.
+ */
+.session-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+
+.session-rename > :first-child {
+  flex: 1 1 calc(var(--spacing-8) * 8);
+  min-width: 0;
+}
+
+.session-rename-keys {
+  color: var(--color-text-secondary);
+  font-size: var(--text-supporting-size);
+}
+
+/*
+ * A touch screen has no Esc key, and its keyboard's key is Return: there the words say tapping away cancels. The
+ * other words are hidden, not only covered, so the field's description reads one set.
+ */
+.session-rename-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .session-rename-typed {
+    display: none;
+  }
+
+  .session-rename-touch {
+    display: inline;
+  }
+}
+
 /* The sentence about the conversation: two lines at most, so a narrow screen's rows stay a glance tall. */
 .session-description {
   display: -webkit-box;

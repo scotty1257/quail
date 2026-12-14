@@ -54,6 +54,7 @@ import {
   previewKey,
   projectChoices,
   readGroupBy,
+  renameBlurCancels,
   rowMeta,
   SESSIONS_LIMIT,
   type SearchAnswer,
@@ -370,8 +371,8 @@ function Marked({ text, words }: { text: string; words: string[] }): ReactNode {
  * when, then its ⋯ menu (rowMenu), which holds Delete too. The title is the row's one link, and app.css stretches it
  * over the row, so a press anywhere but the checkbox and the menu's button opens it.
  * The row is quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field.
- * Renaming opens its form in a second list item under the row; when the form closes, the focus goes back to the menu
- * button it came from.
+ * Renaming turns the title into a field in place, in the row itself, so the list does not move: Enter saves and Esc
+ * cancels, as the muted words beside it say. When it closes, the focus goes back to the menu button it came from.
  *
  * It is memoised, and its callbacks take the conversation so the page can pass the same functions to every row: a
  * list of 200 is some 7,700 elements, and a tick or a keystroke should redraw the rows it changes, not all of them.
@@ -420,8 +421,10 @@ export const SessionItem = memo(function SessionItem({
   const buttons = useRef<HTMLDivElement>(null);
   const wasRenaming = useRef(renaming);
   useEffect(() => {
-    // The form took the focus when Rename was chosen; closing it would drop the focus to the top of the page.
-    if (wasRenaming.current && !renaming) buttons.current?.querySelector<HTMLElement>('button')?.focus();
+    // The form took the focus when Rename was chosen; closing it with Enter or Esc would drop the focus to the top of
+    // the page. Closed by the focus going elsewhere, it stays there.
+    const dropped = !document.activeElement || document.activeElement === document.body;
+    if (wasRenaming.current && !renaming && dropped) buttons.current?.querySelector<HTMLElement>('button')?.focus();
     wasRenaming.current = renaming;
   }, [renaming]);
   const [title, setTitle] = useState(session.title ?? '');
@@ -429,105 +432,140 @@ export const SessionItem = memo(function SessionItem({
   // A checkbox's change event does not say whether Shift was held; the press before it does.
   const shift = useRef(false);
   const name = sessionName(session);
+  const keysId = useId();
+  const save = () => {
+    if (!title.trim() || saving) return;
+    // A failure is on the page's error line already; the field stays open with the title.
+    saveAndClose(
+      runSave,
+      () => actions.rename(session.id, title.trim()),
+      () => setRenaming(false),
+    ).catch(() => {});
+  };
   return (
-    <>
-      <li
-        className="session-row"
-        data-session={session.id}
-        data-selected={selected || undefined}
-        data-previewing={previewing || undefined}
+    <li
+      className="session-row"
+      data-session={session.id}
+      data-selected={selected || undefined}
+      data-previewing={previewing || undefined}
+    >
+      <div
+        className="session-lead"
+        onPointerDownCapture={(e) => {
+          shift.current = e.shiftKey;
+        }}
+        onKeyDownCapture={(e) => {
+          shift.current = e.shiftKey;
+        }}
       >
-        <div
-          className="session-lead"
-          onPointerDownCapture={(e) => {
-            shift.current = e.shiftKey;
-          }}
-          onKeyDownCapture={(e) => {
-            shift.current = e.shiftKey;
-          }}
-        >
-          <CheckboxInput
-            label={`Select ${name}`}
-            isLabelHidden
-            size="sm"
-            value={selected}
-            onChange={(checked) => onSelect(session.id, checked, shift.current)}
-          />
-        </div>
-        <div className="session-text">
-          <a className="row-title" href={`/c/${session.id}`} aria-current={previewing || undefined}>
-            <Marked text={name} words={words} />
-          </a>
-          {session.description && (
-            <span className="session-description">
-              <Marked text={session.description} words={words} />
-            </span>
-          )}
-          <span className="session-meta">
-            {/* Pixel-cornered, like the composer's mode chip, in the mode's own colour (app.css). */}
-            <span className="session-mode pix-s" data-mode={session.mode}>
-              {modeLabel(session.mode)}
-            </span>
-            <span>{rowMeta(session, defaultFolders, { says, now })}</span>
-          </span>
-          {/* Found in its messages: the line that holds the words, in place of saying so. */}
-          {session.inMessages && session.snippet && (
-            <span className="session-snippet">
-              <Marked text={session.snippet} words={words} />
-            </span>
-          )}
-        </div>
-        <div className="row-actions session-actions" ref={buttons}>
-          <DropdownMenu
-            placement="below"
-            alignment="end"
-            items={rowMenu(session, {
-              deleting,
-              onRename: () => {
-                setTitle(session.title ?? '');
-                setRenaming(true);
-              },
-              onInspect,
-              onDelete,
-              onPin,
-            })}
-            renderTrigger={(trigger) => (
-              <IconButton
-                // Shown while the row is pointed at or has the keyboard (app.css).
-                className="session-more"
-                variant="ghost"
-                size="sm"
-                label={`More for ${name}`}
-                icon={<Icon icon={Ellipsis} />}
-                {...trigger}
-              />
-            )}
-          />
-        </div>
-      </li>
-      {renaming && (
-        <li className="fact-more">
+        <CheckboxInput
+          label={`Select ${name}`}
+          isLabelHidden
+          size="sm"
+          value={selected}
+          onChange={(checked) => onSelect(session.id, checked, shift.current)}
+        />
+      </div>
+      <div className="session-text">
+        {renaming ? (
           <form
-            className="inline-form"
+            className="session-rename"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!title.trim()) return;
-              // A failure is on the page's error line already; the form stays open with the title.
-              saveAndClose(
-                runSave,
-                () => actions.rename(session.id, title.trim()),
-                () => setRenaming(false),
-              ).catch(() => {});
+              save();
+            }}
+            onBlur={(e) => {
+              const leftFor = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+              const cancels = renameBlurCancels({
+                saving,
+                stayedInside: leftFor !== null && e.currentTarget.contains(leftFor),
+                pageHasFocus: document.hasFocus(),
+              });
+              if (cancels) setRenaming(false);
             }}
           >
             {/* Rename was chosen from the menu, so typing the new title is next. */}
-            <TextInput label="Title" value={title} onChange={setTitle} hasAutoFocus />
-            <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
-            <Button variant="ghost" label="Cancel" onClick={() => setRenaming(false)} />
+            <TextInput
+              label="Title"
+              isLabelHidden
+              size="sm"
+              value={title}
+              onChange={setTitle}
+              isReadOnly={saving}
+              hasAutoFocus
+              aria-describedby={keysId}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return;
+                // Esc is the field's own here: it closes neither a dialog nor the Preview panel.
+                e.preventDefault();
+                e.stopPropagation();
+                setRenaming(false);
+              }}
+            />
+            {/* A touch screen has no Esc key: tapping away cancels there, and app.css shows the words for it. */}
+            <span className="session-rename-keys" id={keysId}>
+              {saving ? (
+                'Saving…'
+              ) : (
+                <>
+                  <span className="session-rename-typed">Enter to save, Esc to cancel</span>
+                  <span className="session-rename-touch">Return to save, tap away to cancel</span>
+                </>
+              )}
+            </span>
           </form>
-        </li>
-      )}
-    </>
+        ) : (
+          <a className="row-title" href={`/c/${session.id}`} aria-current={previewing || undefined}>
+            <Marked text={name} words={words} />
+          </a>
+        )}
+        {session.description && (
+          <span className="session-description">
+            <Marked text={session.description} words={words} />
+          </span>
+        )}
+        <span className="session-meta">
+          {/* Pixel-cornered, like the composer's mode chip, in the mode's own colour (app.css). */}
+          <span className="session-mode pix-s" data-mode={session.mode}>
+            {modeLabel(session.mode)}
+          </span>
+          <span>{rowMeta(session, defaultFolders, { says, now })}</span>
+        </span>
+        {/* Found in its messages: the line that holds the words, in place of saying so. */}
+        {session.inMessages && session.snippet && (
+          <span className="session-snippet">
+            <Marked text={session.snippet} words={words} />
+          </span>
+        )}
+      </div>
+      <div className="row-actions session-actions" ref={buttons}>
+        <DropdownMenu
+          placement="below"
+          alignment="end"
+          items={rowMenu(session, {
+            deleting,
+            onRename: () => {
+              setTitle(session.title ?? '');
+              setRenaming(true);
+            },
+            onInspect,
+            onDelete,
+            onPin,
+          })}
+          renderTrigger={(trigger) => (
+            <IconButton
+              // Shown while the row is pointed at or has the keyboard (app.css).
+              className="session-more"
+              variant="ghost"
+              size="sm"
+              label={`More for ${name}`}
+              icon={<Icon icon={Ellipsis} />}
+              {...trigger}
+            />
+          )}
+        />
+      </div>
+    </li>
   );
 });
 

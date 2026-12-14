@@ -34,6 +34,7 @@ import {
   projectChoices,
   projectGroups,
   readGroupBy,
+  renameBlurCancels,
   rowMeta,
   SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
@@ -936,6 +937,65 @@ describe('Preview beside the list', () => {
   });
 });
 
+describe('renaming in place', () => {
+  const item = (over: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(
+      createElement(
+        'ul',
+        null,
+        createElement(SessionItem, {
+          session: row('s1', { title: 'Fix the parser', description: 'The last token.' }),
+          selected: false,
+          actions: {} as never,
+          onSelect() {},
+          onDelete() {},
+          onInspect() {},
+          startRenaming: true,
+          ...over,
+        }),
+      ),
+    );
+
+  it('turns the title into a field in its own row, holding the title, with no form under the row', () => {
+    const out = item();
+    expect(out.match(/<li\b/g)).toHaveLength(1);
+    expect(out).not.toContain('fact-more');
+    const text = /<div class="session-text">(.*?)<\/li>/s.exec(out)?.[1] ?? '';
+    expect(text).toMatch(/^<form class="session-rename"/);
+    expect(text).toMatch(/<input[^>]*value="Fix the parser"/);
+    // The link is gone while the title is a field, so a press on the row does not open the conversation.
+    expect(out).not.toContain('class="row-title"');
+    // The rest of the row stays as it was.
+    expect(text).toContain('The last token.');
+    expect(text).toContain('session-meta');
+  });
+
+  it('says Enter saves and Esc cancels, in muted type beside the field, and has no buttons for them', () => {
+    const out = item();
+    const keys = /<span class="session-rename-keys" id="([^"]+)">(.*?)<\/span><\/form>/.exec(out);
+    expect(keys).not.toBeNull();
+    // Both ways are in the page, and app.css shows the one for the screen: tapping away is how a touch screen cancels.
+    expect(keys?.[2]).toBe(
+      '<span class="session-rename-typed">Enter to save, Esc to cancel</span>' +
+        '<span class="session-rename-touch">Return to save, tap away to cancel</span>',
+    );
+    expect(out).toMatch(new RegExp(`<input[^>]*aria-describedby="[^"]*${keys?.[1]}[^"]*"`));
+    expect(out).not.toMatch(/>Save<|>Cancel</);
+  });
+
+  it('cancels when the focus leaves for the page, but not while it saves, nor for another app', () => {
+    const left = { saving: false, stayedInside: false, pageHasFocus: true };
+    expect(renameBlurCancels(left)).toBe(true);
+    expect(renameBlurCancels({ ...left, saving: true })).toBe(false);
+    expect(renameBlurCancels({ ...left, stayedInside: true })).toBe(false);
+    expect(renameBlurCancels({ ...left, pageHasFocus: false })).toBe(false);
+  });
+
+  it('is named for a screen reader as the title it changes', () => {
+    expect(item()).toMatch(/<label[^>]*>Title<\/label>/);
+  });
+});
+
 describe('asking the engine', () => {
   it('loads the newest conversations, or searches with the same limit', async () => {
     const sent: unknown[] = [];
@@ -1529,6 +1589,20 @@ describe("the page's styles", () => {
     expect(rule('.session-row[data-previewing]')).toMatch(
       /box-shadow:\s*inset var\(--focus-outline-width\) 0 0 var\(--color-accent\)/,
     );
+  });
+
+  it('sets a rename’s keys in muted type beside its field, which takes the room', () => {
+    expect(rule('.session-rename')).toMatch(/display:\s*flex/);
+    expect(rule('.session-rename')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.session-rename > :first-child')).toMatch(/flex:\s*1 1/);
+    expect(rule('.session-rename-keys')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+    expect(rule('.session-rename-keys')).toMatch(/font-size:\s*var\(--text-supporting-size\)/);
+    // The words for a touch screen show only under a coarse pointer, and hide the ones for a keyboard there.
+    expect(rule('.session-rename-touch')).toMatch(/display:\s*none/);
+    const coarse = [...css.matchAll(/@media \(pointer: coarse\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]);
+    const touch = coarse.find((block) => block.includes('.session-rename-touch'));
+    expect(touch).toMatch(/\.session-rename-typed \{\s*display: none;/);
+    expect(touch).toMatch(/\.session-rename-touch \{\s*display: inline;/);
   });
 
   it('marks a ticked row and cuts a long description at two lines', () => {

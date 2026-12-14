@@ -664,7 +664,11 @@ describe('rows on the Conversations and Projects pages', () => {
   it('nest validly in every state of a conversation row', () => {
     for (const over of [{}, { startRenaming: true }, { selected: true }, { session: { ...session, inMessages: true } }])
       expect(badNesting(item(over))).toEqual([]);
-    expect(item({ startRenaming: true })).toMatch(/<li class="fact-more"[^>]*><form/);
+    // Renaming is in place: the field is in the row itself, not in a second item under it.
+    expect(item({ startRenaming: true })).toMatch(
+      /^<ul[^>]*><li class="session-row"[^>]*>.*<form class="session-rename"/s,
+    );
+    expect(item({ startRenaming: true }).match(/<li\b/g)).toHaveLength(1);
   });
 
   it('show the title as a link, the sentence about it, and where and when, with no number', () => {

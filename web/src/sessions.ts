@@ -198,6 +198,16 @@ export function previewedRow<Row extends { id: string }>(rows: Row[], open: Row 
   return rows.find((r) => r.id === open.id) ?? open;
 }
 
+/**
+ * Whether the focus leaving a row's rename field cancels the rename. The field has no Cancel button, and a touch
+ * screen no Esc key, so going anywhere else on the page (a tap away, Tab) cancels, keeping the title as it was. Not
+ * while the new title saves, nor when the focus stays in the form, nor when the window lost it (another app came to
+ * the front) and the field gets it back on return.
+ */
+export function renameBlurCancels(o: { saving: boolean; stayedInside: boolean; pageHasFocus: boolean }): boolean {
+  return !o.saving && !o.stayedInside && o.pageHasFocus;
+}
+
 /** What the page draws: a spinner until the list arrives, the empty state when nothing is saved, else the list. */
 export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty' | 'list' {
   if (!loaded) return 'loading';
