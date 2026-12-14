@@ -55,11 +55,6 @@ export interface HostOptions {
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
   briefing?: (config: Config) => Promise<string>;
   /**
-   * Reads a finished answer aloud (/say). Only an engine on a machine with a voice passes one; the cloud engine passes
-   * none, so voice.speak does nothing there. It is never awaited: speech must not hold up the next turn.
-   */
-  speak?: (markdown: string) => void;
-  /**
    * How many clients follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
    */
@@ -166,6 +161,8 @@ const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 
 interface Input {
   text: string;
   images?: string[];
+  /** Said aloud in Talk mode (1.5): the message's <context> asks for an answer to be heard, not read. */
+  spoken?: boolean;
   /** The UserPromptSubmit hooks already ran for it (a retry or an edit asks before it cuts): the turn does not ask again. */
   hooked?: PromptHook;
 }
@@ -194,7 +191,6 @@ export class SessionHost {
   private readonly send: (frame: Frame) => void;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
-  private readonly speak?: (markdown: string) => void;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
   private readonly viewer?: ViewerBridge;
   private readonly offeredModels: (config: Config, wanted: string[]) => Promise<OfferedModels>;
@@ -207,7 +203,6 @@ export class SessionHost {
     this.config = o.config;
     this.send = o.send;
     this.briefing = o.briefing ?? briefingPrompt;
-    this.speak = o.speak;
     const viewers = o.viewers;
     if (viewers)
       this.viewer = new ViewerBridge({
@@ -296,7 +291,11 @@ export class SessionHost {
       case 'session.revise':
         return this.revise(live, frame.params);
       case 'turn.submit':
-        return this.submit(live, { text: frame.params.text, images: frame.params.images }, frame.params.queue);
+        return this.submit(
+          live,
+          { text: frame.params.text, images: frame.params.images, spoken: frame.params.spoken },
+          frame.params.queue,
+        );
       case 'turn.interrupt':
         return this.interrupt(live);
       case 'session.setAuto':
@@ -849,14 +848,13 @@ export class SessionHost {
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, { text, images, hooked }: Input): Promise<void> {
+  private async runTurn(live: Live, turn: RunningTurn, { text, images, hooked, spoken }: Input): Promise<void> {
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
-    let answer = ''; // this turn's last non-empty assistant message, as the terminal keeps it for /say
     try {
       const events = live.session.run(text, {
         signal: turn.controller.signal,
@@ -864,9 +862,9 @@ export class SessionHost {
         interactive: true,
         ...(images?.length ? { images } : {}),
         ...(hooked ? { hooked } : {}),
+        ...(spoken ? { spoken } : {}),
       });
       for await (const event of events) {
-        if (event.type === 'assistant' && event.message.content.trim()) answer = event.message.content;
         this.emitEvent(live, turnId, projectEvent(event));
         if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
       }
@@ -886,13 +884,6 @@ export class SessionHost {
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
     // output without another request to follow.
     this.contextChanged(live);
-    if (outcome === 'done' && answer && live.session.config.voice.speak) {
-      try {
-        this.speak?.(answer);
-      } catch {
-        // Speech is best-effort: a failing voice (a missing speaker, say) must never stop a turn or the queue.
-      }
-    }
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
     scheduleCapture(live.session.config, live.session, (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved) }),

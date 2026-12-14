@@ -84,7 +84,7 @@ describe('serveChannel', () => {
     expect(m.posted.some((f) => f.kind === 'ready')).toBe(true);
   });
 
-  it('does not offer voice in its ready frame before the hub serves speech', () => {
+  it('does not offer voice in its ready frame when the hub has no speech', () => {
     const m = memoryPort();
     serveChannel(m.port, hub, { operator: false });
     m.send(hello);

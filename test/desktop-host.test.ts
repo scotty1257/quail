@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
+import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
@@ -12,6 +13,7 @@ import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
+import { isHarnessMessage, stripContext } from '../src/interaction/strip';
 import { startMcp, stopMcp } from '../src/mcp';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -555,97 +557,58 @@ describe('session host', () => {
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
   });
 
-  describe('reading answers aloud (/say)', () => {
-    /** A host that has voice.speak set as given and a speak that records instead of speaking. */
-    function speakingHost(on: boolean, spoken: string[] | undefined): void {
-      const config = testConfig();
-      config.voice.speak = on;
-      host = new SessionHost({
-        config,
-        send: (f) => frames.push(f),
-        ...(spoken ? { speak: (markdown: string) => spoken.push(markdown) } : {}),
-      });
+  describe('a spoken message (turn.submit spoken, 1.5)', () => {
+    type Sent = { messages: { role: string; content: string }[]; tools?: unknown[] };
+    const lastUser = (req: Sent) => req.messages.filter((m) => m.role === 'user').at(-1)?.content ?? '';
+
+    async function say(sessionId: string, text: string, spoken: boolean) {
+      const ended = controllers('turn.ended').length;
+      await host.handle(request('turn.submit', { sessionId, text, ...(spoken ? { spoken: true } : {}) }));
+      await waitFor(() => (controllers('turn.ended').length > ended ? true : undefined), 'the turn to end');
     }
 
-    it("speaks the turn's last answer when voice.speak is on", async () => {
-      const spoken: string[] = [];
-      speakingHost(true, spoken);
+    it("asks for a spoken answer inside the message's <context> block, leaving the words as said", async () => {
+      fake.script = [{ content: 'Ten past nine.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await say(sessionId, 'what time is it', true);
+      const sent = lastUser(fake.requests[0] as Sent);
+      const context = /^<context>\n[\s\S]*?\n<\/context>/.exec(sent)?.[0] ?? '';
+      expect(context).toContain('Current time:');
+      expect(context).toContain(SPOKEN_CONTEXT);
+      expect(sent.endsWith('\n\nwhat time is it')).toBe(true);
+      expect(stripContext(sent)).toBe('what time is it');
+      expect(isHarnessMessage(sent)).toBe(false);
+      expect(controllers('turn.started').at(-1)).toMatchObject({ input: 'what time is it' });
+    });
+
+    it('gives a message without a <context> block one of its own (code mode)', async () => {
       fake.script = [{ content: 'Done.' }];
+      const { sessionId } = await openSession(codeProject(), { mode: 'code' });
+      await say(sessionId, 'tidy up', true);
+      const sent = lastUser(fake.requests[0] as Sent);
+      expect(sent.startsWith(`<context>\n${SPOKEN_CONTEXT}\n</context>\n\n`)).toBe(true);
+      expect(stripContext(sent)).toBe('tidy up');
+    });
+
+    it('says nothing of speech in a message that was typed', async () => {
+      fake.script = [{ content: 'Hi.' }];
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      await submit(sessionId, 'hi');
-      await waitForController('turn.ended');
-      expect(spoken).toEqual(['Done.']);
+      await say(sessionId, 'hi', false);
+      expect(lastUser(fake.requests[0] as Sent)).not.toContain(SPOKEN_CONTEXT);
     });
 
-    it('speaks the last non-empty answer of a turn that used tools, not a later empty one', async () => {
-      const spoken: string[] = [];
-      speakingHost(true, spoken);
-      const cwd = codeProject();
-      editScript();
-      const { sessionId } = await openSession(cwd, { mode: 'code' });
-      await setAuto(sessionId, true);
-      await submit(sessionId, 'change it');
-      await waitForController('turn.ended');
-      expect(spoken).toEqual(['done']);
-    });
-
-    it('does not speak when voice.speak is off', async () => {
-      const spoken: string[] = [];
-      speakingHost(false, spoken);
-      fake.script = [{ content: 'Done.' }];
+    it('keeps the request prefix byte-identical with and without spoken', async () => {
+      fake.script = [{ content: 'One.' }, { content: 'Two.' }, { content: 'Three.' }];
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      await submit(sessionId, 'hi');
-      await waitForController('turn.ended');
-      expect(spoken).toEqual([]);
-    });
-
-    it('does not speak when the turn is interrupted', async () => {
-      const spoken: string[] = [];
-      speakingHost(true, spoken);
-      const cwd = codeProject();
-      const { sessionId } = await openSession(cwd, { mode: 'code' });
-      editScript();
-      await submit(sessionId, 'change it');
-      await waitForApprovals(1);
-      await host.handle(request('turn.interrupt', { sessionId }));
-      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
-      expect(spoken).toEqual([]);
-    });
-
-    it('does not speak when the turn fails', async () => {
-      const spoken: string[] = [];
-      speakingHost(true, spoken);
-      fake.script = [{ error: { status: 500, message: 'the model gave up' } }];
-      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      await submit(sessionId, 'hi');
-      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
-      expect(spoken).toEqual([]);
-    });
-
-    it('runs the queued message next when speak throws, as a missing speaker would', async () => {
-      const config = testConfig();
-      config.voice.speak = true;
-      host = new SessionHost({
-        config,
-        send: (f) => frames.push(f),
-        speak: () => {
-          throw new Error('say: command not found');
-        },
-      });
-      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      fake.script = [{ content: 'one two three four five', delayMs: 20 }, { content: 'second' }];
-      await submit(sessionId, 'first');
-      await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
-      await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
-      expect(controllers('turn.ended').map((c) => c.outcome)).toEqual(['done', 'done']);
-    });
-
-    it('does not speak without a speak option (the cloud hub passes none)', async () => {
-      speakingHost(true, undefined);
-      fake.script = [{ content: 'Done.' }];
-      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      await submit(sessionId, 'hi');
-      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'done' });
+      await say(sessionId, 'first', false);
+      await say(sessionId, 'second', true);
+      await say(sessionId, 'third', false);
+      const [typed, spoken, after] = fake.requests as Sent[];
+      expect(JSON.stringify(spoken.tools)).toBe(JSON.stringify(typed.tools));
+      expect(JSON.stringify(after.tools)).toBe(JSON.stringify(typed.tools));
+      expect(JSON.stringify(spoken.messages.slice(0, typed.messages.length))).toBe(JSON.stringify(typed.messages));
+      expect(JSON.stringify(after.messages.slice(0, spoken.messages.length))).toBe(JSON.stringify(spoken.messages));
+      expect(spoken.messages[0].content).not.toContain('spoke');
     });
   });
 

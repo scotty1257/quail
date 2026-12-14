@@ -25,7 +25,7 @@ export const WS_MAX_BINARY_BYTES = 64 * 1024 * 1024;
  */
 export function serveSocket(
   ws: WebSocket,
-  hub: Pick<SessionHub, 'attach'>,
+  hub: Pick<SessionHub, 'attach'> & Partial<Pick<SessionHub, 'capabilities'>>,
   signedIn: () => boolean = () => true,
 ): void {
   const port: FramePort = {

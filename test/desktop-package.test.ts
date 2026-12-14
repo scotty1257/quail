@@ -464,7 +464,7 @@ describe('the smoke run against a real engine', () => {
         onMessage = fn;
       },
     };
-    engine = startEngine({ config, parent, roots: [root], speak: () => {}, closeDb: () => {} });
+    engine = startEngine({ config, parent, roots: [root], closeDb: () => {} });
     const [window, served] = portPair();
     onMessage({ type: 'connect' }, served);
 

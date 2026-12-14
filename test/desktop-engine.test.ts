@@ -79,7 +79,7 @@ function fakeParent() {
 function start(o: { config?: Config; closeDb?: () => void } = {}) {
   const p = fakeParent();
   const closeDb = o.closeDb ?? (() => {});
-  engine = startEngine({ config: o.config ?? testConfig(), parent: p.parent, roots: [root], speak: () => {}, closeDb });
+  engine = startEngine({ config: o.config ?? testConfig(), parent: p.parent, roots: [root], closeDb });
   return { ...p, engine };
 }
 
@@ -328,7 +328,7 @@ describe("the engine's own process", () => {
     const p = fakeParent();
     const f = fakeProcess();
     engine = runEngineProcess(
-      { config: testConfig(), parent: p.parent, roots: [root], speak: () => {}, closeDb: o.closeDb ?? (() => {}) },
+      { config: testConfig(), parent: p.parent, roots: [root], closeDb: o.closeDb ?? (() => {}) },
       f.proc,
       o.guardMs,
     );

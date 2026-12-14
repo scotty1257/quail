@@ -19,6 +19,9 @@ export const MAX_FRAME_BYTES = 1_048_576;
  */
 export const CAPABILITIES = ['session', 'turn', 'decision', 'commands', 'hub', 'viewer3d', 'voice'] as const;
 
+/** One thing an engine can offer. */
+export type Capability = (typeof CAPABILITIES)[number];
+
 /** What the one-conversation stdio helper offers in its ready frame. */
 export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => c !== 'hub' && c !== 'viewer3d' && c !== 'voice');
 

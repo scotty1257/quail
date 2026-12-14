@@ -25,13 +25,17 @@ import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
 
 export type VoiceConfig = Config['voice'];
 
-/** Everything needed to record and transcribe, with each program found on PATH. */
-export interface VoicePlan {
-  recorder: 'sox' | 'ffmpeg';
-  recorderPath: string;
+/** Everything needed to transcribe a WAV: whisper.cpp found on PATH and a model that starts like one. */
+export interface TranscriptionPlan {
   whisper: string;
   model: string;
   language: string;
+}
+
+/** Everything needed to record and transcribe, with each program found on PATH. */
+export interface VoicePlan extends TranscriptionPlan {
+  recorder: 'sox' | 'ffmpeg';
+  recorderPath: string;
   maxSeconds: number;
 }
 
@@ -212,6 +216,33 @@ export function resolveVoice(
   return { ok: false, message: hasModel ? `${install}.` : `${install}, then ${modelHint}.` };
 }
 
+/**
+ * Find whisper.cpp and the model, without a recorder: for an engine whose audio comes from the owner's device (the
+ * session hub's voice.transcribe), such as the Fly container, which has no microphone and no sox or ffmpeg. Off when
+ * `[voice] input` is false, like the terminal's ctrl+t.
+ */
+export function resolveTranscription(
+  v: VoiceConfig,
+  platform: NodeJS.Platform = process.platform,
+): { ok: true; plan: TranscriptionPlan } | { ok: false; message: string } {
+  if (!v.input) return { ok: false, message: 'Voice input is off ([voice] input = false in config.toml).' };
+  if (platform === 'win32') return { ok: false, message: 'Voice input works on macOS and Linux only.' };
+  const whisperNames = v.whisper ? [expandHome(v.whisper)] : ['whisper-cli', 'whisper-cpp'];
+  const whisper = whisperNames.map(findExecutable).find(Boolean);
+  const model = v.model ? expandHome(v.model) : defaultVoiceModel();
+  if (!whisper) return { ok: false, message: `${installHint(false, true, v, platform)}.` };
+  if (!existsSync(model)) {
+    const fix = v.model
+      ? 'download one from https://huggingface.co/ggerganov/whisper.cpp or fix [voice] model'
+      : `download ${MODEL_FILE} (about 150 MB): curl -fL --create-dirs -o "${model}" ${MODEL_URL}`;
+    return { ok: false, message: `Voice input needs a speech model at ${model}: ${fix}.` };
+  }
+  if (!isWhisperModel(model)) {
+    return { ok: false, message: `Voice input can't use ${model}: it is not a whisper model (a failed download?).` };
+  }
+  return { ok: true, plan: { whisper, model, language: v.language } };
+}
+
 /** A recording in progress. */
 export interface Recording {
   /** The private temp folder holding the WAV; removed by `transcribe`, `cancel` or a failed `stop`. */
@@ -263,6 +294,19 @@ function guardDir(dir: string, sd: Shutdown, kill: () => void) {
       rmSync(dir, { recursive: true, force: true });
     }),
   );
+}
+
+/**
+ * Guard a folder of audio that arrives from somewhere else (the hub's voice clips): quitting removes it, synchronously.
+ * `releaseAudioDir` removes it sooner. `transcribe` takes the guard over while whisper reads the clip.
+ */
+export function guardAudioDir(dir: string, sd: Shutdown = quailShutdown): void {
+  guardDir(dir, sd, () => {});
+}
+
+/** Remove a folder `guardAudioDir` guards, and its shutdown step. */
+export function releaseAudioDir(dir: string): void {
+  releaseDir(dir);
 }
 
 /** Remove an audio folder and drop its shutdown step. */
@@ -348,7 +392,7 @@ export function startRecording(
 
 /** Transcribe a recording with whisper.cpp and remove its temp folder. `signal` cancels it. */
 export function transcribe(
-  plan: VoicePlan,
+  plan: TranscriptionPlan,
   wav: string,
   signal?: AbortSignal,
   sd: Shutdown = quailShutdown,

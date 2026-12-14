@@ -1,7 +1,6 @@
 import { homedir } from 'node:os';
 import { type Config, loadConfig } from '../src/config';
 import { closeDb } from '../src/store/db';
-import { speak } from '../src/voice';
 import { messagePortFrames, type ParentChannel, runEngineProcess } from './engine-core';
 import { asMainToEngine } from './messages';
 
@@ -17,9 +16,6 @@ function main(): void {
     {
       config,
       roots: [homedir()],
-      speak: (md) => {
-        speak(md, config.voice);
-      },
       closeDb,
       parent: parentChannel(),
     },

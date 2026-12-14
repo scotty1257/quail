@@ -6,6 +6,8 @@ import { type DataContext, isDataRequest, serveData } from './data';
 import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
+import { CAPABILITIES, type Capability } from './protocol/version';
+import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 
 export type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -38,8 +40,13 @@ export interface HubOptions {
   eventBuffer?: number;
   /** Default IDLE_CLOSE_MS; the tests shorten it. */
   idleCloseMs?: number;
-  /** Reads an answer aloud after /say, in every conversation (see HostOptions.speak). Only the desktop engine passes it. */
-  speak?: (markdown: string) => void;
+  /**
+   * Speech in and out for the voice.* methods. Default: whisper.cpp and Kokoro, when both resolve for `config`
+   * (resolveVoiceEngine), looked up once when first needed. `false` turns voice off; the tests pass a fake engine.
+   */
+  voice?: VoiceEngine | false;
+  /** How long a voice clip may go without an append before it is dropped (default CLIP_IDLE_MS). */
+  clipIdleMs?: number;
   /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
   offeredModels?: HostOptions['offeredModels'];
 }
@@ -106,7 +113,8 @@ interface Client {
  * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
  * An approval is still answered once (the host's broker), whichever client answers it. Only a client its transport
  * attached as the operator (the desktop app, never the WebSocket) may change the machine settings. An observer sees
- * every conversation's event frames but is handed only copies of them, never a way to act on a conversation.
+ * every conversation's event frames but is handed only copies of them, never a way to act on a conversation. A voice
+ * clip answers only to the client that started it (voice.ts), and voice.* is refused unless the hub offers `voice`.
  */
 export class SessionHub {
   private readonly config: Config;
@@ -131,14 +139,17 @@ export class SessionHub {
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
 
-  /** Passed to every host this hub builds; undefined on the cloud engine, which has no voice. */
-  private readonly speak?: (markdown: string) => void;
+  /** The voice option as given; resolved into `voiceState` the first time voice is asked about. */
+  private readonly voiceOption?: VoiceEngine | false;
+  private readonly clipIdleMs?: number;
+  private voiceState?: { service: VoiceService } | { off: string };
   /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
   private readonly offeredModels?: HostOptions['offeredModels'];
 
   constructor(o: HubOptions) {
     this.config = o.config;
-    this.speak = o.speak;
+    this.voiceOption = o.voice;
+    this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
@@ -149,6 +160,8 @@ export class SessionHub {
   attach(out: HubClient, o: HubClientOptions = {}): HubConnection {
     this.clientCount += 1;
     const client: Client = { id: this.clientCount, out, operator: o.operator === true, following: new Set() };
+    // A client that may talk is likely to soon: load the speech model now, so the first sentence isn't slow.
+    this.voice()?.warm();
     return {
       handle: (frame) => this.handle(client, frame),
       detach: () => this.detach(client),
@@ -171,8 +184,39 @@ export class SessionHub {
     };
   }
 
+  /**
+   * What this hub offers in a ready frame: everything, except `voice` when transcription or speech does not work
+   * with its config (see voiceOff), so a client shows no voice control that cannot work.
+   */
+  capabilities(): Capability[] {
+    return CAPABILITIES.filter((c) => c !== 'voice' || this.voice() !== undefined);
+  }
+
+  /** Why the hub does not offer voice, or undefined when it does. */
+  voiceOff(): string | undefined {
+    this.voice();
+    return this.voiceState && 'off' in this.voiceState ? this.voiceState.off : undefined;
+  }
+
+  /** The voice service, resolved once: undefined when voice is off. */
+  private voice(): VoiceService | undefined {
+    if (!this.voiceState) {
+      const resolved =
+        this.voiceOption === false
+          ? { ok: false as const, why: 'Voice is turned off for this server.' }
+          : this.voiceOption
+            ? { ok: true as const, engine: this.voiceOption }
+            : resolveVoiceEngine(this.config);
+      this.voiceState = resolved.ok
+        ? { service: new VoiceService(resolved.engine, { idleMs: this.clipIdleMs }) }
+        : { off: resolved.why };
+    }
+    return 'service' in this.voiceState ? this.voiceState.service : undefined;
+  }
+
   /** Interrupt every turn, save every conversation and close them all (the server is stopping). */
   async closeAll(): Promise<void> {
+    if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
     this.conversations.clear();
     this.opening.clear();
@@ -222,9 +266,18 @@ export class SessionHub {
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
       return reply(client, frame.requestId, served.error.code, served.error.message);
     }
-    // The schemas are in protocol 1.5 so the browser client and the engine share them; until the hub serves speech it
-    // does not offer `voice`, and a client that asks anyway hears so.
-    if (isVoiceRequest(frame)) return reply(client, frame.requestId, 'unavailable', 'This server does not do speech.');
+    // Speech needs no conversation. Any client attached to the hub may use it, as any may submit a turn: the
+    // transport let only a signed-in browser or the app's own window attach, and the channel checks the sign-in
+    // before every request. Without the capability it is refused, so it fails closed.
+    if (isVoiceRequest(frame)) {
+      const voice = this.voice();
+      if (!voice)
+        return reply(client, frame.requestId, 'unavailable', `This server does not do speech: ${this.voiceOff()}`);
+      const served = await voice.serve(client.id, frame);
+      if (served.ok)
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
+      return reply(client, frame.requestId, served.error.code, served.error.message);
+    }
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
     if (!conversation || !client.following.has(sessionId)) {
@@ -331,7 +384,6 @@ export class SessionHub {
     let conversation: Conversation | undefined;
     const host = new SessionHost({
       config: this.config,
-      ...(this.speak ? { speak: this.speak } : {}),
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       viewers: () => conversation?.clients.size ?? 0,
       send: (frame) => {
@@ -472,6 +524,8 @@ export class SessionHub {
   }
 
   private detach(client: Client): void {
+    // Its clips' audio is removed and its pending speech stopped; nobody else may finish them.
+    if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.dropClient(client.id);
     for (const sessionId of client.following) {
       const conversation = this.conversations.get(sessionId);
       if (!conversation) continue;

@@ -94,6 +94,7 @@ import {
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { restartableServer } from './restart';
 import { ownerTurnCount, titleFrom, touchedPlan } from './revise';
+import { withSpokenContext } from './spoken';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -917,7 +918,7 @@ export class Session {
    * tool calls changed is noted as quail's, so a later /rewind or /retry can tell it from changes made outside
    * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
    */
-  async *run(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
+  async *run(input: string, opts: TurnOptions & { images?: string[]; spoken?: boolean }): AsyncGenerator<AgentEvent> {
     try {
       yield* this.turnEvents(input, opts);
     } finally {
@@ -925,7 +926,10 @@ export class Session {
     }
   }
 
-  private async *turnEvents(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
+  private async *turnEvents(
+    input: string,
+    opts: TurnOptions & { images?: string[]; spoken?: boolean },
+  ): AsyncGenerator<AgentEvent> {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
@@ -948,6 +952,9 @@ export class Session {
         yield r.value;
       }
     }
+
+    // Said aloud in Talk mode: the message's own <context> asks for a spoken answer (never the cached prefix).
+    if (opts.spoken) extra = withSpokenContext(extra);
 
     const h = (opts.hooked ?? (await this.promptHook(input, opts.signal))).outcome;
     if (h) {

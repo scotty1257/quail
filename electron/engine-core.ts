@@ -23,8 +23,6 @@ export interface EngineOptions {
   parent: ParentChannel;
   /** The folders a conversation may run in: the owner's home folder in the app, a temp folder in the tests. */
   roots: string[];
-  /** Reads an answer aloud after /say. The tests pass a fake, so nothing speaks. */
-  speak?: (md: string) => void;
   /** Closes the memory database at shutdown. Default closeDb from src/store/db; the tests pass a fake. */
   closeDb?: () => void;
 }
@@ -42,7 +40,7 @@ export interface Engine {
  * approval. A port that arrives once shutdown has begun is closed: a conversation it opened would never be saved.
  */
 export function startEngine(o: EngineOptions): Engine {
-  const hub = new SessionHub({ config: o.config, roots: o.roots, ...(o.speak ? { speak: o.speak } : {}) });
+  const hub = new SessionHub({ config: o.config, roots: o.roots });
   const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
     const controller = frame.controller;
     if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });

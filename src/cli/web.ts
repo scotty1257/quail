@@ -91,6 +91,9 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
     trustProxy: process.env.FLY_APP_NAME !== undefined,
   }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
   console.log(`quail web on ${options.host}:${options.port}, answering at ${options.origin}`);
+  // Said once at startup: a container without whisper.cpp or the Kokoro model serves no voice, and the log says why.
+  const voiceOff = hub.voiceOff();
+  console.log(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');
   const stop = async () => {
     server.close();
     await hub.closeAll();

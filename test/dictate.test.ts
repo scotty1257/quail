@@ -13,6 +13,7 @@ import {
   findExecutable,
   MODEL_URL,
   recorderArgs,
+  resolveTranscription,
   resolveVoice,
   soxArgs,
   startRecording,
@@ -213,6 +214,34 @@ describe('resolveVoice', () => {
     const r = resolveVoice(voice({ input: false }), 'darwin');
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.message).toContain('input = false');
+  });
+});
+
+describe('resolveTranscription (the hub: audio comes from the device)', () => {
+  it('needs no recorder, only whisper.cpp and a whisper model', () => {
+    const model = fakeModel();
+    const dir = fakeBin({ 'whisper-cli': 'exit 0' });
+    expect(resolveTranscription(voice({ model }), 'linux')).toEqual({
+      ok: true,
+      plan: { whisper: join(dir, 'whisper-cli'), model, language: 'en' },
+    });
+  });
+  it('says what is missing: whisper.cpp, the model, or a model that is not one', () => {
+    fakeBin({});
+    const none = resolveTranscription(voice({ model: fakeModel() }), 'linux');
+    expect(!none.ok && none.message).toContain('whisper.cpp');
+    fakeBin({ 'whisper-cli': 'exit 0' });
+    const missing = resolveTranscription(voice(), 'linux');
+    expect(!missing.ok && missing.message).toContain(MODEL_URL);
+    const model = fakeModel();
+    writeFileSync(model, 'Entry not found');
+    const bad = resolveTranscription(voice({ model }), 'linux');
+    expect(!bad.ok && bad.message).toContain('not a whisper model');
+  });
+  it('is off when [voice] input is false', () => {
+    fakeBin({ 'whisper-cli': 'exit 0' });
+    const r = resolveTranscription(voice({ input: false, model: fakeModel() }), 'linux');
+    expect(!r.ok && r.message).toContain('input = false');
   });
 });
 

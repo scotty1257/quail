@@ -316,7 +316,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.speak',
     section: 'Voice',
     label: 'Read answers aloud',
-    help: 'Speak each answer, with the Kokoro voice or macOS say (see Speech engine).',
+    help: 'In the terminal, speak each answer with the Kokoro voice or macOS say (see Speech engine). The app and quail web read answers aloud on your device instead.',
     kind: 'bool',
     applies: 'now',
   },
