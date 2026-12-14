@@ -84,8 +84,9 @@ export function Conversation({
   });
 
   // The hatch follows only a turn this page watched run: what it has seen is page-local, and opening or switching to a
-  // conversation (or a replay that rebuilt it) starts from nothing. Updating the ref in render is safe: the same
-  // inputs give the same Watch, so a render that runs twice changes nothing.
+  // conversation (or a replay that rebuilt it) starts from nothing, as does a reconnect until it has caught up.
+  // Updating the ref in render is safe: the same inputs give the same Watch, so a render that runs twice changes
+  // nothing.
   const watch = useRef<Watch | undefined>(undefined);
   watch.current = watchTurn(
     watch.current,
@@ -94,6 +95,7 @@ export function Conversation({
       resets: conversations.resets(sessionId),
       busy: state?.status.busy ?? false,
       endedId: state?.ended?.turnId,
+      caughtUp: state?.caughtUp ?? false,
     },
     Date.now(),
   );

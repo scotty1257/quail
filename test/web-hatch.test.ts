@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EGG_H, EGG_W } from '../src/art/egg';
 import { FEATHERS_DARK } from '../src/art/sprite';
 import type { Block } from '../src/interaction/blocks';
+import type { Connection, EventFrame, Follower } from '../web/src/connection';
 import { HATCH_AFTER_MS, hatchDue, hatchKey, type Watch, watchTurn } from '../web/src/hatch';
 import { CAP_ROWS, CHICK, chickRgba, eggRows } from '../web/src/pixel/chick';
 import { eggRgba } from '../web/src/pixel/Egg';
+import { Conversations } from '../web/src/store';
 import { Hatch } from '../web/src/views/Hatch';
 
 const tool = (turnId: string): Block => ({
@@ -69,7 +71,13 @@ describe('hatchDue', () => {
 });
 
 describe('watching a turn live', () => {
-  const at = (session: string, busy: boolean, endedId?: string, resets = 0) => ({ session, resets, busy, endedId });
+  const at = (session: string, busy: boolean, endedId?: string, resets = 0, caughtUp = true) => ({
+    session,
+    resets,
+    busy,
+    endedId,
+    caughtUp,
+  });
   const run = (steps: [ReturnType<typeof at>, number][], from?: Watch): Watch => {
     let w = from;
     for (const [now, time] of steps) w = watchTurn(w, now, time);
@@ -168,6 +176,35 @@ describe('watching a turn live', () => {
     expect(w.endedAt).toBeUndefined();
   });
 
+  it('takes no start while the page is catching up: a busy rise in a replay is not a turn it saw start', () => {
+    const w = run([
+      [at('s1', false), 0],
+      [at('s1', true, undefined, 0, false), 1000],
+      [at('s1', true), 1500],
+      [at('s1', false, 't1'), 40_000],
+    ]);
+    expect(w.startedAt).toBeUndefined();
+    expect(w.endedAt).toBeUndefined();
+  });
+
+  it('takes no end while the page is catching up, and forgets the start of a turn a reconnect cut into', () => {
+    const live = run([
+      [at('s1', false), 0],
+      [at('s1', true), 1000],
+    ]);
+    // A reconnect that is not a reset: the attach reply's busy:false and the replayed turn.ended in one look.
+    const replayed = run([[at('s1', false, 't1', 0, false), 1000 + HATCH_AFTER_MS + 5000]], live);
+    expect(replayed.startedAt).toBeUndefined();
+    expect(replayed.endedAt).toBeUndefined();
+    // Caught up again, the turn the reconnect cut into is not one the page watched run.
+    const after = run([[at('s1', false, 't1'), 1000 + HATCH_AFTER_MS + 5100]], replayed);
+    expect(after.endedAt).toBeUndefined();
+    // The same look while caught up is a live end.
+    expect(run([[at('s1', false, 't1'), 1000 + HATCH_AFTER_MS + 5000]], live).endedAt).toBe(
+      1000 + HATCH_AFTER_MS + 5000,
+    );
+  });
+
   it('clears the last turn when the next one starts', () => {
     const w = run([
       [at('s1', false), 0],
@@ -176,6 +213,88 @@ describe('watching a turn live', () => {
       [at('s1', true, 't1'), 40_000],
     ]);
     expect(w.startedAt).toBe(40_000);
+    expect(w.endedAt).toBeUndefined();
+  });
+});
+
+describe('a reconnect that is not a reset, through the store', () => {
+  /** A store on a connection whose frames, attach replies and fence answers the test gives. */
+  async function store() {
+    const deliver: ((f: EventFrame) => void)[] = [];
+    const followers = new Map<string, Follower>();
+    const fences: (() => void)[] = [];
+    const connection = {
+      onEvent: (fn: (f: EventFrame) => void) => {
+        deliver.push(fn);
+        return () => {};
+      },
+      follow: (id: string, follower: Follower) => {
+        followers.set(id, follower);
+        return () => {};
+      },
+      request: (method: string) =>
+        method === 'session.snapshot'
+          ? new Promise((resolve) => fences.push(() => resolve({})))
+          : Promise.resolve({ sessionId: 's1', mode: 'code', busy: false }),
+    } as unknown as Connection;
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: '/p', mode: 'code' });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const fence = async () => {
+      fences.shift()?.();
+      await settle();
+    };
+    let seq = 0;
+    const frame = (body: Record<string, unknown>) => {
+      seq++;
+      for (const fn of deliver) fn({ kind: 'event', sessionId: id, seq, turnId: 't1', ...body } as EventFrame);
+    };
+    /** What Conversation hands watchTurn on a render. */
+    const look = (prev: Watch | undefined, time: number) => {
+      const s = conversations.get(id);
+      const now = {
+        session: id,
+        resets: conversations.resets(id),
+        busy: s?.status.busy ?? false,
+        endedId: s?.ended?.turnId,
+        caughtUp: s?.caughtUp ?? false,
+      };
+      return watchTurn(prev, now, time);
+    };
+    return {
+      conversations,
+      id,
+      fence,
+      frame,
+      look,
+      attached: (r: Record<string, unknown>) => followers.get(id)?.attached(r),
+    };
+  }
+
+  it("hatches nothing when the attach reply's busy:false and the replayed turn.ended reach one render", async () => {
+    const page = await store();
+    await page.fence();
+    let w = page.look(undefined, 0);
+    page.frame({ controller: { kind: 'turn.started', turnId: 't1', input: 'fix the tests' } });
+    w = page.look(w, 1000);
+    expect(w.startedAt).toBe(1000);
+    // The socket drops; the turn runs a tool and ends while the page is away. The reconnect's attach reply says quail
+    // is idle and the frames the page missed follow straight after it, before React draws.
+    const call = { id: 'c1', name: 'read_file', label: 'a.ts', risk: 'safe' };
+    page.attached({ busy: false });
+    page.frame({ event: { type: 'tool_start', ...call } });
+    page.frame({ event: { type: 'tool_end', ...call, result: { output: '', summary: 'read 1 line' }, ms: 3 } });
+    page.frame({ event: { type: 'text', text: 'Done.' } });
+    page.frame({ controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done' } });
+    const late = 1000 + HATCH_AFTER_MS + 5000;
+    expect(page.conversations.caughtUp(page.id)).toBe(false);
+    w = page.look(w, late);
+    expect(w.endedAt).toBeUndefined();
+    // Once the replay is all in, the turn is still not one the page watched end.
+    await page.fence();
+    expect(page.conversations.caughtUp(page.id)).toBe(true);
+    w = page.look(w, late + 100);
+    expect(w.startedAt).toBeUndefined();
     expect(w.endedAt).toBeUndefined();
   });
 });

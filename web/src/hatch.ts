@@ -32,6 +32,8 @@ export interface Watch {
   busy: boolean;
   /** The id of the last turn.ended the conversation holds. */
   endedId?: string;
+  /** The page has caught up with the conversation's replay (Conversations.caughtUp), so what it sees now is live. */
+  caughtUp: boolean;
   /** When this page saw a turn start, by its own clock. Set only by a busy turning true in front of it. */
   startedAt?: number;
   /** `endedId` as it was when that turn started, so a turn.ended that came after it can be told from an old one. */
@@ -44,16 +46,19 @@ export interface Watch {
  * The next Watch, given the last one and what the page shows now. The hatch follows only a turn this page watched run
  * live, so a start is recorded only when `busy` turns true between two looks at the same conversation. Opening or
  * switching to a conversation, or a reconnect that rebuilt it from a replay (`resets` changed), begins a new Watch with
- * no start: the replay ends with the last turn's turn.ended, which must never hatch anything. A fall of `busy`
- * counts as the turn's end only if a turn.ended arrived since the start, so a command that holds the conversation
- * (/compact) is not a turn.
+ * no start: the replay ends with the last turn's turn.ended, which must never hatch anything. A reconnect that is not
+ * a reset replays too, and its attach reply's busy:false can reach the same render as the replayed turn.ended, so
+ * until the page has caught up it takes neither a start nor an end, and forgets a turn it saw start: a turn the
+ * reconnect cut into never hatches. A fall of `busy` counts as the turn's end only if a turn.ended arrived since the
+ * start, so a command that holds the conversation (/compact) is not a turn.
  */
 export function watchTurn(
   prev: Watch | undefined,
-  now: { session: string; resets: number; busy: boolean; endedId?: string },
+  now: { session: string; resets: number; busy: boolean; endedId?: string; caughtUp: boolean },
   at: number,
 ): Watch {
   if (!prev || prev.session !== now.session || prev.resets !== now.resets) return { ...now };
+  if (!now.caughtUp) return { ...prev, ...now, startedAt: undefined, startEndedId: undefined, endedAt: undefined };
   if (now.busy && !prev.busy) return { ...prev, ...now, startedAt: at, startEndedId: now.endedId, endedAt: undefined };
   const turnEnded = !now.busy && prev.busy && prev.startedAt !== undefined && now.endedId !== prev.startEndedId;
   return { ...prev, ...now, ...(turnEnded ? { endedAt: at } : {}) };
