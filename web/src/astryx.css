@@ -306,6 +306,12 @@
   --font-family-body:
     "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-family-heading: var(--font-family-body);
+  /*
+   * The interface face by a name of its own (quail's), resolved here like the heading's: inside an answer app.css makes
+   * --font-family-body the serif, so the reset's paragraphs take it, and what stays the interface's there (a code
+   * block's label) reads this instead.
+   */
+  --font-family-interface: var(--font-family-body);
   --font-family-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --font-family-display: "Literata", "Iowan Old Style", Georgia, serif;
 

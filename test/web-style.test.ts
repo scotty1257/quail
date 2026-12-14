@@ -1634,6 +1634,8 @@ describe('the browser stylesheet', () => {
     it("points Astryx's font tokens at the three faces, each with a system fallback stack", () => {
       expect(raw('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
       expect(raw('font-family-heading')).toBe('var(--font-family-body)');
+      // The interface face by a name of its own, resolved where the theme is, so an answer's serif cannot reach it.
+      expect(raw('font-family-interface')).toBe('var(--font-family-body)');
       expect(raw('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
       expect(raw('font-family-display')).toMatch(/^"Literata", .*Georgia, serif$/);
     });
@@ -1739,7 +1741,26 @@ describe('the browser stylesheet', () => {
       // Code keeps its face, and a code block's language label the interface's.
       expect(declared('.md :not(pre) > code', 'font-family')).toBe('var(--font-family-code)');
       expect(declared('.code', 'font-family')).toBe('var(--font-family-code)');
-      expect(declared('.code-head', 'font-family')).toBe('var(--font-family-body)');
+      expect(declared('.code-head', 'font-family')).toBe('var(--font-family-interface)');
+    });
+
+    it("reaches an answer's paragraphs, which the theme's reset sets in the body face, not the face around them", () => {
+      // The reset sets each <p> (and Astryx's own text) in --font-family-body, so a font-family on the answer never
+      // reached its words: they stayed Instrument Sans. Inside an answer the body face is the serif.
+      const reset = readFileSync(join(ROOT, 'node_modules/@astryxdesign/theme-neutral/dist/theme.css'), 'utf8');
+      expect(reset).toMatch(/:where\(p\)\s*\{[^}]*font-family:\s*var\(--font-family-body\)/);
+      expect(declared('.assistant', '--font-family-body')).toBe('var(--font-family-display)');
+      // Headings keep the interface face: --font-family-heading was resolved where the theme is, before the answer.
+      expect(raw('font-family-heading')).toBe('var(--font-family-body)');
+      expect(declared('.md h1', 'font-family')).toBe('var(--font-family-heading)');
+      // Nothing in the conversation that means the interface's face reads the body token, which an answer changes.
+      const sheet = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+      const section = stripComments(
+        sheet.slice(sheet.indexOf('/* == Conversation == */'), sheet.indexOf('/* == Composer == */')),
+      );
+      expect(section).toContain('.assistant');
+      const bodies = [...section.matchAll(/([^{}]+)\{[^}]*font-family:\s*var\(--font-family-body\)/g)];
+      expect(bodies.map((m) => m[1].trim())).toEqual([]);
     });
 
     it("sets an answer's small headings at its own size, never under it, in the heading face at title weight", () => {

@@ -2402,6 +2402,12 @@ button.row-title:disabled {
 .assistant {
   --quail-md-size: var(--quail-answer-size);
   --quail-md-leading: var(--quail-answer-leading);
+  /*
+   * The theme's reset sets every <p> (and Astryx's own text) in --font-family-body, so the font-family below never
+   * reached an answer's words. Inside an answer the body face is the serif; code keeps --font-family-code, headings
+   * --font-family-heading and a code block's label --font-family-interface, all resolved before the answer.
+   */
+  --font-family-body: var(--font-family-display);
   max-width: 100%;
   min-width: 0;
   font-family: var(--font-family-display);
@@ -3396,7 +3402,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
   color: var(--color-text-secondary);
-  font-family: var(--font-family-body);
+  font-family: var(--font-family-interface);
   font-size: var(--font-size-sm);
 }
 
