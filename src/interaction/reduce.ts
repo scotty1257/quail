@@ -288,11 +288,15 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
  * the tool has finished, because the summary replaces it. A result's map is read here and nowhere later, so a client
  * only ever draws a checked one: a value that is not exactly a map, or one on a failed call, leaves the row without.
+ * A failure wins over a warning, should a result ever say both.
  */
 function endTool(
   state: TranscriptState,
   callId: string,
-  end: { result: { isError?: boolean; hidden?: boolean; summary?: string; map?: unknown }; ms: number },
+  end: {
+    result: { isError?: boolean; warning?: boolean; hidden?: boolean; summary?: string; map?: unknown };
+    ms: number;
+  },
 ): TranscriptState {
   const at = findLastIndex(state.blocks, (b) => b.kind === 'tool' && b.callId === callId);
   const tool = state.blocks[at];
@@ -307,7 +311,7 @@ function endTool(
     state,
     state.blocks.with(at, {
       ...tool,
-      state: end.result?.isError ? 'error' : 'done',
+      state: end.result?.isError ? 'error' : end.result?.warning ? 'warning' : 'done',
       ms: end.ms,
       summary: end.result?.summary,
       progress: undefined,

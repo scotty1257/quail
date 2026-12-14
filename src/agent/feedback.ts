@@ -83,8 +83,9 @@ async function editDiagnostics(
 }
 
 /**
- * A successful edit's result with the check's failure or the compiler errors appended. `notice` is what the check
- * itself reported to the user (a sandbox warning, say). Only code mode checks edits.
+ * A successful edit's result with the check's failure or the compiler errors appended, and marked `warning`: the edit
+ * stands, but it is no clean success. `notice` is what the check itself reported to the user (a sandbox warning, say).
+ * Only code mode checks edits.
  */
 export async function editFeedback(
   result: ToolResult,
@@ -113,6 +114,7 @@ export async function editFeedback(
         ...result,
         output: `${result.output}\n\n${withHints(failure, apiHints(o.config, o.cwd, c.output))}`,
         summary: `${result.summary ?? 'done'} · check failed`,
+        warning: true,
       },
       notice: c.notice,
     };
@@ -127,6 +129,7 @@ export async function editFeedback(
       ...result,
       output: `${result.output}\n\n[compiler errors in ${o.path} after this edit — fix them]\n${diag.text}`,
       summary: `${result.summary ?? 'done'} · ${diag.errors} error${diag.errors === 1 ? '' : 's'}`,
+      warning: true,
     },
   };
 }

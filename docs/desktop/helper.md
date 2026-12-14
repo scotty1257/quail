@@ -172,3 +172,14 @@ this helper does not, and answers its methods `unavailable`.
 - `viewer.camera`, `viewer.clip` (the scene's clip shape, or null for none), `viewer.select` and `viewer.flag` carry
   the owner's actions, so a snapshot shows what the owner's pane shows. Piece names are checked against the
   open part first; an unknown one is an `invalid` reply and changes nothing.
+
+## Protocol 1.5
+
+1.5 adds to 1.4 without changing any earlier shape. Its voice methods and the capability `voice` belong to the hub
+(see `src/desktop/voice.ts`); this helper does not offer them. These reach every client:
+
+- A `tool_end` event's `result` carries an optional `warning: true` when the call did its job but a check that ran
+  after it failed and the model was told to fix it: the automatic check after an edit (summary `… · check failed`) or
+  the language server's compiler errors (`… · 1 error`). A client draws it apart from a clean success and from a
+  failure. It is never sent together with `isError`. A call replayed from a saved conversation has none, because the
+  saved conversation does not keep it.

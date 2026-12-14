@@ -66,6 +66,12 @@ export interface ToolResult {
   display?: string;
   isError?: boolean;
   /**
+   * The call did its job, but a check that ran after it failed (the automatic check after an edit, or the language
+   * server's compiler errors) and the model was told to fix it. The clients draw it apart from a clean success and
+   * from a failure. Never set together with `isError`.
+   */
+  warning?: boolean;
+  /**
    * task: the subagent changed files (a successful edit_file or write_file), so the parent's turn counts as edited and
    * its automatic check runs on them.
    */

@@ -344,3 +344,26 @@ describe('transcript reducer rules', () => {
     expect(state.blocks.at(-1)).toMatchObject({ kind: 'approval', answer: 'expired' });
   });
 });
+
+describe('how a tool call ended', () => {
+  const tool = { id: 'c1', name: 'edit_file', label: 'a.ts' };
+  const ended = (result: Record<string, unknown>) =>
+    replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'fix it' } },
+      { seq: 2, event: { type: 'tool_start', ...tool } },
+      { seq: 3, event: { type: 'tool_end', ...tool, result: { output: 'edited', ...result }, ms: 5 } },
+    ] as Frame[]).blocks.at(-1);
+
+  it('is a warning when the call did its job but a check after it failed', () => {
+    expect(ended({ summary: 'done · 1 error', warning: true })).toMatchObject({
+      kind: 'tool',
+      state: 'warning',
+      summary: 'done · 1 error',
+    });
+  });
+
+  it('is an error when the call failed, and done when it did its job cleanly', () => {
+    expect(ended({ summary: 'no match', isError: true })).toMatchObject({ state: 'error' });
+    expect(ended({ summary: 'done' })).toMatchObject({ state: 'done' });
+  });
+});

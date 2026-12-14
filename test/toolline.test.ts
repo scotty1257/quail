@@ -1,9 +1,11 @@
+import chalk from 'chalk';
 import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLinks } from '../src/links';
 import { ToolLine } from '../src/ui/components';
+import { theme } from '../src/ui/theme';
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 const render = (props: Record<string, unknown>, columns: number) =>
@@ -101,5 +103,34 @@ describe('a place or route result', () => {
     expect(render(props({ output: 'No route', isError: true, map }), 120)).not.toContain('Maps');
     const bad = { ...map, points: [{ lat: 200, lon: 0, label: 'x' }] };
     expect(render(props({ output: 'text', summary: '1 found', map: bad }), 120)).not.toContain('Maps');
+  });
+});
+
+describe('how a finished call is marked', () => {
+  const edit = (result: Record<string, unknown>) => ({ name: 'edit_file', label: 'a.ts', risk: 'write', result });
+  const raw = (p: Record<string, unknown>) => renderToString(createElement(ToolLine, p as never), { columns: 80 });
+  let level: typeof chalk.level;
+  beforeEach(() => {
+    level = chalk.level;
+    chalk.level = 3;
+  });
+  afterEach(() => {
+    chalk.level = level;
+  });
+
+  it('draws a call that did its job but left a failed check with a warning triangle, in the warning colour', () => {
+    const out = raw(edit({ output: 'edited', summary: 'done · 1 error', warning: true }));
+    const [line, summary] = plain(out).split('\n');
+    expect(line.startsWith('▲ ')).toBe(true);
+    expect(summary).toBe('  ⎿ done · 1 error');
+    // Ink merges the codes of neighbouring texts, so only the colour each one opens with is compared.
+    const warn = chalk.hex(theme.warn)('|').split('|')[0];
+    expect(out).toContain(`${warn}▲ `);
+    expect(out).toContain(`${warn}done · 1 error`);
+  });
+
+  it('keeps the dot for a clean call and the cross for a failed one', () => {
+    expect(plain(raw(edit({ output: 'edited', summary: 'done' }))).startsWith('● ')).toBe(true);
+    expect(plain(raw(edit({ output: 'no match', summary: 'no match', isError: true }))).startsWith('✗ ')).toBe(true);
   });
 });

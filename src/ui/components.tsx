@@ -230,6 +230,12 @@ function linkLabel(tool: string, label: string): string {
   return m ? fileLink(m[1], m[1]) + m[2] : label;
 }
 
+/** How a call ended, for its mark and colours. A failure wins over a warning, should a result ever say both. */
+type ToolOutcome = 'done' | 'warning' | 'error';
+const toolOutcome = (result?: ToolResult): ToolOutcome =>
+  result?.isError ? 'error' : result?.warning ? 'warning' : 'done';
+const outcomeMark: Record<ToolOutcome, string> = { done: '●', warning: '▲', error: '✗' };
+
 export function ToolLine({
   name,
   label,
@@ -256,9 +262,11 @@ export function ToolLine({
   /** Show a tool's whole display (a diff, a file) instead of its first lines. */
   expanded?: boolean;
 }) {
-  const color = result?.isError ? theme.err : riskColor[risk];
-  // A failed call is marked by shape as well as colour, for colour-blind eyes and monochrome terminals.
-  const dot = running ? flow(spinner(frame), frame) : result?.isError ? '✗' : '●';
+  const outcome = toolOutcome(result);
+  const color = outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : riskColor[risk];
+  // A failed call, or one that left a failed check, is marked by shape as well as colour, for colour-blind eyes and
+  // monochrome terminals.
+  const dot = running ? flow(spinner(frame), frame) : outcomeMark[outcome];
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   return (
@@ -295,7 +303,7 @@ export function ToolLine({
         <Box paddingLeft={2} flexDirection="column">
           <Text>
             <Text color={theme.faint}>⎿ </Text>
-            <Text color={result.isError ? theme.err : theme.muted}>
+            <Text color={outcome === 'error' ? theme.err : outcome === 'warning' ? theme.warn : theme.muted}>
               {detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}

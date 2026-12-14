@@ -571,8 +571,12 @@ describe('checks and hooks', () => {
     });
     s.auto = true;
     fake.script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'ok' }];
-    await collect(s.run('go', { signal: sig(), approve: yes }));
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/automatic check[\s\S]*type error/);
+    // The file was written, so the clients draw the call as a warning rather than a failure.
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'write_file')).toMatchObject({
+      result: { summary: expect.stringMatching(/check failed$/), warning: true },
+    });
   });
 
   it('PreToolUse exit 2 blocks the call; PostToolUse gets the file', async () => {

@@ -42,7 +42,8 @@ export type Block =
       name: string;
       label: string;
       risk?: Risk;
-      state: 'running' | 'done' | 'error';
+      /** 'warning': the call did its job, but a check after it failed and the model was told to fix it. */
+      state: 'running' | 'done' | 'warning' | 'error';
       progress?: string;
       ms?: number;
       summary?: string;

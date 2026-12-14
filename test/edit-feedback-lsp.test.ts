@@ -98,12 +98,21 @@ describe('TypeScript errors after an edit', () => {
     expect(r.result.summary).toBe('done · 1 error');
   });
 
+  it('marks the result a warning, not an error: the edit was made, the model was told to fix what broke', async () => {
+    const { dir, lsp } = reporting(mixed);
+    dirs.push(dir);
+    const r = await editWith(dir, lsp);
+    expect(r.result.warning).toBe(true);
+    expect(r.result.isError).toBeUndefined();
+  });
+
   it('leaves the result alone when every error was noise', async () => {
     const { dir, lsp } = reporting([mixed[0]]);
     dirs.push(dir);
     const r = await editWith(dir, lsp);
     expect(r.result.output).toBe('edited');
     expect(r.result.summary).toBe('done');
+    expect(r.result).not.toHaveProperty('warning');
   });
 
   it('shows every error when the project has its own tsconfig.json or jsconfig.json', async () => {
@@ -114,6 +123,35 @@ describe('TypeScript errors after an edit', () => {
       expect(r.result.output).toContain('possibly');
       expect(r.result.summary).toBe('done · 2 errors');
     }
+  });
+});
+
+describe('the automatic check after an edit (checks.afterEdit)', () => {
+  const checked = (afterEdit: string) =>
+    editFeedback(
+      { output: 'edited', summary: 'done' },
+      {
+        config: DEFAULTS,
+        cwd: mkdtempSync(join(tmpdir(), 'quail-feedback-')),
+        mode: 'code',
+        checks: { ...DEFAULTS.checks, afterEdit, lspDiagnostics: false },
+        path: 'a.ts',
+        signal: new AbortController().signal,
+        sandbox: false,
+      },
+    );
+
+  it('marks the result a warning when the check fails: the edit stands, and the model is told to fix it', async () => {
+    const r = await checked('echo type error >&2; exit 1');
+    expect(r.result.output).toMatch(/automatic check[\s\S]*type error/);
+    expect(r.result.summary).toBe('done · check failed');
+    expect(r.result.warning).toBe(true);
+    expect(r.result.isError).toBeUndefined();
+  });
+
+  it('leaves a clean edit unmarked', async () => {
+    const r = await checked('true');
+    expect(r.result).toEqual({ output: 'edited', summary: 'done' });
   });
 });
 
