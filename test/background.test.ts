@@ -18,7 +18,7 @@ describe('background detection', () => {
   });
   it('switches the palette in place', () => {
     applyLightPalette();
-    expect(theme.text).toBe('#2a2438');
-    expect(riskColor.exec).toBe('#a21caf');
+    expect(theme.text).toBe('#26221e');
+    expect(riskColor.exec).toBe('#8f3320');
   });
 });

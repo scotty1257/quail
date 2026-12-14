@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { SPINNER } from '../art/motion';
+import { RISK } from '../art/palette';
 import { applyLightPalette as applyLightStyle, theme } from '../style';
 import type { Risk } from '../tools/registry';
 
@@ -9,7 +10,7 @@ import type { Risk } from '../tools/registry';
  */
 export { look, setAccent, theme } from '../style';
 
-const LIGHT_RISK = { safe: '#4f46e5', network: '#0f766e', write: '#b45309', exec: '#a21caf' };
+const LIGHT_RISK = RISK.light;
 
 /** Switch the palette and the risk colours to their light versions (call before setAccent). */
 export function applyLightPalette() {
@@ -25,12 +26,7 @@ export const c = {
   text: (s: string) => chalk.hex(theme.text)(s),
 };
 
-export const riskColor: Record<Risk, string> = {
-  safe: '#a5b4fc',
-  network: '#7dd3c0',
-  write: '#f5c26b',
-  exec: '#f0abfc',
-};
+export const riskColor: Record<Risk, string> = { ...RISK.dark };
 
 export { SPINNER, VERBS, verbAt } from '../art/motion';
 export { toolVerb } from '../interaction/approvals';

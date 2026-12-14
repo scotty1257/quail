@@ -3,37 +3,104 @@
  * outside src/art, so the web bundle can use it.
  */
 
-/** Twilight purple: lavender and orchid accents on violet-tinted greys. */
+/** The roles Covey names, one value per theme; the terminal and the browser both build on these. */
+export interface CoveyRoles {
+  page: string;
+  side: string;
+  surface: string;
+  code: string;
+  sel: string;
+  line: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  onAccent: string;
+  you: string;
+  danger: string;
+  onDanger: string;
+  ok: string;
+  toast: string;
+  onToast: string;
+}
+
+/** Covey's colours, from the California quail: slate-blue plumage, warm brown-grey, a chestnut flank. */
+export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
+  light: {
+    page: '#e8e5e0',
+    side: '#dedad3',
+    surface: '#f6f4f0',
+    code: '#ebe7e1',
+    sel: '#d4cec5',
+    line: '#d3cdc4',
+    ink: '#26221e',
+    muted: '#5d564e',
+    accent: '#2f5288',
+    onAccent: '#ffffff',
+    you: '#f0dccd',
+    danger: '#9a2f22',
+    onDanger: '#ffffff',
+    ok: '#2f6f4a',
+    toast: '#26221e',
+    onToast: '#f4f1ec',
+  },
+  dark: {
+    page: '#1a1815',
+    side: '#141210',
+    surface: '#24211d',
+    code: '#1f1c18',
+    sel: '#2f2a24',
+    line: '#38322b',
+    ink: '#ece7df',
+    muted: '#a29889',
+    accent: '#9ab6e0',
+    onAccent: '#1a1815',
+    you: '#4a3128',
+    danger: '#ef9c86',
+    onDanger: '#1a1815',
+    ok: '#9fd1ae',
+    toast: '#ece7df',
+    onToast: '#1a1815',
+  },
+};
+
+/** Risk colours for tool calls and approvals. Network, write and exec keep 4.7:1 on page and surface only (3:1 on sel). */
+export const RISK: Record<'light' | 'dark', { safe: string; network: string; write: string; exec: string }> = {
+  light: { safe: '#2f5288', network: '#2f6f5a', write: '#8a5a12', exec: '#8f3320' },
+  dark: { safe: '#9ab6e0', network: '#8fcbb0', write: '#e3b46a', exec: '#ec9a83' },
+};
+
+/** The terminal's palette in Covey: the dark values here, LIGHT_PALETTE the same keys for light backgrounds. */
 export const DARK_PALETTE = {
-  accent: '#b794f6',
-  accent2: '#e879f9',
-  cream: '#ede7ff',
-  text: '#e4dff0',
-  muted: '#9088a8',
-  /** Raised from #615a78 (2.2:1 on panels) so hints reach 3:1 on every background; still dimmer than muted. */
-  faint: '#7a7392',
-  border: '#4c4366',
-  /** The twilight gradient runs sky → accent → accent2 → rose → peach (see gradient.ts). */
-  sky: '#7dd3fc',
-  rose: '#f472b6',
-  peach: '#fdba74',
+  accent: COVEY.dark.accent,
+  /** Chestnut, the flank. */
+  accent2: '#d08a63',
+  /** Emphasis text, a touch brighter than ink. */
+  cream: '#f6f1e8',
+  text: COVEY.dark.ink,
+  muted: COVEY.dark.muted,
+  /** 3.8:1 or more on every panel, still dimmer than muted. */
+  faint: '#8a8174',
+  border: COVEY.dark.line,
+  /** The ramp runs accent (slate-blue) → mist → buff → accent2 (chestnut) (see gradient.ts). */
+  mist: '#8ea3c2',
+  buff: '#d8bd8e',
   /** Text on an accent-coloured pill. */
-  onAccent: '#1a1426',
+  onAccent: COVEY.dark.onAccent,
   /** The header card's diagonal gradient, top left to bottom right. */
-  card1: '#231d3d',
-  card2: '#2c2347',
-  card3: '#3a2451',
+  card1: '#24211d',
+  card2: '#29241f',
+  card3: '#2f2720',
   /** Filled panels in place of borders: messages and the input (panel), code and tool output (panel2), the status bar. */
-  panel: '#2e2645',
-  panel2: '#211b31',
-  bar: '#262038',
-  user: '#c4b5fd',
-  code: '#f0abfc',
-  link: '#a5b4fc',
-  ok: '#8bd5a8',
-  warn: '#f5c26b',
-  err: '#fb7185',
-  think: '#9f8fe0',
+  panel: COVEY.dark.surface,
+  panel2: COVEY.dark.code,
+  bar: COVEY.dark.side,
+  user: '#e0a98a',
+  code: '#e3c08f',
+  link: '#a9c2e8',
+  ok: COVEY.dark.ok,
+  warn: RISK.dark.write,
+  err: COVEY.dark.danger,
+  think: '#9aaac0',
 };
 
 /** A palette's colours by name; the light palette has the same keys with different values. */
@@ -41,39 +108,37 @@ export type Palette = Record<keyof typeof DARK_PALETTE, string>;
 
 /** The same palette for light backgrounds: dark text and deeper accents so nothing washes out. */
 export const LIGHT_PALETTE: Palette = {
-  accent: '#7c3aed',
-  accent2: '#c026d3',
-  cream: '#2d2440',
-  text: '#2a2438',
-  muted: '#5f5878',
-  faint: '#7d7693',
-  border: '#c9c0dc',
-  sky: '#0284c7',
-  rose: '#db2777',
-  peach: '#ea580c',
-  onAccent: '#ffffff',
-  card1: '#e0e7ff',
-  card2: '#ede9fe',
-  card3: '#fce7f3',
-  panel: '#ece7f8',
-  panel2: '#f5f2fb',
-  bar: '#e6e1f7',
-  user: '#6d28d9',
-  code: '#a21caf',
-  link: '#4f46e5',
-  ok: '#15803d',
-  warn: '#b45309',
-  err: '#be123c',
-  think: '#6d5bd0',
+  accent: COVEY.light.accent,
+  accent2: '#9a4b2c',
+  cream: '#1b1814',
+  text: COVEY.light.ink,
+  muted: COVEY.light.muted,
+  faint: '#6e665d',
+  border: COVEY.light.line,
+  mist: '#5f7290',
+  buff: '#8c6a3a',
+  onAccent: COVEY.light.onAccent,
+  card1: '#efeae3',
+  card2: '#ebe4da',
+  card3: '#e8ded2',
+  panel: COVEY.light.surface,
+  panel2: COVEY.light.code,
+  bar: COVEY.light.side,
+  user: '#8a4a2c',
+  code: '#7a4e1c',
+  link: '#2f5288',
+  ok: COVEY.light.ok,
+  warn: RISK.light.write,
+  err: COVEY.light.danger,
+  think: '#4d6380',
 };
 
-/** The twilight gradient's stops, sky → accent → accent2 → rose → peach, for whichever palette is passed. */
-export const twilightStops = (p: Pick<Palette, 'sky' | 'accent' | 'accent2' | 'rose' | 'peach'>): string[] => [
-  p.sky,
+/** The Covey ramp's stops, slate-blue → blue-grey → buff → chestnut, for whichever palette is passed. */
+export const rampStops = (p: Pick<Palette, 'accent' | 'mist' | 'buff' | 'accent2'>): string[] => [
   p.accent,
+  p.mist,
+  p.buff,
   p.accent2,
-  p.rose,
-  p.peach,
 ];
 
 /** Shell, blotch and the shadow tone they darken towards (a deep violet that sits in the card). */

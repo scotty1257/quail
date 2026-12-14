@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { renderToString } from 'ink';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { COVEY, RISK } from '../src/art/palette';
 import { applyLightPalette, theme } from '../src/style';
 import { ToolLine } from '../src/ui/components';
 
@@ -22,7 +23,13 @@ const dark = { ...theme };
 afterEach(() => Object.assign(theme, dark));
 
 /** Every background quail draws hint text on. */
-const backgrounds = () => [theme.card1, theme.panel, theme.panel2, theme.bar];
+const backgrounds = (mode: 'light' | 'dark' = 'dark') => [
+  theme.card1,
+  theme.panel,
+  theme.panel2,
+  theme.bar,
+  COVEY[mode].page,
+];
 
 describe('hint text is readable', () => {
   it('faint and muted text reach 3:1 on every dark background', () => {
@@ -34,11 +41,44 @@ describe('hint text is readable', () => {
 
   it('and on every light background', () => {
     applyLightPalette();
-    for (const bg of [...backgrounds(), '#ffffff']) {
+    for (const bg of [...backgrounds('light'), '#ffffff']) {
       expect(contrast(theme.faint, bg), `faint on ${bg}`).toBeGreaterThanOrEqual(3);
       expect(contrast(theme.muted, bg), `muted on ${bg}`).toBeGreaterThanOrEqual(3);
     }
   });
+});
+
+describe('Covey reads at WCAG contrast', () => {
+  it.each(['light', 'dark'] as const)('reads Covey text at 4.5:1 in the %s theme', (mode) => {
+    const c = COVEY[mode];
+    for (const bg of [c.page, c.side, c.surface, c.code, c.sel]) {
+      expect(contrast(c.ink, bg), `ink on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.muted, bg), `muted on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const bg of [c.page, c.surface]) {
+      expect(contrast(c.accent, bg), `accent on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.danger, bg), `danger on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(c.onAccent, c.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.onDanger, c.danger)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.onToast, c.toast)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.ink, c.you)).toBeGreaterThanOrEqual(4.5);
+    // The spec bars muted text from the dark theme's bubble (4.2:1 there).
+    if (mode === 'light') expect(contrast(c.muted, c.you)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(['light', 'dark'] as const)(
+    'reads each risk colour at 4.5:1 on page and surface, and 3:1 on sel (%s)',
+    (mode) => {
+      const c = COVEY[mode];
+      for (const [risk, colour] of Object.entries(RISK[mode])) {
+        for (const bg of [c.page, c.surface]) {
+          expect(contrast(colour, bg), `${risk} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrast(colour, c.sel), `${risk} on sel`).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
 });
 
 describe('signals that are not colour alone', () => {

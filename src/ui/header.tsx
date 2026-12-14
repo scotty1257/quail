@@ -37,7 +37,7 @@ export function Header({ session, columns }: { session: Session; columns: number
       </Box>
       <Box gap={3} flexShrink={0}>
         {p.folder ? <Text color={theme.muted}>{p.folder}</Text> : null}
-        {p.branch ? <Text color={session.worktree ? theme.accent : theme.peach}>{p.branch}</Text> : null}
+        {p.branch ? <Text color={session.worktree ? theme.accent : theme.buff}>{p.branch}</Text> : null}
       </Box>
     </Box>
   );

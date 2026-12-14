@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bands, colorAt } from '../src/art/colour';
 import { EGG_FRAMES, EGG_H, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
 import { flowT, SHIMMER_WIDTH, SPINNER, TWINKLE } from '../src/art/motion';
-import { DARK_PALETTE, twilightStops } from '../src/art/palette';
+import { DARK_PALETTE, rampStops } from '../src/art/palette';
 import { FEATHERS_DARK, SPRITE } from '../src/art/sprite';
 import { bandIndex } from '../web/src/pixel/bands';
 import { Egg, eggRgba } from '../web/src/pixel/Egg';
@@ -78,7 +78,7 @@ describe('the pixel components', () => {
   });
 
   it('bandIndex wraps and matches the stepped colours', () => {
-    const stops = twilightStops(DARK_PALETTE);
+    const stops = rampStops(DARK_PALETTE);
     for (const t of [-2.37, -0.01, 0, 0.05, 0.5, 0.99, 1, 1.3, 7.77]) {
       const i = bandIndex(t);
       expect(i).toBeGreaterThanOrEqual(0);

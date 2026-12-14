@@ -170,7 +170,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group(
       'model',
       9,
-      { text: b.model, color: theme.sky },
+      { text: b.model, color: theme.mist },
       !!b.loading && { text: ` ${b.loading} loading`, color: theme.faint },
     ),
     ...group('think', 5, { text: b.think ? '✻ think' : 'no think', color: b.think ? theme.think : theme.faint }),
@@ -188,7 +188,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group(
       'branch',
       6,
-      !!b.branch && { text: `⎇ ${b.branch.name}`, color: b.branch.worktree ? theme.accent : theme.peach },
+      !!b.branch && { text: `⎇ ${b.branch.name}`, color: b.branch.worktree ? theme.accent : theme.buff },
     ),
     ...group(
       'cache',

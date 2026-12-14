@@ -4,10 +4,10 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bands, colorAt } from '../src/art/colour';
 import { flowT, pulseT, shimmerDistance } from '../src/art/motion';
-import { DARK_PALETTE, twilightStops } from '../src/art/palette';
+import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK, rampStops } from '../src/art/palette';
 import { pixelRuns, SPRITE, WORDMARK } from '../src/art/sprite';
 import { theme } from '../src/style';
-import { flow, twilight } from '../src/ui/gradient';
+import { flow, ramp } from '../src/ui/gradient';
 
 const ART = join(__dirname, '..', 'src', 'art');
 
@@ -28,9 +28,48 @@ describe('src/art', () => {
 });
 
 describe('palette', () => {
-  it('seeds theme and gives the twilight stops', () => {
+  it('seeds theme and gives the ramp stops', () => {
     expect(theme).toEqual(DARK_PALETTE);
-    expect(twilightStops(DARK_PALETTE)).toEqual(['#7dd3fc', '#b794f6', '#e879f9', '#f472b6', '#fdba74']);
+    expect(rampStops(DARK_PALETTE)).toEqual(['#9ab6e0', '#8ea3c2', '#d8bd8e', '#d08a63']);
+  });
+
+  it('builds Covey from the spec values', () => {
+    expect(COVEY.light.page).toBe('#e8e5e0');
+    expect(COVEY.light.you).toBe('#f0dccd');
+    expect(COVEY.light.onDanger).toBe('#ffffff');
+    expect(COVEY.light.toast).toBe('#26221e');
+    expect(COVEY.dark.page).toBe('#1a1815');
+    expect(COVEY.dark.you).toBe('#4a3128');
+    expect(COVEY.dark.onDanger).toBe('#1a1815');
+    expect(COVEY.dark.onToast).toBe('#1a1815');
+    expect(RISK.light).toEqual({ safe: '#2f5288', network: '#2f6f5a', write: '#8a5a12', exec: '#8f3320' });
+    expect(RISK.dark).toEqual({ safe: '#9ab6e0', network: '#8fcbb0', write: '#e3b46a', exec: '#ec9a83' });
+  });
+
+  it('leaves no purple in the palettes', () => {
+    const purple = ['#b794f6', '#e879f9', '#7c3aed', '#c026d3', '#7dd3fc', '#f472b6', '#fdba74'];
+    const values = [DARK_PALETTE, LIGHT_PALETTE, COVEY.light, COVEY.dark, RISK.light, RISK.dark].flatMap((o) =>
+      Object.values(o),
+    );
+    expect(values.filter((v) => purple.includes(v))).toEqual([]);
+  });
+
+  it.each(['light', 'dark'] as const)('maps the terminal onto Covey in the %s theme', (mode) => {
+    const p = mode === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+    const c = COVEY[mode];
+    expect(p).toMatchObject({
+      text: c.ink,
+      muted: c.muted,
+      panel: c.surface,
+      panel2: c.code,
+      bar: c.side,
+      border: c.line,
+      accent: c.accent,
+      onAccent: c.onAccent,
+      ok: c.ok,
+      err: c.danger,
+      warn: RISK[mode].write,
+    });
   });
 });
 
@@ -60,7 +99,7 @@ describe('pixelRuns', () => {
 
 describe('bands', () => {
   it('samples the cyclic gradient evenly', () => {
-    const stops = twilightStops(DARK_PALETTE);
+    const stops = rampStops(DARK_PALETTE);
     const out = bands(stops, 10);
     expect(out).toHaveLength(10);
     expect(out[0]).toBe(stops[0]);
@@ -91,7 +130,7 @@ describe('motion maths', () => {
     });
 
     it('colours each character at flowT', () => {
-      const want = [...'abc'].map((ch, i) => chalk.hex(colorAt(twilight(), flowT(i, 3, 5), true))(ch)).join('');
+      const want = [...'abc'].map((ch, i) => chalk.hex(colorAt(ramp(), flowT(i, 3, 5), true))(ch)).join('');
       expect(flow('abc', 5)).toBe(want);
     });
   });

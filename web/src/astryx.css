@@ -9,16 +9,16 @@
 @import "@astryxdesign/theme-neutral/theme.css";
 
 /*
- * quail's purple, light then dark: LIGHT_PALETTE.accent and DARK_PALETTE.accent from src/art/palette.ts. Astryx's
+ * Covey's plumage blue, light then dark: LIGHT_PALETTE.accent and DARK_PALETTE.accent from src/art/palette.ts. Astryx's
  * primary buttons, links, focus ring and selected states all read these tokens, so re-pointing them is the whole
- * theme change. text-accent is the darker (light) and lighter (dark) purple that reads at 4.5:1 as text.
+ * theme change. text-accent is the accent itself, which reads at 4.5:1 as text.
  */
 [data-astryx-theme] {
-  --color-accent: light-dark(#7c3aed, #b794f6);
-  --color-accent-muted: light-dark(#7c3aed24, #b794f633);
-  --color-on-accent: light-dark(#ffffff, #1a1625);
-  --color-text-accent: light-dark(#6d28d9, #c9aefa);
-  --color-icon-accent: light-dark(#7c3aed, #b794f6);
+  --color-accent: light-dark(#2f5288, #9ab6e0);
+  --color-accent-muted: light-dark(#2f528824, #9ab6e033);
+  --color-on-accent: light-dark(#ffffff, #1a1815);
+  --color-text-accent: light-dark(#2f5288, #9ab6e0);
+  --color-icon-accent: light-dark(#2f5288, #9ab6e0);
 
   /*
    * Tighter corners than the neutral theme's soft ones (10px rows and buttons, a 28px composer): rows, buttons and
@@ -32,20 +32,20 @@
   --radius-chat: 0.75rem;
 
   /*
-   * The twilight, light then dark: bands(twilightStops(palette), 10) from src/art/colour.ts, sky through lavender,
-   * orchid and rose to peach. The busy line, a live thought and a running tool flow through these ten hard steps, as
+   * The Covey ramp, light then dark: bands(rampStops(palette), 10) from src/art/colour.ts, slate-blue through
+   * blue-grey and buff to chestnut. The busy line, a live thought and a running tool flow through these ten hard steps, as
    * the terminal colours them a cell at a time; app.css's .tw-N classes read them.
    */
-  --tw-0: light-dark(#0284c7, #7dd3fc);
-  --tw-1: light-dark(#3f5fda, #9ab3f9);
-  --tw-2: light-dark(#7c3aed, #b794f6);
-  --tw-3: light-dark(#9e30e0, #d087f8);
-  --tw-4: light-dark(#c026d3, #e879f9);
-  --tw-5: light-dark(#ce27a5, #ee76d8);
-  --tw-6: light-dark(#db2777, #f472b6);
-  --tw-7: light-dark(#e34042, #f99695);
-  --tw-8: light-dark(#ea580c, #fdba74);
-  --tw-9: light-dark(#766e6a, #bdc7b8);
+  --tw-0: light-dark(#2f5288, #9ab6e0);
+  --tw-1: light-dark(#425f8b, #95aed4);
+  --tw-2: light-dark(#556c8e, #90a7c8);
+  --tw-3: light-dark(#68707f, #9da8b8);
+  --tw-4: light-dark(#7a6d5c, #bab3a3);
+  --tw-5: light-dark(#8c6a3a, #d8bd8e);
+  --tw-6: light-dark(#925e34, #d5a97d);
+  --tw-7: light-dark(#97512f, #d2946c);
+  --tw-8: light-dark(#854c3e, #c5937c);
+  --tw-9: light-dark(#5a4f63, #b0a4ae);
 
   /*
    * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Besley, a slab serif,

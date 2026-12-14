@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { EGG_W, eggAngle, eggPixels } from '../art/egg';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE, SPRITE_W, WORDMARK, WORDMARK_W } from '../art/sprite';
-import { colorAt, twilight } from './gradient';
+import { colorAt, ramp } from './gradient';
 import { displayWidth, truncateEnd as fit, truncateStart as fitStart, graphemes } from './graphemes';
 import { look, theme } from './theme';
 
@@ -82,10 +82,10 @@ export function bannerRows(o: BannerInfo): string[] {
         if (colour) px[2 + y][eggCol + x] = colour;
       });
     });
-  const sky = twilight();
+  const stops = ramp();
   WORDMARK.forEach((row, y) => {
     [...row].forEach((ch, x) => {
-      if (ch === '#') px[2 + y][textCol + x] = colorAt(sky, x / (WORDMARK_W - 1));
+      if (ch === '#') px[2 + y][textCol + x] = colorAt(stops, x / (WORDMARK_W - 1));
     });
   });
 

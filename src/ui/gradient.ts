@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { colorAt, mix } from '../art/colour';
 import { flowT, pulseT, SHIMMER_WIDTH, shimmerDistance } from '../art/motion';
-import { twilightStops } from '../art/palette';
+import { rampStops } from '../art/palette';
 import { theme } from './theme';
 
 export { colorAt, mix };
@@ -11,18 +11,18 @@ export { colorAt, mix };
  * Colours are '#rrggbb'. Animated helpers take the app's frame counter (~8 ticks a second).
  */
 
-/** The palette's signature gradient, a twilight sky: cool blue through lavender and orchid to rose and peach. */
-export const twilight = () => twilightStops(theme);
+/** The palette's signature gradient, the Covey ramp: slate-blue through blue-grey and buff to chestnut. */
+export const ramp = () => rampStops(theme);
 
 /** Text coloured along a gradient, a colour per character (spaces left alone). */
-export function gradient(text: string, stops: string[] = twilight()): string {
+export function gradient(text: string, stops: string[] = ramp()): string {
   const chars = Array.from(text);
   const last = Math.max(1, chars.length - 1);
   return chars.map((ch, i) => (ch === ' ' ? ch : chalk.hex(colorAt(stops, i / last))(ch))).join('');
 }
 
 /** Text whose gradient flows along it as `frame` advances. `span` is how much of the gradient one line shows. */
-export function flow(text: string, frame: number, stops: string[] = twilight(), span = 0.6): string {
+export function flow(text: string, frame: number, stops: string[] = ramp(), span = 0.6): string {
   const chars = Array.from(text);
   const n = Math.max(1, chars.length);
   return chars
@@ -42,4 +42,4 @@ export function shimmer(text: string, frame: number, base: string, bright: strin
 }
 
 /** One colour cycling slowly around the gradient: an animated accent (the input bar while quail works). */
-export const pulse = (frame: number, stops: string[] = twilight()) => colorAt(stops, pulseT(frame), true);
+export const pulse = (frame: number, stops: string[] = ramp()) => colorAt(stops, pulseT(frame), true);

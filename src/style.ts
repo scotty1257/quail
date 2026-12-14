@@ -7,7 +7,7 @@ import { DARK_PALETTE, LIGHT_PALETTE, type Palette } from './art/palette';
  * a light terminal background change it once at start-up.
  */
 
-/** Twilight purple by default; mutable, see the note above. */
+/** Covey by default; mutable, see the note above. */
 export const theme: Palette = { ...DARK_PALETTE };
 
 /** Which palette is in use: art drawn in fixed colours (the header quail) picks its light or dark version. */

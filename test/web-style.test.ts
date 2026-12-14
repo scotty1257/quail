@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { bands } from '../src/art/colour';
-import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
+import { DARK_PALETTE, LIGHT_PALETTE, rampStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
 
@@ -79,13 +79,13 @@ describe('the browser stylesheet', () => {
     expect(MAIN.indexOf("import './astryx.css'")).toBeLessThan(MAIN.indexOf("import './app.css'"));
   });
 
-  it("re-points the accent to the palette's purple in both modes", () => {
+  it("re-points the accent to the palette's plumage blue in both modes", () => {
     for (const name of ['color-accent', 'color-icon-accent']) {
       expect(accentToken(name)).toEqual({ light: LIGHT_PALETTE.accent, dark: DARK_PALETTE.accent });
     }
-    expect(accentToken('color-on-accent')).toEqual({ light: '#ffffff', dark: '#1a1625' });
-    expect(accentToken('color-text-accent')).toEqual({ light: '#6d28d9', dark: '#c9aefa' });
-    expect(accentToken('color-accent-muted')).toEqual({ light: '#7c3aed24', dark: '#b794f633' });
+    expect(accentToken('color-on-accent')).toEqual({ light: '#ffffff', dark: '#1a1815' });
+    expect(accentToken('color-text-accent')).toEqual({ light: '#2f5288', dark: '#9ab6e0' });
+    expect(accentToken('color-accent-muted')).toEqual({ light: '#2f528824', dark: '#9ab6e033' });
   });
 
   it('squares the corners off: every rounded radius is smaller than the neutral theme, and none passes 12px', () => {
@@ -1134,8 +1134,8 @@ describe('the title line', () => {
 
 describe('the twilight gradient', () => {
   it('sets --tw-0 to --tw-9 beside the accent: the ten bands of the twilight, light then dark', () => {
-    const light = bands(twilightStops(LIGHT_PALETTE), 10);
-    const dark = bands(twilightStops(DARK_PALETTE), 10);
+    const light = bands(rampStops(LIGHT_PALETTE), 10);
+    const dark = bands(rampStops(DARK_PALETTE), 10);
     for (let i = 0; i < 10; i++)
       expect(accentToken(`tw-${i}`), `--tw-${i}`).toEqual({ light: light[i], dark: dark[i] });
   });

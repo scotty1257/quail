@@ -315,7 +315,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
     switch (t.type) {
       case 'heading': {
         const text = inline(t.tokens);
-        // A top-level heading takes the twilight gradient; a second-level one an orchid bar.
+        // A top-level heading takes the Covey ramp; a second-level one a chestnut bar.
         if (t.depth === 1) out.push(chalk.bold(gradient(stripVTControlCharacters(text))));
         else if (t.depth === 2) out.push(chalk.bold(hex(theme.accent2)('▍') + ' ' + hex(theme.cream)(text)));
         else out.push(chalk.bold(hex(theme.cream)(text)));
@@ -357,15 +357,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
         out.push(table(t as Tokens.Table, width));
         break;
       case 'hr':
-        out.push(
-          gradient('─'.repeat(Math.min(width, 60)), [
-            theme.border,
-            theme.accent,
-            theme.accent2,
-            theme.rose,
-            theme.border,
-          ]),
-        );
+        out.push(gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]));
         break;
       case 'html':
         out.push(hex(theme.muted)(t.text.trim()));
