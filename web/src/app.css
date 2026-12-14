@@ -2568,7 +2568,9 @@ button.row-title:disabled {
 }
 
 /* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, the
-   name, the label, what it reported and the time; the label and detail give way first and end in an ellipsis. */
+   name, the label, what it reported and the time; the label and detail give way first and end in an ellipsis. What
+   it reported sits right after the label, so a result reads beside its call; only the time is pushed to the far
+   edge, where the times of a group line up. */
 .tools {
   display: flex;
   flex-direction: column;
@@ -2622,7 +2624,7 @@ button.row-title:disabled {
 }
 
 .tool-label {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   color: var(--color-text-primary);
 }
 
@@ -2633,6 +2635,7 @@ button.row-title:disabled {
 
 .tool-time {
   flex: none;
+  margin-inline-start: auto;
   color: var(--color-text-secondary);
 }
 

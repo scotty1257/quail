@@ -2301,6 +2301,18 @@ describe('the browser stylesheet', () => {
         expect(contrast(paintToken(role, theme, page), page), role).toBeGreaterThanOrEqual(4.5);
       }
     });
+
+    it("puts a tool's result beside its call, and only the time at the far edge", () => {
+      // A label that took all the free width parked "0/4 done" some 600px from the call it reports on.
+      expect(declared('.tool-label', 'flex')).toBe('0 1 auto');
+      expect(declared('.tool-detail', 'flex')).toBe('0 1 auto');
+      expect(declared('.tool-time', 'margin-inline-start')).toBe('auto');
+      // The label and what it reported still give way first and end in an ellipsis; the name and time do not.
+      expect(declared('.tool-cell', 'min-width')).toBe('0');
+      expect(declared('.tool-cell', 'text-overflow')).toBe('ellipsis');
+      expect(declared('.tool-name', 'flex')).toBe('none');
+      expect(declared('.tool-time', 'flex')).toBe('none');
+    });
   });
 
   describe('the activity line of a chat turn', () => {
