@@ -1220,8 +1220,11 @@ describe('the browser stylesheet', () => {
       expect(lengthPx(height)).toBeGreaterThanOrEqual(36);
     });
 
-    it('blink twice on the pick in whole steps, then fold away on the soft glide, and hold still under Reduce Motion', () => {
+    it('blink twice on the pick in whole steps, fold away over 260ms, and hold still under Reduce Motion', () => {
       expect(themeValue('quail-blink')).toBe('440ms');
+      // The spec's motion table: the fold takes 260ms of its own, apart from the rises' 280ms glide.
+      expect(themeValue('quail-fold')).toBe('260ms');
+      expect(themeValue('quail-glide')).toBe('280ms');
       expect(declaredAtTop('.approval-answers [data-given]', 'animation')).toBe(
         'approval-blink var(--quail-blink) steps(1)',
       );
@@ -1231,10 +1234,10 @@ describe('the browser stylesheet', () => {
       );
       // The list folds after the blink, and a form (Edit, the note) as soon as it is sent.
       expect(declaredAtTop('.approval-fold[data-folding="list"]', 'animation')).toBe(
-        'approval-fold var(--quail-glide) var(--quail-ease-soft) var(--quail-blink) forwards',
+        'approval-fold var(--quail-fold) var(--quail-ease-soft) var(--quail-blink) forwards',
       );
       expect(declaredAtTop('.approval-fold[data-folding="form"]', 'animation')).toBe(
-        'approval-fold var(--quail-glide) var(--quail-ease-soft) forwards',
+        'approval-fold var(--quail-fold) var(--quail-ease-soft) forwards',
       );
       expect(CSS).toMatch(
         /@keyframes approval-fold\s*\{\s*to\s*\{\s*grid-template-rows:\s*0fr;\s*opacity:\s*0;?\s*\}\s*\}/,
@@ -1519,6 +1522,25 @@ describe('the browser stylesheet', () => {
       expect(rule('.md')).toMatch(/(?:^|[\s;])font-size: var\(--quail-md-size, var\(--quail-reading-size\)\)/);
     });
 
+    it('sets code, commands and config keys at 12.5px on a 1.55 line, and inline code at 0.86em', () => {
+      expect(Number.parseFloat(raw('quail-code-size')) * 16).toBe(12.5);
+      expect(raw('quail-code-size')).toMatch(/rem$/);
+      expect(raw('quail-code-leading')).toBe('1.55');
+      expect(raw('quail-code-inline')).toBe('0.86em');
+      // The neutral theme sets every <code> and <pre> from its code tokens, so those are Covey's too...
+      expect(NEUTRAL_THEME_CSS).toMatch(/:where\(code, pre\)\s*\{[^}]*font-size:\s*var\(--text-code-size\)/);
+      expect(NEUTRAL_THEME_CSS).toMatch(/:where\(code, pre\)\s*\{[^}]*line-height:\s*var\(--text-code-leading\)/);
+      expect(raw('text-code-size')).toBe('var(--quail-code-size)');
+      expect(raw('text-code-leading')).toBe('var(--quail-code-leading)');
+      // ...and the boxes that hold code, a command or its output set the same on themselves.
+      for (const selector of ['.code', '.approval-preview', '.tool-more']) {
+        expect(declared(selector, 'font-size'), selector).toBe('var(--quail-code-size)');
+        expect(declared(selector, 'line-height'), selector).toBe('var(--quail-code-leading)');
+      }
+      // Inline code sits in a line of the reply's type, a step under it.
+      expect(declared('.md :not(pre) > code', 'font-size')).toBe('var(--quail-code-inline)');
+    });
+
     it('tracks headings tighter than text, and shows code without ligatures', () => {
       expect(Number.parseFloat(raw('quail-tracking-heading'))).toBeLessThan(0);
       expect(Number.parseFloat(raw('quail-tracking-display'))).toBeLessThan(
@@ -1659,6 +1681,20 @@ describe('the browser stylesheet', () => {
     const composer = readFileSync(join(ROOT, 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
     const props = composer.slice(composer.indexOf('<ChatComposer'), composer.indexOf('drawer={'));
     expect(props).toContain('elevation="none"');
+  });
+
+  it("marks the composer's focus with the accent on its border, 3:1 or more against the page", () => {
+    const box = '.astryx-chat-composer > :has(.composer-text)';
+    const resting = declared(box, 'border-color') ?? '';
+    const focused = declared(`${box}:focus-within`, 'border-color') ?? '';
+    expect(resting).toBe('var(--color-border)');
+    expect(focused).toBe('var(--color-accent)');
+    for (const theme of THEMES) {
+      const [rest, focus] = [resting, focused].map((v) => paint(v, theme, COVEY[theme].page));
+      expect(focus, theme).not.toBe(rest);
+      const page = token('color-background-body')[theme];
+      expect(contrast(focus, page), `${theme}: the focused border on the page`).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('sets text fields to the large size on a coarse pointer, so iOS Safari does not zoom on focus', () => {

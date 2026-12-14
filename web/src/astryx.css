@@ -245,8 +245,9 @@
   --quail-hop: 520ms;
   --quail-peck: 1.6s;
   --quail-peck-drop: 2px;
-  /* An approval's pick blinks twice over this, a whole step at a time, before the answers fold. */
+  /* An approval's pick blinks twice over this, a whole step at a time; then its question folds over --quail-fold. */
   --quail-blink: 440ms;
+  --quail-fold: 260ms;
   /*
    * Motion through the conversation. A word fades in over --quail-arrive (ARRIVE_MS in web/src/arrive.ts). The send
    * button dips to --quail-send-dip-scale and back. A step drops --quail-step-drop and overshoots its place by
@@ -319,6 +320,15 @@
   --quail-section-lg-size: 1.125rem;
   --quail-section-md-size: 1rem;
   --quail-section-sm-size: 0.9375rem;
+  /*
+   * Code, commands and config keys: 12.5px on a 1.55 line, and inline code at 0.86em of the words around it. The
+   * neutral theme sets every <code> and <pre> from its code tokens, so they read these too.
+   */
+  --quail-code-size: 0.78125rem;
+  --quail-code-leading: 1.55;
+  --quail-code-inline: 0.86em;
+  --text-code-size: var(--quail-code-size);
+  --text-code-leading: var(--quail-code-leading);
 
   /*
    * The transcript's two bubbles. The owner's is Covey's you colour, a warm tan in the light theme and a dark

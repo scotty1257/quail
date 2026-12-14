@@ -2588,7 +2588,8 @@ li:hover > .message-meta > .message-actions {
   border-radius: var(--radius-element);
   background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: var(--font-size-xs);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2791,10 +2792,11 @@ li:hover > .message-meta > .message-actions {
   padding: var(--spacing-2) var(--spacing-3);
   overflow: auto;
   border-radius: var(--radius-element);
-  /* On a card: muted is the card colour in the dark theme and would hide the box. */
+  /* On a card, Covey's code colour, a step off the card in both themes. */
   background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: var(--font-size-xs);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2899,9 +2901,9 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * Then the answers fold into the answer: the grid row they sit in closes on the soft glide, after the blink (the Edit
- * and note forms have no bar to blink, so a sent form folds at once). The card draws the answered line when the fold
- * ends.
+ * Then the answers fold into the answer: the grid row they sit in closes over --quail-fold on the soft ease, after the
+ * blink (the Edit and note forms have no bar to blink, so a sent form folds at once). The card draws the answered
+ * line when the fold ends.
  */
 .approval-fold {
   display: grid;
@@ -2921,11 +2923,11 @@ li:hover > .message-meta > .message-actions {
 }
 
 .approval-fold[data-folding="list"] {
-  animation: approval-fold var(--quail-glide) var(--quail-ease-soft) var(--quail-blink) forwards;
+  animation: approval-fold var(--quail-fold) var(--quail-ease-soft) var(--quail-blink) forwards;
 }
 
 .approval-fold[data-folding="form"] {
-  animation: approval-fold var(--quail-glide) var(--quail-ease-soft) forwards;
+  animation: approval-fold var(--quail-fold) var(--quail-ease-soft) forwards;
 }
 
 @keyframes approval-fold {
@@ -2968,8 +2970,8 @@ li:hover > .message-meta > .message-actions {
 }
 
 /*
- * A block of code or output on its own (a command's output, a patch in a prompt). Muted is the card colour in the
- * dark theme, so a box on a card takes the gray background, which differs from the card in both themes.
+ * A block of code or output on its own (a command's output, a patch in a prompt), on Covey's code colour, which is a
+ * step off the page and a card in both themes, in the type table's code size and leading (--quail-code-*).
  */
 .code {
   margin: 0;
@@ -2978,7 +2980,8 @@ li:hover > .message-meta > .message-actions {
   border-radius: var(--radius-element);
   background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
 }
 
 /* Inside a code block the block paints the surface and the header, so the code itself adds none. */
@@ -2988,7 +2991,7 @@ li:hover > .message-meta > .message-actions {
   background: none;
 }
 
-/* A command's output sits in a card, so the code blocks in it use the gray too. */
+/* A command's output sits in a card, so the code blocks in it take Covey's code colour too, a step off the card. */
 .command-output {
   margin-block-start: var(--spacing-3);
   overflow-wrap: anywhere;
@@ -3104,7 +3107,7 @@ li:hover > .message-meta > .message-actions {
   border-radius: var(--radius-inner);
   background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
+  font-size: var(--quail-code-inline);
 }
 
 .md blockquote {
@@ -3579,10 +3582,10 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The composer's box is flat, in a conversation and on home alike: a hairline in the theme's border colour, no shadow,
- * and Covey's surface colour for the box, in both themes, with the hairline marking its edge.
- * ChatComposer's elevation="none" draws the border inside its padding; these unlayered rules re-colour it, since Astryx
- * paints it the darker control edge, turning purple on focus. The box has no class of its own, so it is found as the
- * composer's child that holds the message box.
+ * and Covey's surface colour for the box, in both themes, with the hairline marking its edge. On focus the hairline
+ * takes the accent, which marks focus throughout Covey. ChatComposer's elevation="none" draws the border inside its
+ * padding; these unlayered rules re-colour it, since Astryx paints it the darker control edge. The box has no class of
+ * its own, so it is found as the composer's child that holds the message box.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--color-border);
@@ -3591,7 +3594,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 .astryx-chat-composer > :has(.composer-text):focus-within {
-  border-color: var(--color-border-emphasized);
+  border-color: var(--color-accent);
 }
 
 /* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
