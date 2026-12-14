@@ -938,11 +938,12 @@ buildable until it is removed.
 ## Develop
 
 ```sh
-npm run build      # esbuild → dist/quail.js
-npm run build:all  # every artifact: the CLI, the desktop helper and, with Xcode, dist/Quail.app
-                   #   --check runs `npm run check` first, --no-mac skips the app,
-                   #   --bundle-node <node> makes a self-contained app; installs dependencies when they're stale
-npm run typecheck
-npm test
-npm run icon       # redraws web/icon.svg from the quail sprite in src/art
+npm run build      # esbuild → dist/quail.js and the web client
+npm run build:all  # every artifact: the CLI, the web client and, on a Mac, the desktop app
+                   #   --check runs `npm run check` first, --no-mac skips the app, --swift adds the SwiftUI app
+npm run web        # quail web at http://localhost:4318
+npm run check      # Biome, tsc and the full test suite
+npm run deploy     # check, then deploy quail web to Fly.io
 ```
+
+[docs/building.md](docs/building.md) lists every command, from building to deploying.

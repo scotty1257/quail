@@ -5,10 +5,15 @@ import { planBuild } from '../scripts/build-all.mjs';
 const mac = { platform: 'darwin', hasXcode: true, needsInstall: false };
 const commands = (plan: { steps: { command: string; args: string[] }[] }) =>
   plan.steps.map((s) => [s.command, ...s.args].join(' '));
+const desktopApp = ['node scripts/desktop-build.mjs', 'node scripts/desktop-package.mjs'];
 
 describe('planBuild', () => {
-  it('builds the Mac app on a Mac with Xcode, which builds the CLI too', () => {
-    expect(commands(planBuild([], mac))).toEqual(['node scripts/build-mac-app.mjs']);
+  it('builds and packages the desktop app on a Mac, which builds the CLI and web client too', () => {
+    expect(commands(planBuild([], mac))).toEqual(desktopApp);
+  });
+
+  it('builds the desktop app without Xcode: only the SwiftUI app needs it', () => {
+    expect(commands(planBuild([], { ...mac, hasXcode: false }))).toEqual(desktopApp);
   });
 
   it('installs dependencies first when node_modules is stale', () => {
@@ -16,31 +21,37 @@ describe('planBuild', () => {
   });
 
   it('runs the check before building with --check', () => {
-    expect(commands(planBuild(['--check'], mac))).toEqual(['npm run check', 'node scripts/build-mac-app.mjs']);
+    expect(commands(planBuild(['--check'], mac))).toEqual(['npm run check', ...desktopApp]);
   });
 
-  it('builds only the CLI with --no-mac, off macOS or without Xcode, and says why', () => {
+  it('builds only the CLI with --no-mac or off macOS, and says why', () => {
     for (const [argv, host] of [
       [['--no-mac'], mac],
       [[], { ...mac, platform: 'linux' }],
-      [[], { ...mac, hasXcode: false }],
     ] as const) {
       const plan = planBuild([...argv], host);
       expect(commands(plan)).toEqual(['node scripts/build.mjs']);
-      expect(plan.notes[0]).toMatch(/^Skipped the Mac app/);
+      expect(plan.notes[0]).toMatch(/^Skipped the desktop app/);
     }
   });
 
-  it('passes --bundle-node through to the Mac app build', () => {
+  it('adds the SwiftUI app with --swift', () => {
+    expect(commands(planBuild(['--swift'], mac))).toEqual([...desktopApp, 'node scripts/build-mac-app.mjs']);
+  });
+
+  it('passes --bundle-node through to the SwiftUI app build', () => {
     expect(commands(planBuild(['--bundle-node', '/opt/node'], mac))).toEqual([
+      ...desktopApp,
       'node scripts/build-mac-app.mjs --bundle-node /opt/node',
     ]);
   });
 
   it('refuses arguments it cannot act on', () => {
     expect(planBuild(['--bundle-node'], mac).error).toMatch(/needs the path/);
-    expect(planBuild(['--bundle-node', '/n', '--no-mac'], mac).error).toMatch(/cannot go with --no-mac/);
-    expect(planBuild(['--bundle-node', '/n'], { ...mac, platform: 'linux' }).error).toMatch(/only on macOS/);
+    expect(planBuild(['--bundle-node', '/n', '--no-mac'], mac).error).toMatch(/not with --no-mac/);
+    expect(planBuild(['--swift', '--no-mac'], mac).error).toMatch(/not with --no-mac/);
+    expect(planBuild(['--swift'], { ...mac, platform: 'linux' }).error).toMatch(/only on macOS/);
+    expect(planBuild(['--swift'], { ...mac, hasXcode: false }).error).toMatch(/needs Xcode/);
     expect(planBuild(['--fast'], mac).error).toMatch(/Unknown option --fast/);
   });
 });
