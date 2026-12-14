@@ -5,8 +5,9 @@ import { takeDraft } from '../web/src/draft';
 import { HomePage } from '../web/src/views/Home';
 
 /**
- * What the home page hands its suggestions and its composer. A static render cannot click, so the two are replaced
- * by stand-ins that keep their props, and the test calls the handlers the way a click or Enter would.
+ * What the home page hands its suggestion chips and its composer. A static render cannot click, so the two are replaced
+ * by stand-ins that keep their props, and the test calls the handlers the way a click or Enter would. The briefing
+ * chip needs home's folders loaded, so test/web-home-briefing.test.ts presses it on a running page.
  */
 const seen = vi.hoisted(() => ({
   pick: undefined as ((text: string) => void) | undefined,
@@ -17,7 +18,7 @@ const seen = vi.hoisted(() => ({
 
 vi.mock('../web/src/views/Brand', async (original) => ({
   ...(await original<typeof import('../web/src/views/Brand')>()),
-  Suggestions: (props: { onPick: (text: string) => void }) => {
+  SuggestionChips: (props: { onPick: (text: string) => void }) => {
     seen.pick = props.onPick;
     return null;
   },

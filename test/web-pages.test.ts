@@ -338,10 +338,15 @@ describe('the home page', () => {
     for (const option of ['Code', 'No project']) expect(code).toContain(`>${option}</span>`);
   });
 
-  it('shows the four suggestions and the briefing, disabled while it loads', () => {
-    for (const text of SUGGESTIONS)
-      expect(home).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*><span[^>]*>${literal(text)}</span>`));
-    expect(home).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(<span[^>]*>)*Today&#x27;s briefing/);
+  it('shows the briefing and the suggestions as one row of chips, disabled while it loads', () => {
+    const row = home.match(/<ul aria-label="Suggestions" class="suggestion-chips">.*?<\/ul>/)?.[0] ?? '';
+    const chip = (text: string) =>
+      new RegExp(`<li><button[^>]*aria-disabled="true"[^>]*>(?:(?!</button>).)*>${literal(text)}<`);
+    for (const text of ['Today&#x27;s briefing', ...SUGGESTIONS]) expect(row).toMatch(chip(text));
+    // No button over a list: the briefing is the row's first chip.
+    expect(row.indexOf('Today&#x27;s briefing')).toBeLessThan(row.indexOf(SUGGESTIONS[0]));
+    expect(home.match(/Today&#x27;s briefing/g)).toHaveLength(1);
+    expect(home).not.toContain('aria-label="Suggested prompts"');
   });
 
   it('lists no conversations: the sidebar and the Conversations page do that', () => {

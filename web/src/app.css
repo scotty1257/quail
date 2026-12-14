@@ -1892,7 +1892,7 @@ button.row-title:disabled {
 /* == Home == */
 
 /*
- * The start pane: the bird, the greeting, the composer, the briefing and the prompts in one column, centred across and
+ * The start pane: the bird, the greeting, the composer and the suggestions in one column, centred across and
  * down the main area, with everything in it on the column's left edge. It is at least the main area's height so it
  * can centre, and grows past it in a short window, where the main area scrolls instead of clipping the top.
  */
@@ -2078,6 +2078,30 @@ button.row-title:disabled {
   align-self: stretch;
   gap: var(--spacing-2);
   min-width: 0;
+}
+
+/*
+ * Home's suggestions: one row of chips that wraps, today's briefing first, under the composer. A chip is a secondary
+ * button cut at the large corner (pix-l), as Covey draws chips. A chip is never wider than the column: a long prompt
+ * on a phone gives way inside it rather than run past the edge.
+ */
+.suggestion-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-chips > li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.suggestion-chips .astryx-button {
+  max-width: 100%;
 }
 
 /* == Conversation == */

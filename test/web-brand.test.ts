@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
-import { EmptyConversation, SUGGESTIONS, Suggestions } from '../web/src/views/Brand';
+import { EmptyConversation, SUGGESTIONS, SuggestionChips, Suggestions, suggestionsFor } from '../web/src/views/Brand';
 import { Conversation } from '../web/src/views/Conversation';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -59,6 +59,64 @@ describe('the suggestions', () => {
   it('can be disabled all at once', () => {
     const out = html(createElement(Suggestions, { onPick: () => {}, disabled: true }));
     expect(count(out, '<button type="button" aria-disabled="true"')).toBe(4);
+  });
+});
+
+describe("home's suggestion chips", () => {
+  const chips = (props: Partial<Parameters<typeof SuggestionChips>[0]> = {}) =>
+    html(createElement(SuggestionChips, { onPick: () => {}, onBriefing: () => {}, ...props }));
+  /** Each chip's button, as markup, in order. */
+  const buttons = (out: string) => out.match(/<button\b.*?<\/button>/g) ?? [];
+  /** A chip's words: its markup with the tags taken out. */
+  const words = (button: string) => button.replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'");
+
+  it("are one labelled row of buttons, today's briefing first, then the mode's prompts", () => {
+    for (const mode of [undefined, 'code', 'work']) {
+      const out = chips({ mode });
+      expect(out).toMatch(/^<ul aria-label="Suggestions" class="suggestion-chips">/);
+      expect(out.match(/<li>/g)).toHaveLength(buttons(out).length);
+      expect(buttons(out).map(words)).toEqual(["Today's briefing", ...suggestionsFor(mode)]);
+    }
+    expect(badNesting(chips())).toEqual([]);
+  });
+
+  it('cuts each chip at the large pixel corner, filled as a secondary button, led by one muted icon', () => {
+    for (const button of buttons(chips())) {
+      expect(button).toMatch(/^<button[^>]*class="[^"]*\bastryx-button\b[^"]*\bpix-l\b/);
+      expect(button).toContain('data-variant="secondary"');
+      expect(button.match(/<svg\b/g), button).toHaveLength(1);
+      expect(button).toMatch(/<svg[^>]*class="[^"]*\bsuggestion-icon\b[^"]*"[^>]*aria-hidden="true"/);
+      // The icon is decoration: the chip is named by its words.
+      expect(button.indexOf('<svg')).toBeLessThan(button.indexOf(words(button).slice(0, 5)));
+    }
+  });
+
+  it('can be disabled all at once', () => {
+    const out = chips({ disabled: true });
+    expect(buttons(out).every((b) => b.includes('aria-disabled="true"'))).toBe(true);
+    expect(chips()).not.toContain('aria-disabled');
+  });
+
+  it('opens the briefing from its own chip, and hands a prompt to the composer from the rest', () => {
+    const picked: string[] = [];
+    let briefings = 0;
+    const tree = SuggestionChips({ onPick: (t) => picked.push(t), onBriefing: () => void briefings++ });
+    /** The buttons in the tree, by their labels, without rendering. */
+    const pressable = (node: unknown): { label: string; onClick: () => void }[] => {
+      if (Array.isArray(node)) return node.flatMap(pressable);
+      if (!node || typeof node !== 'object' || !('props' in node)) return [];
+      const props = (node as { props: Record<string, unknown> }).props;
+      const here =
+        typeof props.onClick === 'function' ? [props as unknown as { label: string; onClick: () => void }] : [];
+      return [...here, ...pressable(props.children)];
+    };
+    const [briefing, ...prompts] = pressable(tree);
+    briefing.onClick();
+    expect(briefings).toBe(1);
+    expect(picked).toEqual([]);
+    for (const prompt of prompts) prompt.onClick();
+    expect(picked).toEqual(SUGGESTIONS);
+    expect(briefings).toBe(1);
   });
 });
 

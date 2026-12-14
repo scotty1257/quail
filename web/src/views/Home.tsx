@@ -8,7 +8,7 @@ import { type Draft, setDraft } from '../draft';
 import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { useGreeting } from '../useGreeting';
-import { Suggestions } from './Brand';
+import { SuggestionChips } from './Brand';
 import { Composer } from './Composer';
 import { HomeBird } from './HomeBird';
 import { ModelPicker, useModels } from './ModelPicker';
@@ -190,7 +190,7 @@ export function HomePage({
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
   };
-  // Today's briefing is its own button with its own settings: a chat in the first folder on Chat's default model,
+  // Today's briefing is the first chip, with its own settings: a chat in the first folder on Chat's default model,
   // as `quail today` runs it. The pickers, the Model picker included, belong to the line typed in the box.
   const briefing = () => {
     const where = folder('');
@@ -278,8 +278,12 @@ export function HomePage({
           voice={voice}
         />
       </div>
-      <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
-      <Suggestions mode={mode} disabled={!data || starting} onPick={(text) => setDraft(text)} />
+      <SuggestionChips
+        mode={mode}
+        disabled={!data || starting}
+        onPick={(text) => setDraft(text)}
+        onBriefing={briefing}
+      />
     </div>
   );
 }

@@ -1827,6 +1827,19 @@ describe('the browser stylesheet', () => {
     expect(section).not.toMatch(/text-align:\s*center|align-self:\s*center/);
   });
 
+  it("lays home's suggestions out as one row of chips that wraps, never wider than the column", () => {
+    expect(declared('.suggestion-chips', 'display')).toBe('flex');
+    expect(declared('.suggestion-chips', 'flex-wrap')).toBe('wrap');
+    expect(declared('.suggestion-chips', 'gap')).toBe('var(--spacing-2)');
+    expect(declared('.suggestion-chips', 'list-style')).toBe('none');
+    expect(declared('.suggestion-chips', 'padding')).toBe('0');
+    // A long prompt on a phone gives way inside its chip rather than run past the column's edge.
+    expect(declared('.suggestion-chips > li', 'max-width')).toBe('100%');
+    expect(declared('.suggestion-chips .astryx-button', 'max-width')).toBe('100%');
+    // The chips are cut at the large corner by .pix-l, which is in the pixel selectors' list.
+    expect(PIXEL_SELECTORS).toContain('.pix-l');
+  });
+
   it('draws the composer flat everywhere: a box a step up from the page, a hairline border and no shadow', () => {
     const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
     const section = stripComments(raw.slice(raw.indexOf('/* == Composer == */'), raw.indexOf('/* == Sign in == */')));

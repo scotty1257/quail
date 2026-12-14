@@ -1,3 +1,4 @@
+import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import {
@@ -8,6 +9,7 @@ import {
   History,
   type LucideIcon,
   MessageSquare,
+  Newspaper,
   SpellCheck,
   SquareSlash,
 } from 'lucide-react';
@@ -111,7 +113,7 @@ export function Suggestions({
 }: {
   onPick: (text: string) => void;
   disabled?: boolean;
-  /** The conversation's mode, or the one home's picker is on. */
+  /** The conversation's mode. */
   mode?: string;
 }): ReactNode {
   return (
@@ -129,5 +131,45 @@ export function Suggestions({
         );
       })}
     </List>
+  );
+}
+
+/**
+ * Home's suggestions: one row of chips that wraps, today's briefing first, then the mode's prompts. A chip is a
+ * secondary button cut at the large pixel corner (Covey's chip), led by a small muted icon that is decoration, so each
+ * is named by its words. The briefing opens a chat of its own (`onBriefing`); a prompt hands its text to `onPick` and
+ * nothing is sent.
+ */
+export function SuggestionChips({
+  onPick,
+  onBriefing,
+  disabled,
+  mode,
+}: {
+  onPick: (text: string) => void;
+  onBriefing: () => void;
+  disabled?: boolean;
+  /** The mode home's picker is on. */
+  mode?: string;
+}): ReactNode {
+  const chips = [
+    { text: "Today's briefing", Glyph: Newspaper, press: onBriefing },
+    ...suggestionsFor(mode).map((text) => ({ text, Glyph: suggestionIcon(text), press: () => onPick(text) })),
+  ];
+  return (
+    <ul aria-label="Suggestions" className="suggestion-chips">
+      {chips.map(({ text, Glyph, press }) => (
+        <li key={text}>
+          <Button
+            className="pix-l"
+            variant="secondary"
+            label={text}
+            icon={<Glyph className="suggestion-icon" aria-hidden />}
+            isDisabled={disabled}
+            onClick={press}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
