@@ -236,9 +236,13 @@ class FakePty implements PtyProcess {
   kill(signal?: string) {
     this.killed.push(signal);
   }
+  destroyed = 0;
+  destroy() {
+    this.destroyed++;
+  }
 }
 
-function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/usr/bin' }) {
+function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/usr/bin' }, killAfterMs = 20) {
   const ptys: FakePty[] = [];
   const spawned: Parameters<SpawnPty>[] = [];
   const spawn: SpawnPty = (...args) => {
@@ -247,7 +251,7 @@ function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/
     ptys.push(pty);
     return pty;
   };
-  const manager = new TerminalManager({ spawn: () => spawn, env: () => env });
+  const manager = new TerminalManager({ spawn: () => spawn, env: () => env, killAfterMs });
   const pages = new Map<string, TerminalPort>();
   const connect = (id: string) => {
     const pair = portPair();
@@ -350,6 +354,52 @@ describe('TerminalManager', () => {
     manager.close(1, 't1');
     expect(ptys[0].killed).toEqual(['SIGHUP']);
     expect(manager.running(1)).toBe(0);
+  });
+
+  it('closes the master side on close, and sends SIGKILL to a shell that ignores SIGHUP', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager();
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.close(1, 't1');
+    manager.close(1, 't2');
+    expect(ptys.map((p) => p.destroyed)).toEqual([1, 1]);
+    // The second shell honours the hangup; the first ignores it.
+    ptys[1].exit?.({ exitCode: 0 });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']);
+    expect(ptys[1].killed).toEqual(['SIGHUP']);
+  });
+
+  it('ends the shell it just started when the window cannot be given its port', async () => {
+    const root = temp();
+    const { manager, ptys } = fakeManager();
+    const opened = manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], () => {
+      throw new Error('the window is gone');
+    });
+    expect(opened).toEqual({
+      ok: false,
+      error: 'The terminal started but could not reach this window: the window is gone.',
+    });
+    expect(ptys[0].killed).toEqual(['SIGHUP']);
+    expect(ptys[0].destroyed).toBe(1);
+    expect(manager.running(1)).toBe(0);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']);
+  });
+
+  it('forgets a terminal once its exit is posted, so open-and-exit loops leave nothing behind', async () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager();
+    for (let i = 0; i < MAX_TERMINALS_PER_WINDOW * 3; i++) {
+      const opened = manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+      expect(opened.ok).toBe(true);
+      ptys[i].exit?.({ exitCode: 0 });
+    }
+    expect(manager.running(1)).toBe(0);
+    // Closing an id that already exited does nothing: its shell is not signalled again.
+    manager.close(1, 't1');
+    expect(ptys[0].killed).toEqual([]);
   });
 
   it("ends a window's terminals when it closes or reloads, and every terminal at quit", () => {
@@ -506,6 +556,36 @@ describe.skipIf(ptyMissing !== undefined)(`a real pty${ptyMissing ? ` (skipped: 
     expect(manager.hasBusyTerminal()).toBe(false);
   });
 
+  it('kills a shell that ignores SIGHUP once its pane closes', async () => {
+    const root = temp();
+    const started: PtyProcess[] = [];
+    const manager = new TerminalManager({
+      spawn: () => (file, args, o) => {
+        const pty = (spawn as SpawnPty)(file, args, o);
+        started.push(pty);
+        return pty;
+      },
+      env: () => ({ SHELL: '/bin/sh', PATH: '/usr/bin:/bin' }),
+      killAfterMs: 300,
+    });
+    const pages = new Map<string, TerminalPort>();
+    const opened = manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], (id) => {
+      const pair = portPair();
+      pages.set(id, pair.page);
+      return pair.main;
+    });
+    if (!opened.ok) throw new Error(opened.error);
+    let output = '';
+    pages.get(opened.id)?.onMessage((m) => {
+      if (typeof m === 'string') output += m;
+    });
+    pages.get(opened.id)?.post("trap '' HUP; echo trapped-$((2+2))\r");
+    await until(() => output.includes('trapped-4'));
+    const pid = started[0].pid;
+    manager.close(1, opened.id);
+    await until(() => !alive(pid), 5000);
+  });
+
   it("passes the smoke run's terminal step", async () => {
     vi.stubEnv('SHELL', '/bin/sh');
     const root = temp();
@@ -518,6 +598,15 @@ describe.skipIf(ptyMissing !== undefined)(`a real pty${ptyMissing ? ` (skipped: 
     expect(SMOKE_TERMINAL_OUTPUT).toBe('quail-smoke-42');
   });
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function statSafe(path: string): boolean {
   try {

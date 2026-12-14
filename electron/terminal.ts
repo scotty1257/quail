@@ -10,6 +10,15 @@ import type { TerminalOpened } from '../web/src/desktop';
  * id) is refused with a sentence. No import from the `electron` package, so vitest drives it with real ptys.
  */
 
+/** How long a shell has to exit after SIGHUP before it gets SIGKILL: a `trap '' HUP` shell must not outlive its pane. */
+export const KILL_AFTER_MS = 2000;
+
+/**
+ * How long the main end of a terminal's port stays open after its `{ exit }` is posted, so the message is delivered
+ * before the port closes.
+ */
+const EXIT_PORT_GRACE_MS = 1000;
+
 /** At most this many terminals run per window; a page asking for more is told to close one. */
 export const MAX_TERMINALS_PER_WINDOW = 8;
 
@@ -34,6 +43,11 @@ export interface TerminalOpenRequest {
  * Whether a terminal may start in `cwd`: an absolute path to an existing directory whose real path is one of the
  * window's folders or inside one (each folder compared by its real path too, so /tmp and /private/tmp agree). Any
  * error reading either side is a no, never a default.
+ *
+ * This keeps the pane's shell where the conversation is; it is not a security boundary. The folders come from the
+ * page's own `opened` and `state` messages, so a page could name any folder. What keeps a shell from anyone but the
+ * owner is electron/main.ts answering only the top frame of its own windows on quail://app (fromAppPage), and the
+ * CSP that lets those pages run only the app's own scripts.
  */
 export function terminalCwdAllowed(cwd: unknown, allowedFolders: Iterable<string>): boolean {
   if (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > MAX_CWD_LENGTH || !isAbsolute(cwd)) return false;
@@ -171,6 +185,8 @@ export interface PtyProcess {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
+  /** Closes the master side (node-pty's UnixTerminal has it, though its typings don't say so). */
+  destroy?(): void;
 }
 
 /** node-pty's `spawn`, as the manager calls it. */
@@ -277,13 +293,16 @@ export class TerminalManager {
       spawn: () => SpawnPty | string;
       /** The login shell's environment, read at launch. */
       env: () => Record<string, string>;
+      /** KILL_AFTER_MS, shorter in tests. */
+      killAfterMs?: number;
     },
   ) {}
 
   /**
    * Starts a login shell for window `windowId` in `request.cwd`, which must pass terminalCwdAllowed against
-   * `allowedFolders`. `connect` makes the channel for the new id and hands the page its end; the returned port is the
-   * main process's.
+   * `allowedFolders` (the folders the window's page reported; see there for what that does and doesn't guard).
+   * `connect` makes the channel for the new id and hands the page its end; the returned port is the main process's.
+   * If that fails, the shell just started is ended, so none is left without a pane.
    */
   open(
     windowId: number,
@@ -315,9 +334,21 @@ export class TerminalManager {
       return { ok: false, error: `The terminal could not start ${shell.file}: ${messageOf(e)}.` };
     }
     const id = `t${this.nextId++}`;
-    const port = connect(id);
+    let port: TerminalPort;
+    try {
+      port = connect(id);
+    } catch (e) {
+      let gone = false;
+      pty.onExit(() => {
+        gone = true;
+      });
+      this.kill(pty, () => gone);
+      return { ok: false, error: `The terminal started but could not reach this window: ${messageOf(e)}.` };
+    }
     const terminal: Terminal = { windowId, pty, port, shell: shell.file, exited: false, closed: false };
     this.terminals.set(id, terminal);
+    // No flow control yet: a command that prints without pause (`yes`) is relayed as fast as the pty reads, and the
+    // page must keep up. Pausing the pty while the page is behind is left for later.
     const output = new OutputBatcher((text) => {
       if (!terminal.closed) port.post(text);
     });
@@ -325,7 +356,13 @@ export class TerminalManager {
     pty.onExit(({ exitCode }) => {
       output.flush();
       terminal.exited = true;
-      if (!terminal.closed) port.post({ exit: exitCode });
+      if (terminal.closed) return;
+      // The pane shows the exit and offers Restart, which opens a new terminal: this one is forgotten now, so
+      // open-and-exit loops leave nothing behind, and its port closes once the exit has been delivered.
+      port.post({ exit: exitCode });
+      terminal.closed = true;
+      if (this.terminals.get(id) === terminal) this.terminals.delete(id);
+      setTimeout(() => port.close(), EXIT_PORT_GRACE_MS).unref?.();
     });
     port.onMessage((data) => {
       if (typeof data === 'string' && !terminal.exited && !terminal.closed) pty.write(data);
@@ -377,7 +414,7 @@ export class TerminalManager {
     return false;
   }
 
-  /** How many of the window's shells are still running; an exited one waits for its pane to close or restart. */
+  /** How many of the window's shells are still running; one that exited is forgotten as soon as it says so. */
   running(windowId: number): number {
     let n = 0;
     for (const terminal of this.terminals.values()) if (terminal.windowId === windowId && !terminal.exited) n++;
@@ -391,12 +428,29 @@ export class TerminalManager {
 
   private end(terminal: Terminal): void {
     terminal.closed = true;
-    if (!terminal.exited) {
-      try {
-        terminal.pty.kill('SIGHUP');
-      } catch {}
-    }
+    if (!terminal.exited) this.kill(terminal.pty, () => terminal.exited);
     terminal.port.close();
+  }
+
+  /**
+   * Hangs up on a shell (SIGHUP, as closing a Terminal.app window does) and closes the master side, then sends SIGKILL
+   * if it still hasn't exited after killAfterMs: a shell that ignores SIGHUP must not outlive its pane. The timer
+   * doesn't hold the app open.
+   */
+  private kill(pty: PtyProcess, exited: () => boolean): void {
+    try {
+      pty.kill('SIGHUP');
+    } catch {}
+    try {
+      pty.destroy?.();
+    } catch {}
+    const timer = setTimeout(() => {
+      if (exited()) return;
+      try {
+        pty.kill('SIGKILL');
+      } catch {}
+    }, this.o.killAfterMs ?? KILL_AFTER_MS);
+    timer.unref?.();
   }
 }
 
