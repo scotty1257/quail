@@ -1035,19 +1035,56 @@ describe('the status bar', () => {
     expect(out).toMatch(/class="[^"]*mode-badge[^"]*"[^>]*>.*?>ask</);
   });
 
-  it('the auto switch is disabled while an approval waits', () => {
-    const bar = (approvalWaiting: boolean) =>
-      renderToStaticMarkup(
-        createElement(StatusBar, {
-          status: { mode: 'code', model: 'm', auto: false, planMode: false, busy: true },
-          approvalWaiting,
-          onToggleAuto: () => {},
-        }),
-      );
-    expect(bar(false)).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?>auto<\/span>/);
-    expect(bar(true)).toMatch(
-      /<button[^>]*aria-pressed="false"[^>]*(disabled=""|aria-disabled="true")[^>]*>.*?>auto<\/span>/,
+  const withAuto = (o: { auto: boolean; approvalWaiting?: boolean; onToggleAuto?: () => void }) =>
+    createElement(StatusBar, {
+      status: { mode: 'code', model: 'm', auto: o.auto, planMode: false, busy: true },
+      approvalWaiting: o.approvalWaiting,
+      onToggleAuto: o.onToggleAuto ?? (() => {}),
+    });
+
+  it('shows auto mode as a switch labelled "Auto-approve", on or off as the conversation is', () => {
+    for (const auto of [false, true]) {
+      const out = renderToStaticMarkup(withAuto({ auto }));
+      const id =
+        /<label for="([^"]+)" class="[^"]*\bastryx-switch-label\b[^"]*"><span[^>]*>Auto-approve<\/span><\/label>/.exec(
+          out,
+        )?.[1];
+      expect(id, out).toBeTruthy();
+      const input = new RegExp(`<input id="${id}" type="checkbox" role="switch"[^>]*>`).exec(out)?.[0] ?? '';
+      expect(input).toBeTruthy();
+      expect(input.includes('checked=""'), String(auto)).toBe(auto);
+      // The bare word is gone: what it does is in the label, and the switch looks pressable.
+      expect(out).not.toMatch(/>auto</);
+      expect(out).toContain('class="astryx-switch-field auto-switch"');
+      expect(out).toContain('Approve edits and commands without asking');
+    }
+  });
+
+  it('turns auto mode on and off through the page, which asks the engine', () => {
+    let toggles = 0;
+    type Node = { type: unknown; props: Record<string, unknown> };
+    /** The elements a tree holds, the status line's own parts drawn (they hold no state), Astryx's left as they are. */
+    const nodes = (node: unknown): Node[] => {
+      if (Array.isArray(node)) return node.flatMap(nodes);
+      if (!node || typeof node !== 'object' || !('props' in node)) return [];
+      const el = node as Node;
+      const drawn = typeof el.type === 'function' && ['StatusBar', 'AutoSwitch'].includes(el.type.name);
+      return [el, ...nodes(drawn ? (el.type as (p: unknown) => unknown)(el.props) : el.props.children)];
+    };
+    const toggle = nodes(withAuto({ auto: false, onToggleAuto: () => toggles++ })).find(
+      (n) => n.props.label === 'Auto-approve',
     );
+    if (!toggle) throw new Error('no Auto-approve switch');
+    (toggle.props.onChange as (on: boolean) => void)(true);
+    expect(toggles).toBe(1);
+  });
+
+  it('keeps the auto switch off while an approval waits, and says why', () => {
+    const free = renderToStaticMarkup(withAuto({ auto: false }));
+    const waiting = renderToStaticMarkup(withAuto({ auto: false, approvalWaiting: true }));
+    expect(free).not.toMatch(/role="switch"[^>]*aria-disabled="true"/);
+    expect(waiting).toMatch(/role="switch"[^>]*aria-disabled="true"/);
+    expect(waiting).toContain('Answer the waiting approval first');
   });
 });
 

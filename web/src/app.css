@@ -4332,6 +4332,15 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/*
+ * Auto mode in the status line: "Auto-approve", then Covey's pixel switch. The label is in the muted type of the
+ * line's other words, so it reads as a setting beside the chips rather than as a heading; the switch shows the state.
+ */
+.auto-switch .astryx-switch-label {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-normal);
+}
+
 /* -- The model picker: the button in home's footer, and the dialog it and the status line's model button open. -- */
 
 /* The weight of the Mode and Project pickers beside it. */

@@ -1,6 +1,8 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ReactNode } from 'react';
 import { modelName } from '../modelname';
 import { modelTip, rememberedModels } from '../modelpicker';
@@ -8,7 +10,7 @@ import type { StatusLine } from '../store';
 
 /**
  * The line under the composer, as in the terminal: mode, model, auto and plan mode. How full the context is has its
- * own meter beside the egg (ContextMeter).
+ * own meter before Send (ContextMeter).
  */
 export function StatusBar({
   status,
@@ -46,20 +48,37 @@ export function StatusBar({
         </Text>
       )}
       {onToggleAuto ? (
-        <Button
-          className={status.auto ? 'flag auto on' : 'flag auto'}
-          variant={status.auto ? 'secondary' : 'ghost'}
-          size="sm"
-          label="auto"
-          aria-pressed={status.auto}
-          isDisabled={approvalWaiting}
-          tooltip={approvalWaiting ? 'Answer the waiting approval first' : 'Approve edits and commands without asking'}
-          onClick={onToggleAuto}
-        />
+        <AutoSwitch on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
       ) : (
         status.auto && <Badge variant="neutral" label="auto" />
       )}
       {status.planMode && <Badge variant="neutral" label="plan" />}
     </div>
+  );
+}
+
+/**
+ * Auto mode as Covey's pixel switch, labelled with what it does: the terminal's shift+tab. The switch shows the
+ * engine's state, so a press asks the engine and the switch moves when its answer comes back. While an approval waits
+ * it is off and says why: switching auto on then would answer that card by the back door.
+ */
+function AutoSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; onToggle: () => void }): ReactNode {
+  const toggle = (
+    <Switch
+      className="auto-switch"
+      label="Auto-approve"
+      labelPosition="start"
+      size="sm"
+      value={on}
+      isDisabled={waiting}
+      disabledMessage="Answer the waiting approval first"
+      onChange={onToggle}
+    />
+  );
+  if (waiting) return toggle;
+  return (
+    <Tooltip content="Approve edits and commands without asking" hasHoverIndication={false}>
+      {toggle}
+    </Tooltip>
   );
 }

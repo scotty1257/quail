@@ -118,7 +118,8 @@ describe('a work conversation in the page', () => {
     const status = { mode: 'work' as const, model: 'm', auto: false, planMode: false, busy: false };
     const line = html(createElement(StatusBar, { status, onToggleAuto: () => {} }));
     expect(line).toMatch(/class="[^"]*mode-badge[^"]*"[^>]*>(<[^>]*>)*work</);
-    expect(line).toContain('aria-pressed="false"');
+    expect(line).toMatch(/<input[^>]*type="checkbox" role="switch"/);
+    expect(line).toContain('>Auto-approve<');
   });
 
   it('names the mode on its row on the Conversations page', () => {

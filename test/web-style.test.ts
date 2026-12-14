@@ -1136,6 +1136,11 @@ describe('the browser stylesheet', () => {
     expect(themeValue('quail-switch')).toBe('140ms');
   });
 
+  it("labels the status line's auto switch in the muted type of the line's other words", () => {
+    expect(declared('.auto-switch .astryx-switch-label', 'color')).toBe('var(--color-text-secondary)');
+    expect(declared('.auto-switch .astryx-switch-label', 'font-weight')).toBe('var(--font-weight-normal)');
+  });
+
   it('shows an off switch by its thumb: 3:1 against its track and the page around it, in both themes', () => {
     // The off track is Covey's line, which is 1.4:1 on the surface: too faint to show the control on its own.
     expect(declared('.astryx-switch:not([data-checked]) .astryx-switch-thumb', 'background-color')).toBe(
