@@ -7,7 +7,7 @@ import { HELP } from './cli/help';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
 import { setLinks } from './links';
-import { setAccent, theme } from './style';
+import { theme } from './style';
 
 /** quail's entry point: parse the arguments once, load the config, then run a subcommand or a session. */
 async function main() {
@@ -38,7 +38,6 @@ function startupConfig({ sub, values }: CliArgs): Config {
     if (sub !== 'doctor') fail((e as Error).message);
     config = { ...structuredClone(DEFAULTS), configError: (e as Error).message };
   }
-  setAccent(config.theme.accent, config.theme.accent2);
   setLinks(config.ui.links);
 
   const tui =

@@ -212,9 +212,8 @@ describe("a setting's row while it has something to show", () => {
 describe("a text setting's width", () => {
   const width = (key: string, label: string) => textFieldWidth({ key, label });
 
-  it('is a middle width for a short value: a model id, a name, a colour', () => {
+  it('is a middle width for a short value: a model id, a name', () => {
     expect(width('models.code', 'Code model')).toBe('middle');
-    expect(width('theme.accent', 'Accent colour')).toBe('middle');
     expect(width('voice.name', 'Voice name')).toBe('middle');
     expect(width('userName', 'Your name')).toBe('middle');
     expect(width('location', 'Weather location')).toBe('middle');

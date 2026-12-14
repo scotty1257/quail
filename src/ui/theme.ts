@@ -8,11 +8,11 @@ import type { Risk } from '../tools/registry';
  * The UI's styles, built on the shared palette in src/style.ts: risk colours, tool verbs and the spinner. Code outside
  * src/ui imports src/style.ts instead; the palette is re-exported here so UI modules keep one import.
  */
-export { look, setAccent, theme } from '../style';
+export { look, theme } from '../style';
 
 const LIGHT_RISK = RISK.light;
 
-/** Switch the palette and the risk colours to their light versions (call before setAccent). */
+/** Switch the palette and the risk colours to their light versions (the light palette is complete). */
 export function applyLightPalette() {
   applyLightStyle();
   Object.assign(riskColor, LIGHT_RISK);

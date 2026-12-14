@@ -3,7 +3,7 @@ import { render } from 'ink';
 import pkg from '../package.json';
 import type { Session } from './agent/session';
 import { fail } from './cli/fail';
-import { type Config, DEFAULTS, keepAlive, type Mode, requestCtx } from './config';
+import { type Config, keepAlive, type Mode, requestCtx } from './config';
 import { loadedModels, warmup } from './llm/client';
 import { backfillEmbeddings } from './memory';
 import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from './settings';
@@ -12,7 +12,7 @@ import type { FrontEnd } from './startup';
 import { App } from './ui/app';
 import { inkOptions } from './ui/inkoptions';
 import { captureMouse, setMouseReporting } from './ui/mouse';
-import { applyLightPalette, setAccent, theme } from './ui/theme';
+import { applyLightPalette, theme } from './ui/theme';
 import { shouldOfferTrust } from './ui/trustpicker';
 import { openInBrowser, TermViewer } from './web/termviewer';
 import type { Worktree } from './worktree';
@@ -88,10 +88,6 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
         : (fromColorFgBg(process.env.COLORFGBG) ?? (await queryBackground(process.stdin, process.stdout)));
     if (bg === 'light') {
       applyLightPalette();
-      setAccent(
-        config.theme.accent === DEFAULTS.theme.accent ? undefined : config.theme.accent,
-        config.theme.accent2 === DEFAULTS.theme.accent2 ? undefined : config.theme.accent2,
-      );
     }
   }
   const fullscreen = interactive && !o.inline && config.ui.fullscreen && !!process.stdout.isTTY;

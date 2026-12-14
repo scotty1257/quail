@@ -25,6 +25,10 @@ function tempFile(text?: string): string {
 }
 
 describe('CONFIG_FIELDS', () => {
+  it('has no accent settings', () => {
+    expect(CONFIG_FIELDS.filter((f) => f.key.startsWith('theme.'))).toEqual([]);
+  });
+
   it('has a default in DEFAULTS of the kind the field declares', () => {
     for (const f of CONFIG_FIELDS) {
       const value = fieldValue(DEFAULTS, f);
@@ -61,13 +65,6 @@ describe('parseFieldInput', () => {
   });
   it('rejects text that is not a number', () => {
     expect(parseFieldInput(field('maxSteps'), 'lots')).toEqual({ ok: false, error: expect.any(String) });
-  });
-  it('rejects a colour that is not a six digit hex colour', () => {
-    expect(parseFieldInput(field('theme.accent'), 'purple')).toEqual({
-      ok: false,
-      error: 'Use a colour like #b794f6.',
-    });
-    expect(parseFieldInput(field('theme.accent'), '#B794F6')).toEqual({ ok: true, value: '#B794F6' });
   });
   it('rejects an empty model name', () => {
     expect(parseFieldInput(field('models.code'), '  ')).toEqual({

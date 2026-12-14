@@ -97,7 +97,6 @@ export interface Config {
     /** quail web: the port it listens on. */
     port: number;
   };
-  theme: { accent: string; accent2: string };
   /**
    * fullscreen: draw in the terminal's alternate screen with a scrollable transcript.
    * mouse: in fullscreen, also scroll the transcript with the mouse wheel (then hold Option/Shift to select text).
@@ -296,7 +295,6 @@ export const DEFAULTS: Config = {
   reasoning: { replay: { default: 'drop' } },
   location: '',
   web: { provider: 'auto', searxngUrl: '', origin: '', port: 4318 },
-  theme: { accent: '#b794f6', accent2: '#e879f9' },
   ui: {
     fullscreen: true,
     mouse: false,
@@ -581,10 +579,6 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [memory]
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
 # remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
-
-[theme]
-# accent = "#b794f6"
-# accent2 = "#e879f9"
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback

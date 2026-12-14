@@ -13,14 +13,8 @@ export const theme: Palette = { ...DARK_PALETTE };
 /** Which palette is in use: art drawn in fixed colours (the header quail) picks its light or dark version. */
 export const look = { light: false };
 
-/** Switch to the light palette (call before setAccent so configured accents still win). */
+/** Switch to the light palette (the light palette is complete, so nothing is applied on top of it). */
 export function applyLightPalette() {
   look.light = true;
   Object.assign(theme, LIGHT_PALETTE);
-}
-
-/** Use the configured accent colours; an unset one keeps the palette's. */
-export function setAccent(accent?: string, accent2?: string) {
-  if (accent) theme.accent = accent;
-  if (accent2) theme.accent2 = accent2;
 }

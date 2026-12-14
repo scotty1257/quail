@@ -245,8 +245,6 @@ const WEB: Record<string, WebMapping> = {
   'config:voice.speak': notInBrowser('Reads answers aloud with macOS say.'),
   'config:voice.name': notInBrowser('A macOS say voice.'),
   'config:voice.rate': notInBrowser('The macOS say speaking rate.'),
-  'config:theme.accent': notInBrowser(TERMINAL_LOOK),
-  'config:theme.accent2': notInBrowser(TERMINAL_LOOK),
   'config:ui.background': notInBrowser(TERMINAL_LOOK),
   'config:ui.fullscreen': notInBrowser(TERMINAL_LOOK),
   'config:ui.mouse': notInBrowser(TERMINAL_LOOK),

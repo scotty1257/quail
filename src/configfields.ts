@@ -313,22 +313,6 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
-    key: 'theme.accent',
-    section: 'Interface',
-    label: 'Accent colour',
-    help: 'The main highlight colour, as #rrggbb.',
-    kind: 'text',
-    applies: 'now',
-  },
-  {
-    key: 'theme.accent2',
-    section: 'Interface',
-    label: 'Second accent colour',
-    help: 'The second highlight colour, as #rrggbb.',
-    kind: 'text',
-    applies: 'now',
-  },
-  {
     key: 'voice.speak',
     section: 'Voice',
     label: 'Read answers aloud',
@@ -542,9 +526,6 @@ function numberError(field: ConfigField, value: TomlScalar): string | undefined 
 
 function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (typeof value !== 'string') return 'Use text.';
-  if ((field.key === 'theme.accent' || field.key === 'theme.accent2') && !/^#[0-9a-fA-F]{6}$/.test(value)) {
-    return 'Use a colour like #b794f6.';
-  }
   if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
     return 'Name a model, such as local/ornith-35b-gguf.';
   if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';

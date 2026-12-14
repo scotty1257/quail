@@ -757,32 +757,6 @@
     }
   },
   {
-    "id": "config:theme.accent",
-    "kind": "config",
-    "label": "theme.accent",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "not-in-browser",
-      "reason": "How the terminal draws quail; the browser has its own look."
-    }
-  },
-  {
-    "id": "config:theme.accent2",
-    "kind": "config",
-    "label": "theme.accent2",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": "",
-    "web": {
-      "status": "not-in-browser",
-      "reason": "How the terminal draws quail; the browser has its own look."
-    }
-  },
-  {
     "id": "config:think.ask",
     "kind": "config",
     "label": "think.ask",

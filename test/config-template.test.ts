@@ -17,6 +17,14 @@ describe('CONFIG_TEMPLATE', () => {
   });
 });
 
+describe('the Covey look', () => {
+  // Covey is the one look: a set accent would bring the old purple back.
+  it('has no accent settings in the template', () => {
+    expect(CONFIG_TEMPLATE).not.toMatch(/^\[theme\]/m);
+    expect(CONFIG_TEMPLATE).not.toMatch(/^#?\s*accent2? =/m);
+  });
+});
+
 describe('the default models', () => {
   // One llama-server holds one model: every role on it means nothing swaps, and escalation to heavy is a no-op.
   it('all run on the local llama-server, with semantic memory off', () => {

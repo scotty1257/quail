@@ -109,8 +109,6 @@ Classifications:
 | config:startOllama | config | startOllama |  |
 | config:telemetry | config | telemetry |  |
 | config:telemetryDays | config | telemetryDays |  |
-| config:theme.accent | config | theme.accent |  |
-| config:theme.accent2 | config | theme.accent2 |  |
 | config:think.ask | config | think.ask |  |
 | config:think.chat | config | think.chat |  |
 | config:think.code | config | think.code |  |
@@ -473,8 +471,6 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:local.start | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | config:sandbox | config | The macOS sandbox (sandbox-exec); the cloud engine is its own container. |
 | config:startOllama | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
-| config:theme.accent | config | How the terminal draws quail; the browser has its own look. |
-| config:theme.accent2 | config | How the terminal draws quail; the browser has its own look. |
 | config:ui.background | config | How the terminal draws quail; the browser has its own look. |
 | config:ui.fullscreen | config | How the terminal draws quail; the browser has its own look. |
 | config:ui.links | config | How the terminal draws quail; the browser has its own look. |
