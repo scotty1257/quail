@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { duration } from '../src/ui/components';
+import { duration as fromDuration } from '../src/util/duration';
+import { duration as fromFormat } from '../src/util/format';
 
 describe('duration', () => {
   it('shows seconds, minutes and hours', () => {
     expect(duration(9.44)).toBe('9.4s');
     expect(duration(75)).toBe('1m 15s');
     expect(duration(3725)).toBe('1h 02m');
+  });
+
+  it('is one function whether the terminal or the web imports it', () => {
+    expect(fromFormat).toBe(fromDuration);
+    expect(duration).toBe(fromDuration);
+  });
+
+  it('lives in a file that imports nothing from node:, so the browser bundle can take it', () => {
+    const source = readFileSync(join(__dirname, '..', 'src', 'util', 'duration.ts'), 'utf8');
+    expect(source).not.toMatch(/from\s+['"]node:/);
+    expect(source).not.toMatch(/\bimport\b/);
   });
 });
 
@@ -27,7 +40,7 @@ describe('historyMatch', () => {
   });
 });
 
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendHistory, loadHistory } from '../src/ui/history';
