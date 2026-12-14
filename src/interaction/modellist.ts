@@ -172,7 +172,9 @@ async function openRouterChoices(fetchImpl?: typeof fetch): Promise<ModelChoice[
     const id = `openrouter/${m.id}`;
     const detail = joined([ctx(m.contextLength), m.vision && 'vision', !m.tools && 'chat only (no tools)']);
     const cost = costOf(m.promptPrice, m.completionPrice);
-    return withDetail({ id, label: id, lab: labOf(id), location: 'remote', cost }, detail);
+    // parseCatalog gives a model with no name its id, which is no name to show.
+    const name = m.name && m.name !== m.id ? { name: m.name } : {};
+    return withDetail({ id, label: id, ...name, lab: labOf(id), location: 'remote', cost }, detail);
   });
 }
 

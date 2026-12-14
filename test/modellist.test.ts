@@ -144,6 +144,17 @@ describe('listModelChoices', () => {
     expect(filterModels(models, { location: 'remote' })).toHaveLength(3);
   });
 
+  it("passes on a catalogue's own name for a model, and none when the catalogue gives only the id", async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const named = { data: [{ ...CATALOGUE.data[0], name: 'Anthropic: Claude Sonnet 5' }, CATALOGUE.data[1]] };
+    const fetchImpl = (async () => new Response(JSON.stringify(named), { status: 200 })) as typeof fetch;
+    const { models } = await listModelChoices(cloudConfig(), { fetchImpl });
+    expect(models.find((m) => m.id === 'openrouter/anthropic/claude-sonnet-5')?.name).toBe(
+      'Anthropic: Claude Sonnet 5',
+    );
+    expect(models.find((m) => m.id === 'openrouter/qwen/qwen3-coder:free')).not.toHaveProperty('name');
+  });
+
   it('lists only remote models on an engine with no folder and no Ollama (the cloud one)', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
     const { models, local } = await listModelChoices(cloudConfig(), { fetchImpl: catalogueFetch().fetchImpl });

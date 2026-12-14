@@ -20,6 +20,11 @@ export interface ModelChoice {
   id: string;
   /** What a list shows for it. */
   label: string;
+  /**
+   * The provider's own name for it, when its catalogue gives one (OpenRouter's `Anthropic: Claude Sonnet 4.5`).
+   * quail web shows it in place of a name read from the id.
+   */
+  name?: string;
   /** The maker, lowercased (`qwen`, `google`, `anthropic`); `unknown` when the id and the file name don't say. */
   lab: string;
   location: ModelLocation;
