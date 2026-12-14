@@ -129,6 +129,22 @@ describe('the approval card', () => {
     expect(key(' ')).toBeUndefined();
   });
 
+  it('never allows on Ctrl or Cmd+Enter while the Edit or the note form is open', () => {
+    // Opening Edit means the owner wants a different command; opening the note means they decline with words.
+    // Either way the original command must not run from the window's keys, and Escape stays the form's.
+    const block = approval();
+    const press = (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean }, open?: 'edit' | 'feedback') =>
+      approvalKey({ key, ctrlKey: false, metaKey: false, ...mods }, block, open);
+    for (const open of ['edit', 'feedback'] as const) {
+      expect(press('Enter', { ctrlKey: true }, open), `Ctrl+Enter, ${open} open`).toBeUndefined();
+      expect(press('Enter', { metaKey: true }, open), `Cmd+Enter, ${open} open`).toBeUndefined();
+      expect(press('Escape', {}, open), `Escape, ${open} open`).toBeUndefined();
+    }
+    // With no form open, Ctrl+Enter still allows.
+    expect(press('Enter', { ctrlKey: true })).toBe('yes');
+    expect(press('Enter', { metaKey: true }, undefined)).toBe('yes');
+  });
+
   it('leaves Escape to a map that has the focus, and to a field with text in it', () => {
     const block = approval();
     /** A stand-in for a DOM element: its tag, its value, and whether it sits inside one matching a selector. */

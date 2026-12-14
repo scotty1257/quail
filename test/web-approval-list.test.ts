@@ -249,6 +249,28 @@ describe('the window’s keys and the list’s', () => {
 });
 
 describe('answers that need words', () => {
+  it('never allow on Ctrl or Cmd+Enter while the Edit or the note form is open; with none open, it allows once', async () => {
+    for (const label of ['Edit the command first', 'No, tell Quail what to do instead']) {
+      const p = await page(approval());
+      await p.click(p.option(label));
+      const field = p.container.querySelector('textarea');
+      if (!field) throw new Error(`no form for ${label}`);
+      for (const at of [field, p.composer]) {
+        await p.key(at, 'Enter', { ctrlKey: true });
+        await p.key(at, 'Enter', { metaKey: true });
+      }
+      expect(p.answers, label).toEqual([]);
+      expect(p.folding(), label).toBeNull();
+      // Back to the answers, Ctrl+Enter allows once again.
+      const back = p.container.querySelectorAll('button').find((b) => b.textContent === 'Back');
+      if (!back) throw new Error('no Back button');
+      await p.click(back);
+      await p.key(p.composer, 'Enter', { ctrlKey: true });
+      await p.key(p.composer, 'Enter', { ctrlKey: true });
+      expect(p.answers, label).toEqual(['yes']);
+    }
+  });
+
   it('open the Edit form without answering, blinking or folding, and send once when it is submitted', async () => {
     const p = await page(approval());
     await p.tabIn();

@@ -102,8 +102,7 @@ export function ApprovalCard({
   useEffect(() => {
     if (!autoFocus || !waiting) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && open) return;
-      const answer = approvalKey(e, block);
+      const answer = approvalKey(e, block, open);
       if (!answer) return;
       // Taken here, in the capture phase, the key never reaches the list's own keydown as well.
       e.preventDefault();

@@ -72,13 +72,16 @@ function escapeIsTaken(target: unknown): boolean {
 /**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
  * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
- * (escapeIsTaken). Undefined when the key does nothing.
+ * (escapeIsTaken). With the Edit or the note form `open` no key answers: the owner has chosen to change the command
+ * or to decline with words, so Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined
+ * when the key does nothing.
  */
 export function approvalKey(
   e: { key: string; ctrlKey: boolean; metaKey: boolean; target?: unknown },
   block: Approval,
+  open?: 'edit' | 'feedback',
 ): 'yes' | 'no' | undefined {
-  if (block.answer !== undefined) return undefined;
+  if (block.answer !== undefined || open !== undefined) return undefined;
   if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && block.choices.includes('yes')) return 'yes';
   return undefined;

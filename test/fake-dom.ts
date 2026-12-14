@@ -227,13 +227,21 @@ export class FakeNode {
     return this.getRootNode().nodeType === DOCUMENT_NODE;
   }
   /**
-   * Whether this element matches a selector list of simple compounds: a tag, `*`, `.class`, `#id`, `[attr]` and
-   * `[attr="value"]`. A combinator or pseudo-class is an error, so a test never passes on a selector it misread.
+   * Whether this element matches a selector list of simple compounds: a tag, `*`, `.class`, `#id`, `[attr]`,
+   * `[attr="value"]`, and `:not(…)` of one such compound (Astryx asks `[contenteditable]:not([contenteditable="false"])`
+   * of the target of every key). Any other combinator or pseudo-class is an error, so a test never passes on a
+   * selector it misread.
    */
   matches(selectors: string): boolean {
     if (this.nodeType !== ELEMENT_NODE) return false;
     return selectors.split(',').some((compound) => {
-      const parts = compound.trim().match(/^([a-zA-Z*][\w-]*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/);
+      const negated: string[] = [];
+      const positive = compound.trim().replace(/:not\(([^()]*)\)/g, (_, inner: string) => {
+        negated.push(inner);
+        return '';
+      });
+      if (negated.some((inner) => this.matches(inner))) return false;
+      const parts = positive.match(/^([a-zA-Z*][\w-]*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/);
       if (!parts) throw new Error(`the fake document cannot match the selector: ${compound}`);
       const [, tag, rest] = parts;
       if (tag && tag !== '*' && tag.toUpperCase() !== this.nodeName.toUpperCase()) return false;
@@ -302,6 +310,11 @@ export class FakeWindow {
 
 export class FakeDocument extends FakeNode {
   activeElement: FakeNode | null = null;
+  /**
+   * Says the document has input events, as every browser does. Without it React falls back to its old-IE polyfill,
+   * which watches the last focused field and fails on a key pressed after that field has gone (a form closed by Back).
+   */
+  oninput = null;
   readonly documentElement: FakeNode;
   readonly body: FakeNode;
   constructor(readonly defaultView: FakeWindow) {
