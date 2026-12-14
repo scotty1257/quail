@@ -90,7 +90,15 @@ ffmpeg works as the recorder too. The first time, macOS asks to let your termina
 
 To attach an image, drag it into the terminal, paste its path, or copy the image itself and press `ctrl+v` (macOS). This needs a model with vision, such as qwen3.5 or nemotron.
 
-`/say` reads answers aloud with macOS `say` (code blocks are skipped; `esc` or `/say stop` silences it). Set `speak = true`, a voice `name` and a `rate` under `[voice]` to keep it on.
+`/say` reads answers aloud with [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), a neural voice made on your machine (code blocks are skipped; `esc` or `/say stop` silences it). Set `speak = true` under `[voice]` to keep it on. Get the voice once (about 186 MB) and install sox so each sentence plays as soon as it is made (without sox quail uses `afplay`):
+
+```sh
+mkdir -p ~/.local/share/quail/voice && curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 | tar -xj -C ~/.local/share/quail/voice
+```
+
+Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]`: `engine` (`kokoro` | `say`), `name` (Kokoro: `af_*`/`am_*` American, `bf_*`/`bm_*` British, default `af_heart`, and a wrong name lists them all; with `say`, a `say -v '?'` voice), `rate` (Kokoro: a speed, 0.5–2, 1 is normal; `say`: words per minute), `ttsModel` (the Kokoro folder; empty uses the path above) and `threads` (CPU threads for Kokoro, 4; try 2 on a small shared CPU). `QUAIL_VOICE_DIR` moves the voice folder for both models.
+
+**Talking in the Quail app and quail web.** When the engine can both transcribe (the whisper model above) and speak (Kokoro), the message box shows a mic button and a Talk switch. Mic: tap to record, tap again or press Enter to put the words at the cursor, Esc to cancel. Talk: quail listens until you stop speaking, sends what you said, reads the answer aloud with the mic closed, then listens again; Esc or a tap on "Speaking" stops it, an approval pauses it, and it turns off after two minutes of silence. Answers to spoken messages are written for listening: short sentences, no tables or code unless you ask. Settings ▸ Voice ▸ Read answers aloud speaks every finished answer on that device. The audio goes only to your quail engine, which transcribes and speaks on its own machine (your Mac, or the quail web container, which has both models built in). `quail web` logs at startup whether voice is on and, if not, what is missing; `[voice] input = false` turns the controls off.
 
 **Keys:**
 - `enter` sends.

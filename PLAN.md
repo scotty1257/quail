@@ -506,6 +506,17 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   A pane in the Quail app and quail web; a loopback viewer window from the terminal. Spec and plan:
   docs/superpowers/specs/2026-12-13-3d-viewer-design.md, docs/superpowers/plans/2026-12-13-3d-viewer.md.
 - [ ] Retire the SwiftUI app (the plan's Task 15) once the owner says Quail.app has replaced it.
+- [ ] **Talking to quail** (2026-12-14, owner request). Voice in the terminal, the Quail app and quail web: a mic
+  button, a hands-free Talk mode, and answers read aloud by Kokoro-82M (a neural voice) instead of `say`. Speech is
+  turned into text by whisper.cpp on the engine, Mac or Fly container. Spec: docs/superpowers/specs/2026-12-14-voice-design.md.
+  1. [x] A whisper model that is really a saved download error is refused, and doctor warns (fd41222).
+  2. [x] Kokoro in the engine and the terminal's `/say` (sherpa-onnx-node 1.13.8: 2.x drops words outside the lexicon).
+  3. [x] Protocol 1.5 `voice` intents; the host's `say` hook removed; replies to spoken messages written for listening. Speech chunks are ≤ 200 characters (300 overflowed a frame); the client halves a refused chunk.
+  4. [x] Browser client: mic button, player, Talk mode, Read answers aloud, CSP (hidden until the engine offers `voice`).
+  5. [x] Quail app: microphone permission and entitlement (prompt not yet seen in a packaged app).
+  6. [x] Fly image: whisper-cli and both models baked in (not yet built: no Docker on the Mac; check on deploy).
+  7. [ ] Tried for real: the mic and Talk in Quail.app (the microphone prompt; whisper-cli and sherpa-onnx-node found
+     by the packaged engine) and on https://quail.fly after a deploy (RTF on shared-cpu-2x).
 
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something
