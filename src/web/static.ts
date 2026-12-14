@@ -1,10 +1,15 @@
 import { realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 
-/** The page may load only its own scripts, styles and connections, and nothing may frame it. */
+/**
+ * The page may load only its own scripts, styles and connections, and nothing may frame it. worker-src names the
+ * microphone's AudioWorklet module (/voice-worklet.js) explicitly; speech is played by decoding its bytes into an
+ * AudioContext, so no media-src (blob:) is needed. The Quail app serves the client with these same headers
+ * (electron/scheme.ts).
+ */
 export const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Strict-Transport-Security': 'max-age=31536000',

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
 import { Connection, type MethodParams, type WebSocketLike } from '../web/src/connection';
+import type { OpenMic } from '../web/src/voice/capture';
 import { APPEND_BYTES, ClipUploader, type VoiceRequest } from '../web/src/voice/clip';
 import { voiceErrorText } from '../web/src/voice/errors';
+import { listen } from '../web/src/voice/listen';
 import { SpeechQueue, type SpeechSink, synthesizer } from '../web/src/voice/player';
 import { READ_ALOUD_KEY, readReadAloud } from '../web/src/voice/readaloud';
 import { finalAnswer, TALK_IDLE_MS, TALK_OFF, type TalkEvent, type TalkState, talkStep } from '../web/src/voice/talk';
@@ -420,5 +422,63 @@ describe('what the connection knows the engine offers', () => {
   it('lets a message say it was spoken', () => {
     const params: MethodParams<'turn.submit'> = { sessionId: 's1', text: 'hi', spoken: true };
     expect(params.spoken).toBe(true);
+  });
+});
+
+describe('listening through a microphone', () => {
+  /** A fake mic at 48 kHz: the test feeds frames through `say`. */
+  function fakeMic() {
+    let feed: ((s: Float32Array) => void) | undefined;
+    const state = { closed: false };
+    const open: OpenMic = async (onFrame) => {
+      feed = onFrame;
+      return { rate: 48_000, close: () => (state.closed = true) };
+    };
+    const say = (ms: number, loud: boolean) => {
+      for (let t = 0; t < ms; t += 40) {
+        const f = Float32Array.from({ length: 1920 }, (_, i) => (loud ? 0.3 : 0.001) * Math.sin(i / 7));
+        feed?.(f);
+      }
+    };
+    return { open, say, state };
+  }
+
+  it('hears the end of speech, then finishes with the words and closes the mic', async () => {
+    const engine = new FakeVoiceEngine();
+    const mic = fakeMic();
+    const heard: string[] = [];
+    const levels: number[] = [];
+    const listening = await listen(
+      asRequest(engine),
+      { onSpeech: (e) => heard.push(e), onLevel: (l) => levels.push(l) },
+      { open: mic.open, detector: { noSpeechMs: 8000 } },
+    );
+    mic.say(400, false);
+    mic.say(1000, true);
+    mic.say(1000, false);
+    expect(heard).toEqual(['start', 'end']);
+    expect(Math.max(...levels)).toBeGreaterThan(0.5);
+    expect(await listening.finish()).toBe('hello quail');
+    expect(mic.state.closed).toBe(true);
+    expect(engine.lastClip?.samples.length).toBeCloseTo(2.4 * 16_000, -2);
+  });
+
+  it('starts no clip when the microphone is refused', async () => {
+    const engine = new FakeVoiceEngine();
+    const refused: OpenMic = async () => {
+      throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+    };
+    await expect(listen(asRequest(engine), {}, { open: refused })).rejects.toThrow('Permission denied');
+    expect(engine.calls).toEqual([]);
+  });
+
+  it('cancel closes the mic and drops the clip', async () => {
+    const engine = new FakeVoiceEngine();
+    const mic = fakeMic();
+    const listening = await listen(asRequest(engine), {}, { open: mic.open });
+    mic.say(1000, true);
+    await listening.cancel();
+    expect(mic.state.closed).toBe(true);
+    expect(engine.methods()).toEqual(['voice.transcribe.start', 'voice.transcribe.cancel']);
   });
 });

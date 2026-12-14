@@ -296,7 +296,7 @@ describe('quail web', () => {
 
   it('every response has the CSP header', async () => {
     const csp =
-      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'";
     for (const res of [
       await get('/'),
       await get('/healthz'),

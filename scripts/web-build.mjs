@@ -11,11 +11,16 @@ const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Laye
  * part and scene, but not src/model3d/read, the file readers) from the engine (test/web-build.test.ts holds it to
  * that), so it bundles for the browser with no Node built-ins. It also bundles Astryx: its stylesheets are inlined
  * into app.css. quail's fonts are not bundled: web/src/fonts.css names them by their served paths (/fonts/…), which
- * stay as written (`external`), and copyWebStatic copies the files there.
+ * stay as written (`external`), and copyWebStatic copies the files there. The microphone's AudioWorklet
+ * (web/src/voice/worklet.ts → voice-worklet.js) is a third entry, because a worklet is loaded as a module by path.
  */
 export function webBuildOptions(outdir) {
   return {
-    entryPoints: { app: 'web/src/main.tsx', viewer: 'web/src/viewer-page.tsx' },
+    entryPoints: {
+      app: 'web/src/main.tsx',
+      viewer: 'web/src/viewer-page.tsx',
+      'voice-worklet': 'web/src/voice/worklet.ts',
+    },
     outdir,
     bundle: true,
     platform: 'browser',

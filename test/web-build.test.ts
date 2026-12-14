@@ -57,6 +57,12 @@ describe('the browser client', () => {
     expect(names).toEqual(expect.arrayContaining(['viewer.js', 'viewer.css']));
     const viewer = result.outputFiles?.find((f) => f.path.endsWith('/viewer.js'))?.text ?? '';
     expect(viewer.includes('jitless'), "the viewer page's code carries zod's eval probe").toBe(false);
+    // The microphone's AudioWorklet is a module of its own, loaded by path from the page's origin: it must stand
+    // alone, with nothing imported, since a worklet's scope has no page around it.
+    expect(names).toEqual(expect.arrayContaining(['voice-worklet.js']));
+    const worklet = result.outputFiles?.find((f) => f.path.endsWith('/voice-worklet.js'))?.text ?? '';
+    expect(worklet).toContain('registerProcessor');
+    expect(worklet).not.toMatch(/\bimport\b|\brequire\(/);
   });
 
   it("keeps the terminal's viewer page to its own files, with no inline script or style", () => {
