@@ -74,6 +74,21 @@ describe('the home page', () => {
     expect(footer).not.toContain('Project');
   });
 
+  it('draws the Model button and the Mode and Project pickers as the choices under the composer', () => {
+    renderToStaticMarkup(
+      createElement(HomePage, {
+        request: (() => new Promise(() => {})) as never,
+        onStart: async () => {},
+        startMode: 'code',
+      }),
+    );
+    const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
+    // The Model button is a button; each picker's class is on the box that draws it, around the button inside.
+    expect(footer).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*aria-label="Model"/);
+    expect(footer.match(/<div[^>]*class="astryx-selector\b[^"]*\bcomposer-pick\b/g)).toHaveLength(2);
+    expect(footer).toContain('Project');
+  });
+
   it('puts the Model picker first in the footer, before Mode, and names no model until the list has loaded', () => {
     home();
     const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));

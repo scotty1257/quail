@@ -386,23 +386,26 @@ export function Composer({
         </ul>
       )}
       {menu !== 'none' && (
-        <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
-          <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
-            {suggestions.map((s, i) => (
-              <ListItem
-                key={s.label}
-                label={s.label}
-                description={s.hint && <Text type="supporting">{s.hint}</Text>}
-                className={i === selected ? 'menu-selected' : undefined}
-                onClick={() => {
-                  setText(s.value);
-                  setMenu('none');
-                  area.current?.focus();
-                }}
-              />
-            ))}
-          </List>
-        </Card>
+        // The menu's pixel corners would clip a shadow of its own, so the wrapper casts it.
+        <div className="menu-lift">
+          <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
+            <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
+              {suggestions.map((s, i) => (
+                <ListItem
+                  key={s.label}
+                  label={s.label}
+                  description={s.hint && <Text type="supporting">{s.hint}</Text>}
+                  className={i === selected ? 'menu-selected' : undefined}
+                  onClick={() => {
+                    setText(s.value);
+                    setMenu('none');
+                    area.current?.focus();
+                  }}
+                />
+              ))}
+            </List>
+          </Card>
+        </div>
       )}
       <ChatComposer
         value={text}

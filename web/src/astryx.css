@@ -189,6 +189,12 @@
   );
 
   /*
+   * A pixel-cornered menu or popover can't cast a box shadow, which its clip would cut, so the element around it casts
+   * this one: a drop shadow follows the stepped corners. The value is the Covey mockup's (screens.html's model picker).
+   */
+  --quail-popover-shadow: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28));
+
+  /*
    * Covey's motion: round things glide on the soft ease, pixel things move in whole steps (steps(n)), and under
    * Reduce Motion nothing moves. A glide takes --quail-glide, a pixel jump --quail-snap, a fade out --quail-fade-out.
    * A moment with a timing of its own adds a --quail-<moment> token here: a switch's thumb crosses in four steps, a
@@ -198,6 +204,8 @@
   --quail-glide: 280ms;
   --quail-snap: 150ms;
   --quail-fade-out: 160ms;
+  /* A menu or popover snaps open over --quail-snap and shut over this, both in three steps. */
+  --quail-menu-shut: 120ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
@@ -290,13 +298,15 @@
  * out by it, keeping the steps at the box's corners: the box paints the same shape, and a finger keeps the band. A
  * custom property resolves var() where it is declared, so these are declared on the controls themselves; on the theme
  * they would resolve once, with no insets. The 0px fallbacks are lengths, as calc() needs: a bare 0 would void the
- * whole clip. The pix-* classes take them too, and resolve to the plain corners where nothing writes the insets.
+ * whole clip. The pix-* classes take them too, and resolve to the plain corners where nothing writes the insets; so
+ * do the choices under the composer, whose Selectors are boxes with no band of their own.
  */
 .astryx-button,
 .astryx-segmented-control-item,
 .pix-l,
 .pix-m,
-.pix-s {
+.pix-s,
+.composer-pick {
   --quail-pix-l-hit: polygon(
     calc(var(--astryx-hit-inset-left, 0px) * -1) 6px,
     3px 6px,
@@ -400,14 +410,4 @@ samp {
 [data-astryx-scroll-anchoring="off"] {
   /* biome-ignore lint/complexity/noImportantStyles: Astryx's own rule is !important so an inline value can't undo it. */
   overflow-anchor: none !important;
-}
-
-/*
- * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
- * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
- * this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
- */
-.astryx-side-nav-item[data-selected] {
-  background-color: var(--color-overlay-pressed);
-  color: var(--color-text-primary);
 }

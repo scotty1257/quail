@@ -214,7 +214,16 @@ function unstoppedMotion(css: string): { moving: number; unstopped: string[] } {
 }
 
 /** Pixel controls that never take the focus themselves, and the part of them that does, which is ringed for them. */
-const FOCUSED_BY: Record<string, string> = { '.astryx-segmented-control': '.astryx-segmented-control-item' };
+const FOCUSED_BY: Record<string, string> = {
+  '.astryx-segmented-control': '.astryx-segmented-control-item',
+  '.menu': '.menu .astryx-list-item',
+};
+
+/**
+ * Pixel rows that never take the focus at all: the arrows move a highlight while the focus stays on the button that
+ * opened the list (a Selector names the highlighted row with aria-activedescendant), so the highlight is the mark.
+ */
+const MARKED_BY_HIGHLIGHT = ['.astryx-selector-option-row'];
 
 /** A rule body's declarations, as [property, value] pairs. */
 const decls = (body: string): [string, string][] =>
@@ -238,6 +247,18 @@ const PIXEL_SELECTORS: string[] = [
   '.astryx-segmented-control-item',
   '.astryx-checkbox-indicator',
   '.attachment-remove::before',
+  // The choices under the composer: home's Model, Mode and Project, and a conversation's model.
+  '.composer-pick',
+  // The selected row of the sidebar and of Settings' section list.
+  '.astryx-side-nav-item[data-selected]',
+  '.settings-nav-item[aria-current]',
+  // Menus and popovers, and the rows in them that the highlight moves between.
+  '.astryx-popover',
+  '.menu',
+  '.astryx-dropdown-menu-item',
+  '.astryx-selector-option-row',
+  '.menu .astryx-list-item',
+  '.model-rows .astryx-list-item',
 ];
 
 describe("the stylesheet tests' own readers", () => {
@@ -471,7 +492,7 @@ describe('the browser stylesheet', () => {
     }
     // The -hit corners are declared on the controls, not on the theme: a custom property resolves var() where it is
     // declared, so on the theme the insets would read as none.
-    const hosts = ['.astryx-button', '.astryx-segmented-control-item', '.pix-l', '.pix-m', '.pix-s'];
+    const hosts = ['.astryx-button', '.astryx-segmented-control-item', '.pix-l', '.pix-m', '.pix-s', '.composer-pick'];
     for (const size of ['l', 'm', 's']) {
       const name = `--quail-pix-${size}-hit`;
       expect(themeValue(name.slice(2)), `${name} is not on the theme`).toBeUndefined();
@@ -534,7 +555,16 @@ describe('the browser stylesheet', () => {
     expect(shared?.body).toMatch(/outline:\s*none/);
     // Every pixel control has the ring, on itself or on the part of it that takes the focus, named as a whole: 2px
     // wide, Astryx's own focus outline width (a literal length may not appear in app.css).
-    for (const selector of PIXEL_SELECTORS) {
+    // A Selector keeps the focus on its button and names the highlighted row with aria-activedescendant, so a row
+    // never holds the focus and its highlight is what the keyboard moves.
+    const selectorSource = readFileSync(
+      join(ROOT, 'node_modules/@astryxdesign/core/dist/Selector/Selector.js'),
+      'utf8',
+    );
+    expect(selectorSource).toMatch(
+      /"aria-activedescendant": [^,]*highlightedIndex >= 0 \? getItemId\(highlightedIndex\)/,
+    );
+    for (const selector of PIXEL_SELECTORS.filter((s) => !MARKED_BY_HIGHLIGHT.includes(s))) {
       const target = FOCUSED_BY[selector] ?? selector;
       if (target !== selector) expect(PIXEL_SELECTORS, `${selector} is focused by ${target}`).toContain(target);
       const focused = rules.filter((r) =>
@@ -619,6 +649,76 @@ describe('the browser stylesheet', () => {
     expect(motion).toContain('readThemeTiming(segment)');
   });
 
+  it('snaps menus open in three steps and shut in less', () => {
+    const core = (file: string) => readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist', file), 'utf8');
+    // Every menu and picker opens in a popover whose surface, the box that paints it, plays Astryx's entrance; the
+    // surface sits in a [popover] layer of the browser's own.
+    expect(core('Popover/usePopover.js')).toContain("themeProps('popover')");
+    expect(core('Layer/useLayer.js')).toContain("popover: lightDismiss ? 'auto' : 'manual'");
+    for (const host of ['Selector/Selector.js', 'DropdownMenu/DropdownMenu.js']) {
+      expect(core(host), host).toMatch(/xstyle: layerAnimations\[placement/);
+    }
+    // Open: that entrance in three whole steps over the snap.
+    expect(declared('.astryx-popover', 'animation-duration')).toBe('var(--quail-snap)');
+    expect(declared('.astryx-popover', 'animation-timing-function')).toBe('steps(3)');
+    // Shut: a closed layer leaves the page at once unless its closed state moves display, and Astryx then keeps it
+    // placed until what runs in it ends. Its surface steps out over the shut, which is shorter than the snap.
+    expect(core('Layer/useLayer.js')).toContain("behavior === 'allow-discrete'");
+    expect(themeValue('quail-menu-shut')).toBe('120ms');
+    const closed = (selector: string, property: string) => normalized(declaredAtTop(selector, property) ?? '');
+    expect(closed('[popover]:not(:popover-open):has(> .astryx-popover)', 'transition')).toBe(
+      'display var(--quail-menu-shut) allow-discrete, overlay var(--quail-menu-shut) allow-discrete',
+    );
+    expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'opacity')).toBe('0');
+    expect(closed('[popover]:not(:popover-open) > .astryx-popover', 'transition')).toBe(
+      'opacity var(--quail-menu-shut) steps(3)',
+    );
+  });
+
+  it("casts a menu's shadow from a wrapper, since its corners would clip a box shadow", () => {
+    // The drop shadow of Covey's mockup (screens.html's model picker), which follows the stepped corners.
+    expect(themeValue('quail-popover-shadow')).toBe('drop-shadow(0 14px 26px rgb(0 0 0 / 0.28))');
+    expect(declared('.astryx-popover', 'box-shadow')).toBe('none');
+    expect(declared('[popover]:has(> .astryx-popover)', 'filter')).toBe('var(--quail-popover-shadow)');
+    // The composer's command menu is a card of quail's own, edged by a hairline the corners would cut.
+    expect(declared('.menu', 'border')).toBe('0');
+    expect(declared('.menu-lift', 'filter')).toBe('var(--quail-popover-shadow)');
+  });
+
+  it("moves a list's highlight to the new row in three steps, in Covey's selected fill", () => {
+    // [the rows, the highlighted row]: the menus' and pickers' rows all take the corner, so a row the highlight
+    // leaves steps out inside it; the sidebar's and Settings' rows take it as they are chosen, and step in.
+    const lists: [string, string][] = [
+      ['.astryx-dropdown-menu-item', '.astryx-dropdown-menu-item:focus'],
+      ['.astryx-selector-option-row', '.astryx-selector-option-row[data-highlighted]'],
+      ['.menu .astryx-list-item', '.menu-selected'],
+      ['.model-rows .astryx-list-item', '.model-cursor'],
+      ['.astryx-side-nav-item[data-selected]', '.astryx-side-nav-item[data-selected]'],
+      ['.settings-nav-item[aria-current]', '.settings-nav-item[aria-current]'],
+    ];
+    for (const [rows, highlight] of lists) {
+      expect(declaredAtTop(rows, 'transition'), rows).toBe('background-color var(--quail-snap) steps(3)');
+      expect(declared(highlight, 'background-color'), highlight).toBe('var(--color-overlay-pressed)');
+      // A hairline round the highlight would be cut by the corners.
+      expect(declared(highlight, 'box-shadow'), highlight).toBeUndefined();
+    }
+    // Astryx menus mark their highlighted row by the focus alone, a hovered row included.
+    const hover = readFileSync(
+      join(ROOT, 'node_modules/@astryxdesign/core/dist/DropdownMenu/menuItemHover.js'),
+      'utf8',
+    );
+    expect(hover).toContain('using DOM focus as the sole');
+  });
+
+  it('draws the choices under the composer as chips: the large corner, filled in the code colour', () => {
+    expect(declared('.composer-pick', 'clip-path')).toBe('var(--quail-pix-l-hit)');
+    expect(declared('.composer-pick', 'background-color')).toBe('var(--color-background-muted)');
+    // A button is also an .astryx-button, whose medium corner comes earlier in the sheet and so gives way.
+    const at = (selector: string) =>
+      rulesOf(CSS).find((r) => r.selectors.includes(selector) && /clip-path/.test(r.body))?.offset ?? -1;
+    expect(at('.composer-pick')).toBeGreaterThan(at('.astryx-button'));
+  });
+
   it('draws a tick box as a filled shape with a square inside, and its tick in two strokes', () => {
     expect(declared('.astryx-checkbox-indicator', 'clip-path')).toBe('var(--quail-pix-s)');
     expect(declared('.astryx-checkbox-indicator', 'background-color')).toBe('var(--color-icon-secondary)');
@@ -679,7 +779,15 @@ describe('the browser stylesheet', () => {
   });
 
   describe('the selected sidebar row', () => {
-    const rule = ASTRYX.match(/\.astryx-side-nav-item\[data-selected\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    // One rule, in app.css with the rest of the row's look, where the Reduce Motion and token tests read it.
+    const rule = rulesOf(CSS)
+      .filter((r) => r.at.length === 0 && r.selectors.includes('.astryx-side-nav-item[data-selected]'))
+      .map((r) => r.body)
+      .join('');
+
+    it('is styled in app.css alone', () => {
+      expect(ASTRYX).not.toContain('.astryx-side-nav-item');
+    });
     /** --color-overlay-hover is ink at 6% over the page, so the test works that mix out. */
     const hoverFill = (theme: Theme) => {
       const { ink, page } = COVEY[theme];

@@ -27,7 +27,7 @@ export function StatusBar({
       <Badge className="mode-badge" variant="neutral" label={status.mode} />
       {onPickModel ? (
         <Button
-          className="model"
+          className="model composer-pick"
           variant="ghost"
           size="sm"
           label={status.model}

@@ -156,12 +156,13 @@ describe('the composer markup', () => {
 });
 
 describe('the highlighted menu row', () => {
-  it('is marked by quail with a neutral tint, not with the selected state Astryx paints purple', () => {
+  it("is marked by quail in Covey's selected fill, not with the selected state Astryx paints in the accent", () => {
     const root = join(__dirname, '..', 'web', 'src');
     expect(readFileSync(join(root, 'views', 'Composer.tsx'), 'utf8')).not.toContain('isSelected');
     const css = readFileSync(join(root, 'app.css'), 'utf8');
     const rule = /\.menu-selected\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('background-color: var(--color-overlay-hover)');
+    // The bar a list's highlight moves, as Covey's mockup draws the model picker's: the sel colour.
+    expect(rule).toContain('background-color: var(--color-overlay-pressed)');
     // --color-tint-hover is pure black or white, meant only to be mixed in at a few percent.
     expect(rule).not.toContain('tint-hover');
     expect(rule).not.toContain('accent');
@@ -212,5 +213,10 @@ describe('the suggestion menu', () => {
     const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
     // A menu only renders after the engine answers, which a static render cannot reach, so the wiring is read here.
     expect(source).toMatch(/<Card[^>]*className="menu"[^>]*onMouseDown=\{holdFocus\}/);
+  });
+
+  it('sits in a wrapper that casts its shadow, since its pixel corners would clip a shadow of its own', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
+    expect(source).toMatch(/<div className="menu-lift">\s*<Card[^>]*className="menu"/);
   });
 });

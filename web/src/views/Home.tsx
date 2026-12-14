@@ -201,7 +201,7 @@ export function HomePage({
   const pickers = (
     <>
       <Button
-        className="home-model"
+        className="home-model composer-pick"
         variant="ghost"
         size="sm"
         label={model ? `Model: ${modelName}` : 'Model'}
@@ -215,6 +215,7 @@ export function HomePage({
         isLabelHidden
         size="sm"
         variant="ghost"
+        controlClassName="composer-pick"
         value={mode}
         onChange={(v) => v && chooseMode(v as Mode)}
         options={MODES}
@@ -225,6 +226,7 @@ export function HomePage({
           isLabelHidden
           size="sm"
           variant="ghost"
+          controlClassName="composer-pick"
           value={project}
           onChange={(v) =>
             desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')

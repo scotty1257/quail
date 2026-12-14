@@ -210,6 +210,81 @@
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
 }
 
+/*
+ * Menus and popovers (every Selector's list, every DropdownMenu, the collapsed rail's Recent) are things you choose
+ * from, so their surface has the large pixel corner. The clip would cut the surface's box shadow, so the surface has
+ * none, and the [popover] layer the browser shows it in casts a drop shadow, which follows the steps. A popover that
+ * takes the focus itself (a dialog) is ringed inside its corners.
+ *
+ * A menu snaps open and shut in three whole steps, as pixel things move. Astryx plays its entrance on the surface (a
+ * fade in from a small step away); here it takes three steps over --quail-snap. Closing, the browser would drop the
+ * layer at once, so its closed state moves display and overlay, which keeps it shown and on top while the surface
+ * fades out in three steps over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then.
+ */
+[popover]:has(> .astryx-popover) {
+  filter: var(--quail-popover-shadow);
+}
+
+.astryx-popover {
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: var(--quail-pix-l);
+  animation-duration: var(--quail-snap);
+  animation-timing-function: steps(3);
+}
+
+.astryx-popover:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+[popover]:not(:popover-open):has(> .astryx-popover) {
+  transition:
+    display var(--quail-menu-shut) allow-discrete,
+    overlay var(--quail-menu-shut) allow-discrete;
+}
+
+[popover]:not(:popover-open) > .astryx-popover {
+  opacity: 0;
+  transition: opacity var(--quail-menu-shut) steps(3);
+}
+
+/*
+ * The rows of a menu take the medium corner, and the highlighted one Covey's selected fill: a pixel bar. A
+ * DropdownMenu marks that row by the focus, which follows the pointer; a Selector, whose focus stays on its button,
+ * by data-highlighted. Every row has the corner, so the row the bar leaves steps out inside it as the next steps in:
+ * the bar jumps in three steps. A focused row is ringed inside its corners.
+ */
+.astryx-dropdown-menu-item,
+.astryx-selector-option-row {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+  transition: background-color var(--quail-snap) steps(3);
+}
+
+.astryx-dropdown-menu-item:focus,
+.astryx-selector-option-row[data-highlighted] {
+  background-color: var(--color-overlay-pressed);
+}
+
+.astryx-dropdown-menu-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-popover {
+    animation: none;
+  }
+
+  [popover]:not(:popover-open):has(> .astryx-popover),
+  [popover]:not(:popover-open) > .astryx-popover,
+  .astryx-dropdown-menu-item,
+  .astryx-selector-option-row {
+    transition: none;
+  }
+}
+
 /* Astryx draws a status dot as a disc; a Covey dot is a square, one pixel of the art. */
 .astryx-status-dot {
   border-radius: 0;
@@ -543,6 +618,34 @@ button.shell-account:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
+ * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
+ * this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
+ *
+ * It is a choice, so it has the medium pixel corner, and its fill steps in when it is chosen, as a list's highlight
+ * jumps. The row it leaves clears at once: its corner goes with the selection, so a fill fading out there would be
+ * square. Its ring is drawn inside the corner.
+ */
+.astryx-side-nav-item[data-selected] {
+  border-radius: 0;
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+  clip-path: var(--quail-pix-m);
+  transition: background-color var(--quail-snap) steps(3);
+}
+
+.astryx-side-nav-item[data-selected]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-side-nav-item[data-selected] {
+    transition: none;
+  }
 }
 
 /* On Settings and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
@@ -1230,10 +1333,27 @@ button.row-title:disabled {
   color: var(--color-text-primary);
 }
 
-/* The section in view takes the fill of the shell's selected page. */
+/*
+ * The section in view takes the fill of the shell's selected page, and its medium pixel corner: the fill steps in as
+ * the section in view changes, and the row it leaves clears at once with its corner. Its ring is inside the corner.
+ */
 .settings-nav-item[aria-current] {
+  border-radius: 0;
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
+  clip-path: var(--quail-pix-m);
+  transition: background-color var(--quail-snap) steps(3);
+}
+
+.settings-nav-item[aria-current]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-nav-item[aria-current] {
+    transition: none;
+  }
 }
 
 .settings-form {
@@ -3076,15 +3196,74 @@ li:hover > .message-meta > .message-actions {
   border-color: var(--color-border-emphasized);
 }
 
-/* The row the arrow keys are on: the overlay a hovered Astryx row gets, never its selected state, which is purple. */
+/* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
 .menu-selected {
-  background-color: var(--color-overlay-hover);
+  background-color: var(--color-overlay-pressed);
 }
 
-/* A long menu (every command) scrolls inside itself instead of growing up past the top of the page. */
+/*
+ * A long menu (every command) scrolls inside itself instead of growing up past the top of the page. It is a menu, so
+ * it has the large pixel corner, which would cut its hairline and a shadow of its own: its wrapper casts the shadow.
+ */
 .menu {
   max-height: calc(var(--spacing-8) * 10);
   overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  clip-path: var(--quail-pix-l);
+}
+
+.menu-lift {
+  filter: var(--quail-popover-shadow);
+}
+
+/*
+ * The rows of the command menu and of the model picker are chosen as a menu's are: each has the medium corner, so the
+ * highlight is a pixel bar that steps out of one row as it steps into the next. The focus goes to the button inside a
+ * row, whose ring Astryx draws round the row: here it is drawn inside the corners.
+ */
+.menu .astryx-list-item,
+.model-rows .astryx-list-item {
+  border-radius: 0;
+  clip-path: var(--quail-pix-m);
+  transition: background-color var(--quail-snap) steps(3);
+}
+
+.menu .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible),
+.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible) {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu .astryx-list-item,
+  .model-rows .astryx-list-item {
+    transition: none;
+  }
+}
+
+/*
+ * The choices under the composer (home's Model, Mode and Project, and a conversation's model) are chips, as Covey
+ * draws them: the large corner, filled in the code colour, and a step up under a pointer. This rule comes after the
+ * button's medium corner, so a Model button takes the large one. A Selector's class is on the box that draws it,
+ * and the button inside the box takes the focus: the box's ring is drawn while that button has it.
+ */
+.composer-pick {
+  border-radius: 0;
+  background-color: var(--color-background-muted);
+  clip-path: var(--quail-pix-l-hit);
+}
+
+@media (hover: hover) {
+  .composer-pick:hover {
+    background-color: var(--color-overlay-pressed);
+  }
+}
+
+.composer-pick:focus-visible,
+.composer-pick:has(> [data-astryx-focus-owner]:focus-visible) {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
 
 .queued {
@@ -3178,11 +3357,10 @@ li:hover > .message-meta > .message-actions {
   overflow-wrap: anywhere;
 }
 
-/* The row the arrows (or the pointer) are on: a stronger fill than a hovered row's, with a hairline, so it reads
-   as the one Enter picks. */
+/* The row the arrows (or the pointer) are on: Covey's selected fill, a pixel bar (see the command menu's rows), so it
+   reads as the one Enter picks. A hairline round it would be cut by its corners. */
 .model-cursor {
   background-color: var(--color-overlay-pressed);
-  box-shadow: inset 0 0 0 1px var(--color-border-emphasized);
 }
 
 /* -- The image viewer: the thumbnails that open it (attached in the composer, or under a sent message), and the

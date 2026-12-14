@@ -304,6 +304,10 @@ describe("the status line's model button", () => {
     expect(html).not.toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*local\/a/);
     expect(html).toContain('Change the model (/model)');
   });
+
+  it("is a choice under the composer, drawn as home's pickers are", () => {
+    expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*>(?:(?!<\/button>).)*local\/a/);
+  });
 });
 
 describe('switching the model in a conversation', () => {
