@@ -29,7 +29,7 @@ describe('approvalChoices', () => {
       args: { command: 'npm test -- --watch' },
       rule: 'run_command(npm test*)',
     });
-    expect(choices.map((c) => c.answer)).toEqual(['yes', 'edit', 'always', 'project', 'feedback']);
+    expect(choices.map((c) => c.answer)).toEqual(['yes', 'always', 'project', 'edit', 'feedback']);
     const always = choices.find((c) => c.answer === 'always');
     const project = choices.find((c) => c.answer === 'project');
     expect(always?.label).toBe("Yes, and don't ask again for npm test this session");
@@ -106,6 +106,25 @@ describe('approvalChoices', () => {
   it('does not offer edit when the command is not a string', () => {
     const choices = approvalChoices({ tool: tool('run_command'), args: { command: 42 } });
     expect(choices.map((c) => c.answer)).not.toContain('edit');
+  });
+});
+
+describe('the order of the answers', () => {
+  it('puts the yeses together, then Edit, then the nos, for the terminal, the page and the Mac alike', () => {
+    const request = {
+      tool: tool('run_command'),
+      args: { command: 'npm test' },
+      rule: 'run_command(npm test*)',
+    };
+    expect(approvalChoices(request).map((c) => c.label)).toEqual([
+      'Yes',
+      "Yes, and don't ask again for npm test this session",
+      'Yes, and always allow npm test in this project',
+      'Edit the command first',
+      'No, tell quail what to do instead',
+    ]);
+    // The helper and the page get the same order, with Esc's No last.
+    expect(acceptedAnswers(request)).toEqual(['yes', 'always', 'project', 'edit', 'feedback', 'no']);
   });
 });
 

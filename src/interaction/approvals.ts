@@ -153,15 +153,19 @@ function projectChoice(rule: string): ApprovalChoice {
   return { label: `Yes, and always allow ${rule} in this project`, answer: 'project' };
 }
 
-/** Everything else. Only a command the user can edit offers 'edit', and only a request without a reason gets a grant. */
+/**
+ * Everything else, each kind together: the yeses (once, this session, always in this project), then Edit, then the
+ * nos (the note here, and Esc's No, which the page and the helper list last). Only a command the user can edit offers
+ * 'edit', and only a request without a reason gets a grant.
+ */
 function normalChoices(req: ChoiceRequest): ApprovalChoice[] {
   const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string' && !req.sandboxBlocked;
   const session = req.reason ? undefined : sessionChoice(req);
   return [
     { label: 'Yes', answer: 'yes' },
-    ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
     ...(session ? [session] : []),
     ...(req.rule && !req.reason ? [projectChoice(req.rule)] : []),
+    ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
     { label: 'No, tell quail what to do instead', answer: 'feedback' },
   ];
 }

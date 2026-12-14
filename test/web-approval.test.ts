@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { acceptedAnswers } from '../src/interaction/approvals';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
 import { answerError, approvalButtons, approvalKey, listKey, riskLine } from '../web/src/approval';
@@ -21,7 +22,7 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
   label: 'cat ~/.ssh/id_ed25519',
   risk: 'exec',
   preview: 'SECRET-PREVIEW',
-  choices: ['yes', 'edit', 'always', 'feedback', 'no'],
+  choices: ['yes', 'always', 'edit', 'feedback', 'no'],
   command: 'cat ~/.ssh/id_ed25519',
   ...over,
 });
@@ -45,12 +46,11 @@ describe('the approval card', () => {
     expect(offered.map((b) => b.answer)).toEqual(['yes', 'feedback', 'no']);
     expect(offered[0]?.label).toBe('Yes');
     expect(offered.at(-1)?.label).toBe('No');
-    // normalChoices lists Yes, the edit, the session grant, the project rule, then the note; No comes last.
-    const all = approvalButtons(
-      approval({ rule: 'cat *', choices: ['yes', 'edit', 'always', 'project', 'feedback', 'no'] }),
-    );
-    expect(all.map((b) => b.answer)).toEqual(['yes', 'edit', 'always', 'project', 'feedback', 'no']);
-    expect(all.find((b) => b.answer === 'project')?.label).toContain('cat *');
+    // The frame carries the terminal's order (acceptedAnswers): the yeses together, then Edit, then the two nos.
+    const request = { tool: { name: 'run_command' }, args: { command: 'cat x' }, rule: 'run_command(cat x)' };
+    const all = approvalButtons(approval({ rule: request.rule, choices: acceptedAnswers(request) }));
+    expect(all.map((b) => b.answer)).toEqual(['yes', 'always', 'project', 'edit', 'feedback', 'no']);
+    expect(all.find((b) => b.answer === 'project')?.label).toContain('cat x');
     const html = card(approval({ choices: ['yes', 'no'], command: undefined }));
     expect(html.match(/role="option"/g)).toHaveLength(2);
     expect(html).not.toContain('Edit the command');
@@ -61,7 +61,7 @@ describe('the approval card', () => {
       label: 'npm test',
       command: 'npm test',
       rule: 'run_command(npm test*)',
-      choices: ['yes', 'edit', 'always', 'project', 'feedback', 'no'],
+      choices: ['yes', 'always', 'project', 'edit', 'feedback', 'no'],
     });
     const buttons = approvalButtons(block);
     expect(buttons.find((b) => b.answer === 'always')).toEqual({
@@ -131,8 +131,8 @@ describe('the approval card', () => {
     const options = [...html.matchAll(/<li ([^>]*)>(.*?)<\/li>/g)];
     expect(options.map((o) => o[2].replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'"))).toEqual([
       '1.Yes',
-      '2.Edit the command first',
-      "3.Yes, and don't ask again for cat ~/.ssh/id_ed25519 this session",
+      "2.Yes, and don't ask again for cat ~/.ssh/id_ed25519 this session",
+      '3.Edit the command first',
       '4.No, tell Quail what to do instead',
       '5.No',
     ]);
