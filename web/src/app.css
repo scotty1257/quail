@@ -2769,10 +2769,10 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, the
-   name, the label, what it reported and the time; the label and detail give way first and end in an ellipsis. What
-   it reported sits right after the label, so a result reads beside its call; only the time is pushed to the far
-   edge, where the times of a group line up. */
+/* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, a
+   plain verb for what the call did, the label it acted on, what it reported and the time; the label and detail give
+   way first and end in an ellipsis. What it reported sits right after the label, so a result reads beside its call;
+   only the time is pushed to the far edge, where the times of a group line up. */
 .tools {
   display: flex;
   flex-direction: column;
@@ -2814,20 +2814,32 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/* A tool's own name where it is shown as code: the approval card's head. */
 .tool-name {
   flex: none;
   font-family: var(--font-family-code);
   font-weight: var(--font-weight-medium);
 }
 
-/* A running tool's name shimmers from its muted grey to ink, as a thought does. */
-.tool-running .tool-name {
+/* The verb a row leads with ("Read", "Ran"), in the interface's face, as the activity line words a turn. */
+.tool-verb {
+  flex: none;
+  font-weight: var(--font-weight-medium);
+}
+
+/* A running tool's verb shimmers from its muted grey to ink, as a thought does. */
+.tool-running .tool-verb {
   --quail-shimmer-bright: var(--color-text-primary);
 }
 
+/* What the call acted on (a path, a command, a query), set as inline code is in an answer. */
 .tool-label {
   flex: 0 1 auto;
+  padding: 0 var(--spacing-1);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-muted);
   color: var(--color-text-primary);
+  font-family: var(--font-family-code);
 }
 
 .tool-detail {

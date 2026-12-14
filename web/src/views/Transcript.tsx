@@ -11,11 +11,14 @@ import {
   activityPhase,
   activitySummary,
   asideIds,
+  callPhase,
   currentStep,
   echoesPlan,
   foldActivity,
   thoughtWords,
+  toolRowVerb,
   turnMaps,
+  verbHidesName,
 } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { Markdown } from '../markdown';
@@ -867,8 +870,11 @@ function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number
 
 /**
  * One tool call. A row with something more to show is a Collapsible whose trigger holds the cells; one without is
- * a plain row with the same cells and an empty slot the width of the chevron, so both line up. While it runs, its
- * name shimmers as the terminal's does; only a running row listens to the page clock.
+ * a plain row with the same cells and an empty slot the width of the chevron, so both line up. It leads with a plain
+ * verb (toolRowVerb), and the tool's own name is the row's tooltip and heads what it opens to. A tooltip reaches
+ * neither the keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for a
+ * screen reader. While it runs, its verb shimmers as the terminal's name does; only a running row listens to the
+ * page clock.
  */
 function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastOutput; arrived?: boolean }): ReactNode {
   const running = block.state === 'running';
@@ -877,11 +883,15 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
   const detail = running ? (block.progress ?? 'running') : block.summary;
   const more = toolHasMore(block, detail, output);
+  const verb = toolRowVerb(block.name, callPhase(block));
   const cells = (
     <>
       <ToolStatus state={block.state} frame={frame} />
-      <span className="tool-cell tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
-      <span className="tool-cell tool-label">{block.label}</span>
+      <span className="tool-cell tool-verb">
+        {running ? <Shimmer text={verb} frame={frame} /> : verb}
+        {verbHidesName(block.name) && <span className="sr-only"> ({block.name})</span>}
+      </span>
+      {block.label && <span className="tool-cell tool-label">{block.label}</span>}
       <span className="tool-cell tool-detail">{detail}</span>
       {time && <span className="tool-cell tool-time">{time}</span>}
     </>
@@ -889,7 +899,7 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
   if (!more) {
     return (
       <div className={className} data-kind="tool">
-        <div className="tool-row">
+        <div className="tool-row" title={block.name}>
           <span className="chevron-slot" aria-hidden="true" />
           {cells}
         </div>
@@ -898,7 +908,15 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
   }
   return (
     <div className={className} data-kind="tool">
-      <Collapsible chevronPosition="start" defaultIsOpen={false} trigger={<span className="tool-row">{cells}</span>}>
+      <Collapsible
+        chevronPosition="start"
+        defaultIsOpen={false}
+        trigger={
+          <span className="tool-row" title={block.name}>
+            {cells}
+          </span>
+        }
+      >
         <pre className="tool-more">{toolMore(block, detail, output)}</pre>
       </Collapsible>
     </div>

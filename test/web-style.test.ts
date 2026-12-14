@@ -2454,8 +2454,18 @@ describe('the browser stylesheet', () => {
       // The label and what it reported still give way first and end in an ellipsis; the name and time do not.
       expect(declared('.tool-cell', 'min-width')).toBe('0');
       expect(declared('.tool-cell', 'text-overflow')).toBe('ellipsis');
-      expect(declared('.tool-name', 'flex')).toBe('none');
+      expect(declared('.tool-verb', 'flex')).toBe('none');
       expect(declared('.tool-time', 'flex')).toBe('none');
+    });
+
+    it('leads a tool row with its verb in the interface face, and sets what it acted on as inline code', () => {
+      expect(declared('.tool-verb', 'font-family')).toBeUndefined();
+      expect(declared('.tool-verb', 'font-weight')).toBe('var(--font-weight-medium)');
+      expect(declared('.tool-label', 'font-family')).toBe('var(--font-family-code)');
+      expect(declared('.tool-label', 'background-color')).toBe('var(--color-background-muted)');
+      expect(declared('.tool-label', 'border-radius')).toBe('var(--radius-inner)');
+      // The approval card still names its tool in the code face.
+      expect(declared('.tool-name', 'font-family')).toBe('var(--font-family-code)');
     });
 
     it("sets a thought's text in the rows' small type, so only the answer is at reading size", () => {
@@ -2894,7 +2904,7 @@ describe('the shimmer and the busy egg', () => {
     expect(declared('.shim-0', 'color')).toBe('var(--quail-shimmer-bright)');
     expect(declared('.shim-1', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 67%, currentColor)');
     expect(declared('.shim-2', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 33%, currentColor)');
-    expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
+    expect(declared('.tool-running .tool-verb', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
     // The live star and the running tool's spinner are muted, not coloured: a thought's star takes its title's colour.
     for (const selector of ['.thinking-title', '.activity-title .twinkle', '.flow-spinner']) {
       expect(declared(selector, 'color'), selector).toBe('var(--color-text-secondary)');

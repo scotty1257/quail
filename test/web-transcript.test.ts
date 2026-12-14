@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
+import { toolRowVerb } from '../web/src/activity';
 import { statsAnswers, statsView } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
@@ -582,7 +583,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
 describe('tool rows, plan steps and thinking', () => {
   it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
     const out = render([FIXTURES.tool]);
-    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row">/);
+    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row" title="read_file">/);
     expect(out).not.toContain('astryx-collapsible');
     expect(out).toContain('<span class="chevron-slot" aria-hidden="true"></span>');
     expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
@@ -614,23 +615,67 @@ describe('tool rows, plan steps and thinking', () => {
     expect(render([FIXTURES.tool])).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
   });
 
-  it("shimmers a running tool's name, said once, and leaves a finished one plain", () => {
+  it("leads a row with a plain verb, the tool's name in its tooltip: shimmering while it runs, past tense after", () => {
     const out = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
     expect(out).toContain(
-      '<span class="tool-cell tool-name"><span class="shimmer"><span class="sr-only">read_file</span>',
+      '<span class="tool-cell tool-verb"><span class="shimmer"><span class="sr-only">Reading</span>',
     );
-    expect(count(out, 'read_file')).toBe(1);
     const letters = out.match(
-      /<span class="shimmer"><span class="sr-only">read_file<\/span><span aria-hidden="true">(.*?)<\/span><\/span><\/span>/,
+      /<span class="shimmer"><span class="sr-only">Reading<\/span><span aria-hidden="true">(.*?)<\/span><\/span><\/span>/,
     )?.[1];
-    expect(letters?.replace(/<[^>]+>/g, '')).toBe('read_file');
+    expect(letters?.replace(/<[^>]+>/g, '')).toBe('Reading');
     expect(out).toContain('reading');
+    // The tool's own name is the row's tooltip, not its words; a screen reader hears it after the verb.
+    expect(out).toContain('<div class="tool-row" title="read_file">');
+    expect(out).toContain('<span class="sr-only"> (read_file)</span></span><span class="tool-cell tool-label">');
     for (const state of ['done', 'warning', 'error']) {
       const finished = render([tool({ state })]);
-      expect(finished).toContain('<span class="tool-cell tool-name">read_file</span>');
+      expect(finished).toContain(
+        '<span class="tool-cell tool-verb">Read<span class="sr-only"> (read_file)</span></span><span class="tool-cell tool-label">',
+      );
+      expect(finished).toContain('title="read_file"');
       expect(finished).not.toMatch(/shimmer|flow-spinner/);
       for (const frame of SPINNER) expect(finished).not.toContain(`>${frame}<`);
     }
+    // A row that opens has the name in its tooltip too, and at the head of what it opens to.
+    const opens = renderWith([FIXTURES.tool], { name: 'read_file', label: 'src/parser.ts', text: 'BODY' });
+    expect(opens).toContain('<span class="tool-row" title="read_file">');
+    expect(opens).toContain('<pre class="tool-more">read_file src/parser.ts');
+  });
+
+  it('words each tool as chat’s activity line does, and a tool it does not know as using it', () => {
+    const verbs = (name: string) => (['running', 'done', 'unrun'] as const).map((phase) => toolRowVerb(name, phase));
+    expect(verbs('read_file')).toEqual(['Reading', 'Read', 'Read']);
+    expect(verbs('grep')).toEqual(['Searching for', 'Searched for', 'Search for']);
+    expect(verbs('run_command')).toEqual(['Running', 'Ran', 'Run']);
+    expect(verbs('edit_file')).toEqual(['Editing', 'Edited', 'Edit']);
+    expect(verbs('write_file')).toEqual(['Writing', 'Wrote', 'Write']);
+    expect(verbs('web_search')).toEqual(['Searching the web for', 'Searched the web for', 'Search the web for']);
+    expect(verbs('fetch_url')).toEqual(['Reading', 'Read', 'Read']);
+    expect(verbs('github__create_issue')).toEqual([
+      'Using github__create_issue',
+      'Used github__create_issue',
+      'Use github__create_issue',
+    ]);
+  });
+
+  it('words a call that never ran (declined, or stopped before it ran) by what it would have done', () => {
+    const declined = render([tool({ name: 'edit_file', label: 'src/a.ts', state: 'error', summary: 'declined' })]);
+    expect(declined).toContain('<span class="tool-cell tool-verb">Edit<span class="sr-only"> (edit_file)</span>');
+    expect(declined).toContain('<span class="tool-cell tool-detail">declined</span>');
+    expect(declined).not.toContain('Edited');
+    const stopped = render([
+      tool({ name: 'run_command', label: 'rm -rf build', state: 'error', summary: 'interrupted' }),
+    ]);
+    expect(stopped).toContain('<span class="tool-cell tool-verb">Run<span class="sr-only">');
+    // A call that ran and failed did what its verb says.
+    const failed = render([tool({ name: 'run_command', label: 'npm test', state: 'error', summary: 'exit 1' })]);
+    expect(failed).toContain('<span class="tool-cell tool-verb">Ran<span class="sr-only">');
+  });
+
+  it('leaves the name out of what a screen reader hears when the verb already says it', () => {
+    const other = render([tool({ name: 'github__create_issue', label: 'bug' })]);
+    expect(other).toContain('<span class="tool-cell tool-verb">Used github__create_issue</span>');
   });
 
   it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {

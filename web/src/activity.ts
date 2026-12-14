@@ -195,6 +195,57 @@ export function currentStep(steps: Step[]): string {
   return given ? `Using ${running.name}: ${given}` : `Using ${running.name}`;
 }
 
+/**
+ * Where a tool call stands, for the verb its row leads with: running, done (it ran, whatever came of it), or unrun:
+ * the owner declined it, or it was stopped before it ran, so a past tense would claim what never happened.
+ */
+export type CallPhase = 'running' | 'done' | 'unrun';
+
+/** The summaries a call that never ran ends with: declined at its approval, or interrupted before it started. */
+const UNRUN: ReadonlySet<string> = new Set(['declined', 'interrupted']);
+
+/** A tool call's phase (see CallPhase). */
+export function callPhase(t: ToolStep): CallPhase {
+  if (t.state === 'running') return 'running';
+  return t.state === 'error' && t.summary !== undefined && UNRUN.has(t.summary) ? 'unrun' : 'done';
+}
+
+/**
+ * What a tool row leads with, in place of the tool's name: a plain verb, as the activity line words what a turn did.
+ * Each tool has the words for while it runs, once it has run, and for a call that never ran, which reads as what it
+ * would have done ("Edit src/a.ts", declined); its object is the row's label ("Read" then `src/parser.ts`).
+ */
+const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
+  read_file: { running: 'Reading', done: 'Read', unrun: 'Read' },
+  list_dir: { running: 'Listing', done: 'Listed', unrun: 'List' },
+  grep: { running: 'Searching for', done: 'Searched for', unrun: 'Search for' },
+  edit_file: { running: 'Editing', done: 'Edited', unrun: 'Edit' },
+  write_file: { running: 'Writing', done: 'Wrote', unrun: 'Write' },
+  run_command: { running: 'Running', done: 'Ran', unrun: 'Run' },
+  web_search: { running: 'Searching the web for', done: 'Searched the web for', unrun: 'Search the web for' },
+  fetch_url: { running: 'Reading', done: 'Read', unrun: 'Read' },
+  code_nav: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
+  api_docs: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
+  calculate: { running: 'Calculating', done: 'Calculated', unrun: 'Calculate' },
+  location: { running: 'Finding', done: 'Found', unrun: 'Find' },
+  now: { running: 'Checking the time', done: 'Checked the time', unrun: 'Check the time' },
+  plan: { running: 'Planning', done: 'Planned', unrun: 'Plan' },
+};
+
+/** How a tool quail has no verb for is worded: as using it by name. */
+const USE: Readonly<Record<CallPhase, string>> = { running: 'Using', done: 'Used', unrun: 'Use' };
+
+/**
+ * The verb a tool row leads with, in the call's phase: a tool of quail's own by what it does, any other (an MCP
+ * server's, a memory or notes action whose label is its own verb) as using it by name.
+ */
+export function toolRowVerb(name: string, phase: CallPhase): string {
+  return TOOL_VERBS[name]?.[phase] ?? `${USE[phase]} ${name}`;
+}
+
+/** Whether a tool row's verb says nothing of the tool, so its name is said beside it (see toolRowVerb). */
+export const verbHidesName = (name: string): boolean => name in TOOL_VERBS;
+
 const times = (n: number): string => (n === 1 ? '' : ` ${n} times`);
 
 /** What the tools did, most telling first: searches, pages read, then the other tools by name. */
