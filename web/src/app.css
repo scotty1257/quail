@@ -4150,19 +4150,20 @@ button.row-title:disabled {
 
 /*
  * The composer's box is flat, in a conversation and on home alike: a hairline in the theme's border colour, no shadow,
- * and Covey's surface colour for the box, in both themes, with the hairline marking its edge. On focus the hairline
- * takes the accent, which marks focus throughout Covey. ChatComposer's elevation="none" draws the border inside its
- * padding; these unlayered rules re-colour it, since Astryx paints it the darker control edge. The box has no class of
- * its own, so it is found as the composer's child that holds the message box.
+ * and Covey's surface colour for the box, in both themes, with the hairline marking its edge. ChatComposer's
+ * elevation="none" draws the border inside its padding; this unlayered rule re-colours it, since Astryx paints it the
+ * darker control edge. The box has no class of its own, so it is found as the composer's child that holds the
+ * message box.
+ *
+ * Focus leaves the box as it is: the caret in it says where typing goes, and a ring round the whole composer said it
+ * again, louder, every time the page opened. So the rule also wins over Astryx's accent border, inset ring and
+ * keyboard outline on focus. The plus, the mic, Send and the chips inside the box still ring themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--color-border);
+  outline: none;
   background-color: var(--color-background-surface);
   box-shadow: none;
-}
-
-.astryx-chat-composer > :has(.composer-text):focus-within {
-  border-color: var(--color-accent);
 }
 
 /*

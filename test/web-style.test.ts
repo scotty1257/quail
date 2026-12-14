@@ -1981,18 +1981,21 @@ describe('the browser stylesheet', () => {
     expect(props).toContain('elevation="none"');
   });
 
-  it("marks the composer's focus with the accent on its border, 3:1 or more against the page", () => {
+  it("doesn't ring the composer on focus: the caret marks it, and the hairline stays as it was", () => {
     const box = '.astryx-chat-composer > :has(.composer-text)';
-    const resting = declared(box, 'border-color') ?? '';
-    const focused = declared(`${box}:focus-within`, 'border-color') ?? '';
-    expect(resting).toBe('var(--color-border)');
-    expect(focused).toBe('var(--color-accent)');
-    for (const theme of THEMES) {
-      const [rest, focus] = [resting, focused].map((v) => paint(v, theme, COVEY[theme].page));
-      expect(focus, theme).not.toBe(rest);
-      const page = token('color-background-body')[theme];
-      expect(contrast(focus, page), `${theme}: the focused border on the page`).toBeGreaterThanOrEqual(3);
-    }
+    expect(declared(box, 'border-color')).toBe('var(--color-border)');
+    // Astryx turns the border accent, adds an inset ring and, from the keyboard, an outline; this rule wins over all
+    // three, at rest and focused alike, since Astryx's rules sit in a cascade layer.
+    expect(declared(box, 'box-shadow')).toBe('none');
+    expect(declared(box, 'outline')).toBe('none');
+    expect(CSS).not.toMatch(/:has\(\.composer-text\):focus/);
+    // The controls inside the box still ring themselves under the keyboard: the plus, Send, the mic and the chips.
+    expect(declared('.astryx-button:focus-visible', 'box-shadow')).toBe(
+      'inset 0 0 0 var(--focus-outline-width) var(--color-accent)',
+    );
+    expect(declared('.composer-pick:focus-visible', 'box-shadow')).toBe(
+      'inset 0 0 0 var(--focus-outline-width) var(--color-accent)',
+    );
   });
 
   it('sets text fields to the large size on a coarse pointer, so iOS Safari does not zoom on focus', () => {
