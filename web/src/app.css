@@ -689,6 +689,42 @@ button.shell-account:focus-visible {
 }
 
 /*
+ * The top bar's left says which conversation this is: its title at 14px, then its mode and project in smaller muted
+ * type, on one line. The heading takes the room the corner's controls leave and gives way inside it, the title cut
+ * with … rather than pushing Share and the egg along; the facts keep their words unless they would take half the room.
+ * A phone's top bar names the conversation already, so there the corner leaves it out.
+ */
+.chat-heading {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin-inline-end: var(--spacing-2);
+}
+
+.chat-title,
+.chat-facts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-title {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+}
+
+.chat-facts {
+  flex: none;
+  max-width: 50%;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/*
  * A 1px line parts the sidebar from the main area, in the border colour, as Astryx's `section` shell draws it. That
  * variant would also take away the sidebar's own background, so the line is drawn here instead.
  */

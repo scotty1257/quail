@@ -191,7 +191,7 @@ describe('the conversation page', () => {
   describe('the egg', () => {
     /** The corner and what comes after it in the chat area. */
     const corner =
-      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="conversation">/;
+      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><div class="chat-heading">(?:(?!<\/div>).)*<\/div><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="conversation">/;
 
     it('spins in the top right corner of the chat area, in a row of its own above the conversation', () => {
       const out = page(emptyConversation({ mode: 'ask' }));

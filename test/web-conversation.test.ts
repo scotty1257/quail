@@ -1,0 +1,70 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { Connection } from '../web/src/connection';
+import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
+import { conversationHeading } from '../web/src/topbar';
+import { Conversation } from '../web/src/views/Conversation';
+
+const connection = {
+  onEvent: () => () => {},
+  request: () => new Promise(() => {}),
+  engineVersion: '0.4.0',
+} as unknown as Connection;
+
+/** The conversation page for a state, rendered once as the server would. */
+const page = (state: ReturnType<typeof emptyConversation>) => {
+  const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
+  return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
+};
+
+const frame = (seq: number, body: object) =>
+  ({ kind: 'event', sessionId: 's', seq, ...body }) as unknown as Parameters<typeof applyFrame>[1];
+
+/** A conversation with one message in it, on the status given. */
+const asked = (status: Parameters<typeof emptyConversation>[0]) =>
+  applyFrame(
+    emptyConversation(status),
+    frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
+  );
+
+/** The corner's row: from its start to the conversation under it. */
+const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
+
+describe("the conversation's heading", () => {
+  it('is its title, or what the sidebar calls an untitled one', () => {
+    expect(conversationHeading({ title: 'Bench slower since Tuesday', mode: 'chat' }).title).toBe(
+      'Bench slower since Tuesday',
+    );
+    for (const title of [null, undefined, '', '   ']) {
+      expect(conversationHeading({ title, mode: 'chat' }).title, String(title)).toBe('Untitled conversation');
+    }
+    expect(conversationHeading({ title: '  Trimmed  ', mode: 'chat' }).title).toBe('Trimmed');
+  });
+
+  it("is followed by its mode, and by its project's folder in the modes that work in one", () => {
+    expect(conversationHeading({ mode: 'code', cwd: '/Users/me/source/quail' }).facts).toBe('code, quail');
+    expect(conversationHeading({ mode: 'work', cwd: '/Users/me/notes/' }).facts).toBe('work, notes');
+    // A chat or a question has no project: the folder it runs in says nothing about it.
+    expect(conversationHeading({ mode: 'chat', cwd: '/Users/me/.local/share/quail/projects' }).facts).toBe('chat');
+    expect(conversationHeading({ mode: 'ask', cwd: '/srv' }).facts).toBe('ask');
+    expect(conversationHeading({ mode: 'code' }).facts).toBe('code');
+  });
+});
+
+describe("the conversation's top bar", () => {
+  it('names the conversation at its left, before the corner’s controls and the egg', () => {
+    const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
+    expect(out).toMatch(
+      /^<div class="chat-heading"><h1 class="chat-title">Bench slower since Tuesday<\/h1><span class="chat-facts">code, quail<\/span><\/div>/,
+    );
+    expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('share-button'));
+    expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('pixel-egg'));
+  });
+
+  it('calls an untitled conversation what the sidebar does, before its first message too', () => {
+    expect(corner(page(emptyConversation({ mode: 'chat' })))).toContain(
+      '<h1 class="chat-title">Untitled conversation</h1><span class="chat-facts">chat</span>',
+    );
+  });
+});

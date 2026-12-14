@@ -2827,6 +2827,24 @@ describe('the pixel art', () => {
     expect(declared('.conversation', 'min-height')).toBe('0');
   });
 
+  it("names the conversation at the top bar's left in 14px, cut with … before it pushes the corner's controls", () => {
+    expect(tokenPx('font-size-base')).toBe(14);
+    expect(declared('.chat-title', 'font-size')).toBe('var(--font-size-base)');
+    expect(declared('.chat-title', 'font-weight')).toBe('var(--font-weight-medium)');
+    expect(declared('.chat-title', 'margin')).toBe('0');
+    // The heading takes the room the controls leave, and its words give way inside it.
+    expect(declared('.chat-heading', 'flex')).toBe('1');
+    expect(declared('.chat-heading', 'min-width')).toBe('0');
+    for (const part of ['.chat-title', '.chat-facts']) {
+      expect(declared(part, 'min-width'), part).toBe('0');
+      expect(declared(part, 'overflow'), part).toBe('hidden');
+      expect(declared(part, 'text-overflow'), part).toBe('ellipsis');
+      expect(declared(part, 'white-space'), part).toBe('nowrap');
+    }
+    // The mode and project after it are muted.
+    expect(declared('.chat-facts', 'color')).toBe('var(--color-text-secondary)');
+  });
+
   it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });

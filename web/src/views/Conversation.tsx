@@ -1,3 +1,4 @@
+import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
@@ -20,6 +21,7 @@ import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
 import { setTerminalOpen, sidePanes, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
+import { conversationHeading } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { useTalk } from '../voice/useTalk';
@@ -43,7 +45,8 @@ import { ViewerPane } from './Viewer';
 import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
- * One conversation: the egg in the corner, then the transcript, the composer and the status line. ChatLayout follows
+ * One conversation: the top bar (its title at the left, the egg in the corner), then the transcript, the composer and
+ * the status line. ChatLayout follows
  * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
 export function Conversation({
@@ -154,6 +157,8 @@ export function Conversation({
     });
   }, [shell, sessionId]);
   const closeTerminal = useCallback(() => setTerminalOpen(sessionId, false), [sessionId]);
+  // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
+  const { isMobile } = useAppShellMobile();
 
   if (!state) return <Loading text="Opening the conversation…" />;
 
@@ -222,9 +227,16 @@ export function Conversation({
     (hatching && <HatchHold key={endedKey} seconds={((endedAt ?? 0) - (startedAt ?? 0)) / 1000} onDone={dropHatch} />);
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
+  const heading = conversationHeading(state.status);
   const chat = (
     <div className="chat-area">
       <ChatCorner>
+        {!isMobile && (
+          <div className="chat-heading">
+            <h1 className="chat-title">{heading.title}</h1>
+            <span className="chat-facts">{heading.facts}</span>
+          </div>
+        )}
         {shell && (
           <IconButton
             size="sm"
