@@ -44,7 +44,8 @@ async function layerRulesCss() {
   } catch (error) {
     throw new Error(
       `Cannot load Astryx's popover rules from @astryxdesign/core/dist/Layer/layerSlideRules.js (${error.message}). ` +
-        'An Astryx upgrade probably moved slideRulesCss or SLIDE_RULES_ID: check the file and the id in web/index.html.',
+        'An Astryx upgrade probably moved slideRulesCss or SLIDE_RULES_ID: ' +
+        'check the file and the id in web/index.html.',
     );
   }
 }
@@ -53,9 +54,10 @@ async function layerRulesCss() {
  * The vendored font files in web/fonts, by name: the only files copied to the client's fonts/ folder. Each is a
  * variable woff2 (the family's latin or latin-ext subset), committed with its family's Open Font License, so the
  * build needs no font package and the page fetches nothing from another origin. Instrument Sans and JetBrains Mono
- * are from the Fontsource CDN; Literata is the latin subset Google Fonts serves (v40, one variable file with the opsz and wght axes), taken from the
- * CSS at https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap, with the OFL.txt
- * from ofl/literata in google/fonts (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt).
+ * are from the Fontsource CDN; Literata is the latin subset Google Fonts serves (v40, one variable file with the opsz
+ * and wght axes), taken from the CSS at
+ * https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap, with the OFL.txt from
+ * ofl/literata in google/fonts (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt).
  */
 export const FONT_FILES = [
   'instrument-sans-latin-wght-normal.woff2',

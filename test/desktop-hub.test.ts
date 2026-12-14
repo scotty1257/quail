@@ -163,6 +163,7 @@ describe('the session hub', () => {
     const spoken: string[] = [];
     const config = testConfig();
     config.voice.speak = true;
+    await hub.closeAll();
     hub = new SessionHub({ config, roots: [root], speak: (markdown) => spoken.push(markdown) });
     fake.script = [{ content: 'Done.' }];
     const a = client();
@@ -173,6 +174,7 @@ describe('the session hub', () => {
   });
 
   it('attach after the buffer rolled over resets and replays', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
     fake.script = [slowReply()];
     const a = client();
@@ -209,6 +211,7 @@ describe('the session hub', () => {
   });
 
   it('saves and closes a conversation nobody has watched for a while, and a link to it still opens it', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 30 });
     fake.script = [{ content: 'Hello.' }];
     const a = client();
@@ -506,6 +509,7 @@ describe('the session hub', () => {
     store.saveSession({ id: 'saved-one', mode: 'chat', model: 'small', title: 'Saved', cwd }, [
       { role: 'user', content: 'hi' },
     ]);
+    await hub.closeAll();
     // The check of the model each open names takes a while: both opens are past the hub's guard before either ends.
     hub = new SessionHub({
       config: testConfig(),
@@ -726,6 +730,7 @@ describe('an observer of the session hub', () => {
   });
 
   it('an observer does not keep a conversation open', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 50 });
     const seen: ObservedEvent[] = [];
     hub.observe((e) => seen.push(e));
@@ -940,6 +945,7 @@ describe('the 3D viewer through the hub', () => {
   });
 
   it('a part a deny rule covers is never sent to a client: no scene, and viewer.mesh refused in words', async () => {
+    await hub.closeAll();
     hub = new SessionHub({
       config: { ...testConfig(), permissions: { ...DEFAULTS.permissions, deny: ['read_file(secret/**)'] } },
       roots: [root],

@@ -175,6 +175,7 @@ describe('Connection', () => {
   });
 
   it('reset clears and rebuilds', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
     fake.script = [slowReply()];
     let reconnect: (() => void) | undefined;
@@ -229,6 +230,7 @@ describe('Connection', () => {
   });
 
   it('catches up only once a reset replay is all in, when the hub no longer holds the frames', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
     const { id, live, second, caughtUpAt } = await attachAfterATurn();
     // A fresh connection attaches twice (the call, then its ready re-attaching what it follows): two resets, two
@@ -633,6 +635,7 @@ describe('context use', () => {
   });
 
   it('has the window from the engine before the first request, the count once a reply is measured, and follows /model', async () => {
+    await hub.closeAll();
     hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
     const conversations = new Conversations(connect().connection);
     const id = await conversations.open({ cwd: project(), mode: 'chat' });
@@ -791,6 +794,7 @@ describe('a command that holds the conversation (/compact) on a page', () => {
     ['the frames it missed', undefined],
     ['a replay of the saved conversation', 3],
   ])('a page that attaches while it runs stays busy through %s until the command ends', async (_how, eventBuffer) => {
+    await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
     const { conversations, id, connection } = await threeTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);

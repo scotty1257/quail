@@ -32,8 +32,8 @@
   --color-icon-gray: light-dark(#5d564e, #a29889);
   --color-text-gray: light-dark(#26221e, #ece7df);
   /* Disabled text and icons are muted at 70%: 3.1:1 or more on the page, surface and code colours in both themes. */
-  --color-text-disabled: color-mix(in srgb, light-dark(#5d564e, #a29889) 70%, transparent);
-  --color-icon-disabled: color-mix(in srgb, light-dark(#5d564e, #a29889) 70%, transparent);
+  --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 70%, transparent);
+  --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 70%, transparent);
   /* Astryx's gray fill, for chips and a few controls: Covey's code in light, sel in dark, a step off the surface. */
   --color-background-gray: light-dark(#ebe7e1, #2f2a24);
 
@@ -279,10 +279,10 @@
   --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
-   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with an optical-size axis,
-   * as the display face for the home greeting and page titles alone. Every Astryx component reads the body, heading
-   * and code tokens, so these are the whole change; each stack falls back to the system's faces while a file loads.
-   * --font-family-display is quail's own token, read by app.css.
+   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with
+   * an optical-size axis, as the display face for the home greeting and page titles alone. Every Astryx component
+   * reads the body, heading and code tokens, so these are the whole change; each stack falls back to the system's
+   * faces while a file loads. --font-family-display is quail's own token, read by app.css.
    */
   --font-family-body:
     "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -471,6 +471,6 @@ samp {
  * the attribute and the rule against Astryx's source.
  */
 [data-astryx-scroll-anchoring="off"] {
-  /* biome-ignore lint/complexity/noImportantStyles: Astryx's own rule is !important so an inline value can't undo it. */
+  /* biome-ignore lint/complexity/noImportantStyles: Astryx's own rule is !important, so no inline value undoes it. */
   overflow-anchor: none !important;
 }

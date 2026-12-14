@@ -592,8 +592,8 @@ button.shell-account:focus-visible {
 
 /*
  * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
- * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
- * this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
+ * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row
+ * keeps this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
  *
  * It is a choice, so it has the medium pixel corner, and its fill steps in when it is chosen, as a list's highlight
  * jumps. The row it leaves clears at once: its corner goes with the selection, so a fill fading out there would be
@@ -2057,7 +2057,7 @@ button.row-title:disabled {
   min-height: 0;
 }
 
-/* A scrollbar that takes room (a mouse, or "always show") has it kept, so the column does not shift when one appears. */
+/* A scrollbar that takes room (a mouse, or "always show") keeps it, so the column does not shift when one appears. */
 .conversation > .astryx-chat-layout {
   scrollbar-gutter: stable;
 }
@@ -2070,7 +2070,7 @@ button.row-title:disabled {
   padding-inline: var(--spacing-4);
 }
 
-/* The mode badge is one of the few places quail's purple accent shows. */
+/* The mode badge is one of the few places quail's slate-blue accent shows. */
 .mode-badge {
   background-color: var(--color-accent-muted);
   color: var(--color-text-accent);
@@ -2092,7 +2092,10 @@ button.row-title:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* Right to left puts the ellipsis at the start, so the project's own name stays; the bdi keeps the text itself left to right. */
+  /*
+   * Right to left puts the ellipsis at the start, so the project's own name stays; the bdi keeps the text itself left
+   * to right.
+   */
   direction: rtl;
 }
 
@@ -2163,9 +2166,9 @@ button.row-title:disabled {
 }
 
 /*
- * The transcript is two-sided: the owner's bubble on the right in a muted purple, quail's on the left in the surface
- * colour, each with its corner on the speaker's side sharp (see --quail-bubble-* in astryx.css). The owner's text
- * keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so question and
+ * The transcript is two-sided: the owner's bubble on the right in Covey's warm you colour, quail's on the left in the
+ * surface colour, each with its corner on the speaker's side sharp (see --quail-bubble-* in astryx.css). The owner's
+ * text keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so question and
  * answer match.
  */
 .user-bubble {

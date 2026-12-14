@@ -94,6 +94,9 @@ describe("the quail's colours", () => {
 });
 
 describe('the pixel components', () => {
+  // A test that stubs a global (matchMedia) has it taken back even when it fails part way.
+  afterEach(() => vi.unstubAllGlobals());
+
   it('Sprite repaints to the terminal sprite', () => {
     const out = html(createElement(Sprite));
     const grid = SPRITE.map((row) => Array.from(row, () => '.'));
@@ -217,7 +220,6 @@ describe('the pixel components', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     stop();
     expect(listeners.size).toBe(0);
-    vi.unstubAllGlobals();
   });
 
   it('Twinkle is the star at its frame, hidden from readers', () => {

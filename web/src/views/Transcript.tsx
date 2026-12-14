@@ -427,7 +427,7 @@ function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | unde
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
 
 /**
- * In progress is a pulsing neutral dot, not the accent: the plan stays grey beside the twilight of the live rows, and
+ * In progress is a pulsing neutral dot, not the accent: the plan stays quiet beside the shimmer of the live rows, and
  * the step's text colour marks it too.
  */
 const STEP_DOT = { done: 'success', in_progress: 'neutral', pending: 'neutral' } as const;
@@ -611,8 +611,8 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
 }
 
 /**
- * The status mark of a tool row, each with its word: while it runs, the terminal's braille spinner flowing through
- * the twilight; after, a green or red dot.
+ * The status mark of a tool row, each with its word: while it runs, the terminal's braille spinner in the muted text
+ * colour; after, an ok or danger dot.
  */
 function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number }): ReactNode {
   const mark =

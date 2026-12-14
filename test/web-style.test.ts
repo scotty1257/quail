@@ -527,18 +527,14 @@ describe('the browser stylesheet', () => {
   });
 
   it('draws disabled text and icons as muted at 70%, 3:1 or more on every Covey background', () => {
+    // Mixed from the muted tokens, which the mapping test pins to Covey, rather than from copies of their values.
+    expect(themeValue('color-text-disabled')).toBe('color-mix(in srgb, var(--color-text-secondary) 70%, transparent)');
+    expect(themeValue('color-icon-disabled')).toBe('color-mix(in srgb, var(--color-icon-secondary) 70%, transparent)');
     for (const name of ['color-text-disabled', 'color-icon-disabled']) {
       for (const theme of THEMES) {
-        const value = ASTRYX.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1] ?? '';
-        expect(value, name).toContain('70%');
-        expect(value, name).toContain(COVEY.light.muted);
-        expect(value, name).toContain(COVEY.dark.muted);
-        const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
-        const { muted, page, surface, code } = COVEY[theme];
+        const { page, surface, code } = COVEY[theme];
         for (const bg of [page, surface, code]) {
-          const mixed = [1, 3, 5].map((i) => Math.round(channel(muted, i) * 0.7 + channel(bg, i) * 0.3));
-          const hex = `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-          expect(contrast(hex, bg), `${theme}: ${name} on ${bg}`).toBeGreaterThanOrEqual(3);
+          expect(contrast(paintToken(name, theme, bg), bg), `${theme}: ${name} on ${bg}`).toBeGreaterThanOrEqual(3);
         }
       }
     }
@@ -1332,7 +1328,7 @@ describe('the browser stylesheet', () => {
     /** A hovered row: --color-overlay-hover, ink at 6%, over the page. */
     const hoverFill = (theme: Theme) => paintToken('color-overlay-hover', theme, COVEY[theme].page);
 
-    it('is a neutral fill with the primary text colour, not purple', () => {
+    it("is Covey's selected fill with the primary text colour, never the accent", () => {
       expect(rule).toMatch(/background-color:\s*var\(--color-overlay-pressed\);/);
       expect(rule).toMatch(/color:\s*var\(--color-text-primary\);/);
       expect(rule).not.toContain('accent');
@@ -1355,10 +1351,19 @@ describe('the browser stylesheet', () => {
     expect(lengths.filter((v) => v !== '1px')).toEqual([]);
   });
 
-  it('keeps the theme-color meta on Covey’s page', () => {
+  it('keeps the theme-color meta on Covey’s page, in the app and in the terminal’s viewer page', () => {
     expect(THEME_COLOR).toEqual({ light: COVEY.light.page, dark: COVEY.dark.page });
     expect(THEME_COLOR).toEqual({ light: '#e8e5e0', dark: '#1a1815' });
-    expect(HTML).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}"`);
+    // One meta each, which startTheme rewrites to the scheme drawn (applyTheme), so it holds no media variants: it
+    // starts on the dark page, quail's look before it followed the system.
+    const viewer = readFileSync(join(ROOT, 'web', 'viewer.html'), 'utf8');
+    for (const [name, page] of [
+      ['index.html', HTML],
+      ['viewer.html', viewer],
+    ]) {
+      expect(page.match(/<meta name="theme-color"/g), name).toHaveLength(1);
+      expect(page, name).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}"`);
+    }
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
   });
 
@@ -1737,7 +1742,7 @@ describe('the browser stylesheet', () => {
     expect(bare).toEqual([]);
   });
 
-  it('turns an on switch a soft dark grey, not black: 3:1 against the page and under its thumb in both themes', () => {
+  it('turns an on switch the accent: 3:1 against the page, under its thumb and beside an off track', () => {
     const rule = CSS.match(/\.astryx-switch\[data-checked\]\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/background-color:\s*var\(--quail-switch-on\)/);
     // Astryx paints the off track --color-background-gray, and the neutral theme points that, for a switch alone, at
@@ -1754,10 +1759,8 @@ describe('the browser stylesheet', () => {
       expect(contrast(on, token('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
       // On reads apart from off by more than the thumb's place: 6.27 light, 3.98 dark.
       expect(contrast(on, off[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
-      // Softer than the primary text colour (black, or white in the dark theme) it was painted with.
-      expect(contrast(on, surface), `${theme}: softer`).toBeLessThan(
-        contrast(token('color-text-primary')[theme], surface) * 0.6,
-      );
+      // Covey's colour table: the accent marks a switch that is on.
+      expect(on, theme).toBe(COVEY[theme].accent);
     }
   });
 
