@@ -114,6 +114,22 @@ export function ApprovalCard({
     return () => removeEventListener('keydown', onKey, true);
   }, [autoFocus, waiting, open, block, send]);
 
+  /**
+   * Hears the fold finish: when it ends, and when it is cut short (Reduce Motion turned on mid-fold, or the card
+   * hidden), which React has no prop for. Either way it is done, so the card never waits on a fold that won't end.
+   * The pick's own blink, inside the fold, is not the fold.
+   */
+  const watchFold = useCallback((fold: HTMLDivElement | null) => {
+    if (!fold) return;
+    const done = (e: Event) => {
+      if (e.target === fold) setGiven((g) => g && { ...g, folded: true });
+    };
+    for (const type of ['animationend', 'animationcancel']) fold.addEventListener(type, done);
+    return () => {
+      for (const type of ['animationend', 'animationcancel']) fold.removeEventListener(type, done);
+    };
+  }, []);
+
   /** An answer chosen in the list: Edit and the note open their forms, which answer only when they are sent. */
   function choose(answer: ButtonAnswer) {
     if (sentFor.current === decisionId) return;
@@ -149,13 +165,10 @@ export function ApprovalCard({
         <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
       ) : (
         <div
+          ref={watchFold}
           className="approval-fold"
           data-folding={mine ? (open ? 'form' : 'list') : undefined}
           inert={mine !== undefined}
-          onAnimationEnd={(e) => {
-            // The pick's blink ends inside the fold; only the fold's own end draws the answered line.
-            if (e.target === e.currentTarget) setGiven((g) => g && { ...g, folded: true });
-          }}
         >
           <div className="approval-ask">
             {open ? (

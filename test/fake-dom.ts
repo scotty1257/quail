@@ -190,6 +190,10 @@ export class FakeNode {
   hasAttribute(name: string) {
     return this.attributes.has(name.toLowerCase());
   }
+  /** Read by vitest when it prints an element in a failed expectation. */
+  getAttributeNames() {
+    return [...this.attributes.keys()];
+  }
   removeAttribute(name: string) {
     this.attributes.delete(name.toLowerCase());
   }

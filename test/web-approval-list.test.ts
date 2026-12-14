@@ -393,6 +393,20 @@ describe('an answer given here', () => {
     expect(p.answered()).toBe('Declined');
   });
 
+  it('takes a fold cut short (Reduce Motion turned on mid-fold) as one that ended', async () => {
+    const p = await page(approval());
+    await p.click(p.option('No'));
+    await p.render(approval({ answer: 'no' }));
+    // The pick's blink cut short is not the fold's.
+    await p.fire(p.option('No'), 'animationcancel');
+    expect(p.answered()).toBeUndefined();
+    const folding = p.folding();
+    if (!folding) throw new Error('not folding');
+    await p.fire(folding, 'animationcancel');
+    expect(p.folding()).toBeNull();
+    expect(p.answered()).toBe('Declined');
+  });
+
   it('keeps the fold shut, with no answered line, until the engine has the answer', async () => {
     const link = pending();
     const p = await page(approval(), { send: link.send });
