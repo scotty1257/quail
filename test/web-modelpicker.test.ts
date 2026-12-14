@@ -316,6 +316,8 @@ describe('the remembered model list', () => {
     expect(readsList({ open: false, eager: true, cached: LIST })).toBe(false);
     // A conversation asks only when its picker opens.
     expect(readsList({ open: false, eager: false, cached: undefined })).toBe(false);
+    // Settings asks again after a setting that changes the list, though one is remembered.
+    expect(readsList({ open: false, eager: true, cached: LIST, refresh: true })).toBe(true);
   });
 
   it('shows at once while a fresh read is on its way, then gives way to it', () => {

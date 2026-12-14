@@ -3,6 +3,8 @@
  * sections remain for the sidebar and the phone's selector, whether a section is open, and which section the reader
  * is in.
  */
+import type { ModelChoice } from '../../src/interaction/models';
+import { modelName } from './modelname';
 import { getCollapsed, type SettingsPart, setCollapsed } from './sidebar';
 
 /**
@@ -79,6 +81,51 @@ export function sectionsToShow<T extends Searchable>(
     .filter((section) => section.items.length > 0 || hasWords(`${section.title} ${section.keywords ?? ''}`, words));
 }
 
+/**
+ * Whether a setting holds a model (models.code, models.agent, …): the page shows it as a button that opens the
+ * Model picker, so only a model the engine lists can be saved, never a typo.
+ */
+export function isModelField(field: { key: string; kind: string }): boolean {
+  return field.kind === 'text' && field.key.startsWith('models.');
+}
+
+/**
+ * Whether a model setting may be emptied. Only the subagent model may (the server refuses an empty one elsewhere,
+ * src/configfields.ts): empty, subagents run on the conversation's own model.
+ */
+export function clearsModel(key: string): boolean {
+  return key === 'models.agent';
+}
+
+/**
+ * Whether saving a setting changes the model list or a mode's default model, so a page showing models reads the
+ * list again: a model setting, a provider's, or the local server's (its models folder, its port, whether it starts).
+ * Any other setting leaves the list as it was, and reading it again would cost a catalogue request for nothing.
+ */
+export function changesModelList(key: string): boolean {
+  return /^(models|providers|local)\./.test(key);
+}
+
+/** What an empty subagent model's button says: subagents run on the conversation's own model. */
+export const SESSION_MODEL_TEXT = "The conversation's model";
+
+/**
+ * What a model setting's button shows: the model's readable name, then its lab and where it runs once the list holds
+ * it. An unknown lab is left out, and an empty setting is the conversation's model.
+ */
+export function modelButtonFacts(
+  models: readonly ModelChoice[] | undefined,
+  id: string,
+): { name: string; lab?: string; where?: 'Local' | 'Remote' } {
+  if (id === '') return { name: SESSION_MODEL_TEXT };
+  const listed = models?.find((m) => m.id === id);
+  return {
+    name: modelName(id, models),
+    ...(listed && listed.lab !== 'unknown' ? { lab: listed.lab } : {}),
+    ...(listed ? { where: listed.location === 'local' ? 'Local' : 'Remote' } : {}),
+  };
+}
+
 /** Words in a text setting's name that say its value is long: somewhere on disk, an address, a command line. */
 const LONG_VALUE_NAME = /\b(url|path|folder|directory|file|address|command)\b/i;
 /** The same, as the last word of a config key: `web.searxngUrl`, `local.binaryPath`. */
@@ -86,8 +133,8 @@ const LONG_VALUE_KEY = /(Url|Path|Folder|Dir|File|Command)$/;
 
 /**
  * How wide a text setting's field is. config.fields says only that the value is text, so the name and the key
- * decide: a path, an address or a command takes the whole row, and everything else (a model id, a name, a colour)
- * a middle width that fits it without stretching across the page.
+ * decide: a path, an address or a command takes the whole row, and everything else (a name, a colour) a middle
+ * width that fits it without stretching across the page.
  */
 export function textFieldWidth(field: { key: string; label: string }): 'middle' | 'full' {
   return LONG_VALUE_NAME.test(field.label) || LONG_VALUE_KEY.test(field.key) ? 'full' : 'middle';

@@ -1,7 +1,9 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
+import { Field as FieldFrame } from '@astryxdesign/core/Field';
 import { Heading } from '@astryxdesign/core/Heading';
 import { useMediaQuery } from '@astryxdesign/core/hooks';
+import { Icon } from '@astryxdesign/core/Icon';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -9,13 +11,17 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { DesktopBridge, EngineInfo } from '../desktop';
-import { forgetModels } from '../modelpicker';
+import type { ModelList } from '../modelpicker';
 import {
+  changesModelList,
+  clearsModel,
   currentSection,
   fieldSections,
+  isModelField,
+  modelButtonFacts,
   NO_MATCH_TEXT,
   type PickedSection,
   READ_ONLY_TEXT,
@@ -36,6 +42,7 @@ import type { FieldWithValue } from '../shapes';
 import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
+import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, type Loaded, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
@@ -71,18 +78,33 @@ export interface PageSection extends SettingsSection {
 type OnHeld = (key: string, held: boolean) => void;
 
 /**
+ * The model list the page's model settings share: what their buttons name and their pickers list. `onOpenChange`
+ * hears a picker open and close, so the page reads a fresh list as one opens, as home does.
+ */
+export interface ModelSource {
+  loaded: Loaded<ModelList | undefined>;
+  onOpenChange: (open: boolean) => void;
+}
+
+/** No list, as in a static render: a model setting names its model from the id, and its picker says it is loading. */
+const NO_MODELS: ModelSource = { loaded: { reload: () => {} }, onOpenChange: () => {} };
+
+/**
  * The config fields as page sections, one per section name, each field with its control. `onHeld` hears which rows
- * a search must leave in sight.
+ * a search must leave in sight; `models` is the list the model settings pick from.
  */
 export function fieldPageSections(
   fields: FieldWithValue[],
   onSet: (key: string, value: Value) => Promise<string | undefined>,
   onHeld?: OnHeld,
+  models: ModelSource = NO_MODELS,
 ): PageSection[] {
   return fieldSections(fields).map((section) => ({
     ...section,
     body: (matches) =>
-      section.items.map((f) => <Field key={f.key} field={f} onSet={onSet} onHeld={onHeld} isHidden={!matches(f)} />),
+      section.items.map((f) => (
+        <Field key={f.key} field={f} onSet={onSet} onHeld={onHeld} models={models} isHidden={!matches(f)} />
+      )),
   }));
 }
 
@@ -100,6 +122,7 @@ export function SettingsView({
   before = [],
   after = [],
   notice,
+  models,
 }: {
   fields: FieldWithValue[];
   onSet: (key: string, value: Value) => Promise<string | undefined>;
@@ -109,6 +132,8 @@ export function SettingsView({
   after?: PageSection[];
   /** A line above the sections: the settings are loading, or could not be read. */
   notice?: ReactNode;
+  /** The list the model settings pick from. */
+  models?: ModelSource;
 }): ReactNode {
   const [query, setQuery] = useState(startQuery);
   const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
@@ -124,7 +149,7 @@ export function SettingsView({
   const measured = useSettingsLayout();
   return (
     <SettingsSections
-      sections={[...before, ...fieldPageSections(fields, onSet, onHeld), ...after]}
+      sections={[...before, ...fieldPageSections(fields, onSet, onHeld, models), ...after]}
       query={query}
       onQuery={setQuery}
       layout={layout ?? measured}
@@ -440,20 +465,85 @@ export function fieldHolds(
 }
 
 /**
+ * A model setting: a button naming the model (its readable name, lab, and Local or Remote, the whole id its tooltip)
+ * that opens the Model picker, so only a model the engine lists can be saved. Typing in the picker's filter box
+ * finds a model by its id as well as its name. The subagent model, which may be empty, can be cleared beside it.
+ */
+function ModelSetting({
+  field,
+  change,
+  models,
+}: {
+  field: FieldWithValue;
+  change: (next: Value | null) => void;
+  models: ModelSource;
+}): ReactNode {
+  const [model, setModel] = useState(String(field.value ?? ''));
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const show = (isOpen: boolean) => {
+    setOpen(isOpen);
+    models.onOpenChange(isOpen);
+  };
+  const choose = (next: string) => {
+    show(false);
+    setModel(next);
+    change(next);
+  };
+  const facts = modelButtonFacts(models.loaded.data?.models, model);
+  const disabled = !field.editable;
+  return (
+    <FieldFrame
+      label={field.label}
+      description={field.help}
+      inputID={id}
+      descriptionID={`${id}-help`}
+      isDisabled={disabled}
+    >
+      <div className="model-setting">
+        <Button
+          id={id}
+          className="model-setting-button"
+          variant="secondary"
+          label={`${field.label}: ${facts.name}`}
+          aria-describedby={`${id}-help`}
+          tooltip={model || undefined}
+          isDisabled={disabled}
+          endContent={<Icon icon="chevronDown" size="sm" />}
+          onClick={() => show(true)}
+        >
+          <span>{facts.name}</span>
+          {facts.lab && <span className="model-setting-fact">{facts.lab}</span>}
+          {facts.where && <span className="model-setting-fact">{facts.where}</span>}
+        </Button>
+        {clearsModel(field.key) && model !== '' && !disabled && (
+          <Button variant="ghost" size="sm" label={`Clear the ${field.label.toLowerCase()}`} onClick={() => choose('')}>
+            Clear
+          </Button>
+        )}
+      </div>
+      <ModelPicker open={open} onClose={() => show(false)} loaded={models.loaded} current={model} onPick={choose} />
+    </FieldFrame>
+  );
+}
+
+/**
  * The one-line control for a field's kind; every change goes to `change`. A text or number field saves when it is
  * left, so what is in it meanwhile goes to `onDraft`, and a number field's unreadable text to `onEntryError`. A
- * machine-only field is disabled.
+ * model setting saves the model picked for it. A machine-only field is disabled.
  */
 function FieldControl({
   field,
   change,
   onDraft,
   onEntryError,
+  models,
 }: {
   field: FieldWithValue;
   change: (next: Value | null) => void;
   onDraft: (next: Value | null) => void;
   onEntryError: (hasError: boolean) => void;
+  models: ModelSource;
 }) {
   const disabled = !field.editable;
   const [text, setText] = useState(field.value === undefined || field.value === null ? '' : String(field.value));
@@ -465,6 +555,7 @@ function FieldControl({
   const [entryError, setEntryError] = useState<string>();
   const hasEntryError = entryError !== undefined;
   useEffect(() => onEntryError(hasEntryError), [hasEntryError, onEntryError]);
+  if (isModelField(field)) return <ModelSetting field={field} change={change} models={models} />;
   if (field.kind === 'bool') {
     return (
       <Switch
@@ -550,11 +641,13 @@ function Field({
   field,
   onSet,
   onHeld,
+  models,
   isHidden = false,
 }: {
   field: FieldWithValue;
   onSet: (k: string, v: Value) => Promise<string | undefined>;
   onHeld?: OnHeld;
+  models: ModelSource;
   isHidden?: boolean;
 }) {
   const [result, setResult] = useState<{ text: string; failed: boolean }>();
@@ -586,6 +679,7 @@ function Field({
         change={(next) => void change(next)}
         onDraft={setDraft}
         onEntryError={setEntryError}
+        models={models}
       />
       {!field.editable && <Badge variant="neutral" label={READ_ONLY_TEXT} />}
       {result && (
@@ -831,11 +925,15 @@ export function SettingsPage({
     async () => (desktop ? undefined : ((await auth('/auth/devices')) as unknown as Devices)),
     [],
   );
+  // The model settings name their models from the list, read as the page opens and again as a picker opens.
+  const [pickingModel, setPickingModel] = useState(false);
+  const models = useModels(request, { open: pickingModel, eager: true });
   const onSet = (key: string, value: string | number | boolean) =>
     request('config.set', { key, value }).then(
-      // A setting can change a mode's model or which providers answer, so the remembered model list is read again.
+      // A model, provider or local-server setting changes a mode's model or which models there are, so the list is
+      // read again; the one on screen stays until the new one arrives, so the model buttons do not blink.
       () => {
-        forgetModels();
+        if (changesModelList(key)) models.refresh();
         return undefined;
       },
       (e: Error) => e.message,
@@ -878,6 +976,7 @@ export function SettingsPage({
         fields={fields.data ?? []}
         onSet={onSet}
         startQuery={startQuery}
+        models={{ loaded: models, onOpenChange: setPickingModel }}
         before={voice ? [appearance, voiceSection] : [appearance]}
         after={engineSection ? [engineSection] : deviceSections(devices, setError)}
         notice={

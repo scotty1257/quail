@@ -1,11 +1,18 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CONFIG_FIELDS, parseFieldInput } from '../src/configfields';
+import type { ModelChoice } from '../src/interaction/models';
 import {
+  changesModelList,
+  clearsModel,
   currentSection,
   fieldSections,
+  isModelField,
+  modelButtonFacts,
   NO_MATCH_TEXT,
   READ_ONLY_TEXT,
+  SESSION_MODEL_TEXT,
   searchWords,
   sectionId,
   sectionInView,
@@ -209,11 +216,83 @@ describe("a setting's row while it has something to show", () => {
   });
 });
 
+const MODELS: ModelChoice[] = [
+  {
+    id: 'local/ornith-35b-gguf',
+    label: 'local/ornith-35b-gguf',
+    lab: 'unknown',
+    location: 'local',
+    cost: 'free',
+    detail: 'loaded',
+  },
+  {
+    id: 'openrouter/qwen/qwen3-coder',
+    label: 'openrouter/qwen/qwen3-coder',
+    name: 'Qwen: Qwen3 Coder',
+    lab: 'qwen',
+    location: 'remote',
+    cost: 'free',
+  },
+];
+
+describe('a model setting', () => {
+  it('is a model key that holds text', () => {
+    expect(isModelField({ key: 'models.code', kind: 'text' })).toBe(true);
+    expect(isModelField({ key: 'models.agent', kind: 'text' })).toBe(true);
+    expect(isModelField({ key: 'local.models', kind: 'text' })).toBe(false);
+    expect(isModelField({ key: 'models.code', kind: 'bool' })).toBe(false);
+  });
+
+  it("can be cleared only where empty means something: the subagent model is then the conversation's", () => {
+    expect(clearsModel('models.agent')).toBe(true);
+    expect(clearsModel('models.code')).toBe(false);
+    expect(clearsModel('models.fast')).toBe(false);
+  });
+
+  it("agrees with the engine's settings: which hold a model, and which of those it saves empty", () => {
+    const models = CONFIG_FIELDS.filter(isModelField);
+    expect(models.map((f) => f.key)).toEqual([
+      'models.code',
+      'models.work',
+      'models.chat',
+      'models.ask',
+      'models.heavy',
+      'models.agent',
+      'models.fast',
+    ]);
+    for (const f of models) expect(clearsModel(f.key), f.key).toBe(parseFieldInput(f, '').ok);
+  });
+
+  it('reads the model list again after a model, provider or local-server setting is saved, and after no other', () => {
+    for (const key of ['models.code', 'models.agent', 'local.models', 'local.port', 'local.start', 'providers.x.key'])
+      expect(changesModelList(key), key).toBe(true);
+    for (const key of ['maxSteps', 'think.code', 'voice.speak', 'web.provider', 'ui.background', 'userName'])
+      expect(changesModelList(key), key).toBe(false);
+    // Every setting in the Models and Local server sections changes it.
+    const listed = CONFIG_FIELDS.filter((f) => f.section === 'Models' || f.section === 'Local server');
+    for (const f of listed) expect(changesModelList(f.key), f.key).toBe(true);
+  });
+
+  it("shows the model's readable name, its lab and where it runs, once the list holds it", () => {
+    expect(modelButtonFacts(MODELS, 'openrouter/qwen/qwen3-coder')).toEqual({
+      name: 'Qwen3 Coder',
+      lab: 'qwen',
+      where: 'Remote',
+    });
+    // An unknown lab is left out.
+    expect(modelButtonFacts(MODELS, 'local/ornith-35b-gguf')).toEqual({ name: 'Ornith 35B', where: 'Local' });
+    // Before the list arrives, or for a model it does not hold, the name is read from the id.
+    expect(modelButtonFacts(undefined, 'smoke/Ornith-1.5-35B-A3B')).toEqual({ name: 'Ornith 1.5 35B-A3B' });
+    expect(modelButtonFacts(MODELS, 'smoke/Ornith-1.5-35B-A3B')).toEqual({ name: 'Ornith 1.5 35B-A3B' });
+    expect(modelButtonFacts(MODELS, '')).toEqual({ name: SESSION_MODEL_TEXT });
+    expect(SESSION_MODEL_TEXT).toBe("The conversation's model");
+  });
+});
+
 describe("a text setting's width", () => {
   const width = (key: string, label: string) => textFieldWidth({ key, label });
 
-  it('is a middle width for a short value: a model id, a name', () => {
-    expect(width('models.code', 'Code model')).toBe('middle');
+  it('is a middle width for a short value: a name', () => {
     expect(width('voice.name', 'Voice name')).toBe('middle');
     expect(width('userName', 'Your name')).toBe('middle');
     expect(width('location', 'Weather location')).toBe('middle');
@@ -463,7 +542,7 @@ describe('the settings page', () => {
 
   it('marks a text field that holds a short value, and leaves one that holds a path the whole row', () => {
     const fields = [
-      field('Models', 'models.code', 'Code model', 'The model that edits and runs code.'),
+      field('You', 'userName', 'Your name', 'What quail calls you.'),
       field('Local server', 'local.models', 'Models folder', 'The folder of GGUF models.'),
     ];
     const out = view({ fields });
@@ -473,6 +552,63 @@ describe('the settings page', () => {
     expect(inputs[0]).not.toContain('field-text');
     expect(inputs[1]).toMatch(/class="[^"]* field-text"/);
     expect(inputs[2]).not.toContain('field-text');
+  });
+
+  it('shows each model setting as a button that opens the Model picker, never a field a typo could save', () => {
+    const fields = [
+      field('Models', 'models.code', 'Code model', 'The model that edits and runs code.', {
+        value: 'openrouter/qwen/qwen3-coder',
+      }),
+      field('Models', 'models.agent', 'Subagent model', 'The model subagents run on.'),
+    ];
+    const models = { loaded: { data: { models: MODELS, defaults: {} }, reload: () => {} }, onOpenChange: () => {} };
+    const out = view({ fields, models });
+    // The search box is the only text field.
+    expect(out.match(/<input\b/g)).toHaveLength(1);
+    const buttons = [...out.matchAll(/<button\b[^>]*class="[^"]*\bmodel-setting-button\b[^"]*"[^>]*>.*?<\/button>/gs)];
+    expect(buttons).toHaveLength(2);
+    const [code, agent] = buttons.map((m) => m[0]);
+    // Its name, lab and where it runs; its whole id is its tooltip.
+    expect(
+      code
+        .replace(/<[^>]+>/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean),
+    ).toEqual(['Qwen3', 'Coder', 'qwen', 'Remote']);
+    expect(code).toContain('aria-label="Code model: Qwen3 Coder"');
+    const describedBy = code.match(/aria-describedby="([^"]+)"/)?.[1].split(' ') ?? [];
+    expect(describedBy.map((id) => tag(out, id))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/data-astryx-tooltip-description/)]),
+    );
+    expect(out).toMatch(/data-astryx-tooltip-description=""[^>]*>openrouter\/qwen\/qwen3-coder</);
+    // The field's name labels the button, and its description describes it.
+    const id = code.match(/\bid="([^"]+)"/)?.[1];
+    expect(out).toMatch(new RegExp(`<label\\b[^>]*for="${id}"[^>]*>(<span[^>]*>)?Code model<`));
+    expect(out).toMatch(/<span id="([^"]+)"[^>]*>(<span[^>]*>)?The model that edits and runs code\.</);
+    // An empty subagent model is the conversation's own, and there is nothing to clear.
+    expect(agent).toContain(SESSION_MODEL_TEXT.replace("'", '&#x27;'));
+    expect(out).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Clear</s);
+  });
+
+  it('offers to clear the subagent model once it names one, and only that model setting', () => {
+    const fields = [
+      field('Models', 'models.code', 'Code model', 'The model that edits and runs code.', { value: 'local/a' }),
+      field('Models', 'models.agent', 'Subagent model', 'The model subagents run on.', { value: 'local/a' }),
+    ];
+    const out = view({ fields });
+    expect(out.match(/<button\b[^>]*aria-label="Clear the subagent model"/g)).toHaveLength(1);
+  });
+
+  it('names the model from its id while the list loads, and is off for a setting only the machine may change', () => {
+    const fields = [
+      field('Models', 'models.code', 'Code model', 'The model that edits and runs code.', {
+        value: 'smoke/Ornith-1.5-35B-A3B',
+        editable: false,
+      }),
+    ];
+    const button = view({ fields }).match(/<button\b[^>]*\bmodel-setting-button\b[^>]*>.*?<\/button>/s)?.[0] ?? '';
+    expect(button).toContain('Ornith 1.5 35B-A3B');
+    expect(button).toMatch(/<button\b[^>]*(disabled|aria-disabled="true")/);
   });
 
   it('marks a number field, which holds a few digits and is drawn as narrow as a dropdown', () => {

@@ -1455,7 +1455,7 @@ button.row-title:disabled {
   max-width: 100%;
 }
 
-/* A text field for a short value (a model id, a name, a colour) is one middle width; a path or an address keeps
+/* A text field for a short value (a name, a colour) is one middle width; a path or an address keeps
    the row (web/src/settingspage.ts textFieldWidth). */
 .field-text {
   width: calc(var(--spacing-8) * 12);
@@ -1466,6 +1466,32 @@ button.row-title:disabled {
 .field-number {
   width: calc(var(--spacing-8) * 5);
   max-width: 100%;
+}
+
+/* A model setting: the button that opens the Model picker, and Clear beside it for the subagent model. */
+.model-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* As wide as a short text field, at the weight of the Theme selector's choice, with the chevron at its end. */
+.model-setting-button {
+  width: calc(var(--spacing-8) * 12);
+  max-width: 100%;
+  font-weight: var(--font-weight-normal);
+}
+
+.model-setting-button > :first-child {
+  justify-content: space-between;
+}
+
+/* The lab and Local or Remote after the name, quieter than it. */
+.model-setting-fact {
+  margin-inline-start: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 /* The memory profile: each part's name over its text. */

@@ -6,7 +6,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelLocation } from '../../../src/interaction/models';
 import type { Connection } from '../connection';
 import {
@@ -15,6 +15,7 @@ import {
   EMPTY_FILTER,
   EMPTY_TEXT,
   followOpen,
+  forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
   liveLine,
@@ -48,16 +49,34 @@ export async function loadModels(request: Request): Promise<ModelList> {
 
 /**
  * The model list for a page: the remembered one at once, and a fresh read when `open` turns true (a picker opened)
- * or, with `eager` (home, which names a model before any picker opens), when nothing is remembered yet.
+ * or, with `eager` (home, which names a model before any picker opens), when nothing is remembered yet. `refresh`
+ * reads it again now: the list on screen stays until the new one arrives and replaces the remembered one. A refresh
+ * that fails forgets the remembered list, which may be out of date, so the next page that shows a model reads it.
  */
-export function useModels(request: Request, o: { open: boolean; eager: boolean }): Loaded<ModelList | undefined> {
+export function useModels(
+  request: Request,
+  o: { open: boolean; eager: boolean },
+): Loaded<ModelList | undefined> & { refresh: () => void } {
+  const refreshing = useRef(false);
   const loaded = useLoad(async () => {
-    if (!readsList({ ...o, cached: rememberedModels() })) return undefined;
-    const list = await loadModels(request);
-    rememberModels(list);
-    return list;
+    const refresh = refreshing.current;
+    refreshing.current = false;
+    if (!readsList({ ...o, cached: rememberedModels(), refresh })) return undefined;
+    try {
+      const list = await loadModels(request);
+      rememberModels(list);
+      return list;
+    } catch (e) {
+      if (refresh) forgetModels();
+      throw e;
+    }
   }, [o.open]);
-  return { ...modelsToShow(rememberedModels(), loaded), reload: loaded.reload };
+  const { reload } = loaded;
+  const refresh = useCallback(() => {
+    refreshing.current = true;
+    reload();
+  }, [reload]);
+  return { ...modelsToShow(rememberedModels(), loaded), reload, refresh };
 }
 
 /** A touch screen: focusing the filter box there raises the keyboard over half the list before anything is read. */

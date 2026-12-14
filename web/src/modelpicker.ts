@@ -247,11 +247,17 @@ export function forgetModels(): void {
 }
 
 /**
- * Whether to ask the engine for the list now: always when a picker opens, and on home (`eager`, which shows a model
- * before any picker opens) only when nothing is remembered.
+ * Whether to ask the engine for the list now: always when a picker opens or the page asks for a fresh one
+ * (`refresh`: Settings, after a setting that changes the list), and on home (`eager`, which shows a model before any
+ * picker opens) only when nothing is remembered.
  */
-export function readsList(o: { open: boolean; eager: boolean; cached: ModelList | undefined }): boolean {
-  return o.open || (o.eager && !o.cached);
+export function readsList(o: {
+  open: boolean;
+  eager: boolean;
+  cached: ModelList | undefined;
+  refresh?: boolean;
+}): boolean {
+  return o.open || o.refresh === true || (o.eager && !o.cached);
 }
 
 /**
