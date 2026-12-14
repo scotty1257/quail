@@ -38,6 +38,9 @@ const BYTES: Record<string, Buffer> = {
   'Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf': randomBytes(200_000),
   'Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf': randomBytes(150_000),
   'Bad-Q4_K_M.gguf': randomBytes(100_000),
+  'Qn-IQ3_XXS-00001-of-00002.gguf': randomBytes(120_000),
+  'ngram/Qn-ngram-BF16.gguf': randomBytes(90_000),
+  'ngram/Qn-ngram-Q8_0.gguf': randomBytes(60_000),
 };
 
 function sibling(path: string, opts: { sha?: string } = {}) {
@@ -55,6 +58,12 @@ const REPOS: Record<string, unknown> = {
     siblings: ['Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf', 'Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf'].map((p) => sibling(p)),
   },
   'acme/Half-GGUF': { id: 'acme/Half-GGUF', siblings: [sibling('Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf')] },
+  'acme/Ngram-GGUF': {
+    id: 'acme/Ngram-GGUF',
+    siblings: ['Qn-IQ3_XXS-00001-of-00002.gguf', 'ngram/Qn-ngram-BF16.gguf', 'ngram/Qn-ngram-Q8_0.gguf'].map((p) =>
+      sibling(p),
+    ),
+  },
   'acme/Bad-GGUF': { id: 'acme/Bad-GGUF', siblings: [sibling('Bad-Q4_K_M.gguf', { sha: 'a'.repeat(64) })] },
 };
 
@@ -241,6 +250,22 @@ describe('pullModel', () => {
       join(folder, 'big-q4_k_m', 'Big-Q4_K_M-00002-of-00002.gguf'),
     ]);
     expect(readFileSync(result.files[1]).equals(BYTES['Q4_K_M/Big-Q4_K_M-00002-of-00002.gguf'])).toBe(true);
+  });
+
+  it("saves a build's shared n-gram table as its last part, which is what llama.cpp loads", async () => {
+    const result = await pullModel('acme/Ngram-GGUF', 'IQ3_XXS', opts());
+    const dir = join(folder, 'ngram-iq3_xxs');
+    expect(result.files).toEqual([
+      join(dir, 'Qn-IQ3_XXS-00001-of-00002.gguf'),
+      join(dir, 'Qn-IQ3_XXS-00002-of-00002.gguf'),
+    ]);
+    expect(readFileSync(result.files[1]).equals(BYTES['ngram/Qn-ngram-Q8_0.gguf'])).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.gguf'))).toHaveLength(2);
+    expect(scanModelsDir(folder).map((m) => m.id)).toEqual(['ngram-iq3_xxs']);
+  });
+
+  it('does not offer an n-gram table as a quant of its own', async () => {
+    await expect(pullModel('acme/Ngram-GGUF', 'Q8_0', opts())).rejects.toThrow(/No quant Q8_0/);
   });
 
   it('picks a quant by name, ignoring case, and downloads the F16 projector with --vision', async () => {

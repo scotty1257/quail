@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type HfFile, type HfModelDetails, type HfOptions, type HfQuant, isSafeRepoPath, modelDetails } from './hf';
+import {
+  type HfFile,
+  type HfModelDetails,
+  type HfOptions,
+  type HfQuant,
+  isPlainFileName,
+  isSafeRepoPath,
+  modelDetails,
+} from './hf';
 import { dataDir } from './paths';
 import { writePrivateFile } from './privatefs';
 import { displayText } from './util/text';
@@ -12,8 +20,11 @@ import { displayText } from './util/text';
  * files, holding at most MAX_ENTRIES repos.
  */
 
-/** The file's format: a file of any other version is ignored and rewritten. */
-export const HF_CACHE_VERSION = 1;
+/**
+ * The file's format: a file of any other version is ignored and rewritten. 2: n-gram tables stopped being quants,
+ * and a build borrows one as a file with `saveAs`.
+ */
+export const HF_CACHE_VERSION = 2;
 
 /** How long an entry is good for. */
 export const HF_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -102,7 +113,13 @@ function toFile(v: unknown): HfFile {
   if (!isObject(v) || !isSafeRepoPath(v.path)) throw new Bad();
   const size = optNum(v.size);
   const sha256 = optStr(v.sha256);
-  return { path: v.path, ...(size !== undefined ? { size } : {}), ...(sha256 !== undefined ? { sha256 } : {}) };
+  if (v.saveAs !== undefined && !isPlainFileName(v.saveAs)) throw new Bad();
+  return {
+    path: v.path,
+    ...(size !== undefined ? { size } : {}),
+    ...(sha256 !== undefined ? { sha256 } : {}),
+    ...(v.saveAs !== undefined ? { saveAs: v.saveAs } : {}),
+  };
 }
 
 function toQuant(v: unknown): HfQuant {

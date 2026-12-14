@@ -101,6 +101,21 @@ describe('the Hugging Face details cache', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the name a borrowed file is saved under, and refuses one that isn't a plain file name", async () => {
+    const borrowed = (saveAs: string): HfModelDetails => ({
+      ...details('acme/Tiny-GGUF'),
+      quants: [{ name: 'IQ3_XXS', files: [{ path: 'ngram/t.gguf', saveAs }], complete: true }],
+    });
+    const fetch = vi.fn(async (repo: string) => details(repo));
+    plant(borrowed('m-00002-of-00002.gguf') as unknown as Record<string, unknown>);
+    const got = await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
+    expect(got.quants[0].files[0].saveAs).toBe('m-00002-of-00002.gguf');
+    rmSync(hfCachePath(), { force: true });
+    plant(borrowed('../m.gguf') as unknown as Record<string, unknown>);
+    await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a cache written in another format', async () => {
     const fetch = vi.fn(async (repo: string) => details(repo));
     plant(details('acme/Tiny-GGUF') as unknown as Record<string, unknown>, { version: HF_CACHE_VERSION + 1 });

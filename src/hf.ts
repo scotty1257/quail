@@ -49,6 +49,11 @@ export interface HfFile {
   path: string;
   size?: number;
   sha256?: string;
+  /**
+   * The base name the download is saved under, when it isn't the file's own: a shared n-gram table saved as the last
+   * part of the build that borrows it (groupQuants). A plain file name, never a path.
+   */
+  saveAs?: string;
 }
 
 /**
@@ -143,6 +148,11 @@ export function isSafeRepoPath(path: unknown): path is string {
   return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 }
 
+/** Whether `name` is a safe repo path with no folder in it: a name to save a download under. */
+export function isPlainFileName(name: unknown): name is string {
+  return isSafeRepoPath(name) && !name.includes('/');
+}
+
 /**
  * The quantisation named in a GGUF file name, upper-cased: `Model-Q4_K_M.gguf` → Q4_K_M, `Model.q4_0.gguf` → Q4_0,
  * `UD-Q4_K_XL/Model-UD-Q4_K_XL-00001-of-00003.gguf` → UD-Q4_K_XL (Unsloth's dynamic quants keep their prefix, since
@@ -163,14 +173,27 @@ export function isProjector(path: string): boolean {
 }
 
 /**
+ * Whether a file is a Qwen4 n-gram table (its per-layer token embedding), which a build loads as its last part
+ * rather than being a model: ISTA-DASLab's GSQ-RCO repo keeps one in `ngram/` for every build to share.
+ */
+export function isNgramTable(path: string): boolean {
+  return /(^|\/)ngram\//i.test(path) || /[-_.]ngram[-_.]/i.test(baseName(path));
+}
+
+/**
  * GGUF model files grouped into quants, smallest first. A split model (`-00001-of-00003.gguf`, often in a folder
  * named after the quant) is one quant whose size is the sum of its shards, since that is what gets loaded.
- * Projectors and non-GGUF files are left out.
+ * Projectors and non-GGUF files are left out. N-gram tables are not quants: a split build missing only its last
+ * part, in a repo that has one, borrows the smallest (the card measures no difference in speed or memory between
+ * them, only in download size) saved under that part's name, which is how llama.cpp finds it.
  */
 export function groupQuants(files: HfFile[]): HfQuant[] {
+  const tables = files
+    .filter((f) => isGguf(f.path) && isNgramTable(f.path))
+    .sort((a, b) => (a.size ?? Number.POSITIVE_INFINITY) - (b.size ?? Number.POSITIVE_INFINITY));
   const groups = new Map<string, { stem: string; shards?: number; files: HfFile[] }>();
   for (const f of files) {
-    if (!isGguf(f.path) || isProjector(f.path)) continue;
+    if (!isGguf(f.path) || isProjector(f.path) || isNgramTable(f.path)) continue;
     const shards = shardCount(f.path);
     const stem = f.path.replace(SHARD, '').replace(/\.gguf$/i, '');
     // A split model and a single file with the same stem are different downloads, so they key apart.
@@ -179,15 +202,18 @@ export function groupQuants(files: HfFile[]): HfQuant[] {
     group.files.push(f);
     groups.set(key, group);
   }
-  const quants = [...groups.values()].map(({ stem, shards, files: group }) => {
+  const quants = [...groups.values()].map(({ stem, shards, files: found }) => {
+    const table = shards && tables[0] && lacksOnlyLastShard(found, shards) ? tables[0] : undefined;
+    const group = table ? [...found, { ...table, saveAs: shardName(baseName(stem), shards!, shards!) }] : found;
     const size = totalSize(group);
     return {
       stem,
       quant: {
         name: parseQuantName(`${stem}.gguf`) ?? baseName(stem),
-        files: group.sort((a, b) => a.path.localeCompare(b.path)),
+        // By the name saved under, so a borrowed table sorts as the last part it becomes.
+        files: group.sort((a, b) => (a.saveAs ?? a.path).localeCompare(b.saveAs ?? b.path)),
         size,
-        complete: shards === undefined || hasEveryShard(group, shards),
+        complete: shards === undefined || !!table || hasEveryShard(group, shards),
       },
     };
   });
@@ -263,6 +289,18 @@ function hasEveryShard(files: HfFile[], shards: number): boolean {
   for (let i = 1; i <= shards; i++) if (!indices.has(i)) return false;
   return true;
 }
+
+/** Shards 1..N-1 present exactly once and N missing: a build whose last part is a shared n-gram table. */
+function lacksOnlyLastShard(files: HfFile[], shards: number): boolean {
+  if (shards < 2 || files.length !== shards - 1) return false;
+  const indices = new Set(files.map((f) => Number(SHARD.exec(f.path)?.[1])));
+  for (let i = 1; i < shards; i++) if (!indices.has(i)) return false;
+  return true;
+}
+
+/** `M` part 2 of 2 → `M-00002-of-00002.gguf`. */
+const shardName = (stem: string, part: number, of: number) =>
+  `${stem}-${String(part).padStart(5, '0')}-of-${String(of).padStart(5, '0')}.gguf`;
 
 /** The sum of the files' sizes, or undefined when any is missing or zero, since then the total is unknown. */
 function totalSize(files: HfFile[]): number | undefined {

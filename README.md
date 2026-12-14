@@ -697,6 +697,11 @@ llama-server reads the folder only when it starts, so quail restarts its server 
 and otherwise tells you to run `pkill llama-server` when you're done with the current one. Gated or private repos need
 `HF_TOKEN`.
 
+Some Qwen4 repos split each build in two and share the second part, an n-gram table, between every build (ISTA-DASLab's
+`Qwen4-35B-A3B-GSQ-RCO-GGUF` keeps it in `ngram/`). `quail pull` treats the table as part of each build, not a quant
+of its own: pulling `IQ3_XXS` fetches the build and the smallest table, saved as the build's second part, which is
+where llama-server looks for it.
+
 **`/model` does the same from inside quail.** It lists the models in `[local] models` first, with their quant, size,
 and whether one is loaded or can see images, then Ollama and hosted models, and ends with **Find a model on
 Hugging Face…**: search GGUF repos, read a model's summary, size, context and license, see each quant's size,

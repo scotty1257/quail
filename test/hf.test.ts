@@ -195,6 +195,34 @@ describe('groupQuants', () => {
     });
   });
 
+  it('keeps n-gram tables out of the quants and lends the smallest to each build missing only its last part', () => {
+    // ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF: each build is part 1 of 2, and part 2 is one n-gram table they share.
+    const quants = groupQuants([
+      { path: 'M-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf', size: 15 * GB },
+      { path: 'M-GSQ-RCO-IQ2_S-00001-of-00002.gguf', size: 13 * GB },
+      { path: 'ngram/M-ngram-BF16.gguf', size: 41 * GB, sha256: 'b' },
+      { path: 'ngram/M-ngram-Q8_0.gguf', size: 22 * GB, sha256: 'c' },
+    ]);
+    expect(quants.map((q) => q.name)).toEqual(['IQ2_S', 'IQ3_XXS']);
+    const iq3 = quants[1];
+    expect(iq3.complete).toBe(true);
+    expect(iq3.size).toBe(37 * GB);
+    expect(iq3.files).toEqual([
+      { path: 'M-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf', size: 15 * GB },
+      { path: 'ngram/M-ngram-Q8_0.gguf', size: 22 * GB, sha256: 'c', saveAs: 'M-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf' },
+    ]);
+  });
+
+  it('lends no n-gram table to a build missing a middle part, or to a repo without one', () => {
+    const quants = groupQuants([
+      { path: 'M-IQ3_S-00001-of-00003.gguf', size: GB },
+      { path: 'M-IQ3_S-00003-of-00003.gguf', size: GB },
+      { path: 'ngram/M-ngram-Q8_0.gguf', size: GB },
+    ]);
+    expect(quants).toMatchObject([{ name: 'IQ3_S', complete: false }]);
+    expect(groupQuants([{ path: 'M-IQ3_S-00001-of-00002.gguf', size: GB }])).toMatchObject([{ complete: false }]);
+  });
+
   it('names a file with no quantisation in it after the file', () => {
     expect(groupQuants([{ path: 'ggml-model.gguf', size: GB }])[0].name).toBe('ggml-model');
   });

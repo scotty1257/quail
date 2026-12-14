@@ -110,7 +110,8 @@ export async function pullModel(repo: string, quant: string | undefined, opts: P
   const dir = join(opts.folder, id);
   await mkdir(dir, { recursive: true });
   const files = [...chosen.files, ...(projector ? [projector] : [])];
-  const plan = files.map((f) => ({ file: f, dest: join(dir, baseName(f.path)) }));
+  // A borrowed n-gram table is saved as the build's last part (HfFile.saveAs, checked a plain name in hf.ts).
+  const plan = files.map((f) => ({ file: f, dest: join(dir, f.saveAs ?? baseName(f.path)) }));
   await refuseOtherModels(dir, plan);
   await checkFreeSpace(dir, plan, opts.statfs ?? statfs);
 
