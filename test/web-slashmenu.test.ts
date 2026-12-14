@@ -3,7 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { holdFocus } from '../web/src/composer';
-import { gapBetween, menuPlacement, offeredCommands, roomAround, scrollToShow } from '../web/src/slashmenu';
+import {
+  commandHint,
+  gapBetween,
+  menuPlacement,
+  offeredCommands,
+  roomAround,
+  scrollToShow,
+} from '../web/src/slashmenu';
 import { Composer, ComposerMenu } from '../web/src/views/Composer';
 
 /** Every built-in command, as command.list hands them to the page. */
@@ -109,6 +116,50 @@ describe('the commands the menu offers', () => {
     const added = { name: '/brew', aliases: [], help: 'make tea' };
     expect(names(offeredCommands([...ALL, added], 'home'))).toContain('/brew');
     expect(names(offeredCommands([...ALL, added], 'conversation'))).toContain('/brew');
+  });
+});
+
+describe("the words beside each command, the web's own", () => {
+  const entry = (name: string) => ALL.find((c) => c.name === name) ?? { name, aliases: [], help: '' };
+
+  it('say what a command does on home, before a conversation exists, and what it does in one', () => {
+    expect(commandHint(entry('/code'), 'home')).toBe('Start in code mode: edit files and run commands.');
+    expect(commandHint(entry('/code'), 'conversation')).toBe('Switch to code mode: edit files and run commands.');
+    expect(commandHint(entry('/model'), 'home')).toBe('Pick the model to start on.');
+    expect(commandHint(entry('/help'), 'home')).toBe(commandHint(entry('/help'), 'conversation'));
+    expect(commandHint(entry('/rename'), 'home')).toBe('Name the conversation this message starts.');
+    expect(commandHint(entry('/context'), 'home')).toBe(
+      'Show how much context the prompt and tools take before you start.',
+    );
+  });
+
+  it('never speak on home of “this conversation”, which does not exist yet', () => {
+    for (const c of offeredCommands(ALL, 'home'))
+      expect(commandHint(c, 'home'), c.name).not.toMatch(/this conversation/i);
+  });
+
+  it('are sentences in sentence case, with none of the terminal’s syntax', () => {
+    for (const place of ['home', 'conversation'] as const) {
+      for (const c of offeredCommands(ALL, place)) {
+        const hint = commandHint(c, place);
+        expect(hint, c.name).toMatch(/^[A-Z].*\.$/);
+        // No command in the words (“/model save makes it the default”), and no arguments to type.
+        expect(hint, c.name).not.toMatch(/\/[a-z]|<|\[|·|→/);
+        expect(hint, c.name).not.toContain("'");
+      }
+    }
+  });
+
+  it('cover every command the menu can show: a missing one falls back to the terminal’s, listed here', () => {
+    // A command the engine lists that the web has no words for shows the terminal's help. This list is the gap:
+    // give each command in it a line in slashmenu.ts.
+    const fallsBack = (place: 'home' | 'conversation') =>
+      offeredCommands(ALL, place)
+        .filter((c) => commandHint(c, place) === c.help)
+        .map((c) => c.name);
+    expect(fallsBack('home')).toEqual([]);
+    expect(fallsBack('conversation')).toEqual([]);
+    expect(commandHint({ name: '/brew', aliases: [], help: 'make tea' }, 'home')).toBe('make tea');
   });
 });
 

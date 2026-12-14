@@ -44,6 +44,83 @@ export function offeredCommands(list: CommandEntry[], place: MenuPlace): Command
   );
 }
 
+/**
+ * What a command does in the web, as its row in the menu says it: a sentence for a conversation (`here`), and one for
+ * home where it differs (`home`), since a line sent from home starts a conversation with it.
+ */
+interface Description {
+  here: string;
+  home?: string;
+}
+
+/**
+ * The web's words for each command: sentences in sentence case that say what it does here, in place of the terminal's
+ * help, which is written for a prompt (lower case, with arguments to type such as `/model save`). A command missing
+ * from this list shows the terminal's help; the tests list any that are.
+ */
+const DESCRIPTIONS: Record<string, Description> = {
+  '/help': { here: 'Show commands and shortcuts.' },
+  '/code': {
+    here: 'Switch to code mode: edit files and run commands.',
+    home: 'Start in code mode: edit files and run commands.',
+  },
+  '/work': {
+    here: 'Switch to work mode: documents and research in a folder.',
+    home: 'Start in work mode: documents and research in a folder.',
+  },
+  '/chat': {
+    here: 'Switch to chat mode, the personal assistant.',
+    home: 'Start in chat mode, the personal assistant.',
+  },
+  '/model': { here: 'Switch this conversation to another model.', home: 'Pick the model to start on.' },
+  '/connect': { here: 'Connect a hosted provider with its API key.' },
+  '/heavy': {
+    here: 'Turn the heavy model for hard problems on or off.',
+    home: 'Start on the heavy model, for hard problems.',
+  },
+  '/think': { here: 'Turn the model’s thinking on or off.' },
+  '/output': { here: 'Show the last tool’s whole output.' },
+  '/auto': { here: 'Turn auto mode on or off: edits and commands run without asking.' },
+  '/plan': { here: 'Turn plan mode on or off: read-only until you approve a plan.' },
+  '/agents': { here: 'List the subagents Quail can hand work to.' },
+  '/mcp': { here: 'List the MCP servers and their tools.' },
+  '/jobs': { here: 'Show the background commands and their output.' },
+  '/permissions': { here: 'Show the permission rules, hooks and checks.' },
+  '/trust': { here: 'Trust this project’s own settings, commands and language servers.' },
+  '/web': { here: 'Change when Quail searches the web: off, auto or always.' },
+  '/say': { here: 'Turn reading answers aloud on or off.' },
+  '/retry': { here: 'Run your last message again, undoing its answer first.' },
+  '/edit': { here: 'Put a message you sent back in the box to change and send again.' },
+  '/delete': { here: 'Delete a message you sent, its answer and everything after it.' },
+  '/rewind': { here: 'Restore the files and the conversation to an earlier turn.' },
+  '/undo': { here: 'Undo the last file change.' },
+  '/diff': { here: 'Show what this conversation changed in the files.' },
+  '/clear': { here: 'Clear this conversation and start afresh.' },
+  '/compact': { here: 'Summarize the conversation to free up context.' },
+  '/perf': { here: 'Show cache reuse, prefill and decode speed for this conversation.' },
+  '/context': {
+    here: 'Show where the context goes: prompt, tools, messages and results.',
+    home: 'Show how much context the prompt and tools take before you start.',
+  },
+  '/rename': { here: 'Rename this conversation.', home: 'Name the conversation this message starts.' },
+  '/copy': { here: 'Copy the last answer.' },
+  '/export': { here: 'Download this conversation as Markdown or a web page.' },
+  '/memory': { here: 'See, search and edit what Quail remembers.' },
+  '/todos': { here: 'Show your open todos.' },
+  '/config': { here: 'Show where the config files are.' },
+  '/settings': { here: 'Open Settings: models, approvals, interface and voice.' },
+  '/view3d': { here: 'Open a 3D part for Quail to look at.' },
+  '/doctor': { here: 'Check the model server, models, config, git and sandbox.' },
+  '/exit': { here: 'Leave this conversation and go home.' },
+};
+
+/** The words beside a command in the menu: the web's own for `place`, or the terminal's help when it has none. */
+export function commandHint(c: CommandEntry, place: MenuPlace): string {
+  const words = DESCRIPTIONS[c.name];
+  if (!words) return c.help;
+  return (place === 'home' && words.home) || words.here;
+}
+
 /** A row of the composer's menu: what choosing it puts in the box, the name it shows, and the words after the name. */
 export interface MenuRow {
   value: string;

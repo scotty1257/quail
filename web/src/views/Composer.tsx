@@ -35,6 +35,7 @@ import type { Connection } from '../connection';
 import { filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import {
+  commandHint,
   type Edges,
   gapBetween,
   type MenuPlacement,
@@ -461,12 +462,13 @@ export function Composer({
   async function updateMenu(value: string, caret: number) {
     const look = ++looks.current;
     if (value.startsWith('/') && !value.includes(' ')) {
+      const place = sessionId ? 'conversation' : 'home';
       const all = await commands(connection);
       if (look !== looks.current) return;
       if (!boxFocused()) return setMenu('none');
-      const list = commandMatches(offeredCommands(all, sessionId ? 'conversation' : 'home'), value);
+      const list = commandMatches(offeredCommands(all, place), value);
       setMenu(list.length ? 'commands' : 'none');
-      setSuggestions(list.map((c) => ({ value: `${c.name} `, label: c.name, hint: c.help })));
+      setSuggestions(list.map((c) => ({ value: `${c.name} `, label: c.name, hint: commandHint(c, place) })));
       setSelected(0);
       return;
     }
