@@ -4046,6 +4046,13 @@ button.row-title:disabled {
   text-overflow: ellipsis;
 }
 
+/* The whole id and the facts under a row's name wrap rather than cut, as the id is what tells two quantisations of
+   a model apart, and its end is where they differ. */
+.model-row-id {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* A tag on a row: the accent, as the mode badge has it, so the model in use and the loaded one stand out. The tint
    is laid over the dialog's surface in the tag itself, so on the highlighted row it stays as light and as readable. */
 .model-tag {

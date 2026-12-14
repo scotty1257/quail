@@ -11,6 +11,7 @@ import {
   type ModelLocation,
   modelLabs,
 } from '../../src/interaction/models';
+import { choiceName } from './modelname';
 
 /** What `models.list` answers with. */
 export interface ModelList {
@@ -88,8 +89,10 @@ export function modelFilter(models: ModelChoice[], filter: PickerFilter): ModelF
 
 /** One row of the picker. */
 export interface PickerRow {
+  /** The model's whole id, shown under its name: the one thing that tells two quantisations of a model apart. */
   id: string;
-  label: string;
+  /** Its readable name (web/src/modelname.ts). */
+  name: string;
   /** The model's facts and details: "qwen · remote · $0.20/$0.80 per M · 262k context". */
   hint: string;
   /** The model in use: the conversation's, the one chosen on home, or the one a setting holds. */
@@ -115,16 +118,22 @@ export function pickerOrder(models: ModelChoice[], current?: string): ModelChoic
   return [...models].sort((a, b) => placeOf(a, current) - placeOf(b, current));
 }
 
+/**
+ * A model as `filterModels` reads it here: with the name its row shows among the words it matches, so typing a word
+ * of either the name or the id finds it (the id is matched already).
+ */
+const withName = (m: ModelChoice): ModelChoice => ({ ...m, label: `${m.label} ${choiceName(m)}` });
+
 /** The rows that pass the filter, in the picker's order, at most SHOWN of them, and how many more matched. */
 export function pickerRows(
   models: ModelChoice[],
   filter: PickerFilter,
   current?: string,
 ): { rows: PickerRow[]; hidden: number } {
-  const matches = pickerOrder(filterModels(models, modelFilter(models, filter)), current);
+  const matches = pickerOrder(filterModels(models.map(withName), modelFilter(models, filter)), current);
   const rows = matches.slice(0, SHOWN).map((m) => ({
     id: m.id,
-    label: m.label,
+    name: choiceName(m),
     hint: [factsHint(m), m.detail].filter(Boolean).join(' · '),
     current: m.id === current,
   }));

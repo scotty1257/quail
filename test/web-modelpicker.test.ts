@@ -132,16 +132,16 @@ describe("the model picker's filters", () => {
     expect(ids(MIXED, { text: 'claude', cost: 'free' })).toEqual([]);
   });
 
-  it("gives each row the model's label, its facts and details, and marks the one in use", () => {
+  it("gives each row the model's readable name, its id, its facts and details, and marks the one in use", () => {
     const { rows, hidden } = pickerRows(MIXED, EMPTY_FILTER, SONNET.id);
     expect(hidden).toBe(0);
     expect(rows[0]).toEqual({
       id: SONNET.id,
-      label: SONNET.label,
+      name: 'Claude Sonnet 4.5',
       hint: 'anthropic · remote · $3.00/$15.00 per M',
       current: true,
     });
-    expect(rows[1]).toEqual({ id: ORNITH.id, label: ORNITH.label, hint: 'local · free · 21 GB', current: false });
+    expect(rows[1]).toEqual({ id: ORNITH.id, name: 'Ornith 1.5 35B', hint: 'local · free · 21 GB', current: false });
     expect(rows.filter((r) => r.current)).toHaveLength(1);
   });
 
@@ -165,6 +165,20 @@ describe("the model picker's filters", () => {
     expect(isLoaded({ detail: '21 GB' })).toBe(false);
     expect(isLoaded({ detail: 'unloaded' })).toBe(false);
     expect(isLoaded({})).toBe(false);
+  });
+
+  it("names a row by its catalogue's name when the list has one, and a filter matches the name or the id", () => {
+    const named = { ...QWEN, name: 'Qwen: Qwen3 Coder 480B A35B' };
+    const models = [ORNITH, named, SONNET];
+    expect(pickerRows(models, EMPTY_FILTER).rows.map((r) => r.name)).toEqual([
+      'Ornith 1.5 35B',
+      'Qwen3 Coder 480B A35B',
+      'Claude Sonnet 4.5',
+    ]);
+    // Only the name says 480B, and only the id says openrouter/.
+    expect(ids(models, { text: '480b' })).toEqual(['qwen/qwen3-coder']);
+    expect(ids(models, { text: 'openrouter/qwen' })).toEqual(['qwen/qwen3-coder']);
+    expect(ids(models, { text: 'sonnet 4.5' })).toEqual(['anthropic/claude-sonnet-4.5']);
   });
 
   it('shows the first rows of a long list and counts the rest, which typing narrows', () => {
@@ -376,12 +390,14 @@ describe('the model picker', () => {
     expect(html.match(/<button[^>]*class="[^"]*\bpix-l\b[^"]*"[^>]*aria-pressed=/g)).toHaveLength(2);
     expect(html).toContain('Any lab');
     expect(html).toContain('Any cost');
-    for (const m of MIXED) expect(html).toContain(m.label);
-    expect(html).toContain('anthropic · remote · $3.00/$15.00 per M');
+    // Each row is named, with its whole id and its facts under the name in muted type.
+    for (const m of MIXED) expect(html).toContain(m.id);
+    expect(html).toMatch(/>Claude Sonnet 4\.5<(?:(?!<\/li>).)*class="[^"]*\bmodel-row-id\b[^"]*"[^>]*>/);
+    expect(html).toContain('openrouter/anthropic/claude-sonnet-4.5 · anthropic · remote · $3.00/$15.00 per M');
     // The model in use is marked by a tag after its name.
     expect(html.match(/>In use</g)).toHaveLength(1);
     expect(html).toMatch(
-      /claude-sonnet-4\.5<\/span><span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*In use</,
+      /Claude Sonnet 4\.5<\/span><span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*In use</,
     );
     expect(html).not.toContain(INCOMPLETE_TEXT);
     expect(html).not.toContain(EMPTY_TEXT);
@@ -409,9 +425,9 @@ describe('the model picker', () => {
   it('marks the highlighted row for a screen reader, and reads out the count and the highlight politely', () => {
     const html = panel({ current: SONNET.id });
     expect(html.match(/aria-current="true"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-current="true"(?:(?!<\/li>).)*claude-sonnet-4\.5/);
+    expect(html).toMatch(/aria-current="true"(?:(?!<\/li>).)*Claude Sonnet 4\.5/);
     expect(html).toMatch(
-      /<p class="sr-only" aria-live="polite">7 models match\. openrouter\/anthropic\/claude-sonnet-4\.5 is highlighted\.<\/p>/,
+      /<p class="sr-only" aria-live="polite">7 models match\. Claude Sonnet 4\.5 is highlighted\.<\/p>/,
     );
   });
 

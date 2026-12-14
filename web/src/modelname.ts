@@ -10,8 +10,12 @@ import type { ModelChoice } from '../../src/interaction/models';
  * the id. Without a list (the turn stats) the id is read.
  */
 export function modelName(id: string, models?: readonly Pick<ModelChoice, 'id' | 'name'>[]): string {
-  const listed = models?.find((m) => m.id === id)?.name;
-  return listed ? catalogueName(listed) : nameFromId(id);
+  return choiceName(models?.find((m) => m.id === id) ?? { id });
+}
+
+/** The name to show for a model in a list: its catalogue's own name when it has one, else one read from its id. */
+export function choiceName(m: Pick<ModelChoice, 'id' | 'name'>): string {
+  return m.name ? catalogueName(m.name) : nameFromId(m.id);
 }
 
 /**

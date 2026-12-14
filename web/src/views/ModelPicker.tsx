@@ -74,11 +74,11 @@ export function EmptyRows({ onClear }: { onClear: () => void }): ReactNode {
   );
 }
 
-/** A row's name, then the tag that marks the model in use. */
+/** A row's readable name, then the tag that marks the model in use. */
 function RowName({ row }: { row: PickerRow }): ReactNode {
   return (
     <span className="model-row-name">
-      <span>{row.label}</span>
+      <span>{row.name}</span>
       {row.current && <Badge className="model-tag" variant="neutral" label="In use" />}
     </span>
   );
@@ -91,8 +91,8 @@ const LOCATIONS: { value: ModelLocation; label: string }[] = [
 
 /**
  * The picker's contents: the filter box, the chips (Local and Remote when the list has both, Lab and cost), then a
- * row per model with its facts under its name. Typing filters, the arrows move the highlight, Enter picks it. While
- * the list loads it says so, and a list that could not be read offers a retry.
+ * row per model: its readable name, with its whole id and its facts under it. Typing filters, the arrows move the
+ * highlight, Enter picks it. While the list loads it says so, and a list that could not be read offers a retry.
  */
 export function ModelPickerPanel({
   loaded,
@@ -206,7 +206,11 @@ function ModelRows({
             <ListItem
               key={row.id}
               label={<RowName row={row} />}
-              description={row.hint && <Text type="supporting">{row.hint}</Text>}
+              description={
+                <Text type="supporting" className="model-row-id">
+                  {[row.id, row.hint].filter(Boolean).join(' · ')}
+                </Text>
+              }
               className={i === cursor ? 'model-cursor' : undefined}
               aria-current={i === cursor ? 'true' : undefined}
               // The pointer and the arrows move one highlight, so two rows never look chosen.
@@ -219,7 +223,7 @@ function ModelRows({
       {hidden > 0 && <Text type="supporting">{hidden} more: type or filter to narrow the list.</Text>}
       {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
       <p className="sr-only" aria-live="polite">
-        {liveLine(rows.length, hidden, rows[cursor]?.label)}
+        {liveLine(rows.length, hidden, rows[cursor]?.name)}
       </p>
     </div>
   );
