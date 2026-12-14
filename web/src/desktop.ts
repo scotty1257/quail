@@ -87,6 +87,11 @@ export interface DesktopBridge {
   onCommand(fn: (c: DesktopCommand) => void): () => void;
   /** The built-in terminal (electron/terminal.ts). Its absence is how the page knows it can't offer one. */
   terminal?: TerminalBridge;
+  /**
+   * The window has no title bar: the page reaches the top edge and the window's buttons sit on it (markTitleBar). A
+   * document window keeps its title bar, so this is false there.
+   */
+  titleBarHidden?: boolean;
 }
 
 /** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
@@ -117,6 +122,23 @@ export const PORT_MESSAGE = 'quail:port';
  * renderer's MessagePort can't be relied on to report that its far end died, so the main process says so.
  */
 export const PORT_CLOSED_MESSAGE = 'quail:port-closed';
+
+/**
+ * The command-line argument the main process gives the page of a window whose title bar it hid (electron/windows.ts),
+ * which the preload reads into DesktopBridge.titleBarHidden.
+ */
+export const HIDDEN_TITLE_BAR_ARG = '--quail-hidden-title-bar';
+
+/**
+ * Marks the page of a window with no title bar (`data-title-bar="hidden"` on the root), so app.css moves the sidebar's
+ * heading and the top row clear of the window's buttons and lets the top band move the window.
+ */
+export function markTitleBar(
+  root: Pick<HTMLElement, 'dataset'>,
+  bridge: Pick<DesktopBridge, 'titleBarHidden'> | undefined,
+): void {
+  if (bridge?.titleBarHidden) root.dataset.titleBar = 'hidden';
+}
 
 /** The bridge when the page runs in the desktop app, undefined in a browser. */
 export function desktopBridge(): DesktopBridge | undefined {

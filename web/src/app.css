@@ -343,6 +343,58 @@
 }
 
 /*
+ * The Quail app's windows have no title bar (electron/windows.ts, titleBarFor), as Mac apps with a sidebar have none:
+ * the page runs to the window's top edge and the window's buttons sit on it, centred on the top row. The buttons end
+ * 80px in, at --quail-window-buttons-end (20px in, then three 14px buttons 23px apart on macOS 26), and whatever would
+ * sit under them starts a 12px gap after that. A document window keeps its title bar and is not marked.
+ */
+:root[data-title-bar="hidden"] {
+  --quail-window-buttons-end: calc(var(--spacing-12) + var(--spacing-8));
+  --quail-window-buttons-clear: calc(var(--quail-window-buttons-end) + var(--spacing-3));
+}
+
+/*
+ * The band across the top, down to the title line, moves the window as a title bar would, and a double click there
+ * zooms it. A later no-drag cuts a hole in an earlier drag, so the band is the body's first box, painted under
+ * everything else (z-index -1), and every control over it stays a control.
+ */
+:root[data-title-bar="hidden"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: -1;
+  block-size: var(--quail-title-line);
+  -webkit-app-region: drag;
+}
+
+:root[data-title-bar="hidden"]
+  :is(a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="option"]) {
+  -webkit-app-region: no-drag;
+}
+
+/* The wide sidebar's heading, and the drawer's, stand after the buttons; the header's 8px padding is part of the gap. */
+:root[data-title-bar="hidden"] .shell-heading:has(.logo-md) {
+  margin-inline-start: calc(var(--quail-window-buttons-clear) - var(--spacing-2));
+}
+
+/*
+ * The collapsed rail is narrower than the buttons. They stand where its logo stood, so the logo gives way (its box
+ * stays, and the rail's rows with it), and a conversation's top row starts after them (below, with .chat-corner).
+ */
+:root[data-title-bar="hidden"] .shell-heading:has(> :only-child) {
+  visibility: hidden;
+}
+
+/*
+ * Below the sidebar's breakpoint the sidebar is a 48px bar across the top. It moves 8px down, so its middle is the
+ * buttons' middle, and starts after them; the bar's own 8px padding is part of the gap.
+ */
+:root[data-title-bar="hidden"] .astryx-app-shell-header {
+  padding-block-start: var(--spacing-2);
+  padding-inline-start: calc(var(--quail-window-buttons-clear) - var(--spacing-2));
+}
+
+/*
  * A hairline in the border colour parts Recent from the pages, with 8px on each side, in the wide sidebar, the rail
  * and the drawer: a gap alone still read as one list. It is inset by a row's own padding, so it is as wide as the
  * rows' fills. The rail centres its rows, so the line stretches itself. Astryx's reset leaves an hr its border.
@@ -625,6 +677,20 @@ button.shell-account:focus-visible {
   align-items: center;
   gap: var(--spacing-1);
   min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
+}
+
+/*
+ * Beside the collapsed rail, in the Quail app, the window's buttons reach into the main area, and the top row starts
+ * after them: past the rail's 56px, its 1px line and the main area's 16px padding.
+ */
+:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .chat-corner {
+  padding-inline-start: calc(
+    var(--quail-window-buttons-clear) -
+    var(--spacing-12) -
+    var(--spacing-2) -
+    1px -
+    var(--spacing-4)
+  );
 }
 
 /*

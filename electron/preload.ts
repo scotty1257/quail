@@ -4,6 +4,7 @@ import {
   type DesktopCommand,
   type DocumentRead,
   type DocumentSaved,
+  HIDDEN_TITLE_BAR_ARG,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   type RecentFolder,
@@ -45,6 +46,8 @@ const bridge: DesktopBridge = {
     resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
     close: (id) => ipcRenderer.send(IPC.terminalClose, id),
   },
+  // A sandboxed preload still has the process's arguments, where the main process put this window's (titleBarFor).
+  titleBarHidden: process.argv.includes(HIDDEN_TITLE_BAR_ARG),
 };
 
 contextBridge.exposeInMainWorld('quailDesktop', bridge);

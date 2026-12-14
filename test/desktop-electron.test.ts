@@ -14,6 +14,7 @@ import {
   quitStep,
   windowShowing,
 } from '../electron/attention';
+import { documentPagePath } from '../electron/documents';
 import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs, SHUTDOWN_WAIT_MS } from '../electron/engineproc';
 import { droppedFolder, linkAction } from '../electron/links';
 import { type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
@@ -33,12 +34,15 @@ import {
   pagePath,
   restorable,
   settingsOpening,
+  titleBarFor,
   visibleBounds,
+  WINDOW_BUTTONS,
 } from '../electron/windows';
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
 import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
-import type { WindowState } from '../web/src/desktop';
+import { HIDDEN_TITLE_BAR_ARG, type WindowState } from '../web/src/desktop';
+import { parseRoute } from '../web/src/router';
 
 describe('linkAction', () => {
   it('sends http, https and mailto links to the default browser', () => {
@@ -1033,6 +1037,21 @@ describe('menuTemplate', () => {
   it('offers the developer tools only in a development run', () => {
     expect(items(menu().template).some((i) => i.role === 'toggleDevTools')).toBe(false);
     expect(items(menu({ development: true }).template).some((i) => i.role === 'toggleDevTools')).toBe(true);
+  });
+});
+
+describe('titleBarFor', () => {
+  it("hides an app window's title bar, puts its buttons on the page's top row and tells the page", () => {
+    for (const path of ['/', '/c/abc', '/settings']) {
+      expect(titleBarFor(parseRoute(path))).toEqual({
+        window: { titleBarStyle: 'hidden', trafficLightPosition: WINDOW_BUTTONS },
+        args: [HIDDEN_TITLE_BAR_ARG],
+      });
+    }
+  });
+
+  it("keeps a document window's title bar, which carries the file's icon", () => {
+    expect(titleBarFor(parseRoute(documentPagePath('/notes/plan.md')))).toEqual({ window: {}, args: [] });
   });
 });
 

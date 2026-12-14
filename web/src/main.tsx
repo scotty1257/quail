@@ -5,7 +5,15 @@ import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
-import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
+import {
+  type CommandView,
+  desktopBridge,
+  markTitleBar,
+  offlineText,
+  recordsFolder,
+  runCommand,
+  windowView,
+} from './desktop';
 import { leave } from './foot';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
@@ -345,6 +353,7 @@ const documentPath = bridge && startRoute.page === 'document' ? startRoute.path 
 if (documentPath === undefined) connection.connect();
 trackViewport();
 startTheme();
+markTitleBar(document.documentElement, bridge);
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   commandAction,
   type DesktopBridge,
+  markTitleBar,
   offlineText,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
@@ -256,6 +257,22 @@ describe('windowView', () => {
       state: { sessionId: 's', cwd: '/work', canStop: true, approvalWaiting: true },
     });
     expect(windowView(undefined, undefined).state).toEqual({ canStop: false, approvalWaiting: false });
+  });
+});
+
+describe('markTitleBar', () => {
+  it('marks the page of a window with no title bar, so the stylesheet leaves its buttons room', () => {
+    const root = { dataset: {} as DOMStringMap };
+    markTitleBar(root, { titleBarHidden: true });
+    expect(root.dataset.titleBar).toBe('hidden');
+  });
+
+  it('leaves the page of a document window, which keeps its title bar, and of a browser unmarked', () => {
+    for (const bridge of [{ titleBarHidden: false }, undefined]) {
+      const root = { dataset: {} as DOMStringMap };
+      markTitleBar(root, bridge);
+      expect(root.dataset.titleBar).toBeUndefined();
+    }
   });
 });
 

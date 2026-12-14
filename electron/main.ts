@@ -83,6 +83,7 @@ import {
   pagePath,
   restorable,
   settingsOpening,
+  titleBarFor,
   visibleBounds,
   type WindowRecord,
 } from './windows';
@@ -412,12 +413,15 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
         screen.getAllDisplays().map((d) => d.workArea),
       )
     : {};
+  const route = parseRoute(path);
+  const titleBar = titleBarFor(route);
   const win = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 420,
     minHeight: 320,
     ...placed,
+    ...titleBar.window,
     title: 'Quail',
     show: false,
     webPreferences: {
@@ -426,12 +430,12 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
+      additionalArguments: titleBar.args,
     },
   });
   const contents = win.webContents;
   const id = contents.id;
   guardNavigation(contents);
-  const route = parseRoute(path);
   if (route.page === 'document') showsDocument(win, route.path);
   win.once('ready-to-show', () => win.show());
   // A new page (a reload, Settings from the menu) shows nothing and hears no command until it says what it shows.

@@ -1,6 +1,36 @@
-import type { WindowState } from '../web/src/desktop';
+import type { BrowserWindowConstructorOptions } from 'electron';
+import { HIDDEN_TITLE_BAR_ARG, type WindowState } from '../web/src/desktop';
 import { parseRoute, type Route } from '../web/src/router';
 import { linkAction } from './links';
+
+/**
+ * Where the window's buttons sit when the title bar is hidden, in points from the window's top-left corner. They are
+ * centred on the page's top row, which runs from the main area's 16px padding down to the title line (48px), so its
+ * middle is 32px down; y is the buttons' top edge, and macOS 26 draws them 14px tall. app.css leaves them room
+ * (--quail-window-buttons-end), so a change here needs one there.
+ */
+export const WINDOW_BUTTONS = { x: 20, y: 25 };
+
+/** A window's title bar: its options, and the arguments that tell its pages about it. */
+export interface TitleBar {
+  window: Pick<BrowserWindowConstructorOptions, 'titleBarStyle' | 'trafficLightPosition'>;
+  /** webPreferences.additionalArguments, which the preload reads into DesktopBridge.titleBarHidden. */
+  args: string[];
+}
+
+/**
+ * The title bar of a window opened on `route`. An app window has none, as a Mac app with a sidebar has none: the page
+ * runs to the top edge, its top row moves the window, and the window's buttons sit on that row. A document window
+ * keeps the standard bar, which carries the file's icon (⌘-click it for the folders above). A window keeps the bar it
+ * opened with whatever page it later shows, since macOS can't change it.
+ */
+export function titleBarFor(route: Route): TitleBar {
+  if (route.page === 'document') return { window: {}, args: [] };
+  return {
+    window: { titleBarStyle: 'hidden', trafficLightPosition: WINDOW_BUTTONS },
+    args: [HIDDEN_TITLE_BAR_ARG],
+  };
+}
 
 /**
  * The app's windows as saved between launches (userData/windows.json), and what a page may say about its window.
