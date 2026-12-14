@@ -2395,10 +2395,16 @@ button.row-title:disabled {
  * its padding, which set the words a step in from their own Copy button and floated that row away from them. Now the
  * words start on the column's edge, where the rows of the turn start, and the row under them tucks under their last
  * line. They never run wider than the column.
+ *
+ * They are set in the reading serif at its own size and line (--quail-answer-*), through the Markdown's hooks, so
+ * question and answer read as two voices. Code keeps its face (.md code, .code) and headings the interface's.
  */
 .assistant {
+  --quail-md-size: var(--quail-answer-size);
+  --quail-md-leading: var(--quail-answer-leading);
   max-width: 100%;
   min-width: 0;
+  font-family: var(--font-family-display);
   overflow-wrap: anywhere;
 }
 
@@ -3308,6 +3314,7 @@ button.row-title:disabled {
   background-color: var(--color-background-muted);
 }
 
+/* The language label is the interface's, in its face, though the answer around the block is set in the serif. */
 .code-head {
   display: flex;
   align-items: center;
@@ -3315,6 +3322,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
   color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
   font-size: var(--font-size-sm);
 }
 
@@ -3382,13 +3390,14 @@ button.row-title:disabled {
  * Markdown replies: reading type (a step larger than the interface, on a looser line), Astryx's headings and
  * spacing, with links in the accent text colour. The neutral theme sizes every <p> from its two body tokens rather
  * than by inheritance, so they are re-pointed here too; otherwise a paragraph stays at the interface size beside
- * list items and table cells at the reading size. A view can set --quail-md-size to size its Markdown differently.
+ * list items and table cells at the reading size. A view can set --quail-md-size and --quail-md-leading to set its
+ * Markdown differently (a document, an answer).
  */
 .md {
   --text-body-size: var(--quail-md-size, var(--quail-reading-size));
-  --text-body-leading: var(--quail-reading-leading);
+  --text-body-leading: var(--quail-md-leading, var(--quail-reading-leading));
   font-size: var(--quail-md-size, var(--quail-reading-size));
-  line-height: var(--quail-reading-leading);
+  line-height: var(--quail-md-leading, var(--quail-reading-leading));
   overflow-wrap: anywhere;
 }
 
@@ -3427,7 +3436,9 @@ button.row-title:disabled {
 .md h1,
 .md h2,
 .md h3,
-.md h4 {
+.md h4,
+.md h5,
+.md h6 {
   margin-block: var(--spacing-4) var(--spacing-2);
   font-family: var(--font-family-heading);
   font-weight: var(--quail-weight-title);
@@ -3442,9 +3453,13 @@ button.row-title:disabled {
   font-size: var(--font-size-lg);
 }
 
+/* The small headings take the Markdown's own size (an answer's, in an answer), never under it: a heading smaller
+   than the text it heads reads as a footnote. The face and weight set them apart. */
 .md h3,
-.md h4 {
-  font-size: var(--quail-reading-size);
+.md h4,
+.md h5,
+.md h6 {
+  font-size: var(--quail-md-size, var(--quail-reading-size));
 }
 
 .md a {

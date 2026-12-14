@@ -298,7 +298,8 @@
 
   /*
    * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with
-   * an optical-size axis, as the display face for the home greeting and page titles alone. Every Astryx component
+   * an optical-size axis, as the display face for the home greeting and page titles and the reading face of quail's
+   * answers. Every Astryx component
    * reads the body, heading and code tokens, so these are the whole change; each stack falls back to the system's
    * faces while a file loads. --font-family-display is quail's own token, read by app.css.
    */
@@ -322,6 +323,12 @@
    */
   --quail-reading-size: 0.9375rem;
   --quail-reading-leading: 1.6;
+  /*
+   * quail's answers are set apart from the owner's words in the reading serif, Literata (--font-family-display), at
+   * 16px on a 1.65 line: a serif's smaller eye reads at a step up from the sans, and long answers want the looser line.
+   */
+  --quail-answer-size: 1rem;
+  --quail-answer-leading: 1.65;
   /*
    * The longest line an answer's prose runs to: 70 widths of a zero, a little over 70 characters of running text,
    * where the eye still finds the start of the next line easily. The column is wider (832px, so 93 to 110 characters

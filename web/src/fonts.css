@@ -1,9 +1,10 @@
 /*
  * quail's three typefaces, as variable woff2 files kept in web/fonts (each family's Open Font License is beside
  * them) and served by quail itself at /fonts/, so no request leaves the origin and the page's policy needs no font
- * host. Instrument Sans is the interface and body face, Literata the display serif (the home greeting and page
- * titles only, never in italic, so only its roman file ships) and JetBrains Mono the code face. astryx.css names
- * them in the --font-family-* tokens.
+ * host. Instrument Sans is the interface and body face, Literata the serif (the home greeting, page titles and
+ * quail's answers) and JetBrains Mono the code face. astryx.css names them in the --font-family-* tokens. Only
+ * Literata's roman file ships so far: until its italic file does, the browser slants the roman for emphasis in an
+ * answer.
  *
  * font-display: swap draws text at once in the system fallback and swaps the face in when it arrives; from the same
  * machine or origin that is within a frame or two. The latin files carry English; the small latin-ext files load

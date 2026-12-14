@@ -1714,15 +1714,43 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it('sets a reply at 15 to 16px on a 1.55 to 1.6 line, a step up from the interface size', () => {
+    it('sets your message at 15px on a 1.6 line, a step up from the interface size', () => {
       const px = Number.parseFloat(raw('quail-reading-size')) * 16;
-      expect(px).toBeGreaterThanOrEqual(15);
-      expect(px).toBeLessThanOrEqual(16);
+      expect(px).toBe(15);
       expect(px).toBeGreaterThan(Number.parseFloat(neutralTheme.tokens['--font-size-base']) * 16);
-      expect(Number(raw('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
-      expect(Number(raw('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
+      expect(raw('quail-reading-leading')).toBe('1.6');
       expect(rule('.md')).toMatch(/font-size:[^;]*var\(--quail-reading-size\)/);
-      expect(rule('.md')).toContain('line-height: var(--quail-reading-leading)');
+      expect(rule('.md')).toMatch(/line-height:[^;]*var\(--quail-reading-leading\)/);
+    });
+
+    it("sets quail's answers in the reading serif, Literata, at 16px on a 1.65 line, and its code as it was", () => {
+      expect(Number.parseFloat(raw('quail-answer-size')) * 16).toBe(16);
+      expect(raw('quail-answer-size')).toMatch(/rem$/);
+      expect(raw('quail-answer-leading')).toBe('1.65');
+      expect(raw('font-family-display')).toMatch(/^"Literata",/);
+      expect(rule('.assistant')).toContain('font-family: var(--font-family-display)');
+      // The answer's Markdown takes the size and line through its own hooks, so its paragraphs follow (see below).
+      expect(rule('.assistant')).toContain('--quail-md-size: var(--quail-answer-size)');
+      expect(rule('.assistant')).toContain('--quail-md-leading: var(--quail-answer-leading)');
+      // Your own words stay in the interface face at the reading size.
+      expect(rule('.user-bubble')).not.toContain('font-family');
+      // Code keeps its face, and a code block's language label the interface's.
+      expect(declared('.md :not(pre) > code', 'font-family')).toBe('var(--font-family-code)');
+      expect(declared('.code', 'font-family')).toBe('var(--font-family-code)');
+      expect(declared('.code-head', 'font-family')).toBe('var(--font-family-body)');
+    });
+
+    it("sets an answer's small headings at its own size, never under it, in the heading face at title weight", () => {
+      // A heading smaller than the 16px text under it would read as a footnote: h3 to h6 take the Markdown's size.
+      for (const heading of ['h3', 'h4', 'h5', 'h6']) {
+        const selector = `.md ${heading}`;
+        expect(declared(selector, 'font-size'), selector).toBe('var(--quail-md-size, var(--quail-reading-size))');
+        expect(declared(selector, 'font-family'), selector).toBe('var(--font-family-heading)');
+        expect(declared(selector, 'font-weight'), selector).toBe('var(--quail-weight-title)');
+      }
+      // h1 and h2 stay above it: 20px and 17px over 16px text.
+      expect(declared('.md h1', 'font-size')).toBe('var(--font-size-xl)');
+      expect(declared('.md h2', 'font-size')).toBe('var(--font-size-lg)');
     });
 
     it("reaches a reply's paragraphs and the user's own message, which the theme sizes by its body tokens", () => {
@@ -1733,13 +1761,15 @@ describe('the browser stylesheet', () => {
       expect(reset).toMatch(/:where\(p\)\s*\{[^}]*line-height:\s*var\(--text-body-leading\)/);
       for (const selector of ['.md', '.user-bubble']) {
         expect(rule(selector), selector).toMatch(/--text-body-size:[^;]*var\(--quail-reading-size\)/);
-        expect(rule(selector), selector).toContain('--text-body-leading: var(--quail-reading-leading)');
+        expect(rule(selector), selector).toMatch(/--text-body-leading:[^;]*var\(--quail-reading-leading\)/);
         expect(rule(selector), selector).toMatch(/(?:^|[\s;])font-size:[^;]*var\(--quail-reading-size\)/);
-        expect(rule(selector), selector).toMatch(/(?:^|[\s;])line-height:\s*var\(--quail-reading-leading\)/);
+        expect(rule(selector), selector).toMatch(/(?:^|[\s;])line-height:[^;]*var\(--quail-reading-leading\)/);
       }
-      // A document view can set --quail-md-size; the paragraph override follows it too.
+      // A view (a document, an answer) can set --quail-md-size and --quail-md-leading; the paragraph override follows.
       expect(rule('.md')).toContain('--text-body-size: var(--quail-md-size, var(--quail-reading-size))');
       expect(rule('.md')).toMatch(/(?:^|[\s;])font-size: var\(--quail-md-size, var\(--quail-reading-size\)\)/);
+      expect(rule('.md')).toContain('--text-body-leading: var(--quail-md-leading, var(--quail-reading-leading))');
+      expect(rule('.md')).toMatch(/(?:^|[\s;])line-height: var\(--quail-md-leading, var\(--quail-reading-leading\)\)/);
     });
 
     it('sets code, commands and config keys at 12.5px on a 1.55 line, and inline code at 0.86em', () => {
@@ -1770,7 +1800,7 @@ describe('the browser stylesheet', () => {
       expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
     });
 
-    it('keeps the display serif to the greeting, titles, brand and section headings, never a heading inside a reply', () => {
+    it('keeps the display serif to the greeting, titles, brand, section headings and answers, never a heading in one', () => {
       const users = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
         .filter((m) => m[2].includes('var(--font-family-display)'))
         .flatMap((m) => m[1].split(',').map((s) => s.trim()));
@@ -1784,6 +1814,7 @@ describe('the browser stylesheet', () => {
           '.settings-section > h2',
           '.page-section > h2',
           '.session-day',
+          '.assistant',
         ].sort(),
       );
       for (const heading of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
