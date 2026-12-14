@@ -1291,6 +1291,30 @@ describe('the browser stylesheet', () => {
     expect(declared('.menu', 'overflow-y')).toBe('auto');
   });
 
+  it("sets each row of the composer's menu on one line: the name, then its words in muted type, cut with …", () => {
+    // One line where there were two (58px), so the menu shows twice as many: 4px above and below a 20px line.
+    expect(declaredAtTop('.menu-option', 'display')).toBe('flex');
+    expect(declaredAtTop('.menu-option', 'flex-direction')).toBeUndefined();
+    expect(declaredAtTop('.menu-option', 'align-items')).toBe('baseline');
+    expect(declaredAtTop('.menu-option', 'padding-block')).toBe('var(--spacing-1)');
+    // Under a finger the row is 44px tall again, a touch target: 12px above and below its line.
+    expect(declaredWhere('.menu-option', 'padding-block')).toContainEqual({
+      at: '@media (pointer: coarse)',
+      value: 'var(--spacing-3)',
+    });
+    // The names line up in a column wide enough for the longest command, and a long path is cut rather than wrapped.
+    expect(declared('.menu-name', 'min-inline-size')).toBe('calc(var(--spacing-8) * 3)');
+    for (const part of ['.menu-name', '.menu-hint']) {
+      expect(declared(part, 'white-space'), part).toBe('nowrap');
+      expect(declared(part, 'overflow'), part).toBe('hidden');
+      expect(declared(part, 'text-overflow'), part).toBe('ellipsis');
+    }
+    // The words take what is left of the row, and give way first.
+    expect(declared('.menu-hint', 'flex')).toBe('1');
+    expect(declared('.menu-hint', 'min-width')).toBe('0');
+    expect(declared('.menu-hint', 'color')).toBe('var(--color-text-secondary)');
+  });
+
   it("moves a list's highlight to the new row smoothly, in Covey's selected fill", () => {
     // [the rows, the highlighted row]. The menus' and pickers' highlight follows the pointer, so it keeps Astryx's
     // own quick change: stepped in, it trailed the pointer.
