@@ -202,15 +202,15 @@ seconds counting up).
 | Segmented controls, list highlights | The bar jumps to the new choice | 150ms `steps(3)` |
 | Switches | The square thumb moves a pixel at a time | 140ms `steps(4)` |
 | Tick boxes | The tick draws in two strokes | 160ms `steps(2)` |
-| A long task finishes | In place of the busy line, the egg wobbles, its cap lifts away and a pixel chick pops up beside "Done in 41 s"; the line fades out a few seconds later | Wobble 700ms; cap 480ms soft; chick 260ms `steps(2)` |
+| A long task finishes | In place of the busy line, the egg wobbles, its cap lifts away and a pixel chick pops up beside "Done in 41.0s" (worded by the terminal's `duration()`); the line fades out a few seconds later | Wobble 700ms; cap 480ms soft; chick 260ms `steps(2)` |
 | Home's quail | Pointing at it or pressing it: it hops, and its bubble says one of its lines from `web/src/chirp.ts`, as today | Hop 520ms `steps(5)`; bubble 1.9s |
 
 The soft ease is `cubic-bezier(0.2, 0.8, 0.2, 1)`. Fades out take 160ms.
 
 **One egg.** The existing pixel egg (`web/src/pixel/Egg.tsx`, `src/art/egg.ts`), recoloured, is the only egg. The mockups
 draw it as a smooth shape for speed; the build keeps the pixel art, so the speckles, wobble and hatch happen in art pixels
-(the cap is the egg's top rows, the chick a few pixels). The egg in the chat's corner, beside the context bar, stays
-still: it no longer spins all the time, so the busy line's egg is the only one moving. The busy line's egg replaces its
+(the cap is the egg's top rows, the chick a few pixels). The egg in the chat area's top corner (and on the sign-in card)
+stays still: it no longer spins all the time, so the busy line's egg is the only one moving. The busy line's egg replaces its
 braille spinner. The thinking line and a running tool's name use the busy word's shimmer in ink and muted, in place of
 the twilight `Twinkle`, `Shimmer` and `FlowSpinner` colours.
 
@@ -225,7 +225,8 @@ The web approval looks like the terminal's numbered answer list: the command, it
 
 The keys stay as the web has them, because they guard against a hurried Enter (`approvalKey` in `web/src/approval.ts`):
 plain Enter never allows, Cmd or Ctrl+Enter allows once, Escape says no, all from anywhere on the page, and the composer
-keeps its focus and its arrow keys. The bar starts on the first answer (Yes). It follows the pointer and keyboard focus:
+keeps its focus and its arrow keys. The answers are in the terminal's order, with No last, and the bar starts on the first, as in the terminal
+(Yes, or for a plan "Yes, and auto-approve edits"). It follows the pointer and keyboard focus:
 Tab moves into the list, and the arrow keys move the bar only while focus is in the list. A click, a tap, or Space or
 Enter on a focused answer answers at once: the bar blinks twice on it and the question folds into one line.
 
