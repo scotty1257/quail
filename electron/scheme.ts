@@ -13,6 +13,17 @@ export { SCHEME };
 export const APP_ORIGIN = `${SCHEME}://${APP_HOST}`;
 
 /**
+ * The headers every quail://app answer carries: quail web's (SECURITY_HEADERS), with a script-src that also allows
+ * WebAssembly to be compiled. The terminal pane's emulator (ghostty-web) instantiates its WASM from bytes inlined in
+ * its script, which `default-src 'self'` alone refuses. Only the app's pages get it: quail web never loads the
+ * terminal, so its headers stay as they are.
+ */
+export const APP_SECURITY_HEADERS: Record<string, string> = {
+  ...SECURITY_HEADERS,
+  'Content-Security-Policy': `${SECURITY_HEADERS['Content-Security-Policy']}; script-src 'self' 'wasm-unsafe-eval'`,
+};
+
+/**
  * The file a quail:// request gets. Only the `app` host is served; any other is 404. The query is ignored, and the
  * path goes through resolveStatic, which refuses `..`, backslashes, NUL bytes and symlinks out of `staticRoot`.
  */
@@ -48,13 +59,13 @@ export async function schemeTile(url: string, method: string, tiles: TileSource)
   if (!got.ok) return textResponse(502, 'The street map server did not answer. Try again later.');
   return new Response(method === 'HEAD' ? null : new Uint8Array(got.body), {
     status: 200,
-    headers: { ...SECURITY_HEADERS, ...TILE_HEADERS },
+    headers: { ...APP_SECURITY_HEADERS, ...TILE_HEADERS },
   });
 }
 
 function textResponse(status: number, text: string): Response {
   return new Response(text, {
     status,
-    headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: { ...APP_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }

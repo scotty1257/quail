@@ -8,7 +8,7 @@
 // "Quail Local Signing", see docs/desktop/app.md) gives every build the same signature.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { productionPackageDirs } from './production-deps.mjs';
@@ -131,7 +131,7 @@ export function packagerOptions({ repo, out, identity }) {
     prune: false,
     overwrite: true,
     ignore: ignoredPath(repo),
-    afterCopy: [withoutElectronUsageStrings],
+    afterCopy: [withoutElectronUsageStrings, withExecutableSpawnHelper],
     sanitizePackageJson: [appPackageJson],
     extendInfo: INFO,
     osxSign: {
@@ -157,6 +157,19 @@ export function withoutElectronUsageStrings({ buildPath }) {
   for (const key of keys.filter((k) => k.endsWith('UsageDescription'))) execFileSync('plutil', ['-remove', key, plist]);
 }
 
+/** Where node-pty's helper sits inside the app folder: the macOS arm64 prebuild is the only one the app ships. */
+const SPAWN_HELPER = join('node_modules', 'node-pty', 'prebuilds', 'darwin-arm64', 'spawn-helper');
+
+/**
+ * A packager hook that makes node-pty's spawn-helper executable in the copied app. The npm package ships it without
+ * its execute bit and every terminal would fail to start; scripts/desktop-build.mjs sets it in the checkout too, and
+ * this makes sure the copy that gets signed has it. An app folder without node-pty is left as it is.
+ */
+export function withExecutableSpawnHelper({ buildPath }) {
+  const helper = join(buildPath, SPAWN_HELPER);
+  if (existsSync(helper)) chmodSync(helper, 0o755);
+}
+
 /**
  * The package.json inside the app: what Electron and the engine read at run time (the main script, the version, the
  * module type) and the dependencies, without the scripts and devDependencies.
@@ -173,10 +186,17 @@ export function appPackageJson(pkg) {
 }
 
 /**
+ * The parts of node-pty the app never runs: the other platforms' prebuilds (about 60 MB of Windows binaries) and the
+ * C++ sources and Windows dependencies it would build from. Its lib/ and the darwin-arm64 prebuild are kept.
+ */
+const NODE_PTY_UNUSED =
+  /^\/node_modules\/node-pty\/(prebuilds\/(?!darwin-arm64(\/|$))|deps(\/|$)|third_party(\/|$)|src(\/|$))/;
+
+/**
  * The packager's ignore filter. It is given each path under the repo as `/dist/web/index.html` (the repo itself as
  * '') and says true to leave it out. A path is kept when it is package.json, one of APP_FILES or a production
  * package (scripts/production-deps.mjs), inside one, or a folder on the way to one. A source map never is, even inside
- * dist/web: the web client's (about 8 MB) carries quail's sources.
+ * dist/web: the web client's (about 8 MB) carries quail's sources. Nor is what NODE_PTY_UNUSED names.
  */
 function ignoredPath(repo) {
   const root = repo.replace(/\/$/, '');
@@ -186,7 +206,7 @@ function ignoredPath(repo) {
     ...productionPackageDirs(root).map((dir) => `/${relative(root, dir)}`),
   ];
   const inKept = (path) => kept.some((k) => path === k || path.startsWith(`${k}/`) || k.startsWith(`${path}/`));
-  return (path) => path !== '' && (path.endsWith('.map') || !inKept(path));
+  return (path) => path !== '' && (path.endsWith('.map') || NODE_PTY_UNUSED.test(path) || !inKept(path));
 }
 
 /**

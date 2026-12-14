@@ -81,5 +81,8 @@
     "dist/quail.js",
     "dist/app.js",
     "dist/cad-worker.js"
-  ]
+  ],
+  "optionalDependencies": {
+    "node-pty": "1.1.0"
+  }
 }

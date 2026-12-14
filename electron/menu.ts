@@ -71,7 +71,7 @@ export function menuTemplate(
     file,
     { role: 'editMenu', label: 'Edit' },
     conversationMenu(s.focused, mac, send),
-    viewMenu(s.development === true),
+    viewMenu(s.focused, s.development === true, send),
     { role: 'windowMenu', label: 'Window' },
   ];
 }
@@ -123,10 +123,25 @@ function conversationMenu(
   };
 }
 
-function viewMenu(development: boolean): MenuItemConstructorOptions {
+/**
+ * View: Terminal (⌃`, as VS Code's) shows or hides the conversation's terminal pane, enabled when the focused window
+ * shows a conversation in a folder, which is where the terminal opens. Then reload, zoom and full screen.
+ */
+function viewMenu(
+  focused: WindowState | undefined,
+  development: boolean,
+  send: (c: MenuCommand) => void,
+): MenuItemConstructorOptions {
   return {
     label: 'View',
     submenu: [
+      {
+        label: 'Terminal',
+        accelerator: 'Ctrl+`',
+        enabled: focused?.cwd !== undefined,
+        click: () => send({ kind: 'toggleTerminal' }),
+      },
+      separator,
       { role: 'reload' },
       ...(development ? [{ role: 'toggleDevTools' } as const] : []),
       separator,

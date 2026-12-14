@@ -1,3 +1,5 @@
+import { chmodSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 // The desktop app, run from the checkout with `npm run desktop`. scripts/build.mjs comes first: it builds the web
@@ -41,3 +43,11 @@ await build({
   packages: 'external',
   jsx: 'automatic',
 });
+
+// node-pty 1.1.0's npm package ships the macOS prebuild's spawn-helper without its execute bit, and every terminal
+// would then fail with "posix_spawnp failed". It is set here, so `npm run desktop` has it and desktop-package.mjs
+// copies an executable helper into Quail.app (where it is signed with the app's other native code).
+const spawnHelper = fileURLToPath(
+  new URL(`../node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/spawn-helper`, import.meta.url),
+);
+if (existsSync(spawnHelper)) chmodSync(spawnHelper, 0o755);

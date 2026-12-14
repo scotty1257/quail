@@ -38,9 +38,8 @@ import {
 import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
-import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
-import type { DesktopCommand, EngineInfo, WindowState } from '../web/src/desktop';
+import type { DesktopCommand, EngineInfo, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import {
   conversationHidden,
@@ -66,9 +65,18 @@ import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
-import { APP_ORIGIN, SCHEME, schemeTarget, schemeTile } from './scheme';
-import { loginShellEnv } from './shellenv';
-import { type SmokeResult, smokeLine, smokePortFrom, smokeTurn } from './smoke';
+import { APP_ORIGIN, APP_SECURITY_HEADERS, SCHEME, schemeTarget, schemeTile } from './scheme';
+import { fallbackEnv, loginShellEnv } from './shellenv';
+import { type SmokeResult, smokeLine, smokePortFrom, smokeTerminal, smokeTurn } from './smoke';
+import {
+  asTerminalId,
+  asTerminalOpenRequest,
+  asTerminalSize,
+  loadNodePty,
+  type SpawnPty,
+  TerminalManager,
+  terminalPortFrom,
+} from './terminal';
 import {
   asWindowState,
   CommandInbox,
@@ -173,6 +181,27 @@ let engineNotice: Notification | undefined;
 /** The Markdown documents each window may read and save: only those the app opened in it. */
 const documents = new DocumentGrants();
 
+/** node-pty's spawn, loaded when the first terminal opens; the sentence that says why when it can't be. */
+let nodePty: SpawnPty | string | undefined;
+
+/**
+ * The built-in terminals (electron/terminal.ts). Their shells get the login shell's environment; one opened in the
+ * moment before it has been read gets the app's own with the usual folders on PATH.
+ */
+const terminals = new TerminalManager({
+  spawn: () => {
+    nodePty ??= loadNodePty();
+    return nodePty;
+  },
+  env: () => (Object.keys(engineEnv).length > 0 ? engineEnv : fallbackEnv(process.env, homedir())),
+});
+
+/**
+ * The folders each window's page has said it shows, by webContents id: those it opened and each conversation's cwd. A
+ * terminal opens only in one of these (or inside one). A new page starts with none until it says.
+ */
+const terminalFolders = new Map<number, Set<string>>();
+
 /** Folders and documents handed to the app (dropped on the Dock icon, Open With) before its windows could take them. */
 const handedFolders: string[] = [];
 let launched = false;
@@ -202,6 +231,7 @@ if (SMOKE) {
       asking: quitQuestion.asking,
       bySignal: quitBySignal,
       counts: attention.counts(),
+      terminalBusy: terminals.hasBusyTerminal(),
     });
     if (step.kind === 'shutDown') shutDownAndQuit();
     if (step.kind !== 'ask') return;
@@ -211,6 +241,8 @@ if (SMOKE) {
         if (yes) shutDownAndQuit();
       });
   });
+  // Whatever way the app ends, no shell outlives it.
+  app.on('will-quit', () => terminals.closeAll());
   app.on('window-all-closed', () => {
     // Closing a window never stops work; on macOS the app also stays open with no window, as Mac apps do.
     if (process.platform !== 'darwin') app.quit();
@@ -320,14 +352,14 @@ async function serve(staticRoot: string, tiles: TileSource, request: Request): P
   }
   return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {
     status: 200,
-    headers: { ...SECURITY_HEADERS, 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl },
+    headers: { ...APP_SECURITY_HEADERS, 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl },
   });
 }
 
 function plainResponse(status: number, text: string): Response {
   return new Response(text, {
     status,
-    headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: { ...APP_SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -409,17 +441,37 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
     if (win.isFocused()) updateMenu();
     scheduleSaveWindows();
   });
+  // A reload or a new page drops the old page's terminals: nobody could see or type into them any more.
+  contents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) endTerminals(id);
+  });
+  contents.on('render-process-gone', () => endTerminals(id));
   contents.on('did-navigate-in-page', scheduleSaveWindows);
   win.on('moved', scheduleSaveWindows);
   win.on('resized', scheduleSaveWindows);
   win.on('closed', () => {
     documents.closed(id);
+    endTerminals(id);
     windowStates.delete(id);
     inbox.closed(id);
     scheduleSaveWindows();
   });
   void win.loadURL(`${APP_ORIGIN}${path}`);
   return win;
+}
+
+/** Ends a window's terminals and forgets the folders its page reported, which the next page must report again. */
+function endTerminals(id: number): void {
+  terminals.closeWindow(id);
+  terminalFolders.delete(id);
+}
+
+/** Records a folder a window's page says it shows, so a terminal may open there. */
+function allowTerminalFolder(id: number, folder: string): void {
+  if (!isAbsolute(folder)) return;
+  const folders = terminalFolders.get(id) ?? new Set<string>();
+  folders.add(folder);
+  terminalFolders.set(id, folders);
 }
 
 /**
@@ -501,9 +553,10 @@ function saveWindows(): void {
  */
 function listenToPages(): void {
   listen(IPC.requestPort, (event) => connectWindow(event.sender));
-  listen(IPC.opened, (_event, value) => {
+  listen(IPC.opened, (event, value) => {
     const folder = asOpenedFolder(value);
     if (!folder) return;
+    allowTerminalFolder(event.sender.id, folder.path);
     writeJson(recentFile(), withOpened(recentFolders(), folder, Date.now()));
     updateMenu();
   });
@@ -512,6 +565,7 @@ function listenToPages(): void {
     if (!state) return;
     const id = event.sender.id;
     windowStates.set(id, state);
+    if (state.cwd !== undefined) allowTerminalFolder(id, state.cwd);
     // Its page has said what it shows, so it listens for commands: what it was sent while loading goes now.
     inbox.listening(id);
     if (BrowserWindow.getFocusedWindow()?.webContents.id === id) updateMenu();
@@ -540,6 +594,25 @@ function listenToPages(): void {
     if (typeof path !== 'string') return;
     writeJson(recentFile(), withoutFolder(recentFolders(), path));
     updateMenu();
+  });
+  answer(IPC.terminalOpen, (event, value): TerminalOpened => {
+    const request = asTerminalOpenRequest(value);
+    if (!request) return { ok: false, error: 'The terminal was asked to open without a folder and a size.' };
+    const contents = event.sender;
+    return terminals.open(contents.id, request, terminalFolders.get(contents.id) ?? [], (id) => {
+      const { port1, port2 } = new MessageChannelMain();
+      contents.postMessage(IPC.terminalPort, { id }, [port2]);
+      return terminalPortFrom(port1);
+    });
+  });
+  listen(IPC.terminalResize, (event, id, cols, rows) => {
+    const terminal = asTerminalId(id);
+    const size = asTerminalSize(cols, rows);
+    if (terminal && size) terminals.resize(event.sender.id, terminal, size.cols, size.rows);
+  });
+  listen(IPC.terminalClose, (event, id) => {
+    const terminal = asTerminalId(id);
+    if (terminal) terminals.close(event.sender.id, terminal);
   });
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
 }
@@ -663,6 +736,7 @@ async function askToQuit(question: string): Promise<boolean> {
 function shutDownAndQuit(): void {
   if (quitting) return;
   quitting = true;
+  terminals.closeAll();
   saveWindows();
   void engine.shutdown().finally(() => {
     engineClosed = true;
@@ -800,10 +874,11 @@ function startSmokeRun(): void {
 
 /**
  * Starts the engine as the app does, with the login shell's environment, takes one port to it the way a window does
- * and runs one chat turn in the home folder. The engine's output goes to stderr. A login shell that can't be read
- * fails the run, since the app would then start without the owner's keys and PATH; in a packaged app the likely cause
- * is Electron's runAsNode fuse turned off, which shellenv.ts needs. The engine is shut down as Quit does before the
- * result is returned.
+ * and runs one chat turn in the home folder; then opens a terminal there and sees an `echo` come back
+ * (smokeTerminal), which proves node-pty and its spawn-helper load in the packaged app. The engine's output goes to
+ * stderr. A login shell that can't be read fails the run, since the app would then start without the owner's keys and
+ * PATH; in a packaged app the likely cause is Electron's runAsNode fuse turned off, which shellenv.ts needs. The
+ * engine is shut down as Quit does before the terminal step.
  */
 async function runSmoke(): Promise<SmokeResult> {
   const shellEnv = await loginShellEnv({
@@ -830,7 +905,11 @@ async function runSmoke(): Promise<SmokeResult> {
   const result = await Promise.race([turn, engineStops]);
   port2.close();
   await supervisor.shutdown();
-  return result;
+  if (!result.ok) return result;
+  return smokeTerminal(new TerminalManager({ spawn: loadNodePty, env: () => shellEnv.env }), homedir(), () => {
+    const { port1: main, port2: page } = new MessageChannelMain();
+    return { main: terminalPortFrom(main), page: terminalPortFrom(page) };
+  });
 }
 
 /**

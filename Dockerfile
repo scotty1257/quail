@@ -63,7 +63,9 @@ RUN apt-get update \
     '!f() { test "$1" = get && test -n "$GITHUB_TOKEN" && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# node-pty (optional) runs the desktop app's terminal only; quail web never opens a shell, and its 60 MB of Windows
+# prebuilds have no place in the image.
+RUN npm ci --omit=dev --ignore-scripts && rm -rf node_modules/node-pty && npm cache clean --force
 COPY --from=build /src/dist ./dist
 COPY scripts/cloud-entry.mjs ./scripts/cloud-entry.mjs
 # Voice: audio arrives from the browser as WAV, so there is no recorder (sox, ffmpeg) here. sherpa-onnx-node's

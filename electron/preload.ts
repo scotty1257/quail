@@ -7,6 +7,8 @@ import {
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   type RecentFolder,
+  TERMINAL_PORT_MESSAGE,
+  type TerminalOpened,
 } from '../web/src/desktop';
 import { IPC } from './ipc';
 
@@ -38,6 +40,11 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener(IPC.command, listener);
     };
   },
+  terminal: {
+    open: (o) => ipcRenderer.invoke(IPC.terminalOpen, o) as Promise<TerminalOpened>,
+    resize: (id, cols, rows) => ipcRenderer.send(IPC.terminalResize, id, cols, rows),
+    close: (id) => ipcRenderer.send(IPC.terminalClose, id),
+  },
 };
 
 contextBridge.exposeInMainWorld('quailDesktop', bridge);
@@ -45,3 +52,8 @@ contextBridge.exposeInMainWorld('quailDesktop', bridge);
 // A port can't cross contextBridge, so it reaches the page as a window message, addressed to the page's own origin.
 ipcRenderer.on(IPC.port, (event) => window.postMessage(PORT_MESSAGE, location.origin, event.ports));
 ipcRenderer.on(IPC.portClosed, () => window.postMessage(PORT_CLOSED_MESSAGE, location.origin));
+// A terminal's port arrives the same way, tagged with the terminal's id so the pane can tell its own from another's.
+ipcRenderer.on(IPC.terminalPort, (event, value: { id?: unknown } | undefined) => {
+  const id = value?.id;
+  if (typeof id === 'string') window.postMessage({ type: TERMINAL_PORT_MESSAGE, id }, location.origin, event.ports);
+});

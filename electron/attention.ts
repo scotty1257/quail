@@ -22,30 +22,40 @@ export function engineStoppedNotice(stopped: EngineStopped): { title: string; bo
   return stopped.failure ? { title: ENGINE_STOPPED.title, body: ENGINE_GAVE_UP_BODY } : ENGINE_STOPPED;
 }
 
-/** What Quit asks while a turn runs in any conversation, shown or not; undefined when nothing runs. */
-export function quitQuestion(c: AttentionCounts): string | undefined {
-  if (c.running === 0) return undefined;
-  return `A turn is still running in ${c.running} conversation${c.running === 1 ? '' : 's'}. Quit anyway? Each one is saved up to where it stops.`;
+/**
+ * What Quit asks while a turn runs in any conversation, shown or not, or a command runs in a built-in terminal (its
+ * shell has something in the foreground, electron/terminal.ts); undefined when neither is so.
+ */
+export function quitQuestion(c: AttentionCounts, terminalBusy = false): string | undefined {
+  const turns = `${c.running} conversation${c.running === 1 ? '' : 's'}`;
+  if (c.running > 0 && terminalBusy)
+    return `A turn is still running in ${turns}, and a command in a terminal. Quit anyway? Each conversation is saved up to where it stops, and the command ends.`;
+  if (c.running > 0) return `A turn is still running in ${turns}. Quit anyway? Each one is saved up to where it stops.`;
+  if (terminalBusy) return 'A command is still running in a terminal. Quit anyway? Quitting ends it.';
+  return undefined;
 }
 
 /** What a Quit does next: nothing yet, ask Quit's question first, or save everything and quit. */
 export type QuitStep = { kind: 'wait' } | { kind: 'ask'; question: string } | { kind: 'shutDown' };
 
 /**
- * The next step for a Quit. Once shutdown has begun every later Quit waits for it. While a turn runs Quit asks first,
- * and a Quit made while the question is up waits for the answer. A Quit from SIGINT or SIGTERM (Ctrl-C on a
- * development run) has nobody at the dialog, so it neither asks nor waits on a question already showing.
+ * The next step for a Quit. Once shutdown has begun every later Quit waits for it. While a turn or a terminal's
+ * command runs Quit asks first, and a Quit made while the question is up waits for the answer. A Quit from SIGINT or
+ * SIGTERM (Ctrl-C on a development run) has nobody at the dialog, so it neither asks nor waits on a question already
+ * showing.
  */
 export function quitStep(s: {
   shuttingDown: boolean;
   asking: boolean;
   bySignal: boolean;
   counts: AttentionCounts;
+  /** Whether a built-in terminal is running a command (TerminalManager.hasBusyTerminal). */
+  terminalBusy?: boolean;
 }): QuitStep {
   if (s.shuttingDown) return { kind: 'wait' };
   if (s.bySignal) return { kind: 'shutDown' };
   if (s.asking) return { kind: 'wait' };
-  const question = quitQuestion(s.counts);
+  const question = quitQuestion(s.counts, s.terminalBusy === true);
   return question ? { kind: 'ask', question } : { kind: 'shutDown' };
 }
 

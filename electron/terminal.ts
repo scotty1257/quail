@@ -1,0 +1,406 @@
+import { accessSync, chmodSync, constants, realpathSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import type { TerminalOpened } from '../web/src/desktop';
+
+/**
+ * The built-in terminal's main-process half (docs/superpowers/specs/2026-12-14-desktop-terminal-design.md): login
+ * shells in ptys (node-pty), each wired to a page's pane through a MessagePort of its own. The engine never sees a
+ * pty. Everything a page asks is checked here again, and anything that can't be verified (the folder, the size, the
+ * id) is refused with a sentence. No import from the `electron` package, so vitest drives it with real ptys.
+ */
+
+/** At most this many terminals run per window; a page asking for more is told to close one. */
+export const MAX_TERMINALS_PER_WINDOW = 8;
+
+/** The shell a terminal runs when $SHELL is missing or isn't an executable file. */
+export const FALLBACK_SHELL = '/bin/zsh';
+
+/** Sizes outside these are clamped: a page could ask for a 0-column or a million-row pty. */
+const COLS = { min: 2, max: 1000 };
+const ROWS = { min: 1, max: 500 };
+
+/** Longer than any real path on macOS (PATH_MAX is 1024); a cwd past it is refused unread. */
+const MAX_CWD_LENGTH = 4096;
+
+/** What a page sends to open a terminal, once read by shape. */
+export interface TerminalOpenRequest {
+  cwd: string;
+  cols: number;
+  rows: number;
+}
+
+/**
+ * Whether a terminal may start in `cwd`: an absolute path to an existing directory whose real path is one of the
+ * window's folders or inside one (each folder compared by its real path too, so /tmp and /private/tmp agree). Any
+ * error reading either side is a no, never a default.
+ */
+export function terminalCwdAllowed(cwd: unknown, allowedFolders: Iterable<string>): boolean {
+  if (typeof cwd !== 'string' || cwd.length === 0 || cwd.length > MAX_CWD_LENGTH || !isAbsolute(cwd)) return false;
+  let real: string;
+  try {
+    if (!statSync(cwd).isDirectory()) return false;
+    real = realpathSync(cwd);
+  } catch {
+    return false;
+  }
+  for (const folder of allowedFolders) {
+    if (typeof folder !== 'string' || !isAbsolute(folder)) continue;
+    let root: string;
+    try {
+      root = realpathSync(folder);
+    } catch {
+      continue;
+    }
+    if (real === root || real.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) return true;
+  }
+  return false;
+}
+
+/** A column and row count clamped to what a pty can sensibly be, or undefined when either isn't a finite number. */
+export function asTerminalSize(cols: unknown, rows: unknown): { cols: number; rows: number } | undefined {
+  if (typeof cols !== 'number' || typeof rows !== 'number' || !Number.isFinite(cols) || !Number.isFinite(rows))
+    return undefined;
+  const clamp = (n: number, r: { min: number; max: number }) => Math.min(r.max, Math.max(r.min, Math.floor(n)));
+  return { cols: clamp(cols, COLS), rows: clamp(rows, ROWS) };
+}
+
+/** An open request read field by field (the size clamped), or undefined when its shape is wrong. */
+export function asTerminalOpenRequest(value: unknown): TerminalOpenRequest | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { cwd, cols, rows } = value as Record<string, unknown>;
+  if (typeof cwd !== 'string') return undefined;
+  const size = asTerminalSize(cols, rows);
+  return size ? { cwd, ...size } : undefined;
+}
+
+/** A terminal id as the manager hands them out (`t1`, `t2`, …), or undefined for anything else. */
+export function asTerminalId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^t[1-9]\d{0,9}$/.test(value) ? value : undefined;
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The program a terminal runs: the owner's $SHELL as a login shell (`-l`, so it reads ~/.zprofile as Terminal.app's
+ * do), or FALLBACK_SHELL when $SHELL is unset, relative or not an executable file.
+ */
+export function terminalShell(
+  shell: string | undefined,
+  executable: (path: string) => boolean = isExecutableFile,
+): { file: string; args: string[] } {
+  const file = shell && isAbsolute(shell) && executable(shell) ? shell : FALLBACK_SHELL;
+  return { file, args: ['-l'] };
+}
+
+/**
+ * The terminal's environment: the login shell's (electron/shellenv.ts) without what belongs to the app or to another
+ * terminal, plus what tells programs this one draws 256 colours and true colour. Removed: ELECTRON_* (with
+ * ELECTRON_RUN_AS_NODE, `electron` in the shell would run as Node), QUAIL_DESKTOP_* (the app's own markers, such as
+ * QUAIL_DESKTOP_ENV=fallback) and the launching terminal's TERM_PROGRAM_VERSION and TERM_SESSION_ID.
+ */
+export function terminalEnv(base: Record<string, string | undefined>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value === undefined) continue;
+    if (key.startsWith('ELECTRON_') || key.startsWith('QUAIL_DESKTOP_')) continue;
+    if (key === 'TERM_PROGRAM_VERSION' || key === 'TERM_SESSION_ID') continue;
+    env[key] = value;
+  }
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  env.TERM_PROGRAM = 'quail';
+  return env;
+}
+
+/**
+ * Whether a terminal is running something besides its shell: `foreground` is node-pty's `process` (the name of the
+ * tty's foreground process), compared with the shell's name. A login shell may report itself as `-zsh`, and node-pty
+ * reports the shell's full path until the shell has started, so both count as the shell.
+ */
+export function foregroundIsBusy(foreground: string, shell: string): boolean {
+  if (foreground === '' || foreground === shell) return false;
+  return basename(foreground).replace(/^-/, '') !== basename(shell);
+}
+
+/**
+ * Coalesces a pty's output within one tick, so a burst of small reads reaches the page as one message instead of
+ * hundreds. `flush` sends what is pending now (before the exit message, so no output comes after it).
+ */
+export class OutputBatcher {
+  private pending = '';
+  private scheduled = false;
+
+  constructor(
+    private readonly send: (text: string) => void,
+    private readonly schedule: (fn: () => void) => void = (fn) => setImmediate(fn),
+  ) {}
+
+  push(text: string): void {
+    if (text === '') return;
+    this.pending += text;
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.schedule(() => this.flush());
+  }
+
+  flush(): void {
+    this.scheduled = false;
+    if (this.pending === '') return;
+    const text = this.pending;
+    this.pending = '';
+    this.send(text);
+  }
+}
+
+/** The part of a node-pty IPty the manager uses, so tests can hand it a fake. */
+export interface PtyProcess {
+  readonly pid: number;
+  /** The name of the tty's foreground process (the shell when it is idle). */
+  readonly process: string;
+  onData(fn: (data: string) => void): unknown;
+  onExit(fn: (e: { exitCode: number; signal?: number }) => void): unknown;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(signal?: string): void;
+}
+
+/** node-pty's `spawn`, as the manager calls it. */
+export type SpawnPty = (
+  file: string,
+  args: string[],
+  o: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> },
+) => PtyProcess;
+
+/**
+ * The main process's end of a terminal's channel: output and `{ exit }` go out, typed input comes in, and `onClose`
+ * fires when the page's end goes away (its page unloaded).
+ */
+export interface TerminalPort {
+  post(message: string | { exit: number }): void;
+  onMessage(fn: (data: unknown) => void): void;
+  onClose(fn: () => void): void;
+  close(): void;
+}
+
+/** The part of Electron's MessagePortMain terminalPortFrom needs. */
+export interface TerminalMainPort {
+  on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
+  on(event: 'close', listener: () => void): unknown;
+  postMessage(message: unknown): void;
+  start(): void;
+  close(): void;
+}
+
+/** Adapts a MessagePortMain to a TerminalPort. Nothing is posted once the port has closed. */
+export function terminalPortFrom(port: TerminalMainPort): TerminalPort {
+  let closed = false;
+  port.on('close', () => {
+    closed = true;
+  });
+  return {
+    post: (message) => {
+      if (!closed) port.postMessage(message);
+    },
+    onMessage: (fn) => {
+      port.on('message', (e) => fn(e.data));
+      port.start();
+    },
+    onClose: (fn) => {
+      port.on('close', fn);
+    },
+    close: () => {
+      closed = true;
+      port.close();
+    },
+  };
+}
+
+/**
+ * Makes node-pty's spawn-helper executable when it isn't. node-pty 1.1.0's npm package ships the darwin prebuild's
+ * helper without its execute bit, and every spawn then fails with "posix_spawnp failed". The build makes it
+ * executable before packaging (scripts/desktop-build.mjs); this covers a fresh `npm install` run from the checkout.
+ */
+export function makeExecutable(path: string): void {
+  try {
+    accessSync(path, constants.X_OK);
+  } catch {
+    try {
+      chmodSync(path, 0o755);
+    } catch {}
+  }
+}
+
+/**
+ * node-pty's spawn, loaded when the first terminal opens so an app whose native module is missing still starts;
+ * the sentence that says what to do when it can't be loaded.
+ */
+export function loadNodePty(require: NodeJS.Require = createRequire(import.meta.url)): SpawnPty | string {
+  try {
+    const pty = require('node-pty') as { spawn: SpawnPty };
+    const root = dirname(require.resolve('node-pty/package.json'));
+    makeExecutable(join(root, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'));
+    return (file, args, o) => pty.spawn(file, args, o);
+  } catch (e) {
+    return `The terminal is not available because node-pty did not load (${messageOf(e)}). Run npm install, then npm run desktop:build.`;
+  }
+}
+
+interface Terminal {
+  windowId: number;
+  pty: PtyProcess;
+  port: TerminalPort;
+  shell: string;
+  exited: boolean;
+  closed: boolean;
+}
+
+/**
+ * Every running terminal, by id, each owned by the window (webContents id) that opened it. A window can resize or
+ * close only its own. Closing kills the shell with SIGHUP, as closing a Terminal.app window does.
+ */
+export class TerminalManager {
+  private readonly terminals = new Map<string, Terminal>();
+  private nextId = 1;
+
+  constructor(
+    private readonly o: {
+      /** node-pty's spawn, or why it can't be had (loadNodePty). Asked on every open, so it may load lazily. */
+      spawn: () => SpawnPty | string;
+      /** The login shell's environment, read at launch. */
+      env: () => Record<string, string>;
+    },
+  ) {}
+
+  /**
+   * Starts a login shell for window `windowId` in `request.cwd`, which must pass terminalCwdAllowed against
+   * `allowedFolders`. `connect` makes the channel for the new id and hands the page its end; the returned port is the
+   * main process's.
+   */
+  open(
+    windowId: number,
+    request: TerminalOpenRequest,
+    allowedFolders: Iterable<string>,
+    connect: (id: string) => TerminalPort,
+  ): TerminalOpened {
+    if (!terminalCwdAllowed(request.cwd, allowedFolders))
+      return { ok: false, error: 'The terminal can only open in a folder this window has open.' };
+    if (this.running(windowId) >= MAX_TERMINALS_PER_WINDOW)
+      return {
+        ok: false,
+        error: `This window already has ${MAX_TERMINALS_PER_WINDOW} terminals open. Close one to open another.`,
+      };
+    const spawn = this.o.spawn();
+    if (typeof spawn === 'string') return { ok: false, error: spawn };
+    const env = this.o.env();
+    const shell = terminalShell(env.SHELL);
+    let pty: PtyProcess;
+    try {
+      pty = spawn(shell.file, shell.args, {
+        name: 'xterm-256color',
+        cols: request.cols,
+        rows: request.rows,
+        cwd: request.cwd,
+        env: terminalEnv(env),
+      });
+    } catch (e) {
+      return { ok: false, error: `The terminal could not start ${shell.file}: ${messageOf(e)}.` };
+    }
+    const id = `t${this.nextId++}`;
+    const port = connect(id);
+    const terminal: Terminal = { windowId, pty, port, shell: shell.file, exited: false, closed: false };
+    this.terminals.set(id, terminal);
+    const output = new OutputBatcher((text) => {
+      if (!terminal.closed) port.post(text);
+    });
+    pty.onData((data) => output.push(data));
+    pty.onExit(({ exitCode }) => {
+      output.flush();
+      terminal.exited = true;
+      if (!terminal.closed) port.post({ exit: exitCode });
+    });
+    port.onMessage((data) => {
+      if (typeof data === 'string' && !terminal.exited && !terminal.closed) pty.write(data);
+    });
+    // The page's end closed (its page unloaded): nobody can see or type into this shell any more.
+    port.onClose(() => this.close(windowId, id));
+    return { ok: true, id };
+  }
+
+  /** Resizes one of the window's terminals; an id it doesn't own, or one whose shell has exited, is ignored. */
+  resize(windowId: number, id: string, cols: number, rows: number): void {
+    const terminal = this.owned(windowId, id);
+    if (!terminal || terminal.exited) return;
+    try {
+      terminal.pty.resize(cols, rows);
+    } catch {}
+  }
+
+  /** Ends one of the window's terminals and closes its port. An id it doesn't own, or one already gone, does nothing. */
+  close(windowId: number, id: string): void {
+    const terminal = this.owned(windowId, id);
+    if (!terminal) return;
+    this.terminals.delete(id);
+    this.end(terminal);
+  }
+
+  /** Ends every terminal of a window: it closed, reloaded, navigated or its renderer went away. */
+  closeWindow(windowId: number): void {
+    for (const [id, terminal] of this.terminals) if (terminal.windowId === windowId) this.close(windowId, id);
+  }
+
+  /** Ends every terminal: the app is quitting. */
+  closeAll(): void {
+    for (const [id, terminal] of this.terminals) this.close(terminal.windowId, id);
+  }
+
+  /** Whether any terminal's shell is running a command (its foreground process isn't the shell), for Quit's question. */
+  hasBusyTerminal(): boolean {
+    for (const terminal of this.terminals.values()) {
+      if (terminal.exited) continue;
+      let foreground: string;
+      try {
+        foreground = terminal.pty.process;
+      } catch {
+        continue;
+      }
+      if (foregroundIsBusy(foreground, terminal.shell)) return true;
+    }
+    return false;
+  }
+
+  /** How many of the window's shells are still running; an exited one waits for its pane to close or restart. */
+  running(windowId: number): number {
+    let n = 0;
+    for (const terminal of this.terminals.values()) if (terminal.windowId === windowId && !terminal.exited) n++;
+    return n;
+  }
+
+  private owned(windowId: number, id: string): Terminal | undefined {
+    const terminal = this.terminals.get(id);
+    return terminal?.windowId === windowId ? terminal : undefined;
+  }
+
+  private end(terminal: Terminal): void {
+    terminal.closed = true;
+    if (!terminal.exited) {
+      try {
+        terminal.pty.kill('SIGHUP');
+      } catch {}
+    }
+    terminal.port.close();
+  }
+}
+
+function messageOf(error: unknown): string {
+  const message = (error as { message?: unknown } | undefined)?.message;
+  return typeof message === 'string' ? message : String(error);
+}

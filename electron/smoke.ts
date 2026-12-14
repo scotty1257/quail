@@ -1,6 +1,7 @@
 import type { FramePort } from '../src/desktop/channel';
 import { PROTOCOL } from '../src/desktop/protocol/version';
 import type { MainPortLike } from './engine-core';
+import type { TerminalManager, TerminalPort } from './terminal';
 
 /**
  * The desktop app's smoke mode (QUAIL_DESKTOP_SMOKE=1, run by scripts/desktop-smoke.mjs): the main process opens no
@@ -106,6 +107,61 @@ export function smokeTurn(port: SmokePort, o: SmokeOptions): Promise<SmokeResult
       client: { name: 'quail desktop smoke', version: o.version },
       requires: ['hub'],
     });
+  });
+}
+
+/** What the terminal step's shell prints. The command spells it with arithmetic, so its echo never matches. */
+export const SMOKE_TERMINAL_OUTPUT = 'quail-smoke-42';
+const SMOKE_TERMINAL_COMMAND = 'echo quail-smoke-$((40+2))\r';
+
+/** The window id the terminal step opens its terminal under; no real window has id 0. */
+const SMOKE_WINDOW = 0;
+
+/**
+ * The smoke run's terminal step: opens a terminal in `cwd` through `terminals` as a window would, types an `echo` on
+ * the page's end of the channel and waits for its output, then closes the terminal. It checks that node-pty loads in
+ * the packaged app and that its spawn-helper runs. `channel` makes a connected pair of ports.
+ */
+export function smokeTerminal(
+  terminals: TerminalManager,
+  cwd: string,
+  channel: () => { main: TerminalPort; page: TerminalPort },
+  timeoutMs = SMOKE_TIMEOUT_MS,
+): Promise<SmokeResult> {
+  return new Promise((resolve) => {
+    let page: TerminalPort | undefined;
+    const opened = terminals.open(SMOKE_WINDOW, { cwd, cols: 80, rows: 24 }, [cwd], () => {
+      const pair = channel();
+      page = pair.page;
+      return pair.main;
+    });
+    if (!opened.ok || !page)
+      return resolve({ ok: false, reason: opened.ok ? 'the terminal had no port' : opened.error });
+    const id = opened.id;
+    let output = '';
+    let done = false;
+    const finish = (result: SmokeResult) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      terminals.close(SMOKE_WINDOW, id);
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () =>
+        finish({
+          ok: false,
+          reason: `the terminal printed no ${SMOKE_TERMINAL_OUTPUT} in ${timeoutMs / 1000} seconds`,
+        }),
+      timeoutMs,
+    );
+    page.onMessage((data) => {
+      if (typeof data === 'string') {
+        output += data;
+        if (output.includes(SMOKE_TERMINAL_OUTPUT)) finish({ ok: true });
+      } else finish({ ok: false, reason: "the terminal's shell exited before it printed anything" });
+    });
+    page.post(SMOKE_TERMINAL_COMMAND);
   });
 }
 

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -206,6 +206,42 @@ describe('packagerOptions', () => {
       '/dist/helper',
     ])
       expect(ignore(dropped), dropped).toBe(true);
+  });
+
+  it("ships node-pty's macOS arm64 prebuild and code, and none of its Windows binaries or C++ sources", () => {
+    const { ignore } = options(LOCAL_IDENTITY);
+    for (const kept of [
+      '/node_modules/node-pty',
+      '/node_modules/node-pty/package.json',
+      '/node_modules/node-pty/lib/index.js',
+      '/node_modules/node-pty/prebuilds',
+      '/node_modules/node-pty/prebuilds/darwin-arm64',
+      '/node_modules/node-pty/prebuilds/darwin-arm64/pty.node',
+      '/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper',
+      '/node_modules/node-addon-api',
+    ])
+      expect(ignore(kept), kept).toBe(false);
+    for (const dropped of [
+      '/node_modules/node-pty/prebuilds/win32-x64',
+      '/node_modules/node-pty/prebuilds/win32-arm64/winpty.dll',
+      '/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper',
+      '/node_modules/node-pty/deps',
+      '/node_modules/node-pty/third_party/conpty/x.dll',
+      '/node_modules/node-pty/src/unix/pty.cc',
+    ])
+      expect(ignore(dropped), dropped).toBe(true);
+  });
+
+  it("makes node-pty's spawn-helper executable in the copied app, which npm installs without the bit", async () => {
+    const buildPath = mkdtempSync(join(tmpdir(), 'quail-pty-'));
+    const helper = join(buildPath, 'node_modules', 'node-pty', 'prebuilds', 'darwin-arm64', 'spawn-helper');
+    mkdirSync(join(helper, '..'), { recursive: true });
+    writeFileSync(helper, '');
+    chmodSync(helper, 0o644);
+    const hooks = options(LOCAL_IDENTITY).afterCopy;
+    // The plist hook needs Electron's Info.plist; only the spawn-helper hook is run here.
+    await hooks[hooks.length - 1]({ buildPath });
+    expect(statSync(helper).mode & 0o777).toBe(0o755);
   });
 
   it('gives the app a package.json that starts the main process and lists no dev dependencies or scripts', () => {

@@ -25,7 +25,7 @@ import {
   type MainToEngine,
 } from '../electron/messages';
 import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
-import { APP_ORIGIN, schemeTarget, schemeTile } from '../electron/scheme';
+import { APP_ORIGIN, APP_SECURITY_HEADERS, schemeTarget, schemeTile } from '../electron/scheme';
 import {
   asWindowState,
   CommandInbox,
@@ -36,6 +36,7 @@ import {
   visibleBounds,
 } from '../electron/windows';
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
+import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
 import type { WindowState } from '../web/src/desktop';
 
@@ -140,6 +141,18 @@ describe('schemeTarget', () => {
   });
 });
 
+describe('APP_SECURITY_HEADERS', () => {
+  it("lets the app's pages compile WebAssembly for the terminal, and leaves quail web's policy without it", () => {
+    const app = APP_SECURITY_HEADERS['Content-Security-Policy'];
+    expect(app).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(app).toContain("default-src 'self'");
+    expect(app).toContain("frame-ancestors 'none'");
+    expect(app).not.toContain("'unsafe-eval'");
+    expect(SECURITY_HEADERS['Content-Security-Policy']).not.toContain('wasm-unsafe-eval');
+    expect(SECURITY_HEADERS['Content-Security-Policy']).not.toContain('script-src');
+  });
+});
+
 describe('schemeTile', () => {
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('street')]);
   let asked: string[] = [];
@@ -168,6 +181,7 @@ describe('schemeTile', () => {
     expect(res?.headers.get('content-type')).toBe('image/png');
     expect(res?.headers.get('cache-control')).toMatch(/^private, max-age=/);
     expect(res?.headers.get('content-security-policy')).toContain("img-src 'self' data: blob:");
+    expect(res?.headers.get('content-security-policy')).toBe(APP_SECURITY_HEADERS['Content-Security-Policy']);
     expect(Buffer.from(await (res as Response).arrayBuffer()).equals(PNG)).toBe(true);
     await schemeTile('quail://app/tiles/15/5241/11720.png', 'GET', tiles);
     expect(asked).toEqual(['https://tile.openstreetmap.org/15/5241/11720.png']);
@@ -711,6 +725,16 @@ describe('quitQuestion', () => {
       'A turn is still running in 2 conversations. Quit anyway? Each one is saved up to where it stops.',
     );
   });
+
+  it('asks when a terminal is running a command, alone or beside a running turn', () => {
+    expect(quitQuestion({ waiting: 0, running: 0 }, false)).toBeUndefined();
+    expect(quitQuestion({ waiting: 0, running: 0 }, true)).toBe(
+      'A command is still running in a terminal. Quit anyway? Quitting ends it.',
+    );
+    expect(quitQuestion({ waiting: 0, running: 1 }, true)).toBe(
+      'A turn is still running in 1 conversation, and a command in a terminal. Quit anyway? Each conversation is saved up to where it stops, and the command ends.',
+    );
+  });
 });
 
 describe('quitStep', () => {
@@ -731,6 +755,11 @@ describe('quitStep', () => {
   it('never asks or waits on the question for a quit from a signal, which has nobody at the dialog', () => {
     expect(step({ counts: running, bySignal: true })).toEqual({ kind: 'shutDown' });
     expect(step({ counts: running, bySignal: true, asking: true })).toEqual({ kind: 'shutDown' });
+  });
+
+  it('asks first while a terminal runs a command, though no turn runs', () => {
+    expect(step({ terminalBusy: true })).toEqual({ kind: 'ask', question: quitQuestion(idle, true) });
+    expect(step({ terminalBusy: true, bySignal: true })).toEqual({ kind: 'shutDown' });
   });
 
   it('waits once shutdown has begun', () => {
@@ -900,6 +929,15 @@ describe('menuTemplate', () => {
       { kind: 'decline' },
       { kind: 'reveal' },
     ]);
+  });
+
+  it('toggles the terminal from View with Ctrl-`, when the focused window shows a folder', () => {
+    expect(menu().find('Terminal').enabled).toBe(false);
+    const m = menu({ focused: state({ sessionId: 'a', cwd: '/w' }) });
+    expect(m.find('Terminal').accelerator).toBe('Ctrl+`');
+    expect(m.find('Terminal').enabled).toBe(true);
+    m.click('Terminal');
+    expect(m.sent).toEqual([{ kind: 'toggleTerminal' }]);
   });
 
   it('enables the Conversation items only when the focused window says they apply', () => {
