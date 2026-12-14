@@ -35,6 +35,7 @@ import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { useRevisions } from './Revise';
 import { downloadFile, ShareMenu } from './ShareMenu';
+import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
@@ -366,16 +367,14 @@ export function Conversation({
     </div>
   );
   // The 3D viewer sits beside the transcript while the conversation has a part open, and the terminal while it is
-  // shown; with both, they share one column, the viewer above. The wrapper is always there (without panes it takes
-  // no box), so opening or closing a pane never remounts the transcript and the composer's draft.
+  // shown; with both, they share one column, the viewer above. SideRow keeps the transcript in place as panes come
+  // and go, and gives the column its handle.
   const cwd = state.status.cwd;
   const panes = sidePanes({ viewer: !!state.viewer?.scene, terminal: !!shell && terminalShown && !!cwd });
-  if (panes.length === 0) return <div className="conversation-only">{chat}</div>;
-  return (
-    <div className={panes.includes('terminal') ? 'conversation-row with-terminal' : 'conversation-row'}>
-      {chat}
-      <div className="conversation-side">
-        {panes.map((pane) =>
+  const side =
+    panes.length === 0
+      ? undefined
+      : panes.map((pane) =>
           pane === 'viewer' ? (
             <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />
           ) : (
@@ -390,10 +389,8 @@ export function Conversation({
               />
             )
           ),
-        )}
-      </div>
-    </div>
-  );
+        );
+  return <SideRow chat={chat} side={side} />;
 }
 
 /**

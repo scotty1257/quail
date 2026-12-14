@@ -8,6 +8,7 @@ import { setDraft } from '../draft';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
 import {
+  coalescedResize,
   exitLine,
   PORT_NEVER_CAME,
   portRendezvous,
@@ -106,7 +107,7 @@ export function TerminalPane({
         emulator.current = undefined;
         emu.dispose();
       });
-      let size = emu.fit();
+      const size = emu.fit();
       const opened = await terminal.open({ cwd, ...size });
       if (gone) {
         if (opened.ok) terminal.close(opened.id);
@@ -137,14 +138,15 @@ export function TerminalPane({
         else if (action === 'attach') attachNow.current();
         return action !== undefined;
       });
-      const observer = new ResizeObserver(() => {
-        const next = emu.fit();
-        if (next.cols === size.cols && next.rows === size.rows) return;
-        size = next;
-        terminal.resize(opened.id, next.cols, next.rows);
-      });
+      // The emulator refits every frame the box changes size (dragging the side column's handle); the shell hears
+      // of it at most every RESIZE_WAIT_MS, and always of the last size.
+      const resize = coalescedResize(size, (next) => terminal.resize(opened.id, next.cols, next.rows));
+      const observer = new ResizeObserver(() => resize.push(emu.fit()));
       observer.observe(el);
-      undo.push(() => observer.disconnect());
+      undo.push(() => {
+        observer.disconnect();
+        resize.dispose();
+      });
       setPhase({ kind: 'running' });
       emu.focus();
     };

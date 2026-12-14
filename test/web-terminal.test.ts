@@ -310,8 +310,11 @@ describe('the conversation page and the terminal', () => {
     setTerminalOpen('s', true);
     const open = page();
     expect(open).toContain('aria-label="Hide the terminal"');
-    expect(open).toMatch(/<div class="conversation-row with-terminal"><div class="chat-area">/);
-    expect(open).toMatch(/<div class="conversation-side"><section class="terminal-pane" aria-label="Terminal">/);
+    expect(open).toMatch(/<div class="conversation-row"><div class="chat-area">/);
+    expect(open).toContain('role="separator"');
+    expect(open).toMatch(
+      /<div class="conversation-side" style="[^"]*"><section class="terminal-pane" aria-label="Terminal">/,
+    );
     expect(open).toContain('<bdi>~/source/quail</bdi>');
     expect(open).toContain('aria-label="Attach to message (⌘⇧A)"');
     // Another conversation in the window keeps its own choice.

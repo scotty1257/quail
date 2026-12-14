@@ -4758,7 +4758,6 @@ button.talk-speaking {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-inline-start: 1px solid var(--color-border);
   background-color: var(--color-background-muted);
 }
 
@@ -4822,13 +4821,32 @@ button.talk-speaking {
   display: contents;
 }
 
-/* The panes beside the transcript, in one column: the 3D viewer above the terminal when both are open. */
+/*
+ * The panes beside the transcript, in one column: the 3D viewer above the terminal when both are open. Its width is
+ * the handle's (SideRow sets it on the element); the transcript takes the rest. The column stands in from the
+ * window's top, end and bottom edges, and the handle keeps it off the transcript and the egg in its corner.
+ */
 .conversation-side {
   display: flex;
-  flex: 1 1 0;
+  flex: none;
   flex-direction: column;
+  gap: var(--spacing-3);
   min-width: 0;
   min-height: 0;
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) 0;
+}
+
+/*
+ * Each pane is a card: round, as Covey rounds what holds words, at a card's radius, with a hairline border. Both
+ * panes take the treatment so the two stacked read as a pair. The background is the code colour, as the emulator's
+ * and the viewer's canvases are, so the rounding has no second tone at its edge; the canvases are clipped to it.
+ */
+.conversation-side > .view3d,
+.conversation-side > .terminal-pane {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-muted);
+  overflow: hidden;
 }
 
 /* With both, the part keeps the larger share. */
@@ -4838,25 +4856,72 @@ button.talk-speaking {
 
 .conversation-side > .view3d + .terminal-pane {
   flex-grow: 2;
-  border-block-start: 1px solid var(--color-border);
 }
 
 /*
- * With the terminal, the row wraps: when it is too narrow for the transcript's column and the panes side by side, the
- * panes go below the transcript and the two share the height. No breakpoint: the row's own width decides, sidebar or
- * not. The chat area's height comes from the row's stretch rather than 100%, which would push the panes off a wrapped
- * row.
+ * The handle between the transcript and the column: a strip as wide as the gap, with the column-resize cursor. A
+ * hairline shows in it under the pointer, while dragging and with the keyboard's focus. The width follows the
+ * pointer with no transition, so there is no motion to reduce.
  */
-.conversation-row.with-terminal {
-  flex-wrap: wrap;
+.side-handle {
+  position: relative;
+  flex: none;
+  inline-size: var(--spacing-4);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
 }
 
-.conversation-row.with-terminal > .chat-area {
-  flex: 1 1 calc(var(--spacing-8) * 14);
+.side-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: var(--spacing-3);
+  inset-inline-start: calc(50% - var(--spacing-0-5) / 2);
+  inline-size: var(--spacing-0-5);
+  background-color: transparent;
+}
+
+@media (hover: hover) {
+  .side-handle:hover::after {
+    background-color: var(--color-border);
+  }
+}
+
+.side-handle:focus-visible {
+  outline: none;
+}
+
+.side-handle:focus-visible::after {
+  inline-size: var(--focus-outline-width);
+  background-color: var(--color-accent);
+}
+
+.conversation-row.resizing .side-handle::after {
+  background-color: var(--color-accent);
+}
+
+/* While dragging, nothing in the row selects and the cursor stays the handle's wherever the pointer goes. */
+.conversation-row.resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/*
+ * Too narrow for the transcript's and the column's minimums side by side (SideRow measures the row), the column goes
+ * under the transcript and the two share the height. The chat area's height comes from the flex rather than 100%,
+ * which would push the column off the row.
+ */
+.conversation-row.stacked {
+  flex-direction: column;
+}
+
+.conversation-row.stacked > .chat-area {
+  flex: 1 1 0;
   height: auto;
   min-height: 0;
 }
 
-.conversation-row.with-terminal > .conversation-side {
-  flex: 1 1 calc(var(--spacing-8) * 12);
+.conversation-row.stacked > .conversation-side {
+  flex: 1 1 0;
+  padding: 0 var(--spacing-3) var(--spacing-3);
 }

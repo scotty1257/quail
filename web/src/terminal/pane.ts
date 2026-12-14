@@ -156,3 +156,53 @@ export function readPortMessage(data: unknown): PortMessage {
   }
   return undefined;
 }
+
+/**
+ * How often, at most, a resize reaches the shell. Dragging the side column's handle refits the emulator every frame,
+ * and each new grid would otherwise be a resize message and a SIGWINCH that makes the shell and a full-screen program
+ * redraw; a tenth of a second keeps the shell close behind the drag without the storm.
+ */
+export const RESIZE_WAIT_MS = 100;
+
+/** A shell's grid size. */
+export interface GridSize {
+  cols: number;
+  rows: number;
+}
+
+/**
+ * Passes grid sizes on to `send` at most once every `waitMs`: the first change at once, then the latest one when the
+ * wait is over, so the shell always ends on the emulator's last size. A size the shell already has is never sent, and
+ * nothing is sent once disposed (the pane closed).
+ */
+export function coalescedResize(
+  first: GridSize,
+  send: (size: GridSize) => void,
+  waitMs = RESIZE_WAIT_MS,
+): { push(size: GridSize): void; dispose(): void } {
+  let sent = first;
+  let latest = first;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  // Sends the latest size if the shell doesn't have it yet, and then waits before the next.
+  const flush = (): void => {
+    if (disposed || (latest.cols === sent.cols && latest.rows === sent.rows)) return;
+    sent = latest;
+    send(latest);
+    timer = setTimeout(() => {
+      timer = undefined;
+      flush();
+    }, waitMs);
+  };
+  return {
+    push(size) {
+      latest = size;
+      if (timer === undefined) flush();
+    },
+    dispose() {
+      disposed = true;
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}

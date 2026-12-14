@@ -2885,8 +2885,10 @@ describe('the image viewer and the attached images', () => {
   });
 
   it("stops the browser's own touch gestures on the canvas and what is dragged over it, and nowhere else", () => {
-    // The 3D viewer's canvas too: a drag there turns the part (web/src/viewer/orbit.ts).
+    // The 3D viewer's canvas too: a drag there turns the part (web/src/viewer/orbit.ts); and the side column's
+    // handle, which a drag moves.
     expect(selectorsWith(CSS, /touch-action:\s*none/)).toEqual([
+      '.side-handle',
       '.view3d-canvas',
       '.viewer-box',
       '.viewer-canvas',
@@ -3037,5 +3039,34 @@ describe('the 3D viewer pane beside the image viewer', () => {
 
   it('styles every class the pane draws with', () => {
     for (const name of pane) expect(CSS, name).toMatch(new RegExp(`\\.${name}(?![\\w-])`));
+  });
+});
+
+describe('the side column beside the transcript', () => {
+  it('holds its panes as round cards that stand off the transcript and the window edges', () => {
+    for (const pane of ['.conversation-side > .view3d', '.conversation-side > .terminal-pane']) {
+      expect(declared(pane, 'border'), pane).toBe('1px solid var(--color-border)');
+      expect(declared(pane, 'border-radius'), pane).toBe('var(--radius-container)');
+      expect(declared(pane, 'overflow'), pane).toBe('hidden');
+      // The emulator's own background, the code colour, so there is no second tone at the rounding.
+      expect(declared(pane, 'background-color'), pane).toBe('var(--color-background-muted)');
+    }
+    expect(declared('.conversation-side', 'padding')).toBe('var(--spacing-3) var(--spacing-3) var(--spacing-3) 0');
+    // The handle is the gap between the transcript's egg and the column.
+    expect(declared('.side-handle', 'inline-size')).toBe('var(--spacing-4)');
+    expect(declared('.side-handle', 'cursor')).toBe('col-resize');
+    expect(declared('.terminal-pane', 'border-inline-start')).toBeUndefined();
+  });
+
+  it('selects nothing while dragging, and never animates the width', () => {
+    expect(declared('.conversation-row.resizing', 'user-select')).toBe('none');
+    for (const selector of ['.conversation-side', '.conversation-row', '.side-handle']) {
+      expect(declared(selector, 'transition'), selector).toBeUndefined();
+    }
+  });
+
+  it('stacks the column under the transcript in a row too narrow for both', () => {
+    expect(declared('.conversation-row.stacked', 'flex-direction')).toBe('column');
+    expect(CSS).not.toContain('with-terminal');
   });
 });
