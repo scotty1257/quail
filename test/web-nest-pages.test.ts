@@ -225,10 +225,11 @@ describe('the Projects page', () => {
     expect(toggled).toBe(1);
   });
 
-  it('shows the egg while the list loads, and says in one centred line when there is nothing yet', () => {
+  it('shows the egg while the list loads, and when there is nothing yet says why between the nest and its words', () => {
     const loading = html(createElement(ProjectsPage, { request: never, onOpen: noop }));
     expect(loading).toContain('nest-button');
     expect(loading).toContain('Loading projects…');
+    expect(loading).not.toContain('nest-hint');
     const none = html(
       createElement(ProjectsView, {
         projects: [],
@@ -240,7 +241,6 @@ describe('the Projects page', () => {
         onRemove: noop,
       }),
     );
-    expect(none).toContain('<p class="nest-hint">No projects yet. Clone a repository to work on it.</p>');
     const noFolders = html(
       createElement(LocalProjectsView, {
         folders: [],
@@ -250,11 +250,51 @@ describe('the Projects page', () => {
         onForget: noop,
       }),
     );
-    expect(noFolders).toContain('<p class="nest-hint">No folders yet. Open a folder to work in it.</p>');
+    // The reason comes before the action: the drawing, then the sentence, then the words to press.
+    const cases: [string, string, string][] = [
+      [none, 'No projects yet. Clone a repository to work on it.', 'Clone a repository'],
+      [noFolders, 'No folders yet. Open a folder to work in it.', 'Open a folder'],
+    ];
+    for (const [out, hint, label] of cases) {
+      const [, tag, inside] = nestButton(out) ?? [];
+      expect(inside).toMatch(
+        new RegExp(
+          `^<span class="nest-with-egg" aria-hidden="true">.*</span><span id="[^"]+" class="nest-hint">${hint}</span><span id="[^"]+" class="nest-label">${label}</span>$`,
+          's',
+        ),
+      );
+      // Named by its words alone and described by the sentence, so a screen reader says each once.
+      const id = (cls: string) => new RegExp(`<span id="([^"]+)" class="${cls}"`).exec(inside ?? '')?.[1];
+      expect(tag).toContain(`aria-labelledby="${id('nest-label')}"`);
+      expect(tag).toContain(`aria-describedby="${id('nest-hint')}"`);
+      expect(out.match(new RegExp(hint, 'g'))).toHaveLength(1);
+    }
     // The page already has its nest: the empty line does not draw a second one.
     expect(none.match(/pixel-nest/g)).toHaveLength(2);
     expect(declared('.nest-hint', 'text-align')).toBe('center');
     expect(declared('.nest-hint', 'color')).toBe('var(--color-text-secondary)');
+  });
+
+  it('says nothing between the nest and its words once there is something to list', () => {
+    const some = html(
+      createElement(ProjectsView, {
+        projects,
+        cloneOpen: false,
+        onToggleClone: () => {},
+        cloning: false,
+        onClone: async () => {},
+        onOpen: noop,
+        onRemove: noop,
+      }),
+    );
+    const folderList = html(
+      createElement(LocalProjectsView, { folders, onOpen: noop, onChoose: noop, onReveal: () => {}, onForget: noop }),
+    );
+    for (const out of [some, folderList]) {
+      expect(out).not.toContain('nest-hint');
+      expect(nestButton(out)?.[1]).not.toContain('aria-labelledby');
+      expect(nestButton(out)?.[1]).not.toContain('aria-describedby');
+    }
   });
 });
 

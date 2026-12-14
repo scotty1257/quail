@@ -179,7 +179,8 @@ export async function cloneProject(steps: CloneSteps): Promise<void> {
 
 /**
  * The browser's Projects page once it knows what to show: the egg in the nest, which opens and shuts the clone form
- * under it, then the page's own messages (`children`), then the clones. `projects` is undefined while they load.
+ * under it, then the page's own messages (`children`), then the clones. `projects` is undefined while they load; with
+ * none, the nest says so between the drawing and its words, so the reason comes before the action.
  * While a clone runs the egg says so and does not shut the form, so the address typed stays in view until it ends.
  */
 export function ProjectsView({
@@ -207,6 +208,7 @@ export function ProjectsView({
     <>
       <NestAction
         label={cloning ? 'Cloning…' : 'Clone a repository'}
+        hint={projects?.length === 0 ? 'No projects yet. Clone a repository to work on it.' : undefined}
         onPress={() => !cloning && onToggleClone()}
         controls={CLONE_FORM_ID}
         expanded={cloneOpen}
@@ -214,7 +216,6 @@ export function ProjectsView({
       />
       {cloneOpen && <CloneForm cloning={cloning} onClone={onClone} />}
       {children}
-      {projects?.length === 0 && <p className="nest-hint">No projects yet. Clone a repository to work on it.</p>}
       <List hasDividers>
         {projects?.map((p) => (
           <ProjectItem key={p.name} project={p} onOpen={(mode) => onOpen(p, mode)} onRemove={() => onRemove(p)} />
@@ -344,7 +345,7 @@ function LocalFolderItem({
 
 /**
  * The egg in the nest, which picks a folder in the native dialog, and the recent folders under it: what the app's
- * Projects page shows once they are loaded.
+ * Projects page shows once they are loaded. With none, the nest says so between the drawing and its words.
  */
 export function LocalProjectsView({
   folders,
@@ -361,8 +362,11 @@ export function LocalProjectsView({
 }): ReactNode {
   return (
     <>
-      <NestAction label="Open a folder" onPress={() => void onChoose()} />
-      {folders.length === 0 && <p className="nest-hint">No folders yet. Open a folder to work in it.</p>}
+      <NestAction
+        label="Open a folder"
+        hint={folders.length === 0 ? 'No folders yet. Open a folder to work in it.' : undefined}
+        onPress={() => void onChoose()}
+      />
       <List hasDividers>
         {folders.map((f) => (
           <LocalFolderItem
