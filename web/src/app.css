@@ -2288,6 +2288,7 @@ button.row-title:disabled {
  * default) was drawn on top of the ends of full lines, code blocks and the owner's bubbles.
  */
 .conversation {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -2299,6 +2300,29 @@ button.row-title:disabled {
 .conversation > * {
   flex: 1;
   min-height: 0;
+}
+
+/*
+ * The transcript fades out under the top bar, over a title line's height from the surface colour to nothing, so a
+ * message scrolled up does not run into the title, Share and the egg with a hard edge. It shows only while the
+ * transcript is scrolled down (data-scrolled, from watchScroll): at rest the first message sits one step under the
+ * bar (the transcript's top padding), and the fade would dim it. It lies over the scroller and lets the pointer
+ * through. It appears with the scroll, so nothing about it moves.
+ */
+.conversation::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 1;
+  block-size: var(--spacing-12);
+  background-image: linear-gradient(var(--color-background-surface), transparent);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.conversation[data-scrolled]::before {
+  visibility: visible;
 }
 
 /* A scrollbar that takes room (a mouse, or "always show") keeps it, so the column does not shift when one appears. */

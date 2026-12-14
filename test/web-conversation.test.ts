@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
-import { conversationHeading } from '../web/src/topbar';
+import { conversationHeading, watchScroll } from '../web/src/topbar';
 import { Conversation } from '../web/src/views/Conversation';
 
 const connection = {
@@ -66,5 +66,48 @@ describe("the conversation's top bar", () => {
     expect(corner(page(emptyConversation({ mode: 'chat' })))).toContain(
       '<h1 class="chat-title">Untitled conversation</h1><span class="chat-facts">chat</span>',
     );
+  });
+});
+
+describe('the fade under the top bar', () => {
+  /** A scrolling transcript and the conversation around it, as much of each as the watch uses. */
+  const parts = () => {
+    const listeners = new Map<string, () => void>();
+    const scroller = {
+      scrollTop: 0,
+      addEventListener: (type: string, fn: () => void) => listeners.set(type, fn),
+      removeEventListener: (type: string) => listeners.delete(type),
+    };
+    const marks = new Set<string>();
+    const host = {
+      setAttribute: (name: string) => marks.add(name),
+      removeAttribute: (name: string) => marks.delete(name),
+    };
+    const scrollTo = (top: number) => {
+      scroller.scrollTop = top;
+      listeners.get('scroll')?.();
+    };
+    return { scroller, host, marks, listeners, scrollTo };
+  };
+
+  it('shows only once the transcript is scrolled down, so the first message is never under it at rest', () => {
+    const p = parts();
+    const stop = watchScroll(p.host, p.scroller);
+    expect(p.marks.has('data-scrolled')).toBe(false);
+    p.scrollTo(1);
+    expect(p.marks.has('data-scrolled')).toBe(true);
+    p.scrollTo(640);
+    expect(p.marks.has('data-scrolled')).toBe(true);
+    p.scrollTo(0);
+    expect(p.marks.has('data-scrolled')).toBe(false);
+    stop();
+    expect(p.listeners.size).toBe(0);
+  });
+
+  it('shows at once for a conversation opened already scrolled to its end', () => {
+    const p = parts();
+    p.scroller.scrollTop = 900;
+    watchScroll(p.host, p.scroller);
+    expect(p.marks.has('data-scrolled')).toBe(true);
   });
 });

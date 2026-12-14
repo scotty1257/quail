@@ -2697,6 +2697,22 @@ describe('the browser stylesheet', () => {
     });
   });
 
+  it('fades the transcript out under the top bar, 48px from the surface colour, only once it is scrolled down', () => {
+    expect(declared('.conversation', 'position')).toBe('relative');
+    expect(declared('.conversation::before', 'position')).toBe('absolute');
+    expect(declared('.conversation::before', 'inset-block-start')).toBe('0');
+    expect(declared('.conversation::before', 'inset-inline')).toBe('0');
+    expect(lengthPx(declared('.conversation::before', 'block-size'))).toBe(48);
+    expect(declared('.conversation::before', 'background-image')).toBe(
+      'linear-gradient(var(--color-background-surface), transparent)',
+    );
+    // Over the scroller, never in the way of a press on what is under it.
+    expect(declared('.conversation::before', 'pointer-events')).toBe('none');
+    // At rest the first message is 16px under the bar: the fade waits for the transcript to scroll.
+    expect(declared('.conversation::before', 'visibility')).toBe('hidden');
+    expect(declared('.conversation[data-scrolled]::before', 'visibility')).toBe('visible');
+  });
+
   it('leaves room above the first message, clear of the Share button and the egg in the corner', () => {
     expect(declared('.transcript', 'padding')).toBe('var(--spacing-4) 0 0');
     // The corner is a row of its own above the conversation, so the room is all that parts them.

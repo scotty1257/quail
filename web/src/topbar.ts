@@ -27,3 +27,28 @@ export function conversationHeading(status: Pick<StatusLine, 'title' | 'mode' | 
   const folder = showsProject(status.mode) && status.cwd ? folderOf(status.cwd) : undefined;
   return { title, facts: folder ? `${status.mode}, ${folder}` : status.mode };
 }
+
+/** The element that scrolls the transcript, as much of it as watchScroll uses, so a test can hand it a stub. */
+interface Scroller {
+  scrollTop: number;
+  addEventListener(type: 'scroll', listener: () => void, options: AddEventListenerOptions): void;
+  removeEventListener(type: 'scroll', listener: () => void): void;
+}
+
+/**
+ * Marks `host` (the conversation) with `data-scrolled` while its transcript is scrolled down from the top, and clears
+ * the mark at the top. The stylesheet fades the transcript out under the top bar only while the mark is there: at
+ * rest the first message sits 16px under the bar, and a fade there would dim it. Returns the way to stop watching.
+ */
+export function watchScroll(
+  host: Pick<HTMLElement, 'setAttribute' | 'removeAttribute'>,
+  scroller: Scroller,
+): () => void {
+  const mark = () => {
+    if (scroller.scrollTop > 0) host.setAttribute('data-scrolled', '');
+    else host.removeAttribute('data-scrolled');
+  };
+  mark();
+  scroller.addEventListener('scroll', mark, { passive: true });
+  return () => scroller.removeEventListener('scroll', mark);
+}

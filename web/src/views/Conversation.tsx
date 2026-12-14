@@ -21,7 +21,7 @@ import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
 import { setTerminalOpen, sidePanes, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
-import { conversationHeading } from '../topbar';
+import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { useTalk } from '../voice/useTalk';
@@ -262,7 +262,7 @@ export function Conversation({
           />
         )}
       </ChatCorner>
-      <div className="conversation">
+      <div className="conversation" ref={fadeUnderTopBar}>
         <ChatLayout
           composer={
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
@@ -405,6 +405,16 @@ export function Conversation({
           ),
         );
   return <SideRow chat={chat} side={side} />;
+}
+
+/**
+ * Fades the transcript out under the top bar while it is scrolled down (watchScroll): `.conversation` holds the
+ * fade, and ChatLayout, its first child, is what scrolls. A ref callback, so it follows the element itself.
+ */
+function fadeUnderTopBar(conversation: HTMLDivElement | null): (() => void) | undefined {
+  const scroller = conversation?.firstElementChild;
+  if (!conversation || !(scroller instanceof HTMLElement)) return undefined;
+  return watchScroll(conversation, scroller);
 }
 
 /**
