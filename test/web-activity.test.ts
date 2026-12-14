@@ -15,6 +15,7 @@ import {
   foldsActivity,
   hasRunningActivity,
   isNarration,
+  thoughtWords,
 } from '../web/src/activity';
 
 let n = 0;
@@ -286,10 +287,30 @@ describe("the line's summary, once the answer has arrived", () => {
     expect(activitySummary([read('x')])).toEqual({ text: 'Read 1 page' });
   });
 
-  it('says "Thought for a moment" when the turn only thought', () => {
+  it('says how long the turn thought when it only thought, or "Thought for a moment" when that is not known', () => {
     expect(activitySummary([thought()])).toEqual({ text: 'Thought for a moment' });
+    expect(
+      activitySummary([
+        { ...thought(), ms: 2600 },
+        { ...thought(), ms: 1500 },
+      ]),
+    ).toEqual({
+      text: 'Thought for 4 s',
+    });
+    expect(activitySummary([{ ...thought(), ms: 400 }])).toEqual({ text: 'Thought for a moment' });
     // The thoughts around tool calls are not worth a word of their own.
     expect(activitySummary([thought(), search('a'), thought()])).toEqual({ text: 'Searched the web' });
+  });
+
+  it('says a thought’s length in whole seconds, a moment under one, and minutes past sixty', () => {
+    expect(thoughtWords(undefined)).toBeUndefined();
+    expect(thoughtWords(0)).toBe('Thought for a moment');
+    expect(thoughtWords(999)).toBe('Thought for a moment');
+    expect(thoughtWords(1000)).toBe('Thought for 1 s');
+    expect(thoughtWords(4400)).toBe('Thought for 4 s');
+    expect(thoughtWords(59_400)).toBe('Thought for 59 s');
+    expect(thoughtWords(59_600)).toBe('Thought for 1 min');
+    expect(thoughtWords(125_000)).toBe('Thought for 2 min 5 s');
   });
 
   it('names another tool, with how many times it ran', () => {

@@ -217,9 +217,30 @@ function deeds(tools: ToolStep[]): string[] {
 const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
 
 /**
+ * How long quail thought, as a folded thought and an activity line say it: in whole seconds ("Thought for 4 s"),
+ * minutes past sixty, and "Thought for a moment" under a second, where a count of seconds would be noise. Undefined
+ * when the length is not known (its frames carried no times).
+ */
+export function thoughtWords(ms: number | undefined): string | undefined {
+  if (ms === undefined) return undefined;
+  if (ms < 1000) return 'Thought for a moment';
+  const whole = Math.round(ms / 1000);
+  if (whole < 60) return `Thought for ${whole} s`;
+  const seconds = whole % 60;
+  return `Thought for ${Math.floor(whole / 60)} min${seconds ? ` ${seconds} s` : ''}`;
+}
+
+/** How long a turn's thoughts took together, from those whose length is known; undefined when none is. */
+function thinkingMs(steps: Step[]): number | undefined {
+  const known = steps.flatMap((s) => (s.kind === 'thinking' && s.ms !== undefined ? [s.ms] : []));
+  return known.length ? known.reduce((a, b) => a + b, 0) : undefined;
+}
+
+/**
  * The line's words once the turn has its answer: what the steps did ("Searched the web 3 times, read 2 pages"), or
- * "Thought for a moment" when no tool was called. Only a step that finished counts as done, a warning among them: a
- * page that failed to load or was declined was not read, so `text` is empty when nothing finished.
+ * how long it thought when no tool was called ("Thought for 4 s", or "Thought for a moment" when that is not known).
+ * Only a step that finished counts as done, a warning among them: a page that failed to load or was declined was not
+ * read, so `text` is empty when nothing finished.
  *
  * What did not finish is said beside it, so the closed line shows it. `failed` is what went wrong on its own and is
  * drawn as an error. `unrun` is what the owner did: a declined approval ends its tool call with the summary
@@ -228,7 +249,7 @@ const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n
  */
 export function activitySummary(steps: Step[]): { text: string; failed?: string; unrun?: string } {
   const tools = steps.filter(isTool);
-  if (tools.length === 0) return { text: 'Thought for a moment' };
+  if (tools.length === 0) return { text: thoughtWords(thinkingMs(steps)) ?? 'Thought for a moment' };
   // A warning step did its job (an edit that left a failed check): it counts as done, not as failed.
   const said = deeds(tools.filter((t) => t.state === 'done' || t.state === 'warning')).join(', ');
   const count = (test: (t: ToolStep) => boolean) => tools.filter(test).length;

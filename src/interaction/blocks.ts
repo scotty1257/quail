@@ -33,7 +33,16 @@ export type Block =
       toolCalls: string[];
       at?: number;
     }
-  | { id: string; kind: 'thinking'; turnId: string; text: string; streaming: boolean }
+  | {
+      id: string;
+      kind: 'thinking';
+      turnId: string;
+      text: string;
+      streaming: boolean;
+      /** When its first words arrived, and how long it took to its last: absent when the frames carry no times. */
+      at?: number;
+      ms?: number;
+    }
   | {
       id: string;
       kind: 'tool';

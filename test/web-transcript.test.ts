@@ -710,7 +710,17 @@ describe('tool rows, plan steps and thinking', () => {
     expect(live).toContain('Weighing two fixes');
   });
 
-  it('folds a finished thought to a plain "Thought", with no star and no shimmer', () => {
+  it('folds a finished thought to how long it took, with no star and no shimmer', () => {
+    const title = (ms?: number) => {
+      const out = render([{ ...FIXTURES.thinking, streaming: false, ms } as Block]);
+      return out.match(
+        /<span class="thinking-title"><span class="mark-slot" aria-hidden="true"><\/span>([^<]*)<\/span>/,
+      )?.[1];
+    };
+    expect(title(4200)).toBe('Thought for 4 s');
+    expect(title(600)).toBe('Thought for a moment');
+    // A thought whose frames carried no times says only that it happened.
+    expect(title(undefined)).toBe('Thought');
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
     // The star's box stays, empty, so "Thought" starts where "Thinking…" did: on the tool rows' words.
     expect(done).toContain(

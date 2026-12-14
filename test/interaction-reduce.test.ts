@@ -255,6 +255,34 @@ describe('transcript reducer rules', () => {
     expect(streaming.blocks[1]).toMatchObject({ kind: 'assistant', streaming: true, at: 2000 });
   });
 
+  it('keeps how long a thought took: from its first delta to its last, as the frames say when', () => {
+    const state = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'thinking', text: 'Weighing ' } },
+      { seq: 3, at: 4500, event: { type: 'thinking', text: 'two fixes' } },
+      { seq: 4, at: 6200, event: { type: 'thinking', text: '.' } },
+      { seq: 5, at: 6300, event: { type: 'text', text: 'Hello.' } },
+    ]);
+    expect(state.blocks[1]).toMatchObject({
+      kind: 'thinking',
+      text: 'Weighing two fixes.',
+      streaming: false,
+      ms: 4200,
+    });
+    // One delta is a thought of no length; frames with no times give no length at all.
+    const one = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'thinking', text: 'Hm.' } },
+    ]);
+    expect(one.blocks[1]).toMatchObject({ kind: 'thinking', ms: 0 });
+    const untimed = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, event: { type: 'thinking', text: 'Hm' } },
+      { seq: 3, event: { type: 'thinking', text: '.' } },
+    ]);
+    expect(untimed.blocks[1]).not.toHaveProperty('ms');
+  });
+
   it('starts a new block for text that follows a tool call, as a replayed conversation sends it', () => {
     // replayFrames sends each saved reply as one text event with no assistant event to close it.
     const tool = { id: 'c1', name: 'read_file', label: 'a.ts' };

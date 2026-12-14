@@ -14,6 +14,7 @@ import {
   currentStep,
   echoesPlan,
   foldActivity,
+  thoughtWords,
   turnMaps,
 } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
@@ -610,12 +611,15 @@ function LiveThinking(): ReactNode {
   );
 }
 
-/** A finished thought's title: plain "Thought" after an empty mark slot, so its words stay where the live ones were. */
-function ThoughtTitle(): ReactNode {
+/**
+ * A finished thought's title: how long it took ("Thought for 4 s"), or plain "Thought" when its frames carried no
+ * times, after an empty mark slot, so its words stay where the live ones were.
+ */
+function ThoughtTitle({ ms }: { ms?: number }): ReactNode {
   return (
     <>
       <span className="mark-slot" aria-hidden="true" />
-      Thought
+      {thoughtWords(ms) ?? 'Thought'}
     </>
   );
 }
@@ -710,7 +714,11 @@ function BlockView({
           className="thinking"
           chevronPosition="start"
           defaultIsOpen={block.streaming}
-          trigger={<span className="thinking-title">{block.streaming ? <LiveThinking /> : <ThoughtTitle />}</span>}
+          trigger={
+            <span className="thinking-title">
+              {block.streaming ? <LiveThinking /> : <ThoughtTitle ms={block.ms} />}
+            </span>
+          }
         >
           <p className="thinking-text">{block.text}</p>
         </Collapsible>

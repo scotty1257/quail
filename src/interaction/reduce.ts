@@ -162,7 +162,7 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
     case 'mode':
       return { ...state, mode: { planMode: event.planMode, auto: event.auto } };
     case 'thinking':
-      return appendThinking(state, id, event.text);
+      return appendThinking(state, id, event.text, saidAt(frame));
     case 'text':
       return appendText(state, id, event.text, saidAt(frame));
     case 'assistant':
@@ -215,14 +215,20 @@ function endDraft(state: TranscriptState, turn: string): TranscriptState {
   return draft ? withBlocks(state, state.blocks.with(index, stopStreaming(draft))) : state;
 }
 
-/** Thinking streams into one block. It stays open until the text or the final reply starts. */
-function appendThinking(state: TranscriptState, id: string, text: string): TranscriptState {
+/**
+ * Thinking streams into one block. It stays open until the text or the final reply starts. It takes the time of its
+ * first delta, and how long it has taken is measured to its latest one, which is all a client that sees only frames
+ * can know of it ("Thought for 4 s").
+ */
+function appendThinking(state: TranscriptState, id: string, text: string, at: { at?: number }): TranscriptState {
   const turn = turnOf(state);
   const last = state.blocks[state.blocks.length - 1];
   if (last?.kind === 'thinking' && last.streaming && last.turnId === turn) {
-    return withBlocks(state, state.blocks.with(-1, { ...last, text: last.text + text }));
+    const ms = last.at !== undefined && at.at !== undefined ? { ms: Math.max(0, at.at - last.at) } : {};
+    return withBlocks(state, state.blocks.with(-1, { ...last, text: last.text + text, ...ms }));
   }
-  return append(state, { id, kind: 'thinking', turnId: turn, text, streaming: true });
+  const timed = at.at === undefined ? {} : { at: at.at, ms: 0 };
+  return append(state, { id, kind: 'thinking', turnId: turn, text, streaming: true, ...timed });
 }
 
 /**
