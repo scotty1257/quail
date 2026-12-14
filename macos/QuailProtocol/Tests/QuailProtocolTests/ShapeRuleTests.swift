@@ -60,6 +60,12 @@ struct ShapeRuleTests {
         #"{"kind":"event","sessionId":"s1","seq":1,"event":{"type":"assistant","message":{"role":"assistant","content":"x"},"stats":{"promptTokens":1}}}"#,
         #"{"kind":"event","sessionId":"s1","seq":1,"event":{"type":"tool_end","id":"e1","name":"read_file","label":"a","result":{"summary":"x"},"ms":3}}"#,
         #"{"kind":"event","sessionId":"s1","seq":1,"event":{"type":"text","text":"x","turnId":"t1"}}"#,
+        // A 3D scene's piece names and colours follow the scene's own patterns: f, e or v and a number from 1, and
+        // #rrggbb in lower case; a flag has text.
+        ##"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"viewer.scene","scene":{"file":{"path":"/p.stl","size":1,"mtimeMs":1},"camera":{"azimuth":0,"elevation":0,"distance":1,"target":[0,0,0],"projection":"perspective"},"partColor":"#b8bcc2","colors":{"F3":"#e53935"},"selection":[],"flags":[],"nextFlagId":1,"numbers":"none"},"meshId":"m"}}"##,
+        ##"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"viewer.scene","scene":{"file":{"path":"/p.stl","size":1,"mtimeMs":1},"camera":{"azimuth":0,"elevation":0,"distance":1,"target":[0,0,0],"projection":"perspective"},"partColor":"#b8bcc2","colors":{"f3":"#E53935"},"selection":[],"flags":[],"nextFlagId":1,"numbers":"none"},"meshId":"m"}}"##,
+        ##"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"viewer.scene","scene":{"file":{"path":"/p.stl","size":1,"mtimeMs":1},"camera":{"azimuth":0,"elevation":0,"distance":1,"target":[0,0,0],"projection":"perspective"},"partColor":"#b8bcc2","colors":{},"selection":["f0"],"flags":[],"nextFlagId":1,"numbers":"none"},"meshId":"m"}}"##,
+        ##"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"viewer.scene","scene":{"file":{"path":"/p.stl","size":1,"mtimeMs":1},"camera":{"azimuth":0,"elevation":0,"distance":1,"target":[0,0,0],"projection":"perspective"},"partColor":"#b8bcc2","colors":{},"selection":[],"flags":[{"id":1,"target":"f3","text":""}],"nextFlagId":1,"numbers":"none"},"meshId":"m"}}"##,
     ])
     func aShapeZodWouldRefuseIsInvalid(_ line: String) {
         #expect(code(line) == .invalid)
@@ -72,6 +78,7 @@ struct ShapeRuleTests {
         #"{"kind":"request","requestId":"r1","method":"session.open","params":{"cwd":"/p","continue":true,"model":"m"}}"#,
         #"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"status.changed","mode":"code","auto":false,"planMode":false,"model":"m","think":true}}"#,
         #"{"kind":"event","sessionId":"s1","seq":1,"event":{"type":"notice","text":"x","ends":true}}"#,
+        ##"{"kind":"event","sessionId":"s1","seq":1,"controller":{"kind":"viewer.scene","scene":{"file":{"path":"/p.stl","size":1,"mtimeMs":1},"camera":{"azimuth":0,"elevation":0,"distance":1,"target":[0,0,0],"projection":"perspective"},"partColor":"#b8bcc2","colors":{"f3":"#e53935","e12":"#000000"},"selection":["v7","f10"],"flags":[{"id":1,"target":"e40","text":"x"}],"nextFlagId":1,"numbers":"none"},"meshId":"m"}}"##,
     ])
     func aShapeZodWouldAcceptDecodes(_ line: String) {
         #expect(decodes(line))

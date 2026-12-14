@@ -123,6 +123,16 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
         opt("name", .string), opt("mime", .string), opt("surface", .string), opt("arg", .string),
     ],
+    // 1.4: the 3D viewer's whole scene whenever it changes (null: no part, or one a deny rule keeps from clients),
+    // and a request to draw it off screen and answer with viewer.snapshot under that id.
+    "viewer.scene": [
+        req("kind", .literal("viewer.scene")), req("scene", .anyOf([ViewerShapes.scene, .null])),
+        req("meshId", .anyOf([.string, .null])),
+    ],
+    "viewer.snapshot.requested": [
+        req("kind", .literal("viewer.snapshot.requested")), req("snapshotId", .string),
+        req("numbers", ViewerShapes.numbers),
+    ],
 ]
 
 /// Whether an object is one of the fourteen engine events, with exactly the fields its type allows.
@@ -131,7 +141,7 @@ func isAgentEvent(_ object: [String: JSONValue]) -> Bool {
     return matchesObject(object, fields, strict: true)
 }
 
-/// Whether an object is one of the fourteen controller changes, with exactly the fields its kind allows.
+/// Whether an object is one of the sixteen controller changes, with exactly the fields its kind allows.
 func isControllerEvent(_ object: [String: JSONValue]) -> Bool {
     guard let kind = object["kind"]?.stringValue, let fields = controllerFields[kind] else { return false }
     return matchesObject(object, fields, strict: true)

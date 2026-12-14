@@ -56,6 +56,16 @@ indirect enum Rule: Sendable {
     case plainText(max: Int)
     /// The map a place or route result carries (isMapDisplay).
     case mapDisplay
+    /// A string of `min` to `max` UTF-16 code units, the length zod's `.min()` and `.max()` measure on a string.
+    case text(min: Int, max: Int)
+    /// A number above zero, as zod's `.refine((d) => d > 0)`.
+    case positive
+    /// A colour as `#rrggbb` in lower case (the scene's `HEX`).
+    case hexColor
+    /// A piece of a 3D part as the scene names it: `f`, `e` or `v`, then a whole number from 1 (the scene's `PIECE`).
+    case pieceName
+    /// An object used as a map: every key meets the first rule as a string, every value the second (zod's record).
+    case recordOf(key: Rule, value: Rule)
 }
 
 /// Whether `value` meets `rule`. Only the rules the protocol uses are handled; the engine-shaped payloads are checked
@@ -118,6 +128,22 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return !text.unicodeScalars.contains(where: isControlScalar)
     case .mapDisplay:
         return value.objectValue.map(isMapDisplay) ?? false
+    case .text(let min, let max):
+        guard let length = value.stringValue?.utf16.count else { return false }
+        return (min...max).contains(length)
+    case .positive:
+        return (value.numberValue ?? 0) > 0
+    case .hexColor:
+        guard let text = value.stringValue, text.utf8.count == 7, text.first == "#" else { return false }
+        return text.utf8.dropFirst().allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    case .pieceName:
+        guard let text = value.stringValue, let kind = text.first, "fev".contains(kind) else { return false }
+        let digits = text.utf8.dropFirst()
+        guard let lead = digits.first, (0x31...0x39).contains(lead) else { return false }
+        return digits.allSatisfy { (0x30...0x39).contains($0) }
+    case .recordOf(let keyRule, let valueRule):
+        guard let object = value.objectValue else { return false }
+        return object.allSatisfy { satisfies(.string($0.key), keyRule) && satisfies($0.value, valueRule) }
     }
 }
 

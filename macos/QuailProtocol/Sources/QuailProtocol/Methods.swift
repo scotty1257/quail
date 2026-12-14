@@ -70,5 +70,24 @@ enum Methods {
         "projects.list": [],
         "projects.clone": [req("url", .nonEmptyString), opt("name", .nonEmptyString)],
         "projects.remove": [req("name", .nonEmptyString)],
+        // 1.4, hub only: the 3D viewer. The engine checks every piece name against the open part before the scene
+        // changes, so these bound only the sizes. viewer.mesh is answered with a reply and then one binary message.
+        "viewer.mesh": [sessionId],
+        "viewer.snapshot": [
+            sessionId, req("snapshotId", .text(min: 1, max: 64)), opt("png", .string),
+            req(
+                "visible",
+                .arrayOf(.strict([req("name", ViewerShapes.piece), req("share", .numberIn(0...1))]), min: 0, max: 400)
+            ),
+            req("hiddenFlags", .arrayOf(.sequence, min: 0, max: 200)),
+            opt("error", .text(min: 0, max: 300)),
+        ],
+        "viewer.camera": [sessionId, req("camera", ViewerShapes.camera)],
+        "viewer.clip": [sessionId, req("clip", .anyOf([ViewerShapes.clip, .null]))],
+        "viewer.select": [sessionId, req("selection", .arrayOf(ViewerShapes.piece, min: 0, max: 200))],
+        "viewer.flag": [
+            sessionId, opt("id", .sequence), opt("target", ViewerShapes.piece),
+            opt("text", .text(min: 0, max: ViewerShapes.maxFlagText)), opt("remove", .bool),
+        ],
     ]
 }
