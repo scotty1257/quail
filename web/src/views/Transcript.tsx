@@ -103,6 +103,8 @@ interface Drawing {
   turnModels?: Readonly<Record<string, string>>;
   /** The answer whose row carries each turn's stats, by turn (see statsAnswers). */
   statsAnswers: ReadonlyMap<string, string>;
+  /** The conversation's first turn, the owner's first message's, whose cache share is not coloured (see statsView). */
+  firstTurn?: string;
   row: MessageRow;
 }
 
@@ -172,6 +174,8 @@ export function Transcript({
     stats: stats?.turns,
     turnModels,
     statsAnswers: statsAnswers(blocks, asides),
+    // The first message's turn: a notice can come before it, on a turn of its own.
+    firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -256,7 +260,8 @@ function Rows({
 /** What a turn's stats show once it has finished; nothing while it runs, or for a turn the page has no stats for. */
 function finishedStats(drawing: Drawing, turnId: string): StatsView | undefined {
   const stats = drawing.stats?.[turnId];
-  return stats && turnFinished(stats) ? statsView(stats, drawing.turnModels?.[turnId]) : undefined;
+  if (!stats || !turnFinished(stats)) return undefined;
+  return statsView(stats, drawing.turnModels?.[turnId], { first: turnId === drawing.firstTurn });
 }
 
 type Row = Block | ToolBlock[] | Activity;

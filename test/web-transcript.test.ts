@@ -1054,11 +1054,40 @@ describe("a finished turn's stats", () => {
     expect(badNesting(out)).toEqual([]);
   });
 
-  it('colours the cache share by how good it is, in the glance and the whole line', () => {
-    const good = draw([answer], { turns: { t1: finished(metrics()) }, current: null });
+  it('colours the cache share by how good it is, in the glance and the whole line, after the first turn', () => {
+    const later = (m: RequestStat) =>
+      draw([FIXTURES.user, answer, user2, { ...answer2, streaming: false } as Block], {
+        turns: { t1: finished(metrics()), t2: finished(m) },
+        current: null,
+      });
+    const good = answerRow(later(metrics()), 'b2');
     expect(count(good, '<span class="turn-stats-cache turn-stats-good">⚡92% cached</span>')).toBe(2);
-    const poor = draw([answer], { turns: { t1: finished(metrics({ cachedTokens: 1500 })) }, current: null });
-    expect(poor).toContain('turn-stats-cache turn-stats-poor');
+    expect(answerRow(later(metrics({ cachedTokens: 9000 })), 'b2')).toContain('turn-stats-cache turn-stats-fair');
+    expect(answerRow(later(metrics({ cachedTokens: 1500 })), 'b2')).toContain('turn-stats-cache turn-stats-poor');
+  });
+
+  it("leaves the cache share muted on the conversation's first turn, where there was nothing to reuse", () => {
+    const cold = metrics({ cachedTokens: 0 });
+    const out = draw([FIXTURES.user, answer, user2, { ...answer2, streaming: false } as Block], {
+      turns: { t1: finished(cold), t2: finished(cold) },
+      current: null,
+    });
+    const [first, second] = [answerRow(out), answerRow(out, 'b2')];
+    expect(first).toContain('<span>⚡0% cached</span>');
+    expect(first).not.toContain('turn-stats-cache');
+    // A later turn is coloured by how good its share is.
+    expect(second).toContain('<span class="turn-stats-cache turn-stats-poor">⚡0% cached</span>');
+    expect(statsView(finished(cold), undefined, { first: true })?.line.find((p) => p.kind === 'cache')?.tone).toBe(
+      undefined,
+    );
+  });
+
+  it('finds the first turn by its first message, past a notice that came before it', () => {
+    const cold = metrics({ cachedTokens: 0 });
+    const early = { ...FIXTURES.notice, id: 'n0', turnId: 't0' } as Block;
+    const out = draw([early, FIXTURES.user, answer], { turns: { t1: finished(cold) }, current: null });
+    expect(answerRow(out)).toContain('<span>⚡0% cached</span>');
+    expect(answerRow(out)).not.toContain('turn-stats-cache');
   });
 
   it('gives one finished turn its stats, under its own answer, and none to the turn still running', () => {

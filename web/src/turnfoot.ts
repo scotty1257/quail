@@ -36,10 +36,13 @@ const GLANCE: readonly StatsPart['kind'][] = ['speed', 'cache'];
 /**
  * What a turn's stats show, led in the glance by the model when the page knows it. Undefined for a turn with no
  * output tokens: it said nothing, so there is nothing to measure.
+ *
+ * The cache share is coloured by how good it is, except on the conversation's first turn (`first`): there was nothing
+ * before it to reuse, so a red "0% cached" would blame the cache for the conversation being new. There it is muted.
  */
-export function statsView(stats: TurnStats, model?: string): StatsView | undefined {
+export function statsView(stats: TurnStats, model?: string, o: { first?: boolean } = {}): StatsView | undefined {
   const summary = summarizeTurn(stats);
-  const tone = summary.cacheShare === undefined ? undefined : cacheTone(summary.cacheShare);
+  const tone = summary.cacheShare === undefined || o.first ? undefined : cacheTone(summary.cacheShare);
   const line: StatsPart[] = turnLineParts(summary).map((p) =>
     p.kind === 'cache' && tone ? { ...p, tone } : { kind: p.kind, text: p.text },
   );
