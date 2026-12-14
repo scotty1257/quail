@@ -83,10 +83,14 @@ describe('the browser stylesheet', () => {
       [['color-background-body'], (t) => COVEY[t].page],
       [['color-background-surface', 'color-background-card', 'color-background-popover'], (t) => COVEY[t].surface],
       [['color-background-muted'], (t) => COVEY[t].code],
-      [['color-border', 'color-border-control'], (t) => COVEY[t].line],
-      [['color-text-primary'], (t) => COVEY[t].ink],
-      [['color-text-secondary', 'color-icon-secondary'], (t) => COVEY[t].muted],
-      [['color-accent', 'color-icon-accent', 'color-text-accent', 'color-info'], (t) => COVEY[t].accent],
+      [['color-border', 'color-border-control', 'color-border-emphasized', 'color-border-gray'], (t) => COVEY[t].line],
+      [['color-text-primary', 'color-icon-primary', 'color-text-gray'], (t) => COVEY[t].ink],
+      [['color-text-secondary', 'color-icon-secondary', 'color-icon-gray'], (t) => COVEY[t].muted],
+      [['color-background-gray'], (t) => (t === 'light' ? COVEY.light.code : COVEY.dark.sel)],
+      [
+        ['color-accent', 'color-icon-accent', 'color-text-accent', 'color-info', 'color-text-info'],
+        (t) => COVEY[t].accent,
+      ],
       [['color-on-accent'], (t) => COVEY[t].onAccent],
       [['color-overlay-pressed'], (t) => COVEY[t].sel],
       [['color-error', 'color-text-error'], (t) => COVEY[t].danger],
@@ -100,6 +104,35 @@ describe('the browser stylesheet', () => {
       for (const name of names) {
         expect(token(name), `--${name}`).toEqual({ light: expected('light'), dark: expected('dark') });
       }
+    }
+  });
+
+  it('draws disabled text and icons as muted at 70%, 3:1 or more on every Covey background', () => {
+    for (const name of ['color-text-disabled', 'color-icon-disabled']) {
+      for (const theme of THEMES) {
+        const value = ASTRYX.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1] ?? '';
+        expect(value, name).toContain('70%');
+        expect(value, name).toContain(COVEY.light.muted);
+        expect(value, name).toContain(COVEY.dark.muted);
+        const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
+        const { muted, page, surface, code } = COVEY[theme];
+        for (const bg of [page, surface, code]) {
+          const mixed = [1, 3, 5].map((i) => Math.round(channel(muted, i) * 0.7 + channel(bg, i) * 0.3));
+          const hex = `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+          expect(contrast(hex, bg), `${theme}: ${name} on ${bg}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
+  it('leaves no Astryx grey token that quail reads on the neutral theme', () => {
+    const read = new Set([...CSS.matchAll(/var\(--(color-[a-z-]+)/g)].map((m) => m[1]));
+    // On-dark, on-light and the overlay are white, near-black and a scrim over images; the rest are Covey's.
+    const functional = new Set(['color-on-dark', 'color-on-light', 'color-overlay', 'color-background-green']);
+    const syntax = (n: string) => n.startsWith('color-syntax-');
+    for (const name of [...read].filter((n) => !functional.has(n) && !syntax(n))) {
+      const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+      expect(block, `--${name} is set by Covey`).toMatch(new RegExp(`--${name}:`));
     }
   });
 
@@ -399,13 +432,9 @@ describe('the browser stylesheet', () => {
     const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
     const section = stripComments(raw.slice(raw.indexOf('/* == Composer == */'), raw.indexOf('/* == Sign in == */')));
     const rule = section.match(/\.astryx-chat-composer > :has\(\.composer-text\)\s*\{([^}]*)\}/)?.[1] ?? '';
-    // The main area is painted the surface colour. Light has nothing lighter than its white, so the box stays white
-    // there and the hairline shows it; dark takes the gray, a step lighter than its surface.
-    expect(rule).toMatch(
-      /background-color:\s*light-dark\(var\(--color-background-surface\),\s*var\(--color-background-gray\)\)/,
-    );
-    const level = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
-    expect(level(token('color-background-gray').dark)).toBeGreaterThan(level(token('color-background-surface').dark));
+    // The box is Covey's surface in both themes, read by value so a cool grey can't slip back in.
+    expect(rule).toMatch(/background-color:\s*var\(--color-background-surface\);/);
+    for (const theme of THEMES) expect(token('color-background-surface')[theme]).toBe(COVEY[theme].surface);
     expect(rule).toMatch(/border-color:\s*var\(--color-border\)/);
     expect(rule).toMatch(/box-shadow:\s*none/);
     // Astryx draws the border (inside the padding) only for a flat composer.
@@ -958,12 +987,13 @@ describe('the browser stylesheet', () => {
     const code = rule('.code');
     expect(code).toContain('font-family: var(--font-family-code)');
     expect(code).toContain('overflow-x: auto');
-    // muted equals the card colour in the dark theme, so a box on a card needs another background.
+    // Code and previews read Astryx's muted fill, which is Covey's code colour.
     for (const selector of ['.code', '.approval-preview']) {
-      expect(rule(selector), selector).toMatch(/background-color:\s*var\(--color-background-gray\)/);
+      expect(rule(selector), selector).toMatch(/background-color:\s*var\(--color-background-muted\);/);
     }
     for (const theme of THEMES) {
-      expect(token('color-background-gray')[theme], theme).not.toBe(token('color-background-card')[theme]);
+      expect(token('color-background-muted')[theme], theme).toBe(COVEY[theme].code);
+      expect(token('color-background-muted')[theme], theme).not.toBe(COVEY[theme].page);
     }
   });
 

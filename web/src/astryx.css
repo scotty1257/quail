@@ -23,9 +23,19 @@
   --color-background-muted: light-dark(#ebe7e1, #1f1c18);
   --color-border: light-dark(#d3cdc4, #38322b);
   --color-border-control: light-dark(#d3cdc4, #38322b);
+  --color-border-emphasized: light-dark(#d3cdc4, #38322b);
+  --color-border-gray: light-dark(#d3cdc4, #38322b);
   --color-text-primary: light-dark(#26221e, #ece7df);
   --color-text-secondary: light-dark(#5d564e, #a29889);
   --color-icon-secondary: light-dark(#5d564e, #a29889);
+  --color-icon-primary: light-dark(#26221e, #ece7df);
+  --color-icon-gray: light-dark(#5d564e, #a29889);
+  --color-text-gray: light-dark(#26221e, #ece7df);
+  /* Disabled text and icons are muted at 70%: 3.1:1 or more on the page, surface and code colours in both themes. */
+  --color-text-disabled: color-mix(in srgb, light-dark(#5d564e, #a29889) 70%, transparent);
+  --color-icon-disabled: color-mix(in srgb, light-dark(#5d564e, #a29889) 70%, transparent);
+  /* Astryx's gray fill, for chips and a few controls: Covey's code in light, sel in dark, a step off the surface. */
+  --color-background-gray: light-dark(#ebe7e1, #2f2a24);
 
   --color-accent: light-dark(#2f5288, #9ab6e0);
   --color-accent-muted: light-dark(#2f528824, #9ab6e033);
@@ -33,6 +43,7 @@
   --color-text-accent: light-dark(#2f5288, #9ab6e0);
   --color-icon-accent: light-dark(#2f5288, #9ab6e0);
   --color-info: light-dark(#2f5288, #9ab6e0);
+  --color-text-info: light-dark(#2f5288, #9ab6e0);
 
   /* Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. */
   --color-overlay-hover: light-dark(

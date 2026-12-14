@@ -1390,7 +1390,7 @@ button.row-title:disabled {
   padding: var(--spacing-3);
   overflow-y: auto;
   border-radius: var(--radius-element);
-  background-color: var(--color-background-gray);
+  background-color: var(--color-background-muted);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -2253,7 +2253,7 @@ li:hover > .message-meta > .message-actions {
   overflow: auto;
   border-radius: var(--radius-element);
   /* On a card: muted is the card colour in the dark theme and would hide the box. */
-  background-color: var(--color-background-gray);
+  background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
@@ -2304,7 +2304,7 @@ li:hover > .message-meta > .message-actions {
   padding: var(--spacing-2) var(--spacing-3);
   overflow-x: auto;
   border-radius: var(--radius-element);
-  background-color: var(--color-background-gray);
+  background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm);
 }
@@ -2323,7 +2323,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 .command-output .code-block {
-  background-color: var(--color-background-gray);
+  background-color: var(--color-background-muted);
 }
 
 .code-block code::highlight(tok-keyword) {
@@ -2794,15 +2794,14 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * The composer's box is flat, in a conversation and on home alike: a hairline in the theme's border colour, no shadow,
- * and a background a step up from the page where there is one. The main area is the surface colour, white in light
- * (nothing is lighter, so the box stays white and the hairline shows it) and a dark gray that the gray steps up from.
+ * and Covey's surface colour for the box, in both themes, with the hairline marking its edge.
  * ChatComposer's elevation="none" draws the border inside its padding; these unlayered rules re-colour it, since Astryx
  * paints it the darker control edge, turning purple on focus. The box has no class of its own, so it is found as the
  * composer's child that holds the message box.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--color-border);
-  background-color: light-dark(var(--color-background-surface), var(--color-background-gray));
+  background-color: var(--color-background-surface);
   box-shadow: none;
 }
 
@@ -2976,7 +2975,7 @@ li:hover > .message-meta > .message-actions {
   overflow: hidden;
   border-radius: var(--radius-container);
   box-shadow: 0 0 0 1px var(--color-border);
-  background-color: var(--color-background-gray);
+  background-color: var(--color-background-muted);
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   line-height: 1.3;
