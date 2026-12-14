@@ -1724,13 +1724,27 @@ button.row-title:disabled {
   list-style: none;
 }
 
+/*
+ * The whole row opens its conversation: the title's link reaches over the row (its ::after), so a press anywhere on
+ * it is the link's own, and Cmd-click still opens a tab. The keyboard has the title as the row's one link. The
+ * checkbox and the buttons stand over the reach and keep their own presses; the row is a stacking context of its
+ * own, so they still pass under the sticky selection row as the list scrolls.
+ */
 .session-row {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--spacing-3);
   padding: var(--spacing-3) var(--spacing-2);
   border-block-end: 1px solid var(--color-border);
+}
+
+.session-row a.row-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 .session-row:hover {
@@ -1742,11 +1756,22 @@ button.row-title:disabled {
   background-color: var(--color-overlay-pressed);
 }
 
-/* Shift-click selects a range of rows; it must not also select the text between them. */
+/*
+ * Shift-click selects a range of rows; it must not also select the text between them. The checkbox's column takes
+ * the row's whole height and reaches its top, bottom and start edges, over the row's padding, so a shift-click that
+ * misses the box lands here and not on the title's link, which in quail web opens a new window.
+ */
 .session-lead {
+  position: relative;
+  z-index: 1;
   display: flex;
-  align-items: center;
+  align-self: stretch;
+  align-items: flex-start;
   gap: var(--spacing-2);
+  margin-block: calc(var(--spacing-3) * -1);
+  margin-inline-start: calc(var(--spacing-2) * -1);
+  padding-block: var(--spacing-3);
+  padding-inline-start: var(--spacing-2);
   user-select: none;
 }
 
@@ -1786,6 +1811,8 @@ button.row-title:disabled {
 }
 
 .session-actions {
+  position: relative;
+  z-index: 1;
   flex-wrap: nowrap;
   gap: var(--spacing-1);
 }

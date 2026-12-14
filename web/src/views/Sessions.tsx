@@ -231,11 +231,12 @@ export function SelectionBar({
 }
 
 /**
- * One saved conversation as a list row: its checkbox, the title (which opens it), the sentence about it,
- * where and when, then a three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The row is
- * quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field. Renaming opens its
- * form in a second list item under the row; when the form closes, the focus goes back to the menu button it came
- * from.
+ * One saved conversation as a list row: its checkbox, the title, the sentence about it, where and when, then a
+ * three-dot menu (Rename, Continue conversation, Quick inspect) and the trash can. The title is the row's one link,
+ * and app.css stretches it over the row, so a press anywhere but the checkbox and the buttons opens the conversation.
+ * The row is quail's own <li>, not Astryx's ListItem, whose slots are spans and cannot hold a checkbox field.
+ * Renaming opens its form in a second list item under the row; when the form closes, the focus goes back to the menu
+ * button it came from.
  *
  * It is memoised, and its callbacks take the conversation so the page can pass the same functions to every row: a
  * list of 200 is some 7,700 elements, and a tick or a keystroke should redraw the rows it changes, not all of them.

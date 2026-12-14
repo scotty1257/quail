@@ -823,6 +823,37 @@ describe("the page's styles", () => {
     expect(rule('.session-row a.row-title:focus-visible')).toMatch(/(?<![-\w])color:\s*var\(--color-text-accent\)/);
   });
 
+  it("opens a conversation from anywhere on its row, through the title, the row's one link", () => {
+    // The title's link reaches over the whole row, so a press anywhere on it is the link's own.
+    const reach = rule('.session-row a.row-title::after');
+    expect(reach).toMatch(/content:\s*""/);
+    expect(reach).toMatch(/position:\s*absolute/);
+    expect(reach).toMatch(/inset:\s*0/);
+    expect(rule('.session-row')).toMatch(/position:\s*relative/);
+    // The checkbox and the buttons stand over it, and keep their own presses.
+    for (const part of ['.session-lead', '.session-actions']) {
+      expect(rule(part), part).toMatch(/position:\s*relative/);
+      expect(rule(part), part).toMatch(/z-index:\s*1/);
+    }
+    // The row keeps them to itself, so they still pass under the sticky selection row.
+    expect(rule('.session-row')).toMatch(/isolation:\s*isolate/);
+  });
+
+  it('gives the checkbox the whole left column, so a shift-click that misses it opens nothing', () => {
+    // In quail web a shift-click on the link opens a new window: a near miss of the checkbox must not reach it.
+    const lead = rule('.session-lead');
+    expect(lead).toMatch(/align-self:\s*stretch/);
+    // Out to the row's edges, top, bottom and start, over the row's own padding.
+    expect(rule('.session-row')).toMatch(/padding:\s*var\(--spacing-3\) var\(--spacing-2\)/);
+    expect(lead).toMatch(/margin-block:\s*calc\(var\(--spacing-3\) \* -1\)/);
+    expect(lead).toMatch(/padding-block:\s*var\(--spacing-3\)/);
+    expect(lead).toMatch(/margin-inline-start:\s*calc\(var\(--spacing-2\) \* -1\)/);
+    expect(lead).toMatch(/padding-inline-start:\s*var\(--spacing-2\)/);
+    // The checkbox stays on the title's line.
+    expect(lead).toMatch(/align-items:\s*flex-start/);
+    expect(rule('.session-row:hover')).toMatch(/background-color:\s*var\(--color-overlay-hover\)/);
+  });
+
   it('marks a ticked row and cuts a long description at two lines', () => {
     expect(rule('.session-row[data-selected]')).toMatch(/background-color:/);
     expect(rule('.session-description')).toMatch(/-webkit-line-clamp:\s*2/);
