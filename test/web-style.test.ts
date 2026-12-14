@@ -867,6 +867,9 @@ describe('the browser stylesheet', () => {
         for (const bg of ['color-background-card', 'color-background-surface']) {
           const number = contrast(token('color-text-secondary')[theme], token(bg)[theme]);
           expect(number, `${theme}: a number on the ${bg}`).toBeGreaterThanOrEqual(4.5);
+          // The bar is the only mark of the answer Enter would send, so its fill must stand out from the card.
+          const fill = contrast(token('color-accent')[theme], token(bg)[theme]);
+          expect(fill, `${theme}: the bar on the ${bg}`).toBeGreaterThanOrEqual(3);
         }
       }
     });
