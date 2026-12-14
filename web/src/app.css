@@ -1779,21 +1779,31 @@ button.row-title:disabled {
   margin-block-start: var(--spacing-3);
 }
 
-/* The owner's turns carry quail's purple as a tint; the text keeps its line breaks and breaks long words. */
-/* The user's own message is set in the reply's reading type (see .md), so question and answer match. */
+/*
+ * The transcript is two-sided: the owner's bubble on the right in a muted purple, quail's on the left in the surface
+ * colour, each with its corner on the speaker's side sharp (see --quail-bubble-* in astryx.css). The owner's text
+ * keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so question and
+ * answer match.
+ */
 .user-bubble {
   --text-body-size: var(--quail-reading-size);
   --text-body-leading: var(--quail-reading-leading);
   font-size: var(--quail-reading-size);
   line-height: var(--quail-reading-leading);
-  background-color: var(--color-accent-muted);
+  background-color: var(--quail-bubble-user);
+  border-radius: var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner) var(--quail-bubble-radius);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/* quail's bubble is only as wide as its words, up to the whole column, so a short reply reads as a reply. */
 .assistant {
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
+  padding: var(--spacing-2) var(--spacing-4);
+  border-radius: var(--quail-bubble-radius) var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner);
+  background-color: var(--color-background-surface);
   overflow-wrap: anywhere;
 }
 

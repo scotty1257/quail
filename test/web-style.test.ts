@@ -611,6 +611,63 @@ describe('the browser stylesheet', () => {
     });
   });
 
+  describe('the two-sided transcript', () => {
+    const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const token = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+
+    /** The owner's bubble colour in a theme: --quail-bubble-user's mix of the accent into the surface, worked out. */
+    function userBubble(theme: Theme): { share: number; colour: string } {
+      const mixes = [
+        ...token('quail-bubble-user').matchAll(
+          /color-mix\(in srgb, var\(--color-accent\) (\d+)%, var\(--color-background-surface\)\)/g,
+        ),
+      ];
+      expect(token('quail-bubble-user')).toMatch(/^light-dark\(/);
+      expect(mixes).toHaveLength(2);
+      const share = Number(mixes[theme === 'light' ? 0 : 1][1]) / 100;
+      const accent = accentToken('color-accent')[theme];
+      const surface = neutral('color-background-surface')[theme];
+      const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
+      const out = [1, 3, 5].map((i) => Math.round(channel(accent, i) * share + channel(surface, i) * (1 - share)));
+      return { share, colour: `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}` };
+    }
+
+    it("puts the owner's bubble in the muted purple, with its bottom-right corner sharp", () => {
+      expect(declared('.user-bubble', 'background-color')).toBe('var(--quail-bubble-user)');
+      expect(declared('.user-bubble', 'border-radius')).toBe(
+        'var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner) var(--quail-bubble-radius)',
+      );
+    });
+
+    it("puts quail's reply in a surface bubble as wide as its words, with its bottom-left corner sharp", () => {
+      expect(declared('.assistant', 'background-color')).toBe('var(--color-background-surface)');
+      expect(declared('.assistant', 'border-radius')).toBe(
+        'var(--quail-bubble-radius) var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner)',
+      );
+      expect(declared('.assistant', 'width')).toBe('fit-content');
+      expect(declared('.assistant', 'max-width')).toBe('100%');
+      expect(declared('.assistant', 'padding')).toBe('var(--spacing-2) var(--spacing-4)');
+      expect(token('quail-bubble-radius')).toBe('1.125rem');
+    });
+
+    it.each(THEMES)('keeps the purple muted and the text easy to read on both bubbles (%s)', (theme) => {
+      const { share, colour } = userBubble(theme);
+      // A third of the accent at most: the colour says whose turn it is, it is not a fill to shout with.
+      expect(share).toBeGreaterThan(0);
+      expect(share).toBeLessThanOrEqual(0.33);
+      const text = neutral('color-text-primary')[theme];
+      expect(contrast(text, colour)).toBeGreaterThanOrEqual(7);
+      expect(contrast(text, neutral('color-background-surface')[theme])).toBeGreaterThanOrEqual(7);
+    });
+
+    it.each(THEMES)('sets both bubbles off from the page behind them (%s)', (theme) => {
+      const page = neutral('color-background-body')[theme];
+      expect(neutral('color-background-surface')[theme]).not.toBe(page);
+      expect(userBubble(theme).colour).not.toBe(page);
+      expect(userBubble(theme).colour).not.toBe(neutral('color-background-surface')[theme]);
+    });
+  });
+
   describe('the row under a message', () => {
     it("draws its buttons smaller than Astryx's small size, and no taller than the row", () => {
       expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBe(24);
