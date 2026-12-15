@@ -64,6 +64,19 @@ const SUGGESTION_ROWS = 8;
 
 export { expandPastes } from '../interaction/input';
 
+/** Pastes kept after a send. */
+const KEPT_PASTES = 20;
+
+/**
+ * Drops the oldest pastes beyond the last `KEPT_PASTES` (ids only grow, so the smallest are the oldest). A send keeps
+ * them rather than clearing the map: a message queued while quail is busy comes back with its chips when taken back
+ * with ↑, and without its text the chip would be sent as its own placeholder (`[pasted #1 · 12 lines]`).
+ */
+export function trimPastes(pastes: Map<number, string>): void {
+  const oldest = [...pastes.keys()].sort((a, b) => a - b).slice(0, Math.max(0, pastes.size - KEPT_PASTES));
+  for (const id of oldest) pastes.delete(id);
+}
+
 /**
  * Reverse history search: the `skip`-th newest distinct entry containing `query` (any case).
  * An empty query matches everything.
@@ -261,7 +274,7 @@ export function TextInput({
         histIdx.current = -1;
         set('', 0);
         const full = expandPastes(s, pastes.current);
-        pastes.current.clear();
+        trimPastes(pastes.current);
         onSubmit(full, full === s ? undefined : s);
         return;
       }
@@ -352,7 +365,7 @@ export function TextInput({
         clearTimeout(escTimer.current);
         if (escArmed) {
           setEscArmed(false);
-          // ↑ recovers it. Saved expanded: the paste map is cleared on the next send, so a chip would come back as
+          // ↑ recovers it. Saved expanded: a send eventually forgets old pastes, so a chip would come back as
           // its own placeholder text.
           const full = expandPastes(s, pastes.current);
           if (history.at(-1) !== full) history.push(full);
