@@ -1,11 +1,12 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import type { Message } from 'ollama';
 import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
@@ -71,7 +72,7 @@ const TWO_TURNS: Message[] = [
 ];
 
 /** The app on a resumed two-turn chat, with keys typed into it one line at a time. */
-function open(o: { messages?: Message[]; config?: Partial<Config> } = {}) {
+function open(o: { messages?: Message[]; config?: Partial<Config>; files?: Record<string, string> } = {}) {
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,
@@ -84,6 +85,10 @@ function open(o: { messages?: Message[]; config?: Partial<Config> } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-edit-cwd-'));
   writeFileSync(join(cwd, 'notes.md'), 'NOTES v2');
   writeFileSync(join(cwd, 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  for (const [path, text] of Object.entries(o.files ?? {})) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  }
   const session = createSession({
     config,
     mode: 'chat',
@@ -226,10 +231,11 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
   });
 
   it('opens on a message that ends in an @file with the file list closed: enter sends, esc leaves', async () => {
-    const messages: Message[] = [
+    const messages: StoredMessage[] = [
       ...TWO_TURNS.slice(0, 2),
       {
         role: 'user',
+        ownWords: true,
         content:
           'summarise @notes.md\n\n<attached_files>\n<file path="notes.md">\nNOTES v1\n</file>\n</attached_files>',
       },
@@ -260,7 +266,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
 
   it('says the image stays attached, and sends it again with the @file the new text mentions', async () => {
     fake.capabilities = ['completion', 'tools', 'vision'];
-    const messages: Message[] = [
+    const messages: StoredMessage[] = [
       ...TWO_TURNS.slice(0, 2),
       { role: 'user', content: 'what is this', images: ['aGk='] },
       { role: 'assistant', content: 'A picture.' },
@@ -302,5 +308,33 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     stdin.write('\x1b[A');
     await until(() => since(last(), 'Smaller than a pheasant.').includes('› and a partridge or a pheasant'), 'history');
     app.unmount();
+  });
+});
+
+describe('/retry of text quail wrote', { timeout: 30_000 }, () => {
+  it("attaches nothing a custom command names, though the owner's own mentions attach again", async () => {
+    const { last, session, type } = open({
+      files: { '.env': 'TOKEN=hunter2', '.quail/commands/x.md': 'Read @.env please' },
+    });
+    const sent = () => fake.requests.at(-1)?.messages.findLast((m) => m.role === 'user')?.content ?? '';
+    const answered = async (line: string) => {
+      const before = fake.requests.length;
+      fake.script.push({ content: `reply ${before}` });
+      await type(line);
+      await until(() => fake.requests.length > before && last().includes(`reply ${before}`), `${line} to be answered`);
+    };
+    await until(() => last().includes('and a partridge'), 'the resumed conversation');
+    await answered('/x');
+    expect(sent()).toContain('Read @.env please');
+    for (const line of ['/retry', '/retry']) {
+      await answered(line);
+      expect(sent()).toContain('Read @.env please');
+      expect(sent()).not.toContain('hunter2');
+    }
+    await answered('summarise @notes.md briefly');
+    writeFileSync(join(session.cwd, 'notes.md'), 'NOTES v3');
+    await answered('/retry');
+    expect(sent()).toContain('NOTES v3');
+    expect(texts(session).at(-1)).toBe('summarise @notes.md briefly');
   });
 });

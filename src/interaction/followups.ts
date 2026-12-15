@@ -11,6 +11,8 @@ export interface Followup {
   /** What was in the input box, so ↑ can take it back to edit. */
   typed?: string;
   images?: string[];
+  /** The message is the owner's own words (StoredMessage.ownWords). */
+  ownWords?: boolean;
   model?: string;
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
@@ -18,8 +20,8 @@ export interface Followup {
 }
 
 /** The run options a follow-up carries into `runTurn`. */
-function turnOptions(f: Followup): { display?: string; images?: string[]; model?: string; think?: boolean } {
-  return { display: f.display, images: f.images, model: f.model, think: f.think };
+function turnOptions(f: Followup) {
+  return { display: f.display, images: f.images, ownWords: f.ownWords, model: f.model, think: f.think };
 }
 
 /** A FIFO of follow-ups with the views the prompt needs. */

@@ -33,6 +33,8 @@ export interface TurnOptions {
   think?: boolean;
   /** The UserPromptSubmit hooks already ran for this message (/retry and /edit ask before they cut): not again. */
   hooked?: PromptHook;
+  /** The message is the owner's own words, with its @mentions attached (StoredMessage.ownWords). */
+  ownWords?: boolean;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -216,6 +218,7 @@ export function useTurn({
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
         interactive: true,
         ...(opts.hooked ? { hooked: opts.hooked } : {}),
+        ...(opts.ownWords ? { ownWords: true } : {}),
       })) {
         switch (ev.type) {
           case 'request':

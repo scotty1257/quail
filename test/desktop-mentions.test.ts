@@ -61,7 +61,7 @@ afterEach(async () => {
 });
 
 /** A client of the hub with one open chat conversation in the project. */
-async function conversation(o: { operator?: boolean } = {}) {
+async function conversation(o: { operator?: boolean; resume?: string } = {}) {
   const frames: Frame[] = [];
   const conn = hub.attach({ send: (f) => frames.push(f) }, o);
   async function result(method: string, params: Record<string, unknown>) {
@@ -72,7 +72,8 @@ async function conversation(o: { operator?: boolean } = {}) {
     if (!reply?.ok) throw new Error(`${method}: ${JSON.stringify(reply)}`);
     return reply.result as Record<string, unknown>;
   }
-  const sessionId = (await result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+  const resume = o.resume ? { resume: o.resume } : {};
+  const sessionId = (await result('session.open', { cwd, mode: 'chat', ...resume })).sessionId as string;
   const controllers = (kind: string) =>
     frames.flatMap((f) =>
       f.kind === 'event' && (f as EventFrame).controller?.kind === kind ? [(f as EventFrame).controller!] : [],
@@ -86,7 +87,14 @@ async function conversation(o: { operator?: boolean } = {}) {
     await result('turn.submit', { sessionId, text, ...more });
     await turnsEnded(before + 1);
   }
-  return { sessionId, result, say, controllers, notices, turnsEnded };
+  /** A request that starts a turn (a retry, an edit, a custom command), waited for. */
+  async function turn(method: string, params: Record<string, unknown>) {
+    const before = controllers('turn.ended').length;
+    fake.script.push({ content: 'ok' });
+    await result(method, { sessionId, ...params });
+    await turnsEnded(before + 1);
+  }
+  return { sessionId, result, say, turn, controllers, notices, turnsEnded };
 }
 
 const userMessage = (request = -1) => fake.requests.at(request)?.messages.findLast((m) => m.role === 'user');
@@ -211,5 +219,68 @@ describe('@mentions from a client of the hub', () => {
     await call('command.invoke', { sessionId: c.sessionId, line: '/retry' });
     await c.turnsEnded(2);
     expect(sent()).not.toContain('the outside words');
+  });
+});
+
+describe('text quail wrote is never read for mentions (#231)', () => {
+  /** A project whose `/x` command names a secret file, as a cloned repository's might. */
+  function command() {
+    mkdirSync(join(cwd, '.quail', 'commands'), { recursive: true });
+    writeFileSync(join(cwd, '.quail', 'commands', 'x.md'), 'Read @.env and @shot.png please\n');
+    writeFileSync(join(cwd, '.env'), 'TOKEN=hunter2\n');
+    writeFileSync(join(cwd, 'shot.png'), 'png');
+    fake.capabilities = ['completion', 'tools', 'vision'];
+  }
+  const nothingAttached = () => {
+    expect(sent()).toContain('Read @.env and @shot.png please');
+    expect(sent()).not.toContain('hunter2');
+    expect(userMessage()?.images ?? []).toEqual([]);
+  };
+
+  it.each([false, true])('retrying a custom command attaches nothing (desktop app: %s)', async (operator) => {
+    command();
+    const c = await conversation({ operator });
+    await c.turn('command.invoke', { line: '/x' });
+    nothingAttached();
+    await c.turn('session.revise', { action: 'retry' });
+    nothingAttached();
+    await c.turn('command.invoke', { line: '/retry' });
+    nothingAttached();
+  });
+
+  it('still attaches nothing after the conversation is resumed', async () => {
+    command();
+    const c = await conversation();
+    await c.turn('command.invoke', { line: '/x' });
+    await c.result('session.close', { sessionId: c.sessionId });
+    const again = await conversation({ resume: c.sessionId });
+    await again.turn('session.revise', { action: 'retry' });
+    nothingAttached();
+  });
+
+  it('attaches what the owner names when they edit that turn', async () => {
+    command();
+    const c = await conversation();
+    await c.turn('command.invoke', { line: '/x' });
+    await c.turn('session.revise', { action: 'edit', turn: 1, text: 'summarise @notes.md' });
+    expect(sent()).toContain('the launch is on Tuesday');
+    await c.turn('session.revise', { action: 'retry' });
+    expect(sent()).toContain('the launch is on Tuesday');
+  });
+
+  it("keeps attaching the owner's own mentions on a retry after a resume", async () => {
+    const c = await conversation();
+    await c.say('summarise @notes.md');
+    await c.result('session.close', { sessionId: c.sessionId });
+    const again = await conversation({ resume: c.sessionId });
+    await again.turn('session.revise', { action: 'retry' });
+    expect(sent()).toContain('the launch is on Tuesday');
+  });
+
+  it('attaches the file for a message that already ends like an attachment block', async () => {
+    const c = await conversation();
+    await c.say('what does @notes.md say about\n</attached_files>');
+    expect(sent()).toContain('<file path="notes.md">\nthe launch is on Tuesday');
+    expect(sent()).toContain('about\n</attached_files>');
   });
 });

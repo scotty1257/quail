@@ -1,6 +1,6 @@
 import type { Message } from 'ollama';
 import { isHarnessMessage, LEADING_SUMMARY, stripContext } from '../attachments';
-import { unwrapCall } from './request';
+import { type StoredMessage, unwrapCall } from './request';
 import { WRITE_TOOLS, wasDeclined } from './toolcall';
 
 /**
@@ -39,6 +39,8 @@ export interface UserTurn {
   text: string;
   /** Images pasted with it, which a resend carries along. */
   images?: Message['images'];
+  /** The words are the owner's own (StoredMessage.ownWords), so a resend attaches what they name. */
+  ownWords?: boolean;
 }
 
 /**
@@ -50,7 +52,13 @@ export function userTurns(messages: Message[], compactedTurns = 0): UserTurn[] {
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
-    turns.push({ number, index, text: stripContext(m.content), ...(m.images?.length ? { images: m.images } : {}) });
+    turns.push({
+      number,
+      index,
+      text: stripContext(m.content),
+      ...(m.images?.length ? { images: m.images } : {}),
+      ...((m as StoredMessage).ownWords ? { ownWords: true } : {}),
+    });
   });
   return turns;
 }
@@ -90,6 +98,8 @@ export interface Revision {
   later: number;
   /** The new text (edit), or the message's own text (retry). */
   text: string;
+  /** Whether `text` is the owner's own words, to be read for @mentions and image paths when it is sent. */
+  ownWords: boolean;
 }
 
 /** What the analysis reads of a session. */
@@ -167,13 +177,10 @@ export function planRevision(
       `quail could not tell where message ${turn.number}'s turn starts in this conversation, so nothing was changed. /rewind can still go back to an earlier turn.`,
     );
   }
-  return {
-    ok: true,
-    action: ask.action,
-    turn,
-    later: last.number - turn.number,
-    text: ask.action === 'edit' ? (ask.text ?? '').trim() : turn.text,
-  };
+  const text = ask.action === 'edit' ? (ask.text ?? '').trim() : turn.text;
+  // New text in an edit is the owner's; the same words again are whoever's they were.
+  const ownWords = text !== turn.text || turn.ownWords === true;
+  return { ok: true, action: ask.action, turn, later: last.number - turn.number, text, ownWords };
 }
 
 const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');

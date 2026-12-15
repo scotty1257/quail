@@ -75,7 +75,11 @@ export interface CommandHost {
    * hooks). Resolves to `send`, which starts the turn without asking any of that again, or to `refused`, the
    * sentence to show; then nothing has been changed. Without it the message goes through `submit`, unchecked.
    */
-  prepare?(text: string, opts?: { images?: string[] }): Promise<{ send: () => void } | { refused: string }>;
+  prepare?(
+    text: string,
+    /** `ownWords`: the text is the owner's, so what it @mentions is attached; without it nothing is. */
+    opts?: { images?: string[]; ownWords?: boolean },
+  ): Promise<{ send: () => void } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
    * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.

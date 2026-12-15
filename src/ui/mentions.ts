@@ -1,5 +1,5 @@
 import type { Session } from '../agent/session';
-import { expandMentions, extractImages, noVisionNotice, stripContext, withSkipped } from '../attachments';
+import { expandMentions, extractImages, noVisionNotice, stripContext, withAttached } from '../attachments';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
 import type { Rules } from '../settings';
@@ -27,7 +27,7 @@ export function prepareMessage(value: string, typed: string | undefined, cwd: st
   const mentions = expandMentions(value, cwd, rules);
   // Images come from what was typed alone: the file contents expandMentions appended go to the model as they are.
   const att = extractImages(value, cwd, rules);
-  const text = withSkipped(att.text + mentions.text.slice(value.length), att.skipped);
+  const text = withAttached(att.text, [...mentions.blocks, ...att.skipped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
@@ -38,14 +38,18 @@ export function prepareMessage(value: string, typed: string | undefined, cwd: st
  * A message as the session's model can take it: prepareMessage, plus the images the message already carried
  * (`kept`: a retried or edited message keeps what was pasted with it), refused with a sentence when it has an image
  * and the model can't see. Every send goes through here, so a typed message, a retry and an edit are checked alike.
+ * With `ownWords` false the message is text quail wrote (a custom command's, say) being sent again: nothing it names
+ * is attached.
  */
 export async function readyMessage(
   s: Session,
   value: string,
   typed?: string,
   kept: string[] = [],
+  ownWords = true,
 ): Promise<PreparedMessage | { refused: string }> {
-  const { text, display, images: mentioned } = prepareMessage(value, typed, s.cwd, s.settings.rules);
+  const prepared: PreparedMessage = ownWords ? prepareMessage(value, typed, s.cwd, s.settings.rules) : { text: value };
+  const { text, display, images: mentioned } = prepared;
   const images = [...kept, ...(mentioned ?? [])];
   if (!images.length) return { text, display };
   const caps = await modelCapabilities(s.config.host, s.model);

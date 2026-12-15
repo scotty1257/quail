@@ -75,8 +75,12 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * on the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`). Both are
  * for the transcript a client draws. Neither reaches a model: canonicalMessage copies only the fields below, so the
  * request and the cached prefix are the same bytes with or without them.
+ *
+ * `ownWords` marks a message whose words are the owner's own, whose @mentions and image paths quail attached: only
+ * such a message has them attached again when it is retried. It is never set on text quail or a repository wrote (a
+ * custom command, a skill, an MCP prompt, a briefing), and a message without it attaches nothing (fails closed).
  */
-export type StoredMessage = Message & { at?: number; map?: MapDisplay };
+export type StoredMessage = Message & { at?: number; map?: MapDisplay; ownWords?: boolean };
 
 /** When a stored message was said, or undefined for one saved before messages carried a time. */
 export function saidAt(m: Message): number | undefined {

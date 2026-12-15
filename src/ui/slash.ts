@@ -78,7 +78,7 @@ export function commandHostFor(
           },
         });
       }),
-    prepare: (text, o) => h.prepareSend(text, o?.images),
+    prepare: (text, o) => h.prepareSend(text, o),
     compose: (p) =>
       new Promise((resolve) => {
         settle();

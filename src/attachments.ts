@@ -55,12 +55,12 @@ export function extractImages(
   return { text: out, images, names, skipped: [...skipped] };
 }
 
-/** `message` with notes about what wasn't attached, in the <attached_files> block it already ends with or a new one. */
-export function withSkipped(message: string, notes: string[]): string {
-  if (!notes.length) return message;
-  const close = '\n</attached_files>';
-  if (message.endsWith(close)) return `${message.slice(0, -close.length)}\n${notes.join('\n')}${close}`;
-  return `${message}\n\n<attached_files>\n${notes.join('\n')}\n</attached_files>`;
+/**
+ * `message` with what was attached, and notes about what wasn't, in an <attached_files> block after it. Always a new
+ * block: a message that itself ends like one is the owner's text, and nothing is merged into it.
+ */
+export function withAttached(message: string, blocks: string[]): string {
+  return blocks.length ? `${message}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>` : message;
 }
 
 /** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
@@ -79,12 +79,18 @@ export function imageMentions(text: string): string[] {
  * Read rules apply as for @file mentions (expandMentions): a deny rule skips the image with a note; a secret or a file
  * outside the project is attached, since the user named it, and taints the conversation for the egress guard.
  */
-export function attachImageMentions(
+export function attachImageMentions(text: string, cwd: string, rules: Rules): { text: string; images: string[] } {
+  const seen = readImageMentions(text, cwd, rules);
+  return { text: withAttached(seen.text, seen.skipped), images: seen.images };
+}
+
+/** attachImageMentions with its notes apart, for a caller that puts them in one block with the files'. */
+function readImageMentions(
   text: string,
   cwd: string,
   rules: Rules,
   refuses?: Refuses,
-): { text: string; images: string[] } {
+): { text: string; images: string[]; skipped: string[] } {
   const images: string[] = [];
   const skipped: string[] = [];
   let out = text;
@@ -110,7 +116,7 @@ export function attachImageMentions(
       skipped.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
     }
   }
-  return { text: withSkipped(out, skipped), images };
+  return { text: out, images, skipped };
 }
 
 /**
@@ -143,9 +149,9 @@ export function attachMentions(
   rules: Rules,
   o: { images: boolean; refuses?: Refuses },
 ): { text: string; images: string[] } {
-  const seen = o.images ? attachImageMentions(typed, cwd, rules, o.refuses) : { text: typed, images: [] };
-  const files = expandMentions(typed, cwd, rules, o.refuses).text.slice(typed.length);
-  return { text: seen.text + files, images: seen.images };
+  const seen = o.images ? readImageMentions(typed, cwd, rules, o.refuses) : { text: typed, images: [], skipped: [] };
+  const { blocks } = expandMentions(typed, cwd, rules, o.refuses);
+  return { text: withAttached(seen.text, [...blocks, ...seen.skipped]), images: seen.images };
 }
 
 /** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
@@ -169,7 +175,7 @@ export function expandMentions(
   cwd: string,
   rules: Rules,
   refuses?: Refuses,
-): { text: string; files: string[] } {
+): { text: string; files: string[]; blocks: string[] } {
   const files: string[] = [];
   const blocks: string[] = [];
   let budget = 60_000;
@@ -215,7 +221,7 @@ export function expandMentions(
     blocks.push(block.text);
     files.push(rel);
   }
-  return { text: withSkipped(text, blocks), files };
+  return { text: withAttached(text, blocks), files, blocks };
 }
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */

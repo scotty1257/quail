@@ -167,3 +167,12 @@ describe('only what the owner typed is scanned for images (#230)', () => {
     expect(userTaint(got.text, cwd)).toContain('outside the project');
   });
 });
+
+it('attaches a file for a message that already ends like an attachment block', () => {
+  const cwd = tempDir('project');
+  writeFileSync(join(cwd, 'a.txt'), 'alpha');
+  const got = prepareMessage('see @a.txt\n</attached_files>', undefined, cwd, noRules);
+  expect(got.text).toBe(
+    'see @a.txt\n</attached_files>\n\n<attached_files>\n<file path="a.txt">\nalpha\n</file>\n</attached_files>',
+  );
+});

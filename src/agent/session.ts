@@ -169,6 +169,14 @@ interface TurnOptions {
   hooked?: PromptHook;
 }
 
+/** A turn's options, with what goes with the message that starts it. */
+type MessageOptions = TurnOptions & {
+  images?: string[];
+  spoken?: boolean;
+  /** The message is the owner's own words, with its @mentions attached (StoredMessage.ownWords). */
+  ownWords?: boolean;
+};
+
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
 export interface PromptHook {
   outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
@@ -936,7 +944,7 @@ export class Session {
    * tool calls changed is noted as quail's, so a later /rewind or /retry can tell it from changes made outside
    * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
    */
-  async *run(input: string, opts: TurnOptions & { images?: string[]; spoken?: boolean }): AsyncGenerator<AgentEvent> {
+  async *run(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     try {
       yield* this.turnEvents(input, opts);
     } finally {
@@ -944,10 +952,7 @@ export class Session {
     }
   }
 
-  private async *turnEvents(
-    input: string,
-    opts: TurnOptions & { images?: string[]; spoken?: boolean },
-  ): AsyncGenerator<AgentEvent> {
+  private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
@@ -989,6 +994,7 @@ export class Session {
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
     userMsg.content = this.carryingSummary(userMsg.content);
+    if (opts.ownWords) userMsg.ownWords = true;
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.

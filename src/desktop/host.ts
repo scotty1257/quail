@@ -185,6 +185,8 @@ interface Input {
   mentions?: Sender;
   /** A retry's or an edit's message with its mentions already attached: what the model gets in place of `text`. */
   attached?: string;
+  /** For such a message, whether `text` is the owner's own words (StoredMessage.ownWords). */
+  ownWords?: boolean;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -654,12 +656,13 @@ export class SessionHost {
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
       prepare: async (text, o) => {
         // What can refuse a message here: an image for a model that can't see, and the UserPromptSubmit hooks.
-        const ready = await attach(live.session, text, sender);
+        const ownWords = o?.ownWords === true;
+        const ready = ownWords ? await attach(live.session, text, sender) : { text, images: [], blind: undefined };
         if (ready.blind) return { refused: ready.blind };
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const images = [...(o?.images ?? []), ...ready.images];
-        return { send: () => this.startTurn(live, { text, attached: ready.text, images, hooked }) };
+        return { send: () => this.startTurn(live, { text, attached: ready.text, images, hooked, ownWords }) };
       },
       setAuto: (on) => {
         live.session.auto = on;
@@ -905,6 +908,7 @@ export class SessionHost {
         ...(images?.length ? { images } : {}),
         ...(hooked ? { hooked } : {}),
         ...(spoken ? { spoken } : {}),
+        ...(mentions || input.ownWords ? { ownWords: true } : {}),
       });
       for await (const event of events) {
         this.emitEvent(live, turnId, projectEvent(event));

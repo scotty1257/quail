@@ -54,7 +54,10 @@ export interface SlashContext {
    * UserPromptSubmit hooks) without sending it: /retry and /edit ask before they cut the conversation. `images` are
    * the ones the message already carried.
    */
-  prepareSend: (text: string, images?: string[]) => Promise<{ send: () => void } | { refused: string }>;
+  prepareSend: (
+    text: string,
+    opts?: { images?: string[]; ownWords?: boolean },
+  ) => Promise<{ send: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */

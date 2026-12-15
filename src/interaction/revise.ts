@@ -103,11 +103,13 @@ export async function reviseConversation(
 
 /**
  * The message of a retry or an edit, ready to go: checked by the front end when it can (host.prepare), otherwise
- * handed to its normal submit. Pasted images ride along as they were; @file mentions are attached again.
+ * handed to its normal submit. Pasted images ride along as they were; @file mentions in the owner's own words are
+ * attached again.
  */
 async function readyToSend(host: CommandHost, plan: Revision): Promise<{ send: () => void } | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
-  if (host.prepare) return host.prepare(plan.text, images);
+  const own = plan.ownWords ? { ownWords: true } : undefined;
+  if (host.prepare) return host.prepare(plan.text, images || own ? { ...images, ...own } : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }
 
