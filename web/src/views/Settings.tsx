@@ -13,6 +13,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { FieldWithValue } from '../../../src/desktop/protocol/results';
 import type { DesktopBridge, EngineInfo } from '../desktop';
 import type { ModelList } from '../modelpicker';
 import {
@@ -39,14 +40,13 @@ import {
   textFieldWidth,
   unfoldSection,
 } from '../settingspage';
-import type { FieldWithValue } from '../shapes';
 import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, type Loaded, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
-export type { FieldWithValue } from '../shapes';
+export type { FieldWithValue };
 
 type Value = string | number | boolean;
 
@@ -920,7 +920,7 @@ export function SettingsPage({
   const [error, setError] = useState<string>();
   const theme = useThemeChoice();
   const readAloud = useReadAloud();
-  const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
+  const fields = useLoad(async () => (await request('config.fields', {})).fields, []);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
   // The app has no passkeys or signed-in devices, so it asks /auth for nothing.
   const devices = useLoad(

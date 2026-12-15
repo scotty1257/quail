@@ -11,8 +11,8 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Download, Ellipsis, type LucideIcon, RefreshCw, Undo2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/desktop/protocol/results';
 import { Markdown } from '../markdown';
-import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
 import { NothingYet } from './Nest';
 import {
   ErrorLine,
@@ -237,7 +237,7 @@ export function memoryActions(request: Request, reload: () => void): MemoryActio
   return {
     edit: (uid, text) => request('memory.edit', { uid, text }).then(reload),
     forget: (uid) => request('memory.forget', { uid }).then(reload),
-    history: async (uid) => (await request('memory.history', { uid })).events as MemoryEvent[],
+    history: async (uid) => (await request('memory.history', { uid })).events,
   };
 }
 
@@ -278,8 +278,8 @@ const MENU_ICON: Record<MemoryMenuItem['id'], LucideIcon> = { undo: Undo2, rebui
 interface MemoryData {
   memories: MemoryRecord[];
   profile: Profile | null;
-  people: { id: number; name: string; kind: string; memories: number }[];
-  episodes: { sessionId: string; title: string; summary: string; at: number }[];
+  people: MemoryEntity[];
+  episodes: Episode[];
 }
 
 /**
@@ -309,10 +309,10 @@ export function MemoryPage({
       request('episodes.list', {}),
     ]);
     return {
-      memories: m.memories as MemoryRecord[],
-      profile: p.profile as Profile | null,
-      people: people.people as MemoryData['people'],
-      episodes: episodes.episodes as MemoryData['episodes'],
+      memories: m.memories,
+      profile: p.profile,
+      people: people.people,
+      episodes: episodes.episodes,
     };
   }, [query]);
   const act = async (p: Promise<unknown>) => {
@@ -342,9 +342,7 @@ export function MemoryPage({
   // What each of the menu's items does, as its button did.
   const press: Record<MemoryMenuItem['id'], () => void> = {
     undo: () =>
-      void runUndo(() =>
-        act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.')))),
-      ),
+      void runUndo(() => act(request('memory.undo', {}).then((r) => setNotice(r.notice || 'Nothing to undo.')))),
     rebuild: () => void runRebuild(() => act(request('memory.profile', { rebuild: true }))),
     export: exportAll,
   };

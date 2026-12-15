@@ -53,7 +53,7 @@ function engine(slow: string) {
   let finish: (r: Record<string, unknown>) => void = () => {};
   const request = ((method: string, params: Record<string, unknown>) => {
     if (method === slow && (method !== 'memory.profile' || params.rebuild)) {
-      return new Promise((resolve) => {
+      return new Promise<Record<string, unknown>>((resolve) => {
         finish = resolve;
       });
     }

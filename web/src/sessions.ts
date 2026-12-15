@@ -2,28 +2,15 @@
  * The Conversations page's own logic, kept out of React so tests can call it: what the list shows under a filter,
  * the day each row sits under, which rows are selected, and deleting several in turn.
  */
+import type { SessionGlance, SessionRow } from '../../src/desktop/protocol/results';
 import type { Connection } from './connection';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
 
 type Request = Connection['request'];
 
-/** A saved conversation as sessions.list sends it. */
-export interface SessionRow {
-  id: string;
-  mode: string;
-  model: string;
-  title: string | null;
-  cwd: string;
-  created: number;
-  updated: number;
-  /** One sentence about it, when the engine has more to say than the title does (src/interaction/describe.ts). */
-  description?: string;
-  /** When the owner pinned it to the top of the list (sessions.pin); absent when it is not pinned. */
-  pinnedAt?: number;
-  /** For a search's hit found in its messages: the text round the words, from the engine (searchSnippet). */
-  snippet?: string;
-}
+/** The rows sessions.list and sessions.inspect send, declared beside their methods (protocol/results.ts). */
+export type { SessionGlance, SessionRow };
 
 /** A row of the list as shown. */
 export interface ShownSession extends SessionRow {
@@ -47,7 +34,7 @@ export const sessionName = (session: Pick<SessionRow, 'title'>): string => sessi
 export async function findSessions(request: Request, query: string): Promise<SessionRow[]> {
   const q = query.trim();
   const reply = await request('sessions.list', q ? { query: q, limit: SESSIONS_LIMIT } : { limit: SESSIONS_LIMIT });
-  return reply.sessions as SessionRow[];
+  return reply.sessions;
 }
 
 /**
@@ -219,21 +206,12 @@ export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty'
  * web, the home folder in the app). A row in one of these names no folder, since the folder says nothing about it.
  */
 export async function findDefaultFolders(request: Request): Promise<string[]> {
-  return (await request('session.live', {})).roots as string[];
-}
-
-/** One conversation at a glance, as sessions.inspect sends it. */
-export interface SessionGlance {
-  session: SessionRow;
-  /** The messages there are to read: what the owner typed and what the model answered. */
-  messages: number;
-  first?: string;
-  last?: { role: 'user' | 'assistant'; text: string };
+  return (await request('session.live', {})).roots;
 }
 
 /** Asks the engine for one saved conversation at a glance. It opens nothing. */
 export async function inspectSession(request: Request, sessionId: string): Promise<SessionGlance> {
-  return (await request('sessions.inspect', { sessionId })) as unknown as SessionGlance;
+  return request('sessions.inspect', { sessionId });
 }
 
 // ── days ────────────────────────────────────────────────────────────────────

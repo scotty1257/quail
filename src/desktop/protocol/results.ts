@@ -1,0 +1,230 @@
+import type { z } from 'zod';
+import type { CommandArgs, CommandCategory } from '../../interaction/commands';
+import type { ModelChoice } from '../../interaction/models';
+import type { Scene } from '../../model3d/scene';
+import type { Method, modeSchema } from './intents';
+
+/*
+ * What each method's ok reply carries, beside its params in intents.ts. The engine's handlers (host.ts, hub.ts,
+ * data.ts, voice.ts, viewerlink.ts) build replies against these types and the web client's request() returns them, so
+ * one definition serves both ends and tsc catches a reply that drifts from what a page reads.
+ *
+ * Each restates only the fields a client reads: web/ may import only src/interaction and src/desktop/protocol, not
+ * src/store or src/memory, so a row type here is a structural subset of the server's own, and the server may send
+ * more. They are type aliases, not interfaces, so a reply still passes as the `Record<string, unknown>` of a reply
+ * frame. A client that must not trust a field (a file it saves, a scene it draws) still checks it at run time.
+ */
+
+type Mode = z.infer<typeof modeSchema>;
+
+/**
+ * How full the context is, for a client's meter: the tokens the conversation holds as the engine counts them (what
+ * the terminal's status bar divides), the window it budgets for the session's model, and the count past which it
+ * compacts before the next request.
+ */
+export type ContextFigures = { contextUsed: number; contextLimit?: number; contextCompactAt?: number };
+
+/** A conversation's status line, as session.open and session.snapshot carry it. */
+export type SessionStatus = ContextFigures & {
+  sessionId: string;
+  cwd: string;
+  mode: Mode;
+  model: string;
+  title: string | null;
+  auto: boolean;
+  planMode: boolean;
+};
+
+/** The 3D viewer's scene and the mesh it draws, or nulls when no part is open. */
+export type ViewerState = { scene: Scene | null; meshId: string | null };
+
+/** session.snapshot: the status, whether a turn or command holds it, and the decisions waiting. */
+export type SessionSnapshot = SessionStatus & {
+  busy: boolean;
+  pendingDecisions: string[];
+  viewer?: ViewerState;
+};
+
+/** No snapshot: the conversation closed as it was attached. Its fields read as absent rather than unknown. */
+type NoSnapshot = { [K in keyof SessionSnapshot]?: undefined };
+
+/** session.attach: the snapshot, with `reset` when the frames that follow are a replay to fold from empty. */
+export type AttachResult = (SessionSnapshot | NoSnapshot) & { reset?: true };
+
+/**
+ * session.open: the status and when to notify, with `resumed` when the saved conversation follows as frames. The hub
+ * answers an open of a conversation it is already running with its attach reply instead.
+ */
+export type OpenResult =
+  | (SessionStatus & { notify: { on: boolean; afterSeconds: number }; resumed?: boolean })
+  | AttachResult;
+
+/** A running conversation, as session.live lists it. */
+export type LiveSession = {
+  sessionId: string;
+  mode: Mode;
+  model: string;
+  title: string | null;
+  cwd: string;
+  busy: boolean;
+  clients: number;
+};
+
+/** A slash command, as command.list sends it. */
+export type CommandEntry = {
+  name: string;
+  aliases: string[];
+  help: string;
+  waitsForIdle: boolean;
+  category: CommandCategory;
+  args: CommandArgs;
+  destination: string;
+};
+
+/** A saved conversation, as sessions.list sends it. */
+export type SessionRow = {
+  id: string;
+  mode: string;
+  model: string;
+  title: string | null;
+  cwd: string;
+  created: number;
+  updated: number;
+  /** One sentence about it, when the engine has more to say than the title does (src/interaction/describe.ts). */
+  description?: string;
+  /** When the owner pinned it to the top of the list (sessions.pin); absent when it is not pinned. */
+  pinnedAt?: number;
+  /** For a search's hit found in its messages: the text round the words, from the engine (searchSnippet). */
+  snippet?: string;
+};
+
+/** One saved conversation at a glance, as sessions.inspect sends it (src/interaction/describe.ts). */
+export type SessionGlance = {
+  session: SessionRow;
+  /** The messages there are to read: what the owner typed and what the model answered. */
+  messages: number;
+  first?: string;
+  last?: { role: 'user' | 'assistant'; text: string };
+};
+
+/** One memory (src/store/memory.ts MemoryRecord). */
+export type MemoryRecord = {
+  uid: string;
+  text: string;
+  kind: string;
+  source: string;
+  sessionId: string | null;
+  sensitive: boolean;
+  created: number;
+};
+
+/** One change to a memory, as memory.history sends it. */
+export type MemoryEvent = {
+  uid: string;
+  op: string;
+  at: number;
+  origin: string;
+  record: { text: string };
+};
+
+/** The synthesised profile: one paragraph per section. */
+export type Profile = { sections: Record<string, string>; builtAt: number };
+
+/** Someone or something the memories mention, with how many do. */
+export type MemoryEntity = { id: number; name: string; kind: string; memories: number };
+
+/** A past conversation's summary, as episodes.list sends it. */
+export type Episode = { sessionId: string; title: string; summary: string; at: number };
+
+/** One setting, as config.fields sends it (src/configfields.ts ConfigField, with its value). */
+export type FieldWithValue = {
+  key: string;
+  section: string;
+  label: string;
+  help: string;
+  kind: 'bool' | 'choice' | 'number' | 'text';
+  choices?: string[];
+  min?: number;
+  max?: number;
+  applies: 'now' | 'restart';
+  value: unknown;
+  /** False for a machine-only key, which only config.toml on the machine may change. */
+  editable: boolean;
+};
+
+/** One doctor check. */
+export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix?: string };
+
+/** One model's requests over the days asked for (src/perf.ts ModelStats). */
+export type ModelStatsRow = { model: string; backend: string; requests: number; reuse: number; decodeTps: number };
+
+/** A project folder, as projects.list sends it. */
+export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };
+
+/** Methods whose reply says nothing beyond ok. */
+type Empty = Record<string, never>;
+
+/** The result of each method's ok reply. Every method in intents.ts has one (test/desktop-results.test.ts checks). */
+export type MethodResults = {
+  'session.open': OpenResult;
+  'session.snapshot': SessionSnapshot;
+  'session.share': { name: string; mime: string; text: string };
+  'session.close': { closed: true };
+  'session.revise': { action: 'retry' | 'edit' | 'delete'; turn: number; later: number };
+  /** `queued` when the message waits for the running turn, else the new turn's id. */
+  'turn.submit': { turnId: string; queued?: undefined } | { queued: true; turnId?: undefined };
+  'turn.interrupt': { interrupted: boolean };
+  'session.setAuto': { auto: boolean; planMode: boolean; warning?: string };
+  /** The recalled message, or `text: null` when none is queued under that name any more. */
+  'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };
+  'decision.answer': { accepted: true };
+  'command.list': { commands: CommandEntry[] };
+  /** `turn` when the command became a turn (a custom command, a skill, an MCP prompt). */
+  'command.invoke': { ran: true; turn?: true };
+  'session.attach': AttachResult;
+  'session.live': { sessions: LiveSession[]; roots: string[] };
+  'prompt.answer': { accepted: true };
+  'sessions.list': { sessions: SessionRow[] };
+  'sessions.inspect': SessionGlance;
+  'sessions.rename': { renamed: true };
+  'sessions.pin': { pinned: boolean };
+  'sessions.delete': { deleted: number };
+  'memory.list': { memories: MemoryRecord[] };
+  'memory.add': { memory: MemoryRecord };
+  /** Undefined when the memory changed under the edit and there was nothing left to change. */
+  'memory.edit': { memory: MemoryRecord | undefined };
+  'memory.forget': { forgotten: boolean };
+  'memory.restore': { restored: boolean };
+  'memory.undo': { notice: string };
+  'memory.history': { memory: MemoryRecord; events: MemoryEvent[] };
+  'memory.people': { people: MemoryEntity[] };
+  'memory.profile': { profile: Profile | null };
+  'episodes.list': { episodes: Episode[] };
+  'config.fields': { fields: FieldWithValue[] };
+  'config.set': { saved: true; applies: 'now' | 'restart' };
+  'doctor.run': { checks: DoctorCheck[]; markdown: string };
+  'stats.get': { days: number; models: ModelStatsRow[] };
+  /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */
+  'models.list': { models: ModelChoice[]; defaults: Record<string, string>; incomplete?: true };
+  'files.complete': { paths: string[] };
+  'projects.list': { projects: ProjectRow[] };
+  'projects.clone': { project: { name: string; path: string } };
+  'projects.remove': { removed: true };
+  /** The mesh's id and size; its bytes follow as one binary message. */
+  'viewer.mesh': { meshId: string; bytes: number };
+  'viewer.snapshot': { accepted: true };
+  'viewer.camera': Empty;
+  'viewer.clip': Empty;
+  'viewer.select': Empty;
+  /** The flag added, changed or taken off. */
+  'viewer.flag': { id: number };
+  'voice.transcribe.start': { clipId: string };
+  'voice.transcribe.append': Empty;
+  'voice.transcribe.finish': { text: string };
+  'voice.transcribe.cancel': Empty;
+  /** Base64 of a 24 kHz mono 16-bit WAV. */
+  'voice.synthesize': { wav: string };
+};
+
+/** What an ok reply to `M` carries. */
+export type MethodResult<M extends Method> = MethodResults[M];

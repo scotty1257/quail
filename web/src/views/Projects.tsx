@@ -4,17 +4,11 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type Ref, useRef, useState } from 'react';
+import type { ProjectRow } from '../../../src/desktop/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
-
-interface ProjectRow {
-  name: string;
-  path: string;
-  branch: string;
-  dirty: boolean;
-}
 
 /** projects.clone's params: the address, and a folder name only when one was given. */
 export function cloneParams(url: string, name: string): { url: string; name?: string } {
@@ -240,7 +234,7 @@ export function ProjectsPage({
   const [cloning, setCloning] = useState(false);
   const [error, setError] = useState<string>();
   const egg = useRef<HTMLButtonElement>(null);
-  const projects = useLoad(async () => (await request('projects.list', {})).projects as ProjectRow[], []);
+  const projects = useLoad(async () => (await request('projects.list', {})).projects, []);
   const fail = (e: Error) => setError(e.message);
   const clone = (url: string, name: string) =>
     cloneProject({

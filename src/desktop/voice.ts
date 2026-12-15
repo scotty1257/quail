@@ -8,6 +8,7 @@ import { guardAudioDir, releaseAudioDir, resolveTranscription, transcribe } from
 import { resolveSpeech, synthesize, warmSpeech, wavBytes } from '../voice/tts';
 import type { ErrorCode } from './protocol/errors';
 import type { VoiceRequest } from './protocol/frames';
+import type { MethodResult } from './protocol/results';
 import { MAX_FRAME_BYTES, VOICE_LIMITS } from './protocol/version';
 
 /**
@@ -68,7 +69,7 @@ const MAX_WAV_CHARS = MAX_FRAME_BYTES - 1024;
 
 /** A voice request's answer, as a reply carries it. */
 export type VoiceServed =
-  | { ok: true; result: Record<string, unknown> }
+  | { ok: true; result: MethodResult<VoiceRequest['method']> }
   | { ok: false; error: { code: ErrorCode; message: string } };
 
 interface Clip {
@@ -158,7 +159,7 @@ export class VoiceService {
     const clip: Clip = { id: randomBytes(16).toString('hex'), owner, dir, file, bytes: 0 };
     this.clips.set(clip.id, clip);
     this.keepAlive(clip);
-    return { ok: true, result: { clipId: clip.id } };
+    return ok<'voice.transcribe.start'>({ clipId: clip.id });
   }
 
   private append(owner: number, clipId: string, data: string): VoiceServed {
@@ -182,7 +183,7 @@ export class VoiceService {
     appendFileSync(clip.file, bytes);
     clip.bytes += bytes.length;
     this.keepAlive(clip);
-    return { ok: true, result: {} };
+    return ok<'voice.transcribe.append'>({});
   }
 
   private async finish(owner: number, clipId: string): Promise<VoiceServed> {
@@ -201,7 +202,7 @@ export class VoiceService {
         return this.engine.transcribe(clip.file, controller.signal);
       });
       if (controller.signal.aborted) return CANCELLED;
-      return { ok: true, result: { text } };
+      return ok<'voice.transcribe.finish'>({ text });
     } catch (e) {
       if (controller.signal.aborted) return CANCELLED;
       return refuse('unavailable', `The clip could not be transcribed: ${messageOf(e)}`);
@@ -214,7 +215,7 @@ export class VoiceService {
     const clip = this.clipOf(owner, clipId);
     if (!clip) return NO_SUCH_CLIP;
     this.drop(clip);
-    return { ok: true, result: {} };
+    return ok<'voice.transcribe.cancel'>({});
   }
 
   private async speak(owner: number, text: string): Promise<VoiceServed> {
@@ -231,7 +232,7 @@ export class VoiceService {
       if (wav.length > MAX_WAV_CHARS) {
         return refuse('tooLarge', 'That text makes more speech than one frame holds. Send a shorter piece.');
       }
-      return { ok: true, result: { wav } };
+      return ok<'voice.synthesize'>({ wav });
     } catch (e) {
       if (controller.signal.aborted) return CANCELLED;
       return refuse('unavailable', `The speech could not be made: ${messageOf(e)}`);
@@ -323,4 +324,9 @@ function refuse(code: ErrorCode, message: string): VoiceServed {
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** An ok reply to the voice method named as M, checked against its declared result; every call names M. */
+function ok<M extends VoiceRequest['method'] = never>(result: NoInfer<MethodResult<M>>): VoiceServed {
+  return { ok: true, result };
 }

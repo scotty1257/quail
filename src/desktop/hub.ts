@@ -6,6 +6,7 @@ import { type DataContext, isDataRequest, serveData } from './data';
 import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
+import type { MethodResult } from './protocol/results';
 import { CAPABILITIES, type Capability } from './protocol/version';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 
@@ -254,7 +255,7 @@ export class SessionHub {
           kind: 'reply',
           requestId: frame.requestId,
           ok: true,
-          result: { sessions: this.live(), roots: this.roots },
+          result: { sessions: this.live(), roots: this.roots } satisfies MethodResult<'session.live'>,
         });
       case 'command.list':
         // Any host answers this the same way; a throwaway one keeps the list in one place.
@@ -305,7 +306,8 @@ export class SessionHub {
       reply(client, requestId, mesh.error.code, mesh.error.message);
       return;
     }
-    send(client, { kind: 'reply', requestId, ok: true, result: { meshId: mesh.meshId, bytes: mesh.bytes.byteLength } });
+    const result: MethodResult<'viewer.mesh'> = { meshId: mesh.meshId, bytes: mesh.bytes.byteLength };
+    send(client, { kind: 'reply', requestId, ok: true, result });
     try {
       client.out.sendBinary?.(mesh.bytes);
     } catch {
@@ -448,7 +450,7 @@ export class SessionHub {
       kind: 'reply',
       requestId: frame.requestId,
       ok: true,
-      result: reset ? { ...snapshot, reset: true } : snapshot,
+      result: (reset ? { ...snapshot, reset: true } : snapshot) satisfies MethodResult<'session.attach'>,
     });
     // A reopened conversation's buffer holds its whole replay from seq 1. Otherwise a client that missed more than
     // the buffer gets the saved conversation instead; a turn still streaming shows the rest of its text as it comes.

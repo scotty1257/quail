@@ -53,7 +53,7 @@ interface HomeData {
  */
 export async function loadHome(request: Request): Promise<HomeData> {
   const [live, projects] = await Promise.all([request('session.live', {}), request('projects.list', {})]);
-  return { roots: live.roots as string[], projects: projects.projects as HomeData['projects'] };
+  return { roots: live.roots, projects: projects.projects };
 }
 
 /**

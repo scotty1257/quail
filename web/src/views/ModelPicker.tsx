@@ -40,11 +40,7 @@ import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
 /** Asks the engine for the models a conversation can run on, with each mode's default. */
 export async function loadModels(request: Request): Promise<ModelList> {
   const r = await request('models.list', {});
-  return {
-    models: (r.models as ModelList['models']) ?? [],
-    defaults: (r.defaults as ModelList['defaults']) ?? {},
-    incomplete: r.incomplete === true,
-  };
+  return { models: r.models, defaults: r.defaults, incomplete: r.incomplete === true };
 }
 
 /**

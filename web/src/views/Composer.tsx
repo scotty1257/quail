@@ -56,7 +56,7 @@ let commandList: Promise<CommandEntry[]> | undefined;
 function commands(connection: Pick<Connection, 'request'>): Promise<CommandEntry[]> {
   commandList ??= connection
     .request('command.list', {})
-    .then((r) => (r.commands as CommandEntry[]) ?? [])
+    .then((r) => r.commands)
     .catch(() => {
       commandList = undefined;
       return [];
@@ -565,7 +565,7 @@ export function Composer({
     const r = await connection.request('files.complete', { sessionId, prefix: mention.prefix }).catch(() => undefined);
     if (look !== looks.current) return;
     if (!boxFocused()) return setMenu('none');
-    const paths = (r?.paths as string[] | undefined) ?? [];
+    const paths = r?.paths ?? [];
     setMenu(paths.length ? 'files' : 'none');
     const rows = paths
       .slice(0, 12)

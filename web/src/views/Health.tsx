@@ -4,16 +4,9 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
+import type { ModelStatsRow as ModelRow } from '../../../src/desktop/protocol/results';
 import { Markdown } from '../markdown';
 import { LoadError, Loading, Page, type Request, useLoad } from './page';
-
-type ModelRow = {
-  model: string;
-  backend: string;
-  requests: number;
-  reuse: number;
-  decodeTps: number;
-};
 
 const COLUMNS: TableColumn<ModelRow>[] = [
   { key: 'model', header: 'Model', renderCell: (m: ModelRow) => <span className="row-title">{m.model}</span> },
@@ -30,8 +23,8 @@ export function HealthStats({ models }: { models: ModelRow[] }): ReactNode {
 
 /** quail doctor and quail stats, for the engine this page talks to, with its version. */
 export function HealthPage({ request, version }: { request: Request; version?: string }): ReactNode {
-  const doctor = useLoad(async () => String((await request('doctor.run', {})).markdown ?? ''), []);
-  const stats = useLoad(async () => (await request('stats.get', { days: 7 })).models as ModelRow[], []);
+  const doctor = useLoad(async () => (await request('doctor.run', {})).markdown, []);
+  const stats = useLoad(async () => (await request('stats.get', { days: 7 })).models, []);
   return (
     <Page
       title="Health"

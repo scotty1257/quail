@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONFIG_FIELDS, parseFieldInput } from '../src/configfields';
+import type { FieldWithValue } from '../src/desktop/protocol/results';
 import type { ModelChoice } from '../src/interaction/models';
 import {
   changesModelList,
@@ -24,7 +25,6 @@ import {
   textFieldWidth,
   unfoldSection,
 } from '../web/src/settingspage';
-import type { FieldWithValue } from '../web/src/shapes';
 import { getCollapsed, loadSidebar, setCollapsed } from '../web/src/sidebar';
 import {
   enginePinnedOpen,

@@ -2,10 +2,12 @@ import type { z } from 'zod';
 import type { ErrorCode } from '../../src/desktop/protocol/errors';
 import type { Frame } from '../../src/desktop/protocol/frames';
 import type { Method, methodSchemas } from '../../src/desktop/protocol/intents';
+import type { MethodResult } from '../../src/desktop/protocol/results';
 import { PROTOCOL } from '../../src/desktop/protocol/version';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
+export type { MethodResult };
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
 
 /**
@@ -148,12 +150,17 @@ export class Connection {
     this.setState('signedOut');
   }
 
-  request<M extends Method>(method: M, params: MethodParams<M>): Promise<Record<string, unknown>> {
+  /**
+   * Sends a request and resolves with its reply's result, typed from the method (protocol/results.ts). The engine
+   * builds that reply against the same type, so the page reads it without casting.
+   */
+  request<M extends Method>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
     this.nextId += 1;
     const requestId = `r${this.nextId}`;
     const text = JSON.stringify({ kind: 'request', requestId, method, params });
     return new Promise((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
+      // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
+      this.pending.set(requestId, { resolve: (r) => resolve(r as MethodResult<M>), reject });
       if (this.state === 'ready') this.socket?.send(text);
       else this.queued.push(text);
     });

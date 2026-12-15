@@ -56,7 +56,7 @@ export function recentItems(saved: SavedConversation[], current?: { id: string; 
 /** Loads the list from the server: sessions.list with limit RECENT_LIMIT, the pinned conversations first. */
 export async function loadRecent(request: Connection['request']): Promise<SavedConversation[]> {
   const reply = await request('sessions.list', { limit: RECENT_LIMIT });
-  return (reply.sessions as (SavedConversation & { pinnedAt?: number })[]).map((s) => ({
+  return reply.sessions.map((s) => ({
     id: s.id,
     title: s.title,
     updated: s.updated,

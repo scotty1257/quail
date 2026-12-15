@@ -9,6 +9,7 @@ import { encodedPartBytes, encodePart } from '../model3d/wire';
 import { NO_VIEWER } from '../tools/view3d';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import type { MethodResult } from './protocol/results';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type Controller = NonNullable<Extract<Frame, { kind: 'event' }>['controller']>;
@@ -22,7 +23,7 @@ export type ViewerRequest = Extract<
 
 /** What serving a viewer request produced, in the host's shape (see SessionHost's Served). */
 export type ViewerServed =
-  | { ok: true; result: Record<string, unknown> }
+  | { ok: true; result: MethodResult<ViewerRequest['method']> }
   | { ok: false; error: { code: ErrorCode; message: string } };
 
 /** The part as one binary message for the client that asked, or why it can't have it. */
@@ -177,7 +178,7 @@ export class ViewerBridge implements ViewerLink {
       switch (frame.method) {
         case 'viewer.camera':
           this.viewer.update({ ...scene, camera: frame.params.camera });
-          return ok({});
+          return ok<'viewer.camera'>({});
         case 'viewer.clip': {
           // Checked again here, not only when the frame was decoded: a clip outside the part is refused, never kept.
           const clip = clipSchema.nullable().safeParse(frame.params.clip);
@@ -187,12 +188,12 @@ export class ViewerBridge implements ViewerLink {
               'That clip is not one quail can draw: give an axis x, y or z, a position from 0 to 1 and flip, or null for none.',
             );
           this.viewer.update(setClip(scene, clip.data ?? undefined));
-          return ok({});
+          return ok<'viewer.clip'>({});
         }
         case 'viewer.select':
           for (const name of frame.params.selection) checkPiece(part, name);
           this.viewer.ownerSelected(frame.params.selection);
-          return ok({});
+          return ok<'viewer.select'>({});
         case 'viewer.flag':
           return this.flag(this.viewer, part, scene, frame.params);
       }
@@ -215,15 +216,15 @@ export class ViewerBridge implements ViewerLink {
       checkPiece(part, target);
       const added = addFlag(scene, target, text);
       viewer.update(added.scene);
-      return ok({ id: added.id });
+      return ok<'viewer.flag'>({ id: added.id });
     }
     if (id !== undefined && text !== undefined && target === undefined && remove === undefined) {
       viewer.update(editFlag(scene, id, text));
-      return ok({ id });
+      return ok<'viewer.flag'>({ id });
     }
     if (id !== undefined && remove === true && target === undefined && text === undefined) {
       viewer.update(removeFlag(scene, id));
-      return ok({ id });
+      return ok<'viewer.flag'>({ id });
     }
     return failure(
       'invalid',
@@ -241,7 +242,7 @@ export class ViewerBridge implements ViewerLink {
     if (!waiting) return failure('stale', 'That snapshot was already answered or is no longer wanted.');
     if (p.error !== undefined) {
       waiting.reject(new ModelError(`The 3D viewer couldn't take the snapshot: ${oneLine(p.error)}. Try again.`));
-      return ok({ accepted: true });
+      return ok<'viewer.snapshot'>({ accepted: true });
     }
     let problem: string | undefined;
     try {
@@ -261,7 +262,7 @@ export class ViewerBridge implements ViewerLink {
       visible: p.visible.map((v) => ({ name: v.name, share: v.share })),
       hiddenFlags: [...p.hiddenFlags],
     });
-    return ok({ accepted: true });
+    return ok<'viewer.snapshot'>({ accepted: true });
   }
 
   /** Why an answer can't be used, or undefined when it can. */
@@ -336,7 +337,11 @@ function sizeInWords(bytes: number): string {
 /** A viewer's error on one line, so it reads as part of the sentence it is put in. */
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/\.$/, '');
 
-const ok = (result: Record<string, unknown>): ViewerServed => ({ ok: true, result });
+/** An ok reply to the viewer method named as M, checked against its declared result; every call names M. */
+const ok = <M extends ViewerRequest['method'] = never>(result: NoInfer<MethodResult<M>>): ViewerServed => ({
+  ok: true,
+  result,
+});
 
 function failure(code: ErrorCode, message: string): { ok: false; error: { code: ErrorCode; message: string } } {
   return { ok: false, error: { code, message } };

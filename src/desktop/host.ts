@@ -36,6 +36,8 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
+import type { Method } from './protocol/intents';
+import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
 import { MAX_FRAME_BYTES } from './protocol/version';
 import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
@@ -81,7 +83,7 @@ export const MODEL_CHECK_MS = 5000;
 type ErrorBody = { code: ErrorCode; message: string };
 
 /** What a request produced: a result, or an error. `after` runs once the reply is sent (a turn starts then). */
-type Served = { ok: true; result: Record<string, unknown>; after?: () => void } | { ok: false; error: ErrorBody };
+type Served = { ok: true; result: MethodResult<Method>; after?: () => void } | { ok: false; error: ErrorBody };
 
 /** One turn in flight: its id, the signal that interrupts it, and the promise that settles when it has ended. */
 interface RunningTurn {
@@ -112,17 +114,6 @@ interface Live {
   promptCount: number;
   /** The model and context figures the clients have: from the open reply or the last status.changed frame. */
   told: ToldStatus;
-}
-
-/**
- * How full the context is, for a client's meter: the tokens the conversation holds as the engine counts them (what
- * the terminal's status bar divides), the window it budgets for the session's model, and the count past which it
- * compacts before the next request.
- */
-export interface ContextFigures {
-  contextUsed: number;
-  contextLimit?: number;
-  contextCompactAt?: number;
 }
 
 type ToldStatus = ContextFigures & { model: string };
@@ -281,7 +272,7 @@ export class SessionHost {
   private async serve(frame: RequestFrame, sender: Sender): Promise<Served> {
     if (frame.method === 'session.open') return this.open(frame.params);
     if (frame.method === 'command.list') {
-      return ok({
+      return ok<'command.list'>({
         commands: COMMAND_DESCRIPTORS.map((d) => ({
           name: d.name,
           aliases: [...d.aliases],
@@ -422,14 +413,14 @@ export class SessionHost {
     // The viewer is linked once the reply is out, which is when the hub starts sending this conversation's frames.
     const linkViewer = () => this.viewer?.follow(session.viewer3d);
     if (params.today)
-      return ok(reply, () => {
+      return ok<'session.open'>(reply, () => {
         linkViewer();
         void this.startBriefing(live);
       });
-    if (!resumed) return ok(reply, linkViewer);
+    if (!resumed) return ok<'session.open'>(reply, linkViewer);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
-    return ok({ ...reply, resumed: true }, () => {
+    return ok<'session.open'>({ ...reply, resumed: true }, () => {
       linkViewer();
       for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
         this.sendReplayed(live, item);
@@ -479,8 +470,13 @@ export class SessionHost {
   }
 
   private snapshot(live: Live): Served {
+    return ok<'session.snapshot'>(this.snapshotOf(live));
+  }
+
+  /** The conversation's status, whether it is held, and the decisions waiting: session.snapshot's result. */
+  private snapshotOf(live: Live): SessionSnapshot {
     const { session } = live;
-    return ok({
+    return {
       sessionId: session.id,
       cwd: session.cwd,
       mode: session.mode,
@@ -493,19 +489,19 @@ export class SessionHost {
       pendingDecisions: this.broker.pending(session.id),
       // 1.4: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
       ...(this.viewer ? { viewer: this.viewer.state() } : {}),
-    });
+    };
   }
 
   private submit(live: Live, input: Input, queue = false): Served {
     if (held(live) && queue) {
       live.queue.push(input);
-      return ok({ queued: true }, () => this.queueChanged(live));
+      return ok<'turn.submit'>({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
     if (live.working.size) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
-    return ok({ turnId: turn.turnId }, () => {
+    return ok<'turn.submit'>({ turnId: turn.turnId }, () => {
       turn.done = this.runTurn(live, turn, input);
     });
   }
@@ -536,11 +532,13 @@ export class SessionHost {
    */
   private recall(live: Live, at?: QueuedName): Served {
     const index = queuedAt(live.queue.map(queueLabel), at);
-    if (index === undefined) return ok({ text: null });
+    if (index === undefined) return ok<'queue.recall'>({ text: null });
     const [input] = live.queue.splice(index, 1);
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
     const text = input.line ?? (input.mentions ? input.text : '');
-    return ok({ text, ...(input.images ? { images: input.images } : {}) }, () => this.queueChanged(live));
+    return ok<'queue.recall'>({ text, ...(input.images ? { images: input.images } : {}) }, () =>
+      this.queueChanged(live),
+    );
   }
 
   private queueChanged(live: Live): void {
@@ -559,7 +557,7 @@ export class SessionHost {
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     const outcome = await runCommand(this.commandHost(live, sender), line);
     this.contextChanged(live);
-    if (outcome === 'ran') return ok({ ran: true });
+    if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
@@ -574,7 +572,7 @@ export class SessionHost {
       text = expanded.text;
     } else text = skillMessage(skill!, args);
     this.startTurn(live, { text, line });
-    return ok({ ran: true, turn: true });
+    return ok<'command.invoke'>({ ran: true, turn: true });
   }
 
   /**
@@ -586,7 +584,7 @@ export class SessionHost {
     if (!prompt) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
     if ('error' in prompt) return failure('invalid', prompt.error);
     this.startTurn(live, { text: prompt.text, line });
-    return ok({ ran: true, turn: true });
+    return ok<'command.invoke'>({ ran: true, turn: true });
   }
 
   /** Settle a waiting prompt with the owner's choice. Only an offered value is accepted; null cancels. */
@@ -597,7 +595,7 @@ export class SessionHost {
     live.prompts.delete(promptId);
     prompt.resolve(value ?? undefined);
     this.emitController(live, undefined, { kind: 'prompt.closed', promptId });
-    return ok({ accepted: true });
+    return ok<'prompt.answer'>({ accepted: true });
   }
 
   private ask(
@@ -754,7 +752,7 @@ export class SessionHost {
     });
     // A cut changes the count. After a refusal nothing changed and this sends nothing, so it need not ask which.
     this.contextChanged(live);
-    if (outcome.ok) return ok({ action: outcome.action, turn: outcome.turn, later: outcome.later });
+    if (outcome.ok) return ok<'session.revise'>({ action: outcome.action, turn: outcome.turn, later: outcome.later });
     // The engine's sentence names the terminal's key; a page has a Stop button.
     if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
     return failure(REFUSAL_CODES[outcome.reason], outcome.message);
@@ -800,11 +798,8 @@ export class SessionHost {
   }
 
   /** What session.snapshot replies, for the hub's session.attach. */
-  snapshotResult(): Record<string, unknown> | undefined {
-    const live = this.live;
-    if (!live) return;
-    const served = this.snapshot(live);
-    return served.ok ? served.result : undefined;
+  snapshotResult(): SessionSnapshot | undefined {
+    return this.live && this.snapshotOf(this.live);
   }
 
   /**
@@ -847,13 +842,13 @@ export class SessionHost {
   /** Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. */
   private interrupt(live: Live): Served {
     const turn = live.turn;
-    if (!turn && !live.working.size) return ok({ interrupted: false });
+    if (!turn && !live.working.size) return ok<'turn.interrupt'>({ interrupted: false });
     for (const stop of live.working.keys()) stop.abort();
     if (turn) {
       turn.controller.abort();
       this.broker.cancelAll(live.session.id);
     }
-    return ok({ interrupted: true });
+    return ok<'turn.interrupt'>({ interrupted: true });
   }
 
   /**
@@ -869,14 +864,15 @@ export class SessionHost {
     session.auto = auto;
     if (auto) session.planMode = false;
     const warning = autoModeWarning(session);
-    return ok({ auto: session.auto, planMode: session.planMode, ...(warning ? { warning } : {}) }, () =>
-      this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: session.planMode, auto: session.auto }),
+    return ok<'session.setAuto'>(
+      { auto: session.auto, planMode: session.planMode, ...(warning ? { warning } : {}) },
+      () => this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: session.planMode, auto: session.auto }),
     );
   }
 
   private decide(sessionId: string, params: { decisionId: string; answer: unknown }): Served {
     const result = this.broker.answer(sessionId, params.decisionId, params.answer);
-    if (result.ok) return ok({ accepted: true });
+    if (result.ok) return ok<'decision.answer'>({ accepted: true });
     return failure(result.code, result.message);
   }
 
@@ -885,7 +881,7 @@ export class SessionHost {
     await flushCapture(live.session.id);
     this.emitController(live, undefined, { kind: 'session.closed', sessionId: live.session.id, outcome: 'closed' });
     this.forget(live);
-    return ok({ closed: true });
+    return ok<'session.close'>({ closed: true });
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
@@ -1233,10 +1229,14 @@ function shared(session: Session, format: ShareFormat): Served {
   if (!session.messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
   const file = conversationFile(session.messages, session, format);
   const refusal = tooLargeToSend(file);
-  return refusal ? failure('tooLarge', refusal) : ok({ ...file });
+  return refusal ? failure('tooLarge', refusal) : ok<'session.share'>({ ...file });
 }
 
-function ok(result: Record<string, unknown>, after?: () => void): Served {
+/**
+ * An ok reply to the method named as M, checked against its declared result (protocol/results.ts). M has no default
+ * to infer from, so every call names its method.
+ */
+function ok<M extends Method = never>(result: NoInfer<MethodResult<M>>, after?: () => void): Served {
   return { ok: true, result, after };
 }
 

@@ -30,6 +30,7 @@ import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
+import type { MethodResult } from './protocol/results';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 
@@ -90,7 +91,7 @@ export interface DataContext {
 }
 
 export type DataResult =
-  | { ok: true; result: Record<string, unknown> }
+  | { ok: true; result: MethodResult<DataMethod> }
   | { ok: false; error: { code: ErrorCode; message: string } };
 
 /**
@@ -121,50 +122,56 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return sessionsInspect(frame.params.sessionId);
     case 'sessions.rename':
       return store.renameSession(frame.params.sessionId, frame.params.title)
-        ? ok({ renamed: true })
+        ? ok<'sessions.rename'>({ renamed: true })
         : failure('notFound', 'No saved conversation has that id.');
     case 'sessions.pin':
       return sessionsPin(frame.params.sessionId, frame.params.pinned);
     case 'sessions.delete':
       return sessionsDelete(ctx, frame.params.sessionIds);
     case 'memory.list':
-      return ok({ memories: memoryList(frame.params) });
+      return ok<'memory.list'>({ memories: memoryList(frame.params) });
     case 'memory.add':
-      return ok({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
+      return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
     case 'memory.edit':
-      return withMemory(frame.params.uid, (r) => ok({ memory: editRecord(r.uid, frame.params.text) }));
+      return withMemory(frame.params.uid, (r) => ok<'memory.edit'>({ memory: editRecord(r.uid, frame.params.text) }));
     case 'memory.forget':
-      return withMemory(frame.params.uid, (r) => ok({ forgotten: forgetRecord(r.uid) }));
+      return withMemory(frame.params.uid, (r) => ok<'memory.forget'>({ forgotten: forgetRecord(r.uid) }));
     case 'memory.restore':
-      return withMemory(frame.params.uid, (r) => ok({ restored: restoreRecord(r.uid) }));
+      return withMemory(frame.params.uid, (r) => ok<'memory.restore'>({ restored: restoreRecord(r.uid) }));
     case 'memory.undo': {
       const done = await runMemoryCommand(ctx.config, ['undo']);
-      return ok({ notice: done.notice?.text ?? done.markdown ?? '' });
+      return ok<'memory.undo'>({ notice: done.notice?.text ?? done.markdown ?? '' });
     }
     case 'memory.history':
-      return withMemory(frame.params.uid, (r) => ok({ memory: r, events: recordHistory(r.uid) }));
+      return withMemory(frame.params.uid, (r) => ok<'memory.history'>({ memory: r, events: recordHistory(r.uid) }));
     case 'memory.people':
-      return ok({ people: entitiesWithCounts() });
+      return ok<'memory.people'>({ people: entitiesWithCounts() });
     case 'memory.profile':
-      return ok({ profile: (frame.params.rebuild ? await rebuildProfile(ctx.config) : storedProfile()) ?? null });
+      return ok<'memory.profile'>({
+        profile: (frame.params.rebuild ? await rebuildProfile(ctx.config) : storedProfile()) ?? null,
+      });
     case 'episodes.list':
-      return ok({ episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20) });
+      return ok<'episodes.list'>({
+        episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20),
+      });
     case 'config.fields':
-      return ok({ fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f, ctx.operator === true)) });
+      return ok<'config.fields'>({
+        fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f, ctx.operator === true)),
+      });
     case 'config.set':
       return configSet(ctx.config, frame.params.key, frame.params.value, ctx.operator === true);
     case 'doctor.run': {
       const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: { isTTY: false } })))();
-      return ok({ checks, markdown: doctorMarkdown(checks) });
+      return ok<'doctor.run'>({ checks, markdown: doctorMarkdown(checks) });
     }
     case 'stats.get': {
       const days = frame.params.days ?? 7;
-      return ok({ days, models: statsByModel(readTelemetry({ days })) });
+      return ok<'stats.get'>({ days, models: statsByModel(readTelemetry({ days })) });
     }
     case 'models.list':
       return modelsList(ctx);
     case 'projects.list':
-      return ok({ projects: listProjects() });
+      return ok<'projects.list'>({ projects: listProjects() });
     case 'projects.clone':
       return projectsClone(frame.params.url, frame.params.name);
     case 'projects.remove':
@@ -172,7 +179,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'files.complete': {
       const cwd = ctx.cwdOf(frame.params.sessionId);
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
-      return ok({ paths: completePaths(mentionPaths(cwd), frame.params.prefix) });
+      return ok<'files.complete'>({ paths: completePaths(mentionPaths(cwd), frame.params.prefix) });
     }
   }
 }
@@ -188,7 +195,7 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
     modeSchema.options.map((mode) => [mode, routeModel(ctx.config, ctx.config.models[mode])]),
   );
   // Only the mark: which catalogue failed, and how, stays on the engine.
-  return ok({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
+  return ok<'models.list'>({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
 }
 
 /**
@@ -216,7 +223,7 @@ function sessionsList(params: { mode?: string; query?: string; limit?: number })
     const at = pinnedAt.get(row.id);
     return at === undefined ? row : { ...row, pinnedAt: at };
   });
-  return ok({ sessions });
+  return ok<'sessions.list'>({ sessions });
 }
 
 /**
@@ -227,7 +234,7 @@ function sessionsPin(id: string, pinned: boolean): DataResult {
   if (!store.hasSession(id) || !store.pinSession(id, pinned)) {
     return failure('notFound', 'No saved conversation has that id.');
   }
-  return ok({ pinned });
+  return ok<'sessions.pin'>({ pinned });
 }
 
 /**
@@ -248,7 +255,7 @@ function sessionsInspect(id: string): DataResult {
   if (!saved) return failure('notFound', 'No saved conversation has that id.');
   const { mode, model, title, cwd, created, updated } = saved;
   const [session] = store.describeSessions([{ id, mode, model, title, cwd, created, updated }]);
-  return ok({ session, ...inspectConversation(saved.messages) });
+  return ok<'sessions.inspect'>({ session, ...inspectConversation(saved.messages) });
 }
 
 /**
@@ -262,12 +269,12 @@ function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
   if (running) return failure('busy', 'That conversation is open. Close it, then delete it.');
   const missing = ids.find((id) => !store.hasSession(id));
   if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
-  return ok({ deleted: store.deleteSessionsById(ids) });
+  return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids) });
 }
 
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
   try {
-    return ok({ project: await cloneProject(url, name) });
+    return ok<'projects.clone'>({ project: await cloneProject(url, name) });
   } catch (e) {
     return failure('invalid', firstLine(e));
   }
@@ -277,7 +284,9 @@ async function projectsRemove(ctx: DataContext, name: string): Promise<DataResul
   const live = new Set((ctx.liveCwds?.() ?? []).map(realOrSelf));
   try {
     const removed = await removeProject(name, (path) => [...live].some((cwd) => isInside(path, cwd)));
-    return removed ? ok({ removed: true }) : failure('notFound', `There is no project called ${name}.`);
+    return removed
+      ? ok<'projects.remove'>({ removed: true })
+      : failure('notFound', `There is no project called ${name}.`);
   } catch (e) {
     const message = firstLine(e);
     return failure(/conversation is open/.test(message) ? 'busy' : 'untrusted', message);
@@ -327,10 +336,14 @@ function configSet(config: Config, key: string, value: TomlScalar, operator: boo
   } catch (e) {
     return failure('invalid', e instanceof Error ? e.message : String(e));
   }
-  return ok({ saved: true, applies: field.applies });
+  return ok<'config.set'>({ saved: true, applies: field.applies });
 }
 
-function ok(result: Record<string, unknown>): DataResult {
+/**
+ * An ok reply to the method named as M, checked against its declared result (protocol/results.ts). M has no default
+ * to infer from, so every call names its method and a reply can't drift from what the pages read.
+ */
+function ok<M extends DataMethod = never>(result: NoInfer<MethodResult<M>>): DataResult {
   return { ok: true, result };
 }
 
