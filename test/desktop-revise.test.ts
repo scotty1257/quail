@@ -113,13 +113,14 @@ function projectDir() {
 /** A chat with three finished turns, followed by `a`. */
 async function threeTurns() {
   const a = client();
-  const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+  const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
+  const { sessionId, generation } = opened as { sessionId: string; generation: string };
   fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
   for (const [k, text] of ['first', 'second', 'third'].entries()) {
     await a.result('turn.submit', { sessionId, text });
     await waitFor(() => a.ended() === k + 1, `turn ${k + 1} to end`);
   }
-  return { a, sessionId };
+  return { a, sessionId, generation };
 }
 
 const savedTexts = (sessionId: string) =>
@@ -202,9 +203,9 @@ describe('turn numbers on the wire', () => {
 
 describe('session.revise', () => {
   it('deletes a message and everything after it, and every client’s transcript matches what is left', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId, generation } = await threeTurns();
     const b = client();
-    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0 });
+    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
     const reply = await a.result('session.revise', { sessionId, action: 'delete', turn: 2 });
     expect(reply).toEqual({ action: 'delete', turn: 2, later: 1 });
     // The page that asked: the reset wipes what it showed, and the replay draws the one turn that is left.
@@ -529,9 +530,9 @@ describe('session.revise when something else is going on', () => {
   });
 
   it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId, generation } = await threeTurns();
     const b = client();
-    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0 });
+    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
     const [first, second] = await Promise.all([
       a.call('session.revise', { sessionId, action: 'delete', turn: 2 }),
       b.call('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, changed' }),

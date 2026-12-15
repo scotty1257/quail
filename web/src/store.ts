@@ -313,6 +313,8 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
 export class Conversations {
   private readonly states = new Map<string, ConversationState>();
   private readonly resetCounts = new Map<string, number>();
+  /** The engine generation each conversation's seq was counted by, from the hub's last open or attach reply. */
+  private readonly generations = new Map<string, string>();
   /** The number of the newest fence sent for each conversation; the answer to an older one says nothing. */
   private readonly fences = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
@@ -361,6 +363,7 @@ export class Conversations {
   async open(params: MethodParams<'session.open'>): Promise<string> {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
+    this.noteGeneration(sessionId, result);
     const known = this.states.get(sessionId);
     const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) };
     this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
@@ -376,7 +379,11 @@ export class Conversations {
     this.follow(sessionId);
     this.attached(
       sessionId,
-      await this.connection.request('session.attach', { sessionId, afterSeq: this.lastSeq(sessionId) }),
+      await this.connection.request('session.attach', {
+        sessionId,
+        afterSeq: this.lastSeq(sessionId),
+        ...this.generationOf(sessionId),
+      }),
     );
   }
 
@@ -387,6 +394,7 @@ export class Conversations {
   private follow(sessionId: string): void {
     this.connection.follow(sessionId, {
       lastSeq: () => this.lastSeq(sessionId),
+      generation: () => this.generations.get(sessionId),
       attached: (result) => this.attached(sessionId, result),
     });
   }
@@ -395,7 +403,17 @@ export class Conversations {
     return this.states.get(sessionId)?.lastSeq ?? 0;
   }
 
+  private generationOf(sessionId: string): { generation?: string } {
+    const generation = this.generations.get(sessionId);
+    return generation === undefined ? {} : { generation };
+  }
+
+  private noteGeneration(sessionId: string, result: Record<string, unknown>): void {
+    if (typeof result.generation === 'string') this.generations.set(sessionId, result.generation);
+  }
+
   private attached(sessionId: string, result: Record<string, unknown>): void {
+    this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);

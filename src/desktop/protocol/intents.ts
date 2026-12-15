@@ -91,9 +91,15 @@ export const methodSchemas = {
   /**
    * Hub (1.1): follow a conversation the hub is running, from the frame after `afterSeq`. The reply is a snapshot;
    * the missed frames follow it, or, when the hub no longer holds them, `reset: true` and a replay of the saved
-   * conversation.
+   * conversation. `generation` is the engine's id from the reply that gave the client its seq (every open or attach
+   * reply carries one): a client whose seq came from another engine (the conversation was closed and reopened)
+   * is always reset, whatever the numbers say. A client that sends none after frame 0 is reset too.
    */
-  'session.attach': z.strictObject({ sessionId, afterSeq: z.number().int().nonnegative() }),
+  'session.attach': z.strictObject({
+    sessionId,
+    afterSeq: z.number().int().nonnegative(),
+    generation: z.string().min(1).optional(),
+  }),
   /** Hub (1.1): the conversations running in the hub now. */
   'session.live': z.strictObject({}),
   /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */

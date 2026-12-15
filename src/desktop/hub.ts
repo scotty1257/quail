@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import type { Config } from '../config';
 import * as store from '../store/db';
@@ -93,6 +94,8 @@ interface Conversation {
    * and so make a client that missed nothing look as if it missed something.
    */
   keptFrom: number;
+  /** Names this engine: a conversation reopened after a close or restart numbers its frames from 1 under a new one. */
+  generation: string;
   idleTimer?: NodeJS.Timeout;
 }
 
@@ -393,7 +396,13 @@ export class SessionHub {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
             const sessionId = frame.result.sessionId;
-            conversation = { host, clients: new Set([opener]), buffer: [], keptFrom: host.currentSeq() + 1 };
+            conversation = {
+              host,
+              clients: new Set([opener]),
+              buffer: [],
+              keptFrom: host.currentSeq() + 1,
+              generation: randomUUID(),
+            };
             this.conversations.set(sessionId, conversation);
             opener.following.add(sessionId);
           }
@@ -409,11 +418,15 @@ export class SessionHub {
     const target = this.inFlight.get(frame.requestId);
     if (!target) return;
     this.inFlight.delete(frame.requestId);
-    send(target.client, { ...frame, requestId: target.requestId });
+    // The client keeps the generation beside its seq, so a later attach can tell an engine it followed from another.
+    const sessionId = frame.ok ? frame.result.sessionId : undefined;
+    const generation = typeof sessionId === 'string' ? this.conversations.get(sessionId)?.generation : undefined;
+    const told = frame.ok && generation !== undefined ? { ...frame, result: { ...frame.result, generation } } : frame;
+    send(target.client, { ...told, requestId: target.requestId } as Frame);
   }
 
   private async attachTo(client: Client, frame: Extract<RequestFrame, { method: 'session.attach' }>): Promise<void> {
-    const { sessionId, afterSeq } = frame.params;
+    const { sessionId, afterSeq, generation } = frame.params;
     await this.closing.get(sessionId);
     let conversation = this.conversations.get(sessionId);
     let reopened = false;
@@ -441,7 +454,10 @@ export class SessionHub {
     // The client has every frame it needs when the buffer still starts at or before the first one it missed.
     // A client ahead of the host followed an earlier engine (a restart or an idle close renumbered from 1): its seqs
     // mean nothing here, so it starts again from the saved conversation.
-    const reset = reopened || afterSeq + 1 < oldest || afterSeq > conversation.host.currentSeq();
+    // A seq means something only against the engine it was counted by. A client that names none is reset unless it
+    // has seen nothing (afterSeq 0): failing closed costs a replay, never a wrong transcript.
+    const otherEngine = generation === undefined ? afterSeq > 0 : generation !== conversation.generation;
+    const reset = reopened || otherEngine || afterSeq + 1 < oldest || afterSeq > conversation.host.currentSeq();
     conversation.clients.add(client);
     client.following.add(sessionId);
     clearTimeout(conversation.idleTimer);
@@ -450,7 +466,11 @@ export class SessionHub {
       kind: 'reply',
       requestId: frame.requestId,
       ok: true,
-      result: (reset ? { ...snapshot, reset: true } : snapshot) satisfies MethodResult<'session.attach'>,
+      result: {
+        ...snapshot,
+        ...(reset ? { reset: true } : {}),
+        generation: conversation.generation,
+      } satisfies MethodResult<'session.attach'>,
     });
     // A reopened conversation's buffer holds its whole replay from seq 1. Otherwise a client that missed more than
     // the buffer gets the saved conversation instead; a turn still streaming shows the rest of its text as it comes.

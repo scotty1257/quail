@@ -131,7 +131,8 @@ describe('the session hub', () => {
 
     fake.script = [slowReply()];
     const a = client();
-    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
+    const { sessionId, generation } = opened as { sessionId: string; generation: string };
     await a.result('turn.submit', { sessionId, text: 'count' });
     await waitFor(() => a.events().find((f) => f.event?.type === 'text'), 'the first streamed text');
     a.conn.detach();
@@ -140,7 +141,7 @@ describe('the session hub', () => {
 
     const b = client();
     await new Promise((r) => setTimeout(r, 40));
-    const attached = await b.result('session.attach', { sessionId, afterSeq: lastSeen });
+    const attached = await b.result('session.attach', { sessionId, afterSeq: lastSeen, generation });
     expect(attached.reset).toBeUndefined();
     await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end for the new client');
     expect(b.events()[0].seq).toBe(lastSeen + 1);
@@ -152,13 +153,14 @@ describe('the session hub', () => {
     const cwd = projectDir();
     scriptApprovalTurn(cwd);
     const a = client();
-    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    const opened = await a.result('session.open', { cwd, mode: 'code' });
+    const { sessionId, generation } = opened as { sessionId: string; generation: string };
     await a.result('turn.submit', { sessionId, text: 'edit it' });
     const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
     a.conn.detach();
 
     const b = client();
-    const snap = await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0 });
+    const snap = await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0, generation });
     expect(snap.pendingDecisions).toEqual([asked.decisionId]);
     expect((await b.call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' })).ok).toBe(true);
     await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end');

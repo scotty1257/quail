@@ -51,8 +51,14 @@ export interface ConnectionOptions {
 export interface Follower {
   /** The last seq this client has folded for the conversation. */
   lastSeq(): number;
+  /** The engine generation the hub named in the reply that gave that seq; sent back so a reopened engine resets us. */
+  generation?(): string | undefined;
   /** The attach reply: a snapshot, with `reset: true` when the frames that follow are a replay to fold from empty. */
   attached(result: Record<string, unknown>): void;
+}
+
+function generationParam(generation: string | undefined): { generation?: string } {
+  return generation === undefined ? {} : { generation };
 }
 
 const FIRST_RETRY_MS = 1000;
@@ -293,7 +299,11 @@ export class Connection {
     this.setState('ready');
     for (const text of this.queued.splice(0)) this.socket?.send(text);
     for (const [sessionId, follower] of this.followers) {
-      this.request('session.attach', { sessionId, afterSeq: follower.lastSeq() }).then(
+      this.request('session.attach', {
+        sessionId,
+        afterSeq: follower.lastSeq(),
+        ...generationParam(follower.generation?.()),
+      }).then(
         (result) => follower.attached(result),
         () => this.followers.delete(sessionId),
       );

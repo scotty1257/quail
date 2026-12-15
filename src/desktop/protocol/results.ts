@@ -49,14 +49,14 @@ export type SessionSnapshot = SessionStatus & {
 type NoSnapshot = { [K in keyof SessionSnapshot]?: undefined };
 
 /** session.attach: the snapshot, with `reset` when the frames that follow are a replay to fold from empty. */
-export type AttachResult = (SessionSnapshot | NoSnapshot) & { reset?: true };
+export type AttachResult = (SessionSnapshot | NoSnapshot) & { reset?: true; generation?: string };
 
 /**
  * session.open: the status and when to notify, with `resumed` when the saved conversation follows as frames. The hub
  * answers an open of a conversation it is already running with its attach reply instead.
  */
 export type OpenResult =
-  | (SessionStatus & { notify: { on: boolean; afterSeconds: number }; resumed?: boolean })
+  | (SessionStatus & { notify: { on: boolean; afterSeconds: number }; resumed?: boolean; generation?: string })
   | AttachResult;
 
 /** A running conversation, as session.live lists it. */
