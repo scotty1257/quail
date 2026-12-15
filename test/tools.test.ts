@@ -30,6 +30,23 @@ describe('calculate', () => {
   });
 });
 
+describe('calculate: commas', () => {
+  it('keeps function arguments apart whatever their width', () => {
+    expect(evaluate('max(100,200)')).toBe(200);
+    expect(evaluate('min(500,750)')).toBe(500);
+    expect(evaluate('hypot(300,400)')).toBe(500);
+    expect(evaluate('round(1234.5,1)')).toBe(1234.5);
+    expect(evaluate('log(8,2)')).toBeCloseTo(3, 10);
+  });
+
+  it('still reads thousands separators outside a call', () => {
+    expect(evaluate('1,200 * 2')).toBe(2400);
+    expect(evaluate('max(1,200 + 5, 3)')).toBe(205);
+    expect(evaluate('1,234,567.5 + 1')).toBe(1234568.5);
+    expect(evaluate('2 * (1,200)')).toBe(2400);
+  });
+});
+
 describe('duckduckgo', () => {
   const html = `
     <a rel="nofollow" href="https://example.com/a" class='result-link'>Example &amp; <b>A</b></a>

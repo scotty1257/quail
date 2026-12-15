@@ -33,12 +33,11 @@ const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 
  * Supports + - * / % ^ (or **), parentheses, unary minus, postfix ! and the functions/constants above.
  */
 export function evaluate(expr: string): number {
-  const src = expr
-    .replace(/×/g, '*')
-    .replace(/÷/g, '/')
-    .replace(/−/g, '-')
-    .replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  const src = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   let i = 0;
+  // Whether a comma here separates function arguments. Thousands separators ("1,200") are only read outside a call's
+  // own argument list, so max(100,200) stays two numbers.
+  let inArgs = false;
   const peek = () => {
     while (src[i] === ' ' || src[i] === '\t') i++;
     return src[i];
@@ -102,9 +101,17 @@ export function evaluate(expr: string): number {
     const c = peek();
     if (c === '(') {
       i++;
+      const outer = inArgs;
+      inArgs = false;
       const v = expression();
+      inArgs = outer;
       if (!eat(')')) fail('Expected ")"');
       return v;
+    }
+    const grouped = inArgs ? null : src.slice(i).match(/^\d{1,3}(?:,\d{3})+(?!\d)(\.\d*)?(e[+-]?\d+)?/i);
+    if (grouped) {
+      i += grouped[0].length;
+      return Number(grouped[0].replace(/,/g, ''));
     }
     const num = src.slice(i).match(/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i);
     if (num) {
@@ -121,8 +128,11 @@ export function evaluate(expr: string): number {
       if (!eat('(')) fail(`Expected "(" after ${name}`);
       const args: number[] = [];
       if (!eat(')')) {
+        const outer = inArgs;
+        inArgs = true;
         do args.push(expression());
         while (eat(','));
+        inArgs = outer;
         if (!eat(')')) fail('Expected ")"');
       }
       return fn(...args);
