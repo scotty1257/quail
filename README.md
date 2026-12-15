@@ -724,8 +724,11 @@ tokens). Type to filter: `local`, `remote`, `free` or a lab name (`qwen`, `anthr
 
 **Images.** A model sees images when its folder also holds its vision projector (`mmproj-….gguf`, from the model's
 Hugging Face repo, or `quail pull --vision`): llama-server loads it with the model. Restart llama-server after adding
-one. `@shot.png` in a prompt attaches the image, in the interactive prompt and with `quail -p`; a bare image path is
-left as text for the tools. An image that looks like a secret (outside the project, or under a secret-looking path)
+one. `@shot.png` in a prompt attaches the image, in the interactive prompt, with `quail -p` and in quail web and the
+desktop app. In the terminal a bare image path (a dragged-in file or a pasted path) attaches too; elsewhere it is left
+as text for the tools. A message with an image for a model that can't see images isn't sent: quail says why, and
+`quail -p` exits 1. Only what you type is read for `@` mentions and image paths: text piped into `quail ask` and
+`quail today`'s briefing never are. An image that looks like a secret (outside the project, or under a secret-looking path)
 counts as reading one, as an attached file does, so later network calls ask first. `quail
 doctor` marks the models that can see images.
 
