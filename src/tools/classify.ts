@@ -158,12 +158,12 @@ const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--na
  * The subcommand of a git command and the words after it, skipping git's global options. The DANGEROUS patterns need
  * the subcommand right after `git`, so `git --no-pager push` slipped past them; this reads the words instead.
  */
-function gitSubcommand(argv: string[]): { subcommand: string; args: string[] } | undefined {
+function gitSubcommand(argv: string[]): { globals: string[]; subcommand: string; args: string[] } | undefined {
   if (argv[0] !== 'git') return;
   let i = 1;
   while (i < argv.length && argv[i].startsWith('-')) i += GIT_VALUE_OPTIONS.has(argv[i]) ? 2 : 1;
   if (i >= argv.length) return;
-  return { subcommand: argv[i], args: argv.slice(i + 1) };
+  return { globals: argv.slice(1, i), subcommand: argv[i], args: argv.slice(i + 1) };
 }
 
 /** `git checkout` options that take their value in the next word: `-b x` names a new branch, so `x` is not a path. */
@@ -183,18 +183,55 @@ function positionalWords(args: string[], valueOptions: Set<string>): string[] {
 /** A word that names a file rather than a branch: `./a`, `../a`, or one ending in an extension (`src/a.ts`). */
 const looksLikePath = (word: string) => /^\.\.?\//.test(word) || /\.[A-Za-z0-9]{1,8}$/.test(word);
 
+/** A version tag (`v1.2.0`, `2.0.1-rc.1`), which ends like a file name but is what you check out to look at it. */
+const VERSION_TAG = /^v?\d+(\.\d+)+(-[\w.]+)?$/;
+
+/**
+ * Whether `git checkout`'s only word can be a path, whose uncommitted edits it would overwrite: a pathspec (`:/`,
+ * `*.ts`), a file or folder that is there (`src`, `Makefile`), or a name that looks like a file, deleted perhaps.
+ * `folder` is where git runs; without one only the look of the word is left to go on.
+ */
+function namesPath(word: string, folder: string | undefined): boolean {
+  if (word.startsWith(':') || /[*?[]/.test(word)) return true;
+  if (folder !== undefined && existsSync(resolve(folder, word))) return true;
+  return looksLikePath(word) && !VERSION_TAG.test(word);
+}
+
 /**
  * Whether `git checkout` throws away uncommitted work: it forces past local changes, or it takes paths (a `--` with a
- * word after it, a `.`, two words, or one that looks like a file). `git checkout main` and `git checkout -b x` only
- * switch or create a branch, so they stay as they are.
+ * word after it, a `.`, two words, or one that names a path, see namesPath). `git checkout main` and
+ * `git checkout -b x` only switch or create a branch, so they stay as they are.
  */
-function checkoutDiscards(args: string[]): boolean {
+function checkoutDiscards(args: string[], folder: string | undefined): boolean {
   // `-p` picks hunks to discard; the rest force past local changes or name every path.
   if (args.some((a) => ['-f', '--force', '-p', '--patch', '.'].includes(a))) return true;
+  if (args.some((a) => a.startsWith('--pathspec-from-file'))) return true;
   const dashes = args.indexOf('--');
   if (dashes !== -1 && dashes < args.length - 1) return true;
   const words = positionalWords(args, CHECKOUT_VALUE_OPTIONS);
-  return words.length > 1 || (words.length === 1 && looksLikePath(words[0]));
+  if (words.length !== 1) return words.length > 1;
+  // The word after `-b` is the new branch, so what is left is where it starts, even if a folder has that name.
+  const createsBranch = args.some((a) => CHECKOUT_VALUE_OPTIONS.has(a));
+  return namesPath(words[0], createsBranch ? undefined : folder);
+}
+
+/**
+ * The folder git's paths are relative to: `cwd`, moved by each `-C` and by `--work-tree`. Null when an option names a
+ * folder quail can't work out (`~`, a variable).
+ */
+function gitFolder(globals: string[], cwd: string): string | null {
+  let folder = cwd;
+  for (let i = 0; i < globals.length; i++) {
+    const [option, attached] = globals[i].split(/=(.*)/s);
+    if (option !== '-C' && option !== '--work-tree') {
+      if (GIT_VALUE_OPTIONS.has(option) && attached === undefined) i++;
+      continue;
+    }
+    const value = attached ?? globals[++i] ?? '';
+    if (/^~|[$`]/.test(value)) return null;
+    folder = resolve(folder, value);
+  }
+  return folder;
 }
 
 /**
@@ -205,10 +242,10 @@ const restoreDiscards = (args: string[]) =>
   !(args.some((a) => a === '--staged' || a === '-S') && !args.some((a) => a === '--worktree' || a === '-W'));
 
 /** Whether a git command is one of the DANGEROUS git subcommands, with the same flags, however its global options sit. */
-function isDestructiveGit(argv: string[]): boolean {
+function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
   const git = gitSubcommand(argv);
   if (!git) return false;
-  const { subcommand, args } = git;
+  const { globals, subcommand, args } = git;
   switch (subcommand) {
     case 'push':
     case 'rebase':
@@ -217,8 +254,12 @@ function isDestructiveGit(argv: string[]): boolean {
       return args.includes('--hard') || args.includes('--merge');
     case 'clean':
       return args.some((a) => /^-\w*f/.test(a) || a === '--force');
-    case 'checkout':
-      return checkoutDiscards(args);
+    case 'checkout': {
+      const folder = cwd === undefined ? undefined : gitFolder(globals, cwd);
+      // A folder quail can't work out: any word could be a file in it.
+      if (folder === null) return positionalWords(args, CHECKOUT_VALUE_OPTIONS).length > 0;
+      return checkoutDiscards(args, folder);
+    }
     case 'restore':
       return restoreDiscards(args);
     case 'stash':
@@ -244,9 +285,9 @@ const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
  * (the same as `rm -rf`, but nothing in its words says `rm`), and `dd` with its files in any order. Reads each
  * command's words, so the regexes stay a backstop.
  */
-function argvDanger(line: ShellLine): string | undefined {
+function argvDanger(line: ShellLine, cwd: string | undefined): string | undefined {
   for (const { argv } of line.commands) {
-    if (isDestructiveGit(argv)) return 'destructive or outward git command';
+    if (isDestructiveGit(argv, cwd)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
     // The `dd\s+if=` pattern needs a word character after `if=` and `if=` first: `dd if=/dev/zero of=x` passed it.
     if (argv[0] === 'dd' && argv.some((a) => /^(if|of)=/.test(a))) return 'system-level command';
@@ -679,7 +720,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     DANGEROUS.find(
       ([pattern]) => !(rmExplained && pattern === RM_FORCED) && texts.some((text) => matchesDanger(pattern, text)),
     )?.[1] ??
-    argvDanger(line) ??
+    argvDanger(line, cwd) ??
     unresolvedDanger(line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
     sensitiveTextReason(cmd) ??
