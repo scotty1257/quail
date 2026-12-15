@@ -107,7 +107,16 @@ interface Live {
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
-  prompts: Map<string, { offered: Set<string>; resolve: (value: string | undefined) => void }>;
+  prompts: Map<
+    string,
+    {
+      offered: Set<string>;
+      resolve: (value: string | undefined) => void;
+      requested: Extract<Controller, { kind: 'prompt.requested' }>;
+    }
+  >;
+  /** The approval.requested frames still waiting for an answer, by decision id, so a replay can show them again. */
+  approvals: Map<string, { turnId: string; requested: Extract<Controller, { kind: 'approval.requested' }> }>;
   /** Prompts asked so far; the next is `p${prompts + 1}`. */
   promptCount: number;
   /** The model and context figures the clients have: from the open reply or the last status.changed frame. */
@@ -385,6 +394,7 @@ export class SessionHost {
       working: new Map(),
       queue: [],
       prompts: new Map(),
+      approvals: new Map(),
       promptCount: 0,
       told: toldStatus(session),
     };
@@ -601,15 +611,16 @@ export class SessionHost {
     live.promptCount += 1;
     const promptId = `p${live.promptCount}`;
     return new Promise((resolve) => {
-      live.prompts.set(promptId, { offered: new Set(p.items.map((i) => i.value)), resolve });
-      this.emitController(live, undefined, {
-        kind: 'prompt.requested',
+      const requested = {
+        kind: 'prompt.requested' as const,
         promptId,
         type: p.type,
         title: p.title,
         ...optional({ body: p.body, patch: p.patch }),
         items: p.items.map((i) => ({ label: i.label, value: i.value, ...optional({ hint: i.hint }) })),
-      });
+      };
+      live.prompts.set(promptId, { offered: new Set(p.items.map((i) => i.value)), resolve, requested });
+      this.emitController(live, undefined, requested);
     });
   }
 
@@ -808,9 +819,16 @@ export class SessionHost {
     const { session } = live;
     // The replay ends with the last turn's turn.ended: a command still holding the conversation says so after it.
     const holding = live.working.size ? [{ body: { controller: statusFrame(session, true) } }] : [];
+    // Decisions still waiting come last: a page that starts over from this replay has nothing else to draw their
+    // cards from, and the turn would wait on the owner for ever. Answered ones are gone from both maps.
+    const waiting = [
+      ...[...live.approvals.values()].map((a) => ({ turnId: a.turnId, body: { controller: a.requested } })),
+      ...[...live.prompts.values()].map((p) => ({ body: { controller: p.requested } })),
+    ];
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
       ...replayFrames(session.messages, session.tools, session.compactedTurns),
       ...holding,
+      ...waiting,
     ];
     const bodies = replayed.slice(-live.seq || undefined);
     const first = live.seq - bodies.length + 1;
@@ -954,8 +972,8 @@ export class SessionHost {
     const { turnId } = turn;
     const choices = acceptedAnswers(req);
     const { decisionId, answer } = this.broker.open({ sessionId: live.session.id, turnId, offered: choices });
-    this.emitController(live, turnId, {
-      kind: 'approval.requested',
+    const requested = {
+      kind: 'approval.requested' as const,
       decisionId,
       tool: req.tool.name,
       label: req.label,
@@ -963,8 +981,11 @@ export class SessionHost {
       ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
       ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
       choices,
-    });
+    };
+    live.approvals.set(decisionId, { turnId, requested });
+    this.emitController(live, turnId, requested);
     const settled = await answer;
+    live.approvals.delete(decisionId);
     this.emitController(live, turnId, { kind: 'approval.answered', decisionId, answer: settled });
     return settled;
   }
