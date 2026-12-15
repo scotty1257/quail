@@ -2,9 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { attachImageMentions, imageMentions, noVisionNotice } from '../src/attachments';
+import { userTaint } from '../src/agent/egress';
+import { attachImageMentions, imageMentions, noVisionNotice, stripContext } from '../src/attachments';
 import type { Rules } from '../src/settings';
 import { attachmentChips, mentionCandidates, prepareMessage } from '../src/ui/mentions';
+import { tempDir } from './helpers';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
 
@@ -106,5 +108,62 @@ describe('@image mentions for quail -p', () => {
     expect(r.images).toEqual([]);
     expect(r.text).toContain('@shot.png');
     expect(r.text).toContain('<skipped path="shot.png">a deny rule in your permissions covers it</skipped>');
+  });
+});
+
+describe('only what the owner typed is scanned for images (#230)', () => {
+  const rules = (outside: string): Rules => ({ ...noRules, deny: [`read_file(${outside}/**)`] });
+
+  function folders() {
+    const outside = tempDir('private');
+    writeFileSync(join(outside, 'passport.png'), 'private');
+    return { outside, cwd: tempDir('project') };
+  }
+
+  it('leaves an attached file as written when it names an image', () => {
+    const { outside, cwd } = folders();
+    writeFileSync(join(cwd, 'page.json'), `{ "icon": "${join(outside, 'passport.png')}" }\n`);
+    const got = prepareMessage('check @page.json', undefined, cwd, noRules);
+    expect(got.images).toBeUndefined();
+    expect(got.text).toContain(`{ "icon": "${join(outside, 'passport.png')}" }`);
+    expect(got.display).toBe('check @page.json  📄 page.json');
+  });
+
+  it('leaves a folder listing as written', () => {
+    const { cwd } = folders();
+    mkdirSync(join(cwd, 'art'));
+    writeFileSync(join(cwd, 'art', 'logo.png'), 'x');
+    writeFileSync(join(cwd, 'logo.png'), 'y');
+    const got = prepareMessage('list @art', undefined, cwd, noRules);
+    expect(got.images).toBeUndefined();
+    expect(got.text).toContain('<directory path="art">\nlogo.png\n</directory>');
+  });
+
+  it('attaches a typed image and a mentioned one beside a file', () => {
+    const { cwd } = folders();
+    writeFileSync(join(cwd, 'a.txt'), 'see b.png');
+    writeFileSync(join(cwd, 'b.png'), 'b');
+    writeFileSync(join(cwd, 'shot.png'), 'shot');
+    const got = prepareMessage('compare @shot.png with @a.txt', undefined, cwd, noRules);
+    expect(got.images).toEqual([Buffer.from('shot').toString('base64')]);
+    expect(got.text).toContain('compare [image: shot.png] with @a.txt');
+    expect(got.text).toContain('<file path="a.txt">\nsee b.png\n</file>');
+  });
+
+  it.each(['typed', 'mentioned'])('skips a %s image a deny rule covers, saying so', (how) => {
+    const { outside, cwd } = folders();
+    const path = `${how === 'mentioned' ? '@' : ''}${join(outside, 'passport.png')}`;
+    const got = prepareMessage(`what is ${path}`, undefined, cwd, rules(outside));
+    expect(got.images).toBeUndefined();
+    expect(got.text).toContain(`what is ${path}`);
+    expect(got.text).toContain('a deny rule in your permissions covers it</skipped>');
+    expect(stripContext(got.text)).toBe(`what is ${path}`);
+  });
+
+  it('says where an image from outside the project came from, so the egress guard sees it', () => {
+    const { outside, cwd } = folders();
+    const got = prepareMessage(`what is ${join(outside, 'passport.png')}`, undefined, cwd, noRules);
+    expect(got.images).toHaveLength(1);
+    expect(userTaint(got.text, cwd)).toContain('outside the project');
   });
 });

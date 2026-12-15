@@ -1,5 +1,5 @@
 import type { Session } from '../agent/session';
-import { expandMentions, extractImages, noVisionNotice, stripContext } from '../attachments';
+import { expandMentions, extractImages, noVisionNotice, stripContext, withSkipped } from '../attachments';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
 import type { Rules } from '../settings';
@@ -25,11 +25,13 @@ export function attachmentChips(files: string[], images: string[]): string {
  */
 export function prepareMessage(value: string, typed: string | undefined, cwd: string, rules: Rules): PreparedMessage {
   const mentions = expandMentions(value, cwd, rules);
-  const att = extractImages(mentions.text, cwd);
-  const shown = mentions.files.length || att.images.length ? stripContext(att.text) : typed;
+  // Images come from what was typed alone: the file contents expandMentions appended go to the model as they are.
+  const att = extractImages(value, cwd, rules);
+  const text = withSkipped(att.text + mentions.text.slice(value.length), att.skipped);
+  const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
-  return { text: att.text, display, images: att.images.length ? att.images : undefined };
+  return { text, display, images: att.images.length ? att.images : undefined };
 }
 
 /**

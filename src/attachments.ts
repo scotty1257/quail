@@ -9,14 +9,26 @@ import { decide, type Rules, readBlocked } from './settings';
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 /** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
 const TRAILING_PUNCT = /[,.;:!?)]+$/;
+/** Why a mention or a typed image path a deny rule covers is left out. */
+const DENIED = 'a deny rule in your permissions covers it';
 
 /**
  * Find image paths in a message (typed, pasted, or dragged into the terminal — which
  * escapes spaces as "\ " or wraps the path in quotes) and turn them into attachments.
+ *
+ * `text` is only ever what the owner typed or pasted: run over attached file contents, a file that merely named an
+ * image (`"icon": "/somewhere/passport.png"`) sent it to the model (#230). A read deny rule wins here as it does for
+ * @file mentions, with a note in `skipped`. The marker left in the text is the path from `cwd`, so the egress guard
+ * (userTaint) can tell an image from outside the project; `names` are the file names, for the transcript's chips.
  */
-export function extractImages(text: string, cwd: string): { text: string; images: string[]; names: string[] } {
+export function extractImages(
+  text: string,
+  cwd: string,
+  rules: Rules,
+): { text: string; images: string[]; names: string[]; skipped: string[] } {
   const images: string[] = [];
   const names: string[] = [];
+  const skipped = new Set<string>();
   const candidates = /'([^']+)'|"([^"]+)"|((?:[^\s\\]|\\ )+)/g;
   let out = text;
   for (const m of text.matchAll(candidates)) {
@@ -28,14 +40,27 @@ export function extractImages(text: string, cwd: string): { text: string; images
     const punct = raw.match(TRAILING_PUNCT)?.[0] ?? '';
     try {
       if (!existsSync(p) || statSync(p).size > 20_000_000) continue;
+      const rel = relative(cwd, p);
+      if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
+        skipped.add(skippedNote(rel, DENIED));
+        continue;
+      }
       images.push(readFileSync(p).toString('base64'));
       names.push(basename(p));
-      out = out.replace(m[0], `[image: ${basename(p)}]${punct}`);
+      out = out.replace(m[0], `[image: ${rel}]${punct}`);
     } catch {
       // Unreadable: leave the path in the text as typed.
     }
   }
-  return { text: out, images, names };
+  return { text: out, images, names, skipped: [...skipped] };
+}
+
+/** `message` with notes about what wasn't attached, in the <attached_files> block it already ends with or a new one. */
+export function withSkipped(message: string, notes: string[]): string {
+  if (!notes.length) return message;
+  const close = '\n</attached_files>';
+  if (message.endsWith(close)) return `${message.slice(0, -close.length)}\n${notes.join('\n')}${close}`;
+  return `${message}\n\n<attached_files>\n${notes.join('\n')}\n</attached_files>`;
 }
 
 /** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
@@ -64,7 +89,7 @@ export function attachImageMentions(text: string, cwd: string, rules: Rules): { 
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
     if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
-      skipped.push(skippedNote(rel, 'a deny rule in your permissions covers it'));
+      skipped.push(skippedNote(rel, DENIED));
       continue;
     }
     try {
@@ -79,8 +104,7 @@ export function attachImageMentions(text: string, cwd: string, rules: Rules): { 
       skipped.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
     }
   }
-  if (skipped.length) out = `${out}\n\n<attached_files>\n${skipped.join('\n')}\n</attached_files>`;
-  return { text: out, images };
+  return { text: withSkipped(out, skipped), images };
 }
 
 /** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
@@ -119,7 +143,7 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
       continue;
     }
     if (decide(rules, info.isDirectory() ? 'list_dir' : 'read_file', { path: p }, cwd) === 'deny') {
-      blocks.push(skippedNote(rel, 'a deny rule in your permissions covers it'));
+      blocks.push(skippedNote(rel, DENIED));
       continue;
     }
     const cap = Math.min(30_000, budget);
@@ -140,8 +164,7 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
     blocks.push(block.text);
     files.push(rel);
   }
-  if (!blocks.length) return { text, files };
-  return { text: `${text}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>`, files };
+  return { text: withSkipped(text, blocks), files };
 }
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */

@@ -34,24 +34,24 @@ describe('attachments', () => {
   it('finds image paths, including escaped spaces', () => {
     const dir = mkdtempSync(join(tmpdir(), 'img-'));
     writeFileSync(join(dir, 'My Shot.png'), Buffer.from([0x89, 0x50]));
-    const r = extractImages(`what is this ${join(dir, 'My\\ Shot.png')} ?`, dir);
+    const r = extractImages(`what is this ${join(dir, 'My\\ Shot.png')} ?`, dir, { allow: [], ask: [], deny: [] });
     expect(r.images).toHaveLength(1);
     expect(r.text).toBe('what is this [image: My Shot.png] ?');
   });
   it('ignores missing files', () => {
-    expect(extractImages('see nope.png', '/tmp').images).toHaveLength(0);
+    expect(extractImages('see nope.png', '/tmp', { allow: [], ask: [], deny: [] }).images).toHaveLength(0);
   });
   it('attaches an image whose path is followed by punctuation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'img-'));
     writeFileSync(join(dir, 'shot.png'), Buffer.from([0x89, 0x50]));
-    expect(extractImages('see shot.png.', dir).names).toEqual(['shot.png']);
-    expect(extractImages('look at shot.png, then', dir).names).toEqual(['shot.png']);
-    expect(extractImages('see @shot.png.', dir).names).toEqual(['shot.png']);
+    expect(extractImages('see shot.png.', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
+    expect(extractImages('look at shot.png, then', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
+    expect(extractImages('see @shot.png.', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
   });
   it('does not treat notes.png.txt as an image', () => {
     const dir = mkdtempSync(join(tmpdir(), 'img-'));
     writeFileSync(join(dir, 'notes.png.txt'), 'text');
-    expect(extractImages('see notes.png.txt', dir).images).toHaveLength(0);
+    expect(extractImages('see notes.png.txt', dir, { allow: [], ask: [], deny: [] }).images).toHaveLength(0);
   });
   it('strips injected web context', () => {
     expect(stripContext('<web_results query="x">\nstuff\n</web_results>\nUse these sources.\n\nreal question')).toBe(
