@@ -927,7 +927,10 @@ export class Checkpoints {
       maxBuffer: 50_000_000,
       env: shadowGitEnv(),
     });
-    return ls.error !== undefined || ls.status !== 0 || ls.stdout === '';
+    // Not being in a repository means nothing is tracked. Any other failure (a timeout, a full buffer, a broken
+    // repository) is unknown, and unknown reads as tracked: auto mode then asks instead of deleting.
+    if (ls.error === undefined && ls.status !== 0 && /not a git repository/.test(ls.stderr)) return true;
+    return ls.error === undefined && ls.status === 0 && ls.stdout === '';
   }
 
   /**
@@ -1246,6 +1249,7 @@ export class Checkpoints {
       else await this.restoreExcept(cp, keep, before);
     } catch (e) {
       if (e instanceof RestoreError) throw e;
+      this.restoreModes(modes); // the files git did write back keep their permissions too
       throw await this.partialFailure(cp, targets, before, e);
     }
     this.restoreModes(modes);

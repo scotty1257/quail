@@ -114,4 +114,14 @@ describe('rewind of a committed file under a build folder (#248)', () => {
     expect(cps.canRestore([join(proj, 'build')])).toBe(false);
     rmSync(join(proj, 'dist'), { recursive: true });
   });
+
+  it('asks when git cannot say whether a build folder is tracked', async () => {
+    const proj = tempDir('proj');
+    mkdirSync(join(proj, 'build'));
+    writeFileSync(join(proj, 'build', 'release.sh'), 'echo release\n');
+    writeFileSync(join(proj, '.git'), 'not a gitfile\n'); // git fails on it, and not with "not a git repository"
+    const cps = new Checkpoints(proj);
+    await cps.snapshot('turn', 0);
+    expect(cps.canRestore([join(proj, 'build')])).toBe(false);
+  });
 });
