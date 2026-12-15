@@ -80,7 +80,7 @@ describe('a model reload caused by another program', () => {
     fake.script = [list, { content: 'done', loadMs: 9000 }];
     expect(reloadNotices(await turn(s))).toEqual([]);
     // The notice is for the user only: the conversation the model sees never mentions it.
-    expect(JSON.stringify(s.messages)).not.toContain('reloaded mid-turn');
+    expect(JSON.stringify(s.conversation.view.messages)).not.toContain('reloaded mid-turn');
   });
 
   it("doesn't ask Ollama on the turn's first request", async () => {

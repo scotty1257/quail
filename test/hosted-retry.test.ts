@@ -47,7 +47,7 @@ describe('a hosted provider that is busy', () => {
     const evs = await run(s, 'hi');
     expect(hosted.requests).toHaveLength(2);
     expect(evs.some((e) => e.type === 'notice' && /busy.*trying again/i.test(e.text))).toBe(true);
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
   });
 
   it('is asked once more after a 503, and a second failure ends the turn with why', async () => {

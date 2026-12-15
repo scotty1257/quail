@@ -44,7 +44,7 @@ export async function runSubagent(
       if (WRITE_TOOLS.has(ev.name) && !ev.result.isError) edited = true;
     }
   }
-  const last = [...child.messages]
+  const last = [...child.conversation.view.messages]
     .reverse()
     .find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))
     ?.content.trim();

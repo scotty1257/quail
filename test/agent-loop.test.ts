@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compactNotice } from '../src/agent/compaction';
+import { Conversation } from '../src/agent/conversation';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama, renderFake } from './fake-ollama';
@@ -98,7 +99,9 @@ describe('repeated-call guard', () => {
     const evs = await collect(s.run('run the tests', { signal: sig(), approve: yes }));
     expect(ends(evs, 'run_command')).toHaveLength(2);
     expect(notices(evs)).toContain('Stopped a repeated run_command call');
-    expect(s.messages.filter((m) => m.role === 'tool').at(-1)?.content).toMatch(/already made this exact call/);
+    expect(s.conversation.view.messages.filter((m) => m.role === 'tool').at(-1)?.content).toMatch(
+      /already made this exact call/,
+    );
   });
 
   it('stops two successful calls that alternate forever (an identical write, then the tests)', async () => {
@@ -132,7 +135,7 @@ describe("tool calls named after another harness's tools", () => {
     fake.script = [call('bash', { command: 'echo hi' }), { content: 'done' }];
     const evs = await collect(s.run('say hi', { signal: sig(), approve: yes }));
     expect(ends(evs, 'run_command')).toHaveLength(1);
-    const result = s.messages.find((m) => m.role === 'tool');
+    const result = s.conversation.view.messages.find((m) => m.role === 'tool');
     expect(result?.content).toMatch(/^\(ran as run_command\)\nhi/);
     expect(result?.tool_name).toBe('bash');
   });
@@ -183,8 +186,8 @@ describe('escalating to a heavy model with a smaller context', () => {
 
   it('compacts on the small model first when the conversation would overflow the heavy one', async () => {
     const s = await session('code', { ...windows, escalateAfter: 2 });
-    s.messages = history(12);
-    expect(promptTokens({ messages: s.messages })).toBeGreaterThan(s.budgetFor('big'));
+    s.conversation = Conversation.load({ messages: history(12) });
+    expect(promptTokens({ messages: [...s.conversation.view.messages] })).toBeGreaterThan(s.budgetFor('big'));
     fake.responder = (r) => (isSummary(r) ? { content: summary } : undefined);
     fake.script = [...failing, { content: 'done' }];
     const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
@@ -203,7 +206,7 @@ describe('escalating to a heavy model with a smaller context', () => {
 
   it('escalates without compacting when the conversation already fits', async () => {
     const s = await session('code', { ...windows, escalateAfter: 2 });
-    s.messages = history(1);
+    s.conversation = Conversation.load({ messages: history(1) });
     fake.script = [...failing, { content: 'done' }];
     const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
     expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
@@ -216,7 +219,7 @@ describe('escalating to a heavy model with a smaller context', () => {
 
   it('stays on the small model, and says why, when the summary does not finish', async () => {
     const s = await session('code', { ...windows, escalateAfter: 2 });
-    s.messages = history(12);
+    s.conversation = Conversation.load({ messages: history(12) });
     fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
     fake.script = [...failing, { content: 'done' }];
     const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
@@ -225,14 +228,14 @@ describe('escalating to a heavy model with a smaller context', () => {
     expect(notices(evs)).toContain(
       "Didn't hand this turn to big: the conversation is bigger than its context (num_ctx 16384). Raise [context] for it or /compact.",
     );
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 
   // As in the turn loop: a stalled server is not asked for a summary again at the very next step.
   it('holds off the next automatic summary for the cooldown when the handover summary does not finish', async () => {
     const compaction = { trigger: 0.2, target: 0.35, cooldownSteps: 4 };
     const s = await session('code', { ...windows, escalateAfter: 1, compaction });
-    s.messages = history(12);
+    s.conversation = Conversation.load({ messages: history(12) });
     fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
     const both = {
       tool_calls: [
@@ -254,7 +257,7 @@ describe('escalating to a heavy model with a smaller context', () => {
 
   it('hands over only once every tool call of the step has its result', async () => {
     const s = await session('code', { ...windows, escalateAfter: 1 });
-    s.messages = history(12);
+    s.conversation = Conversation.load({ messages: history(12) });
     fake.responder = (r) => (isSummary(r) ? { content: summary } : undefined);
     const both = {
       tool_calls: [
@@ -282,7 +285,7 @@ describe('escalating to a heavy model with a smaller context', () => {
   it('does not ask for another summary when the same turn gives a second empty reply', async () => {
     const checks = { ...DEFAULTS.checks, auto: 'off' as const, lspDiagnostics: false, finishGate: true };
     const s = await session('code', { ...windows, escalateAfter: 2, checks });
-    s.messages = history(12);
+    s.conversation = Conversation.load({ messages: history(12) });
     fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
     // An edit, then an empty reply; the finish gate sends it back and it is empty again.
     fake.script = [call('write_file', { path: 'a.txt', content: 'a' }), { content: '' }, { content: '' }];
@@ -296,8 +299,11 @@ describe('escalating to a heavy model with a smaller context', () => {
 describe('compaction past the window', () => {
   it('in a chat with no tool output, drops whole old turns so the request fits num_ctx and keeps the summary (#16)', async () => {
     const s = await session('chat', { context: { default: 8192 }, escalateAfter: 0 });
-    s.messages = history(6); // plain talk, far over 8192 tokens as the fake server counts them
-    s.summary = 'Task: plan the trip. Decisions: train, not plane.';
+    // Plain talk, far over 8192 tokens as the fake server counts them.
+    s.conversation = Conversation.load({
+      messages: history(6),
+      summary: 'Task: plan the trip. Decisions: train, not plane.',
+    });
     s.lastPromptTokens = 8000;
     fake.script = [{ content: 'sure' }];
     const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
@@ -334,14 +340,16 @@ describe('compaction past the window', () => {
       content: '',
       tool_calls: [{ function: { name: 'read_file', arguments: { path } } }],
     });
-    s.messages = [
-      { role: 'user', content: 'read them' },
-      read('a'),
-      { role: 'tool', tool_name: 'read_file', content: big },
-      read('b'),
-      { role: 'tool', tool_name: 'read_file', content: big },
-      { role: 'assistant', content: 'read both' },
-    ];
+    s.conversation = Conversation.load({
+      messages: [
+        { role: 'user', content: 'read them' },
+        read('a'),
+        { role: 'tool', tool_name: 'read_file', content: big },
+        read('b'),
+        { role: 'tool', tool_name: 'read_file', content: big },
+        { role: 'assistant', content: 'read both' },
+      ],
+    });
     // Measured on gpt-oss:20b at num_ctx 32768: 32K-token prompts got summary requests cut off at exactly 32768.
     s.lastPromptTokens = 8000; // past num_ctx minus the reply's room (8192 − 2048)
     fake.script = [{ content: 'done' }];
@@ -439,21 +447,23 @@ describe('/context before the first turn', () => {
 describe('watchdog outside the main loop', () => {
   async function stalled() {
     const s = await session('code', { watchdog: { requestSec: 0.3, maxTokens: 1000 } });
-    s.messages = [
-      { role: 'user', content: 'first question' },
-      { role: 'assistant', content: 'first answer' },
-      { role: 'user', content: 'second question' },
-      { role: 'assistant', content: 'second answer' },
-    ];
+    s.conversation = Conversation.load({
+      messages: [
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' },
+        { role: 'user', content: 'second question' },
+        { role: 'assistant', content: 'second answer' },
+      ],
+    });
     fake.script = [{ hang: true }];
     return s;
   }
 
   it('gives up on a compaction request that never answers', async () => {
     const s = await stalled();
-    const before = [...s.messages];
+    const before = [...s.conversation.view.messages];
     expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe('unfinished');
-    expect(s.messages).toEqual(before);
+    expect(s.conversation.view.messages).toEqual(before);
     expect(s.perf.watchdogTrips).toBe(1);
     // Past the trigger (0.78) but below the trim level (0.95). A /compact that gave up changed nothing, so it holds
     // off no automatic summary; an automatic one that gives up waits out the cooldown in the turn loop
@@ -464,28 +474,31 @@ describe('watchdog outside the main loop', () => {
 
   it('says a summary cut off mid-reply did not finish, and leaves the conversation alone', async () => {
     const s = await stalled();
-    const before = [...s.messages];
+    const before = [...s.conversation.view.messages];
     fake.script = [{ content: '{"task": "half', truncate: true }];
     const outcome = await s.compact(sig());
     expect(outcome).toBe('unfinished');
-    expect(s.messages).toEqual(before);
+    expect(s.conversation.view.messages).toEqual(before);
     expect(compactNotice(outcome).text).toMatch(/didn't finish.*unchanged/);
   });
 
   // doneReason 'length' means the 2048-token cap ended the reply; the half-written JSON is no summary.
   it('leaves the conversation alone when the summary stops at its token limit', async () => {
     const s = await stalled();
-    const before = [...s.messages];
+    const before = [...s.conversation.view.messages];
+    const { lineage } = s.conversation.view;
     fake.script = [{ content: '{"task":"ship it","constraints":["never touch prod', doneReason: 'length' }];
     expect(await s.compact(sig())).toBe('unfinished');
-    expect(s.messages).toEqual(before);
-    expect(s.summary).toBe('');
-    expect(s.pinned).toEqual({ task: '', constraints: [], decisions: [], files: [], progress: '' });
+    expect(s.conversation.view.messages).toEqual(before);
+    // No compaction was applied, so the cached prefix still stands.
+    expect(s.conversation.view.lineage).toBe(lineage);
+    expect(s.conversation.view.summary).toBe('');
+    expect(s.conversation.view.pinned).toEqual({ task: '', constraints: [], decisions: [], files: [], progress: '' });
   });
 
   it('says there is nothing to compact only when the conversation is too short', async () => {
     const s = await stalled();
-    s.messages = s.messages.slice(0, 1);
+    s.conversation = Conversation.load({ messages: s.conversation.view.messages.slice(0, 1) });
     const outcome = await s.compact(sig());
     expect(outcome).toBe('nothing');
     expect(compactNotice(outcome).text).toBe('Nothing to compact yet');

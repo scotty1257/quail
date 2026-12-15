@@ -49,7 +49,7 @@ export function replayedCall(
  * result is taken only when every call has one and its tool name is the call's, so a conversation cut off between
  * the two (or edited) gives none rather than another call's.
  */
-function storedResults(messages: Message[], index: number): (Message | undefined)[] {
+function storedResults(messages: readonly Message[], index: number): (Message | undefined)[] {
   const calls = messages[index]?.tool_calls ?? [];
   const results = messages.slice(index + 1, index + 1 + calls.length);
   const answered = results.length === calls.length && results.every((m) => m.role === 'tool');
@@ -64,7 +64,7 @@ function storedResults(messages: Message[], index: number): (Message | undefined
  * output, because what a tool printed is not kept, and with the map a place result found. A call whose result is
  * missing ends as "earlier" too.
  */
-export function replayedResults(messages: Message[], index: number): ToolResult[] {
+export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   return storedResults(messages, index).map((result): ToolResult => {
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
@@ -98,10 +98,10 @@ const NOTICE_MAX = 160;
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn
  * says it too), counted on from `turnsBefore`, the messages compaction already summarised away
- * (Session.compactedTurns). The numbers are the ones the live turns carried, so a client can name a message to
+ * (the conversation's numbering.turns). The numbers are the ones the live turns carried, so a client can name a message to
  * session.revise whether it saw the turn run or only its replay. A `!` shell run has no number.
  */
-export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore = 0): ReplayBody[] {
+export function replayFrames(messages: readonly Message[], tools: ToolDef[], turnsBefore = 0): ReplayBody[] {
   const out: ReplayBody[] = [];
   const byName = new Map(tools.map((t) => [t.name, t]));
   let turns = 0;

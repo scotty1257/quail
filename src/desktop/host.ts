@@ -22,7 +22,7 @@ import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
-import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
+import { cancelCapture, captureNotice, flushCapture, liveSource, scheduleCapture } from '../memory/capture';
 import { createSession } from '../modes';
 import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
 import { loadSkills } from '../skills';
@@ -428,9 +428,8 @@ export class SessionHost {
     // reply, which the app needs first to know the session id.
     return ok<'session.open'>({ ...reply, resumed: true }, () => {
       linkViewer();
-      for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
-        this.sendReplayed(live, item);
-      }
+      const { messages, numbering } = session.conversation.view;
+      for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
     });
   }
 
@@ -766,9 +765,8 @@ export class SessionHost {
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
   private replayInto(live: Live): void {
     const { session } = live;
-    for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
-      this.sendReplayed(live, item);
-    }
+    const { messages, numbering } = session.conversation.view;
+    for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
   }
 
   /**
@@ -826,7 +824,7 @@ export class SessionHost {
       ...[...live.prompts.values()].map((p) => ({ body: { controller: p.requested } })),
     ];
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
-      ...replayFrames(session.messages, session.tools, session.compactedTurns),
+      ...replayFrames(session.conversation.view.messages, session.tools, session.conversation.view.numbering.turns),
       ...holding,
       ...waiting,
     ];
@@ -943,7 +941,7 @@ export class SessionHost {
     this.contextChanged(live);
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
     // Saying so is routine, not a problem, so the notice is information (the terminal draws it with a tick).
-    scheduleCapture(live.session.config, live.session, (saved) =>
+    scheduleCapture(live.session.config, liveSource(live.session), (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved), tone: 'info' }),
     );
     // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
@@ -1138,7 +1136,7 @@ function statusFrame(session: Session, busy?: boolean): Extract<Controller, { ki
 
 /** The number of the newest message the owner typed in the conversation, 0 when there is none. */
 function lastTyped(session: Session): number {
-  return session.compactedTurns + userTurns(session.messages).length;
+  return session.conversation.view.numbering.turns + userTurns(session.conversation.view.messages).length;
 }
 
 /**
@@ -1234,8 +1232,9 @@ export function tooLargeToSend(file: { name: string; text: string; mime?: string
  * the system's share sheet. It reads the session and changes nothing.
  */
 function shared(session: Session, format: ShareFormat): Served {
-  if (!session.messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
-  const file = conversationFile(session.messages, session, format);
+  const { messages } = session.conversation.view;
+  if (!messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
+  const file = conversationFile(messages, session, format);
   const refusal = tooLargeToSend(file);
   return refusal ? failure('tooLarge', refusal) : ok<'session.share'>({ ...file });
 }

@@ -92,7 +92,7 @@ describe('a retry or an edit of a message with piped input reads only what was t
     const stored = { role: 'user', content: first.text, ownWords: first.ownWords, unread: first.unread };
     const messages = [stored, { role: 'assistant', content: 'ok' }] as Message[];
     const plan = planRevision(
-      { messages, compactedTurns: 0 },
+      { messages, numbering: { turns: 0 } },
       {
         action: 'edit',
         turn: 1,

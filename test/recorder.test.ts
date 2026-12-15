@@ -57,6 +57,7 @@ function recorder(over: Partial<RecorderContext> = {}) {
     nextStep: 'user',
     think: false,
     perf: new SessionPerf(),
+    lineage: 1,
     ...over,
   };
   return { ctx, rec: new RequestRecorder(() => ctx) };
@@ -80,11 +81,11 @@ describe('RequestRecorder', () => {
     expect(records[2].prefixBreak).toBe(1);
   });
 
-  it('does not call a rewritten history a prefix break', () => {
+  it('does not call a rewritten history (a new lineage) a prefix break', () => {
     vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
-    const { rec } = recorder();
+    const { ctx, rec } = recorder();
     rec.record([sys, user('a')], [], stats(100), reply, tools, 0);
-    rec.markRewritten();
+    ctx.lineage = 2;
     expect(rec.unseen([sys, user('b')]).fresh).toHaveLength(2);
     expect(rec.record([sys, user('b')], [], stats(100), reply, tools, 1)).toBeUndefined();
     expect(records[1].prefixBreak).toBeUndefined();

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
@@ -17,7 +18,7 @@ const fakes: FakeOpenAI[] = [];
 /** A host whose every action is a spy, around a bare session in an empty temp folder. */
 function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-slash-'));
-  const s = { cwd, think: false, mode: 'code', messages: [], ...session } as unknown as Session;
+  const s = { cwd, think: false, mode: 'code', conversation: Conversation.load(), ...session } as unknown as Session;
   const host: SlashHost = {
     s,
     busy: false,
@@ -496,7 +497,7 @@ describe('/export', () => {
   it('writes ~/name under HOME, as the shell would', async () => {
     const home = mkdtempSync(join(tmpdir(), 'quail-export-home-'));
     vi.stubEnv('HOME', home);
-    const host = fakeHost({}, { messages } as never);
+    const host = fakeHost({}, { conversation: Conversation.load({ messages }) } as never);
     await runSlash('/export ~/notes.md', host);
     expect(readFileSync(join(home, 'notes.md'), 'utf8')).toContain('hello');
     expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Saved /), 'ok');
@@ -504,13 +505,13 @@ describe('/export', () => {
   });
 
   it('writes a relative name in the session folder', async () => {
-    const host = fakeHost({}, { messages } as never);
+    const host = fakeHost({}, { conversation: Conversation.load({ messages }) } as never);
     await runSlash('/export notes.md', host);
     expect(readFileSync(join(host.s.cwd, 'notes.md'), 'utf8')).toContain('hello');
   });
 
   it('/export html writes the page beside the session', async () => {
-    const host = fakeHost({}, { messages, title: 'Chat' } as never);
+    const host = fakeHost({}, { conversation: Conversation.load({ messages }), title: 'Chat' } as never);
     await runSlash('/export html notes', host);
     const page = readFileSync(join(host.s.cwd, 'notes.html'), 'utf8');
     expect(page).toMatch(/^<!doctype html>/);
@@ -529,14 +530,9 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
     const checkpoints = { list: [cp], idle: async () => {}, planRestore, restore };
     const indexAt = vi.fn(() => index);
-    const host = fakeHost({}, {
-      checkpoints,
-      indexAt,
-      cutTo,
-      save: vi.fn(),
-      messages: [],
-      positionsKnown: true,
-    } as never);
+    // A conversation whose position lookup the test answers.
+    const conversation = { view: { ...Conversation.load().view, indexAt } };
+    const host = fakeHost({}, { checkpoints, conversation, cutTo, save: vi.fn() } as never);
     return { host, cp, restore, cutTo };
   }
 

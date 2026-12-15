@@ -117,7 +117,9 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     const evs = await run(s, 'go');
     expect(ollama.requests).toHaveLength(2);
     expect(evs.some((e) => e.type === 'notice' && e.discard && /cut off/.test(e.text))).toBe(true);
-    expect(s.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual(['the whole answer']);
+    expect(s.conversation.view.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual([
+      'the whole answer',
+    ]);
   });
 
   it('retries a cut-off at a later step of the same turn too', async () => {
@@ -135,7 +137,7 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     const evs = await run(s, 'read both');
     expect(evs.filter((e) => e.type === 'notice' && /cut off/.test(e.text))).toHaveLength(2);
     expect(ollama.requests).toHaveLength(5);
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'both read' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'both read' });
   });
 
   it('does not end the turn when a compaction reply is cut off: the conversation stays as it was', async () => {
@@ -161,7 +163,7 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     const evs = await run(s, 'look at big.txt');
     expect(ollama.requests.some(isCompaction)).toBe(true);
     expect(evs.some((e) => e.type === 'compacted')).toBe(false);
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 
   it('stops after a second cut-off reply instead of retrying forever', async () => {

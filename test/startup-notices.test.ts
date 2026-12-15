@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { startupNotices } from '../src/ui/transcript';
 
 const session = (over: Record<string, unknown> = {}) =>
   ({
-    messages: [],
+    conversation: Conversation.load(),
     title: null,
     auto: false,
     cwd: '/tmp/p',
@@ -38,7 +39,7 @@ describe('startupNotices', () => {
 
   it('lists what to know, in order', () => {
     const s = session({
-      messages: [{ role: 'user', content: 'hi' }],
+      conversation: Conversation.load({ messages: [{ role: 'user', content: 'hi' }] }),
       title: 'Fix the bug',
       settings: { untrusted: 'Project settings are not trusted' },
       config: { sandbox: false, configIssues: [{ path: 'ui.mouse', message: 'must be true or false' }] },

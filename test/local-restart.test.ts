@@ -59,7 +59,7 @@ describe('llama-server stopping in the middle of a turn', () => {
     expect(start.ensure).toHaveBeenCalledTimes(1);
     expect(start.ensure.mock.calls[0][0]).toMatchObject({ port });
     expect(evs.some((e) => e.type === 'notice' && /Lost the connection to llama-server/.test(e.text))).toBe(true);
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'back again' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'back again' });
   });
 
   it('ends the turn with why when it cannot be started', async () => {
@@ -90,7 +90,7 @@ describe('llama-server stopping before a summary (compaction)', () => {
   it('starts it again and summarizes, as the main loop would', async () => {
     const s = await session(true);
     await run(s, 'hi');
-    s.messages = [...s.messages, ...turns(6)];
+    s.conversation.apply({ kind: 'append', messages: [...turns(6)] });
     llama.close();
     start.ensure.mockImplementation(async () => {
       await llama.start(port);
@@ -103,7 +103,7 @@ describe('llama-server stopping before a summary (compaction)', () => {
   it("doesn't end the turn when it can't be reached: the summary is unfinished and the turn goes on", async () => {
     const s = await session(false);
     await run(s, 'hi');
-    s.messages = [...s.messages, ...turns(6)];
+    s.conversation.apply({ kind: 'append', messages: [...turns(6)] });
     llama.close();
     expect(await s.compact(new AbortController().signal, { budget: 2000 })).toBe('unfinished');
     await llama.start(port);

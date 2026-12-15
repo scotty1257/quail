@@ -17,7 +17,7 @@ export interface SearchPlan {
 async function planSearch(
   c: Config,
   input: string,
-  history: Message[],
+  history: readonly Message[],
   mode: 'auto' | 'always',
   signal?: AbortSignal,
 ): Promise<SearchPlan> {
@@ -58,7 +58,7 @@ query: a concise search-engine query (resolve pronouns from the conversation). T
 export async function* groundTurn(
   c: Config,
   input: string,
-  history: Message[],
+  history: readonly Message[],
   mode: 'auto' | 'always',
   signal: AbortSignal,
 ): AsyncGenerator<AgentEvent, string | undefined> {

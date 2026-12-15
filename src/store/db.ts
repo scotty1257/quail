@@ -456,11 +456,11 @@ interface SavedKept {
   compacted?: CompactedCount | null;
 }
 
-/** Messages and owner's messages compaction has removed from the front of a conversation (Session.position). */
+/** Messages and owner's messages compaction has removed from the front of a conversation (Conversation, View.position). */
 export interface CompactedCount {
-  /** Messages removed (Session.compactedAway): what turns a checkpoint's position back into an index. */
+  /** Messages removed (the conversation's numbering.away): what turns a checkpoint's position back into an index. */
   away: number;
-  /** The owner's messages among them (Session.compactedTurns): what message numbers count on from. */
+  /** The owner's messages among them (numbering.turns): what message numbers count on from. */
   turns: number;
 }
 

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir } from './helpers';
@@ -19,7 +19,7 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-async function session(messages?: Session['messages']) {
+async function session(messages?: Message[]) {
   const { createSession } = await import('../src/modes');
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -56,7 +56,7 @@ describe('saving a session', () => {
       { role: 'user', content: 'go' },
       { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a' } } }] },
     ]);
-    expect(s.messages).toHaveLength(3);
-    expect(s.messages[2]).toMatchObject({ role: 'tool', tool_name: 'read_file' });
+    expect(s.conversation.view.messages).toHaveLength(3);
+    expect(s.conversation.view.messages[2]).toMatchObject({ role: 'tool', tool_name: 'read_file' });
   });
 });

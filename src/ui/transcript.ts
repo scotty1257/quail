@@ -36,17 +36,18 @@ let nextId = 1;
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept (a place
  * result's map is, so its Maps link shows again; a call that was declined or interrupted shows so, as it did live).
  */
-export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: number): NewItem[] {
+export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: number): NewItem[] {
   const out: NewItem[] = [];
   const byName = new Map(s.tools.map((t) => [t.name, t]));
-  for (const [index, m] of s.messages.entries()) {
+  const { messages } = s.conversation.view;
+  for (const [index, m] of messages.entries()) {
     if (m.role === 'user' && isHarnessMessage(m.content))
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {
       if (m.content.trim())
         out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
-      const results = replayedResults(s.messages, index);
+      const results = replayedResults(messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         const call = replayedCall(raw, byName);
         out.push({ kind: 'tool', name: call.name, label: call.label, risk: call.risk, result: results[k], ms: 0 });
@@ -106,7 +107,7 @@ export function startupNotices(
   const out: [string, Tone][] = [];
   if (o.codeFromRepo)
     out.push(['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info']);
-  if (s.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
+  if (s.conversation.view.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
   const recovered = takeDbRecovery();
   if (recovered) out.push([recovered, 'warn']);
   if (o.trusted) out.push([o.trusted, 'ok']);

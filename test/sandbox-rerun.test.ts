@@ -92,7 +92,7 @@ async function turn(
   return asked;
 }
 
-const toolResults = (s: Session) => s.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+const toolResults = (s: Session) => s.conversation.view.messages.filter((m) => m.role === 'tool').map((m) => m.content);
 
 describe('a command the sandbox blocked', () => {
   it('asks the user to run it again outside the sandbox; yes reruns it and the model gets one result', async () => {

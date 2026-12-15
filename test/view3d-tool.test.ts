@@ -651,14 +651,17 @@ describe('view3d', () => {
       // A turn with no view3d call, so the saved taint is empty and only the scan can find it.
       fake.script = [{ content: 'ok' }];
       await collect(s.run('hello', yes));
-      s.messages.push(
-        {
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ function: { name: VIEW3D_TOOL, arguments: { action: 'info' } } }],
-        },
-        { role: 'tool', content: 'facts', tool_name: VIEW3D_TOOL },
-      );
+      s.conversation.apply({
+        kind: 'append',
+        messages: [
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ function: { name: VIEW3D_TOOL, arguments: { action: 'info' } } }],
+          },
+          { role: 'tool', content: 'facts', tool_name: VIEW3D_TOOL },
+        ],
+      });
       s.egress.reset();
       const next = await saveAndResume(s);
       expect(next.egress.taint).toMatch(/part\.stl \(a file outside the project\)/);
@@ -673,7 +676,7 @@ describe('view3d', () => {
         mode: 'chat',
         cwd: project,
         model: 'small',
-        messages: s.messages,
+        messages: [...s.conversation.view.messages],
       });
       expect(next.egress.taint).toMatch(/can't check now/);
     });

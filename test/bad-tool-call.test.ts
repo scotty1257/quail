@@ -155,8 +155,10 @@ describe("the agent, when the server rejects the model's tool call", () => {
     expect(JSON.stringify(retry.tools)).toBe(JSON.stringify(first.tools));
     expect(JSON.stringify(retry.messages)).toBe(JSON.stringify(first.messages));
     expect(evs.some((e) => e.type === 'notice' && e.discard && /tool call/.test(e.text))).toBe(true);
-    expect(s.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).not.toContain('let me look');
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'read it' });
+    expect(s.conversation.view.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).not.toContain(
+      'let me look',
+    );
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'read it' });
   });
 
   it('ends the turn after a second failure, saying what happened and what to do', async () => {
@@ -180,7 +182,7 @@ describe("the agent, when the server rejects the model's tool call", () => {
     ];
     await run(s, 'read a.txt');
     expect(ollama.requests).toHaveLength(4);
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 });
 

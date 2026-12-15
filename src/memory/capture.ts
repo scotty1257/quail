@@ -18,7 +18,33 @@ export interface CaptureSource {
   id: string;
   mode: string;
   cwd: string;
-  messages: Message[];
+  messages: readonly Message[];
+}
+
+/**
+ * A session as a capture source that reads it when asked, not when made: a capture scheduled after a turn sees a cut
+ * or a /clear made in the wait.
+ */
+export function liveSource(s: {
+  id: string;
+  mode: string;
+  cwd: string;
+  conversation: { readonly view: { readonly messages: readonly Message[] } };
+}): CaptureSource {
+  return {
+    get id() {
+      return s.id;
+    },
+    get mode() {
+      return s.mode;
+    },
+    get cwd() {
+      return s.cwd;
+    },
+    get messages() {
+      return s.conversation.view.messages;
+    },
+  };
 }
 
 /** A memory a capture created. */
@@ -68,7 +94,7 @@ interface Reading {
 }
 const inFlight = new Map<string, Reading>();
 
-async function captureFresh(c: Config, s: CaptureSource, fresh: Message[]): Promise<Captured[]> {
+async function captureFresh(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
   // What the conversation is about, replaced as it grows (src/memory/episodes.ts); a failure costs only the episode.
   await summariseEpisode(c, s).catch(() => undefined);
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });

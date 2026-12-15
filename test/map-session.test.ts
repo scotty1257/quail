@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { Conversation } from '../src/agent/conversation';
 import { buildRequest, canonicalMessage, shownMap } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -115,16 +116,16 @@ describe('a place result in a conversation', () => {
     expect(JSON.stringify(fake.requests[1])).not.toContain('"map"');
     expect(JSON.stringify(fake.requests[1])).not.toContain('maps.apple.com');
     // The same history with the maps taken off builds the same request, byte for byte.
-    const bare = s.messages.map((m) => {
+    const bare = s.conversation.view.messages.map((m) => {
       const { map: _map, ...rest } = m as Message & { map?: unknown };
       return rest as Message;
     });
-    expect(s.messages.some((m) => 'map' in m)).toBe(true);
+    expect(s.conversation.view.messages.some((m) => 'map' in m)).toBe(true);
     const prefix = { system: 'S', tools: [] };
-    expect(JSON.stringify(buildRequest({ prefix, history: s.messages, reasoning: 'drop' }))).toBe(
+    expect(JSON.stringify(buildRequest({ prefix, history: s.conversation.view.messages, reasoning: 'drop' }))).toBe(
       JSON.stringify(buildRequest({ prefix, history: bare, reasoning: 'drop' })),
     );
-    const stored = s.messages.find((m) => m.role === 'tool') as Message;
+    const stored = s.conversation.view.messages.find((m) => m.role === 'tool') as Message;
     expect(Object.keys(canonicalMessage(stored))).toEqual(['role', 'content', 'tool_name']);
   });
 
@@ -161,7 +162,10 @@ describe('a place result in a conversation', () => {
     const row = blocksOf(saved.messages, s.tools).find((b) => b.kind === 'tool');
     expect(row).toMatchObject({ kind: 'tool', name: 'places', summary: 'earlier', map: MAP });
 
-    const item = replayItems({ messages: saved.messages, tools: s.tools }, 80).find((i) => i.kind === 'tool');
+    const item = replayItems(
+      { conversation: Conversation.load({ messages: saved.messages }), tools: s.tools },
+      80,
+    ).find((i) => i.kind === 'tool');
     expect(item).toMatchObject({ kind: 'tool', name: 'places', result: { output: '', summary: 'earlier', map: MAP } });
   });
 });
@@ -190,10 +194,12 @@ describe('a call that failed', () => {
     const end = toolEnd(events);
     expect(end.result).toMatchObject({ output: 'No place by that name.', isError: true });
     expect(end.result.map).toBeUndefined();
-    const stored = s.messages.find((m) => m.role === 'tool');
+    const stored = s.conversation.view.messages.find((m) => m.role === 'tool');
     expect(stored?.content).toBe('No place by that name.');
     expect(stored && 'map' in stored && stored.map !== undefined).toBe(false);
-    expect(blocksOf(s.messages, s.tools).some((b) => b.kind === 'tool' && b.map !== undefined)).toBe(false);
+    expect(
+      blocksOf([...s.conversation.view.messages], s.tools).some((b) => b.kind === 'tool' && b.map !== undefined),
+    ).toBe(false);
   });
 });
 

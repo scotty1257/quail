@@ -17,6 +17,8 @@ export interface SentRequest {
   messages: string[];
   model: string;
   promptTokens: number;
+  /** The conversation's lineage when it was sent (see Conversation's View). */
+  lineage: number;
 }
 
 /** The session facts a telemetry record names. Read again for every record: the model, turn and step change. */
@@ -30,6 +32,8 @@ export interface RecorderContext {
   nextStep: StepType;
   think: Think | undefined;
   perf: SessionPerf;
+  /** The conversation's lineage: it changes when history was rewritten on purpose (cut, compaction, rewrite). */
+  lineage: number;
 }
 
 /** Where a request stopped extending the previous one: 'tools', 'system', or the index of the first changed message. */
@@ -70,20 +74,23 @@ function requestChars(msgs: Message[], toolsJson: string): number {
 
 /**
  * One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did).
- * It keeps the previous request to compare against, and knows when history was rewritten on purpose (compaction,
- * rewind, a cancelled request), after which the next request may legitimately diverge.
+ * It keeps the previous request to compare against, and knows when history was rewritten on purpose (the
+ * conversation's lineage changed: compaction, rewind, trimmed output) or a request was cancelled, after which the
+ * next request may legitimately diverge.
  */
 export class RequestRecorder {
   private last?: SentRequest;
-  private rewritten = false;
+  /** The last request was cancelled and never became part of the server's cache. */
+  private cancelled = false;
   /** Chat-template hash per model, looked up once (in the background) the first time a model is used. */
   private templateHashes = new Map<string, string | undefined>();
 
   constructor(private readonly ctx: () => RecorderContext) {}
 
-  /** History changed on purpose: the next request can't extend the last one, and that is not a prefix break. */
-  markRewritten() {
-    this.rewritten = true;
+  /** The previous request, when the next one on the current model and lineage could extend it. */
+  private comparable(c: RecorderContext): SentRequest | undefined {
+    const prev = this.last;
+    return prev && !this.cancelled && prev.model === c.model && prev.lineage === c.lineage ? prev : undefined;
   }
 
   /**
@@ -91,9 +98,8 @@ export class RequestRecorder {
    * after a rewrite or a model switch. `first` is true before any request was sent (the tools are new too).
    */
   unseen(messages: Message[]): { fresh: Message[]; first: boolean } {
-    const prev = this.last;
-    const extendable = prev && prev.model === this.ctx().model && !this.rewritten;
-    return { fresh: extendable ? messages.slice(prev.messages.length + 1) : messages, first: !prev };
+    const prev = this.comparable(this.ctx());
+    return { fresh: prev ? messages.slice(prev.messages.length + 1) : messages, first: !this.last };
   }
 
   /**
@@ -116,8 +122,7 @@ export class RequestRecorder {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
     const ser = msgs.slice(1).map((m) => JSON.stringify(m));
-    const prev = this.last;
-    const comparable = prev && !this.rewritten && prev.model === c.model ? prev : undefined;
+    const comparable = this.comparable(c);
     const prefixBreak = comparable && findPrefixBreak(comparable, system, toolsJson, ser);
     const extended = comparable && prefixBreak === undefined ? comparable : undefined;
     const fullReprocess =
@@ -125,8 +130,15 @@ export class RequestRecorder {
       !stats.metrics.reloaded &&
       extended.promptTokens > 1024 &&
       stats.metrics.cachedTokens < extended.promptTokens * 0.5;
-    this.last = { system, tools: toolsJson, messages: ser, model: c.model, promptTokens: stats.metrics.promptTokens };
-    this.rewritten = false;
+    this.last = {
+      system,
+      tools: toolsJson,
+      messages: ser,
+      model: c.model,
+      promptTokens: stats.metrics.promptTokens,
+      lineage: c.lineage,
+    };
+    this.cancelled = false;
     this.lookUpTemplateHash(c);
     const r = fromMetrics(stats.metrics, {
       session: c.id,
@@ -191,7 +203,7 @@ export class RequestRecorder {
       ),
       watchdog,
     };
-    this.rewritten = true; // the cancelled request never became part of the server's cache
+    this.cancelled = true; // the cancelled request never became part of the server's cache
     c.perf.add(r);
     record(r);
   }

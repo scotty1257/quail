@@ -80,7 +80,7 @@ export function cmdCopy(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
+  const last = [...s.conversation.view.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
   if (!last) return notice('Nothing to copy yet', 'info');
   if (arg === 'html') {
     // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
@@ -126,9 +126,9 @@ export function exportTarget(args: string, now = new Date()): { format: ShareFor
 export function cmdExport(ctx: CommandContext) {
   const { host, args } = ctx;
   const s = host.session();
-  if (!s.messages.length) return host.notice('Nothing to export yet', 'info');
+  if (!s.conversation.view.messages.length) return host.notice('Nothing to export yet', 'info');
   const { format, name } = exportTarget(args);
-  const file = conversationFile(s.messages, s, format);
+  const file = conversationFile(s.conversation.view.messages, s, format);
   host.save(name, file.text, file.mime);
 }
 

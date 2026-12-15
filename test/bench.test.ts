@@ -2,6 +2,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
+import type { StoredMessage } from '../src/agent/request';
 import { type Fixture, loadFixtures, requestPoints, saveFixture } from '../src/bench/fixture';
 import { replayFixture, totalsOf } from '../src/bench/forced';
 import { liveTotals, runLive, sessionFixture } from '../src/bench/live';
@@ -198,10 +200,12 @@ describe('prefix verification (rendering backends)', () => {
 describe('a fixture made from a live session', () => {
   it('holds messages as a request sends them: no time, which Ollama would be sent whole', () => {
     const session = {
-      messages: [
-        { role: 'user', content: 'what is here?', at: 1797170700000 },
-        { role: 'assistant', content: 'empty', thinking: 'look ', at: 1797170701000 },
-      ],
+      conversation: Conversation.load({
+        messages: [
+          { role: 'user', content: 'what is here?', at: 1797170700000 } as StoredMessage,
+          { role: 'assistant', content: 'empty', thinking: 'look ', at: 1797170701000 } as StoredMessage,
+        ],
+      }),
       system: () => ({ role: 'system', content: 'You are quail.' }),
       visibleTools: () => [],
       mode: 'code' as const,

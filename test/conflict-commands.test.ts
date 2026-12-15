@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { Checkpoints, type Untouched } from '../src/checkpoints';
 import { editFileTool, undoLast } from '../src/tools/edit';
@@ -16,10 +17,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     id: '',
     think: false,
     mode: 'code',
-    messages: [],
-    position: (index = 0) => index,
-    indexAt: (position: number) => position,
-    positionsKnown: true,
+    conversation: Conversation.load(),
     ...session,
   } as unknown as Session;
   const host: SlashHost = {
@@ -116,7 +114,7 @@ describe('/rewind with a conflict', () => {
     writeFileSync(join(cwd, 'a.txt'), 'mine\n'); // the user's editor, after the turn
     const host = fakeHost(cwd, {
       checkpoints: cps,
-      messages: [{ role: 'user', content: 'x' }] as never,
+      conversation: Conversation.load({ messages: [{ role: 'user', content: 'x' }] }),
       cutTo: vi.fn(),
       save: vi.fn(),
     });
@@ -166,10 +164,12 @@ describe('/rewind with a conflict', () => {
     await promptOf(host).onChoose('cancel');
     const retry = fakeHost(cwd, {
       checkpoints: cps,
-      messages: [
-        { role: 'assistant', content: 'hi' },
-        { role: 'user', content: 'x' },
-      ] as never,
+      conversation: Conversation.load({
+        messages: [
+          { role: 'assistant', content: 'hi' },
+          { role: 'user', content: 'x' },
+        ],
+      }),
       cutTo: vi.fn(),
       save: vi.fn(),
     });
@@ -195,10 +195,12 @@ describe('what /retry says', () => {
     };
     const host = fakeHost(tempDir('retry-says'), {
       checkpoints,
-      messages: [
-        { role: 'assistant', content: 'hi' },
-        { role: 'user', content: 'x' },
-      ],
+      conversation: Conversation.load({
+        messages: [
+          { role: 'assistant', content: 'hi' },
+          { role: 'user', content: 'x' },
+        ],
+      }),
       cutTo: vi.fn(),
       save: vi.fn(),
     } as never);

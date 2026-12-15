@@ -147,7 +147,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     fail((e as Error)?.stack ?? String(e));
   }
   current.save();
-  if (interactive && current.messages.length)
+  if (interactive && current.conversation.view.messages.length)
     process.stdout.write(
       chalk.hex(theme.faint)(
         `\n  resume with: quail${current.mode === 'chat' ? '' : ` ${current.mode}`} -r ${current.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,

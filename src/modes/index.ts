@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import type { Conversation } from '../agent/conversation';
 import type { AgentEvent } from '../agent/session';
 import { Session } from '../agent/session';
 import { type AgentDef, loadAgents, taskTool } from '../agents';
@@ -56,7 +57,7 @@ function webTools(c: Config): ToolDef[] {
  */
 function groundingTaint(s: Session): string | undefined {
   if (s.config.permissions.askNetworkAfterSecrets === false) return undefined;
-  s.egress.scan(s.messages, s.cwd);
+  s.egress.scan(s.conversation.view.messages, s.cwd);
   return s.egress.taint;
 }
 
@@ -468,8 +469,9 @@ function gitStatusBlock(s: Session): string | undefined {
   if (!git) return;
   s.gitBranch = git.branch;
   s.gitChanges = git.changes;
-  if (git.text === s.lastGitStatus) return;
-  s.lastGitStatus = git.text;
+  if (git.text === s.conversation.view.told.git?.text) return;
+  // Told once the message carrying it is in the conversation (a hook may still block it).
+  s.turnTells.git = git.text;
   return `<git_status>\n${git.text}\n</git_status>`;
 }
 
@@ -478,7 +480,8 @@ async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentE
   // s.checkpoints, not the one createSession made: a mode switch may hand this session the earlier instance.
   const cps = s.checkpoints;
   if (!cps) return;
-  if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.position())) yield { type: 'checkpoint' };
+  if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.conversation.view.position()))
+    yield { type: 'checkpoint' };
   const warning = cps.takeWarning();
   if (warning) yield { type: 'notice', text: warning };
 }
@@ -504,6 +507,8 @@ export function createSession(o: {
   summary?: string;
   /** What compaction had taken from a resumed session (see SessionInit.compacted). */
   compacted?: CompactedCount | null;
+  /** A live conversation another session handed over (a mode switch; see SessionInit.conversation). */
+  conversation?: Conversation;
   /**
    * Load the user's and the project's skills (default true). Bench and eval pass false: their tool list must not depend
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
@@ -589,7 +594,7 @@ export function createSession(o: {
       };
       return context;
     }
-    const grounded = yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
+    const grounded = yield* groundTurn(s.config, input, s.conversation.view.messages, s.grounding, signal);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
 
@@ -623,6 +628,10 @@ export function createSession(o: {
     pinned: o.pinned,
     summary: o.summary,
     compacted: o.compacted,
+    // Saved without the count, a conversation whose newest checkpoint names a position past its end had its oldest
+    // turns dropped by an older quail (no summary to tell): Conversation.load marks its positions unknown (#211).
+    newestCheckpointCount: newestCheckpoint(savedCheckpoints)?.messageCount,
+    conversation: o.conversation,
     viewer3d: o.viewer3d ?? newViewer(o.view3d),
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
@@ -630,11 +639,6 @@ export function createSession(o: {
     },
   });
   session.checkpoints = checkpoints;
-  // Saved without the count, a conversation whose newest checkpoint names a position past its end had its oldest
-  // turns dropped by an older quail (no summary to tell): its positions are not the ones they recorded (#211). Only
-  // the newest: /clear keeps the checkpoints of the conversation before it, which a shorter new one never reaches.
-  const newest = newestCheckpoint(savedCheckpoints);
-  if (o.compacted === null && newest && newest.messageCount > session.messages.length) session.positionsKnown = false;
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';

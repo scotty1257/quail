@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
+import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
@@ -116,7 +117,7 @@ function open(o: { messages?: Message[]; config?: Partial<Config>; files?: Recor
   return { ...t, app, session, type };
 }
 
-const texts = (s: { messages: Parameters<typeof userTurns>[0] }) => userTurns(s.messages).map((t) => t.text);
+const texts = (s: Session) => userTurns(s.conversation.view.messages).map((t) => t.text);
 
 describe('/edit in the terminal', { timeout: 30_000 }, () => {
   it('puts the message back in the prompt box, and esc leaves the conversation as it was', async () => {
@@ -128,12 +129,12 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     const box = last().slice(last().lastIndexOf('Editing message 1'));
     expect(box).toContain('enter sends it in place of the old one · esc leaves it as it was');
     expect(box).toMatch(/› what is a quail/);
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     await mounted();
     stdin.write('\x1b');
     await until(() => last().includes('Left message 1 as it was.'), 'the esc notice');
     expect(last().slice(last().lastIndexOf('Left message 1 as it was.'))).not.toContain('Editing message 1');
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     expect(fake.requests).toHaveLength(0);
     app.unmount();
   });
@@ -144,7 +145,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     fake.script = [{ content: 'Smaller than a pheasant.' }];
     await type('/edit');
     await until(() => last().includes('Editing message 2'), 'the edit hint');
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     await mounted();
     stdin.write(', compared with a pheasant');
     await until(() => last().includes('and a partridge, compared with a pheasant'), 'the changed text');
@@ -178,7 +179,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     await until(() => since(last(), 'see images').includes('Editing message 1'), 'the box to come back');
     expect(since(last(), 'see images')).toMatch(/› what is a quail shot\.png/);
     expect(last()).not.toContain('sent again');
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     expect(JSON.stringify(store.loadSession(session.id))).toBe(saved);
     expect(fake.requests).toHaveLength(0);
     // Esc gives up; the text that was typed is one ↑ away in the usual prompt.
@@ -200,7 +201,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     await mounted();
     stdin.write('\r');
     await until(() => last().includes('A UserPromptSubmit hook blocked this message: not that one'), 'the refusal');
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     expect(fake.requests).toHaveLength(0);
     expect(last()).not.toContain('sent again');
     app.unmount();
@@ -225,7 +226,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     await until(() => last().includes('An edited message is sent to the model as text'), 'the sentence');
     await until(() => since(last(), 'An edited message').includes('Editing message 2'), 'the box to stay');
     expect(since(last(), 'An edited message')).toMatch(/› \/help me with this/);
-    expect(session.messages).toHaveLength(4);
+    expect(session.conversation.view.messages).toHaveLength(4);
     expect(fake.requests).toHaveLength(0);
     app.unmount();
   });

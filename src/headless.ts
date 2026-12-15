@@ -224,7 +224,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     if (format === 'text') fail(error);
   }
   // In plan mode the plan is the result.
-  const planCall = session.messages
+  const planCall = session.conversation.view.messages
     .flatMap((m) => m.tool_calls ?? [])
     .reverse()
     .find((c) => c.function.name === 'exit_plan');

@@ -49,7 +49,7 @@ export interface UserTurn {
 
 /**
  * The owner's messages still in the conversation, oldest first. `compactedTurns` is how many compaction has already
- * summarised away (Session.compactedTurns), so numbers stay the same before and after a compaction.
+ * summarised away (the conversation's numbering.turns), so numbers stay the same before and after a compaction.
  */
 export function userTurns(messages: readonly Message[], compactedTurns = 0): UserTurn[] {
   const turns: UserTurn[] = [];
@@ -113,10 +113,10 @@ export interface Revision {
   unread: string[];
 }
 
-/** What the analysis reads of a session. */
+/** What the analysis reads of a conversation (its View). */
 export interface Revisable {
-  messages: Message[];
-  compactedTurns: number;
+  readonly messages: readonly Message[];
+  readonly numbering: { readonly turns: number };
 }
 
 export const refusal = (reason: RefusalReason, message: string, tone?: Refusal['tone']): Refusal => ({
@@ -141,13 +141,13 @@ export function findTurn(
   number?: number,
   verb = 'change',
 ): { ok: true; turn: UserTurn; turns: UserTurn[] } | Refusal {
-  const turns = userTurns(s.messages, s.compactedTurns);
+  const turns = userTurns(s.messages, s.numbering.turns);
   const last = turns.at(-1);
   if (!last) return refusal('nothing', `There is no message to ${verb} yet. Send one first.`, 'info');
   const wanted = number ?? last.number;
   const turn = turns.find((t) => t.number === wanted);
   if (turn) return { ok: true, turn, turns };
-  if (Number.isInteger(wanted) && wanted >= 1 && wanted <= s.compactedTurns) {
+  if (Number.isInteger(wanted) && wanted >= 1 && wanted <= s.numbering.turns) {
     return refusal(
       'compacted',
       `Message ${wanted} was summarised to save context, so it can't be changed any more. The oldest message still whole is ${turns[0].number}.`,

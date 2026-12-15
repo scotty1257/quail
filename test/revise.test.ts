@@ -66,7 +66,7 @@ describe('the owner’s messages, numbered', () => {
 });
 
 describe('planning a revision', () => {
-  const s = { messages: THREE, compactedTurns: 0 };
+  const s = { messages: THREE, numbering: { turns: 0 } };
 
   it('cuts at the first, a middle and the last message, counting the messages that go with it', () => {
     const at = (turn: number) => planRevision(s, { action: 'delete', turn });
@@ -114,7 +114,7 @@ describe('planning a revision', () => {
   });
 
   it('says there is nothing yet in an empty conversation', () => {
-    const empty = { messages: [], compactedTurns: 0 };
+    const empty = { messages: [], numbering: { turns: 0 } };
     expect(planRevision(empty, { action: 'retry' })).toMatchObject({ ok: false, message: 'Nothing to retry yet.' });
     expect(planRevision(empty, { action: 'edit', text: 'x' })).toMatchObject({
       ok: false,
@@ -125,13 +125,15 @@ describe('planning a revision', () => {
 
   it('refuses a message compaction summarised away', () => {
     const kept = [user('<conversation_summary>\nTask: x\n</conversation_summary>\n\nthird question'), said('ok')];
-    expect(planRevision({ messages: kept, compactedTurns: 2 }, { action: 'edit', turn: 1, text: 'new' })).toEqual({
-      ok: false,
-      reason: 'compacted',
-      message:
-        "Message 1 was summarised to save context, so it can't be changed any more. The oldest message still whole is 3.",
-    });
-    expect(planRevision({ messages: kept, compactedTurns: 2 }, { action: 'delete', turn: 3 })).toMatchObject({
+    expect(planRevision({ messages: kept, numbering: { turns: 2 } }, { action: 'edit', turn: 1, text: 'new' })).toEqual(
+      {
+        ok: false,
+        reason: 'compacted',
+        message:
+          "Message 1 was summarised to save context, so it can't be changed any more. The oldest message still whole is 3.",
+      },
+    );
+    expect(planRevision({ messages: kept, numbering: { turns: 2 } }, { action: 'delete', turn: 3 })).toMatchObject({
       ok: true,
       turn: { number: 3, index: 0 },
     });
@@ -140,7 +142,7 @@ describe('planning a revision', () => {
   it('fails closed on a conversation whose tool results sit on the far side of the cut', () => {
     const split = [user('one'), called('read_file'), user('two'), result('read_file'), said('done')];
     expect(cutIsClean(split, 2)).toBe(false);
-    expect(planRevision({ messages: split, compactedTurns: 0 }, { action: 'delete', turn: 2 })).toMatchObject({
+    expect(planRevision({ messages: split, numbering: { turns: 0 } }, { action: 'delete', turn: 2 })).toMatchObject({
       ok: false,
       reason: 'shape',
     });
@@ -236,12 +238,12 @@ describe('cutting a session', () => {
     return s;
   }
 
-  const bytes = (ms: unknown[]) => ms.map((m) => JSON.stringify(m));
+  const bytes = (ms: readonly unknown[]) => ms.map((m) => JSON.stringify(m));
 
   it('keeps the next request a byte-for-byte prefix of the old one up to the cut', async () => {
     const s = await threeTurns();
     const old = fake.requests.at(-1)!;
-    const plan = planRevision(s, { action: 'edit', turn: 2, text: 'another question' });
+    const plan = planRevision(s.conversation.view, { action: 'edit', turn: 2, text: 'another question' });
     if (!plan.ok) throw new Error(plan.message);
     s.cutTo(plan.turn.index);
     fake.script = [{ content: 'again' }];
@@ -254,7 +256,7 @@ describe('cutting a session', () => {
     expect(JSON.stringify(next.tools)).toBe(JSON.stringify(old.tools));
     expect(next.messages).toHaveLength(shared + 1);
     expect(next.messages.at(-1)!.content).toContain('another question');
-    expect(userTurns(s.messages).map((t) => t.text)).toEqual(['first question', 'another question']);
+    expect(userTurns(s.conversation.view.messages).map((t) => t.text)).toEqual(['first question', 'another question']);
   });
 
   it('passes quail bench verify’s prefix check after a cut: every request of the regrown conversation extends the last', async () => {
@@ -262,7 +264,7 @@ describe('cutting a session', () => {
     const { FakeOpenAI } = await import('./fake-openai');
     const { LlamaServerBackend } = await import('../src/llm/llamaserver');
     const s = await threeTurns();
-    const plan = planRevision(s, { action: 'edit', turn: 3, text: 'a different third question' });
+    const plan = planRevision(s.conversation.view, { action: 'edit', turn: 3, text: 'a different third question' });
     if (!plan.ok) throw new Error(plan.message);
     s.cutTo(plan.turn.index);
     fake.script = [read, { content: 'again' }];
@@ -287,7 +289,7 @@ describe('cutting a session', () => {
         mode: 'code' as const,
         system: sent.messages[0].content,
         tools: (sent.tools ?? []) as Fixture['tools'],
-        messages: s.messages,
+        messages: [...s.conversation.view.messages],
       };
       const seams = await verifyFixture(backend, fixture, { model: 'm', replayThinking: true });
       // one, the read, two, then the new turn's read and its answer: four seams between five requests.
@@ -301,24 +303,24 @@ describe('cutting a session', () => {
   it('never splits a tool call from its result, wherever the cut is', async () => {
     const s = await threeTurns();
     for (const turn of [3, 2]) {
-      const plan = planRevision(s, { action: 'delete', turn });
+      const plan = planRevision(s.conversation.view, { action: 'delete', turn });
       if (!plan.ok) throw new Error(plan.message);
       s.cutTo(plan.turn.index);
-      const calls = s.messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0);
-      expect(s.messages.filter((m) => m.role === 'tool')).toHaveLength(calls);
+      const calls = s.conversation.view.messages.reduce((n, m) => n + (m.tool_calls?.length ?? 0), 0);
+      expect(s.conversation.view.messages.filter((m) => m.role === 'tool')).toHaveLength(calls);
     }
-    expect(s.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(s.conversation.view.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
   });
 
   it('rewrites the saved copy, and removes it when nothing is left', async () => {
     const s = await threeTurns();
-    expect(store.loadSession(s.id)!.messages).toHaveLength(s.messages.length);
-    s.cutTo(userTurns(s.messages)[2].index);
+    expect(store.loadSession(s.id)!.messages).toHaveLength(s.conversation.view.messages.length);
+    s.cutTo(userTurns(s.conversation.view.messages)[2].index);
     const saved = store.loadSession(s.id)!;
-    expect(bytes(saved.messages)).toEqual(bytes(s.messages));
+    expect(bytes(saved.messages)).toEqual(bytes(s.conversation.view.messages));
     expect(userTurns(saved.messages).map((t) => t.text)).toEqual(['first question', 'second question']);
     s.cutTo(0);
-    expect(s.messages).toEqual([]);
+    expect(s.conversation.view.messages).toEqual([]);
     expect(store.loadSession(s.id)).toBeUndefined();
     // A new first message saves it again, as a new conversation is saved.
     fake.script = [{ content: 'fresh' }];
@@ -354,7 +356,7 @@ describe('cutting a session', () => {
     expect(named.title).toBe('My own name');
     // Cutting later than the first message leaves a derived title alone.
     const later = await threeTurns();
-    later.cutTo(userTurns(later.messages)[1].index);
+    later.cutTo(userTurns(later.conversation.view.messages)[1].index);
     expect(later.title).toBe('first question');
   });
 
@@ -363,7 +365,7 @@ describe('cutting a session', () => {
     s.egress.note('read ~/.ssh/id_rsa');
     expect(s.lastPromptTokens).toBeGreaterThan(0);
     // The count is what the server measured (docs/desktop/helper.md): a cut has no measurement, as /clear has none.
-    s.cutTo(userTurns(s.messages)[1].index);
+    s.cutTo(userTurns(s.conversation.view.messages)[1].index);
     expect(s.lastPromptTokens).toBe(0);
     expect(s.egress.taint).toBe('read ~/.ssh/id_rsa');
     fake.script = [{ content: 'two, again' }];
@@ -378,7 +380,7 @@ describe('cutting a session', () => {
     await go(s, 'plan it');
     await go(s, 'carry on');
     expect(s.plan).toHaveLength(3);
-    s.cutTo(userTurns(s.messages)[1].index);
+    s.cutTo(userTurns(s.conversation.view.messages)[1].index);
     expect(s.plan).toHaveLength(3);
     s.cutTo(0);
     expect(s.plan).toEqual([]);
@@ -388,7 +390,7 @@ describe('cutting a session', () => {
     const s = await threeTurns({ checkpoints: true });
     const cps = s.checkpoints!;
     await cps.idle();
-    const turns = userTurns(s.messages);
+    const turns = userTurns(s.conversation.view.messages);
     expect(cps.list.map((c) => [c.label, c.messageCount])).toEqual(turns.map((t) => [t.text, t.index]));
     s.cutTo(turns[1].index);
     expect(cps.list.map((c) => [c.label, c.messageCount])).toEqual([
@@ -402,7 +404,7 @@ describe('cutting a session', () => {
     await cps.idle();
     const stale = cps.list[2];
     expect(stale.label).toBe('third question');
-    expect(cutIsClean(s.messages, s.indexAt(stale.messageCount)!)).toBe(true);
+    expect(cutIsClean(s.conversation.view.messages, s.conversation.view.indexAt(stale.messageCount)!)).toBe(true);
     expect(store.loadCheckpoints(s.id).map((c) => c.messageCount)).toEqual([0, 2, 2, 2]);
   });
 
@@ -426,7 +428,7 @@ describe('cutting a session', () => {
     await go(s, 'first question');
     writeFileSync(join(s.cwd, 'b.txt'), 'new file'); // the status changes between the turns
     await go(s, 'second question');
-    expect(s.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
+    expect(s.conversation.view.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
     s.cutTo(2);
     await go(s, 'second question, again');
     expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/<git_status>[\s\S]*b\.txt/);
@@ -441,7 +443,7 @@ describe('cutting a session', () => {
       await go(s, 'first question');
       writeFileSync(join(s.cwd, 'b.txt'), 'new file'); // the status changes between the turns
       await go(s, 'second question');
-      expect(s.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
+      expect(s.conversation.view.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
       // The front end's part: no turn running, and the message a retry or an edit sends is run as the next turn.
       let resent = 'what now?';
       const host = {
@@ -455,7 +457,7 @@ describe('cutting a session', () => {
       } as unknown as CommandHost;
       const outcome = await reviseConversation(host, { action, turn: 2, text: 'second question, reworded' });
       expect(outcome.ok).toBe(true);
-      expect(s.messages).toHaveLength(2);
+      expect(s.conversation.view.messages).toHaveLength(2);
       await go(s, resent);
       expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/<git_status>[\s\S]*b\.txt/);
     },
@@ -484,22 +486,22 @@ describe('cutting a session', () => {
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
       s.cutTo(0);
       expect(await compacting).toBe('changed');
-      expect(s.summary).toBe('');
-      expect(s.pinned.task).toBe('');
-      expect(s.messages).toEqual([]);
-      expect(s.compactedTurns).toBe(0);
+      expect(s.conversation.view.summary).toBe('');
+      expect(s.conversation.view.pinned.task).toBe('');
+      expect(s.conversation.view.messages).toEqual([]);
+      expect(s.conversation.view.numbering.turns).toBe(0);
     });
 
     it('gives up when a message was added meanwhile', async () => {
       const s = await threeTurns();
-      const count = s.messages.length;
+      const count = s.conversation.view.messages.length;
       fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
       const compacting = s.compact();
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
-      s.messages.push({ role: 'user', content: 'one more' });
+      s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'one more' }] });
       expect(await compacting).toBe('changed');
-      expect(s.summary).toBe('');
-      expect(s.messages).toHaveLength(count + 1);
+      expect(s.conversation.view.summary).toBe('');
+      expect(s.conversation.view.messages).toHaveLength(count + 1);
     });
   });
 
@@ -537,43 +539,61 @@ describe('cutting a session', () => {
 
     it('numbers the messages as before, and refuses the one that was summarised', async () => {
       const s = await compacted();
-      expect(s.compactedTurns).toBe(1);
-      expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([[2, 'look at a.txt']]);
-      expect(planRevision(s, { action: 'delete', turn: 1 })).toMatchObject({ ok: false, reason: 'compacted' });
+      expect(s.conversation.view.numbering.turns).toBe(1);
+      expect(
+        userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).map((t) => [t.number, t.text]),
+      ).toEqual([[2, 'look at a.txt']]);
+      expect(planRevision(s.conversation.view, { action: 'delete', turn: 1 })).toMatchObject({
+        ok: false,
+        reason: 'compacted',
+      });
     });
 
     it('keeps the summary: the saved copy holds it, and the next first message carries it', async () => {
       const s = await compacted();
-      const plan = planRevision(s, { action: 'edit', turn: 2, text: 'look at it again' });
+      const plan = planRevision(s.conversation.view, { action: 'edit', turn: 2, text: 'look at it again' });
       if (!plan.ok) throw new Error(plan.message);
       expect(plan.turn.index).toBe(0);
       s.cutTo(plan.turn.index);
-      expect(s.messages).toEqual([]);
+      expect(s.conversation.view.messages).toEqual([]);
       const saved = store.loadSession(s.id)!;
       expect(saved.messages).toEqual([]);
       expect(saved.summary).toContain('Task: read a.txt');
       fake.responder = undefined;
       fake.script = [{ content: 'again' }];
       await go(s, plan.text);
-      expect(s.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt[\s\S]*look at it again$/);
-      expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([[2, 'look at it again']]);
+      expect(s.conversation.view.messages[0].content).toMatch(
+        /^<conversation_summary>\nTask: read a\.txt[\s\S]*look at it again$/,
+      );
+      expect(
+        userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).map((t) => [t.number, t.text]),
+      ).toEqual([[2, 'look at it again']]);
     });
 
     it('keeps the summary when a ! shell run comes first after the cut: the run carries it, once', async () => {
       const s = await compacted();
       s.cutTo(0);
       // What the terminal's `!` does.
-      s.addShellRun(shellContext('ls', 'a.txt', 0), '(Noted the output of `ls`.)');
-      expect(s.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt[\s\S]*<user_shell/);
+      s.conversation.apply({
+        kind: 'append',
+        messages: [
+          { role: 'user', content: shellContext('ls', 'a.txt', 0) },
+          { role: 'assistant', content: '(Noted the output of `ls`.)' },
+        ],
+      });
+      s.save();
+      expect(s.conversation.view.messages[0].content).toMatch(
+        /^<conversation_summary>\nTask: read a\.txt[\s\S]*<user_shell/,
+      );
       fake.responder = undefined;
       fake.script = [{ content: 'again' }];
       await go(s, 'what was the task?');
-      const carriers = s.messages.filter((m) => m.content.includes('<conversation_summary>'));
+      const carriers = s.conversation.view.messages.filter((m) => m.content.includes('<conversation_summary>'));
       expect(carriers).toHaveLength(1);
       expect(fake.requests.at(-1)!.messages[1].content).toContain('Task: read a.txt');
-      expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([
-        [2, 'what was the task?'],
-      ]);
+      expect(
+        userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).map((t) => [t.number, t.text]),
+      ).toEqual([[2, 'what was the task?']]);
     });
 
     // A mode switch makes a new session for the same conversation. Its positions (what a checkpoint records) must
@@ -606,6 +626,8 @@ describe('cutting a session', () => {
         const before = await compacted({ checkpoints: true });
         // One compaction is the case; a second in the turn under test would move what is being measured.
         before.config.compaction = { ...before.config.compaction, trigger: 50 };
+        // How far positions run ahead of indices; a mode switch hands the conversation over with it.
+        const away = before.conversation.view.numbering.away;
         const roundTrip = (from: Session) => {
           const back = switchMode(switchMode(from, 'chat'), 'code');
           back.think = false;
@@ -616,9 +638,9 @@ describe('cutting a session', () => {
         await go(writer, 'make a file');
         await writer.checkpoints!.idle();
         const s = switched === 'after' ? roundTrip(writer) : writer;
-        const positions = [before.position(), s.position()];
+        const positions = [away, s.conversation.view.numbering.away];
         expect(existsSync(join(s.cwd, 'made.txt'))).toBe(true);
-        const turn = userTurns(s.messages, s.compactedTurns).at(-1)!;
+        const turn = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).at(-1)!;
         expect([turn.number, turn.text]).toEqual([3, 'make a file']);
         return { s, turn, cp: s.checkpoints!.list.at(-1)!, positions };
       }
@@ -627,7 +649,7 @@ describe('cutting a session', () => {
         const { s, turn, cp, positions } = await wroteAFile();
         expect(positions[1]).toBe(positions[0]);
         expect(cp.label).toBe('make a file');
-        expect(s.indexAt(cp.messageCount)).toBe(turn.index);
+        expect(s.conversation.view.indexAt(cp.messageCount)).toBe(turn.index);
       });
 
       it('/retry takes that file away again and cuts where the turn began', async () => {
@@ -636,9 +658,9 @@ describe('cutting a session', () => {
         expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: true, turn: 3 });
         expect(host.notice).toHaveBeenCalledWith('Retrying — restored 1 file first.', 'info');
         expect(existsSync(join(s.cwd, 'made.txt'))).toBe(false);
-        expect(s.messages).toHaveLength(turn.index);
+        expect(s.conversation.view.messages).toHaveLength(turn.index);
         // What is left ends with the answer to the turn before, whole.
-        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+        expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
       });
 
       it('/rewind to that turn takes the file away and cuts where the turn began', async () => {
@@ -646,8 +668,10 @@ describe('cutting a session', () => {
         const host = hostFor(s, { pick: async () => cp.sha });
         expect(await runCommand(host, '/rewind')).toBe('ran');
         expect(existsSync(join(s.cwd, 'made.txt'))).toBe(false);
-        expect(s.messages).toHaveLength(turn.index);
-        expect(userTurns(s.messages, s.compactedTurns).map((t) => t.number)).toEqual([2]);
+        expect(s.conversation.view.messages).toHaveLength(turn.index);
+        expect(
+          userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).map((t) => t.number),
+        ).toEqual([2]);
       });
     });
 
@@ -693,13 +717,16 @@ describe('cutting a session', () => {
         fake.script = third === 'writes' ? [writes('three.txt'), { content: 'wrote three' }] : [{ content: 'three' }];
         const evs = await go(s, third === 'writes' ? 'write three.txt' : 'say three');
         expect(evs.some((e) => e.type === 'compacted')).toBe(true);
-        expect(s.position(0)).toBeGreaterThan(0);
-        expect(userTurns(s.messages, s.compactedTurns)).toHaveLength(2); // the second turn and the third
+        expect(s.conversation.view.position(0)).toBeGreaterThan(0);
+        expect(userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns)).toHaveLength(2); // the second turn and the third
         await s.checkpoints!.idle();
         const resumed = resumeSession(s, store.loadSession(s.id)!);
         if (o.waitForCheckpoints !== false) await resumed.checkpoints!.idle();
-        expect([resumed.position(0), resumed.position()]).toEqual([s.position(0), s.position()]);
-        expect(resumed.compactedTurns).toBe(s.compactedTurns);
+        expect([resumed.conversation.view.position(0), resumed.conversation.view.position()]).toEqual([
+          s.conversation.view.position(0),
+          s.conversation.view.position(),
+        ]);
+        expect(resumed.conversation.view.numbering.turns).toBe(s.conversation.view.numbering.turns);
         return resumed;
       }
 
@@ -709,20 +736,20 @@ describe('cutting a session', () => {
         expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: true });
         expect(host.notice).toHaveBeenCalledWith('Retrying.', 'info');
         expect([on(s, 'one.txt'), on(s, 'two.txt')]).toEqual([true, true]);
-        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
+        expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
       });
 
       // A reopened conversation does not know which of the last turn's changes were quail's (#42), so they are asked
       // about: what matters here is that it is the last turn's checkpoint, and only its file, that is compared.
       it('/retry compares the files with the last turn’s checkpoint: only three.txt is in question', async () => {
         const s = await reopened();
-        const messages = [...s.messages];
+        const messages = [...s.conversation.view.messages];
         const refused = await reviseConversation(hostOf(s), { action: 'retry' });
         expect(refused).toMatchObject({ ok: false, reason: 'files' });
         if (!refused.ok)
           expect(refused.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
         expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, true]);
-        expect(s.messages).toEqual(messages);
+        expect(s.conversation.view.messages).toEqual(messages);
       });
 
       // The saved checkpoints are read back in the background (git checks each one): a Retry or /rewind straight
@@ -763,7 +790,7 @@ describe('cutting a session', () => {
         const s = await reopened();
         const cp = s.checkpoints!.list.at(-1)!;
         expect(cp.label).toBe('write three.txt');
-        const turn = userTurns(s.messages, s.compactedTurns).at(-1)!;
+        const turn = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).at(-1)!;
         expect(turn.text).toBe('write three.txt');
         const confirm = vi.fn(async () => 'overwrite');
         expect(await runCommand(hostOf(s, { pick: async () => cp.sha, confirm }), '/rewind')).toBe('ran');
@@ -771,8 +798,8 @@ describe('cutting a session', () => {
           expect.objectContaining({ title: expect.stringMatching(/^1 file changed/) }),
         );
         expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, false]);
-        expect(s.messages).toHaveLength(turn.index);
-        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
+        expect(s.conversation.view.messages).toHaveLength(turn.index);
+        expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
       });
 
       it('saved before the count was kept and never summarised, its positions are known', async () => {
@@ -781,8 +808,8 @@ describe('cutting a session', () => {
         await go(s, 'write one.txt');
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
         const old = resumeSession(s, store.loadSession(s.id)!);
-        expect(old.positionsKnown).toBe(true);
-        expect([old.position(0), old.compactedTurns]).toEqual([0, 0]);
+        expect(old.conversation.view.numbering.known).toBe(true);
+        expect([old.conversation.view.position(0), old.conversation.view.numbering.turns]).toEqual([0, 0]);
       });
 
       it('saved before the count was kept, /retry and /rewind refuse rather than guess', async () => {
@@ -795,14 +822,14 @@ describe('cutting a session', () => {
         const old = resumeSession(s, store.loadSession(s.id)!);
         await old.checkpoints!.idle();
         const host = hostOf(old, { pick: vi.fn(async () => old.checkpoints!.list[0].sha) });
-        const messages = [...old.messages];
+        const messages = [...old.conversation.view.messages];
         const refused = await reviseConversation(host, { action: 'retry' });
         expect(refused).toMatchObject({ ok: false, reason: 'files' });
         if (!refused.ok) expect(refused.message).toMatch(/summarised.*before.*\/edit/);
         expect(await runCommand(host, '/rewind')).toBe('ran');
         expect(host.pick).not.toHaveBeenCalled();
         expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/summarised/), 'warn');
-        expect(old.messages).toEqual(messages);
+        expect(old.conversation.view.messages).toEqual(messages);
         expect(on(old, 'one.txt')).toBe(true);
       });
       describe('one saved compacted by an older quail, whose positions are unknown', () => {
@@ -815,7 +842,7 @@ describe('cutting a session', () => {
           store.getDb().prepare('UPDATE sessions SET compacted = NULL, summary = ? WHERE id = ?').run('Task: x', s.id);
           const back = resumeSession(s, store.loadSession(s.id)!);
           await back.checkpoints!.idle();
-          expect(back.positionsKnown).toBe(false);
+          expect(back.conversation.view.numbering.known).toBe(false);
           return back;
         }
         const savedCount = (id: string) =>
@@ -828,23 +855,23 @@ describe('cutting a session', () => {
           first.save();
           expect(savedCount(first.id)).toBeNull();
           const second = resumeSession(first, store.loadSession(first.id)!);
-          expect(second.positionsKnown).toBe(false);
+          expect(second.conversation.view.numbering.known).toBe(false);
           second.save();
-          expect(resumeSession(second, store.loadSession(second.id)!).positionsKnown).toBe(false);
+          expect(resumeSession(second, store.loadSession(second.id)!).conversation.view.numbering.known).toBe(false);
         });
 
         it('stays unknown in another mode, which carries the same conversation on', async () => {
           const s = await old();
           const chat = switchMode(s, 'chat');
-          expect(chat.positionsKnown).toBe(false);
-          expect(switchMode(chat, 'code').positionsKnown).toBe(false);
+          expect(chat.conversation.view.numbering.known).toBe(false);
+          expect(switchMode(chat, 'code').conversation.view.numbering.known).toBe(false);
         });
 
         it('is known again after /clear: a new conversation starts counting from its first message', async () => {
           const s = await old();
           s.clear();
-          expect(s.positionsKnown).toBe(true);
-          s.messages.push(user('a'), said('b'));
+          expect(s.conversation.view.numbering.known).toBe(true);
+          s.conversation.apply({ kind: 'append', messages: [user('a'), said('b')] });
           s.save();
           expect(JSON.parse(savedCount(s.id)!)).toEqual({ away: 0, turns: 0 });
         });
@@ -869,14 +896,14 @@ describe('cutting a session', () => {
         await go(s, 'say two');
         await s.checkpoints!.idle();
         // The first turn (four messages) dropped: the second turn's checkpoint, at 4, is past the two that are left.
-        const kept = s.messages.slice(-2);
+        const kept = s.conversation.view.messages.slice(-2);
         store.saveSession({ id: s.id, mode: 'code', model: 'small', title: null, cwd: s.cwd }, kept, '', {
           checkpoints: s.checkpoints!.list,
         });
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
         expect(s.checkpoints!.list.some((cp) => cp.messageCount > kept.length)).toBe(true);
         const back = resumeSession(s, store.loadSession(s.id)!);
-        expect(back.positionsKnown).toBe(false);
+        expect(back.conversation.view.numbering.known).toBe(false);
         await back.checkpoints!.idle();
         expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({
           ok: false,
@@ -896,10 +923,10 @@ describe('cutting a session', () => {
         fake.script = [{ content: 'four' }];
         await go(s, 'say four');
         await s.checkpoints!.idle();
-        expect(s.checkpoints!.list.some((cp) => cp.messageCount > s.messages.length)).toBe(true);
+        expect(s.checkpoints!.list.some((cp) => cp.messageCount > s.conversation.view.messages.length)).toBe(true);
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
         const back = resumeSession(s, store.loadSession(s.id)!);
-        expect(back.positionsKnown).toBe(true);
+        expect(back.conversation.view.numbering.known).toBe(true);
         await back.checkpoints!.idle();
         fake.script = [{ content: 'four again' }];
         expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({ ok: true });
@@ -933,7 +960,7 @@ describe('cutting a session', () => {
       fake.responder = undefined;
       fake.script = [{ content: 'again' }];
       await go(resumed, 'what was the task?');
-      expect(resumed.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt/);
+      expect(resumed.conversation.view.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt/);
     });
   });
 });

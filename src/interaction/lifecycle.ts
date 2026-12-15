@@ -1,3 +1,4 @@
+import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
@@ -24,7 +25,7 @@ export interface SavedSession {
   mode: string;
   model: string;
   title: string | null;
-  messages: Session['messages'];
+  messages: Message[];
   /** The egress taint saved with it: '' for none, null when saved before quail kept it. */
   egress?: string | null;
   /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
@@ -94,7 +95,9 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     cwd: current.cwd,
     model,
     id: current.id,
-    messages: current.messages,
+    // The same conversation, handed over: its messages, summary, numbers and memos go on, and the old Session can no
+    // longer change it.
+    conversation: current.conversation.handOver(),
     title: current.title,
     rules: current.cliRules,
     // The same conversation, so the same open part and scene.
@@ -104,10 +107,6 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.think = current.think;
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
-  next.summary = current.summary;
-  next.compactedTurns = current.compactedTurns; // the same conversation, so its messages keep their numbers
-  next.continuePositions(current); // and its checkpoints keep pointing at the turns they were taken before
-  next.pinned = current.pinned;
   next.egress = current.egress; // the same conversation, so the same taint
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
   if (mode === 'code') next.plan = current.plan; // chat and work have no plan tool to keep it up to date

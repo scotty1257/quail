@@ -116,7 +116,7 @@ describe('compaction in the loop', () => {
     expect(cmp.options?.num_ctx).toBe(fake.requests[0].options?.num_ctx);
     expect(records.find((r) => r.stepType === 'compaction')).toBeTruthy();
     // Pinned facts lead the kept history; the system prompt is untouched.
-    expect(s.messages[0].content).toMatch(
+    expect(s.conversation.view.messages[0].content).toMatch(
       /^<conversation_summary>\nTask: summarize big\.txt\nConstraints:\n- keep answers short/,
     );
     expect(fake.requests.at(-1)!.messages[0].content).toBe(fake.requests[0].messages[0].content);
@@ -149,9 +149,9 @@ describe('compaction in the loop', () => {
     expect(at.length).toBeGreaterThanOrEqual(2);
     // Requests between compactions: at least the cooldown (3), counting only the conversation's own requests.
     for (let k = 1; k < at.length; k++) expect(at[k] - at[k - 1] - 1).toBeGreaterThanOrEqual(3);
-    expect(s.pinned.constraints).toEqual(['rule one', 'rule two']);
-    expect(s.pinned.task).toBe('first task');
-    expect(s.messages[0].content).toMatch(/- rule one\n- rule two/);
+    expect(s.conversation.view.pinned.constraints).toEqual(['rule one', 'rule two']);
+    expect(s.conversation.view.pinned.task).toBe('first task');
+    expect(s.conversation.view.messages[0].content).toMatch(/- rule one\n- rule two/);
   });
 
   it('drops older tool output from the kept turns, keeping the newest result', async () => {
@@ -165,7 +165,7 @@ describe('compaction in the loop', () => {
     await go(s, 'read them all');
     fake.responder = (r) => (isCompaction(r) ? facts('read files', 'none') : undefined);
     expect(await s.compact()).toBe('compacted');
-    const tools = s.messages.filter((m) => m.role === 'tool');
+    const tools = s.conversation.view.messages.filter((m) => m.role === 'tool');
     expect(tools[0].content).toMatch(/^\[output removed/);
     expect(tools.at(-1)!.content).toMatch(/d d d/);
   });
@@ -178,20 +178,22 @@ describe('compaction in the loop', () => {
     fake.script = [{ content: 'answer one' }, { content: 'answer two' }, { content: 'answer three' }];
     await go(s, `first question${filler}`);
     await go(s, `second question${filler}`);
-    const third = s.position(4); // the third turn starts at message 4
+    const third = s.conversation.view.position(4); // the third turn starts at message 4
     await go(s, `third question${filler}`);
-    expect(s.messages).toHaveLength(6);
-    expect(s.indexAt(third)).toBe(4);
+    expect(s.conversation.view.messages).toHaveLength(6);
+    expect(s.conversation.view.indexAt(third)).toBe(4);
     expect(await s.compact()).toBe('compacted');
-    const cut = 6 - s.messages.length; // a compaction keeps as many messages as it is given: it removes `cut`
+    const cut = 6 - s.conversation.view.messages.length; // a compaction keeps as many messages as it is given: it removes `cut`
     expect(cut).toBeGreaterThan(0);
-    expect(s.indexAt(third)).toBe(4 - cut);
-    expect(s.messages[s.indexAt(third)!].content).toContain('third question');
-    expect(s.indexAt(s.position(0))).toBeUndefined(); // the first turn was summarised away
-    expect(s.indexAt(s.position(s.messages.length))).toBe(s.messages.length);
+    expect(s.conversation.view.indexAt(third)).toBe(4 - cut);
+    expect(s.conversation.view.messages[s.conversation.view.indexAt(third)!].content).toContain('third question');
+    expect(s.conversation.view.indexAt(s.conversation.view.position(0))).toBeUndefined(); // the first turn was summarised away
+    expect(s.conversation.view.indexAt(s.conversation.view.position(s.conversation.view.messages.length))).toBe(
+      s.conversation.view.messages.length,
+    );
     s.clear(); // a new conversation starts again from position 0
-    expect(s.position(2)).toBe(2);
-    expect(s.indexAt(0)).toBe(0);
+    expect(s.conversation.view.position(2)).toBe(2);
+    expect(s.conversation.view.indexAt(0)).toBe(0);
   });
 
   describe('the cooldown after a summary that did not happen', () => {
@@ -243,7 +245,7 @@ describe('compaction in the loop', () => {
       const evs = await go(s, 'look around');
       expect(fake.requests.filter(isCompaction)).toHaveLength(1);
       expect(evs.filter((e) => e.type === 'notice' && /summary/i.test(e.text))).toHaveLength(1);
-      expect(s.messages.at(-1)?.content).toBe('done');
+      expect(s.conversation.view.messages.at(-1)?.content).toBe('done');
     });
 
     it('still stops the turn when the owner aborts during the automatic summary', async () => {
@@ -262,14 +264,17 @@ describe('compaction in the loop', () => {
 
   it('maps message counts to positions and back when nothing has been compacted', async () => {
     const s = await session();
-    s.messages.push(
-      { role: 'user', content: 'a' },
-      { role: 'assistant', content: 'b' },
-      { role: 'user', content: 'c' },
-    );
-    expect(s.indexAt(s.position(3))).toBe(3);
-    expect(s.indexAt(s.position(0))).toBe(0);
-    expect(s.indexAt(4)).toBeUndefined();
+    s.conversation.apply({
+      kind: 'append',
+      messages: [
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: 'b' },
+        { role: 'user', content: 'c' },
+      ],
+    });
+    expect(s.conversation.view.indexAt(s.conversation.view.position(3))).toBe(3);
+    expect(s.conversation.view.indexAt(s.conversation.view.position(0))).toBe(0);
+    expect(s.conversation.view.indexAt(4)).toBeUndefined();
   });
 
   describe('the git status after the conversation lost the message that carried it', () => {
@@ -284,8 +289,8 @@ describe('compaction in the loop', () => {
       fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
       await go(s, `first question${filler}`);
       await go(s, `second question${filler}`);
-      expect(s.messages[0].content).toMatch(/^<git_status>/);
-      expect(s.messages[2].content).not.toMatch(/<git_status>/);
+      expect(s.conversation.view.messages[0].content).toMatch(/^<git_status>/);
+      expect(s.conversation.view.messages[2].content).not.toMatch(/<git_status>/);
       return s;
     }
 
@@ -293,7 +298,7 @@ describe('compaction in the loop', () => {
       const s = await twoTurns();
       const system = fake.requests.at(-1)!.messages[0];
       expect(await s.compact()).toBe('compacted');
-      expect(s.messages.some((m) => m.content.includes('first question'))).toBe(false);
+      expect(s.conversation.view.messages.some((m) => m.content.includes('first question'))).toBe(false);
       await go(s, 'third question');
       expect(lastSent()).toMatch(/<git_status>\nbranch: main/);
       // Only the message grows: the prefix the server caches is the same.

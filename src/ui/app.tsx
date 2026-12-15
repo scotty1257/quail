@@ -243,7 +243,7 @@ export function App({
   // the notices and restart the initial prompt on every render, which renders again: a loop.
   // biome-ignore lint/correctness/useExhaustiveDependencies: start-up runs once, see above
   useEffect(() => {
-    if (session.messages.length) replay(session);
+    if (session.conversation.view.messages.length) replay(session);
     for (const [text, tone] of startupNotices(session, {
       oneShot,
       codeFromRepo,
@@ -261,7 +261,7 @@ export function App({
     const s = sessionRef.current;
     if (exiting.current) return exit();
     exiting.current = true;
-    const userTurns = s.messages.filter((m) => m.role === 'user').length;
+    const userTurns = s.conversation.view.messages.filter((m) => m.role === 'user').length;
     const steps = exitSteps({ busy, mode: s.mode, userTurns, capture: s.config.memory.capture });
     if (!busy && captureScheduled(s.id)) {
       // The last turn's facts haven't been captured yet: do it now rather than lose them.
@@ -279,7 +279,7 @@ export function App({
     setBusy(true);
     setPhase('remembering');
     try {
-      const facts = await suggestMemories(s.config, s.messages);
+      const facts = await suggestMemories(s.config, s.conversation.view.messages);
       setBusy(false);
       if (facts.length) setReview(facts);
       else exit();

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
@@ -19,7 +20,7 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
     auto: false,
     planMode: false,
     plan: [],
-    messages: [],
+    conversation: Conversation.load(),
     config: structuredClone(DEFAULTS),
     model: 'small',
     ...session,
@@ -88,13 +89,10 @@ describe('commands without the terminal UI', () => {
       conflicts: vi.fn(async () => [conflict]),
       restore,
     };
-    const { host } = recordingHost(
-      { checkpoints, truncate: vi.fn(), save: vi.fn(), indexAt: () => 0, positionsKnown: true } as never,
-      {
-        pick: vi.fn(async () => 'abc'),
-        confirm: vi.fn(async () => 'cancel'),
-      },
-    );
+    const { host } = recordingHost({ checkpoints, save: vi.fn() } as never, {
+      pick: vi.fn(async () => 'abc'),
+      confirm: vi.fn(async () => 'cancel'),
+    });
     await runCommand(host, '/rewind');
     expect(host.pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Rewind to before…' }));
     const asked = vi.mocked(host.confirm).mock.calls[0][0];
@@ -184,19 +182,24 @@ describe('commands without the terminal UI', () => {
   });
 
   it('/export saves through the host instead of writing a file itself', async () => {
-    const { host } = recordingHost({ messages: [{ role: 'user', content: 'hi' }], title: 'Chat' } as never);
+    const { host } = recordingHost({
+      conversation: Conversation.load({ messages: [{ role: 'user', content: 'hi' }] }),
+      title: 'Chat',
+    } as never);
     await runCommand(host, '/export notes.md');
     expect(host.save).toHaveBeenCalledWith('notes.md', expect.stringContaining('## You\n\nhi'), 'text/markdown');
   });
 
   describe('/export html and /copy html', () => {
     const session = {
-      messages: [
-        { role: 'user', content: 'first <b>question</b>' },
-        { role: 'assistant', content: 'an earlier answer' },
-        { role: 'user', content: 'again' },
-        { role: 'assistant', content: 'the **last** answer <script>alert(1)</script>' },
-      ],
+      conversation: Conversation.load({
+        messages: [
+          { role: 'user', content: 'first <b>question</b>' },
+          { role: 'assistant', content: 'an earlier answer' },
+          { role: 'user', content: 'again' },
+          { role: 'assistant', content: 'the **last** answer <script>alert(1)</script>' },
+        ],
+      }),
       title: 'Chat',
     } as never;
     const saved = (host: CommandHost) => vi.mocked(host.save).mock.calls[0];
@@ -264,7 +267,9 @@ describe('commands without the terminal UI', () => {
     });
 
     it('/copy html says so when there is no answer yet', async () => {
-      const { host, calls } = recordingHost({ messages: [{ role: 'user', content: 'hi' }] } as never);
+      const { host, calls } = recordingHost({
+        conversation: Conversation.load({ messages: [{ role: 'user', content: 'hi' }] }),
+      } as never);
       await runCommand(host, '/copy html');
       expect(host.copy).not.toHaveBeenCalled();
       expect(calls.notices.at(-1)).toEqual(['Nothing to copy yet', 'info']);

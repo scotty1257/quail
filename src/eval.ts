@@ -267,7 +267,7 @@ export interface RunRecord {
   /** The system prompt is left out of `messages`: it is the same for every run of a model and mode. */
   systemPrompt: 'omitted';
   /** The conversation as the session ended it (after any compaction), without the system prompt. */
-  messages: Message[];
+  messages: readonly Message[];
   /** Each tool call in `messages` with the result the model read. */
   toolCalls: { name: string; arguments: unknown; result: string }[];
   /** Unified diff of the task folder against the files the task started with; empty when nothing changed. */
@@ -312,7 +312,7 @@ export function snapshotFiles(dir: string): Record<string, string> {
 }
 
 /** Each assistant tool call paired, in order, with the tool message that answered it. */
-export function toolCallsOf(messages: Message[]): RunRecord['toolCalls'] {
+export function toolCallsOf(messages: readonly Message[]): RunRecord['toolCalls'] {
   return messages.flatMap((m, i) =>
     (m.tool_calls ?? []).map((c, k) => {
       const answer = messages[i + 1 + k];
@@ -420,8 +420,8 @@ async function runTask(
       ended: endReason({ aborted: ac.signal.aborted, stepLimit, error }),
       prompt: task.prompt,
       systemPrompt: 'omitted',
-      messages: s.messages,
-      toolCalls: toolCallsOf(s.messages),
+      messages: s.conversation.view.messages,
+      toolCalls: toolCallsOf(s.conversation.view.messages),
       diff,
       ...(check && { check }),
       ...(quality && { quality }),

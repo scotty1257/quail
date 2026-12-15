@@ -114,7 +114,7 @@ describe('router and watchdog in the loop', () => {
     fake.script = [{ content: 'a b c d e f g h i j k l m n o p q r s t', delayMs: 40 }]; // ~0.8 s, steady
     const evs = await go(s, 'go');
     expect(evs.some((e) => e.type === 'notice')).toBe(false);
-    expect(s.messages.at(-1)!.content).toMatch(/^a b c/);
+    expect(s.conversation.view.messages.at(-1)!.content).toMatch(/^a b c/);
   });
 
   it('sends the decode cap and cancels a request that hangs, then retries without thinking', async () => {
@@ -126,7 +126,7 @@ describe('router and watchdog in the loop', () => {
     expect(evs.some((e) => e.type === 'notice' && /stalled for 0.3s — retrying without thinking/.test(e.text))).toBe(
       true,
     );
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'recovered' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'recovered' });
     expect(records[0]).toMatchObject({ watchdog: 'timeout', stepType: 'user' });
     expect(records[1].stepType).toBe('retry');
     expect(s.perf.watchdogTrips).toBe(1);
@@ -138,7 +138,7 @@ describe('router and watchdog in the loop', () => {
     const evs = await go(s, 'go');
     expect(evs.some((e) => e.type === 'notice' && /token limit while thinking/.test(e.text))).toBe(true);
     expect(records[0].watchdog).toBe('decode_cap');
-    expect(s.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
+    expect(s.conversation.view.messages.filter((m) => m.role === 'assistant')).toHaveLength(1);
   });
 
   it('cuts off a looping reply, and gives up after a second runaway', async () => {

@@ -1,5 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
+import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { declinedResult } from '../src/agent/toolcall';
 import { type Item, lastToolOutput, replayItems } from '../src/ui/transcript';
@@ -31,8 +33,8 @@ describe('replayItems', () => {
         ],
       },
       { role: 'tool', content: 'file body' },
-    ] as Session['messages'];
-    const items = replayItems({ messages, tools }, 80);
+    ] as Message[];
+    const items = replayItems({ conversation: Conversation.load({ messages }), tools }, 80);
     expect(items.map((i) => i.kind)).toEqual(['user', 'notice', 'md', 'tool', 'tool', 'tool', 'tool']);
     expect(items[0]).toEqual({ kind: 'user', text: 'hi there' });
     expect(items[1]).toEqual({ kind: 'notice', text: '[automatic check] failed', tone: 'info' });
@@ -60,9 +62,11 @@ describe('replayItems', () => {
       { role: 'tool', content: 'file body', tool_name: 'read_file' },
       { role: 'tool', content: declinedResult('run_command', 'not that folder'), tool_name: 'run_command' },
       { role: 'tool', content: 'Interrupted before it ran.', tool_name: 'read_file' },
-    ] as Session['messages'];
+    ] as Message[];
     messages[1].tool_calls?.push({ function: { name: 'read_file', arguments: { path: 'b.ts' } } });
-    const results = replayItems({ messages, tools }, 80).flatMap((i) => (i.kind === 'tool' ? [i.result] : []));
+    const results = replayItems({ conversation: Conversation.load({ messages }), tools }, 80).flatMap((i) =>
+      i.kind === 'tool' ? [i.result] : [],
+    );
     expect(results).toEqual([
       { output: '', summary: 'earlier' },
       { output: 'declined', isError: true, summary: 'declined' },

@@ -234,7 +234,7 @@ export function cmdRename(ctx: CommandContext) {
   const notice = host.notice;
   if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
   s.title = sessionTitle(args);
-  if (s.messages.length) store.renameSession(s.id, s.title);
+  if (s.conversation.view.messages.length) store.renameSession(s.id, s.title);
   notice(`Renamed to “${s.title}”`, 'ok');
 }
 

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import { DEFAULTS } from '../src/config';
 import { autoModeWarning, chooseFrontEnd, continueMode, startMode } from '../src/startup';
 import { exitSteps } from '../src/ui/lifecycle';
@@ -102,7 +103,7 @@ describe('resumeSession', () => {
       messages: [{ role: 'user', content: 'hi' }],
     });
     expect(next.id).toBe('abcd1234');
-    expect(next.messages).toHaveLength(1);
+    expect(next.conversation.view.messages).toHaveLength(1);
     expect(next.settings.rules.allow).toContain('run_command(npm test*)');
     expect(next.settings.rules.deny).toContain('run_command(rm *)');
     expect(next.think).toBe(current.think);
@@ -134,8 +135,8 @@ describe('resumeSession', () => {
       pinned,
       summary: 'Task: add tabs',
     });
-    expect(next.pinned).toEqual(pinned);
-    expect(next.summary).toBe('Task: add tabs');
+    expect(next.conversation.view.pinned).toEqual(pinned);
+    expect(next.conversation.view.summary).toBe('Task: add tabs');
   });
 });
 
@@ -218,7 +219,7 @@ describe('switchMode', () => {
     expect(next.mode).toBe('code');
     expect(next.id).toBe(current.id);
     expect(next.title).toBe('build a site');
-    expect(next.messages).toEqual(current.messages);
+    expect(next.conversation.view.messages).toEqual(current.conversation.view.messages);
     expect(next.auto).toBe(true);
     expect(next.think).toBe(current.think);
     expect(next.settings.rules.allow).toContain('run_command(npm test*)');
@@ -231,21 +232,22 @@ describe('switchMode', () => {
   it("uses the new mode's default model unless /model picked one", async () => {
     const { current, switchMode } = await setup();
     expect(switchMode(current, 'code').model).toBe('code-model');
-    current.model = 'picked-model';
-    expect(switchMode(current, 'code').model).toBe('picked-model');
+    const picked = (await setup()).current;
+    picked.model = 'picked-model';
+    expect(switchMode(picked, 'code').model).toBe('picked-model');
   });
 
   it('keeps tools answered "always", the task plan, checkpoints, worktree and compaction state', async () => {
     const { current, switchMode } = await setup();
     current.allowed.add('web_fetch');
     current.worktree = { path: '/tmp/w', branch: 'quail/w' };
-    current.summary = 'earlier work';
-    current.pinned = { ...current.pinned, task: 'build a site' };
+    const pinned = { task: 'build a site', constraints: [], decisions: [], files: [], progress: '' };
+    current.conversation = Conversation.load({ messages: [], summary: 'earlier work', pinned });
     const code = switchMode(current, 'code');
     expect(code.allowed).toBe(current.allowed); // the same Set: an "always" later in this run applies to both
     expect(code.worktree).toEqual({ path: '/tmp/w', branch: 'quail/w' });
-    expect(code.summary).toBe('earlier work');
-    expect(code.pinned.task).toBe('build a site');
+    expect(code.conversation.view.summary).toBe('earlier work');
+    expect(code.conversation.view.pinned.task).toBe('build a site');
 
     code.plan = [{ text: 'write index.html', status: 'pending' }] as typeof code.plan;
     const cps = {} as NonNullable<typeof code.checkpoints>;
@@ -254,15 +256,21 @@ describe('switchMode', () => {
     expect(chat.plan).toEqual([]); // chat has no plan tool to update it with
     const back = switchMode(chat, 'code');
     expect(back.checkpoints).toBe(cps); // /rewind still reaches the turns taken before the switch
-    expect(switchMode(code, 'code').plan).toEqual(code.plan);
+    expect(back.conversation.view.summary).toBe('earlier work');
+    // The sessions left behind can no longer change the conversation.
+    expect(() => code.conversation.apply({ kind: 'append', messages: [] })).toThrow(/handed over/);
+    const again = (await setup()).current;
+    again.plan = code.plan;
+    expect(switchMode(again, 'code').plan).toEqual(code.plan);
   });
 
   it('keeps the heavy model or one given with -m', async () => {
     const { current, switchMode } = await setup();
     current.model = current.config.models.heavy;
     expect(switchMode(current, 'code').model).toBe(current.config.models.heavy);
-    current.model = 'from-the-command-line';
-    expect(switchMode(current, 'code').model).toBe('from-the-command-line');
+    const given = (await setup()).current;
+    given.model = 'from-the-command-line';
+    expect(switchMode(given, 'code').model).toBe('from-the-command-line');
   });
 
   it('drops plan mode when leaving code mode', async () => {

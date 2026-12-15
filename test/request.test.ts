@@ -160,7 +160,7 @@ describe('session prefix stability', () => {
     expect(fake.requests[1].messages[2].thinking).toBe('look ');
     expect(s.perf.prefixBreaks).toBe(0);
     // The session keeps when each message was said, and no request holds that key anywhere.
-    expect(s.messages.filter((m) => saidAt(m) !== undefined).map((m) => m.role)).toEqual([
+    expect(s.conversation.view.messages.filter((m) => saidAt(m) !== undefined).map((m) => m.role)).toEqual([
       'user',
       'assistant',
       'assistant',
@@ -187,7 +187,7 @@ describe('session prefix stability', () => {
     };
     // The run ends by throwing the interruption; the reply is recorded on the way out.
     await expect(cutOff()).rejects.toThrow('Interrupted');
-    const cut = s.messages.at(-1);
+    const cut = s.conversation.view.messages.at(-1);
     expect(cut?.role).toBe('assistant');
     expect(cut?.content).toContain('[Interrupted by the user');
     expect(saidAt(cut as Message)).toBeGreaterThanOrEqual(before);
@@ -199,7 +199,7 @@ describe('session prefix stability', () => {
     await run(s, 'one');
     await run(s, 'two');
     expect(fake.requests[1].messages[2].thinking).toBeUndefined();
-    expect(s.messages[1].thinking).toBe('hmm ');
+    expect(s.conversation.view.messages[1].thinking).toBe('hmm ');
   });
 
   it('freezes the system prompt and tools at the first request', async () => {
@@ -280,7 +280,7 @@ describe('tool surface', () => {
       'calculate',
     ]);
     // History keeps the call as the model made it.
-    expect(s.messages.filter((m) => m.role === 'tool').map((m) => m.tool_name)).toEqual([
+    expect(s.conversation.view.messages.filter((m) => m.role === 'tool').map((m) => m.tool_name)).toEqual([
       'tool_search',
       'call_tool',
       'call_tool',

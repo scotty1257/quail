@@ -132,7 +132,7 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
     fake().script = [{ thinking: 'let me think', content: 'hello there' }, { content: 'I see a pixel' }];
     await run(s, 'hi');
     await run(s, 'what is this', { images: [PNG] });
-    expect(s.messages.some((m) => m.images?.length)).toBe(true);
+    expect(s.conversation.view.messages.some((m) => m.images?.length)).toBe(true);
     expectLoads(s);
   });
 
@@ -164,9 +164,11 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
     ];
     const events = await run(s, 'look around');
     expect(events.filter((e) => e.type === 'tool_end').length).toBeGreaterThanOrEqual(9);
-    const calls = s.messages.flatMap((m) => m.tool_calls ?? []);
+    const calls = s.conversation.view.messages.flatMap((m) => m.tool_calls ?? []);
     expect(calls.some((c) => Object.keys(c.function.arguments).length === 0)).toBe(true);
-    expect(s.messages.some((m) => m.role === 'assistant' && m.tool_calls?.length && m.content === '')).toBe(true);
+    expect(
+      s.conversation.view.messages.some((m) => m.role === 'assistant' && m.tool_calls?.length && m.content === ''),
+    ).toBe(true);
     expectLoads(s);
 
     // A call the model wrote as text, which quail recovers, and a reply cut off at the token limit inside a call.
@@ -220,7 +222,7 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
     } as never);
     fake().script = [{ content: 'done' }, { content: 'summary: done' }];
     await run(hooked, 'go');
-    expect(hooked.messages.some((m) => m.content.startsWith('[Stop hook]'))).toBe(true);
+    expect(hooked.conversation.view.messages.some((m) => m.content.startsWith('[Stop hook]'))).toBe(true);
     expectLoads(hooked);
 
     const planning = session(backend, 'code');
@@ -233,7 +235,7 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
     ];
     let asked = 0;
     await run(planning, 'fix it', { approve: async () => (asked++ === 0 ? { feedback: 'also do y' } : 'yes') });
-    expect(planning.messages.some((m) => m.content.startsWith('[plan feedback]'))).toBe(true);
+    expect(planning.conversation.view.messages.some((m) => m.content.startsWith('[plan feedback]'))).toBe(true);
     expectLoads(planning);
 
     const quiet = session(backend, 'chat');
@@ -269,31 +271,36 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
 describe('what was saved outside a turn, or by an older quail, loads again', () => {
   it('a shell command noted with !cmd', () => {
     const s = session('ollama', 'chat');
-    s.messages.push({ role: 'user', content: shellContext('ls', 'a.txt', 0) });
-    s.messages.push({ role: 'assistant', content: '(Noted the output of `ls`.)' });
+    s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: shellContext('ls', 'a.txt', 0) }] });
+    s.conversation.apply({ kind: 'append', messages: [{ role: 'assistant', content: '(Noted the output of `ls`.)' }] });
     s.save();
     expectLoads(s);
   });
 
   it('a session saved while a tool ran: its call gets a result when it is resumed', () => {
     const s = session('ollama', 'code');
-    s.messages.push({ role: 'user', content: 'go' });
-    s.messages.push({
-      role: 'assistant',
-      content: '',
-      tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+    s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'go' }] });
+    s.conversation.apply({
+      kind: 'append',
+      messages: [
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        },
+      ],
     });
     s.save();
     expectLoads(s, { roundTrip: false });
     const saved = store.loadSessionById(s.id);
     if (!saved) throw new Error('the session was not saved');
     const resumed = resumeSession(s, saved);
-    expect(resumed.messages.at(-1)).toMatchObject({
+    expect(resumed.conversation.view.messages.at(-1)).toMatchObject({
       role: 'tool',
       content: 'Interrupted by the user.',
     });
     // Reopened, the call reads as interrupted, not as one that ran.
-    const end = replayFrames(resumed.messages, resumed.tools).find(
+    const end = replayFrames(resumed.conversation.view.messages, resumed.tools).find(
       (f) => 'event' in f.body && f.body.event.type === 'tool_end',
     );
     expect(end?.body).toMatchObject({ event: { result: { isError: true, summary: 'interrupted' } } });

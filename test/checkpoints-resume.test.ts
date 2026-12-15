@@ -18,7 +18,13 @@ describe('checkpoints after /resume (#42)', () => {
     writeFileSync(join(cwd, 'a.txt'), 'a1\n');
     await cps.endTool(mark);
     await cps.settle();
-    first.messages.push({ role: 'user', content: 'first turn' }, { role: 'assistant', content: 'done' });
+    first.conversation.apply({
+      kind: 'append',
+      messages: [
+        { role: 'user', content: 'first turn' },
+        { role: 'assistant', content: 'done' },
+      ],
+    });
     first.save();
 
     writeFileSync(join(cwd, 'a.txt'), 'edited after the session ended\n');
@@ -36,7 +42,7 @@ describe('checkpoints after /resume (#42)', () => {
     const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
     await first.checkpoints!.snapshot('real', 0);
     first.checkpoints!.list.push({ sha: 'f'.repeat(40), label: 'gone', messageCount: 2, time: Date.now() });
-    first.messages.push({ role: 'user', content: 'x' });
+    first.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'x' }] });
     first.save();
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
     await resumed.checkpoints!.idle();

@@ -127,7 +127,7 @@ export async function cmdEdit(ctx: CommandContext) {
   if (!found) return;
   const n = found.turn.number;
   if (!host.compose) return host.notice(EDIT_ON_PAGE, 'info');
-  const stillSame = sameConversation(ctx, found.turn);
+  const stillSame = sameConversation(ctx);
   const kept = found.turn.images?.length ?? 0;
   const title = `Editing message ${n}${kept ? ` (its image${kept === 1 ? ' stays' : 's stay'} attached)` : ''}`;
   let text = found.turn.text;
@@ -149,9 +149,9 @@ export async function cmdDelete(ctx: CommandContext) {
   const { host } = ctx;
   const found = namedTurn(ctx, 'delete');
   if (!found) return;
-  const plan = planRevision(host.session(), { action: 'delete', turn: found.turn.number });
+  const plan = planRevision(host.session().conversation.view, { action: 'delete', turn: found.turn.number });
   if (!plan.ok) return refused(ctx, plan);
-  const stillSame = sameConversation(ctx, found.turn);
+  const stillSame = sameConversation(ctx);
   const answer = await host.pick({
     title: deleteQuestion(plan),
     items: [
@@ -185,13 +185,13 @@ function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete') {
   const { host, arg } = ctx;
   const s = host.session();
   const number = arg === '' ? undefined : /^\d+$/.test(arg) ? Number(arg) : Number.NaN;
-  const found = findTurn(s, number, verb);
+  const found = findTurn(s.conversation.view, number, verb);
   if (found.ok) return found;
   const sentence = Number.isNaN(number)
     ? `“${arg}” is not a message number. Give the number of the message, as in ${ctx.cmd} 2.`
     : found.message;
   host.notice(sentence, found.tone ?? 'warn');
-  const turns = userTurns(s.messages, s.compactedTurns);
+  const turns = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns);
   if (turns.length && found.reason !== 'nothing') host.say(numberedMessages(turns.slice(-LISTED_MESSAGES)));
   return undefined;
 }
@@ -216,12 +216,11 @@ function oneLine(text: string, max: number): string {
  * A check, made before the owner is asked something, that the conversation is still the one they were asked about
  * when they answer. If it isn't, a number could name another message, so the command says so and stops.
  */
-function sameConversation(ctx: CommandContext, turn: UserTurn): () => boolean {
+function sameConversation(ctx: CommandContext): () => boolean {
   const s = ctx.host.session();
-  const count = s.messages.length;
-  const message = s.messages[turn.index];
+  const { generation } = s.conversation.view;
   return () => {
-    if (ctx.host.session() === s && s.messages.length === count && s.messages[turn.index] === message) return true;
+    if (ctx.host.session() === s && s.conversation.view.generation === generation) return true;
     ctx.host.notice(
       `The conversation changed while quail was waiting, so nothing was changed. Run ${ctx.cmd} again.`,
       'warn',
@@ -245,7 +244,7 @@ export async function cmdRewind(ctx: CommandContext) {
   if (!cps.list.length)
     return notice(cps.offReason ?? 'No checkpoints yet — one is taken at the start of every turn', 'info');
   // Its checkpoints' positions may name other turns than they were taken before (#211): refuse rather than guess.
-  if (!s.positionsKnown)
+  if (!s.conversation.view.numbering.known)
     return notice(
       "Rewind can't be used here: this conversation was summarised before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
@@ -305,7 +304,7 @@ async function rewindTo(ctx: CommandContext, cps: Checkpoints, cp: Checkpoint, k
     const done = await cps.restore(cp, { keep });
     const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
-    const at = s.indexAt(cp.messageCount);
+    const at = s.conversation.view.indexAt(cp.messageCount);
     // The same cut /retry, /edit and /delete make; with nothing to cut, only the shorter checkpoint list is saved.
     if (at !== undefined) cutConversation(s, at);
     else s.save();

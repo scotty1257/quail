@@ -122,7 +122,7 @@ export function sessionFixture(
   s: {
     system(): Message;
     visibleTools(): Parameters<typeof toOllamaTool>[0][];
-    messages: Message[];
+    conversation: { readonly view: { readonly messages: readonly Message[] } };
     mode: Fixture['mode'];
     model: string;
     compactedAt?: number[];
@@ -135,7 +135,7 @@ export function sessionFixture(
   // message also carries what only a client reads (when it was said): a fixture holds the fields a request sends,
   // because the forced replay hands its messages to the backend as they are and Ollama is sent them whole.
   const queue = [...assistantEvents];
-  const messages = s.messages.map((stored) => {
+  const messages = s.conversation.view.messages.map((stored) => {
     const m = canonicalMessage(stored, 'preserve');
     if (m.role !== 'assistant') return m;
     const i = queue.findIndex(

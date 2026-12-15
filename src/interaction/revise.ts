@@ -50,7 +50,7 @@ const CHANGED = 'The conversation changed while quail was getting ready, so noth
  *
  * Steps 1 and 2 wait on other things (a hook, git), and another client or command can change the conversation
  * meanwhile. So before step 2 and again before step 3 the conversation must be the one the revision was planned
- * against: the same session, as many messages, the same message at the cut. Otherwise it is refused as `changed`.
+ * against: the same session, and no change since (its generation). Otherwise it is refused as `changed`.
  */
 export async function reviseConversation(
   host: CommandHost,
@@ -58,14 +58,14 @@ export async function reviseConversation(
 ): Promise<Revised | Refusal> {
   if (host.busy()) return refusal('busy', STILL_WORKING);
   const s = host.session();
-  const plan = planRevision(s, ask);
+  const planned = s.conversation.view;
+  const plan = planRevision(planned, ask);
   if (!plan.ok) return plan;
   const at = plan.turn.index;
-  const planned = { count: s.messages.length, message: s.messages[at] };
   /** Why the revision cannot go on, when a turn started or the conversation changed while it waited. */
   const overtaken = () => {
     if (host.busy()) return refusal('busy', STILL_WORKING);
-    const same = host.session() === s && s.messages.length === planned.count && s.messages[at] === planned.message;
+    const same = host.session() === s && s.conversation.view.generation === planned.generation;
     return same ? undefined : refusal('changed', CHANGED);
   };
 
@@ -137,8 +137,8 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
   const cps = s.checkpoints;
   // A reopened conversation reads its checkpoints back in the background: wait, or there are none to restore.
   await cps?.idle();
-  if (cps?.list.length && !s.positionsKnown) return refusal('files', UNKNOWN_POSITIONS_RETRY);
-  const cp = cps?.list.findLast((c) => c.messageCount === s.position(at));
+  if (cps?.list.length && !s.conversation.view.numbering.known) return refusal('files', UNKNOWN_POSITIONS_RETRY);
+  const cp = cps?.list.findLast((c) => c.messageCount === s.conversation.view.position(at));
   if (!cps || !cp) return { restored: 0, left: [] };
   try {
     const { conflicts } = await cps.planRestore(cp);
@@ -168,8 +168,10 @@ async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const cps = s.checkpoints;
   await cps?.idle();
   // Positions this conversation can't vouch for could name another turn's checkpoint (#211).
-  const cp = s.positionsKnown ? cps?.list.findLast((c) => c.messageCount === s.position(at)) : undefined;
-  let changed = calledWriteTool(s.messages.slice(at));
+  const cp = s.conversation.view.numbering.known
+    ? cps?.list.findLast((c) => c.messageCount === s.conversation.view.position(at))
+    : undefined;
+  let changed = calledWriteTool(s.conversation.view.messages.slice(at));
   if (cps && cp) {
     try {
       const { changed: paths, conflicts } = await cps.planRestore(cp);
@@ -184,6 +186,7 @@ async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const [turns, they, them] = plan.later ? ['those turns', 'they', 'them'] : ['that turn', 'it', 'it'];
   const left = `The files ${turns} changed are as ${they} left them.`;
   if (cp) return `${left} /rewind puts them back.`;
-  if (!s.positionsKnown) return `${left} /rewind cannot put them back in a conversation summarised by an older quail.`;
+  if (!s.conversation.view.numbering.known)
+    return `${left} /rewind cannot put them back in a conversation summarised by an older quail.`;
   return `${left} No checkpoint was taken before ${them}, so /rewind cannot put them back.`;
 }

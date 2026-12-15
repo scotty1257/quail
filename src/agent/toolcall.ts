@@ -25,7 +25,7 @@ export function declinedResult(name: string, feedback?: string): string {
 /** What the model is told of a call stopped before it ran: Esc while a hook ran or the approval was open. */
 export const INTERRUPTED_BEFORE_RUN = 'Interrupted before it ran.';
 
-/** The result a call with none is given (Session.repairDanglingCalls): the turn stopped, or quail quit, mid-call. */
+/** The result a call with none is given (danglingResults in conversation.ts): the turn stopped, or quail quit, mid-call. */
 export const INTERRUPTED_BY_USER = 'Interrupted by the user.';
 
 /**

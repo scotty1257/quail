@@ -315,7 +315,7 @@ const suggestPrompt = (known: string, limit: number) =>
  * left out on purpose: they repeat what it already remembers and what it looked up, and a model reading them saved
  * both as new facts.
  */
-function saidAboutSelf(messages: Message[], mode: string): string[] {
+function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
   return messages
     .filter((m) => m.role === 'user' && !isHarnessMessage(m.content))
     .flatMap((m) => worthReading(stripContext(m.content).trim(), mode) ?? []);
@@ -330,7 +330,7 @@ function saidAboutSelf(messages: Message[], mode: string): string[] {
  */
 export async function suggestMemories(
   c: Config,
-  messages: Message[],
+  messages: readonly Message[],
   opts: { mode?: string; limit?: number } = {},
 ): Promise<string[]> {
   const limit = opts.limit ?? REVIEW_FACTS;

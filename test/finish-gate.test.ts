@@ -44,7 +44,7 @@ const call = (name: string, args: Record<string, unknown>) => ({
   tool_calls: [{ function: { name, arguments: args } }],
 });
 const harness = (s: Awaited<ReturnType<typeof session>>, tag: string) =>
-  s.messages.filter((m) => m.role === 'user' && m.content.startsWith(tag));
+  s.conversation.view.messages.filter((m) => m.role === 'user' && m.content.startsWith(tag));
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
 /** The notice event whose text starts with `start`. */
 const noticeStarting = (evs: AgentEvent[], start: string) =>
@@ -65,7 +65,7 @@ describe('finish gate (checks.finishGate)', () => {
     expect(notices(evs).some((n) => /^Finish check/.test(n))).toBe(true);
     // A step quail takes on its own, not a problem: the clients draw it as information.
     expect(noticeStarting(evs, 'Finish check')).toMatchObject({ tone: 'info' });
-    expect(s.messages.at(-1)!.content).toBe('checked: x.txt:1 has it. done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('checked: x.txt:1 has it. done');
   });
 
   it('fires at most once a turn, even when the check leads to more edits', async () => {
@@ -78,7 +78,7 @@ describe('finish gate (checks.finishGate)', () => {
     ];
     await run(s, 'make x.txt');
     expect(harness(s, '[finish check]')).toHaveLength(1);
-    expect(s.messages.at(-1)!.content).toBe('fixed, done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('fixed, done');
   });
 
   it('fires again on the next turn that edits', async () => {
@@ -118,14 +118,14 @@ describe('finish gate (checks.finishGate)', () => {
       { content: 'checked, done' }, // verify runs again on the fix and passes
     ];
     const evs = await run(s, 'go');
-    const tags = s.messages
+    const tags = s.conversation.view.messages
       .filter((m) => m.role === 'user')
       .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
       .filter(Boolean);
     expect(tags).toEqual(['automatic check', 'finish check']);
     const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
     expect(checks).toHaveLength(3);
-    expect(s.messages.at(-1)!.content).toBe('checked, done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('checked, done');
   });
 
   it('only applies in code mode', async () => {
@@ -165,7 +165,7 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/^\[continue\] You said what you would do next/);
     expect(notices(evs).some((n) => /^Continue/.test(n))).toBe(true);
     expect(noticeStarting(evs, 'Continue')).toMatchObject({ tone: 'info' });
-    expect(s.messages.at(-1)!.content).toBe('It says hello.');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('It says hello.');
   });
 
   it('fires at most twice a turn', async () => {
@@ -217,12 +217,12 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
       { content: 'checked, done' },
     ];
     await run(s, 'go');
-    const tags = s.messages
+    const tags = s.conversation.view.messages
       .filter((m) => m.role === 'user')
       .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
       .filter(Boolean);
     expect(tags).toEqual(['continue', 'finish check']);
-    expect(s.messages.at(-1)!.content).toBe('checked, done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('checked, done');
   });
 
   it('keeps the system prompt and tools byte-identical with the nudge on or off', async () => {
@@ -268,7 +268,7 @@ describe('telemetry for the finish nudges', () => {
 
 describe('try it (checks.tryIt)', () => {
   const tags = (s: Awaited<ReturnType<typeof session>>) =>
-    s.messages
+    s.conversation.view.messages
       .filter((m) => m.role === 'user')
       .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
       .filter(Boolean);
@@ -287,7 +287,7 @@ describe('try it (checks.tryIt)', () => {
     expect(fake.requests[2].messages.at(-1)!.content).toContain('screen');
     expect(notices(evs)).toContain('Try it: asked the model to run what it built and use it');
     expect(noticeStarting(evs, 'Try it')).toMatchObject({ tone: 'info' });
-    expect(s.messages.at(-1)!.content).toBe('opened it, the heading shows. done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('opened it, the heading shows. done');
   });
 
   it('counts an absolute path to a UI file in a project that sits under a tests folder', async () => {
@@ -353,7 +353,7 @@ describe('try it (checks.tryIt)', () => {
     expect(tags(s)).toEqual(['finish check', 'try it']);
     const ns = notices(evs);
     expect(ns.findIndex((n) => n.startsWith('Finish check'))).toBeLessThan(ns.findIndex((n) => n.startsWith('Try it')));
-    expect(s.messages.at(-1)!.content).toBe('tried it, done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('tried it, done');
   });
 
   it('fires once a turn, even when the model edits UI again after it', async () => {
@@ -366,7 +366,7 @@ describe('try it (checks.tryIt)', () => {
     ];
     await run(s, 'make a page');
     expect(harness(s, '[try it]')).toHaveLength(1);
-    expect(s.messages.at(-1)!.content).toBe('fixed the layout, done');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('fixed the layout, done');
   });
 
   it('labels its step for telemetry and keeps thinking on for it', async () => {

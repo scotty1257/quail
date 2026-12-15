@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
@@ -60,7 +61,7 @@ const send = call('fake_net', { to: 'example.com' });
 
 async function session(
   permissions: Partial<Config['permissions']> = {},
-  messages?: Session['messages'],
+  messages?: Message[],
   egress?: string | null,
   over: Partial<Config> = {},
 ) {
@@ -213,7 +214,7 @@ describe('network calls after a secret read', () => {
   it('ask in a resumed conversation that read the secret', async () => {
     const first = await session();
     await turn(first, [call('read_file', { path: '~/.zshrc' })]);
-    const resumed = await session({}, first.messages);
+    const resumed = await session({}, [...first.conversation.view.messages]);
     const asked = await turn(resumed, [send], 'no');
     expect(netAsks(asked)).toHaveLength(1);
   });

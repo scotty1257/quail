@@ -45,7 +45,7 @@ const loop = () => [
   { content: 'giving up' },
 ];
 const toolResults = (s: Awaited<ReturnType<typeof session>>) =>
-  s.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+  s.conversation.view.messages.filter((m) => m.role === 'tool').map((m) => m.content);
 
 describe('stuck nudge (checks.stuckNudge)', () => {
   it('appends the note to the second failed run after edits to the same file, once', async () => {

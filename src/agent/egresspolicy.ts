@@ -15,7 +15,7 @@ export interface EgressHost {
   readonly config: Config;
   readonly cwd: string;
   readonly settings: Settings;
-  readonly messages: Message[];
+  readonly conversation: { readonly view: { readonly messages: readonly Message[] } };
   readonly egress: EgressGuard;
   readonly viewer3d?: Viewer3d;
 }
@@ -94,7 +94,7 @@ export class EgressPolicy {
   /** What tainted this conversation, when the egress guard is on; scans messages added since the last look first. */
   egressTaint(): string | undefined {
     if (this.s.config.permissions.askNetworkAfterSecrets === false) return undefined;
-    this.s.egress.scan(this.s.messages, this.s.cwd);
+    this.s.egress.scan(this.s.conversation.view.messages, this.s.cwd);
     return this.s.egress.taint;
   }
 }

@@ -31,10 +31,10 @@ interface EpisodeSource {
   id: string;
   mode: string;
   cwd: string;
-  messages: Message[];
+  messages: readonly Message[];
 }
 
-const userTurns = (messages: Message[]) =>
+const userTurns = (messages: readonly Message[]) =>
   messages.filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
 
 /**

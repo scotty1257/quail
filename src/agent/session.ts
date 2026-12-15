@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { isHarnessMessage, LEADING_SUMMARY } from '../attachments';
+import { isHarnessMessage } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
@@ -58,16 +58,14 @@ import {
   compactionPrompt,
   dropOldToolOutput,
   keepFrom,
-  keptTurns,
   mergePinned,
   messageTokens,
   PINNED_SCHEMA,
   type PinnedFacts,
   parsePinned,
-  renderPinned,
-  withSummary,
 } from './compaction';
 import { continuation } from './continuation';
+import { Conversation, danglingResults, type Memo } from './conversation';
 import { callTaint, EgressGuard, egressReason, outputTaint, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -94,7 +92,7 @@ import {
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { restartableServer } from './restart';
-import { ownerTurnCount, titleFrom, touchedPlan } from './revise';
+import { titleFrom, touchedPlan } from './revise';
 import { withSpokenContext } from './spoken';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
@@ -105,7 +103,6 @@ import {
   CallAnswer,
   declinedResult,
   INTERRUPTED_BEFORE_RUN,
-  INTERRUPTED_BY_USER,
   runWithProgress,
   WRITE_TOOLS,
 } from './toolcall';
@@ -145,6 +142,10 @@ export interface SessionInit {
    * absent for a new conversation.
    */
   compacted?: CompactedCount | null;
+  /** The position the newest saved checkpoint recorded, which tells whether an old save's positions hold (load). */
+  newestCheckpointCount?: number;
+  /** A live conversation another Session handed over (a mode switch); the saved fields above are then not read. */
+  conversation?: Conversation;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -201,20 +202,16 @@ export class Session {
   /** How long to wait before asking a busy hosted provider (429 or 5xx) once more. */
   hostedRetryMs = 5000;
   tools: ToolDef[];
-  messages: Message[];
-  /** Messages compaction has removed from the front of this conversation (see position). */
-  private compactedAway = 0;
   /**
-   * How many of the owner's messages compaction has summarised away. Message numbers (/edit, /delete, the page's
-   * buttons) count from the conversation's first message, so they stay the same across a compaction.
+   * The history, its summary and pinned facts, positions and memos (see conversation.ts). Read it through `view`;
+   * change it only through `apply`. Replaced whole by /clear.
    */
-  compactedTurns = 0;
+  conversation: Conversation;
   /**
-   * False for a conversation saved compacted by a quail that did not keep compactedAway: its positions may not be
-   * the ones its checkpoints recorded, so /retry and /rewind refuse rather than put back another turn's files (#211).
+   * Memos for what this turn's message tells the model (the git status), recorded with the message when it is added.
+   * A message a UserPromptSubmit hook blocks never reaches the model, and so never records them.
    */
-  positionsKnown = true;
-  summary = '';
+  turnTells: Partial<Record<Memo, string>> = {};
   title: string | null;
   lastPromptTokens = 0;
   /**
@@ -251,11 +248,10 @@ export class Session {
   /** Permission rules, hooks and checks for this project. */
   settings: Settings;
   ephemeral: boolean;
-  /** Git branch and the last status the model was shown (code and work mode send it again when it changes). */
+  /** Git branch (code and work mode send the status again when it changes; the memo is the conversation's). */
   gitBranch = '';
   /** Files with uncommitted changes at the last snapshot (the fullscreen header shows it). */
   gitChanges = 0;
-  lastGitStatus?: string;
   /** Set when running in a quail worktree. */
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
@@ -266,8 +262,6 @@ export class Session {
   turns = 0;
   /** What the next request is for (see StepType). */
   nextStep: StepType = 'user';
-  private lastReminder = '';
-  private lastReminderAt = 0;
   /** The "another program made Ollama reload the model" notice was shown; it is shown once per session. */
   private otherReloadNoticed = false;
   /** Detected build commands (checks.auto) the user allowed or declined this session. */
@@ -283,6 +277,7 @@ export class Session {
     nextStep: this.nextStep,
     think: this.think,
     perf: this.perf,
+    lineage: this.conversation.view.lineage,
   }));
   private buildSystem: (s: Session) => string;
   private beforeTurn?: SessionInit['beforeTurn'];
@@ -299,20 +294,15 @@ export class Session {
     this.think = o.config.think[o.mode];
     this.auto = isProjectMode(o.mode) && o.config.autoApprove;
     this.tools = o.tools;
-    this.messages = o.messages ?? [];
-    // A session saved while a tool ran (quit or the terminal closed mid-call) ends in a call with no result, which
-    // servers reject. It gets the same interrupted result a cancelled turn gives.
-    this.repairDanglingCalls();
+    // A saved one is loaded (old shapes, dangling tool calls); a mode switch hands its live one over.
+    const legacy = o.messages?.[0]?.role === 'system' && o.messages[0].content.startsWith('[summary]');
+    this.conversation =
+      o.conversation ??
+      Conversation.load(
+        { messages: o.messages ?? [], summary: o.summary, pinned: o.pinned, compacted: o.compacted },
+        { newestCheckpointCount: o.newestCheckpointCount },
+      );
     this.title = o.title ?? null;
-    if (o.pinned) this.pinned = o.pinned;
-    if (o.summary) this.summary = o.summary;
-    if (o.compacted) {
-      this.compactedAway = o.compacted.away;
-      this.compactedTurns = o.compacted.turns;
-    } else if (o.compacted === null) {
-      // Saved without the count: one that never compacted has none to lose, and one that did holds a summary.
-      this.positionsKnown = !this.summary && !this.messages.some((m) => LEADING_SUMMARY.test(m.content));
-    }
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -322,24 +312,15 @@ export class Session {
     this.settings = loadSettings(o.config, o.cwd, o.rules);
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
+    const { messages, summary } = this.conversation.view;
     this.egress.note(o.egress ?? undefined);
-    this.egress.scan(this.messages, o.cwd, (name) => this.tools.find((t) => t.name === name), this.viewer3d);
-    const summarized = (m: Message) =>
-      m.content.includes('<conversation_summary>') || (m.role === 'system' && m.content.startsWith('[summary]'));
-    if (o.egress == null && this.messages.some(summarized)) this.egress.note(UNKNOWN_COMPACTED);
+    this.egress.scan(messages, o.cwd, (name) => this.tools.find((t) => t.name === name), this.viewer3d);
+    const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
+    if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     // Code and work call the web tools themselves; automatic grounding is for ask and chat.
     this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
-    // Sessions saved before summaries moved into history kept them as a leading system message.
-    const first = this.messages[0];
-    if (first?.role === 'system' && first.content.startsWith('[summary]')) {
-      this.summary = first.content.slice(9).trim();
-      this.messages.shift();
-      const u = this.messages.findIndex((m) => m.role === 'user');
-      if (u >= 0)
-        this.messages[u] = { ...this.messages[u], content: withSummary(this.summary, this.messages[u].content) };
-    }
   }
 
   /**
@@ -397,7 +378,7 @@ export class Session {
     return {
       system: prefix.system,
       tools: prefix.tools,
-      messages: this.messages,
+      messages: this.conversation.view.messages,
       model: this.model,
       budget: this.contextBudget,
       lastPromptTokens: this.lastPromptTokens,
@@ -434,27 +415,22 @@ export class Session {
   }
 
   save() {
-    if (!this.messages.length || this.ephemeral) return;
+    const { messages } = this.conversation.view;
+    if (!messages.length || this.ephemeral) return;
     // What you typed, without the context quail added to it.
-    if (!this.title) this.title = titleFrom(this.messages);
+    if (!this.title) this.title = titleFrom(messages);
     this.store();
   }
 
   /** Write the conversation to the database as it is now. Best-effort: persistence never breaks the conversation. */
   private store() {
     try {
+      const { messages, pinned, summary, compacted } = this.conversation.view.saved;
       saveSession(
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
-        this.messages,
+        messages,
         this.egress.taint ?? '',
-        {
-          pinned: this.pinned,
-          summary: this.summary,
-          checkpoints: this.checkpoints?.list,
-          // Unknown stays unknown: saving 0 would claim positions this conversation can't vouch for.
-          compacted: this.positionsKnown ? { away: this.compactedAway, turns: this.compactedTurns } : null,
-          view3d: this.viewer3d?.saved,
-        },
+        { pinned, summary, checkpoints: this.checkpoints?.list, compacted, view3d: this.viewer3d?.saved },
       );
     } catch {}
   }
@@ -472,17 +448,10 @@ export class Session {
 
   clear() {
     this.egress.reset();
-    this.lastReminder = '';
-    this.lastGitStatus = undefined;
-    this.messages = [];
-    this.compactedAway = 0;
-    this.compactedTurns = 0;
-    this.positionsKnown = true;
-    this.recorder.markRewritten();
+    // A new conversation: a new lineage, so the next request is not compared with the last one.
+    this.conversation = Conversation.load();
     this.perf = new SessionPerf();
     this.turns = 0;
-    this.summary = '';
-    this.pinned = { task: '', constraints: [], decisions: [], files: [], progress: '' };
     this.plan = [];
     this.sinceCompaction = Number.POSITIVE_INFINITY;
     this.lastPromptTokens = 0;
@@ -492,8 +461,6 @@ export class Session {
     this.title = null;
   }
 
-  /** Facts that survive every compaction verbatim: the task, constraints, decisions and files touched. */
-  pinned: PinnedFacts = { task: '', constraints: [], decisions: [], files: [], progress: '' };
   /** Requests since the last compaction (hysteresis: it never fires again right away). */
   private sinceCompaction = Number.POSITIVE_INFINITY;
 
@@ -541,7 +508,7 @@ export class Session {
   private promptEstimate(model: string): number {
     const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model });
-    return prefix + this.messages.reduce((a, m) => a + tokensOf(m), 0);
+    return prefix + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
   }
 
   /** Whether the history fits `model`'s budget without crossing the compaction trigger. */
@@ -556,7 +523,8 @@ export class Session {
    * when only the latest turn is left, which is always kept).
    */
   dropOldTurns(): number {
-    if (!this.messages.some((m) => m.role === 'user')) return 0;
+    const { messages, generation } = this.conversation.view;
+    if (!messages.some((m) => m.role === 'user')) return 0;
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     const allowance = Math.max(
       512,
@@ -564,32 +532,26 @@ export class Session {
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
         1500,
     );
-    const cut = keepFrom(this.messages, allowance, tokensOf);
+    const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return 0;
-    const turns = this.messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
-    const tail = this.messages.slice(cut);
-    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
-    this.messages = this.summary ? keptTurns(tail, this.summary, tokensOf) : tail;
-    this.compactedAway += cut;
-    this.recorder.markRewritten();
-    // The dropped turns may have carried the reminder and the git status: the next message carries them again.
-    this.lastReminder = '';
-    this.lastGitStatus = undefined;
+    const turns = messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
+    // Without pinned facts: the turns are dropped, and any earlier summary rides on the first kept message.
+    const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, tokensOf });
+    if (!applied.ok) return 0;
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
-    this.lastPromptTokens = prefix + this.messages.reduce((a, m) => a + tokensOf(m), 0);
+    this.lastPromptTokens = prefix + applied.view.messages.reduce((a, m) => a + tokensOf(m), 0);
     return Math.max(1, turns);
   }
 
   /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
   trimToolOutput(keep = 1): number {
-    const { messages, freed } = dropOldToolOutput(this.messages, keep, (t) => estimateTokens(t, { model: this.model }));
-    this.messages = messages;
-    if (freed) {
-      this.recorder.markRewritten();
-      this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
-    }
+    const tokens = (t: string) => estimateTokens(t, { model: this.model });
+    const { messages, freed } = dropOldToolOutput(this.conversation.view.messages, keep, tokens);
+    if (!freed) return 0;
+    this.conversation.apply({ kind: 'rewrite', map: () => messages });
+    this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
     return freed;
   }
 
@@ -603,7 +565,8 @@ export class Session {
    */
   async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
-    if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
+    const asked = this.conversation.view;
+    if (!asked.messages.some((m) => m.role === 'user') || asked.messages.length < 3) return 'nothing';
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
     // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
@@ -614,9 +577,8 @@ export class Session {
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
         1500,
     );
-    const cut = keepFrom(this.messages, allowance, tokensOf);
-    const asked = { count: this.messages.length, first: this.messages[0], last: this.messages.at(-1) };
-    const raw = await this.continuation(compactionPrompt(this.pinned), {
+    const cut = keepFrom(asked.messages, allowance, tokensOf);
+    const raw = await this.continuation(compactionPrompt(asked.pinned), {
       step: 'compaction',
       format: PINNED_SCHEMA,
       maxTokens: 2048,
@@ -625,33 +587,25 @@ export class Session {
     // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
     // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
     // so nothing is kept from it: no summary, no pinned facts.
-    const same =
-      this.messages.length === asked.count && this.messages[0] === asked.first && this.messages.at(-1) === asked.last;
-    if (!same) return 'changed';
+    if (this.conversation.view.generation !== asked.generation) return 'changed';
     // The server stalled or cut the reply off; the turn loop's cooldown keeps it from retrying every step.
     if (raw === undefined) return 'unfinished';
     const facts = parsePinned(raw);
     if (!facts && !raw.trim()) return 'unfinished';
-    this.pinned = mergePinned(
-      this.pinned,
+    const pinned = mergePinned(
+      asked.pinned,
       facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
     );
-    this.summary = renderPinned(this.pinned);
-    const trimmed = keptTurns(this.messages.slice(cut), this.summary, tokensOf);
-    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
-    this.messages = trimmed;
-    this.compactedAway += cut;
+    const applied = this.conversation.apply({ kind: 'compact', basis: asked.generation, cut, pinned, tokensOf });
+    if (!applied.ok) return 'changed';
+    const kept = (v: { messages: readonly Message[] }) => v.messages.reduce((a, m) => a + tokensOf(m), 0);
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
-    if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
-    this.recorder.markRewritten();
-    // The summarised turns may have carried the reminder and the git status: the next message carries them again.
-    this.lastReminder = '';
-    this.lastGitStatus = undefined;
+    if (kept(applied.view) > allowance) this.trimToolOutput(1);
     this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
-    this.lastPromptTokens = systemTokens + trimmed.reduce((a, m) => a + tokensOf(m), 0);
+    this.lastPromptTokens = systemTokens + kept(this.conversation.view);
     return 'compacted';
   }
 
@@ -674,41 +628,6 @@ export class Session {
   }
 
   /**
-   * A number for a point in the conversation that survives compaction. Message indices shift down when compaction
-   * removes the oldest messages, so a checkpoint stores this instead of an index and maps it back with indexAt.
-   */
-  position(index = this.messages.length): number {
-    return index + this.compactedAway;
-  }
-
-  /**
-   * Count positions as `from` does. For a session that carries the same conversation on (a mode switch): the
-   * checkpoints it takes over recorded positions there, and each must go on naming the same message here.
-   */
-  continuePositions(from: Session) {
-    this.compactedAway = from.compactedAway;
-    this.positionsKnown = from.positionsKnown;
-  }
-
-  /**
-   * The index in `messages` of a position from `position`, or undefined when it is gone: its turn was summarised
-   * away, or it is past the end. Index 0 is refused once compaction has run, since truncating there would also
-   * drop the summary carried by the first kept message.
-   */
-  indexAt(position: number): number | undefined {
-    const index = position - this.compactedAway;
-    if (index > this.messages.length) return undefined;
-    if (this.compactedAway > 0 && index < 1) return undefined;
-    return index;
-  }
-
-  /** Drop history after `count` messages (rewind). The next request legitimately diverges from the last one. */
-  truncate(count: number) {
-    this.messages = this.messages.slice(0, count);
-    this.recorder.markRewritten();
-  }
-
-  /**
    * Cut the conversation back to its first `count` messages (/retry, /edit, /delete, /rewind) and bring everything
    * that points into it into line, so the next request and the saved copy describe the same conversation:
    *
@@ -724,48 +643,26 @@ export class Session {
    *   is one whose first message is about to be sent again (`resending`: /retry, /edit), which keeps its row, id
    *   and creation time.
    *
-   * What the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The
-   * files dropped turns changed are not touched; the caller says so.
+   * The conversation forgets its memos (the reminder, the git status), so the next message carries them again. What
+   * the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The files
+   * dropped turns changed are not touched; the caller says so. This is the one place a cut is applied with all this,
+   * so every front end calls it rather than applying a cut itself.
    */
   cutTo(count: number, o: { resending?: boolean } = {}) {
-    const derivedTitle = this.title !== null && this.title === titleFrom(this.messages);
-    const dropped = this.messages.slice(count);
-    this.truncate(count);
-    // The message that carried the reminder or the current git status may be gone, so the next message carries
-    // them again. They are the only "already sent" memos: the time, memories and API notes are built per message.
-    this.lastReminder = '';
-    this.lastGitStatus = undefined;
+    const derivedTitle = this.title !== null && this.title === titleFrom(this.conversation.view.messages);
+    const applied = this.conversation.apply({ kind: 'cut', count });
+    if (!applied.ok) return;
+    const { view, dropped } = applied;
     if (touchedPlan(dropped)) this.plan = [];
-    if (derivedTitle) this.title = titleFrom(this.messages);
-    const end = this.position();
+    if (derivedTitle) this.title = titleFrom(view.messages);
+    const end = view.position();
     for (const cp of this.checkpoints?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
     this.lastPromptTokens = 0;
     if (this.ephemeral) return;
-    if (this.messages.length || this.summary || o.resending) return this.store();
+    if (view.messages.length || view.summary || o.resending) return this.store();
     try {
       deleteSessions([this.id]);
     } catch {}
-  }
-
-  /**
-   * `content` for a message about to be stored, with the compaction summary in front when no message carries it any
-   * more: a cut took the message that did (/delete, /edit or /rewind back to the first kept turn), or the
-   * conversation was saved empty and resumed. Whatever is stored next carries it, a `!` shell run included, so the
-   * summary is on the first message again and there is never more than one.
-   */
-  private carryingSummary(content: string): string {
-    if (!this.summary || this.messages.some((m) => LEADING_SUMMARY.test(m.content))) return content;
-    return withSummary(this.summary, content);
-  }
-
-  /**
-   * Add a `!` shell run to the conversation: its output in the user's role (`context`, from shellContext) and the
-   * short acknowledgement that keeps the roles alternating. Not a turn: no model call, and never a numbered message.
-   */
-  addShellRun(context: string, acknowledgement: string) {
-    this.messages.push({ role: 'user', content: this.carryingSummary(context) });
-    this.messages.push({ role: 'assistant', content: acknowledgement });
-    this.save();
   }
 
   private needsApproval(
@@ -819,7 +716,8 @@ export class Session {
       // Reminders may be appended to a stored tool result, hence startsWith.
       inContext: (tool, output) => {
         const text = normalizeText(output);
-        return this.messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(text));
+        const { messages } = this.conversation.view;
+        return messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(text));
       },
     };
   }
@@ -887,7 +785,7 @@ export class Session {
       config: this.config,
       model: this.model,
       prefix: this.frozenPrefix,
-      history: this.messages,
+      history: this.conversation.view.messages,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
     };
@@ -979,10 +877,10 @@ export class Session {
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
     this.nextStep = 'user';
+    // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
+    this.turnTells = {};
 
     let extra: string | undefined;
-    // beforeTurn records the git status it put in `extra` as told; a message a hook blocks never reaches the model.
-    const toldGitStatus = this.lastGitStatus;
     if (this.beforeTurn) {
       const gen = this.beforeTurn(this, input, opts.signal);
       for (;;) {
@@ -1002,7 +900,6 @@ export class Session {
     if (h) {
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
-        this.lastGitStatus = toldGitStatus;
         yield { type: 'notice', text: blockedByHook(h.block) };
         return;
       }
@@ -1011,12 +908,12 @@ export class Session {
     }
 
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
+    // The conversation puts the compaction summary in front when no message carries it any more.
     const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
-    userMsg.content = this.carryingSummary(userMsg.content);
     if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
     if (opts.unread?.length) userMsg.unread = opts.unread;
     if (opts.images?.length) userMsg.images = opts.images;
-    this.messages.push(userMsg);
+    this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
     // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
@@ -1034,7 +931,7 @@ export class Session {
           if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
           else if ((dropped = this.dropOldTurns())) {
             const turns = `${dropped} oldest turn${dropped === 1 ? '' : 's'}`;
-            const kept = this.summary ? ', keeping the summary of what came before' : '';
+            const kept = this.conversation.view.summary ? ', keeping the summary of what came before' : '';
             yield { type: 'notice', text: `Context full — dropped the ${turns}${kept}. /compact summarises instead.` };
           } else if (!state.fullContextNoticed) {
             // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
@@ -1066,16 +963,16 @@ export class Session {
       yield { type: 'notice', text: this.stepLimitNotice(opts), ends: true };
     } finally {
       // Never leave an assistant tool call without a result (the next request would be malformed).
-      this.repairDanglingCalls();
+      this.add(...danglingResults(this.conversation.view.messages));
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
-      if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
+      if (opts.signal.aborted && this.conversation.view.messages.at(-1)?.role !== 'assistant') {
         // Stamped like every other stored reply, so a reopened conversation shows when it was cut off.
         const cut: StoredMessage = {
           role: 'assistant',
           content: `${state.partial.trim()}\n\n${INTERRUPTED_NOTE}`.trim(),
           at: Date.now(),
         };
-        this.messages.push(cut);
+        this.add(cut);
       }
       if (state.escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
@@ -1100,16 +997,18 @@ export class Session {
    */
   private writeReminder() {
     const note = this.reminder();
-    if (
-      note &&
-      (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) &&
-      this.messages.length
-    ) {
-      const last = this.messages[this.messages.length - 1];
-      this.messages[this.messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
-      this.lastReminderAt = this.messages.length;
-    }
-    this.lastReminder = note;
+    const { messages, told } = this.conversation.view;
+    if (!messages.length) return;
+    const last = told.reminder;
+    if (note && (note !== last?.text || messages.length - last.at > 6))
+      this.conversation.apply({ kind: 'amendLast', text: `\n\n${note}`, told: { reminder: note } });
+    // No reminder now: forget the last one, so the same reminder coming back is written again.
+    else if (!note && last) this.conversation.apply({ kind: 'amendLast', text: '', told: { reminder: '' } });
+  }
+
+  /** Add messages to the end of the conversation (see Conversation's append). */
+  private add(...messages: StoredMessage[]) {
+    if (messages.length) this.conversation.apply({ kind: 'append', messages });
   }
 
   /**
@@ -1123,7 +1022,7 @@ export class Session {
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, { reply?: Message; cutOffAt?: number } | 'retry' | 'stop'> {
     const reasoning = reasoningReplay(this.config, this.model);
-    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
+    const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
     const stepThink = state.noThinkOnce
       ? false
       : routeThinking({
@@ -1367,7 +1266,7 @@ export class Session {
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
     const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
-    this.messages.push(stored);
+    this.add(stored);
     yield { type: 'assistant', message: m, stats };
   }
 
@@ -1384,7 +1283,7 @@ export class Session {
     // An empty reply is a failure mode of small models: it is retried once on the heavy model. Otherwise (no heavy
     // model, or the heavy model also replied empty) the empty message is dropped and the user is told why the turn ended.
     if (!assistant?.content.trim()) {
-      this.messages.pop();
+      this.conversation.apply({ kind: 'cut', count: this.conversation.view.messages.length - 1 });
       if (!state.escalated) {
         state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
         const before = this.model;
@@ -1403,7 +1302,7 @@ export class Session {
     if (this.planMode && assistant && numberedSteps(assistant.content).length >= 2) {
       const r = yield* this.approvePlan(assistant.content, opts.approve);
       if (r.outcome === 'rejected') return 'done';
-      this.messages.push({
+      this.add({
         role: 'user',
         content:
           r.outcome === 'feedback'
@@ -1417,7 +1316,7 @@ export class Session {
     if (this.continueApplies(state, assistant)) {
       state.announceNudges++;
       yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it", tone: 'info' };
-      this.messages.push({ role: 'user', content: CONTINUE_MESSAGE });
+      this.add({ role: 'user', content: CONTINUE_MESSAGE });
       this.nextStep = 'continue';
       return 'again';
     }
@@ -1428,7 +1327,7 @@ export class Session {
     if (this.finishGateApplies(state)) {
       state.finishChecked = true;
       yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task', tone: 'info' };
-      this.messages.push({ role: 'user', content: FINISH_CHECK_MESSAGE });
+      this.add({ role: 'user', content: FINISH_CHECK_MESSAGE });
       this.nextStep = 'finish_check';
       return 'again';
     }
@@ -1437,7 +1336,7 @@ export class Session {
       state.triedIt = true;
       yield { type: 'notice', text: 'Try it: asked the model to run what it built and use it', tone: 'info' };
       const tools = { screen: state.byName.has(SCREEN_TOOL), browser: browserTools(state.byName.keys()) };
-      this.messages.push({ role: 'user', content: tryItMessage(tools) });
+      this.add({ role: 'user', content: tryItMessage(tools) });
       this.nextStep = 'try_it';
       return 'again';
     }
@@ -1447,7 +1346,7 @@ export class Session {
     if (!h.block) return 'done';
     state.stopBlocks++;
     yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
-    this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
+    this.add({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
   }
@@ -1516,7 +1415,7 @@ export class Session {
     if (opts.signal.aborted) return 'done';
     if (r.ok) return 'passed';
     state.verifyRounds++;
-    this.messages.push({ role: 'user', content: r.message });
+    this.add({ role: 'user', content: r.message });
     this.nextStep = 'check';
     return 'again';
   }
@@ -1643,7 +1542,7 @@ export class Session {
       randomUUID(),
       name,
       (content) => {
-        this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: name });
+        this.add({ role: 'tool', content: normalizeText(content), tool_name: name });
       },
       state.outcomes,
     );
@@ -1681,10 +1580,10 @@ export class Session {
       if (images?.length) message.images = images;
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (map) message.map = map;
-      this.messages.push(message);
-      // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, so not
-      // a prefix break.
-      if (images?.length && pruneImages(this.messages)) this.recorder.markRewritten();
+      this.add(message);
+      // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
+      // rewrite, so not a prefix break.
+      if (images?.length) this.conversation.apply({ kind: 'rewrite', map: withoutOldImages });
     };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
@@ -2062,21 +1961,11 @@ export class Session {
     saveRule(this.settings.key, rule);
     this.settings.rules.allow.push(rule);
   }
+}
 
-  private repairDanglingCalls() {
-    for (let i = this.messages.length - 1; i >= 0; i--) {
-      const m = this.messages[i];
-      if (m.role === 'assistant' && m.tool_calls?.length) {
-        const results = this.messages.slice(i + 1).filter((x) => x.role === 'tool').length;
-        for (let k = results; k < m.tool_calls.length; k++)
-          this.messages.push({
-            role: 'tool',
-            content: INTERRUPTED_BY_USER,
-            tool_name: m.tool_calls[k].function.name,
-          });
-        return;
-      }
-      if (m.role === 'user') return;
-    }
-  }
+/** The history with old pictures pruned (pruneImages), or the same messages when none had to go. */
+function withoutOldImages(messages: readonly StoredMessage[]): StoredMessage[] {
+  const copy = [...messages];
+  pruneImages(copy);
+  return copy;
 }

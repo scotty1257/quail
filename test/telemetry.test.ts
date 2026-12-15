@@ -149,21 +149,21 @@ describe('telemetry', () => {
     expect(records.at(-1)!.tools).toBeUndefined();
   });
 
-  it('pinpoints a prefix break when history changes under the cache', async () => {
+  it('cannot change history under the cache: a sent message is frozen (the recorder test covers breaks)', async () => {
     const s = await session();
-    fake.script = [{ content: 'one' }, { content: 'two' }];
+    fake.script = [{ content: 'one' }];
     await go(s, 'first');
-    s.messages[0] = { ...s.messages[0], content: 'edited behind the cache' };
-    await go(s, 'second');
-    expect(records[1].prefixBreak).toBe(1);
-    expect(s.perf.prefixBreaks).toBe(1);
+    const sent = s.conversation.view.messages as unknown as { content: string }[];
+    expect(() => {
+      sent[0].content = 'edited behind the cache';
+    }).toThrow();
   });
 
   it('does not count deliberate rewrites (rewind) as prefix breaks', async () => {
     const s = await session();
     fake.script = [{ content: 'one' }, { content: 'two' }];
     await go(s, 'first');
-    s.truncate(0);
+    s.cutTo(0);
     await go(s, 'again');
     expect(records[1].prefixBreak).toBeUndefined();
   });

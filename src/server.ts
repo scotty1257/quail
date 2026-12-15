@@ -271,7 +271,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
       if (parts[0] === 'sessions' && parts[1] && !s)
         return json(res, 404, { error: `No session ${parts[1]}: create one with POST /sessions.` });
       if (s && req.method === 'GET' && parts.length === 2)
-        return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.messages });
+        return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.conversation.view.messages });
       if (s && req.method === 'DELETE' && parts.length === 2) {
         forget(s.id);
         return json(res, 200, { ok: true });

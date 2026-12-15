@@ -86,7 +86,7 @@ describe('agent loop', () => {
     expect(evs.some((e) => e.type === 'tool_end' && e.name === 'read_file' && !e.result.isError)).toBe(true);
     expect(fake.requests[1].messages.at(-1)).toMatchObject({ role: 'tool' });
     expect(fake.requests[1].messages.at(-1)!.content).toContain('hello');
-    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'It says hello.' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'It says hello.' });
   });
 
   it('says how much of each request is new to the server', async () => {
@@ -149,7 +149,7 @@ describe('agent loop', () => {
     const end = evs.find((e): e is Extract<AgentEvent, { type: 'tool_end' }> => e.type === 'tool_end');
     expect(end?.label).toBe('echo edited');
     expect(end?.result.output).toContain('edited');
-    const result = s.messages.find((m) => m.role === 'tool');
+    const result = s.conversation.view.messages.find((m) => m.role === 'tool');
     expect(result?.content).toContain('[The user edited this call before running it: {"command":"echo edited"}]');
     expect(result?.content).not.toContain('\n2');
   });
@@ -226,7 +226,7 @@ describe('agent loop', () => {
     fake.script = [{ content: '' }, { content: 'here you go' }];
     const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'escalated')).toBe(true);
-    expect(s.messages.at(-1)).toMatchObject({ content: 'here you go' });
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ content: 'here you go' });
     expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(false);
   });
 
@@ -236,7 +236,9 @@ describe('agent loop', () => {
     const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'escalated')).toBe(true);
     expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(true);
-    expect(s.messages.some((m) => m.role === 'assistant' && !m.content.trim() && !m.tool_calls?.length)).toBe(false);
+    expect(
+      s.conversation.view.messages.some((m) => m.role === 'assistant' && !m.content.trim() && !m.tool_calls?.length),
+    ).toBe(false);
   });
 
   it('says why the turn ended on an empty reply when no heavy model is set', async () => {
@@ -280,7 +282,7 @@ describe('agent loop', () => {
         if (e.type === 'text') ac.abort();
     };
     await expect(untilFirstWord()).rejects.toThrow();
-    const last = s.messages.at(-1)!;
+    const last = s.conversation.view.messages.at(-1)!;
     expect(last.role).toBe('assistant');
     expect(last.content).toMatch(/Interrupted/);
   });
@@ -603,8 +605,10 @@ describe('checks and hooks', () => {
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
     expect(checks.map((c) => (c as { result: { isError?: boolean } }).result.isError)).toEqual([true, false]);
-    expect(s.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]'))).toBe(true);
-    expect(s.messages.at(-1)!.content).toBe('really done');
+    expect(
+      s.conversation.view.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]')),
+    ).toBe(true);
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('really done');
   });
 
   it('afterEdit failures are appended to the edit result', async () => {
@@ -716,7 +720,7 @@ describe('subagents', () => {
     );
     expect(evs.some((e) => e.type === 'tool_progress')).toBe(true);
     // The parent never saw the child's calls.
-    expect(s.messages.some((m) => m.tool_name === 'read_file')).toBe(false);
+    expect(s.conversation.view.messages.some((m) => m.tool_name === 'read_file')).toBe(false);
   });
 
   it('falls back to the last answer when the report is not JSON', async () => {
@@ -752,8 +756,10 @@ describe('subagents', () => {
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
     expect(checks.map((c) => (c as { result: { isError?: boolean } }).result.isError)).toEqual([true, false]);
-    expect(s.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]'))).toBe(true);
-    expect(s.messages.at(-1)!.content).toBe('really done');
+    expect(
+      s.conversation.view.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]')),
+    ).toBe(true);
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('really done');
   });
 
   it('an explore subagent adds no check', async () => {
@@ -800,13 +806,12 @@ describe('git status per turn', () => {
     const { execFileSync } = await import('node:child_process');
     const s = await session('code');
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
-    s.lastGitStatus = undefined;
     fake.script = [{ content: 'a' }, { content: 'b' }, { content: 'c' }];
     await collect(s.run('one', { signal: sig(), approve: yes }));
     await collect(s.run('two', { signal: sig(), approve: yes }));
     writeFileSync(join(s.cwd, 'new.txt'), 'n');
     await collect(s.run('three', { signal: sig(), approve: yes }));
-    const users = s.messages.filter((m) => m.role === 'user').map((m) => m.content);
+    const users = s.conversation.view.messages.filter((m) => m.role === 'user').map((m) => m.content);
     expect(users[0]).toMatch(/^<git_status>\nbranch: main/);
     expect(users[1]).toBe('two');
     expect(users[2]).toMatch(/new\.txt/);
@@ -921,7 +926,7 @@ describe('small-model quality features', () => {
     }[];
     expect(checks[0].label).toMatch(/tsc --noEmit/);
     expect(checks.map((c) => !!c.result.isError)).toEqual([true, false]);
-    expect(s.messages.at(-1)!.content).toBe('fixed');
+    expect(s.conversation.view.messages.at(-1)!.content).toBe('fixed');
   }, 60000);
 
   it('asks before running a detected build when not in auto mode', async () => {

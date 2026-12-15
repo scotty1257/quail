@@ -58,7 +58,7 @@ async function drive(inputs: string[], stopAfter?: (e: AgentEvent) => boolean) {
     }
     apply({ controller: { kind: 'turn.ended', turnId, outcome: stop.signal.aborted ? 'interrupted' : 'done' } });
   }
-  const reopened = replayFrames(s.messages, s.tools)
+  const reopened = replayFrames(s.conversation.view.messages, s.tools)
     .map((item, k) => ({ seq: k + 1, ...item.body }) as Frame)
     .reduce(reduce, EMPTY_TRANSCRIPT);
   return { live: state.blocks, reopened: reopened.blocks };

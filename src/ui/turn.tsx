@@ -3,7 +3,7 @@ import { type RefObject, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellContext } from '../attachments';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
-import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture';
+import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import type { PlanStep, Risk } from '../tools/registry';
 import { prepareSpeech, speak } from '../voice';
@@ -336,7 +336,7 @@ export function useTurn({
       if (oneShot) setTimeout(() => exit(), 0);
       else {
         // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
-        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved), 'ok'));
+        scheduleCapture(s.config, liveSource(s), (saved) => notice(captureNotice(saved), 'ok'));
         onIdle();
       }
     }
@@ -382,7 +382,17 @@ export function useTurn({
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });
-      s.addShellRun(shellContext(cmd, out, r.code), `(Noted the output of \`${cmd}\`.)`);
+      // Its output in the user's role and a short acknowledgement that keeps the roles alternating. Not a turn: no
+      // model call, and never a numbered message.
+      const acknowledgement = `(Noted the output of \`${cmd}\`.)`;
+      s.conversation.apply({
+        kind: 'append',
+        messages: [
+          { role: 'user', content: shellContext(cmd, out, r.code) },
+          { role: 'assistant', content: acknowledgement },
+        ],
+      });
+      s.save();
     } finally {
       setRunningTool(null);
       setBusy(false);

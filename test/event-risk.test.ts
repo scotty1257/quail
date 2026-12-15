@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { runCommandTool } from '../src/tools/shell';
@@ -55,8 +57,11 @@ describe('risk on tool events', () => {
           { function: { name: 'run_command', arguments: { command: 'rm -rf build' } } },
         ],
       },
-    ] as Session['messages'];
-    const items = replayItems({ messages, tools: [runCommandTool] as Session['tools'] }, 80);
+    ] as Message[];
+    const items = replayItems(
+      { conversation: Conversation.load({ messages }), tools: [runCommandTool] as Session['tools'] },
+      80,
+    );
     expect(items.map((i) => (i.kind === 'tool' ? i.risk : undefined))).toEqual(['safe', 'exec']);
   });
 });

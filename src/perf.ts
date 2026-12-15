@@ -39,7 +39,7 @@ export function perfReport(s: Session): string {
   if (p.watchdogTrips) rows.push(['Watchdog', `${p.watchdogTrips} request${p.watchdogTrips === 1 ? '' : 's'} cut off`]);
   if (p.parseFailures || p.recoveredCalls)
     rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
-  const pinned = renderPinned(s.pinned);
+  const pinned = renderPinned(s.conversation.view.pinned);
   return [
     '**Performance this session**',
     '',
@@ -244,7 +244,13 @@ export function statsReport(
 export interface ContextInput {
   system: string;
   tools: unknown[];
-  messages: { role: string; content: string; tool_calls?: unknown[]; tool_name?: string; images?: unknown[] }[];
+  messages: readonly {
+    role: string;
+    content: string;
+    tool_calls?: unknown[];
+    tool_name?: string;
+    images?: unknown[];
+  }[];
   model: string;
   budget: number;
   /** What the server reported for the last request (0 = no request yet). */

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
 import { userTurns } from '../src/agent/revise';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -80,7 +81,8 @@ function commandHost(s: Session, over: Partial<CommandHost> = {}) {
   return host;
 }
 
-const texts = (s: Session) => userTurns(s.messages, s.compactedTurns).map((t) => t.text);
+const texts = (s: Session) =>
+  userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).map((t) => t.text);
 
 describe('revising a conversation', () => {
   it('retries the last message: the turn goes, the transcript is redrawn, and the text is sent again', async () => {
@@ -94,7 +96,7 @@ describe('revising a conversation', () => {
     });
     expect(texts(s)).toEqual(['first question', 'edit the file']);
     // The shell run before the message stays: the cut is at the message itself.
-    expect(s.messages.at(-1)!.content).toMatch(/^<user_shell/);
+    expect(s.conversation.view.messages.at(-1)!.content).toMatch(/^<user_shell/);
     expect(host.resetTranscript).toHaveBeenCalledTimes(1);
     expect(host.notice).toHaveBeenCalledWith('Retrying.', 'info');
     expect(host.submit).toHaveBeenCalledWith('third question', undefined);
@@ -112,7 +114,7 @@ describe('revising a conversation', () => {
     const host = commandHost(s);
     const out = await reviseConversation(host, { action: 'edit', turn: 2, text: ' write the file instead ' });
     expect(out).toEqual({ ok: true, action: 'edit', turn: 2, later: 1 });
-    expect(s.messages).toHaveLength(2);
+    expect(s.conversation.view.messages).toHaveLength(2);
     expect(texts(s)).toEqual(['first question']);
     expect(host.submit).toHaveBeenCalledWith('write the file instead', undefined);
     expect(host.notice).toHaveBeenCalledWith(
@@ -133,7 +135,7 @@ describe('revising a conversation', () => {
       turn: 3,
       later: 0,
     });
-    expect(s.messages.map((m) => m.role)).toEqual([
+    expect(s.conversation.view.messages.map((m) => m.role)).toEqual([
       'user',
       'assistant',
       'user',
@@ -144,7 +146,7 @@ describe('revising a conversation', () => {
       'assistant',
       'user',
     ]);
-    expect(s.messages[6].content).toBe('[automatic check] npm test failed');
+    expect(s.conversation.view.messages[6].content).toBe('[automatic check] npm test failed');
     expect(host.notice).toHaveBeenCalledWith('Deleted message 3.', 'ok');
     expect(host.submit).not.toHaveBeenCalled();
     expect(store.loadSession(s.id)!.messages).toHaveLength(9);
@@ -154,7 +156,7 @@ describe('revising a conversation', () => {
     const s = session();
     const host = commandHost(s);
     await reviseConversation(host, { action: 'delete', turn: 2 });
-    expect(s.messages.map((m) => m.content)).toEqual([
+    expect(s.conversation.view.messages.map((m) => m.content)).toEqual([
       '<context>\nCurrent time: noon\n</context>\n\nfirst question',
       'first answer',
     ]);
@@ -168,7 +170,7 @@ describe('revising a conversation', () => {
     const s = session();
     const host = commandHost(s);
     await reviseConversation(host, { action: 'delete', turn: 1 });
-    expect(s.messages).toEqual([]);
+    expect(s.conversation.view.messages).toEqual([]);
     expect(store.loadSession(s.id)).toBeUndefined();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(/^Deleted message 1 and the 2 messages after it\./);
   });
@@ -184,7 +186,7 @@ describe('revising a conversation', () => {
       const out = await reviseConversation(host, { action: 'edit', turn: 1, text: 'first question shot.png' });
       expect(out).toEqual({ ok: false, reason: 'send', message: refused.refused });
       expect(prepare).toHaveBeenCalledWith('first question shot.png', { own: true });
-      expect(s.messages).toHaveLength(11);
+      expect(s.conversation.view.messages).toHaveLength(11);
       expect(JSON.stringify(store.loadSession(s.id))).toBe(saved);
       expect(host.resetTranscript).not.toHaveBeenCalled();
       expect(host.notice).not.toHaveBeenCalled();
@@ -197,7 +199,7 @@ describe('revising a conversation', () => {
       const host = commandHost(s, { prepare });
       expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'send' });
       expect(prepare).toHaveBeenCalledWith('what is this?', { images: ['aGk='] });
-      expect(s.messages).toHaveLength(2);
+      expect(s.conversation.view.messages).toHaveLength(2);
     });
 
     it('once prepared, it is sent through what prepare handed back, after the cut and the notice', async () => {
@@ -253,20 +255,20 @@ describe('revising a conversation', () => {
         ok: false,
         reason: 'changed',
       });
-      expect(s.messages).toHaveLength(11);
-      expect(other.messages).toHaveLength(11);
+      expect(s.conversation.view.messages).toHaveLength(11);
+      expect(other.conversation.view.messages).toHaveLength(11);
     });
 
     it('is left alone when a message was added meanwhile', async () => {
       const s = session();
       const host = commandHost(s, {
         prepare: vi.fn(async () => {
-          s.messages.push(user('one more'));
+          s.conversation.apply({ kind: 'append', messages: [user('one more')] });
           return { send: vi.fn() };
         }),
       });
       expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'changed' });
-      expect(s.messages).toHaveLength(12);
+      expect(s.conversation.view.messages).toHaveLength(12);
     });
   });
 
@@ -309,7 +311,7 @@ describe('revising a conversation', () => {
         message: 'quail is still working. Stop it with Esc, then try again.',
       });
     }
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.resetTranscript).not.toHaveBeenCalled();
     expect(host.submit).not.toHaveBeenCalled();
   });
@@ -325,12 +327,13 @@ describe('revising a conversation', () => {
       ok: false,
       reason: 'empty',
     });
-    s.compactedTurns = 2;
+    // As if two earlier messages had been summarised away.
+    s.conversation = Conversation.load({ ...s.conversation.view.saved, compacted: { away: 4, turns: 2 } });
     expect(await reviseConversation(host, { action: 'edit', turn: 2, text: 'x' })).toMatchObject({
       ok: false,
       reason: 'compacted',
     });
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.resetTranscript).not.toHaveBeenCalled();
   });
 
@@ -360,8 +363,11 @@ describe('revising a conversation', () => {
       const s = session([user('one'), said('1')], { checkpoints: true });
       const cps = s.checkpoints!;
       writeFileSync(join(s.cwd, 'a.txt'), 'a0\n');
-      const cp = (await cps.snapshot('two', s.position()))!;
-      s.messages.push(user('two'), called('edit_file', { path: 'a.txt' }), result('edit_file'), said('2'));
+      const cp = (await cps.snapshot('two', s.conversation.view.position()))!;
+      s.conversation.apply({
+        kind: 'append',
+        messages: [user('two'), called('edit_file', { path: 'a.txt' }), result('edit_file'), said('2')],
+      });
       const mark = await cps.beginTool();
       writeFileSync(join(s.cwd, 'a.txt'), 'a1\n');
       await cps.endTool(mark);
@@ -384,7 +390,7 @@ describe('revising a conversation', () => {
       const picked = commandHost(s, { pick: vi.fn(async () => cp.sha) });
       expect(await runCommand(picked, '/rewind')).toBe('ran');
       expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('a0\n');
-      expect(s.messages).toHaveLength(2);
+      expect(s.conversation.view.messages).toHaveLength(2);
     });
 
     it('an edit leaves the files too, and names the way back', async () => {
@@ -412,7 +418,7 @@ describe('revising a conversation', () => {
       writeFileSync(join(s.cwd, 'a.txt'), 'mine\n');
       const host = commandHost(s);
       expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'files' });
-      expect(s.messages).toHaveLength(6);
+      expect(s.conversation.view.messages).toHaveLength(6);
       expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     });
 
@@ -440,15 +446,15 @@ describe('revising a conversation', () => {
         message: "Didn't retry: the files could not be put back (git checkout failed).",
         tone: 'error',
       });
-      expect(s.messages).toHaveLength(6);
+      expect(s.conversation.view.messages).toHaveLength(6);
       expect(host.submit).not.toHaveBeenCalled();
     });
 
     it('says nothing about files when a deleted turn left them as they were', async () => {
       const s = session([user('one'), said('1')], { checkpoints: true });
       writeFileSync(join(s.cwd, 'a.txt'), 'a0\n');
-      await s.checkpoints!.snapshot('two', s.position());
-      s.messages.push(user('two'), said('2'));
+      await s.checkpoints!.snapshot('two', s.conversation.view.position());
+      s.conversation.apply({ kind: 'append', messages: [user('two'), said('2')] });
       await s.checkpoints!.settle();
       const host = commandHost(s);
       await reviseConversation(host, { action: 'delete', turn: 2 });
@@ -490,11 +496,11 @@ describe('/retry, /edit and /delete in any front end', () => {
         { label: 'Yes — delete', value: 'yes' },
       ],
     });
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.notice).toHaveBeenCalledWith('Nothing was deleted.', 'info');
     // Esc is a no too.
     await runCommand(commandHost(s), '/delete');
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
   });
 
   it('/delete with no number asks about the last message, and Yes deletes it', async () => {
@@ -520,7 +526,7 @@ describe('/retry, /edit and /delete in any front end', () => {
       expect(host.say).toHaveBeenCalledWith('```\n1  first question\n2  edit the file\n3  third question\n```');
       expect(host.pick).not.toHaveBeenCalled();
     }
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
   });
 
   it('lists only the last few messages of a long conversation', async () => {
@@ -536,7 +542,7 @@ describe('/retry, /edit and /delete in any front end', () => {
     const s = session();
     const host = commandHost(s, {
       pick: vi.fn(async () => {
-        s.messages = [...s.messages, user('a fourth'), said('4')];
+        s.conversation.apply({ kind: 'append', messages: [user('a fourth'), said('4')] });
         return 'yes';
       }),
     });
@@ -545,7 +551,7 @@ describe('/retry, /edit and /delete in any front end', () => {
       'The conversation changed while quail was waiting, so nothing was changed. Run /delete again.',
       'warn',
     );
-    expect(s.messages).toHaveLength(13);
+    expect(s.conversation.view.messages).toHaveLength(13);
   });
 
   it('/edit hands the message to the prompt box, and what comes back is sent in its place', async () => {
@@ -564,7 +570,7 @@ describe('/retry, /edit and /delete in any front end', () => {
     const host = commandHost(s, { compose });
     await runCommand(host, '/edit');
     expect(compose).toHaveBeenCalledWith({ title: 'Editing message 3', text: 'third question' });
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.resetTranscript).not.toHaveBeenCalled();
     expect(host.submit).not.toHaveBeenCalled();
     expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was.', 'info');
@@ -578,7 +584,7 @@ describe('/retry, /edit and /delete in any front end', () => {
       '/edit puts a message back in the terminal’s prompt box. On this page, press Edit under the message: it goes back in the message box to change and send again.',
       'info',
     );
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
   });
 });
 
@@ -631,7 +637,7 @@ describe('/edit and /delete in the terminal', () => {
     const host = terminal(s);
     await runSlash('/edit 2', host);
     expect(editingOf(host)).toMatchObject({ title: 'Editing message 2', text: 'edit the file' });
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     await editingOf(host).onDone('write the file instead');
     expect(texts(s)).toEqual(['first question']);
     expect(host.prepareSend).toHaveBeenCalledWith('write the file instead', { own: true });
@@ -650,7 +656,7 @@ describe('/edit and /delete in the terminal', () => {
     const first = editingOf(host);
     await first.onDone('edit the file shot.png');
     expect(host.notice).toHaveBeenCalledWith('small can’t see images.', 'warn');
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.reset).not.toHaveBeenCalled();
     // The box is open again, a new drawing of it, holding what was typed.
     const second = editingOf(host);
@@ -675,7 +681,7 @@ describe('/edit and /delete in the terminal', () => {
     const host = terminal(s);
     await runSlash('/edit', host);
     await editingOf(host).onDone(undefined);
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     expect(host.reset).not.toHaveBeenCalled();
     expect(host.prepareSend).not.toHaveBeenCalled();
     expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was.', 'info');
@@ -687,7 +693,7 @@ describe('/edit and /delete in the terminal', () => {
     await runSlash('/delete', host);
     expect(pickerOf(host).title).toBe('Delete message 3, “third question”, and its answer?');
     expect(pickerOf(host).items.map((i) => i.value)).toEqual(['no', 'yes']);
-    expect(s.messages).toHaveLength(11);
+    expect(s.conversation.view.messages).toHaveLength(11);
     await pickerOf(host).onSelect('yes');
     expect(texts(s)).toEqual(['first question', 'edit the file']);
     expect(host.reset).toHaveBeenCalledTimes(1);

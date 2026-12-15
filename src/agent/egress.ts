@@ -321,7 +321,7 @@ export class EgressGuard {
    * conversation's 3D viewer: view3d calls are judged on the part it has open, or is opening again from the saved
    * scene; with no such part, quail can't tell what they looked at, and they taint (fails closed).
    */
-  scan(messages: Message[], cwd: string, tools?: (name: string) => ToolDef | undefined, viewer3d?: Viewer3d) {
+  scan(messages: readonly Message[], cwd: string, tools?: (name: string) => ToolDef | undefined, viewer3d?: Viewer3d) {
     const viewer = viewer3d?.path ? viewer3d : undefined;
     for (const m of messages) {
       if (this.seen.has(m)) continue;
