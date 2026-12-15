@@ -96,12 +96,13 @@ describe('the app shell', () => {
     }
   });
 
-  it('puts the logo and the name Quail in the sidebar heading, linking home', () => {
+  it('spells Quail in the sidebar heading with the logo as its Q, linking home and named Quail', () => {
     const html = render({ current: 'home' });
     expect(html.match(/class="logo[ "]/g)).toHaveLength(1);
     const heading = html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
     expect(heading).toContain('href="/"');
-    expect(heading).toContain('class="logo ');
+    expect(heading).toContain('class="logo logo-md logo-word"');
+    // The drawing is hidden from screen readers; the name is still the link's text (the stylesheet hides it).
     expect(heading).toContain('>Quail<');
     expect(html).not.toContain('>quail<');
   });
@@ -111,7 +112,7 @@ describe('the app shell', () => {
     const headingLogo = (html: string) =>
       html
         .match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0]
-        .match(/class="logo (logo-\w+)"/)?.[1];
+        .match(/class="logo (logo-(?:sm|md))\b/)?.[1];
     const inMode = (mode: 'topbar' | 'drawer') =>
       renderToStaticMarkup(createElement(SideNavRenderContext, { value: mode }, createElement(ShellHeading, {})));
 
@@ -126,6 +127,19 @@ describe('the app shell', () => {
       expect(headingLogo(inMode('topbar'))).toBe('logo-sm');
     });
 
+    it('spells the whole name wherever the heading has its name, and is the letter alone in the rail', () => {
+      /** Whether the heading's logo carries the rest of the word. */
+      const spells = (html: string) =>
+        /class="logo [^"]*logo-word"/.test(
+          html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '',
+        );
+      expect(spells(render({ current: 'home' }))).toBe(true);
+      expect(spells(inMode('drawer'))).toBe(true);
+      expect(spells(inMode('topbar'))).toBe(true);
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      expect(spells(render({ current: 'home' }))).toBe(false);
+    });
+
     it("has taken the pixel bird's place", () => {
       expect(render({ current: 'home' })).not.toContain('pixel-sprite');
     });
@@ -137,7 +151,7 @@ describe('the app shell', () => {
     });
   });
 
-  it('marks the heading so the stylesheet can set the name beside the logo', () => {
+  it('marks the heading so the stylesheet can hide the name the logo spells', () => {
     expect(render({ current: 'home' })).toMatch(/<a [^>]*class="astryx-side-nav-heading[^"]*\bshell-heading\b/);
   });
 

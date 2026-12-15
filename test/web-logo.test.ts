@@ -6,7 +6,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { drawMacIcon, ICON_SOURCE } from '../scripts/mac-icon.mjs';
-import { LOGO, LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, logoIconSvg, logoPaths } from '../web/src/logo';
+import {
+  LOGO,
+  LOGO_BASELINE,
+  LOGO_HEIGHT,
+  LOGO_WIDTH,
+  LOGO_WORD,
+  logoIconSvg,
+  logoPaths,
+  WORDMARK_WIDTH,
+} from '../web/src/logo';
 import { Logo } from '../web/src/views/Logo';
 
 const ROOT = join(__dirname, '..');
@@ -46,7 +55,35 @@ describe('the logo', () => {
     );
   });
 
-  it("stands the letter's baseline 40px down a 48px logo, so beside the name it is on the title line", () => {
+  it('spells the name with the rest of the word beside the letter, every point in the wider frame', () => {
+    const html = renderToStaticMarkup(createElement(Logo, { size: 'md', word: true }));
+    expect(html).toMatch(
+      new RegExp(
+        `^<svg class="logo logo-md logo-word" viewBox="0 0 ${WORDMARK_WIDTH} ${LOGO_HEIGHT}" fill="currentColor"`,
+      ),
+    );
+    expect([...html.matchAll(/ d="([^"]+)"/g)].map((m) => m[1])).toEqual([...logoPaths(), LOGO_WORD]);
+    expect(html).not.toMatch(/<path[^>]*fill=/);
+    // The word is outlines in the commands the logo's other parts use, so it needs no font to draw.
+    expect(LOGO_WORD).toMatch(/^M[\d .MLQCZ-]+$/);
+    const xs = [...LOGO_WORD.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[1]));
+    const ys = [...LOGO_WORD.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[2]));
+    // It starts right of the letter's bowl and its last letter ends at the frame's edge.
+    expect(Math.min(...xs)).toBeGreaterThan(LOGO_WIDTH * 0.9);
+    expect(WORDMARK_WIDTH - Math.max(...xs)).toBeLessThan(1);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(WORDMARK_WIDTH);
+    // It has no descenders, so it ends above the letter's tail.
+    expect(Math.min(...ys)).toBeGreaterThan(0);
+    expect(Math.max(...ys)).toBeLessThan(LOGO_BASELINE);
+  });
+
+  it('draws the letter alone without the word', () => {
+    const html = renderToStaticMarkup(createElement(Logo, { size: 'sm' }));
+    expect(html).not.toContain('logo-word');
+    expect(html).not.toContain(LOGO_WORD);
+  });
+
+  it("stands the letter's baseline 40px down a 48px logo, so in the heading it is on the title line", () => {
     expect((48 * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(40, 1);
     // The letter's tail hangs below the baseline; the topknot and the letter's top are above it.
     expect(LOGO_BASELINE).toBeLessThan(LOGO_HEIGHT);

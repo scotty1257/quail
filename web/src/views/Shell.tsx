@@ -58,15 +58,17 @@ const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize 
   collapsed || mode === 'topbar' ? 'sm' : 'md';
 
 /**
- * The sidebar's heading: the logo and the name, linking home. SideNav draws its header in three places (the wide
- * sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
+ * The sidebar's heading: the logo spelling the name, its Q the logo's letter, linking home. The name is still the
+ * link's text, for screen readers; the stylesheet hides it from sight. SideNav draws its header in three places (the
+ * wide sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
  * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
- * In the collapsed rail Astryx shows the logo alone, still linking home, with the name as its label. While `working`
- * (the open conversation is busy) the logo's topknot nods.
+ * In the collapsed rail Astryx shows the logo alone, still linking home, with the name as its label, so the logo is
+ * the letter alone there. While `working` (the open conversation is busy) the logo's topknot nods.
  */
 export function ShellHeading({ title, working = false }: { title?: string; working?: boolean }): ReactNode {
   const mode = useSideNavRenderMode();
-  const logo = <Logo size={headingLogoSize(mode, useSideNavCollapse().isCollapsed)} working={working} />;
+  const collapsed = useSideNavCollapse().isCollapsed;
+  const logo = <Logo size={headingLogoSize(mode, collapsed)} word={!collapsed} working={working} />;
   const heading = <SideNavHeading heading="Quail" headingHref="/" icon={logo} className="shell-heading" />;
   if (mode !== 'topbar' || !title) return heading;
   return (

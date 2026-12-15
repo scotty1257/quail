@@ -11,7 +11,7 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
-import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH } from '../web/src/logo';
+import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, WORDMARK_WIDTH } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
 import { THEME_COLOR } from '../web/src/theme';
 import { Page } from '../web/src/views/page';
@@ -1645,7 +1645,6 @@ describe('the browser stylesheet', () => {
           '.home-greeting',
           '.page-head h1',
           '.sign-in h1',
-          '.shell-heading > :nth-child(2) span',
           '.shell-title',
           '.settings-section > h2',
           '.page-section > h2',
@@ -1670,12 +1669,10 @@ describe('the browser stylesheet', () => {
       expect([px('quail-section-lg-size'), px('quail-section-md-size'), px('quail-section-sm-size')]).toEqual([
         18, 16, 15,
       ]);
-      for (const selector of ['.shell-heading > :nth-child(2) span', '.shell-title']) {
-        const body = rule(selector);
-        expect(body, selector).toContain('font-size: var(--quail-brand-size)');
-        expect(body, selector).toContain('line-height: var(--quail-brand-leading)');
-        expect(body, selector).toContain('font-weight: var(--quail-weight-title)');
-      }
+      const title = rule('.shell-title');
+      expect(title).toContain('font-size: var(--quail-brand-size)');
+      expect(title).toContain('line-height: var(--quail-brand-leading)');
+      expect(title).toContain('font-weight: var(--quail-weight-title)');
       const sizes: Array<[string, string]> = [
         ['.settings-section > h2', 'lg'],
         ['.page-section > h2', 'md'],
@@ -2628,6 +2625,7 @@ describe('the pixel art', () => {
     expect(declared('.logo', 'block-size')).toBe('var(--logo-size)');
     // The width keeps the drawing's frame (web/src/logo.ts).
     expect(declared('.logo', 'inline-size')).toBe(`calc(var(--logo-size) * ${LOGO_WIDTH} / ${LOGO_HEIGHT})`);
+    expect(declared('.logo-word', 'inline-size')).toBe(`calc(var(--logo-size) * ${WORDMARK_WIDTH} / ${LOGO_HEIGHT})`);
     expect(declared('.logo', 'flex')).toBe('none');
   });
 
@@ -2692,12 +2690,10 @@ describe('the pixel art', () => {
     expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
   });
 
-  it("stands the phone bar's name and title on the 32px logo's baseline, the logo's descent up", () => {
-    expect(declared('.shell-heading > :nth-child(2)', 'padding-block-end')).toBe('var(--logo-sm-descent)');
+  it("stands the phone bar's title on the 32px logo's baseline, the logo's descent up", () => {
     expect(declared('.shell-title', 'padding-block')).toBe('var(--spacing-2) var(--logo-sm-descent)');
-    // Each box is trimmed to its capitals and its baseline, so the padding is measured from the baseline itself.
-    for (const selector of ['.shell-heading > :nth-child(2) span', '.shell-title'])
-      expect(declared(selector, 'text-box'), selector).toBe('trim-both cap alphabetic');
+    // The box is trimmed to its capitals and its baseline, so the padding is measured from the baseline itself.
+    expect(declared('.shell-title', 'text-box')).toBe('trim-both cap alphabetic');
     // The heading and the bar's title both stand on the bar's bottom edge.
     expect(declared('.shell-heading', 'align-items')).toBe('flex-end');
     expect(declared('.shell-phone-head', 'align-items')).toBe('flex-end');
@@ -2706,23 +2702,24 @@ describe('the pixel art', () => {
 
 describe('the title line', () => {
   const SHELL = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
-  const name = '.shell-heading:has(.logo-md) > :nth-child(2)';
 
   it('is one token, 48px under the top of the window, named once', () => {
     expect(lengthPx(declared(':root', '--quail-title-line'))).toBe(48);
     expect(CSS.match(/--quail-title-line:/g)).toHaveLength(1);
   });
 
-  it("stands the sidebar's name on it: a box from the header's 8px padding down to the line, the name at its foot", () => {
-    expect(declared(name, 'block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-2))');
-    expect(declared(name, 'align-self')).toBe('flex-start');
-    expect(declared(name, 'justify-content')).toBe('flex-end');
-    expect(lengthPx(declared(name, 'padding-block-end'))).toBe(0);
-    // Trimmed to its capitals and its baseline, the text's box ends on the baseline whatever the font's metrics.
-    expect(declared('.shell-heading > :nth-child(2) span', 'text-box')).toBe('trim-both cap alphabetic');
+  it("hides the sidebar's name from sight, as screen-reader text, since the logo spells it", () => {
+    // Astryx gives the name's box no class of its own, so it shares the .sr-only rule by position: the heading's
+    // second child. No rule sets its type or places it any more.
+    const name = '.shell-heading > :nth-child(2)';
+    expect(declared(name, 'position')).toBe('absolute');
+    expect(declared(name, 'clip-path')).toBe('inset(50%)');
+    expect(declared(name, 'clip-path')).toBe(declared('.sr-only', 'clip-path'));
+    const naming = rulesOf(CSS).filter((r) => r.selectors.some((s) => /\.shell-heading\b.*:nth-child\(2\)/.test(s)));
+    expect(naming.map((r) => r.selectors)).toEqual([['.sr-only', name]]);
   });
 
-  it("stands the 48px logo's letter on it beside the name: the logo starts on the header's 8px padding too", () => {
+  it("stands the 48px logo's letter on it: the logo starts on the header's 8px padding", () => {
     const line = lengthPx(declared(':root', '--quail-title-line'));
     const logo = lengthPx(declared('.logo-md', '--logo-size'));
     expect(tokenPx('spacing-2') + (logo * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(line, 1);

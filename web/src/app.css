@@ -4,7 +4,12 @@
  * var(--color-text-secondary)), never raw colours or sizes; quail's own colours live in astryx.css.
  */
 
-.sr-only {
+/*
+ * Screen-reader-only text. The sidebar heading's name is too: the logo beside it spells Quail (views/Shell.tsx), and
+ * Astryx gives the name's box no class of its own, so it is reached by position, as the heading's second child.
+ */
+.sr-only,
+.shell-heading > :nth-child(2) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -225,7 +230,8 @@
 
 /*
  * The logo (web/src/logo.ts) by its height: 48px in the sidebar heading and 32px in the collapsed rail and the phone
- * bar. Its width follows from its 859 by 963 frame. It is a drawing, not pixel art, so any size stays sharp.
+ * bar. Its width follows from its 859 by 963 frame, or the 1878 by 963 one when it spells the name. It is a drawing,
+ * not pixel art, so any size stays sharp.
  */
 .logo {
   flex: none;
@@ -239,6 +245,10 @@
 
 .logo-md {
   --logo-size: var(--spacing-12);
+}
+
+.logo-word {
+  inline-size: calc(var(--logo-size) * 1878 / 963);
 }
 
 /*
@@ -276,43 +286,12 @@
 }
 
 /*
- * The sidebar heading: the name stands beside the logo, on the letter's baseline, so the logo's Q and the name read
- * as one line of type with the Q's tail hanging below it. Astryx gives the name's spans no class of their own (StyleX
- * generates them), so the name is reached by position: the heading's second child holds it. The text's box is trimmed
- * to its capitals and its baseline, so the box's bottom edge is the baseline whatever the font. In the phone bar,
- * beside the 32px logo, the name stands the logo's descent up from the bottom of the box. The collapsed rail's
- * heading is the logo alone.
+ * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above). The
+ * 48px logo of the wide sidebar and the drawer starts on the header's own 8px padding, so the letter's baseline, 40px
+ * down it, is the title line every page's title stands on. The collapsed rail's heading is the letter alone.
  */
 .shell-heading {
   align-items: flex-end;
-  gap: var(--spacing-2);
-}
-
-.shell-heading > :nth-child(2) {
-  padding-block-end: var(--logo-sm-descent);
-}
-
-.shell-heading > :nth-child(2) span {
-  font-family: var(--font-family-display);
-  font-optical-sizing: auto;
-  font-size: var(--quail-brand-size);
-  font-weight: var(--quail-weight-title);
-  line-height: var(--quail-brand-leading);
-  letter-spacing: var(--quail-tracking-brand);
-  text-box: trim-both cap alphabetic;
-}
-
-/*
- * Beside the 48px logo of the wide sidebar and the drawer, the name is a step larger and stands on the title line, the
- * line every page's title stands on. Its box (a column, in Astryx's markup) starts at the header's own 8px padding
- * and ends on the line, with the name at its foot. The logo starts on that padding too, so the letter's baseline, 40px
- * down it, is the same line.
- */
-.shell-heading:has(.logo-md) > :nth-child(2) {
-  align-self: flex-start;
-  justify-content: flex-end;
-  block-size: calc(var(--quail-title-line) - var(--spacing-2));
-  padding-block-end: 0;
 }
 
 /*
@@ -738,9 +717,9 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. The
- * title's box is trimmed to its capitals and its baseline, as the name's is, and stands the logo's descent up from the
- * bottom edge, so the logo's letter, the name and the title share a baseline. Its padding keeps every glyph inside its
+ * The phone bar: the logo spelling the name, then the open conversation's title, cut with an ellipsis rather than
+ * widening the bar. The title's box is trimmed to its capitals and its baseline and stands the logo's descent up from
+ * the bottom edge, so the logo's letter and the title share a baseline. Its padding keeps every glyph inside its
  * clip: 8px above for tall ones (accented capitals, emoji) and the descent below for g, p and y.
  */
 .shell-phone-head {
