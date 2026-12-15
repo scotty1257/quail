@@ -468,17 +468,73 @@ export class Checkpoints {
     }
   }
 
+  /** Where the paths quail's file tools replaced are recorded (see readReplaced), shared by every conversation. */
+  private get replacedFile(): string {
+    return join(this.gitDir, 'replaced.json');
+  }
+
+  /**
+   * The files that were on disk before one of quail's file tools replaced them: by path, the span of time each is
+   * known to have been there. A file tool writes by rename, so the new file's creation time no longer shows that it
+   * is older than a checkpoint which does not hold it, and a rewind there would delete it as made since (#222).
+   * Undefined when the record is there and can't be read.
+   */
+  private readReplaced(): Map<string, Span> | undefined {
+    try {
+      const saved = JSON.parse(readFileSync(this.replacedFile, 'utf8')) as Record<string, Span>;
+      const spans = Object.entries(saved);
+      return spans.every(([, span]) => Array.isArray(span) && span.every(Number.isFinite)) ? new Map(spans) : undefined;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'ENOENT' ? new Map() : undefined;
+    }
+  }
+
+  /** Add to the record that `rel` was on disk from `from` until now. An unreadable record is left as it is. */
+  private recordOnDisk(rel: string, from: number) {
+    const spans = this.readReplaced();
+    if (!spans) return;
+    const key = replacedKey(rel);
+    const [since, until] = spans.get(key) ?? [from, from];
+    spans.set(key, [Math.min(since, from), Math.max(until, Date.now())]);
+    writePrivateFile(this.replacedFile, JSON.stringify(Object.fromEntries(spans)));
+  }
+
+  /** Before a file tool replaces the file at `rel`, if there is one: record it, from its creation time on. */
+  private noteOnDisk(rel: string) {
+    try {
+      this.recordOnDisk(rel, Number(lstatSync(join(this.cwd, rel), { bigint: true }).birthtimeNs) / 1e6);
+    } catch {
+      // no file there yet, or the record can't be written
+    }
+  }
+
+  /**
+   * Call before one of quail's file tools writes `abs` in a conversation that takes no checkpoints of its own (a
+   * subagent, on its parent's), so that no rewind deletes a file that was there before the write.
+   */
+  noteReplaced(abs: string): Promise<void> {
+    return this.exclusive(async () => {
+      const rel = projectPath(this.cwd, abs);
+      if (this.ready && rel && !isRegenerable(rel)) this.noteOnDisk(rel);
+    });
+  }
+
   /**
    * Call before one of quail's file tools writes `abs`. When the project ignores that file, it joins the snapshots
    * from now on, and the turn's checkpoint is amended to hold it as it is now (or to know it was absent), so /rewind
    * restores or removes it like any other file. Build folders and files over the snapshot size cap stay out.
+   *
+   * Earlier checkpoints do not hold an ignored file that was already there, and what it held then is not known: a
+   * rewind to one of those keeps it as it is (see readReplaced).
    */
   adoptIgnored(abs: string): Promise<void> {
     return this.exclusive(async () => {
       const rel = projectPath(this.cwd, abs);
       const cp = this.list.at(-1);
       const base = this.turnTree;
-      if (!this.ready || !cp || !base || !rel || isRegenerable(rel) || this.adopted.has(rel)) return;
+      if (!this.ready || !rel || isRegenerable(rel)) return;
+      this.noteOnDisk(rel);
+      if (!cp || !base || this.adopted.has(rel)) return;
       try {
         if ((await this.git(['--literal-pathspecs', 'ls-files', '-z', '--', rel])).stdout) return; // already held
         await this.git(['check-ignore', '-q', '--no-index', '--', rel]); // throws if not ignored
@@ -487,8 +543,16 @@ export class Checkpoints {
       }
       const full = join(this.cwd, rel);
       if (existsSync(full) && statSync(full).size > MAX_SNAPSHOT_FILE_BYTES) return;
+      if (!existsSync(full)) {
+        this.adopted.add(rel); // absent at the checkpoint: once written, a rewind removes it
+        return;
+      }
+      try {
+        this.recordOnDisk(rel, 0); // ignored, so it may have been there at any earlier checkpoint
+      } catch {
+        return; // not adopted: a file no snapshot holds is one no rewind touches
+      }
       this.adopted.add(rel);
-      if (!existsSync(full)) return; // absent at the checkpoint: once written, a rewind removes it
       const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
       try {
         if ((await this.git(['rev-parse', 'HEAD'])).stdout.trim() !== cp.sha) return;
@@ -866,7 +930,8 @@ export class Checkpoints {
    * - it was created after the checkpoint was taken (its creation time, which a rename or chmod does not change), or
    * - it is older, but the checkpoint held this very file under another name (the same inode): quail renamed it.
    * Anything under a name the checkpoint recorded as left out is kept whatever its age: a file there may have been
-   * replaced since, and its creation time is then new.
+   * replaced since, and its creation time is then new. So is a file one of quail's file tools replaced that was
+   * there when the checkpoint was taken (see readReplaced); if that record can't be read, every such file is kept.
    *
    * What this can't see: a file an ignore rule hid at the checkpoint, or a nested repository's file, that a command
    * since replaced with a new file (as `sed -i` does) before becoming stageable. It reads as made since.
@@ -892,11 +957,20 @@ export class Checkpoints {
     const leftOut = new Set<string>();
     const older: { path: string; inode: number }[] = [];
     const taken = BigInt(cp.time) * 1_000_000n;
+    const replaced = this.readReplaced();
+    const wasThere = (path: string) => {
+      const [from, until] = replaced?.get(replacedKey(path)) ?? [1, 0];
+      return !replaced || (from <= cp.time && cp.time <= until);
+    };
     for (const c of changes) {
       if (c.status !== 'A' || inUntouched(c.path, untouched)) continue;
       const name = cp.leftOut?.find((skipped) => isUnder(c.path, skipped));
       if (name) {
         leftOut.add(name);
+        continue;
+      }
+      if (wasThere(c.path)) {
+        if (existsSync(join(this.cwd, c.path))) leftOut.add(c.path);
         continue;
       }
       try {
@@ -1213,6 +1287,12 @@ function rawChanges(stdout: string): Change[] {
   }
   return changes;
 }
+
+/** The first and last time, in ms, a file is known to have been on disk (see Checkpoints.readReplaced). */
+type Span = [from: number, until: number];
+
+/** A path as the replaced-file record names it: one spelling for the names the Mac's file system calls one file. */
+const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();
 
 /** A change as the `status<TAB>path` line changedSince and restore report. */
 const statusLine = (c: Change) => `${c.status}\t${c.path}`;

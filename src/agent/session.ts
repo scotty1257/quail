@@ -32,6 +32,7 @@ import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRul
 import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
+import { targetPath } from '../tools/edit';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
@@ -341,6 +342,8 @@ export class Session {
 
   /** A subagent may only run these (by name); everything else is refused. Undefined = no restriction. */
   allowedTools?: Set<string>;
+  /** A subagent's parent's checkpoints: it takes none, but what its file tools replace is noted there. */
+  parentCheckpoints?: Checkpoints;
   /** A subagent's role and rules, sent ahead of its task in the first user message. */
   brief?: string;
 
@@ -1746,8 +1749,12 @@ export class Session {
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
     const changesFiles = risk === 'write' || risk === 'exec' || name === 'task';
     // A file the project ignores is in no snapshot; one quail's file tools write joins them, so /rewind covers it (#49).
-    if (WRITE_TOOLS.has(name) && typeof args.path === 'string')
-      await this.checkpoints?.adoptIgnored(resolve(this.cwd, args.path));
+    // Either way the file about to be replaced is noted, so that no rewind deletes it (#222).
+    if (WRITE_TOOLS.has(name) && typeof args.path === 'string') {
+      const file = targetPath(this.cwd, args.path);
+      await this.checkpoints?.adoptIgnored(file);
+      await this.parentCheckpoints?.noteReplaced(file);
+    }
     const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
     let started = 0;
     let result: ToolResult;

@@ -74,7 +74,7 @@ const lineEnd = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 const asLineEnds = (text: string, eol: string) => (eol === '\n' ? text : text.replace(/\r?\n/g, eol));
 
 /** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
-const targetPath = (cwd: string, path: string) => {
+export const targetPath = (cwd: string, path: string) => {
   const abs = resolvePath(cwd, path);
   return realTarget(abs) ?? abs;
 };

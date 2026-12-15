@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints, rewindConflicts } from '../src/checkpoints';
@@ -233,3 +233,97 @@ describe('/rewind and files git ignores (#49)', () => {
     expect(readFileSync(join(cwd, 'notes.txt'), 'utf8')).toBe('changed by a command\n');
   });
 });
+
+describe('/rewind to before quail first edited a file the checkpoint does not hold (#222)', () => {
+  /** An `.env` the project ignores, on disk through a first turn that leaves it alone and into a second. */
+  async function twoTurns() {
+    const cwd = tempDir('rewind-env');
+    const env = join(cwd, '.env');
+    writeFileSync(join(cwd, '.gitignore'), '.env\ncreated.cfg\n');
+    writeFileSync(env, 'DEBUG=0\n');
+    const cps = new Checkpoints(cwd);
+    const first = (await cps.snapshot('turn 1', 0))!;
+    await cps.settle();
+    const second = (await cps.snapshot('turn 2', 2))!;
+    return { cwd, env, cps, first, second };
+  }
+
+  it('keeps and names an ignored file that was there all along, instead of deleting it', async () => {
+    const { cwd, env, cps, first } = await twoTurns();
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await cps.settle();
+    const plan = await cps.planRestore(first);
+    expect(plan.changed).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
+    const done = await cps.restore(first);
+    expect(done.untouched.leftOut).toEqual(['.env']);
+    expect(readFileSync(join(cwd, '.env'), 'utf8')).toBe('DEBUG=1\n');
+  });
+
+  it('still restores it when rewinding to the turn that first edited it', async () => {
+    const { env, cps, second } = await twoTurns();
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await cps.settle();
+    await cps.restore(second);
+    expect(readFileSync(env, 'utf8')).toBe('DEBUG=0\n');
+  });
+
+  it('keeps it for another conversation on the project, and after a restart', async () => {
+    const { cwd, env, cps, first } = await twoTurns();
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await cps.settle();
+    const reopened = new Checkpoints(cwd);
+    await reopened.resume([first]);
+    await reopened.restore(reopened.list[0]);
+    expect(readFileSync(env, 'utf8')).toBe('DEBUG=1\n');
+  });
+
+  it('keeps a file that stopped being ignored before quail edited it', async () => {
+    const { cwd, env, cps, first } = await twoTurns();
+    writeFileSync(join(cwd, '.gitignore'), '');
+    await cps.settle();
+    await cps.snapshot('turn 3', 4); // the file joins the snapshots here
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await cps.settle();
+    await cps.restore(first, { keep: [] });
+    expect(existsSync(env)).toBe(true);
+  });
+
+  it("keeps it when a subagent's file tool is the one that replaces it", async () => {
+    const { cwd, env, cps, first } = await twoTurns();
+    writeFileSync(join(cwd, '.gitignore'), '');
+    await cps.settle();
+    await cps.snapshot('turn 3', 4);
+    await byQuail(cps, () => {});
+    await cps.noteReplaced(env);
+    await byQuail(cps, () => {
+      writeFileSync(`${env}.tmp`, 'DEBUG=1\n');
+      renameSync(`${env}.tmp`, env);
+    });
+    await cps.settle();
+    await cps.restore(first);
+    expect(existsSync(env)).toBe(true);
+  });
+
+  it('removes a file quail created, however often quail edited it since', async () => {
+    const { cwd, cps, first } = await twoTurns();
+    const made = join(cwd, 'created.cfg');
+    await byFileTool(cps, made, 'a\n');
+    await byFileTool(cps, made, 'b\n');
+    await cps.settle();
+    await cps.snapshot('turn 3', 4);
+    await byFileTool(cps, made, 'c\n');
+    await cps.settle();
+    await cps.restore(first);
+    expect(existsSync(made)).toBe(false);
+  });
+});
+
+/** A file tool's write as the session makes it: adopted first, then replaced by rename, inside the tool bracket. */
+async function byFileTool(cps: Checkpoints, path: string, content: string) {
+  await cps.adoptIgnored(path);
+  await byQuail(cps, () => {
+    writeFileSync(`${path}.tmp`, content);
+    renameSync(`${path}.tmp`, path);
+  });
+}
