@@ -35,7 +35,10 @@ export interface SavedConversation {
 
 /** A frozen picture of the conversation. Every change makes a new one; holding an old one is safe. */
 export interface View {
-  /** Bumps on every change. A caller that waits (for a summary, a hook, the owner) checks it is still the same. */
+  /**
+   * Changes on every change, to a value no conversation has had before. A caller that waits (for a summary, a hook,
+   * the owner) checks it is still the same.
+   */
   readonly generation: number;
   /**
    * Changes only when already-sent history stops being a prefix of what came before (cut, compact, rewrite). Values
@@ -72,8 +75,13 @@ export type Change =
   | { kind: 'append'; messages: StoredMessage[]; told?: Tells }
   /** Add `text` to the end of the last message (a reminder on the newest, not yet sent, message). */
   | { kind: 'amendLast'; text: string; told?: Tells }
-  /** Keep only the first `count` messages (/retry, /edit, /delete, /rewind, an empty reply). */
+  /** Keep only the first `count` messages (/retry, /edit, /delete, /rewind). */
   | { kind: 'cut'; count: number }
+  /**
+   * Take back the last message, which no request has carried yet (an empty reply, stored when it came back and
+   * dropped before the next request). Nothing sent changes, so the lineage and the memos stay.
+   */
+  | { kind: 'dropLast' }
   /**
    * Remove the first `cut` messages. With `pinned`, they were summarised into those facts (compaction); without, they
    * are dropped and any earlier summary is kept. Kept turns lose older tool output (keptTurns, sized by `tokensOf`).
@@ -99,8 +107,12 @@ const NO_PINNED: PinnedFacts = Object.freeze({
   progress: '',
 }) as PinnedFacts;
 
-/** Lineages are drawn from one counter, so two conversations (before and after /clear) never share one. */
+/**
+ * Lineages and generations are drawn from shared counters, so two conversations (before and after /clear) never
+ * share one: a basis or lineage taken from the old conversation can never match the new one.
+ */
 let lineages = 0;
+let generations = 0;
 
 interface State {
   messages: readonly StoredMessage[];
@@ -166,7 +178,7 @@ export class Conversation {
       turns,
       known,
       told: { reminder: undefined, git: undefined },
-      generation: 0,
+      generation: ++generations,
       lineage: ++lineages,
     });
   }
@@ -208,6 +220,11 @@ export class Conversation {
         const dropped = s.messages.slice(c.count);
         return this.commit({ ...s, messages: s.messages.slice(0, c.count) }, true, dropped);
       }
+      case 'dropLast': {
+        const last = s.messages.at(-1);
+        if (!last) throw new Error('dropLast on an empty conversation');
+        return this.commit({ ...s, messages: freezeAll(s.messages.slice(0, -1)) }, false, [last]);
+      }
       case 'compact': {
         if (!Number.isInteger(c.cut) || c.cut < 0 || c.cut > s.messages.length)
           throw new Error(`compact at ${c.cut} of ${s.messages.length} messages`);
@@ -242,7 +259,7 @@ export class Conversation {
   private commit(next: State, rewrites: boolean, dropped: readonly StoredMessage[]): Applied {
     this.state = {
       ...next,
-      generation: next.generation + 1,
+      generation: ++generations,
       // The bytes that carried a memo may be gone, so the next message carries them again.
       ...(rewrites ? { lineage: ++lineages, told: { reminder: undefined, git: undefined } } : {}),
     };
@@ -326,6 +343,8 @@ function viewOf(s: State): View {
     },
     position: (index = s.messages.length) => index + s.away,
     indexAt: (position: number) => {
+      // A damaged saved checkpoint count names no message.
+      if (!Number.isSafeInteger(position) || position < 0) return undefined;
       const index = position - s.away;
       if (index > s.messages.length) return undefined;
       if (s.away > 0 && index < 1) return undefined;

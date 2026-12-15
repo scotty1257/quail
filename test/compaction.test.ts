@@ -294,6 +294,19 @@ describe('compaction in the loop', () => {
       return s;
     }
 
+    it('sends it with the next message when a hook blocked the first one', async () => {
+      const s = await session({
+        hooks: [{ event: 'UserPromptSubmit', command: 'if grep -q BLOCKME; then echo "not that one" >&2; exit 2; fi' }],
+      });
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
+      fake.script = [{ content: 'one' }];
+      const evs = await go(s, 'BLOCKME please');
+      expect(evs).toContainEqual({ type: 'notice', text: expect.stringMatching(/hook blocked this message/) });
+      expect(s.conversation.view.told.git).toBeUndefined();
+      await go(s, 'first question');
+      expect(lastSent()).toMatch(/^<git_status>\nbranch: main/);
+    });
+
     it('sends it again after a compaction summarised that message away', async () => {
       const s = await twoTurns();
       const system = fake.requests.at(-1)!.messages[0];

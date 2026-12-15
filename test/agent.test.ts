@@ -230,6 +230,23 @@ describe('agent loop', () => {
     expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(false);
   });
 
+  it('takes an empty reply back without touching what was sent: the retry carries the reminder once', async () => {
+    const s = await session('code', { escalateAfter: 3 });
+    s.planMode = true;
+    fake.script = [{ content: '' }, { content: 'here is what I found' }];
+    const lineage = s.conversation.view.lineage;
+    const evs = await collect(
+      s.run('look around', { signal: new AbortController().signal, approve: async () => 'yes' }),
+    );
+    expect(evs.some((e) => e.type === 'escalated')).toBe(true);
+    const retry = fake.requests.at(-1)!;
+    expect(retry.model).toBe('big');
+    expect(retry.messages.at(-1)!.content.split('PLAN MODE (read-only)')).toHaveLength(2);
+    // The dropped reply was never sent: the conversation's lineage, and so the cached prefix, stand.
+    expect(s.conversation.view.lineage).toBe(lineage);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ content: 'here is what I found' });
+  });
+
   it('says why the turn ended when the heavy model also replies empty, and keeps no empty message', async () => {
     const s = await session('chat', { escalateAfter: 3 });
     fake.script = [{ content: '' }, { content: '' }];

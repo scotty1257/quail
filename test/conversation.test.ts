@@ -53,7 +53,7 @@ describe('the cache prefix', () => {
         } else c.apply({ kind: 'amendLast', text: `\n\nr${step}`, told: { reminder: `r${step}` } });
         const after = c.view;
         expect(after.lineage).toBe(before.lineage);
-        expect(after.generation).toBe(before.generation + 1);
+        expect(after.generation).toBeGreaterThan(before.generation);
         expect(after.messages.slice(0, sent.length).map((m) => JSON.stringify(m))).toEqual(sent);
       }
     }
@@ -91,6 +91,39 @@ describe('the cache prefix', () => {
       (c.view.messages[0] as { content: string }).content = 'x';
     }).toThrow();
     expect(() => (c.view.messages as StoredMessage[]).push(user('x'))).toThrow();
+  });
+});
+
+describe('dropLast', () => {
+  it('takes back an unsent last message without a lineage bump, and keeps the memos', () => {
+    const c = turns(1);
+    c.apply({ kind: 'append', messages: [user('q2')], told: { git: 'g' } });
+    c.apply({ kind: 'amendLast', text: '\n\nnote', told: { reminder: 'note' } });
+    c.apply({ kind: 'append', messages: [assistant('')] });
+    const before = c.view;
+    const dropped = c.apply({ kind: 'dropLast' });
+    expect(dropped.ok && dropped.dropped).toEqual([assistant('')]);
+    expect(c.view.lineage).toBe(before.lineage);
+    expect(c.view.generation).not.toBe(before.generation);
+    expect(c.view.told).toEqual(before.told);
+    expect(c.view.messages.at(-1)?.content).toBe('q2\n\nnote');
+    expect(() => Conversation.load().apply({ kind: 'dropLast' })).toThrow();
+  });
+});
+
+describe('generations', () => {
+  it('are never reused, even by a new conversation (/clear)', () => {
+    const old = turns(1);
+    const basis = old.view.generation;
+    const fresh = Conversation.load();
+    fresh.apply({ kind: 'append', messages: [user('q'), assistant('a'), user('q'), assistant('a')] });
+    const seen = new Set([basis]);
+    for (const g of [fresh.view.generation, Conversation.load().view.generation]) {
+      expect(seen.has(g)).toBe(false);
+      seen.add(g);
+    }
+    // A summary asked for before /clear can't land on the new conversation.
+    expect(fresh.apply({ kind: 'compact', basis, cut: 2, tokensOf: tokens })).toEqual({ ok: false, reason: 'stale' });
   });
 });
 
@@ -140,6 +173,8 @@ describe('positions and numbers', () => {
     // The first kept message carries the summary: cutting there would drop it.
     expect(c.view.indexAt(c.view.position(0))).toBeUndefined();
     expect(c.view.indexAt(c.view.position() + 1)).toBeUndefined();
+    // A damaged saved count names no message.
+    for (const bad of [-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(c.view.indexAt(bad)).toBeUndefined();
     expectOk(c.apply({ kind: 'cut', count: 4 }));
     expect(c.view.numbering.turns).toBe(2);
   });

@@ -1283,7 +1283,8 @@ export class Session {
     // An empty reply is a failure mode of small models: it is retried once on the heavy model. Otherwise (no heavy
     // model, or the heavy model also replied empty) the empty message is dropped and the user is told why the turn ended.
     if (!assistant?.content.trim()) {
-      this.conversation.apply({ kind: 'cut', count: this.conversation.view.messages.length - 1 });
+      // The reply was never sent: taking it back changes nothing the server has cached.
+      this.conversation.apply({ kind: 'dropLast' });
       if (!state.escalated) {
         state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
         const before = this.model;
