@@ -1,0 +1,313 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: the fake Electron stands in for types this test never needs.
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IPC } from '../electron/ipc';
+
+/*
+ * Quit in the desktop app, run through electron/main.ts against a fake Electron whose quit() follows Electron's order:
+ * before-quit, then every window is asked to close, and a document window with unsaved changes may refuse. Unsaved
+ * documents must be asked about before anything is torn down, or Cancel leaves an app with no engine.
+ */
+
+/* A fake of Electron just big enough to run electron/main.ts: windows, IPC, the menu, Quit and the engine process. */
+const fake = await vi.hoisted(async () => {
+  const { EventEmitter } = await import('node:events');
+  const posted: string[] = [];
+  const windows: any[] = [];
+  const state = {
+    focused: undefined as any,
+    /* The answers to "Discard your changes?", in the order asked: 0 discards, 1 (and none left) cancels. */
+    discard: [] as number[],
+    asked: [] as string[],
+    /* The answer to Quit's running-turn question: 0 quits, 1 cancels. */
+    quit: 0,
+    quitAsked: 0,
+    nextId: 1,
+    engine: undefined as any,
+    exited: false,
+  };
+  const listeners = new Map<string, (...a: any[]) => void>();
+  class Contents extends EventEmitter {
+    id = state.nextId++;
+    url = '';
+    sent: any[] = [];
+    send(channel: string, value?: unknown) {
+      this.sent.push([channel, value]);
+    }
+    postMessage(channel: string) {
+      this.sent.push([channel]);
+    }
+    getURL() {
+      return this.url;
+    }
+    setWindowOpenHandler() {}
+  }
+  class BrowserWindow extends EventEmitter {
+    webContents = new Contents();
+    dirty = false;
+    constructor(readonly options: any) {
+      super();
+      windows.push(this);
+    }
+    static getAllWindows = () => [...windows];
+    static getFocusedWindow = () => state.focused ?? null;
+    static fromWebContents = (c: unknown) => windows.find((w) => w.webContents === c) ?? null;
+    async loadURL(url: string) {
+      this.webContents.url = url;
+    }
+    close() {
+      if (this.dirty) {
+        let discard = false;
+        this.webContents.emit('will-prevent-unload', { preventDefault: () => (discard = true) });
+        if (!discard) return false;
+      }
+      windows.splice(windows.indexOf(this), 1);
+      this.emit('closed');
+      return true;
+    }
+    show() {}
+    focus() {}
+    restore() {}
+    isDestroyed = () => false;
+    isMinimized = () => false;
+    isVisible = () => true;
+    setRepresentedFilename() {}
+    setDocumentEdited() {}
+    getNormalBounds = () => ({ x: 0, y: 0, width: 800, height: 600 });
+  }
+  const app: any = new EventEmitter();
+  Object.assign(app, {
+    isPackaged: true,
+    setName() {},
+    setPath() {},
+    setAppLogsPath() {},
+    getPath: () => process.env.HOME as string,
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    addRecentDocument() {},
+    setBadgeCount() {},
+    focus() {},
+    exit() {},
+    dock: { bounce() {}, hide() {} },
+    /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
+    quit() {
+      let prevented = false;
+      app.emit('before-quit', { preventDefault: () => (prevented = true) });
+      if (prevented) return;
+      for (const win of [...windows]) if (!win.close()) return;
+      state.exited = true;
+      app.emit('will-quit');
+    },
+  });
+  const forkChild = () => {
+    const child = new EventEmitter() as any;
+    child.stderr = undefined;
+    child.kill = () => {};
+    child.postMessage = (msg: any) => {
+      posted.push(msg.type);
+      if (msg.type === 'shutdown') queueMicrotask(() => child.emit('message', { type: 'closed' }));
+    };
+    state.engine = child;
+    queueMicrotask(() =>
+      child.emit('message', { type: 'ready', version: '0', notify: { on: true, afterSeconds: 20 } }),
+    );
+    return child;
+  };
+  const electron = {
+    app,
+    BrowserWindow,
+    dialog: {
+      showMessageBoxSync: (_win: unknown, o: { message: string }) => {
+        state.asked.push(o.message);
+        return state.discard.shift() ?? 1;
+      },
+      showMessageBox: async () => {
+        state.quitAsked++;
+        return { response: state.quit };
+      },
+      showErrorBox() {},
+    },
+    ipcMain: {
+      on: (c: string, fn: any) => listeners.set(c, fn),
+      handle: (c: string, fn: any) => listeners.set(c, fn),
+    },
+    Menu: { setApplicationMenu() {}, buildFromTemplate: (t: any[]) => t },
+    MessageChannelMain: class {
+      port1 = { close() {} };
+      port2 = { close() {} };
+    },
+    Notification: { isSupported: () => false },
+    protocol: { registerSchemesAsPrivileged() {}, handle() {} },
+    screen: { getAllDisplays: () => [] },
+    session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+    shell: {},
+    systemPreferences: {},
+    utilityProcess: { fork: forkChild },
+  };
+  return { electron, app, windows, state, listeners, posted };
+});
+
+vi.mock('electron', () => fake.electron);
+vi.mock('../electron/shellenv', () => ({
+  loginShellEnv: async () => ({ env: {}, source: 'shell' }),
+  fallbackEnv: () => ({}),
+}));
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  const realpathSync = (p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p));
+  return { ...fs, realpathSync };
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+/* A message from a window's page, as the preload sends it. */
+const fromPage = (win: any, channel: string, ...args: unknown[]) =>
+  fake.listeners.get(channel)?.(
+    { sender: win.webContents, senderFrame: { parent: null, url: win.webContents.url } },
+    ...args,
+  );
+
+/* Each test imports main.ts afresh, so the signal handlers the last one added are taken off again. */
+const SIGNALS = ['SIGINT', 'SIGTERM'] as const;
+const before = new Map(SIGNALS.map((signal) => [signal, process.listeners(signal)]));
+afterEach(() => {
+  for (const signal of SIGNALS)
+    for (const listener of process.listeners(signal))
+      if (!before.get(signal)?.includes(listener)) process.off(signal, listener);
+});
+
+beforeEach(() => {
+  vi.resetModules();
+  fake.app.removeAllListeners();
+  fake.listeners.clear();
+  fake.windows.length = 0;
+  fake.posted.length = 0;
+  Object.assign(fake.state, { focused: undefined, discard: [], asked: [], quit: 0, quitAsked: 0, exited: false });
+  rmSync(join(process.env.HOME as string, 'windows.json'), { force: true });
+});
+
+/* The app launched, with its Home window. */
+async function launchApp() {
+  await import('../electron/main');
+  await settle();
+  const home = fake.windows[0];
+  fromPage(home, IPC.state, { canStop: false, approvalWaiting: false });
+  return home;
+}
+
+/* A document window on a new file, edited as its page says when it holds its unload. */
+function editedDocument(name: string) {
+  const md = join(mkdtempSync(join(tmpdir(), 'q-')), name);
+  writeFileSync(md, '# hi\n');
+  fake.app.emit('open-file', { preventDefault() {} }, md);
+  const doc = fake.windows.at(-1);
+  doc.dirty = true;
+  fromPage(doc, IPC.documentEdited, true);
+  return doc;
+}
+
+const startTurn = () =>
+  fake.state.engine.emit('message', {
+    type: 'attention',
+    sessionId: 's1',
+    cwd: '/work',
+    controller: { kind: 'turn.started', turnId: 't' },
+  });
+
+async function quit() {
+  fake.app.quit();
+  await settle();
+}
+
+const shutdowns = () => fake.posted.filter((type) => type === 'shutdown').length;
+
+/* Whether a window can still get a port to the engine. */
+function canConnect(win: any): boolean {
+  win.webContents.sent.length = 0;
+  fromPage(win, IPC.requestPort);
+  return win.webContents.sent.some((s: unknown[]) => s[0] === IPC.port);
+}
+
+describe('Quit with unsaved changes in a document window', () => {
+  it('leaves the engine and window saving as they were after Cancel', async () => {
+    const home = await launchApp();
+    const doc = editedDocument('notes.md');
+    await quit();
+    expect(fake.state.asked).toEqual(['Discard your changes to notes.md?']);
+    expect(fake.windows).toEqual([home, doc]);
+    expect(shutdowns()).toBe(0);
+    expect(canConnect(home)).toBe(true);
+    home.emit('moved');
+    await new Promise((r) => setTimeout(r, 600));
+    expect(existsSync(join(process.env.HOME as string, 'windows.json'))).toBe(true);
+  });
+
+  it('asks again at the next Quit, and Discard Changes saves every conversation and quits', async () => {
+    await launchApp();
+    editedDocument('notes.md');
+    await quit();
+    fake.state.discard = [0];
+    await quit();
+    expect(fake.state.asked).toHaveLength(2);
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('keeps every document when a later one is cancelled, and closing the first asks again', async () => {
+    await launchApp();
+    const first = editedDocument('one.md');
+    editedDocument('two.md');
+    fake.state.discard = [0, 1];
+    await quit();
+    expect(shutdowns()).toBe(0);
+    expect(first.close()).toBe(false);
+    expect(fake.state.asked).toEqual([
+      'Discard your changes to one.md?',
+      'Discard your changes to two.md?',
+      'Discard your changes to one.md?',
+    ]);
+  });
+
+  it('asks nothing about a document saved since it was edited', async () => {
+    await launchApp();
+    const doc = editedDocument('notes.md');
+    doc.dirty = false;
+    fromPage(doc, IPC.documentEdited, false);
+    await quit();
+    expect(fake.state.asked).toEqual([]);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('asks about a running turn first, and Cancel on either question leaves the engine running', async () => {
+    await launchApp();
+    editedDocument('notes.md');
+    startTurn();
+    fake.state.quit = 1;
+    await quit();
+    expect(fake.state.asked).toEqual([]);
+    expect(shutdowns()).toBe(0);
+
+    fake.state.quit = 0;
+    await quit();
+    expect(fake.state.asked).toHaveLength(1);
+    expect(shutdowns()).toBe(0);
+
+    fake.state.discard = [0];
+    await quit();
+    expect(fake.state.quitAsked).toBe(3);
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('still asks about a running turn after a signal quit was cancelled at the document', async () => {
+    await launchApp();
+    editedDocument('notes.md');
+    startTurn();
+    process.emit('SIGTERM');
+    await settle();
+    expect(shutdowns()).toBe(0);
+    await quit();
+    expect(fake.state.quitAsked).toBe(1);
+  });
+});

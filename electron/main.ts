@@ -182,6 +182,12 @@ let engineNotice: Notification | undefined;
 /** The Markdown documents each window may read and save: only those the app opened in it. */
 const documents = new DocumentGrants();
 
+/** The path of each document window whose page says it has unsaved changes, by webContents id. */
+const unsaved = new Map<number, string>();
+
+/** Windows whose changes the owner chose to discard at Quit, so closing them doesn't ask a second time. */
+const discarding = new Set<number>();
+
 /** node-pty's spawn, loaded when the first terminal opens; the sentence that says why when it can't be. */
 let nodePty: SpawnPty | string | undefined;
 
@@ -234,12 +240,12 @@ if (SMOKE) {
       counts: attention.counts(),
       terminalBusy: terminals.hasBusyTerminal(),
     });
-    if (step.kind === 'shutDown') shutDownAndQuit();
+    if (step.kind === 'shutDown') quitUnlessKept();
     if (step.kind !== 'ask') return;
     void quitQuestion
       .ask(() => askToQuit(step.question))
       .then((yes) => {
-        if (yes) shutDownAndQuit();
+        if (yes) quitUnlessKept();
       });
   });
   // Whatever way the app ends, no shell outlives it.
@@ -441,6 +447,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   // A new page (a reload, Settings from the menu) shows nothing and hears no command until it says what it shows.
   contents.on('did-navigate', () => {
     windowStates.delete(id);
+    unsaved.delete(id);
     inbox.reloading(id);
     if (win.isFocused()) updateMenu();
     scheduleSaveWindows();
@@ -455,6 +462,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   win.on('resized', scheduleSaveWindows);
   win.on('closed', () => {
     documents.closed(id);
+    unsaved.delete(id);
     endTerminals(id);
     windowStates.delete(id);
     inbox.closed(id);
@@ -486,19 +494,25 @@ function allowTerminalFolder(id: number, folder: string): void {
 function showsDocument(win: BrowserWindow, path: string): void {
   documents.grant(win.webContents.id, path);
   if (process.platform === 'darwin') win.setRepresentedFilename(path);
+  const id = win.webContents.id;
   win.webContents.on('will-prevent-unload', (event) => {
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    const choice = dialog.showMessageBoxSync(win, {
-      type: 'warning',
-      message: `Discard your changes to ${name}?`,
-      detail: 'They have not been saved.',
-      buttons: ['Discard Changes', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-    });
     // preventDefault here lets the unload go ahead.
-    if (choice === 0) event.preventDefault();
+    if (discarding.has(id) || askToDiscard(win, path)) event.preventDefault();
   });
+}
+
+/** Asks whether to throw away a document's unsaved changes: true for Discard Changes. */
+function askToDiscard(win: BrowserWindow, path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const choice = dialog.showMessageBoxSync(win, {
+    type: 'warning',
+    message: `Discard your changes to ${name}?`,
+    detail: 'They have not been saved.',
+    buttons: ['Discard Changes', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  return choice === 0;
 }
 
 /** Opens a Markdown document: brings forward the window already showing it, or opens a window on it. */
@@ -579,6 +593,11 @@ function listenToPages(): void {
   });
   listen(IPC.openSettingsFile, () => openSettingsFile());
   listen(IPC.documentEdited, (event, edited) => {
+    const id = event.sender.id;
+    const path = pagePath(event.sender.getURL());
+    const route = path === undefined ? undefined : parseRoute(path);
+    if (edited === true && route?.page === 'document') unsaved.set(id, route.path);
+    else unsaved.delete(id);
     BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(edited === true);
   });
   answer(IPC.readDocument, (event, path) => {
@@ -734,6 +753,26 @@ async function askToQuit(question: string): Promise<boolean> {
   if (!win) app.focus({ steal: true });
   const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
   return response === 0;
+}
+
+/**
+ * Asks about every document with unsaved changes, then shuts down and quits unless one is kept. It comes before
+ * anything is torn down: Electron only asks a window to close once Quit is under way, after the engine has gone, and
+ * a Cancel there would leave the app running without one.
+ */
+function quitUnlessKept(): void {
+  for (const [id, path] of unsaved) {
+    const win = windowWithContents(id);
+    if (!win) continue;
+    bringToFront(win);
+    if (!askToDiscard(win, path)) {
+      // The app stays, so a later Quit asks everything again, even if this one came from a signal.
+      quitBySignal = false;
+      return;
+    }
+  }
+  for (const id of unsaved.keys()) discarding.add(id);
+  shutDownAndQuit();
 }
 
 /** Saves the windows, asks the engine to save every conversation and close, then quits for real. */
