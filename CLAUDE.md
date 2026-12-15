@@ -64,9 +64,10 @@ quail is built **lead-led and subagent-produced**:
   dominates wall-clock time. The system prompt and tool schemas must stay byte-identical across turns: anything that
   changes (the time, git status, the plan) goes in the per-message `<context>` block. `src/agent/request.ts` freezes
   the prefix and `quail bench verify` checks it; docs/performance.md has the measurements.
-- **Harness messages.** Messages quail sends in the user's role (plan feedback, automatic checks, Stop hooks) carry a
-  tag that `isHarnessMessage` in `src/attachments.ts` recognises. A new kind needs its tag there, or `/retry`, titles
-  and resumed transcripts mistake it for the user's words.
+- **Harness messages.** A message quail sends in the user's role (plan feedback, automatic checks, Stop hooks) is
+  appended with `kind: 'harness'` (a `!` run is `'shell'`). `Conversation.apply` refuses a user message without a kind,
+  and `/retry`, titles and resumed transcripts read it. The tag regex in `src/agent/kind.ts` only classifies saves from
+  before kinds were stored.
 - **Tests stay off the developer's machine.** They use the fake servers in `test/fake-ollama.ts` and
   `test/fake-openai.ts`, temp directories, and `vi.stubEnv` for every environment variable a code path reads (a key
   exported in the shell must not change a result).
