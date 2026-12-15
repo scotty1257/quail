@@ -3,7 +3,7 @@ import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { shareDocument } from './interaction/share';
 import { isHarnessMessage, LEADING_SUMMARY, stripContext } from './interaction/strip';
-import { resolvePath } from './pathutil';
+import { realTarget, resolvePath, within } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -73,13 +73,18 @@ export function imageMentions(text: string): string[] {
 }
 
 /**
- * Attach the images a message names with `@` (quail -p). Only `@` tokens: a bare path (`optimise
- * assets/icons/logo.png`) is something to work on with the tools, not to look at. An attached one becomes `[image:
- * <path as written>]`, so the model can still name it to its tools, and userTaint can tell what was read. Read rules
- * apply as for @file mentions (expandMentions): a deny rule skips the image with a note; a secret or a file outside
- * the project is attached, since the user named it, and taints the conversation for the egress guard.
+ * Attach the images a message names with `@` (quail -p, and a page's message). Only `@` tokens: a bare path
+ * (`optimise assets/icons/logo.png`) is something to work on with the tools, not to look at. An attached one becomes
+ * `[image: <path as written>]`, so the model can still name it to its tools, and userTaint can tell what was read.
+ * Read rules apply as for @file mentions (expandMentions): a deny rule skips the image with a note; a secret or a file
+ * outside the project is attached, since the user named it, and taints the conversation for the egress guard.
  */
-export function attachImageMentions(text: string, cwd: string, rules: Rules): { text: string; images: string[] } {
+export function attachImageMentions(
+  text: string,
+  cwd: string,
+  rules: Rules,
+  refuses?: Refuses,
+): { text: string; images: string[] } {
   const images: string[] = [];
   const skipped: string[] = [];
   let out = text;
@@ -88,8 +93,9 @@ export function attachImageMentions(text: string, cwd: string, rules: Rules): { 
     if (!IMAGE_RE.test(path)) continue;
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
-    if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
-      skipped.push(skippedNote(rel, DENIED));
+    const refused = refuses?.(p) ?? (decide(rules, 'read_file', { path: p }, cwd) === 'deny' ? DENIED : undefined);
+    if (refused) {
+      skipped.push(skippedNote(rel, refused));
       continue;
     }
     try {
@@ -105,6 +111,41 @@ export function attachImageMentions(text: string, cwd: string, rules: Rules): { 
     }
   }
   return { text: withSkipped(out, skipped), images };
+}
+
+/**
+ * Why a mention of the resolved path `abs` may not be attached, on top of the read rules; undefined when it may. The
+ * hub uses it to hold a browser to its folders (outsideFolders).
+ */
+export type Refuses = (abs: string) => string | undefined;
+
+/**
+ * Refuses what is not inside one of `roots` (real paths) once symlinks are followed, so a client that isn't at this
+ * machine can't have quail read its own keys or another part of the disk by naming them. Fails closed: a path quail
+ * can't follow is refused.
+ */
+export function outsideFolders(roots: string[]): Refuses {
+  return (abs) => {
+    const real = realTarget(abs);
+    if (real === undefined) return "quail can't tell where it leads";
+    if (!roots.some((root) => within(root, real))) return 'it is outside the folders quail may use here';
+  };
+}
+
+/**
+ * The @mentions of a message a client sent, attached as the terminal attaches them: files and folders
+ * (expandMentions) and images (attachImageMentions). `typed` must be the owner's own words; both read their mentions
+ * from it alone, never from a file they attached. Without `images`, image mentions are left as written.
+ */
+export function attachMentions(
+  typed: string,
+  cwd: string,
+  rules: Rules,
+  o: { images: boolean; refuses?: Refuses },
+): { text: string; images: string[] } {
+  const seen = o.images ? attachImageMentions(typed, cwd, rules, o.refuses) : { text: typed, images: [] };
+  const files = expandMentions(typed, cwd, rules, o.refuses).text.slice(typed.length);
+  return { text: seen.text + files, images: seen.images };
 }
 
 /** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
@@ -123,7 +164,12 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
  * (secretPathReason) are attached without asking, because the user named them explicitly.
  */
-export function expandMentions(text: string, cwd: string, rules: Rules): { text: string; files: string[] } {
+export function expandMentions(
+  text: string,
+  cwd: string,
+  rules: Rules,
+  refuses?: Refuses,
+): { text: string; files: string[] } {
   const files: string[] = [];
   const blocks: string[] = [];
   let budget = 60_000;
@@ -138,6 +184,11 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
     const { p, info } = found;
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;
+    const refused = refuses?.(p);
+    if (refused) {
+      blocks.push(skippedNote(rel, refused));
+      continue;
+    }
     if (!info.isDirectory() && !info.isFile()) {
       blocks.push(skippedNote(rel, 'not a regular file'));
       continue;

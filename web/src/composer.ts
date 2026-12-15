@@ -70,9 +70,17 @@ export function commandMatches(list: CommandEntry[], typed: string): CommandEntr
  */
 export function mentionAt(text: string, caret: number): { start: number; prefix: string } | undefined {
   const before = text.slice(0, caret);
-  const match = /(^|\s)@([^\s@]*)$/.exec(before);
+  const match = /(^|\s)@((?:\\ |[^\s@])*)$/.exec(before);
   if (!match) return undefined;
-  return { start: before.length - match[2].length - 1, prefix: match[2] };
+  return { start: before.length - match[2].length - 1, prefix: match[2].replace(/\\ /g, ' ') };
+}
+
+/**
+ * A completed path as the message box gets it: spaces escaped, as the engine reads a mention (and as the terminal's
+ * completer writes one), and a space after a file so typing goes on. A folder stays open for the next part.
+ */
+export function mentionText(path: string): string {
+  return `@${path.replace(/ /g, '\\ ')}${path.endsWith('/') ? '' : ' '}`;
 }
 
 /**

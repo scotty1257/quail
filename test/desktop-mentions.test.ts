@@ -1,0 +1,215 @@
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userTaint } from '../src/agent/egress';
+import { type Config, DEFAULTS } from '../src/config';
+import { SessionHub } from '../src/desktop/hub';
+import type { Frame } from '../src/desktop/protocol/frames';
+import { stripContext } from '../src/interaction/strip';
+import * as store from '../src/store/db';
+import { FakeOllama } from './fake-ollama';
+import { tempDir } from './helpers';
+
+/** `@file` sent from the web page or the desktop app attaches as in the terminal (#231). */
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+
+const fake = new FakeOllama();
+let hub: SessionHub;
+let root = '';
+let cwd = '';
+let outside = '';
+let nextRequest = 0;
+
+beforeAll(async () => {
+  vi.stubEnv('QUAIL_DATA_DIR', tempDir('mentions-data'));
+  vi.stubEnv('QUAIL_DB', join(tempDir('mentions-db'), 't.db'));
+  await fake.start();
+});
+afterAll(async () => {
+  await fake.close();
+  vi.unstubAllEnvs();
+});
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+    models,
+    memory: { capture: 'off', remote: '' },
+  };
+}
+
+beforeEach(() => {
+  fake.reset();
+  root = realpathSync(tempDir('mentions-root'));
+  cwd = join(root, 'project');
+  outside = realpathSync(tempDir('mentions-outside'));
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, 'notes.md'), 'the launch is on Tuesday\n');
+  writeFileSync(join(outside, 'key.txt'), 'the outside words\n');
+  hub = new SessionHub({ config: testConfig(), roots: [root] });
+});
+afterEach(async () => {
+  await hub.closeAll();
+});
+
+/** A client of the hub with one open chat conversation in the project. */
+async function conversation(o: { operator?: boolean } = {}) {
+  const frames: Frame[] = [];
+  const conn = hub.attach({ send: (f) => frames.push(f) }, o);
+  async function result(method: string, params: Record<string, unknown>) {
+    nextRequest += 1;
+    const requestId = `r${nextRequest}`;
+    await conn.handle({ kind: 'request', requestId, method, params } as RequestFrame);
+    const reply = frames.find((f): f is ReplyFrame => f.kind === 'reply' && f.requestId === requestId);
+    if (!reply?.ok) throw new Error(`${method}: ${JSON.stringify(reply)}`);
+    return reply.result as Record<string, unknown>;
+  }
+  const sessionId = (await result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+  const controllers = (kind: string) =>
+    frames.flatMap((f) =>
+      f.kind === 'event' && (f as EventFrame).controller?.kind === kind ? [(f as EventFrame).controller!] : [],
+    ) as unknown as Record<string, unknown>[];
+  const notices = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event.text] : []));
+  const turnsEnded = (n: number) =>
+    vi.waitFor(() => expect(controllers('turn.ended').length).toBeGreaterThanOrEqual(n), { timeout: 10_000 });
+  async function say(text: string, more: Record<string, unknown> = {}) {
+    const before = controllers('turn.ended').length;
+    fake.script.push({ content: 'ok' });
+    await result('turn.submit', { sessionId, text, ...more });
+    await turnsEnded(before + 1);
+  }
+  return { sessionId, result, say, controllers, notices, turnsEnded };
+}
+
+const userMessage = (request = -1) => fake.requests.at(request)?.messages.findLast((m) => m.role === 'user');
+const sent = () => userMessage()?.content ?? '';
+
+describe('@mentions from a client of the hub', () => {
+  it('attaches a file and a folder, keeping what was typed as the title and the transcript line', async () => {
+    mkdirSync(join(cwd, 'docs'));
+    writeFileSync(join(cwd, 'docs', 'plan.md'), 'x');
+    const c = await conversation();
+    await c.say('summarise @notes.md and @docs/');
+    expect(sent()).toContain('<file path="notes.md">\nthe launch is on Tuesday');
+    expect(sent()).toContain('<directory path="docs">\nplan.md\n</directory>');
+    expect(stripContext(sent())).toBe('summarise @notes.md and @docs/');
+    expect(c.controllers('turn.started')[0].input).toBe('summarise @notes.md and @docs/');
+    expect(store.loadSessionById(c.sessionId)?.title).toBe('summarise @notes.md and @docs/');
+  });
+
+  it('leaves out what a deny rule covers, with a note', async () => {
+    const permissions = { ...DEFAULTS.permissions, deny: ['read_file(notes.md)'] };
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), permissions }, roots: [root] });
+    const c = await conversation();
+    await c.say('summarise @notes.md');
+    expect(sent()).not.toContain('Tuesday');
+    expect(sent()).toContain('<skipped path="notes.md">a deny rule in your permissions covers it</skipped>');
+  });
+
+  it.each([
+    ['by its path', () => `@${join(outside, 'key.txt')}`],
+    [
+      'through a symlink in the project',
+      () => {
+        symlinkSync(join(outside, 'key.txt'), join(cwd, 'link.txt'));
+        return '@link.txt';
+      },
+    ],
+  ])('refuses a browser a file outside the folders quail may use, %s', async (_how, mention) => {
+    const c = await conversation();
+    await c.say(`read ${mention()}`);
+    expect(sent()).not.toContain('the outside words');
+    expect(sent()).toContain('it is outside the folders quail may use here');
+  });
+
+  it('refuses a browser an image outside those folders', async () => {
+    writeFileSync(join(outside, 'passport.png'), 'private');
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const c = await conversation();
+    await c.say(`what is @${join(outside, 'passport.png')}`);
+    expect(userMessage()?.images ?? []).toEqual([]);
+    expect(sent()).toContain('it is outside the folders quail may use here');
+  });
+
+  it('attaches it for the desktop app as the terminal does, and counts it as read outside the project', async () => {
+    const c = await conversation({ operator: true });
+    await c.say(`read @${join(outside, 'key.txt')}`);
+    expect(sent()).toContain('the outside words');
+    expect(userTaint(sent(), cwd)).toContain('outside the project');
+  });
+
+  it('never reads a mention that only an attached file names', async () => {
+    writeFileSync(join(cwd, 'a.md'), 'see @notes.md');
+    const c = await conversation();
+    await c.say('read @a.md');
+    expect(sent()).not.toContain('Tuesday');
+  });
+
+  it('attaches an @image when the model can see, and says why not when it cannot', async () => {
+    writeFileSync(join(cwd, 'shot.png'), 'png');
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const c = await conversation();
+    await c.say('what is in @shot.png');
+    expect(userMessage()?.images).toEqual([Buffer.from('png').toString('base64')]);
+    expect(sent()).toContain('[image: shot.png]');
+  });
+
+  it('sends a message for a model that cannot see without the image, saying so', async () => {
+    writeFileSync(join(cwd, 'shot.png'), 'png');
+    fake.capabilities = ['completion', 'tools'];
+    const c = await conversation();
+    await c.say('what is in @shot.png and @notes.md');
+    expect(userMessage()?.images ?? []).toEqual([]);
+    expect(sent()).toContain('what is in @shot.png');
+    expect(sent()).toContain('Tuesday');
+    expect(c.notices().join('\n')).toContain("can't see images");
+  });
+
+  it('attaches the file of a queued message, which comes back to the composer as typed', async () => {
+    const c = await conversation();
+    fake.script.push({ content: 'first', delayMs: 300 }, { content: 'second' });
+    await c.result('turn.submit', { sessionId: c.sessionId, text: 'hello' });
+    await c.result('turn.submit', { sessionId: c.sessionId, text: 'summarise @notes.md', queue: true });
+    await c.turnsEnded(2);
+    expect(sent()).toContain('the launch is on Tuesday');
+    expect(c.controllers('queue.updated')[0].items).toEqual(['summarise @notes.md']);
+  });
+
+  it.each([
+    ['retry', { action: 'retry' }, 'summarise @notes.md'],
+    ['edit', { action: 'edit', turn: 1, text: 'translate @notes.md' }, 'translate @notes.md'],
+  ])('attaches the file again on %s', async (_name, params, typed) => {
+    const c = await conversation();
+    await c.say('summarise @notes.md');
+    writeFileSync(join(cwd, 'notes.md'), 'the launch moved to Friday\n');
+    fake.script.push({ content: 'again' });
+    await c.result('session.revise', { sessionId: c.sessionId, ...params });
+    await c.turnsEnded(2);
+    expect(sent()).toContain('the launch moved to Friday');
+    expect(sent()).not.toContain('Tuesday');
+    expect(stripContext(sent())).toBe(typed);
+  });
+
+  it('keeps a browser inside the folders on /retry too', async () => {
+    const c = await conversation({ operator: true });
+    await c.say(`read @${join(outside, 'key.txt')}`);
+    const browser: Frame[] = [];
+    const conn = hub.attach({ send: (f) => browser.push(f) });
+    const call = (method: string, params: Record<string, unknown>) =>
+      conn.handle({ kind: 'request', requestId: `b${++nextRequest}`, method, params } as RequestFrame);
+    await call('session.attach', { sessionId: c.sessionId, afterSeq: 0 });
+    fake.script.push({ content: 'again' });
+    await call('command.invoke', { sessionId: c.sessionId, line: '/retry' });
+    await c.turnsEnded(2);
+    expect(sent()).not.toContain('the outside words');
+  });
+});

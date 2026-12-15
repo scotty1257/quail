@@ -289,7 +289,8 @@ export class SessionHub {
       );
     }
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
-    await conversation.host.handle(this.renamed(client, frame));
+    // Only the desktop app's own window may attach, with an @mention, what lies outside the folders quail may use.
+    await conversation.host.handle(this.renamed(client, frame), client.operator ? {} : { mentionRoots: this.roots });
     if (frame.method === 'session.close') this.dropClosed(sessionId);
   }
 

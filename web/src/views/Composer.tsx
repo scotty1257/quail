@@ -28,6 +28,7 @@ import {
   holdFocus,
   insertSpoken,
   mentionAt,
+  mentionText,
   queuedRecall,
   recalledFrom,
 } from '../composer';
@@ -568,7 +569,7 @@ export function Composer({
     setMenu(paths.length ? 'files' : 'none');
     const rows = paths
       .slice(0, 12)
-      .map((p) => ({ value: `${value.slice(0, mention.start)}@${p}${p.endsWith('/') ? '' : ' '}`, label: p }));
+      .map((p) => ({ value: `${value.slice(0, mention.start)}${mentionText(p)}`, label: p }));
     setSections([{ rows }]);
     setSelected(0);
   }

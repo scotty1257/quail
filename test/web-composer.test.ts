@@ -7,6 +7,7 @@ import {
   deliverLine,
   holdFocus,
   mentionAt,
+  mentionText,
   queuedRecall,
   recalledFrom,
   sendLine,
@@ -65,6 +66,10 @@ describe('the menus', () => {
 
   it('finds the @ mention the caret is in', () => {
     expect(mentionAt('look at @src/ma', 15)).toEqual({ start: 8, prefix: 'src/ma' });
+    // A path with a space is written with "\\ ", as the terminal's completer writes it (#231).
+    expect(mentionAt('@my\\ no', 7)).toEqual({ start: 0, prefix: 'my no' });
+    expect(mentionText('my notes.md')).toBe('@my\\ notes.md ');
+    expect(mentionText('my docs/')).toBe('@my\\ docs/');
     expect(mentionAt('mail me@example.com', 19)).toBeUndefined();
     expect(mentionAt('@', 1)).toEqual({ start: 0, prefix: '' });
   });

@@ -9,6 +9,7 @@ import {
   type PromptHook,
   type Session,
 } from '../agent/session';
+import { attachMentions, imageMentions, noVisionNotice, outsideFolders } from '../attachments';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
@@ -19,6 +20,8 @@ import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
+import { modelCapabilities } from '../llm/client';
+import { hasLocalProjector } from '../localmodels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
 import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
@@ -157,6 +160,15 @@ const sameStatus = (a: ToldStatus, b: ToldStatus): boolean =>
  */
 const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 'assistant', 'compacted', 'escalated']);
 
+/**
+ * What the sender of a request may attach with @mentions. Without `mentionRoots` the sender is at this machine (the
+ * desktop app, the stdio helper) and mentions reach what they reach in the terminal; with it (a browser) a mention
+ * that leads outside those folders is refused.
+ */
+export interface Sender {
+  mentionRoots?: string[];
+}
+
 /** What the owner sent: the text, and any images (base64) that go with it. */
 interface Input {
   text: string;
@@ -165,6 +177,14 @@ interface Input {
   spoken?: boolean;
   /** The UserPromptSubmit hooks already ran for it (a retry or an edit asks before it cuts): the turn does not ask again. */
   hooked?: PromptHook;
+  /**
+   * Present when `text` is the owner's own words and its @mentions are still to be attached, under this sender's
+   * limits. Absent for what quail writes (a briefing, a custom command, a skill, an MCP prompt): as in the terminal,
+   * an `@path` in those attaches nothing.
+   */
+  mentions?: Sender;
+  /** A retry's or an edit's message with its mentions already attached: what the model gets in place of `text`. */
+  attached?: string;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -223,10 +243,10 @@ export class SessionHost {
   }
 
   /** Serve one request. Always sends exactly one reply for frame.requestId, ok or error, and never throws. */
-  async handle(frame: RequestFrame): Promise<void> {
+  async handle(frame: RequestFrame, sender: Sender = {}): Promise<void> {
     let served: Served;
     try {
-      served = await this.serve(frame);
+      served = await this.serve(frame, sender);
     } catch (e) {
       // A session.open that names a conversation whose saved messages cannot be read is answered with the store's
       // own sentence, alone: the conversation is not opened, and the open's slot is free again.
@@ -253,7 +273,7 @@ export class SessionHost {
     this.forget(live);
   }
 
-  private async serve(frame: RequestFrame): Promise<Served> {
+  private async serve(frame: RequestFrame, sender: Sender): Promise<Served> {
     if (frame.method === 'session.open') return this.open(frame.params);
     if (frame.method === 'command.list') {
       return ok({
@@ -289,11 +309,11 @@ export class SessionHost {
       case 'session.close':
         return this.close(live);
       case 'session.revise':
-        return this.revise(live, frame.params);
+        return this.revise(live, frame.params, sender);
       case 'turn.submit':
         return this.submit(
           live,
-          { text: frame.params.text, images: frame.params.images, spoken: frame.params.spoken },
+          { text: frame.params.text, images: frame.params.images, spoken: frame.params.spoken, mentions: sender },
           frame.params.queue,
         );
       case 'turn.interrupt':
@@ -305,7 +325,7 @@ export class SessionHost {
       case 'queue.recall':
         return this.recall(live, 'index' in frame.params ? frame.params : undefined);
       case 'command.invoke':
-        return this.invoke(live, frame.params.line);
+        return this.invoke(live, frame.params.line, sender);
       case 'prompt.answer':
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
       case 'viewer.snapshot':
@@ -528,12 +548,12 @@ export class SessionHost {
    * command, a skill or an MCP prompt becomes a turn, as in the terminal. The reply comes when the command is done, so
    * a command that asks (prompt.requested) replies after the owner answers.
    */
-  private async invoke(live: Live, line: string): Promise<Served> {
+  private async invoke(live: Live, line: string, sender: Sender): Promise<Served> {
     const { cmd, args } = parseSlash(line);
     // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
     if (cmd === '/resume' || cmd === '/sessions')
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
-    const outcome = await runCommand(this.commandHost(live), line);
+    const outcome = await runCommand(this.commandHost(live, sender), line);
     this.contextChanged(live);
     if (outcome === 'ran') return ok({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
@@ -605,7 +625,7 @@ export class SessionHost {
   }
 
   /** The front end a slash command sees in a client: everything goes out as frames to whoever is watching. */
-  private commandHost(live: Live): CommandHost {
+  private commandHost(live: Live, sender: Sender): CommandHost {
     const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
       this.emitController(live, live.turn?.turnId, { kind: 'client.effect', ...e });
     const say = (markdown: string) =>
@@ -633,10 +653,13 @@ export class SessionHost {
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
       prepare: async (text, o) => {
-        // What can refuse a message here: the project's UserPromptSubmit hooks. A page attaches files itself.
-        const hooked = await live.session.promptHook(text);
+        // What can refuse a message here: an image for a model that can't see, and the UserPromptSubmit hooks.
+        const ready = await attach(live.session, text, sender);
+        if (ready.blind) return { refused: ready.blind };
+        const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-        return { send: () => this.startTurn(live, { text, images: o?.images, hooked }) };
+        const images = [...(o?.images ?? []), ...ready.images];
+        return { send: () => this.startTurn(live, { text, attached: ready.text, images, hooked }) };
       },
       setAuto: (on) => {
         live.session.auto = on;
@@ -715,8 +738,9 @@ export class SessionHost {
   private async revise(
     live: Live,
     params: Extract<RequestFrame, { method: 'session.revise' }>['params'],
+    sender: Sender,
   ): Promise<Served> {
-    const outcome = await reviseConversation(this.commandHost(live), {
+    const outcome = await reviseConversation(this.commandHost(live, sender), {
       action: params.action,
       ...optional({ turn: params.turn, text: params.text }),
     });
@@ -857,7 +881,9 @@ export class SessionHost {
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, { text, images, hooked, spoken }: Input): Promise<void> {
+  private async runTurn(live: Live, turn: RunningTurn, input: Input): Promise<void> {
+    const { text, hooked, spoken, mentions } = input;
+    let { images } = input;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
@@ -865,7 +891,14 @@ export class SessionHost {
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
-      const events = live.session.run(text, {
+      let message = input.attached ?? text;
+      if (mentions) {
+        const ready = await attach(session, text, mentions);
+        message = ready.text;
+        images = [...(images ?? []), ...ready.images];
+        if (ready.blind) this.emitEvent(live, turnId, { type: 'notice', text: ready.blind });
+      }
+      const events = live.session.run(message, {
         signal: turn.controller.signal,
         approve: (req) => this.approve(live, turn, req),
         interactive: true,
@@ -1006,6 +1039,25 @@ export class SessionHost {
     if (served.ok) this.send({ kind: 'reply', requestId, ok: true, result: served.result });
     else this.send({ kind: 'reply', requestId, ok: false, error: served.error });
   }
+}
+
+/**
+ * The message as the model gets it: its @mentions attached, under the read rules and the sender's limits. When it
+ * names an image and the model can't see, the image stays a path in the text and `blind` says why.
+ */
+async function attach(
+  session: Session,
+  typed: string,
+  sender: Sender,
+): Promise<{ text: string; images: string[]; blind?: string }> {
+  let blind: string | undefined;
+  if (imageMentions(typed).length) {
+    const model = routeModel(session.config, session.model);
+    const caps = await modelCapabilities(session.config.host, model);
+    if (!caps.includes('vision')) blind = noVisionNotice(model, hasLocalProjector(session.config, model));
+  }
+  const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
+  return { ...attachMentions(typed, session.cwd, session.settings.rules, { images: !blind, refuses }), blind };
 }
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
