@@ -15,8 +15,15 @@ const DENIED = 'a deny rule in your permissions covers it';
 /** The largest image quail attaches from disk. */
 const MAX_IMAGE_BYTES = 20_000_000;
 
+/**
+ * ASCII whitespace, the only whitespace that ends a path. A terminal escapes just the ASCII spaces when a file is
+ * dragged in, and macOS puts a narrow no-break space (U+202F) before AM/PM in a screenshot's name: `\s` would split
+ * `Screenshot … 10.00.00 AM.png` there (as it would at U+00A0 or U+3000).
+ */
+const SPACE = ' \\t\\n\\r\\f\\v';
+
 /** What could be an image path in a message: a quoted span, or a word with any "\ " spaces. */
-const PATH_CANDIDATES = /'([^']+)'|"([^"]+)"|((?:[^\s\\]|\\ )+)/g;
+const PATH_CANDIDATES = new RegExp(`'([^']+)'|"([^"]+)"|((?:[^${SPACE}\\\\]|\\\\ )+)`, 'g');
 /** A candidate as the path it names: without `@`, escaped spaces and the sentence punctuation after it. */
 const pathToken = (raw: string) => raw.replace(/^@/, '').replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
 /** No mention or path to leave unread. */
@@ -97,7 +104,7 @@ export function namedPaths(text: string): Set<string> {
     const token = pathToken(m[1] ?? m[2] ?? m[3]);
     if (IMAGE_RE.test(token)) paths.add(token);
   }
-  for (const word of text.split(/(?<!\\)\s+/)) {
+  for (const word of text.split(new RegExp(`(?<!\\\\)[${SPACE}]+`))) {
     const token = pathToken(word.replace(/^["'(<[]+|["'>\]]+$/g, ''));
     if (IMAGE_RE.test(token)) paths.add(token);
   }
@@ -122,7 +129,7 @@ export function splitInput(text: string): { owned: string; input: string } {
 }
 
 /** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
-const AT_TOKEN = /(^|\s)@((?:[^\s\\]|\\ )+)/g;
+const AT_TOKEN = new RegExp(`(^|[${SPACE}])@((?:[^${SPACE}\\\\]|\\\\ )+)`, 'g');
 const atPath = (raw: string) => raw.replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
 
 /**
@@ -214,8 +221,8 @@ export function expandMentions(
 ): { text: string; files: string[]; blocks: string[] } {
   const files: string[] = [];
   const blocks: string[] = [];
-  let budget = 60_000;
-  for (const m of text.matchAll(/(^|\s)@((?:[^\s\\]|\\ )+)/g)) {
+  let budget = MENTION_BUDGET;
+  for (const m of text.matchAll(AT_TOKEN)) {
     const raw = m[2].replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
     if (unread.has(raw)) continue;
     const found = statMention(cwd, raw);
@@ -245,7 +252,15 @@ export function expandMentions(
       blocks.push(skippedNote(rel, 'it is over 2 MB'));
       continue;
     }
-    if (info.isFile() && cap <= 0) break;
+    if (info.isFile() && cap <= 0) {
+      blocks.push(
+        skippedNote(
+          rel,
+          `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`,
+        ),
+      );
+      continue;
+    }
     let block: { text: string; chars: number } | undefined;
     try {
       block = info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap);
@@ -253,13 +268,19 @@ export function expandMentions(
       blocks.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
       continue;
     }
-    if (!block) continue;
+    if (!block) {
+      blocks.push(skippedNote(rel, 'it is a binary file, not text'));
+      continue;
+    }
     budget -= block.chars;
     blocks.push(block.text);
     files.push(rel);
   }
   return { text: withAttached(text, blocks), files, blocks };
 }
+
+/** The characters of file text one message may attach in all; a file past it is skipped with a note. */
+const MENTION_BUDGET = 60_000;
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
