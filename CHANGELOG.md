@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Security
+- quail no longer uses emojis: every mode's system prompt, and so every subagent, tells the model not to.
 - **Approvals: "don't ask again this session" for a command now allows only that command.** It names the command in italic ("Yes, and don't ask again for *npm test* this session") and lets commands matching it run without asking for the rest of the session, the way "always allow in this project" would. Before, it let every command run without asking. A line quail can't narrow (several commands, or one it can't read) no longer offers it. The project answer names the command too ("always allow *npm test* in this project"), and other tools' session answers say what they cover ("file edits", "web searches"). The answers now list the yeses together, then "Edit the command first", then the nos, with the same order and numbers in the terminal, quail web and the desktop app.
 
 ### Added

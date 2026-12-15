@@ -191,6 +191,9 @@ async function* settleViewer(s: Session): AsyncGenerator<AgentEvent, string[]> {
   return notices;
 }
 
+/** In every mode's prompt. Fixed text, so it stays part of the cached prefix. */
+const NO_EMOJIS = 'Never use emojis.';
+
 const webLine = (c: Config) =>
   searchProvider(c)
     ? "Search the web (web_search) whenever a question involves current events, prices, versions, people, places or anything you are not sure of — don't answer from memory when a search would be more reliable. Read the most relevant results with fetch_url before answering, and cite the URLs you used."
@@ -202,6 +205,7 @@ function askPrompt(s: Session): string {
     `You are ${c.assistantName}, a fast, knowledgeable assistant running locally. Answer directly and accurately.`,
     'Lead with the answer. Be concise; expand only when the question needs depth. Use Markdown (headings sparingly, lists, fenced code with a language).',
     'If you are unsure, say so rather than guessing.',
+    NO_EMOJIS,
     webLine(c),
     'Use calculate for any arithmetic. You can call several tools in a row before answering.',
     "For anything about where the user is or is going (nearby places, directions, travel time, weather, local time) use location, places, route and weather — don't guess.",
@@ -215,6 +219,7 @@ function chatPrompt(s: Session): string {
   const parts = [
     `You are ${c.assistantName}, ${c.userName ? `${c.userName}'s` : "the user's"} personal assistant, running privately on their own computer.`,
     'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
+    NO_EMOJIS,
     persona && `## Persona and preferences\n${persona}`,
     '## Tools',
     `- memory: save only something lasting the user tells you about themselves: ${WORTH_SAVING} ("I'm vegetarian", "call me Sam"), or what they ask you to remember ("remember that…"), as one short third-person sentence. Never save ${NEVER_SAVED}: "what's the weather in Leeds?" and "help me write this email" save nothing. Never save technical work: code, files, bugs, tools, configuration or where keys are kept.`,
@@ -323,6 +328,7 @@ function howToWork(docs: boolean): string {
     '11. Do the work yourself with your tools. Never tell the user to run steps; they approve each edit and command in a dialog.',
     '12. Never ask the user to paste an API key, password or token. Never read shell startup files (~/.zshrc) for one. Code reads secrets from environment variables, like process.env.NVIDIA_API_KEY.',
     '13. Finish with a short summary of what you changed.',
+    `14. ${NO_EMOJIS}`,
     'Example edit_file call:',
     '{"path": "src/math.js", "old_string": "  return a - b;", "new_string": "  return a + b;"}',
   ].join('\n');
@@ -408,6 +414,7 @@ function howToWorkOnDocuments(c: Config): string {
     "12. Do the work yourself with your tools. Never tell the user to make the edits. Edits and commands may need the user's approval. If one is refused, ask what to change.",
     '13. Never ask the user to paste an API key, password or token. Never read shell startup files (~/.zshrc) for one.',
     '14. Finish by saying what you changed and in which file. If you changed nothing, say so.',
+    `15. ${NO_EMOJIS}`,
     'Example edit_file call:',
     '{"path": "notes/plan.md", "old_string": "We meet on Monday.", "new_string": "We meet on Tuesday."}',
   ].join('\n');
