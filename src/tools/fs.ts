@@ -462,7 +462,7 @@ function runRg(
         if (head !== undefined) {
           // The line number follows the matched text: the first `"},"line_number":N` after it.
           if (!added) scan += part;
-          if (lineNumber === undefined) lineNumber = /"\},"line_number":(\d+)/.exec(scan)?.[1];
+          if (lineNumber === undefined) lineNumber = /"\},"line_number":(\d+),/.exec(scan)?.[1];
           scan = scan.slice(-NUMBER_SCAN);
         }
       }
