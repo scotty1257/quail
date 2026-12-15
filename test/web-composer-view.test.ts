@@ -18,15 +18,17 @@ const render = (props: Partial<Parameters<typeof Composer>[0]> = {}) =>
 const attachButtons = (html: string) => html.match(/<button\b[^>]*aria-label="Attach an image"[^>]*>/g) ?? [];
 
 describe("the composer's attach button", () => {
-  it('is a plus at the left edge of the message row, before the box, and the only one', () => {
-    const html = render();
+  it('is a plus at the start of the row under the box, before the footer, and the only one', () => {
+    const footer = createElement('span', { className: 'test-footer' }, 'footer');
+    const html = render({ footer });
     expect(attachButtons(html)).toHaveLength(1);
+    // The box has the whole first line to itself.
     const row = html.match(/<div class="composer-row">[\s\S]*?<\/textarea>/)?.[0] ?? '';
-    expect(row).toContain('lucide-plus');
-    expect(row.indexOf('aria-label="Attach an image"')).toBeGreaterThan(-1);
-    expect(row.indexOf('aria-label="Attach an image"')).toBeLessThan(row.indexOf('<textarea'));
-    // Nothing beside Send uploads any more.
-    expect(html.slice(html.indexOf('</textarea>'))).not.toContain('Attach an image');
+    expect(row).not.toContain('Attach an image');
+    const under = html.slice(html.indexOf('</textarea>'));
+    expect(under).toContain('lucide-plus');
+    expect(under.indexOf('aria-label="Attach an image"')).toBeGreaterThan(-1);
+    expect(under.indexOf('aria-label="Attach an image"')).toBeLessThan(under.indexOf('class="test-footer"'));
   });
 
   it('opens the same hidden picker: images only, several at once', () => {

@@ -19,9 +19,14 @@ describe('the voice controls in the composer', () => {
     expect(withVoice).toContain('aria-label="Record a message"');
     expect(withVoice).toContain('lucide-mic');
     expect(withVoice).toContain('aria-label="Talk: speak and hear the answers"');
-    // The mic sits after the box, on its last line, and its news goes to a polite live region.
-    const row = withVoice.match(/<div class="composer-row">[\s\S]*$/)?.[0] ?? '';
-    expect(row.indexOf('<textarea')).toBeLessThan(row.indexOf('Record a message'));
+    // The mic and Talk sit in the row under the box, just before Send, and the mic's news goes to a polite live
+    // region.
+    const footer = createElement('span', { className: 'test-footer' }, 'footer');
+    const laidOut = composer({ voice: true, talk, footer });
+    const under = laidOut.slice(laidOut.indexOf('class="test-footer"'));
+    expect(under.indexOf('Record a message')).toBeGreaterThan(-1);
+    expect(under.indexOf('Record a message')).toBeLessThan(under.indexOf('Talk: speak'));
+    expect(under.indexOf('Talk: speak')).toBeLessThan(under.indexOf('astryx-chat-send-button'));
     expect(withVoice).toMatch(/role="status" aria-live="polite"/);
   });
 

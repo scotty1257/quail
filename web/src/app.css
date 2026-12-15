@@ -4311,8 +4311,8 @@ button.row-title:disabled {
 }
 
 /*
- * The message row: the plus at the left edge, then the box, which takes the rest. The plus stays on the box's last
- * line as the box grows, level with Send below it.
+ * The message row: the box alone, across the whole width. The plus starts the row under it and the mic sits beside
+ * Send, as a start screen's box lays them out (Composer.tsx).
  */
 .composer-row {
   display: flex;

@@ -729,23 +729,8 @@ export function Composer({
           )
         }
         input={
-          // One row: the plus at its left edge, on the box's last line as the box grows, then the box.
+          // The box has its line to itself; the plus starts the row under it, and the mic sits beside Send.
           <div className="composer-row">
-            <input
-              ref={picker}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => void addImages(takeFiles(e.target))}
-            />
-            <IconButton
-              variant="ghost"
-              label="Attach an image"
-              icon={<Icon icon={Plus} />}
-              isDisabled={held}
-              onClick={() => picker.current?.click()}
-            />
             {/* A label element rather than aria-label, so the box is named the way every other field is. */}
             <label htmlFor={areaId} className="sr-only">
               Message
@@ -784,6 +769,31 @@ export function Composer({
                 }
               }}
             />
+          </div>
+        }
+        footerActions={
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => void addImages(takeFiles(e.target))}
+            />
+            <IconButton
+              variant="ghost"
+              label="Attach an image"
+              icon={<Icon icon={Plus} />}
+              isDisabled={held}
+              onClick={() => picker.current?.click()}
+            />
+            {footer}
+          </>
+        }
+        sendActions={
+          <>
+            {beforeSend}
             {voice && (
               <MicButton
                 phase={dictation.phase}
@@ -794,10 +804,8 @@ export function Composer({
               />
             )}
             {voice && talk}
-          </div>
+          </>
         }
-        footerActions={footer}
-        sendActions={beforeSend}
       />
       {voice && <VoiceAnnouncer text={DICTATION_ANNOUNCEMENT[dictation.phase]} />}
       {viewed && (
