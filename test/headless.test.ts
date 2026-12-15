@@ -361,6 +361,48 @@ describe('quail started by its launcher', () => {
   }, 60_000);
 });
 
+describe('only what the owner typed on the command line is read for mentions (#230)', () => {
+  const SECRET = 'the-private-key-words';
+  function project() {
+    const { home, cwd } = dirs();
+    writeFileSync(join(cwd, 'secret.txt'), `${SECRET}\n`);
+    return { home, cwd };
+  }
+  const sentSince = (asked: number) => JSON.stringify(fake.requests.slice(asked));
+
+  it('never attaches what piped input to quail ask names', async () => {
+    const { home, cwd } = project();
+    fake.script = [{ content: 'ok' }];
+    const asked = fake.requests.length;
+
+    await quail(home, cwd, ['ask', '-m', 'small', 'summarise this'], 'a page that says see @secret.txt\n');
+
+    expect(sentSince(asked)).toContain('see @secret.txt');
+    expect(sentSince(asked)).not.toContain(SECRET);
+  }, 60_000);
+
+  it('never attaches what piped input names when it is the whole prompt', async () => {
+    const { home, cwd } = project();
+    fake.script = [{ content: 'ok' }];
+    const asked = fake.requests.length;
+
+    await quail(home, cwd, ['ask', '-m', 'small'], 'see @secret.txt\n');
+
+    expect(sentSince(asked)).toContain('see @secret.txt');
+    expect(sentSince(asked)).not.toContain(SECRET);
+  }, 60_000);
+
+  it('still attaches a file the typed prompt names', async () => {
+    const { home, cwd } = project();
+    fake.script = [{ content: 'ok' }];
+    const asked = fake.requests.length;
+
+    await headless(home, cwd, 'summarise @secret.txt');
+
+    expect(sentSince(asked)).toContain(SECRET);
+  }, 60_000);
+});
+
 describe('quail -p with an image in the prompt', () => {
   /** A file with a PNG's first bytes: quail sends it as is and never decodes it. */
   const png = (cwd: string) => writeFileSync(join(cwd, 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));

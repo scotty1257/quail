@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { render } from 'ink';
 import pkg from '../package.json';
+import type { Draft } from './agent/ready';
 import type { Session } from './agent/session';
 import { fail } from './cli/fail';
 import { type Config, keepAlive, type Mode, requestCtx } from './config';
@@ -20,8 +21,8 @@ import type { Worktree } from './worktree';
 /** What the Ink front end needs besides the session. */
 export interface InteractiveOptions {
   config: Config;
-  /** Sent as the first turn when not empty. */
-  prompt: string;
+  /** Sent as the first turn, through the same pipeline as a typed message (src/agent/ready.ts). */
+  prompt?: Draft;
   /** A conversation (chat, code or work). False for ask mode and `quail today`: one answer, no banner, no resume hint. */
   interactive: boolean;
   /** --inline: draw below the prompt instead of on the alternate screen. */
@@ -110,7 +111,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     <App
       session={session}
       version={pkg.version}
-      initialPrompt={o.prompt || undefined}
+      initialPrompt={o.prompt}
       oneShot={!interactive}
       codeFromRepo={o.codeFromRepo}
       showBanner={interactive}

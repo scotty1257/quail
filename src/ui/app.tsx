@@ -1,6 +1,6 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readyMessage, type Sender } from '../agent/ready';
+import { type Draft, readyMessage, type Sender } from '../agent/ready';
 import { blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { type CustomCommand, loadCommands } from '../commands';
@@ -50,7 +50,8 @@ const TERMINAL: Sender = { barePaths: true };
 export interface AppProps {
   session: Session;
   version: string;
-  initialPrompt?: string;
+  /** The command line's message (src/cli/draft.ts), sent as the first turn. */
+  initialPrompt?: Draft;
   /** Ask mode: answer once, then exit. */
   oneShot?: boolean;
   /** Plain `quail` chose code mode because the folder is a git repo: say so at start-up. */
@@ -252,7 +253,7 @@ export function App({
     }))
       notice(text, tone);
     refreshStatus();
-    if (initialPrompt) void runTurn(initialPrompt);
+    if (initialPrompt) void sendFirst(initialPrompt);
   }, []);
 
   // ── leaving: offer to remember things from the chat ───────────────────────
@@ -358,6 +359,22 @@ export function App({
     s.auto = next.auto;
     s.planMode = next.planMode;
     rerender();
+  }
+
+  /**
+   * The command line's message, readied as a typed one is: only the owner's typed words are read, never piped input
+   * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
+   */
+  async function sendFirst(draft: Draft) {
+    const ready = await readyMessage(sessionRef.current, draft, TERMINAL);
+    if (!('refused' in ready)) {
+      const { text, display, images, ownWords, unread } = ready;
+      return void runTurn(text, { display, images, ownWords, unread });
+    }
+    notice(ready.refused, 'warn');
+    if (!oneShot) return;
+    process.exitCode = 1;
+    exit();
   }
 
   async function submitMessage(v: string, typed?: string) {

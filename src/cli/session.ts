@@ -20,6 +20,7 @@ import { briefingPrompt } from '../today';
 import { killAllJobs } from '../tools/shell';
 import { createWorktree, finishWorktree, type Worktree } from '../worktree';
 import type { CliArgs } from './args';
+import { commandLineDraft } from './draft';
 import { fail } from './fail';
 import { startMcpServers } from './mcp';
 
@@ -73,13 +74,14 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (values.resume) resumed = sessionToResume(values.resume);
   let { mode, fromRepo } = modeFor(resumed?.mode);
   const rest = isMode(sub) || today ? positionals.slice(1) : positionals;
-  let prompt = (values.print ?? rest.join(' ')).trim();
-
+  // What the owner typed is kept apart from what was piped in: only the typed words are read for @mentions.
+  const typed = (values.print ?? rest.join(' ')).trim();
+  let piped: string | undefined;
   if (mode === 'ask') {
-    const piped = await readStdin();
-    if (piped.trim()) prompt = prompt ? `${prompt}\n\n<input>\n${piped.trim()}\n</input>` : piped.trim();
-    if (!prompt) fail('Nothing to ask. Usage: quail ask "your question"');
+    piped = (await readStdin()).trim() || undefined;
+    if (!typed && !piped) fail('Nothing to ask. Usage: quail ask "your question"');
   }
+  const prompt = typed || piped || '';
 
   const format = values['output-format'] ?? 'text';
   if (!['text', 'json', 'stream-json'].includes(format))
@@ -152,16 +154,18 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (values.plan) session.planMode = true;
   if (worktree) session.worktree = { path: worktree.path, branch: worktree.branch };
   current = session;
+  let briefing: string | undefined;
   if (today) {
     session.grounding = 'off';
-    prompt = await briefingPrompt(config);
+    briefing = await briefingPrompt(config);
   }
+  const message = commandLineDraft({ typed, piped, briefing });
 
   // Headless: -p, ask mode writing to a pipe, or no terminal to draw on.
-  if (headlessRun) return runHeadless(session, prompt, format as OutputFormat);
+  if (headlessRun) return runHeadless(session, message, format as OutputFormat);
   return runInteractive(session, {
     config,
-    prompt,
+    prompt: message.text ? message : undefined,
     interactive: mode !== 'ask' && !today,
     inline: !!values.inline,
     worktree,

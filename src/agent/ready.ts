@@ -1,6 +1,7 @@
 import {
   expandMentions,
   extractImages,
+  namedPaths,
   noVisionNotice,
   outsideFolders,
   readImageMentions,
@@ -38,6 +39,11 @@ export interface Draft {
   text: string;
   /** What the terminal's input showed (pasted blocks folded), shown in the transcript in place of `text`. */
   typed?: string;
+  /**
+   * Text that came with the owner's words but isn't theirs (what was piped into `quail ask`): sent after them in an
+   * <input> block, and nothing it names is read, now or on a retry (its paths go in `unread`).
+   */
+  input?: string;
   /** Images (base64) that came with it: pasted, sent by a page, or kept by a retried or edited message. */
   images?: string[];
   /**
@@ -57,6 +63,8 @@ export interface PreparedMessage {
   images?: string[];
   /** The message without what was attached, to keep for a retry (StoredMessage.ownWords); absent for quail's text. */
   ownWords?: string;
+  /** Paths in `ownWords` that aren't the owner's, to keep for a retry (StoredMessage.unread); absent when none. */
+  unread?: string[];
 }
 
 /** A message ready to send, or the sentence that says why it can't go. */
@@ -91,16 +99,21 @@ export function attachmentChips(files: string[], images: string[]): string {
  */
 export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): PreparedMessage {
   const carried = draft.images ?? [];
-  if (!draft.own) return { text: draft.text, ...(carried.length ? { images: carried } : {}) };
+  const input = draft.input === undefined ? '' : `\n\n<input>\n${draft.input}\n</input>`;
+  if (!draft.own) return { text: draft.text + input, ...(carried.length ? { images: carried } : {}) };
   const { cwd, rules } = reader;
   const { text: value, typed } = draft;
   const unread = new Set(draft.own.unread);
+  // Only the owner's words are scanned; the input's paths are kept as unread so a retry, which reads the whole stored
+  // message, still skips them.
+  const notOwned = [...unread, ...(draft.input === undefined ? [] : namedPaths(draft.input))];
   const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
   const mentions = expandMentions(value, cwd, rules, refuses, unread);
   const att = sender.barePaths
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
-  const text = withAttached(att.text, [...mentions.blocks, ...att.skipped]);
+  const ownWords = att.text + input;
+  const text = withAttached(ownWords, [...mentions.blocks, ...att.skipped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
@@ -109,7 +122,8 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     text,
     ...(display !== undefined ? { display } : {}),
     ...(images.length ? { images } : {}),
-    ownWords: att.text,
+    ownWords,
+    ...(notOwned.length ? { unread: [...new Set(notOwned)] } : {}),
   };
 }
 

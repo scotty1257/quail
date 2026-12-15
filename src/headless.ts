@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { readyMessage } from './agent/ready';
+import { type Draft, readyMessage } from './agent/ready';
 import type { AgentEvent, Session } from './agent/session';
 import { fail } from './cli/fail';
 import { tightenPermissions } from './privatefs';
@@ -16,8 +16,8 @@ export type OutputFormat = 'text' | 'json' | 'stream-json';
  * The headless front end: `-p`, ask mode writing to a pipe, or no terminal to draw on. Warns about what the UI
  * would show as notices, runs one turn, and then runs the shutdown steps whatever happened.
  */
-export async function runHeadless(session: Session, prompt: string, format: OutputFormat) {
-  if (!prompt) fail('Nothing to do: pass a prompt to -p');
+export async function runHeadless(session: Session, message: Draft, format: OutputFormat) {
+  if (!message.text) fail('Nothing to do: pass a prompt to -p');
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
   if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
@@ -26,7 +26,7 @@ export async function runHeadless(session: Session, prompt: string, format: Outp
   const autoWarning = autoModeWarning(session);
   if (autoWarning) process.stderr.write(chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
   try {
-    return await headless(session, prompt, format);
+    return await headless(session, message, format);
   } finally {
     shutdown.run();
   }
@@ -116,7 +116,7 @@ export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
  * json: one object at the end (result, session, usage, tool calls).
  * stream-json: one JSON event per line as it happens, then a final {"type":"result"} line.
  */
-async function headless(session: Session, prompt: string, format: OutputFormat = 'text') {
+async function headless(session: Session, message: Draft, format: OutputFormat = 'text') {
   const ac = new AbortController();
   // The first ctrl+c stops the turn (the result still prints); a second one leaves at once.
   process.on('SIGINT', () => {
@@ -155,14 +155,16 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       auto: session.auto,
     });
   try {
-    // The prompt is the owner's words, read as a page's message is: `@` attaches, a bare image path is left for the
-    // tools. A prompt that can't go (an image for a model that can't see) is the run's error, and nothing is sent.
-    const ready = await readyMessage(session, { text: prompt, own: {} }, {});
+    // Read as a page's message is: `@` in the owner's typed words attaches, a bare image path is left for the tools,
+    // and piped input or quail's briefing is never read (commandLineDraft). A message that can't go (an image for a
+    // model that can't see) is the run's error, and nothing is sent.
+    const ready = await readyMessage(session, message, {});
     if ('refused' in ready) throw new Error(ready.refused);
-    const { text, images, ownWords } = ready;
+    const { text, images, ownWords, unread } = ready;
     for await (const ev of session.run(text, {
       images,
       ownWords,
+      unread,
       signal: ac.signal,
       // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
       // A plan from --plan is printed, not approved.
