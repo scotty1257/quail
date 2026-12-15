@@ -1,8 +1,12 @@
+import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { grepTool, shrinkRgLine } from '../src/tools/fs';
 import { tempDir, toolCtx } from './helpers';
+
+/** These cases exercise the ripgrep path; the CI machine has no `rg`, and the fallback words its notes differently. */
+const hasRg = spawnSync('rg', ['--version']).status === 0;
 
 const grep = (cwd: string, args: Record<string, string>) =>
   grepTool.run(args as never, toolCtx(cwd) as never) as Promise<{
@@ -11,7 +15,7 @@ const grep = (cwd: string, args: Record<string, string>) =>
     isError?: boolean;
   }>;
 
-describe('grep says when it cut the results (#250)', () => {
+describe.skipIf(!hasRg)('grep says when it cut the results (#250)', () => {
   it('names a file with more than 50 matches', async () => {
     const d = tempDir('cap-file');
     writeFileSync(join(d, 'a.ts'), 'oldName();\n'.repeat(80));
@@ -44,7 +48,7 @@ describe('grep says when it cut the results (#250)', () => {
   });
 });
 
-describe('grep with a huge matching line (#251)', () => {
+describe.skipIf(!hasRg)('grep with a huge matching line (#251)', () => {
   it('returns the matches and cuts the long line', async () => {
     const d = tempDir('long-line');
     writeFileSync(join(d, 'app.ts'), 'export function needle() {}\n');
