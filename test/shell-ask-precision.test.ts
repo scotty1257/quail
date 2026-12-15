@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { classifyCommand } from '../src/tools/classify';
+import { classifyCommand, commandReadTaint } from '../src/tools/classify';
 import { secretTextReason } from '../src/tools/sensitive';
 
 // Bugs where auto mode asked for a command that only reads, and neighbours that must keep asking (#267-#274).
@@ -191,5 +191,37 @@ describe('#268 a glob outside the project that can match a .env file asks', () =
   it('still runs the project globs', () => {
     expect(danger('cat src/*.ts')).toBeUndefined();
     expect(danger('ls ../other')).toBeUndefined();
+  });
+});
+
+describe('#272 commands that print a saved password or token ask and taint', () => {
+  it.each([
+    'security find-generic-password -s github -w',
+    'security find-internet-password -s github.com -w',
+    'security find-generic-password -ws github',
+    'security find-generic-password -s github -g',
+    '/usr/bin/security find-generic-password -a me -s x -w | pbcopy',
+    'security dump-keychain -d',
+    'gh auth token',
+    'gh auth token --hostname github.com',
+    'gh auth status --show-token',
+    'gh auth status -t',
+    'echo "x" | git credential fill',
+    'git credential fill',
+    'echo $(gh auth token)',
+  ])('asks for %j and taints', (command) => {
+    expect(danger(command)).toBeDefined();
+    expect(commandReadTaint(command, cwd)).toBeDefined();
+  });
+  it.each([
+    'gh pr list',
+    'gh auth status',
+    'gh auth login',
+    'security list-keychains',
+    'security find-generic-password -s github',
+    'git status',
+  ])('does not ask or taint %j for printing a secret', (command) => {
+    expect(danger(command) ?? '').not.toMatch(/saved secret/);
+    expect(commandReadTaint(command, cwd) ?? '').not.toMatch(/saved secret/);
   });
 });

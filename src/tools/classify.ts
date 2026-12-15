@@ -287,6 +287,34 @@ export const AMPERSAND_HINT =
 /** The package managers whose `publish` uploads a package, whatever options come before it. */
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
 
+/**
+ * What a command prints from the macOS keychain or a CLI's login, as a short phrase, or undefined. These read the same
+ * secrets as `~/Library/Keychains` and `~/.config/gh`, which ask, but name no path: `security find-generic-password -w`
+ * (and `-g`, which prints the password on stderr), `security dump-keychain -d`, `gh auth token`, `gh auth status
+ * --show-token` and `git credential fill`. Without `-w` or `-g` the security commands print only attributes.
+ */
+function secretPrinter(argv: string[]): string | undefined {
+  const program = (argv[0] ?? '').split('/').pop();
+  const args = argv.slice(1);
+  const flags = args.filter((a) => /^-[A-Za-z]+$/.test(a));
+  if (program === 'security') {
+    const sub = args.find((a) => !a.startsWith('-'));
+    if ((sub === 'find-generic-password' || sub === 'find-internet-password') && flags.some((f) => /[wg]/.test(f)))
+      return `security ${sub}`;
+    if (sub === 'dump-keychain' && flags.some((f) => f.includes('d'))) return 'security dump-keychain -d';
+    return;
+  }
+  if (program === 'gh') {
+    const auth = args.indexOf('auth');
+    if (auth < 0) return;
+    const sub = args[auth + 1];
+    if (sub === 'token') return 'gh auth token';
+    if (sub === 'status' && args.some((a) => a === '-t' || a === '--show-token')) return 'gh auth status --show-token';
+    return;
+  }
+  if (program === 'git' && args.includes('credential') && args.includes('fill')) return 'git credential fill';
+}
+
 /** A word that is the program `rm`, `unlink` or `shred` (by name or path), alone or inside a quoted script. */
 const DELETER_WORD = /(^|[\s/;&|(])(rm|unlink|shred)(?=$|[\s;&|)])/;
 
@@ -314,6 +342,8 @@ function argvDanger(line: ShellLine, cwd: string | undefined): string | undefine
     if (isDestructiveGit(argv, cwd)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
     if (deletesWhatItIsGiven(argv)) return 'recursive/forced delete';
+    const secret = secretPrinter(argv);
+    if (secret) return `${secret}, which puts a saved secret in front of the model`;
     // The `dd\s+if=` pattern needs a word character after `if=` and `if=` first: `dd if=/dev/zero of=x` passed it.
     if (argv[0] === 'dd' && argv.some((a) => /^(if|of)=/.test(a))) return 'system-level command';
     // Any word, not only the one after the program: `npm -w pkg publish` publishes too.
@@ -1066,6 +1096,8 @@ export function commandReadTaint(
   const line = parseShellLine(rest);
   const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
+  const printed = line.commands.map((c) => secretPrinter(c.argv)).find(Boolean);
+  if (printed) return `ran a command that prints a saved secret (${printed})`;
   const env = environmentTaint(line, cmd);
   if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
   // Matched on the whole line: a leading `cd … &&` would make the write conditional.
