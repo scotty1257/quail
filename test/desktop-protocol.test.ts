@@ -70,6 +70,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-memory-edit.json',
       'request-projects-clone.json',
       'request-prompt-answer.json',
+      'request-session-attach-generation.json',
       'request-session-attach.json',
       'request-session-live.json',
       'request-session-open-today.json',

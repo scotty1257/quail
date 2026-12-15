@@ -363,8 +363,15 @@ export class Conversations {
   async open(params: MethodParams<'session.open'>): Promise<string> {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
+    // A page that still holds this conversation from an earlier engine (closed and reopened since) starts it over:
+    // the new engine numbers its frames from 1, and applyFrame drops any at or below the old lastSeq.
+    const otherEngine = this.generationChanged(sessionId, result);
     this.noteGeneration(sessionId, result);
-    const known = this.states.get(sessionId);
+    if (otherEngine) {
+      this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
+      resetSentImages(sessionId, 'missed');
+    }
+    const known = otherEngine ? undefined : this.states.get(sessionId);
     const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) };
     this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
     this.follow(sessionId);
@@ -406,6 +413,11 @@ export class Conversations {
   private generationOf(sessionId: string): { generation?: string } {
     const generation = this.generations.get(sessionId);
     return generation === undefined ? {} : { generation };
+  }
+
+  private generationChanged(sessionId: string, result: Record<string, unknown>): boolean {
+    const before = this.generations.get(sessionId);
+    return before !== undefined && typeof result.generation === 'string' && result.generation !== before;
   }
 
   private noteGeneration(sessionId: string, result: Record<string, unknown>): void {

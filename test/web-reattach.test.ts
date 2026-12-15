@@ -221,3 +221,113 @@ describe('a page that slept through an engine restart', () => {
     expect(users).toEqual(['one', 'two', 'three', 'four']);
   });
 });
+
+describe('what a rebuild after a reset shows of decisions', () => {
+  it('shows a waiting question, and not once it is answered', async () => {
+    await newHub({ eventBuffer: 5 });
+    fake.script = [{ content: 'A few words, so the hub keeps more frames than it has room for.' }];
+    const laptop = page();
+    const id = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+    await laptop.conversations.submit(id, 'hello');
+    await waitFor(() => (laptop.conversations.get(id)?.transcript.outcome ? 1 : undefined), 'the turn');
+    void laptop.connection.request('command.invoke', { sessionId: id, line: '/model' }).catch(() => {});
+    const asked = await waitFor(() => laptop.conversations.get(id)?.prompt, 'the question');
+
+    const phone = page();
+    await phone.conversations.attach(id);
+    await waitFor(() => (phone.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+    expect(phone.conversations.resets(id)).toBeGreaterThan(0);
+    expect(phone.conversations.get(id)?.prompt?.promptId).toBe(asked.promptId);
+
+    await laptop.connection.request('prompt.answer', { sessionId: id, promptId: asked.promptId, value: null });
+    await waitFor(() => (phone.conversations.get(id)?.prompt === undefined ? 1 : undefined), 'the question to close');
+    const tablet = page();
+    await tablet.conversations.attach(id);
+    await waitFor(() => (tablet.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+    expect(tablet.conversations.resets(id)).toBeGreaterThan(0);
+    expect(tablet.conversations.get(id)?.prompt).toBeUndefined();
+  });
+
+  it('shows no card on a second reset after another device answered it', async () => {
+    await newHub({ eventBuffer: 5 });
+    const cwd = project();
+    fake.script = [
+      { content: 'I will now run the command for you, one word at a time.' },
+      {
+        content: 'Running it.',
+        tool_calls: [{ function: { name: 'run_command', arguments: { command: 'curl http://example.invalid' } } }],
+      },
+      { content: 'Done.' },
+    ];
+    const laptop = page();
+    const id = await laptop.conversations.open({ cwd, mode: 'code' });
+    await laptop.conversations.submit(id, 'say something');
+    await waitFor(() => (laptop.conversations.get(id)?.transcript.outcome ? 1 : undefined), 'first turn');
+    await laptop.conversations.submit(id, 'run it');
+    const decision = await waitFor(() => laptop.conversations.get(id)?.pending[0], 'the approval');
+
+    const phone = page();
+    await phone.conversations.attach(id);
+    await waitFor(() => phone.conversations.get(id)?.pending[0], 'the card on the phone');
+    await laptop.connection.request('decision.answer', {
+      sessionId: id,
+      decisionId: decision.decisionId,
+      answer: 'no',
+    });
+    await waitFor(() => (phone.conversations.get(id)?.pending.length === 0 ? 1 : undefined), 'the card to go');
+
+    const tablet = page();
+    await tablet.conversations.attach(id);
+    await waitFor(() => (tablet.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+    expect(tablet.conversations.get(id)?.pending).toEqual([]);
+    const blocks = tablet.conversations.get(id)!.transcript.blocks;
+    expect(blocks.some((b) => b.kind === 'approval' && b.answer === undefined)).toBe(false);
+  });
+});
+
+describe('session.attach and the engine generation', () => {
+  it('resets a client that names no generation after frame 0, and refuses an empty one', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const laptop = page();
+    const id = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+    await laptop.conversations.submit(id, 'hi');
+    await waitFor(() => (laptop.conversations.get(id)?.transcript.outcome ? 1 : undefined), 'the turn');
+    const { connection } = laptop;
+    expect((await connection.request('session.attach', { sessionId: id, afterSeq: 2 })).reset).toBe(true);
+    expect((await connection.request('session.attach', { sessionId: id, afterSeq: 0 })).reset).toBeUndefined();
+    const generation = (await connection.request('session.attach', { sessionId: id, afterSeq: 0 })).generation;
+    expect(typeof generation).toBe('string');
+    const current = laptop.conversations.get(id)!.lastSeq;
+    const same = await connection.request('session.attach', { sessionId: id, afterSeq: current, generation });
+    expect(same.reset).toBeUndefined();
+    const other = await connection.request('session.attach', { sessionId: id, afterSeq: current, generation: 'old' });
+    expect(other.reset).toBe(true);
+    await expect(
+      connection.request('session.attach', { sessionId: id, afterSeq: 0, generation: '' } as never),
+    ).rejects.toThrow();
+  });
+
+  it('starts a conversation over when open() meets a new engine whose frames number below the old ones', async () => {
+    fake.script = [{ content: 'First answer.' }, { content: 'Second answer.' }, { content: 'Third answer.' }];
+    const cwd = project();
+    const phone = page();
+    const id = await phone.conversations.open({ cwd, mode: 'chat' });
+    for (const text of ['one', 'two']) {
+      await phone.conversations.submit(id, text);
+      await waitFor(
+        () => (hub.live()[0]?.busy === false && phone.conversations.get(id)?.transcript.outcome ? 1 : undefined),
+        text,
+      );
+    }
+    const seen = phone.conversations.get(id)!.lastSeq;
+    await phone.connection.request('session.close', { sessionId: id });
+    await waitFor(() => (hub.live().length === 0 ? 1 : undefined), 'the close');
+
+    await phone.conversations.open({ cwd, mode: 'chat', resume: id });
+    await waitFor(() => (phone.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+    expect(phone.conversations.get(id)!.lastSeq).toBeLessThan(seen + 1);
+    const users = phone.conversations.get(id)!.transcript.blocks.filter((b) => b.kind === 'user');
+    expect(users.map((b) => (b as { text: string }).text)).toEqual(['one', 'two']);
+    expect(phone.conversations.resets(id)).toBeGreaterThan(0);
+  });
+});

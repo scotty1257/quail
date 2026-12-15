@@ -43,6 +43,10 @@ struct FrameEncoderTests {
         ("command.list", [:]),
         ("command.invoke", ["sessionId": .string("s1"), "line": .string("/help")]),
         ("session.attach", ["sessionId": .string("s1"), "afterSeq": .number(41)]),
+        (
+            "session.attach",
+            ["sessionId": .string("s1"), "afterSeq": .number(41), "generation": .string("g1")]
+        ),
         ("session.live", [:]),
         ("prompt.answer", ["sessionId": .string("s1"), "promptId": .string("p1"), "value": .null]),
         ("turn.submit", ["sessionId": .string("s1"), "text": .string("later"), "queue": .bool(true)]),

@@ -179,6 +179,16 @@ this helper does not, and answers its methods `unavailable`.
 1.5 adds to 1.4 without changing any earlier shape. Its voice methods and the capability `voice` belong to the hub
 (see `src/desktop/voice.ts`); this helper does not offer them. These reach every client:
 
+- The hub's `session.attach` takes an optional `generation`, a non-empty string. Every hub reply to `session.open` and
+  `session.attach` carries one for the engine running the conversation, which changes when the conversation is closed
+  (idle, or a restart) and reopened, because the new engine numbers its frames from 1 again. A client keeps the
+  generation beside its last seq and sends both on attach; a client whose generation differs, or that sends none with
+  `afterSeq` above 0, gets `reset: true` and the saved conversation as a replay. Only a client of the same engine
+  gets just the frames it missed. A client that gets a new generation from an open of a conversation it already holds
+  should start that conversation over too.
+- A reset replay ends with the decisions still waiting: each `approval.requested` and `prompt.requested` the owner has
+  not answered, in that order, after the saved messages (and after the `status.changed` that a holding command sends).
+  An answered or withdrawn one is not in it. The attach reply's `pendingDecisions` names the same approvals.
 - A `tool_end` event's `result` carries an optional `warning: true` when the call did its job but a check that ran
   after it failed and the model was told to fix it: the automatic check after an edit (summary `… · check failed`) or
   the language server's compiler errors (`… · 1 error`). The call is neither a clean success nor a failure, so a

@@ -43,7 +43,7 @@ enum Methods {
         "command.list": [],
         "command.invoke": [sessionId, req("line", .string)],
         // Hub (1.1): a client that comes back follows a running conversation from where it left off.
-        "session.attach": [sessionId, req("afterSeq", .count)],
+        "session.attach": [sessionId, req("afterSeq", .count), opt("generation", .nonEmptyString)],
         "session.live": [],
         "prompt.answer": [sessionId, req("promptId", .nonEmptyString), req("value", .anyOf([.string, .null]))],
         // Data methods (1.1, hub only): the web pages' sessions, memory, settings and diagnostics. The engine also
