@@ -67,6 +67,18 @@ beforeAll(async () => {
     else if (req.url === '/slow') setTimeout(() => send(200, 'text/html', ARTICLE), 2000).unref();
     else if (req.url === '/app')
       send(200, 'text/html', '<title>App</title><body><div id="root"></div><script>render()</script></body>');
+    else if (req.url === '/form-wrapped')
+      send(
+        200,
+        'text/html',
+        `<html><head><title>Bins</title></head><body><form id="form1" action="./bins.aspx"><h1>Bin days</h1><p>${'The green bin is collected every other Thursday. '.repeat(10)}</p><input type="submit" value="Search"/></form><script src="/WebResource.axd"></script></body></html>`,
+      );
+    else if (req.url === '/form-app')
+      send(
+        200,
+        'text/html',
+        '<title>Search</title><body><form><select><option>Option one is a long label</option><option>Option two is a long label</option><option>Option three is a long label</option><option>Option four is a long label</option></select><textarea>Type your question here, as long as you like, in this box</textarea><input value="Go"/><button>Submit this search now please</button></form><script>render()</script></body>',
+      );
     else if (req.url === '/notice')
       send(
         200,
@@ -113,6 +125,18 @@ describe('fetch_url failures say why, and telemetry records the kind', () => {
     expect(r.isError).toBeFalsy();
     expect(r.output).toContain('ground-nesting birds');
     expect(outcome).toEqual({ tool: 'fetch_url', ok: true });
+  });
+
+  it('reads a page whose whole body sits inside a form', async () => {
+    const { r } = await fetchAndClassify('/form-wrapped');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('The green bin is collected every other Thursday.');
+    expect(r.output).not.toContain('Search');
+  });
+
+  it('a form with only controls is still an empty page', async () => {
+    const { outcome } = await fetchAndClassify('/form-app');
+    expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });
   });
 
   it('a 404 says the address does not exist and to search instead of guessing', async () => {

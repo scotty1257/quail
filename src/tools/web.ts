@@ -521,7 +521,7 @@ function sniffedCharset(bytes: Uint8Array): string | undefined {
   return head.match(META_CHARSET)?.[1];
 }
 
-/** The readable text of an HTML page: the article or main content, without navigation, scripts and forms. */
+/** The readable text of an HTML page: the article or main content, without navigation, scripts and form controls. */
 function htmlText(html: string): string {
   const text = convert(html, {
     wordwrap: false,
@@ -535,7 +535,11 @@ function htmlText(html: string): string {
       { selector: 'aside', format: 'skip' },
       { selector: 'script', format: 'skip' },
       { selector: 'style', format: 'skip' },
-      { selector: 'form', format: 'skip' },
+      // Not the form itself: ASP.NET WebForms wraps a whole page in one. Its controls are what add nothing to read.
+      { selector: 'select', format: 'skip' },
+      { selector: 'textarea', format: 'skip' },
+      { selector: 'button', format: 'skip' },
+      { selector: 'datalist', format: 'skip' },
     ],
   });
   return text.replace(/\n{3,}/g, '\n\n').trim();
