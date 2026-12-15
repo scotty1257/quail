@@ -1,7 +1,6 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { notFoundHint } from './nearfiles';
@@ -9,8 +8,6 @@ import { defineTool, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
 export { displayPath, secretPathReason };
-
-const run = promisify(execFile);
 
 /** Label-friendly path relative to where quail was started. */
 export const rel = (p: string) => displayPath(process.cwd(), resolvePath(process.cwd(), p));
@@ -261,7 +258,7 @@ export const grepTool = defineTool({
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
     const blocked = blockedFiles(ctx);
-    const args = ['--json', '-m', '50'];
+    const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
     if (glob) args.push(`--glob=${glob}`);
     const search = (flags: string[]) =>
       searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked);
@@ -317,25 +314,30 @@ async function searchWithRg(
 ) {
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
-  // (--max-columns doesn't apply to --json, so rgMatches cuts each line to 300 characters.)
-  const { stdout, unreadable } = await run('rg', args, {
-    cwd: ctx.cwd,
-    maxBuffer: 10_000_000,
-    signal: ctx.signal,
-  }).then(
-    (r) => ({ stdout: r.stdout, unreadable: [] as string[] }),
+  // (--max-columns doesn't apply to --json, so runRg shrinks long lines while reading and rgMatches cuts to 300.)
+  const { stdout, unreadable, stopped, dropped } = await runRg(args, ctx.cwd, ctx.signal).then(
+    (r) => ({ stdout: r.stdout, unreadable: [] as string[], stopped: r.stopped, dropped: r.dropped }),
     (e: RgError & { stdout?: string }) => {
-      if (e.code === 1) return { stdout: '', unreadable: [] as string[] };
+      if (e.code === 1) return { stdout: '', unreadable: [] as string[], stopped: false, dropped: 0 };
       const paths = unreadablePaths(e.stderr ?? '');
-      if (e.code === 2 && paths) return { stdout: e.stdout ?? '', unreadable: paths };
+      if (e.code === 2 && paths) return { stdout: e.stdout ?? '', unreadable: paths, stopped: false, dropped: 0 };
       throw e;
     },
   );
   const lines: string[] = [];
+  // rg was asked for one match more than the cap per file, so a file at the cap plus one had more than it shows.
+  const perFile = new Map<string, number>();
+  const overCap: string[] = [];
   for (const m of rgMatches(stdout)) {
     if (blocked.test(resolve(ctx.cwd, m.file))) continue;
     // One file searched on its own: show only line numbers, as rg does.
     const shown = m.file.startsWith(`${ctx.cwd}/`) ? m.file.slice(ctx.cwd.length + 1) : m.file;
+    const seen = (perFile.get(m.file) ?? 0) + 1;
+    perFile.set(m.file, seen);
+    if (seen > PER_FILE_CAP) {
+      overCap.push(m.file === target ? 'the file' : shown.replace(/\n/g, '\\n'));
+      continue;
+    }
     const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
     lines.push(`${prefix}${m.line}:${m.text}`);
   }
@@ -347,10 +349,136 @@ async function searchWithRg(
       .map((p) => shownPath(ctx.cwd, p)),
   );
   if (!lines.length) return { output: `No matches.\n${HIDDEN_NOTE}${skipped}${blocked.note()}`, summary: 'no matches' };
+  const cut = cutNote(lines.length, overCap, stopped, dropped);
   return {
-    output: truncate(lines.slice(0, 200).join('\n'), 15000) + skipped + blocked.note(),
-    summary: `${lines.length} matches`,
+    output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
+    summary: `${lines.length}${overCap.length || stopped || dropped ? '+' : ''} matches`,
   };
+}
+
+/** The most matches grep shows from one file, and in all. A result over either says so (#250). */
+const PER_FILE_CAP = 50;
+const TOTAL_CAP = 200;
+
+/** What was left out of a search, in a sentence the model can act on; empty when nothing was. */
+function cutNote(found: number, overCap: string[], stopped: boolean, dropped = 0): string {
+  const parts: string[] = [];
+  if (found > TOTAL_CAP) parts.push(`Showing the first ${TOTAL_CAP} of ${found} matches.`);
+  const files = [...new Set(overCap)];
+  if (files.length)
+    parts.push(
+      `${files.length === 1 ? files[0] : `${files.length} files`} had more than ${PER_FILE_CAP} matches; only the first ${PER_FILE_CAP} of each are shown.`,
+    );
+  if (dropped) parts.push(`${dropped} very long matching line${dropped === 1 ? ' was' : 's were'} left out.`);
+  if (stopped) parts.push('The search stopped early because its output was too big.');
+  if (!parts.length) return '';
+  return `\n(${parts.join(' ')} Narrow it with a more specific pattern, path or glob to see the rest.)`;
+}
+
+/** The most rg output grep keeps, and the longest line it keeps whole; past either, lines are shrunk or the search stops. */
+const RG_OUTPUT_CAP = 8_000_000;
+const RG_LINE_CAP = 8_000;
+const HEAD_KEEP = 2_000;
+const NUMBER_SCAN = 40;
+
+/**
+ * A match line of `rg --json` cut down to its head, rebuilt as a short valid line. The path comes first and the matched
+ * text after it; the line number follows the text, so runRg finds it while streaming (`lineNumber`) instead of from a
+ * tail, which the submatches of a line with many hits would push out. A line whose number was not found is shown as
+ * line "?". Undefined only when the path can't be read from the head.
+ */
+export function shrinkRgLine(head: string, lineNumber: string | undefined): string | undefined {
+  const start =
+    /^\{"type":"match","data":\{"path":(\{"(?:text|bytes)":"(?:[^"\\]|\\.)*"\}),"lines":\{"(text|bytes)":"((?:[^"\\]|\\.)*)/.exec(
+      head,
+    );
+  if (!start) return undefined;
+  let text = '';
+  // The text is cut mid-string, so a half escape at the cut (a lone backslash, a split \uXXXX) is dropped.
+  if (start[2] === 'text') {
+    for (let cut = start[3].length; cut >= Math.max(0, start[3].length - 12); cut--) {
+      try {
+        text = JSON.parse(`"${start[3].slice(0, cut)}"`) as string;
+        break;
+      } catch {}
+    }
+  }
+  const n = lineNumber ?? '"?"';
+  return `{"type":"match","data":{"path":${start[1]},"lines":{"text":${JSON.stringify(text)}},"line_number":${n}}}`;
+}
+
+/**
+ * Runs rg and collects its output a line at a time, shrinking any line longer than RG_LINE_CAP and stopping rg when
+ * the kept output passes RG_OUTPUT_CAP. exec's maxBuffer failed the whole search when one minified file matched (#251).
+ * Rejects like execFile did: with `code` (the exit status, or ENOENT), `stderr` and `stdout`, except exit 1 (no matches).
+ */
+function runRg(
+  args: string[],
+  cwd: string,
+  signal: AbortSignal,
+): Promise<{ stdout: string; stopped: boolean; dropped: number }> {
+  return new Promise((resolveRun, reject) => {
+    const child = spawn('rg', args, { cwd, signal, stdio: ['ignore', 'pipe', 'pipe'] });
+    const kept: string[] = [];
+    let keptSize = 0;
+    let stopped = false;
+    let line = '';
+    let head: string | undefined;
+    let scan = '';
+    let lineNumber: string | undefined;
+    let dropped = 0;
+    let stderr = '';
+    const finishLine = () => {
+      const whole = head === undefined ? line : shrinkRgLine(head, lineNumber);
+      if (head !== undefined && !whole) dropped++;
+      line = '';
+      head = undefined;
+      scan = '';
+      lineNumber = undefined;
+      if (!whole) return;
+      kept.push(whole);
+      keptSize += whole.length + 1;
+      if (keptSize > RG_OUTPUT_CAP && !stopped) {
+        stopped = true;
+        child.kill();
+      }
+    };
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      if (stopped) return;
+      const parts = chunk.split('\n');
+      for (const [i, part] of parts.entries()) {
+        if (i > 0) finishLine();
+        let added = false;
+        if (head === undefined) {
+          line += part;
+          if (line.length > RG_LINE_CAP) {
+            head = line.slice(0, HEAD_KEEP);
+            scan = line.slice(HEAD_KEEP - NUMBER_SCAN);
+            line = '';
+            added = true;
+          }
+        }
+        if (head !== undefined) {
+          // The line number follows the matched text: the first `"},"line_number":N` after it.
+          if (!added) scan += part;
+          if (lineNumber === undefined) lineNumber = /"\},"line_number":(\d+)/.exec(scan)?.[1];
+          scan = scan.slice(-NUMBER_SCAN);
+        }
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      if (stderr.length < 100_000) stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (line || head !== undefined) finishLine();
+      const stdout = kept.join('\n');
+      if (stopped || code === 0) resolveRun({ stdout, stopped, dropped });
+      else reject(Object.assign(new Error(`rg exited with ${code}`), { code, stderr, stdout }));
+    });
+  });
 }
 
 /**
@@ -391,8 +519,8 @@ const rgText = (v: { text?: string; bytes?: string } | undefined) =>
   v?.text ?? (v?.bytes ? Buffer.from(v.bytes, 'base64').toString() : '');
 
 /** The matches in `rg --json` output: file, line number and the line (without its newline, at most 300 columns). */
-function rgMatches(stdout: string): { file: string; line: number; text: string }[] {
-  const out: { file: string; line: number; text: string }[] = [];
+function rgMatches(stdout: string): { file: string; line: number | string; text: string }[] {
+  const out: { file: string; line: number | string; text: string }[] = [];
   for (const raw of stdout.split('\n')) {
     if (!raw.startsWith('{"type":"match"')) continue;
     try {
@@ -400,7 +528,7 @@ function rgMatches(stdout: string): { file: string; line: number; text: string }
         data: {
           path?: { text?: string; bytes?: string };
           lines?: { text?: string; bytes?: string };
-          line_number?: number;
+          line_number?: number | string;
         };
       };
       out.push({
@@ -457,7 +585,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
   async function findHits(search: RegExp) {
     const hits: string[] = [];
     async function walk(p: string, top = false) {
-      if (hits.length >= 200) return;
+      if (hits.length > TOTAL_CAP) return;
       const s = await (top ? stat(p) : lstat(p)).catch(() => undefined);
       if (!s || s.isSymbolicLink()) return;
       if (s.isDirectory()) {
@@ -465,7 +593,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       } else if (s.size < 2_000_000 && !blocked.test(p)) {
         const text = await readFile(p, 'utf8').catch(() => '');
         for (const [i, l] of text.split('\n').entries())
-          if (search.test(l) && hits.length < 200) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
+          if (search.test(l) && hits.length <= TOTAL_CAP) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
       }
     }
     await walk(target, true);
@@ -476,5 +604,13 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
   const loose = exact.length || !hasCasedLetters(pattern) ? [] : await findHits(new RegExp(re.source, 'i'));
   const hits = exact.length ? exact : loose;
   const notes = (literal ? `${PLAIN_TEXT_NOTE}\n` : '') + (loose.length ? `${CASE_NOTE}\n` : '');
-  return { output: notes + (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
+  const cut = hits.length > TOTAL_CAP;
+  const shown = cut ? hits.slice(0, TOTAL_CAP) : hits;
+  const note = cut
+    ? `\n(Showing the first ${TOTAL_CAP} matches; there are more. Narrow it with a more specific pattern, path or glob.)`
+    : '';
+  return {
+    output: notes + (shown.join('\n') || 'No matches.') + note + blocked.note(),
+    summary: `${shown.length}${cut ? '+' : ''} matches`,
+  };
 }

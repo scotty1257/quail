@@ -1,0 +1,78 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { grepTool, shrinkRgLine } from '../src/tools/fs';
+import { tempDir, toolCtx } from './helpers';
+
+const grep = (cwd: string, args: Record<string, string>) =>
+  grepTool.run(args as never, toolCtx(cwd) as never) as Promise<{
+    output: string;
+    summary?: string;
+    isError?: boolean;
+  }>;
+
+describe('grep says when it cut the results (#250)', () => {
+  it('names a file with more than 50 matches', async () => {
+    const d = tempDir('cap-file');
+    writeFileSync(join(d, 'a.ts'), 'oldName();\n'.repeat(80));
+    const r = await grep(d, { pattern: 'oldName' });
+    expect(r.output).toContain('a.ts had more than 50 matches; only the first 50 of each are shown');
+    expect(r.output).toContain('Narrow it');
+    expect(r.output.split('\n').filter((l) => /^a\.ts:\d+:/.test(l))).toHaveLength(50);
+  });
+
+  it('says how many of the total it shows past 200 lines', async () => {
+    const d = tempDir('cap-total');
+    for (let f = 0; f < 6; f++) writeFileSync(join(d, `f${f}.ts`), 'oldName();\n'.repeat(45));
+    const r = await grep(d, { pattern: 'oldName' });
+    expect(r.output).toContain('Showing the first 200 of 270 matches.');
+  });
+
+  it('adds no note when the caps are not reached, even at exactly 50 in a file', async () => {
+    const d = tempDir('cap-none');
+    writeFileSync(join(d, 'a.ts'), 'oldName();\n'.repeat(50));
+    const r = await grep(d, { pattern: 'oldName' });
+    expect(r.output).not.toMatch(/Narrow|Showing the first|more than/);
+  });
+
+  it('says so for the plain-text retry too', async () => {
+    const d = tempDir('cap-plain');
+    writeFileSync(join(d, 'a.ts'), 'oldName(\n'.repeat(80));
+    const r = await grep(d, { pattern: 'oldName(' });
+    expect(r.output).toContain("isn't a valid regex");
+    expect(r.output).toContain('more than 50 matches');
+  });
+});
+
+describe('grep with a huge matching line (#251)', () => {
+  it('returns the matches and cuts the long line', async () => {
+    const d = tempDir('long-line');
+    writeFileSync(join(d, 'app.ts'), 'export function needle() {}\n');
+    writeFileSync(join(d, 'bundle.js'), `var needle=1;${'x=1;'.repeat(3_000_000)}\n`);
+    const r = await grep(d, { pattern: 'needle' });
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('app.ts:1:export function needle() {}');
+    expect(r.output).toMatch(/bundle\.js:1:var needle=1;x=1;/);
+    expect(r.output.length).toBeLessThan(2000);
+  });
+
+  it('keeps a long line with many hits, and a normal file beside it', async () => {
+    const d = tempDir('many-hits');
+    writeFileSync(join(d, 'app.ts'), 'export function needle() {}\n');
+    writeFileSync(join(d, 'bundle.js'), `\nvar a;\n${'needle=1;'.repeat(100_000)}\n`);
+    const r = await grep(d, { pattern: 'needle' });
+    expect(r.output).toContain('app.ts:1:export function needle() {}');
+    expect(r.output).toMatch(/bundle\.js:3:needle=1;needle=1;/);
+    expect(r.output).not.toContain('No matches');
+  });
+
+  it('shrinkRgLine keeps the path and the start of the text, and shows "?" without a line number', () => {
+    const head = '{"type":"match","data":{"path":{"text":"a\\\\b.js"},"lines":{"text":"var \\"q\\"=1;xxxx\\';
+    const line = JSON.parse(shrinkRgLine(head, '42') as string);
+    expect(line.data.path.text).toBe('a\\b.js');
+    expect(line.data.line_number).toBe(42);
+    expect(line.data.lines.text).toBe('var "q"=1;xxxx');
+    expect(JSON.parse(shrinkRgLine(head, undefined) as string).data.line_number).toBe('?');
+    expect(shrinkRgLine('garbage', '1')).toBeUndefined();
+  });
+});
