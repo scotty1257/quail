@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
+import { shellContext } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOllama } from './fake-ollama';
@@ -323,6 +324,26 @@ describe('compaction in the loop', () => {
       expect(s.dropOldTurns()).toBeGreaterThan(0);
       await go(s, 'third question');
       expect(lastSent()).toMatch(/<git_status>\nbranch: main/);
+    });
+
+    it('counts only the messages the owner typed among the turns it drops, not a ! run', async () => {
+      const s = await session();
+      s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 }; // only the explicit call here
+      fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+      await go(s, `first question${filler}`);
+      s.conversation.apply({
+        kind: 'append',
+        messages: [
+          { role: 'user', kind: 'shell', content: shellContext('ls', `a.txt${filler}`, 0) },
+          { role: 'assistant', content: '(Noted the output of `ls`.)' },
+        ],
+      });
+      await go(s, `second question${filler}`);
+      await go(s, `third question${filler}`);
+      // Only the third turn fits: the first two questions go, and the ! run between them is not a turn of its own.
+      expect(s.dropOldTurns()).toBe(2);
+      expect(s.conversation.view.messages[0].content).toMatch(/third question/);
+      expect(s.conversation.view.numbering.turns).toBe(2);
     });
 
     it('sends it again after /clear', async () => {

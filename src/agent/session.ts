@@ -523,11 +523,11 @@ export class Session {
   /**
    * When the history is past the window and there is no tool output left to drop (a long chat), drop whole old turns
    * so the next request fits: otherwise Ollama truncates it silently, and can cut the system prompt (#16). The pinned
-   * summary, if any, rides on the first kept message. One cache break, no model call. Returns the turns dropped (0
-   * when only the latest turn is left, which is always kept).
+   * summary, if any, rides on the first kept message. One cache break, no model call. Returns the owner's messages
+   * dropped, at least 1 when anything went (0 when only the latest turn is left, which is always kept).
    */
   dropOldTurns(): number {
-    const { messages, generation } = this.conversation.view;
+    const { messages, generation, numbering } = this.conversation.view;
     if (!messages.some((m) => m.role === 'user')) return 0;
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     const allowance = Math.max(
@@ -538,10 +538,11 @@ export class Session {
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return 0;
-    const turns = messages.slice(0, cut).filter((m) => m.role === 'user' && m.kind !== 'harness').length;
     // Without pinned facts: the turns are dropped, and any earlier summary rides on the first kept message.
     const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, tokensOf });
     if (!applied.ok) return 0;
+    // The owner's messages that went, counted as message numbers count them: a `!` run or a check is not a turn.
+    const turns = applied.view.numbering.turns - numbering.turns;
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
