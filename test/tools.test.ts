@@ -47,6 +47,24 @@ describe('calculate: commas', () => {
   });
 });
 
+describe('calculate: commas inside calls', () => {
+  it('reads thousands in one-argument functions', () => {
+    expect(evaluate('sqrt(1,000,000)')).toBe(1000);
+    expect(evaluate('abs(-1,200)')).toBe(1200);
+    expect(evaluate('sqrt(1,200)')).toBeCloseTo(34.641, 3);
+    expect(evaluate('round(1,234.5)')).toBe(1235);
+    expect(evaluate('round(1,234.5, 1)')).toBe(1234.5);
+    expect(evaluate('max((1,200),3)')).toBe(1200);
+  });
+
+  it('refuses the wrong number of arguments', () => {
+    expect(() => evaluate('sqrt(4,5)')).toThrow(/sqrt takes 1 argument/);
+    expect(() => evaluate('pow(2)')).toThrow(/pow takes 2 arguments/);
+    expect(() => evaluate('round(1,2,3)')).toThrow(/round takes 1 or 2/);
+    expect(() => evaluate('max()')).toThrow();
+  });
+});
+
 describe('duckduckgo', () => {
   const html = `
     <a rel="nofollow" href="https://example.com/a" class='result-link'>Example &amp; <b>A</b></a>

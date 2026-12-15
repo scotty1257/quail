@@ -26,6 +26,17 @@ const FUNCS: Record<string, (...a: number[]) => number> = {
   pow: Math.pow,
   hypot: Math.hypot,
 };
+/** How many arguments each function takes, [min, max]; the rest are variadic. A wrong count is an error, not a guess. */
+const ARITY: Record<string, [number, number]> = {
+  round: [1, 2],
+  log: [1, 2],
+  atan2: [2, 2],
+  pow: [2, 2],
+  min: [1, Number.POSITIVE_INFINITY],
+  max: [1, Number.POSITIVE_INFINITY],
+  hypot: [1, Number.POSITIVE_INFINITY],
+};
+const arityOf = (name: string): [number, number] => ARITY[name] ?? [1, 1];
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 2 };
 
 /**
@@ -35,9 +46,11 @@ const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 
 export function evaluate(expr: string): number {
   const src = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   let i = 0;
-  // Whether a comma here separates function arguments. Thousands separators ("1,200") are only read outside a call's
-  // own argument list, so max(100,200) stays two numbers.
-  let inArgs = false;
+  // How a digit-comma-three-digits group reads here: 'thousands' ("1,200" is 1200; outside a call and inside a
+  // one-argument function), 'decimal' (only when a fraction follows, "1,234.5", inside round and log, whose second
+  // argument is a small number) or 'separate' (a comma between arguments of min, max, pow: max(100,200) is two numbers).
+  type Commas = 'thousands' | 'decimal' | 'separate';
+  let commas: Commas = 'thousands';
   const peek = () => {
     while (src[i] === ' ' || src[i] === '\t') i++;
     return src[i];
@@ -101,14 +114,15 @@ export function evaluate(expr: string): number {
     const c = peek();
     if (c === '(') {
       i++;
-      const outer = inArgs;
-      inArgs = false;
+      const outer = commas;
+      commas = 'thousands';
       const v = expression();
-      inArgs = outer;
+      commas = outer;
       if (!eat(')')) fail('Expected ")"');
       return v;
     }
-    const grouped = inArgs ? null : src.slice(i).match(/^\d{1,3}(?:,\d{3})+(?!\d)(\.\d*)?(e[+-]?\d+)?/i);
+    let grouped = commas === 'separate' ? null : src.slice(i).match(/^\d{1,3}(?:,\d{3})+(?!\d)(\.\d*)?(e[+-]?\d+)?/i);
+    if (grouped && commas === 'decimal' && !grouped[1]) grouped = null;
     if (grouped) {
       i += grouped[0].length;
       return Number(grouped[0].replace(/,/g, ''));
@@ -128,12 +142,19 @@ export function evaluate(expr: string): number {
       if (!eat('(')) fail(`Expected "(" after ${name}`);
       const args: number[] = [];
       if (!eat(')')) {
-        const outer = inArgs;
-        inArgs = true;
+        const outer = commas;
+        const [, most] = arityOf(name);
+        commas = most === 1 ? 'thousands' : name === 'round' || name === 'log' ? 'decimal' : 'separate';
         do args.push(expression());
         while (eat(','));
-        inArgs = outer;
+        commas = outer;
         if (!eat(')')) fail('Expected ")"');
+      }
+      const [least, most] = arityOf(name);
+      if (args.length < least || args.length > most) {
+        fail(
+          `${name} takes ${least === most ? least : most === Number.POSITIVE_INFINITY ? `at least ${least}` : `${least} or ${most}`} argument${most === 1 ? '' : 's'}`,
+        );
       }
       return fn(...args);
     }
