@@ -200,6 +200,49 @@ describe('scheduleCapture', () => {
   });
 });
 
+describe('scheduleCapture across /clear', () => {
+  /** A session whose clear() empties its messages and gives it a new id, as Session.clear does. */
+  const clearable = () => {
+    const s = chat('old', 'Remember that I am allergic to penicillin.');
+    return Object.assign(s, {
+      clear() {
+        s.id = 'new';
+        s.messages = [];
+      },
+    });
+  };
+
+  it('still captures what was said before it, under the old conversation', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Is allergic to penicillin.'] });
+    const s = clearable();
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), s, onSaved);
+    await vi.advanceTimersByTimeAsync(5_000);
+    s.clear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(journal.activeRecords().map((r) => [r.text, r.sessionId])).toEqual([['Is allergic to penicillin.', 'old']]);
+  });
+
+  it('does not mix the new conversation into it, and the new one captures on its own', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Likes jazz.'] });
+    const s = clearable();
+    capture.scheduleCapture(config(), s, vi.fn());
+    s.clear();
+    s.messages = [{ role: 'user', content: 'I like jazz.' }];
+    await vi.advanceTimersByTimeAsync(30_000);
+    const asked = client.complete.mock.calls
+      .filter((c) => /what a personal assistant should remember/.test(String(c[1].messages[0].content)))
+      .map((c) => JSON.stringify(c[1].messages));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('penicillin');
+    expect(asked[0]).not.toContain('I like jazz');
+    expect(capture.captureScheduled('new')).toBe(false);
+  });
+});
+
 describe('looksSecret', () => {
   it('spots keys, tokens and passwords, and passes ordinary facts', () => {
     for (const s of [

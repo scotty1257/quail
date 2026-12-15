@@ -2,6 +2,7 @@ import { loadAgents } from '../../agents';
 import { stripContext } from '../../attachments';
 import { doctorMarkdown, runDoctor } from '../../doctor';
 import { mcpReport } from '../../mcp';
+import { flushCapture } from '../../memory/capture';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
 import { contextReport, perfReport } from '../../perf';
 import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
@@ -47,6 +48,8 @@ export function cmdExit(ctx: CommandContext) {
 
 export function cmdClear(ctx: CommandContext) {
   const { host } = ctx;
+  // What was said so far is captured now, under the conversation it belongs to, rather than lost with it.
+  void flushCapture(host.session().id).catch(() => {});
   host.session().clear();
   void host.resetTranscript('blank');
 }

@@ -112,6 +112,29 @@ async function captureFresh(c: Config, s: CaptureSource, fresh: readonly Message
   return saved;
 }
 
+/**
+ * `s` tied to the conversation it has now. A /clear gives the same session object a new id and an empty conversation;
+ * a capture scheduled before it must still read what was said before it, and save it under the old id, so once the id
+ * changes this serves the messages as last seen while the id still matched.
+ */
+function pinned(s: CaptureSource): CaptureSource {
+  const id = s.id;
+  let last = s.messages;
+  return {
+    id,
+    get mode() {
+      return s.mode;
+    },
+    get cwd() {
+      return s.cwd;
+    },
+    get messages() {
+      if (s.id === id) last = s.messages;
+      return last;
+    },
+  };
+}
+
 interface Pending {
   timer: ReturnType<typeof setTimeout>;
   run: () => Promise<void>;
@@ -126,17 +149,18 @@ const pending = new Map<string, Pending>();
 export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
   cancelCapture(s.id);
   if (c.memory.capture !== 'auto') return;
+  const source = pinned(s);
   const run = async () => {
-    pending.delete(s.id);
+    pending.delete(source.id);
     try {
-      const saved = await captureFromSession(c, s);
+      const saved = await captureFromSession(c, source);
       if (saved.length) onSaved(saved);
       await afterCapture(c);
     } catch {}
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);
   timer.unref?.();
-  pending.set(s.id, { timer, run });
+  pending.set(source.id, { timer, run });
 }
 
 /**
