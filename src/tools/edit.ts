@@ -432,11 +432,11 @@ const indentOf = (l: string) => l.match(/^[ \t]*/)![0];
  * triple quote (Python) or a heredoc body (`<<EOF` in a Makefile or shell script). Their spaces are the text's own.
  * When in doubt a line counts as inside, which only means it is left alone.
  */
-function literalLines(lines: string[]): boolean[] {
+function literalLines(lines: string[]): boolean[] | undefined {
   const inside: boolean[] = [];
   // What ends the region: the same quote token, or the heredoc's tag alone on a line.
   let open: string | undefined;
-  for (const l of lines) {
+  for (const [i, l] of lines.entries()) {
     inside.push(open !== undefined);
     if (open !== undefined && !QUOTES.includes(open)) {
       if (l.trim() === open) open = undefined;
@@ -444,12 +444,15 @@ function literalLines(lines: string[]): boolean[] {
     }
     for (const m of l.matchAll(/`|"""|'''|<<-?\s*['"]?([A-Za-z_]\w*)/g)) {
       if (open === undefined) {
+        // `1 << shift` and `cout << x` look like heredocs: only a tag that is closed later in the block is one.
+        if (m[1] && !lines.slice(i + 1).some((x) => x.trim() === m[1])) continue;
         open = m[1] ?? m[0];
         if (m[1]) break; // a heredoc body starts on the next line
       } else if (m[0] === open) open = undefined;
     }
   }
-  return inside;
+  // A quote left open (a lone backtick in a comment, say) means no line can be trusted to be string or code.
+  return open === undefined ? inside : undefined;
 }
 
 const QUOTES = ['`', '"""', "'''"];
@@ -471,8 +474,9 @@ function indentLines(actualIndent: string, givenIndent: string, oldStr: string, 
   const base = givenIndent.startsWith(' ') ? givenIndent.length : 0;
   const tabFile = /^\t+$/.test(actualIndent) && base > 0;
   const skip = literalLines(newLines);
+  if (!skip) return newLines.map((l) => (/^[ \t]*$/.test(l) ? '' : plain(l)));
   const oldLines = oldStr.split('\n');
-  const oldSkip = literalLines(oldLines);
+  const oldSkip = literalLines(oldLines) ?? [];
   const code = newLines.filter((l, i) => !skip[i] && l.trim() !== '');
   const oldCode = oldLines.filter((l, i) => !oldSkip[i] && l.trim() !== '');
   // The model's step: the smallest distance between a line's space indent and the first line's.

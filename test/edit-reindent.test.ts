@@ -77,4 +77,31 @@ describe('edit_file indentation when old_string is sent with different whitespac
     await edit(d, { path: 'a.py', old_string: '    x = 1', new_string: '    x = 1\n        if x:\n          y = 2' });
     expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('def f():\n\tx = 1\n\t    if x:\n\t      y = 2\n');
   });
+
+  it.each([
+    ['a Go shift', 'a.go', 'x := 1 << shift'],
+    ['C++ stream output', 'a.cpp', 'std::cout << x;'],
+  ])('does not read %s as a heredoc', async (_name, file, code) => {
+    const d = tempDir('shift');
+    writeFileSync(join(d, file), 'void f() {\n\told();\n}\n');
+    await edit(d, {
+      path: file,
+      old_string: '    old();',
+      new_string: `    ${code}\n    if (x) {\n        y();\n    }`,
+    });
+    expect(readFileSync(join(d, file), 'utf8')).toBe(`void f() {\n\t${code}\n\tif (x) {\n\t\ty();\n\t}\n}\n`);
+  });
+
+  it('falls back to the first-line swap when a backtick is left open', async () => {
+    const d = tempDir('lone-backtick');
+    writeFileSync(join(d, 'a.go'), 'func f() {\n\tx := 1\n}\n');
+    await edit(d, {
+      path: 'a.go',
+      old_string: '    x := 1',
+      new_string: '    // the ` char\n    s := `\n      raw\n    `\n    z()',
+    });
+    expect(readFileSync(join(d, 'a.go'), 'utf8')).toBe(
+      'func f() {\n\t// the ` char\n\ts := `\n\t  raw\n\t`\n\tz()\n}\n',
+    );
+  });
 });
