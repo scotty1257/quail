@@ -5,7 +5,7 @@ import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rer
 import { DEFAULTS } from '../src/config';
 import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
-import { sandboxDenial } from '../src/tools/sandboxdenial';
+import { sandboxDenial, sandboxHint } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
 
@@ -109,6 +109,34 @@ describe('sandboxDenial', () => {
     expect(rerunQuestion({ path: '/opt/x' })).toContain('it tried to write outside the project (/opt/x)');
   });
 
+  it('calls a refused setuid program a launch, not a write (#274)', () => {
+    const ps = ['ps'];
+    expect(sandboxDenial('zsh:1: operation not permitted: ps', blocks, { programs: ps })).toEqual({ launch: 'ps' });
+    expect(sandboxDenial('bash: /bin/ps: Operation not permitted', blocks, { programs: ps })).toEqual({ launch: 'ps' });
+    expect(sandboxDenial('/bin/sh: /bin/ps: Operation not permitted', blocks, { programs: ps })).toEqual({
+      launch: 'ps',
+    });
+    expect(sandboxDenial('sh: ps: Operation not permitted', blocks, { programs: ps })).toEqual({ launch: 'ps' });
+    expect(sandboxDenial('zsh:1: operation not permitted: top', blocks, { offline: true, programs: ['top'] })).toEqual({
+      launch: 'top',
+    });
+    expect(sandboxHint({ launch: 'ps' })).toContain("can't start ps, a setuid program");
+    expect(sandboxHint({ launch: 'ps' })).not.toContain('write');
+    expect(rerunQuestion({ launch: 'ps' })).toBe(
+      "This command was blocked by the sandbox: the sandbox can't start ps, a setuid program. Run it again without the sandbox?",
+    );
+  });
+
+  it('keeps reporting a real write block, and a name the command does not run as a program', () => {
+    expect(sandboxDenial(REAL.zshRedirect, blocks, { programs: ['echo'] })).toEqual({ path: '/opt/homebrew/x' });
+    expect(sandboxDenial('zsh:1: operation not permitted: out.txt', blocks, { programs: ['echo'] })).toEqual({});
+    expect(sandboxDenial('zsh:1: operation not permitted: out.txt', blocks)).toEqual({});
+    // A real write block next to a refused ps is still the write.
+    const both = `zsh:1: operation not permitted: ps\n${REAL.touch}`;
+    expect(sandboxDenial(both, blocks, { programs: ['ps', 'touch'] })).toEqual({ path: '/opt/homebrew/x' });
+    expect(sandboxHint({ path: '/opt/x' })).toContain('from writing to /opt/x');
+  });
+
   it('ignores a read that macOS privacy controls refused', () => {
     expect(sandboxDenial('ls: /Users/me/Library/Mail: Operation not permitted', blocks)).toBeUndefined();
     expect(
@@ -195,6 +223,20 @@ describe.skipIf(!canSandbox)('run_command in the real sandbox', () => {
     expect(r.output).toContain('[exit 0]');
     expect(r.sandboxBlocked).toEqual({ path: join(project, 'bin', 'x') });
     expect(r.output).toContain(`quail's sandbox stopped this command from writing to ${join(project, 'bin', 'x')}`);
+  });
+
+  it('describes ps as a program the sandbox cannot start, not as a write (#274)', async () => {
+    const ctx = {
+      cwd: project,
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+      sandbox: true,
+    };
+    const r = (await runCommandTool.run({ command: 'ps aux | head -3' }, ctx)) as ToolResult;
+    // Where the sandbox does let ps run there is nothing to say; where it doesn't, it must not call it a write.
+    if (r.sandboxBlocked) expect(r.sandboxBlocked).toEqual({ launch: 'ps' });
+    expect(r.output).not.toContain('write inside the project');
+    expect(r.output).not.toContain('from writing');
   });
 
   it('still reports a block when the output names the path relative to the project', async () => {

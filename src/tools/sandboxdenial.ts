@@ -16,6 +16,8 @@
 export interface SandboxBlock {
   path?: string;
   offline?: true;
+  /** The program the sandbox refused to start (setuid programs such as `ps` and `top`), not a write. */
+  launch?: string;
 }
 
 /** Lines that mean the kernel refused an operation the way the sandbox does (EPERM). */
@@ -72,14 +74,44 @@ function pathsIn(line: string): string[] {
  * Whether a sandboxed command's output shows the sandbox blocked a write, and where. `blocks` says whether the sandbox
  * refuses a write to a path (sandboxBlocksWrite for the project): a refusal inside the writable areas is an ordinary
  * permission error and isn't reported, and a path-less denial counts only for the strongest signs. `offline`: the run
- * had the network cut off, so a path-less denial is reported as that instead.
+ * had the network cut off, so a path-less denial is reported as that instead. `programs` are the programs the command
+ * runs, as written: a refusal that names one of them is a program the sandbox won't start, not a write.
  */
 export function sandboxDenial(
   output: string,
   blocks: (path: string) => boolean,
-  o: { offline?: boolean } = {},
+  o: { offline?: boolean; programs?: string[] } = {},
 ): SandboxBlock | undefined {
-  const lines = output.split(/\r?\n/).filter((l) => !READ_DENIAL.test(l));
+  const all = output.split(/\r?\n/).filter((l) => !READ_DENIAL.test(l));
+  const launches = all.map((l) => refusedProgram(l, o.programs ?? []));
+  const lines = all.filter((_, i) => !launches[i]);
+  const launch = launches.find(Boolean);
+  const block = writeBlock(lines, blocks, o);
+  if (block) return block;
+  if (launch) return { launch };
+}
+
+/**
+ * The program a shell line says the kernel refused to start. `ps` and `top` are setuid, which sandbox-exec won't run:
+ * zsh says `zsh:1: operation not permitted: ps`, bash `bash: /bin/ps: Operation not permitted`. The same words
+ * answer a refused write (`zsh:1: operation not permitted: /opt/x` for a redirect), so the name must be a program the
+ * command runs (as written, or the bare name behind a path), never a path the command only writes.
+ */
+function refusedProgram(line: string, programs: string[]): string | undefined {
+  const named =
+    /^zsh:\d+: operation not permitted: (\S+)$/i.exec(line.trim())?.[1] ??
+    /^(?:\S*\/)?(?:ba|da|z)?sh: (?:line \d+: )?(\S+): operation not permitted$/i.exec(line.trim())?.[1];
+  if (!named) return;
+  const name = named.split('/').pop() ?? named;
+  return programs.includes(named) || (programs.includes(name) && named.startsWith('/')) ? name : undefined;
+}
+
+/** The write block (or offline block) the remaining lines of a sandboxed command's output show. */
+function writeBlock(
+  lines: string[],
+  blocks: (path: string) => boolean,
+  o: { offline?: boolean },
+): SandboxBlock | undefined {
   const strong = lines.filter((l) => DENIED.some((re) => re.test(l)));
   const weak = lines.filter((l) => DENIED_IF_PATH.some((re) => re.test(l)) && WRITE_OP.test(l));
   if (!strong.length && !weak.length) return;
@@ -96,6 +128,8 @@ export function sandboxDenial(
 export function sandboxHint(block: SandboxBlock): string {
   if (block.offline)
     return "\n[sandbox: quail's sandbox cut this command off from the network. Don't retry it with other flags; ask the user to run it.]";
+  if (block.launch)
+    return `\n[sandbox: quail's sandbox can't start ${block.launch}, a setuid program. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]`;
   const where = block.path ? ` from writing to ${block.path}` : '';
   return `\n[sandbox: quail's sandbox stopped this command${where}. Auto mode only lets commands write inside the project, temp and cache folders. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]`;
 }

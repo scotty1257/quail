@@ -15,6 +15,7 @@ import { AMPERSAND_HINT, classifyCommand } from './classify';
 import { defineTool, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
+import { parseShellLine } from './shellwords';
 
 // ── stopping commands ───────────────────────────────────────────────────────
 
@@ -42,8 +43,11 @@ const COMMAND_ENV = {
 };
 
 /** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
-const sandboxBlockIn = (out: string, cwd: string, offline: boolean) =>
-  sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), { offline });
+const sandboxBlockIn = (out: string, cwd: string, offline: boolean, command: string) =>
+  sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), {
+    offline,
+    programs: parseShellLine(command).commands.map((c) => c.argv[0] ?? ''),
+  });
 
 /**
  * What a sandboxed command's output gets after a block: the hint, or for a run cut off from the network the offline
@@ -254,7 +258,7 @@ export const jobsTool = defineTool({
     const running = isRunning(j);
     if (!running) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
-    const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline) : undefined;
+    const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline, j.command) : undefined;
     const failed = !running && j.exitCode !== 0;
     if (blocked) body += blockNote(blocked, j.offline, failed);
     body += hintsFor(fresh);
@@ -368,7 +372,7 @@ export const runCommandTool = defineTool({
         if (leftover) body += `\n[note: ${LEFTOVER_NOTE}]`;
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
-        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote) : undefined;
+        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command) : undefined;
         if (blocked) body += blockNote(blocked, offlineNote, code !== 0);
         body += hintsFor(out);
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;

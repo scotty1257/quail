@@ -91,7 +91,7 @@ export interface ToolResult {
    * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
-  sandboxBlocked?: { path?: string };
+  sandboxBlocked?: { path?: string; launch?: string };
   /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**

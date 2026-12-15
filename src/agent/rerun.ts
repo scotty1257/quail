@@ -131,10 +131,12 @@ export function matchesRerunPrefix(command: string, prefix: string[]): boolean {
 }
 
 /** What the rerun dialog says: where the command tried to write, or that it was cut off from the network. */
-export function rerunQuestion(block: { path?: string; offline?: boolean }): string {
+export function rerunQuestion(block: { path?: string; offline?: boolean; launch?: string }): string {
   const what = block.offline
     ? 'it was cut off from the network'
-    : `it tried to write outside the project${block.path ? ` (${block.path})` : ''}`;
+    : block.launch
+      ? `the sandbox can't start ${block.launch}, a setuid program`
+      : `it tried to write outside the project${block.path ? ` (${block.path})` : ''}`;
   return `This command was blocked by the sandbox: ${what}. Run it again without the sandbox?`;
 }
 
