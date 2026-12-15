@@ -101,6 +101,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- A quote or apostrophe in a shell comment no longer hides the lines after it, so those commands are checked, asked about and refused by your deny rules like any other. Comments and here-docs are read both ways, so reading them can only add questions and refusals.
+- An apostrophe in a here-doc body (a file being written) no longer hides the commands that follow it from approval prompts and deny rules.
+- Auto mode now asks before `git checkout` of a folder or file (`git checkout src`, `Makefile`, `:/`), which would discard your uncommitted edits, including with `-qf`, `-qp` or behind `git -C`, and no longer asks when you check out a version tag such as `v1.2.0`.
 - Choosing Cancel when Quit asks about an unsaved document now leaves Quail working, instead of leaving conversations with no engine.
 - In the Quail app, pressing ⌘Return while editing a command or writing a note on an approval no longer runs the original command.
 - `/rewind` no longer deletes a file such as `.env` that was already there before quail first edited it; it keeps the file and names it.
