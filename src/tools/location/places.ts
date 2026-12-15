@@ -73,9 +73,33 @@ const CUISINES = [
   'brunch',
 ];
 
-/** What to ask Overpass for: an OSM tag (plus a cuisine) or a name match. */
+/** Words around a category that don't make it a name: "best coffee shops near me", "24 hour pharmacy". */
+const FILLER = new Set(
+  (
+    'a an the any some my me near nearby nearest closest around here local open now today 24 hour hours cheap best good ' +
+    'great find show where is are can i get for to in at and or of place places spot spots shop shops store stores'
+  ).split(' '),
+);
+
+/** What is left of a query once its category words, cuisines and filler are taken out; '' when it was only those. */
+function leftover(w: string): string {
+  let rest = w;
+  for (const [re] of CATEGORIES) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
+  for (const c of CUISINES) rest = rest.replace(new RegExp(`\\b${c}\\b`, 'g'), ' ');
+  return rest
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word && !FILLER.has(word))
+    .join(' ');
+}
+
+/**
+ * What to ask Overpass for: an OSM tag (plus a cuisine) or a name match. A query is a category only when category
+ * words are all it says; one with a word of its own left over ("Bank of America", "Museum of Modern Art") is a
+ * business name and is searched whole.
+ */
 export function placeFilter(what: string): { tag?: [string, string]; cuisine?: string; name?: string } {
   const w = what.toLowerCase().trim();
+  if (leftover(w)) return { name: what.trim() };
   const cuisine = CUISINES.find((c) => new RegExp(`\\b${c}\\b`).test(w));
   for (const [re, tag] of CATEGORIES) {
     if (re.test(w)) {

@@ -13,6 +13,22 @@ describe('location tools', () => {
     expect(placeFilter("Trader Joe's")).toEqual({ name: "Trader Joe's" });
   });
 
+  it('searches a name that holds a category word by that name', () => {
+    expect(placeFilter('Bank of America')).toEqual({ name: 'Bank of America' });
+    expect(placeFilter('Museum of Modern Art')).toEqual({ name: 'Museum of Modern Art' });
+    expect(placeFilter('Bar Louie')).toEqual({ name: 'Bar Louie' });
+    expect(placeFilter('Thai Garden')).toEqual({ name: 'Thai Garden' });
+  });
+
+  it('still maps a category with filler words around it', () => {
+    for (const q of ['pharmacy', 'gas station', 'coffee shops near me', 'best coffee near me', 'open 24 hour pharmacy'])
+      expect(placeFilter(q).tag, q).toBeDefined();
+    expect(placeFilter('coffee shops near me')).toEqual({ tag: ['amenity', 'cafe'], cuisine: undefined });
+    expect(placeFilter('pharmacy')).toEqual({ tag: ['amenity', 'pharmacy'], cuisine: undefined });
+    expect(placeFilter('gas station')).toEqual({ tag: ['amenity', 'fuel'], cuisine: undefined });
+    expect(placeFilter('good thai food')).toEqual({ tag: ['amenity', 'restaurant'], cuisine: 'thai' });
+  });
+
   it("formats distance and time in the locale's units", () => {
     expect(imperial('en-US')).toBe(true);
     expect(imperial('en-GB')).toBe(false);
