@@ -72,27 +72,61 @@ export interface ShellLine {
 /** How deep substitutions and nested scripts may go before the reader gives up and calls the line opaque. */
 const MAX_DEPTH = 8;
 
+/**
+ * A line is read twice. The first reading takes `#` and here-doc bodies as ordinary text. The second skips comments
+ * and here-doc bodies, so a quote in one can't swallow the lines after it. Where they differ, the second only adds
+ * commands, redirections and reasons to be opaque: quail can mistake a `#` or `<<` that the shell reads as something
+ * else (`[[ x =~ (#) ]]`, `$[1<<2]`), and that must never hide what the first reading found. `statements` and
+ * `connectors` are the first reading's; an opaque line is never allowed by a rule, so nothing is allowed on them.
+ */
 export function parseShellLine(line: string): ShellLine {
-  const found: Found = { commands: [], redirects: [], invocations: 0, feedsInput: false };
-  let statements: Statement[] = [];
-  let opaque = true;
-  let opaqueOther = true;
-  let connectors: string[] = [];
+  const literal = readLine(line, true);
+  const aware = readLine(line, false);
+  if (!aware.found.diverged) return shellLine(line, literal);
+  const { commands, redirects, invocations } = literal.found;
+  const seen = new Set(redirects.map((r) => JSON.stringify(r)));
+  return shellLine(line, {
+    ...literal,
+    opaque: literal.opaque || aware.opaque,
+    opaqueOther: literal.opaqueOther || aware.opaqueOther,
+    found: {
+      ...literal.found,
+      commands: [...commands, ...aware.found.commands.map((c) => ({ ...c, invocation: c.invocation + invocations }))],
+      redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
+      feedsInput: literal.found.feedsInput || aware.found.feedsInput,
+    },
+  });
+}
+
+/** What one reading of a line gives. */
+interface Reading {
+  statements: Statement[];
+  opaque: boolean;
+  opaqueOther: boolean;
+  connectors: string[];
+  found: Found;
+}
+
+/** One reading of a line; `literal` takes `#` and here-doc bodies as ordinary text. */
+function readLine(line: string, literal: boolean): Reading {
+  const found: Found = { commands: [], redirects: [], invocations: 0, feedsInput: false, literal, diverged: false };
   try {
     const reader = new Reader(line, 0, 0, found);
     reader.read();
-    statements = reader.statements;
-    opaque = reader.opaque;
-    opaqueOther = reader.opaqueOther;
-    connectors = [...reader.connectors];
+    const { statements, opaque, opaqueOther, connectors } = reader;
+    return { statements, opaque, opaqueOther, connectors: [...connectors], found };
   } catch (e) {
     if (!(e instanceof TooDeep)) throw e;
     found.feedsInput = true;
+    return { statements: [], opaque: true, opaqueOther: true, connectors: [], found };
   }
+}
+
+function shellLine(line: string, { found, ...reading }: Reading): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
   const { commands, redirects, feedsInput } = found;
-  return { statements, opaque, opaqueOther, connectors, commands, redirects, feedsInput, texts: [...texts] };
+  return { ...reading, commands, redirects, feedsInput, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
@@ -105,6 +139,10 @@ interface Found {
   redirects: Redirect[];
   invocations: number;
   feedsInput: boolean;
+  /** Take `#` and here-doc bodies as ordinary text (see parseShellLine). */
+  literal: boolean;
+  /** This reading met a comment or a here-doc, so it differs from the literal one. */
+  diverged: boolean;
 }
 
 /** Operators whose next word is a here-doc delimiter or a here-string, not a file. */
@@ -227,7 +265,7 @@ class Reader {
         this.i++;
         continue;
       }
-      if (c === '#' && (this.i === 0 || BEFORE_COMMENT.has(s[this.i - 1]))) {
+      if (c === '#' && this.startsComment()) {
         this.skipComment();
         continue;
       }
@@ -278,12 +316,19 @@ class Reader {
     return this.i;
   }
 
+  /** Whether the `#` here starts a comment. Not in `((…))`, where it can be a number's base. */
+  private startsComment(): boolean {
+    if (this.found.literal || this.arithmetic !== undefined) return false;
+    return this.i === 0 || BEFORE_COMMENT.has(this.src[this.i - 1]);
+  }
+
   /**
    * Moves to the newline that ends a comment, so a quote inside it can't swallow the lines after. The line stays
    * opaque, so no allow rule covers it.
    */
   private skipComment() {
     this.markOpaque();
+    this.found.diverged = true;
     const newline = this.src.indexOf('\n', this.i);
     this.i = newline < 0 ? this.src.length : newline;
   }
@@ -317,11 +362,12 @@ class Reader {
 
   /** Notes the here-doc whose delimiter is `w`. */
   private openHereDoc(operator: string, w: Word) {
-    if (operator === '<<<' || this.arithmetic !== undefined || w.expands) return;
+    if (this.found.literal || operator === '<<<' || this.arithmetic !== undefined || w.expands) return;
     // In a CRLF line the shell takes the `\r` as part of the delimiter. A `\r` anywhere else is left unread as one.
     const carriageReturn = this.src[w.end] === '\r';
     if (carriageReturn && this.src[w.end + 1] !== '\n') return;
     const delimiter = carriageReturn ? `${w.text}\r` : w.text;
+    this.found.diverged = true;
     this.hereDocs.push({ delimiter, stripsTabs: operator === '<<-', expands: !w.quoted });
   }
 

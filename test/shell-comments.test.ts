@@ -86,8 +86,8 @@ describe('a here-doc body does not hide what follows it (#228)', () => {
     expect(deny("cat <<EOF > a.md\ndon't\nEOF\ngit push")).toBe('deny');
   });
 
-  it('reads the lines after the terminator as statements, and not the body', () => {
-    expect(statements("cat <<EOF\nit's x\nEOF\nls")).toEqual(['cat', 'ls']);
+  it('reads the commands after the terminator', () => {
+    expect(parseShellLine("cat <<EOF\nit's x\nEOF\nls").commands.map((c) => c.argv.join(' '))).toContain('ls');
   });
 
   it('keeps reading the body as commands when no line ends the here-doc', () => {
@@ -96,5 +96,26 @@ describe('a here-doc body does not hide what follows it (#228)', () => {
 
   it('leaves a here-doc that only writes a file without danger', () => {
     expect(danger("cat > notes.md <<'EOF'\nIt's done\nEOF\nls")).toBeUndefined();
+  });
+});
+
+// The comment and here-doc reading only adds to the one that takes `#` and bodies as ordinary text, so a place where
+// quail sees a comment or a here-doc and the shell does not cannot hide a command.
+describe('a # or << that the shell reads differently hides nothing', () => {
+  const lines = (command: string) => [
+    `(( # )); ${command}`,
+    `for ((i=0;i<1;i++ #)); do :; done; ${command}`,
+    `[[ x =~ (#) ]]; ${command}`,
+    `[[ x =~ (a|#) ]]; ${command}`,
+    `echo $[1<<2]\necho "\n2]\n"; ${command}`,
+    `a[1<<2]=1\necho "\n2]=1\n"; ${command}`,
+  ];
+
+  it.each([...lines('git push'), ...lines('find . -delete')])('%j asks in auto mode', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+
+  it.each(lines('git push'))('%j is refused by a deny rule', (command) => {
+    expect(deny(command)).toBe('deny');
   });
 });
