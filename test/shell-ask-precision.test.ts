@@ -115,7 +115,7 @@ describe('#270 a search that only excludes .git does not ask', () => {
     'grep -rnf patterns .git/config',
     'grep -f .git/patterns -r . | grep -v foo',
     'grep -v foo .git/config',
-    "find . -name '*.ts' -not -path './.git/*' -exec cp x .git/hooks/ \;",
+    "find . -name '*.ts' -not -path './.git/*' -exec cp x .git/hooks/ ;",
     "find . -not -path './.git/*' > .git/hooks/x",
     "find . -not -path './.git/*' | tee .git/hooks/x",
     "grep -rn TODO . | grep -v '.git/' > .git/hooks/x",
@@ -130,14 +130,14 @@ describe('#270 a search that only excludes .git does not ask', () => {
 describe('#267 an rm fed by find or xargs asks like find -delete', () => {
   it.each([
     'find . -type f -exec rm {} +',
-    'find . -type f -exec rm {} \;',
+    'find . -type f -exec rm {} ;',
     'find . -type f | xargs rm',
     'find . -type f -print0 | xargs -0 rm',
     'find . -type f | xargs -I{} rm {}',
     'find . -name "*.log" -execdir /bin/rm {} +',
-    'find . -ok rm {} \;',
-    'find . -type f -exec sh -c \'rm "$1"\' _ {} \;',
-    'find . -type f -exec unlink {} \;',
+    'find . -ok rm {} ;',
+    'find . -type f -exec sh -c \'rm "$1"\' _ {} ;',
+    'find . -type f -exec unlink {} ;',
     'ls | xargs -n1 shred',
     'find . -delete',
   ])('asks for %j', (command) => {
@@ -155,5 +155,41 @@ describe('#267 an rm fed by find or xargs asks like find -delete', () => {
   });
   it('lets a plain rm of a project file run', () => {
     expect(danger('rm build/out.txt')).toBeUndefined();
+  });
+});
+
+describe('#268 a glob outside the project that can match a .env file asks', () => {
+  it.each([
+    'cat ../other/.env*',
+    'cat ../other/.en?',
+    'head ../other/.e[n]v',
+    'cat ../other/.*',
+    'cat ../other/.env.*',
+    'cat ../other/.env.pr*',
+    'cat ../other/[.]env',
+    'cat ../*/.env',
+    'cat ../o*/.env.local',
+    'cat ../other/.env',
+    'grep KEY ../other/.env*',
+  ])('asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+  it.each([
+    'cat src/*.ts',
+    'ls ../other',
+    'cat ../other/*',
+    'cat ../other/*.md',
+    'cat ../other/read*',
+    'cat ../other/?eadme.md',
+    'cat ../other/.envrc*',
+    'cat src/.env*',
+    'cat src/*/.env',
+    'ls ../*',
+  ])('does not ask for %j on account of .env', (command) => {
+    expect(danger(command)?.includes('environment file')).not.toBe(true);
+  });
+  it('still runs the project globs', () => {
+    expect(danger('cat src/*.ts')).toBeUndefined();
+    expect(danger('ls ../other')).toBeUndefined();
   });
 });

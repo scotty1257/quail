@@ -140,6 +140,19 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
     return `${shown} is an environment file outside the project, and those usually hold secrets`;
 }
 
+/**
+ * Whether the last path segment of a shell word (`.env*`, `.e[n]v`, `.en?`, or a plain `.env`) could name an
+ * environment file once the shell has expanded it. `*` and `?` never match a leading dot, so `*` and `?*.ts` can't;
+ * `.`, a `[` class or a longer literal start can. Fails toward asking: any name that starts `.env.` counts.
+ */
+export function couldBeEnvFileName(segment: string): boolean {
+  const meta = segment.search(/[*?[]/);
+  if (meta < 0) return ENV_FILE.test(segment);
+  if (meta === 0 && segment[0] !== '[') return false;
+  const literal = segment.slice(0, meta).toLowerCase();
+  return '.env'.startsWith(literal) || literal.startsWith('.env.');
+}
+
 /** Environment files that are examples by convention (`.env.example`), which hold no real secrets. */
 const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
 

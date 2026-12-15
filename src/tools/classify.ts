@@ -9,13 +9,14 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
+  couldBeEnvFileName,
   RUNS_LATER_NAMES,
   readTaintReason,
   runsLaterReason,
+  runsLaterTextReason,
   searchSecretReason,
   secretLocations,
   secretPathReason,
-  runsLaterTextReason,
   secretTextReason,
 } from './sensitive';
 import { type Command, parseShellLine, type Redirect, type ShellLine, wrappedCommand } from './shellwords';
@@ -890,6 +891,19 @@ function wordPaths(word: string, cwd: string): WordPath[] {
 const couldBe = (prefix: string, paths: string[]) =>
   paths.some((p) => p.toLowerCase().startsWith(prefix.toLowerCase()) || within(p.toLowerCase(), prefix.toLowerCase()));
 
+/**
+ * Why a glob outside the project may read an environment file: `cat ../other/.env*` can expand to `../other/.env`,
+ * which asks when named plainly. Only the last segment is judged for its name, and the folder it sits in must be
+ * outside the project (a glob there that reaches a `.env` is the project's own). A folder that is itself a glob
+ * (`../*\/.env`) is outside when its known start is.
+ */
+function envGlobReason(word: string, { path, known }: WordPath, root: string): string | undefined {
+  const folder = known.endsWith('/') ? path : dirname(path);
+  if (within(realRoot(root), realTarget(folder) ?? folder)) return;
+  if (couldBeEnvFileName(word.slice(word.lastIndexOf('/') + 1)))
+    return `may read an environment file outside the project (${word}), and those usually hold secrets`;
+}
+
 /** Programs that read every file under a folder they are given (grep only when told to recurse). */
 const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'tar', 'zip', 'rsync', 'scp']);
 const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep']);
@@ -986,9 +1000,10 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
   const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
   for (const word of words)
-    for (const { path, partial } of wordPaths(word, cwd)) {
+    for (const wordPath of wordPaths(word, cwd)) {
+      const { path, partial } = wordPath;
       const reason = partial
-        ? couldBe(path, secrets) && `may read a secret location (${word})`
+        ? (couldBe(path, secrets) && `may read a secret location (${word})`) || envGlobReason(word, wordPath, root)
         : secretPathReason(path, root);
       if (reason) return reason;
     }
