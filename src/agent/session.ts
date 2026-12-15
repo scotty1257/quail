@@ -344,6 +344,8 @@ export class Session {
   allowedTools?: Set<string>;
   /** A subagent's parent's checkpoints: it takes none, but what its file tools replace is noted there. */
   parentCheckpoints?: Checkpoints;
+  /** A subagent's parent's conversation id: the parent's /undo reverts what the subagent writes. */
+  parentId?: string;
   /** A subagent's role and rules, sent ahead of its task in the first user message. */
   brief?: string;
 
@@ -779,6 +781,7 @@ export class Session {
       cwd: this.cwd,
       config: this.config,
       signal,
+      conversation: this.parentId ?? this.id,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),

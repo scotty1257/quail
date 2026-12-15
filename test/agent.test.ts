@@ -977,3 +977,30 @@ describe('clear', () => {
     expect(JSON.stringify(fake.requests.at(-1)!.messages)).not.toContain('refactor the parser');
   });
 });
+
+describe('/undo and the conversation it is typed in (#223)', () => {
+  const run = async (s: Awaited<ReturnType<typeof session>>) => {
+    s.auto = true;
+    await collect(s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' }));
+  };
+
+  it('reverts what its subagent wrote, and nothing after /clear', async () => {
+    const { undoLast } = await import('../src/tools/edit');
+    const s = await session('code');
+    const file = join(s.cwd, 'x.txt');
+    fake.script = [
+      call('task', { task: 'write x.txt', agent: 'general' }),
+      call('write_file', { path: 'x.txt', content: 'hi' }),
+      { content: 'wrote it' },
+      { content: '{"conclusion":"done","evidence":[],"files":[]}' },
+      { content: 'ok' },
+    ];
+    await run(s);
+    expect(existsSync(file)).toBe(true);
+    const id = s.id;
+    s.clear();
+    expect(await undoLast(s.id)).toBeUndefined();
+    expect(await undoLast(id)).toMatchObject({ ok: true });
+    expect(existsSync(file)).toBe(false);
+  });
+});

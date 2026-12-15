@@ -9,7 +9,7 @@ import { type Conflict, type FileSide, readSide, sameSide } from '../fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
-import { defineTool } from './registry';
+import { defineTool, type ToolContext } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -162,12 +162,28 @@ function writeFailure(path: string, e: unknown) {
 
 /** One change quail made: the bytes before it (null when it created the file) and the bytes it wrote. */
 export interface UndoEntry {
+  /** The conversation that made it (ToolContext.conversation): only /undo typed there reverts it. */
+  conversation: string;
   path: string;
   before: Buffer | null;
   after: Buffer;
 }
 
-const undoStack: UndoEntry[] = [];
+/**
+ * Each conversation's changes, newest last. One process runs many conversations (quail web, the desktop app), and
+ * /clear and /resume change which one the terminal is in, so a single list would let /undo revert another one's
+ * file, perhaps in another project (#223).
+ */
+const undoStacks = new Map<string, UndoEntry[]>();
+
+function undoStack(conversation: string): UndoEntry[] {
+  const stack = undoStacks.get(conversation) ?? [];
+  undoStacks.set(conversation, stack);
+  return stack;
+}
+
+/** Keep `change` for a later /undo in its conversation: a new one, or one that could not be undone yet. */
+const remember = (change: UndoEntry) => undoStack(change.conversation).push(change);
 
 /**
  * The last change can't be undone cleanly because the file changed after quail wrote it: what is there now, what
@@ -184,19 +200,20 @@ export type UndoResult =
 const sideOf = (bytes: Buffer | null): FileSide => (bytes === null ? { kind: 'missing' } : { kind: 'file', bytes });
 
 /**
- * Revert the last change quail made to a file. When the file has changed since (saved from the user's editor,
+ * Revert the last change this conversation (its subagents included) made to a file. When the file has changed since (saved from the user's editor,
  * restored by /rewind, deleted, or replaced by a link), undoing would throw those changes away, so it writes nothing
  * and returns the conflict for the user to look at; only undoOverwrite writes over it. A directory in the file's place
  * is refused outright. The refused change is dropped, so the next /undo goes on to the one before it.
  */
-export async function undoLast(): Promise<UndoResult | undefined> {
-  const last = undoStack.pop();
+export async function undoLast(conversation: string): Promise<UndoResult | undefined> {
+  const stack = undoStack(conversation);
+  const last = stack.pop();
   if (!last) return;
   let now: FileSide;
   try {
     now = await readSide(last.path, Number.POSITIVE_INFINITY); // the stack holds both versions in memory anyway
   } catch (e) {
-    undoStack.push(last);
+    remember(last);
     return {
       ok: false,
       path: last.path,
@@ -207,7 +224,7 @@ export async function undoLast(): Promise<UndoResult | undefined> {
   if (sameSide(now, restored)) return { ok: true, path: last.path }; // already undone
   if (sameSide(now, { kind: 'file', bytes: last.after })) return writeBack(last);
   const did = last.before === null ? 'created' : 'edited';
-  const more = undoStack.length ? ' /undo again reverts the change before it.' : '';
+  const more = stack.length ? ' /undo again reverts the change before it.' : '';
   if (now.kind === 'directory' || now.kind === 'other')
     return {
       ok: false,
@@ -234,7 +251,7 @@ export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
   const last = c.change;
   const now = await readSide(last.path, Number.POSITIVE_INFINITY).catch(() => undefined);
   if (!now || !sameSide(now, c.now) || now.kind === 'directory' || now.kind === 'other') {
-    undoStack.push(last);
+    remember(last);
     return {
       ok: false,
       path: last.path,
@@ -254,7 +271,7 @@ async function writeBack(last: UndoEntry): Promise<UndoResult> {
       });
     else await writeAtomic(last.path, last.before);
   } catch (e) {
-    undoStack.push(last); // nothing changed (or the user should look first), so /undo can try again
+    remember(last); // nothing changed (or the user should look first), so /undo can try again
     const damaged = e instanceof DamagedFile ? ' The file may be damaged: check it before editing it again.' : '';
     const what = last.before === null ? 'delete the file it created' : 'write it back';
     return {
@@ -267,13 +284,13 @@ async function writeBack(last: UndoEntry): Promise<UndoResult> {
 }
 
 /** Write the change and remember it for /undo; a failed write comes back as a tool result naming `path`. */
-async function commit(abs: string, path: string, before: Buffer | null, after: Buffer) {
+async function commit(ctx: ToolContext, abs: string, path: string, before: Buffer | null, after: Buffer) {
   try {
     await writeAtomic(abs, after);
   } catch (e) {
     return writeFailure(path, e);
   }
-  undoStack.push({ path: abs, before, after });
+  remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
 }
 
 // ── diff rendering ──────────────────────────────────────────────────────────
@@ -660,7 +677,7 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
-    const failed = await commit(abs, a.path, file.bytes, encode(m.result, file.bom));
+    const failed = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
     if (failed) return failed;
     const d = renderDiff(a.path, before, m.result);
     return {
@@ -715,8 +732,8 @@ export const writeFileTool = defineTool({
     const content = before !== null ? asLineEnds(bomless, lineEnd(before)) : bomless;
     const failed =
       file.state === 'text'
-        ? await commit(abs, a.path, file.bytes, encode(content, file.bom))
-        : await commit(abs, a.path, null, encode(a.content, false));
+        ? await commit(ctx, abs, a.path, file.bytes, encode(content, file.bom))
+        : await commit(ctx, abs, a.path, null, encode(a.content, false));
     if (failed) return failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;

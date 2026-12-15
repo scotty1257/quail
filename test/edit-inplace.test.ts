@@ -65,11 +65,11 @@ describe('the in-place write when the folder takes no temp file', () => {
     writeFileSync(file, 'one\n');
     expect((await edit(proj, 'a.txt')).isError).toBeFalsy();
     failures.inPlace = 1;
-    const r = await undoLast();
+    const r = await undoLast('');
     expect(r).toMatchObject({ ok: false });
     expect(r && !r.ok && r.reason).toMatch(/no space left/);
     expect(readFileSync(file, 'utf8')).toBe('two\n');
-    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(await undoLast('')).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('one\n');
   });
 });

@@ -13,6 +13,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
   // No compaction here, so a position is the message count itself.
   const s = {
     cwd,
+    id: '',
     think: false,
     mode: 'code',
     messages: [],
@@ -62,7 +63,7 @@ const promptOf = (host: SlashHost) => vi.mocked(host.setConflict).mock.calls.at(
 beforeEach(async () => {
   stubHome(tempDir('home'));
   vi.spyOn(console, 'clear').mockImplementation(() => {});
-  while (await undoLast());
+  while (await undoLast(''));
 });
 afterEach(() => {
   vi.unstubAllEnvs();

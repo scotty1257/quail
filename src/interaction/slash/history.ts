@@ -31,7 +31,7 @@ export async function cmdCompact(ctx: CommandContext) {
 export async function cmdUndo(ctx: CommandContext) {
   const { notice } = ctx.host;
   try {
-    const r = await undoLast();
+    const r = await undoLast(ctx.host.session().id);
     if (!r) notice('Nothing to undo', 'info');
     else if (r.ok) await undone(ctx, r.path);
     else if (r.conflict) await askUndoOverwrite(ctx, r.conflict);

@@ -9,7 +9,7 @@ const run = (tool: Tool, args: object, cwd: string) => tool.run(args as never, t
 
 beforeEach(async () => {
   stubHome(tempDir('home'));
-  while (await undoLast()); // the undo stack is shared by every test in the file
+  while (await undoLast('')); // the undo stack is shared by every test in the file
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -20,7 +20,7 @@ describe('/undo over later changes', () => {
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
     writeFileSync(file, 'three\n'); // saved in the user's editor
-    const r = await undoLast();
+    const r = await undoLast('');
     expect(r && !r.ok && r.conflict).toBeTruthy();
     const c = r && !r.ok ? r.conflict! : undefined;
     expect(c?.now).toEqual({ kind: 'file', bytes: Buffer.from('three\n') });
@@ -34,7 +34,7 @@ describe('/undo over later changes', () => {
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
     writeFileSync(file, 'three\n');
-    const r = await undoLast();
+    const r = await undoLast('');
     const c = r && !r.ok ? r.conflict! : undefined;
     expect(await undoOverwrite(c!)).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('one\n');
@@ -46,14 +46,14 @@ describe('/undo over later changes', () => {
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
     writeFileSync(file, 'three\n');
-    const r = await undoLast();
+    const r = await undoLast('');
     writeFileSync(file, 'four\n');
     const again = await undoOverwrite(r && !r.ok ? r.conflict! : (undefined as never));
     expect(again).toMatchObject({ ok: false });
     expect(again.ok ? '' : again.reason).toMatch(/changed again/);
     expect(readFileSync(file, 'utf8')).toBe('four\n');
     // /undo shows the new state next time.
-    const next = await undoLast();
+    const next = await undoLast('');
     expect(next && !next.ok && next.conflict?.now).toEqual({ kind: 'file', bytes: Buffer.from('four\n') });
   });
 
@@ -63,7 +63,7 @@ describe('/undo over later changes', () => {
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
     rmSync(file);
-    const r = await undoLast();
+    const r = await undoLast('');
     const c = r && !r.ok ? r.conflict! : undefined;
     expect(c?.now).toEqual({ kind: 'missing' });
     expect(existsSync(file)).toBe(false);
@@ -79,7 +79,7 @@ describe('/undo over later changes', () => {
     const file = join(proj, 'b.txt');
     rmSync(file);
     symlinkSync(outside, file);
-    const r = await undoLast();
+    const r = await undoLast('');
     const c = r && !r.ok ? r.conflict! : undefined;
     expect(c?.now).toMatchObject({ kind: 'symlink', target: outside });
     expect(c?.restored).toEqual({ kind: 'missing' });
@@ -94,7 +94,7 @@ describe('/undo over later changes', () => {
     const file = join(proj, 'c.txt');
     rmSync(file);
     mkdirSync(file);
-    const r = await undoLast();
+    const r = await undoLast('');
     expect(r).toMatchObject({ ok: false });
     expect(r && !r.ok && r.conflict).toBeFalsy();
     expect(r && !r.ok && r.reason).toMatch(/directory/);
@@ -108,12 +108,27 @@ describe('/undo of a created file', () => {
     await run(writeFileTool, { path: 'sealed/new.txt', content: 'hi\n' }, proj);
     chmodSync(join(proj, 'sealed'), 0o555); // the folder won't let the file go
     try {
-      expect(await undoLast()).toMatchObject({ ok: false });
+      expect(await undoLast('')).toMatchObject({ ok: false });
       expect(existsSync(join(proj, 'sealed', 'new.txt'))).toBe(true);
     } finally {
       chmodSync(join(proj, 'sealed'), 0o755);
     }
-    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(await undoLast('')).toMatchObject({ ok: true });
     expect(existsSync(join(proj, 'sealed', 'new.txt'))).toBe(false);
+  });
+});
+
+describe('/undo belongs to one conversation (#223)', () => {
+  const inConversation = (conversation: string, cwd: string) => ({ ...toolCtx(cwd), conversation }) as never;
+
+  it('leaves another conversation’s change alone, on another project or the same one', async () => {
+    const proj = tempDir('projA');
+    const file = join(proj, 'notes.md');
+    writeFileSync(file, 'old\n');
+    await writeFileTool.run({ path: 'notes.md', content: 'new\n' } as never, inConversation('a', proj));
+    expect(await undoLast('b')).toBeUndefined();
+    expect(readFileSync(file, 'utf8')).toBe('new\n');
+    expect(await undoLast('a')).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('old\n');
   });
 });

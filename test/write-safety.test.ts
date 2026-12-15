@@ -261,7 +261,7 @@ describe('/undo', () => {
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
     writeFileSync(file, 'three\n'); // saved in the user's editor
-    const r = await undoLast();
+    const r = await undoLast('');
     expect(r).toMatchObject({ ok: false });
     expect(r && !r.ok && r.reason).toMatch(/changed/);
     expect(r?.path).toMatch(/a\.txt$/);
@@ -273,7 +273,7 @@ describe('/undo', () => {
     const file = join(proj, 'new.txt');
     await run(writeFileTool, { path: 'new.txt', content: 'hi\n' }, proj);
     writeFileSync(file, 'hi, and my notes\n');
-    const r = await undoLast();
+    const r = await undoLast('');
     expect(r).toMatchObject({ ok: false });
     expect(readFileSync(file, 'utf8')).toBe('hi, and my notes\n');
   });
@@ -283,11 +283,11 @@ describe('/undo', () => {
     const file = join(proj, 'a.txt');
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
-    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(await undoLast('')).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('one\n');
 
     await run(writeFileTool, { path: 'b.txt', content: 'new\n' }, proj);
-    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(await undoLast('')).toMatchObject({ ok: true });
     expect(existsSync(join(proj, 'b.txt'))).toBe(false);
   });
 });
@@ -330,8 +330,8 @@ describe('text encodings', () => {
     await run(writeFileTool, { path: 'a.cs', content: 'int b = 3;\n' }, proj);
     expect(readFileSync(file).equals(Buffer.concat([BOM, Buffer.from('int b = 3;\n')]))).toBe(true);
 
-    await undoLast();
-    await undoLast();
+    await undoLast('');
+    await undoLast('');
     expect(readFileSync(file).equals(original)).toBe(true);
   });
 
