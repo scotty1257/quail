@@ -185,8 +185,11 @@ interface Input {
   mentions?: Sender;
   /** A retry's or an edit's message with its mentions already attached: what the model gets in place of `text`. */
   attached?: string;
-  /** For such a message, whether `text` is the owner's own words (StoredMessage.ownWords). */
-  ownWords?: boolean;
+  /** For such a message, the owner's own words in it and the paths that aren't theirs (StoredMessage). */
+  ownWords?: string;
+  unread?: string[];
+  /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
+  line?: string;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -466,7 +469,7 @@ export class SessionHost {
   /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
   private async startBriefing(live: Live): Promise<void> {
     try {
-      this.startTurn(live, { text: await this.briefing(this.config) });
+      this.startTurn(live, { text: await this.briefing(this.config), line: "Today's briefing" });
     } catch (e) {
       this.emitEvent(live, undefined, {
         type: 'notice',
@@ -532,17 +535,16 @@ export class SessionHost {
    * is the one, and none at all means it has gone to quail already.
    */
   private recall(live: Live, at?: QueuedName): Served {
-    const index = queuedAt(
-      live.queue.map((q) => q.text),
-      at,
-    );
+    const index = queuedAt(live.queue.map(queueLabel), at);
     if (index === undefined) return ok({ text: null });
     const [input] = live.queue.splice(index, 1);
-    return ok({ text: input.text, ...(input.images ? { images: input.images } : {}) }, () => this.queueChanged(live));
+    // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
+    const text = input.line ?? (input.mentions ? input.text : '');
+    return ok({ text, ...(input.images ? { images: input.images } : {}) }, () => this.queueChanged(live));
   }
 
   private queueChanged(live: Live): void {
-    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: live.queue.map((q) => q.text) });
+    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: live.queue.map(queueLabel) });
   }
 
   /**
@@ -571,7 +573,7 @@ export class SessionHost {
       if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
       text = expanded.text;
     } else text = skillMessage(skill!, args);
-    this.startTurn(live, { text });
+    this.startTurn(live, { text, line });
     return ok({ ran: true, turn: true });
   }
 
@@ -583,7 +585,7 @@ export class SessionHost {
     const prompt = await expandPromptCommand(line, mcpPromptCommands());
     if (!prompt) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
     if ('error' in prompt) return failure('invalid', prompt.error);
-    this.startTurn(live, { text: prompt.text });
+    this.startTurn(live, { text: prompt.text, line });
     return ok({ ran: true, turn: true });
   }
 
@@ -656,13 +658,16 @@ export class SessionHost {
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
       prepare: async (text, o) => {
         // What can refuse a message here: an image for a model that can't see, and the UserPromptSubmit hooks.
-        const ownWords = o?.ownWords === true;
-        const ready = ownWords ? await attach(live.session, text, sender) : { text, images: [], blind: undefined };
+        const ready = o?.own
+          ? await attach(live.session, text, sender, o.unread)
+          : { text, images: [], blind: undefined, ownWords: undefined };
         if (ready.blind) return { refused: ready.blind };
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const images = [...(o?.images ?? []), ...ready.images];
-        return { send: () => this.startTurn(live, { text, attached: ready.text, images, hooked, ownWords }) };
+        const { ownWords } = ready;
+        const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread };
+        return { send: () => this.startTurn(live, input) };
       },
       setAuto: (on) => {
         live.session.auto = on;
@@ -895,9 +900,10 @@ export class SessionHost {
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
       let message = input.attached ?? text;
+      let { ownWords } = input;
       if (mentions) {
         const ready = await attach(session, text, mentions);
-        message = ready.text;
+        ({ text: message, ownWords } = ready);
         images = [...(images ?? []), ...ready.images];
         if (ready.blind) this.emitEvent(live, turnId, { type: 'notice', text: ready.blind });
       }
@@ -908,7 +914,8 @@ export class SessionHost {
         ...(images?.length ? { images } : {}),
         ...(hooked ? { hooked } : {}),
         ...(spoken ? { spoken } : {}),
-        ...(mentions || input.ownWords ? { ownWords: true } : {}),
+        ownWords,
+        unread: input.unread,
       });
       for await (const event of events) {
         this.emitEvent(live, turnId, projectEvent(event));
@@ -1053,16 +1060,22 @@ async function attach(
   session: Session,
   typed: string,
   sender: Sender,
-): Promise<{ text: string; images: string[]; blind?: string }> {
+  unread: string[] = [],
+): Promise<{ text: string; images: string[]; ownWords: string; blind?: string }> {
   let blind: string | undefined;
-  if (imageMentions(typed).length) {
+  const skip = new Set(unread);
+  if (imageMentions(typed).some((path) => !skip.has(path))) {
     const model = routeModel(session.config, session.model);
     const caps = await modelCapabilities(session.config.host, model);
     if (!caps.includes('vision')) blind = noVisionNotice(model, hasLocalProjector(session.config, model));
   }
   const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
-  return { ...attachMentions(typed, session.cwd, session.settings.rules, { images: !blind, refuses }), blind };
+  const o = { images: !blind, refuses, unread: skip };
+  return { ...attachMentions(typed, session.cwd, session.settings.rules, o), blind };
 }
+
+/** A queued message as the clients list it. */
+const queueLabel = (input: Input) => input.line ?? input.text;
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
 type WorkingPhase = Parameters<CommandHost['working']>[0];

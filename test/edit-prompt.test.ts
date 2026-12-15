@@ -235,7 +235,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
       ...TWO_TURNS.slice(0, 2),
       {
         role: 'user',
-        ownWords: true,
+        ownWords: 'summarise @notes.md',
         content:
           'summarise @notes.md\n\n<attached_files>\n<file path="notes.md">\nNOTES v1\n</file>\n</attached_files>',
       },

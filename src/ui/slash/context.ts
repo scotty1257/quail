@@ -56,7 +56,7 @@ export interface SlashContext {
    */
   prepareSend: (
     text: string,
-    opts?: { images?: string[]; ownWords?: boolean },
+    opts?: { images?: string[]; own?: boolean; unread?: string[] },
   ) => Promise<{ send: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;

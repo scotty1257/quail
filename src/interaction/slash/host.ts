@@ -77,8 +77,8 @@ export interface CommandHost {
    */
   prepare?(
     text: string,
-    /** `ownWords`: the text is the owner's, so what it @mentions is attached; without it nothing is. */
-    opts?: { images?: string[]; ownWords?: boolean },
+    /** `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. */
+    opts?: { images?: string[]; own?: boolean; unread?: string[] },
   ): Promise<{ send: () => void } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined

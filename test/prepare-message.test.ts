@@ -13,10 +13,11 @@ const noRules: Rules = { allow: [], deny: [], ask: [] };
 describe('prepareMessage', () => {
   it('passes plain text through, showing what was typed', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-prep-'));
-    expect(prepareMessage('hello', undefined, dir, noRules)).toEqual({ text: 'hello' });
+    expect(prepareMessage('hello', undefined, dir, noRules)).toEqual({ text: 'hello', ownWords: 'hello' });
     expect(prepareMessage('hello [pasted]', 'hello [p]', dir, noRules)).toEqual({
       text: 'hello [pasted]',
       display: 'hello [p]',
+      ownWords: 'hello [pasted]',
     });
   });
 

@@ -108,7 +108,7 @@ export async function reviseConversation(
  */
 async function readyToSend(host: CommandHost, plan: Revision): Promise<{ send: () => void } | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
-  const own = plan.ownWords ? { ownWords: true } : undefined;
+  const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
   if (host.prepare) return host.prepare(plan.text, images || own ? { ...images, ...own } : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }

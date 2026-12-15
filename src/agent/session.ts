@@ -173,8 +173,9 @@ interface TurnOptions {
 type MessageOptions = TurnOptions & {
   images?: string[];
   spoken?: boolean;
-  /** The message is the owner's own words, with its @mentions attached (StoredMessage.ownWords). */
-  ownWords?: boolean;
+  /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
+  ownWords?: string;
+  unread?: string[];
 };
 
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
@@ -994,7 +995,8 @@ export class Session {
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
     userMsg.content = this.carryingSummary(userMsg.content);
-    if (opts.ownWords) userMsg.ownWords = true;
+    if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
+    if (opts.unread?.length) userMsg.unread = opts.unread;
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.

@@ -12,6 +12,13 @@ const TRAILING_PUNCT = /[,.;:!?)]+$/;
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
 
+/** What could be an image path in a message: a quoted span, or a word with any "\ " spaces. */
+const PATH_CANDIDATES = /'([^']+)'|"([^"]+)"|((?:[^\s\\]|\\ )+)/g;
+/** A candidate as the path it names: without `@`, escaped spaces and the sentence punctuation after it. */
+const pathToken = (raw: string) => raw.replace(/^@/, '').replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+/** No mention or path to leave unread. */
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * Find image paths in a message (typed, pasted, or dragged into the terminal — which
  * escapes spaces as "\ " or wraps the path in quotes) and turn them into attachments.
@@ -25,17 +32,17 @@ export function extractImages(
   text: string,
   cwd: string,
   rules: Rules,
+  unread: ReadonlySet<string> = NONE,
 ): { text: string; images: string[]; names: string[]; skipped: string[] } {
   const images: string[] = [];
   const names: string[] = [];
   const skipped = new Set<string>();
-  const candidates = /'([^']+)'|"([^"]+)"|((?:[^\s\\]|\\ )+)/g;
   let out = text;
-  for (const m of text.matchAll(candidates)) {
+  for (const m of text.matchAll(PATH_CANDIDATES)) {
     const raw = m[1] ?? m[2] ?? m[3];
     if (!raw) continue;
-    const token = raw.replace(/^@/, '').replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
-    if (!IMAGE_RE.test(token)) continue;
+    const token = pathToken(raw);
+    if (!IMAGE_RE.test(token) || unread.has(token)) continue;
     const p = resolvePath(cwd, token);
     const punct = raw.match(TRAILING_PUNCT)?.[0] ?? '';
     try {
@@ -61,6 +68,25 @@ export function extractImages(
  */
 export function withAttached(message: string, blocks: string[]): string {
   return blocks.length ? `${message}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>` : message;
+}
+
+/**
+ * Every path `text` could have quail attach: its @mentions and bare or quoted image paths, keyed as expandMentions
+ * and extractImages read them. An edit compares the old message's with the new one's, so that only paths the owner
+ * added are read. It over-collects (a word in quotes is tried both ways), which only ever attaches less.
+ */
+export function namedPaths(text: string): Set<string> {
+  const paths = new Set<string>();
+  for (const m of text.matchAll(AT_TOKEN)) paths.add(atPath(m[2]));
+  for (const m of text.matchAll(PATH_CANDIDATES)) {
+    const token = pathToken(m[1] ?? m[2] ?? m[3]);
+    if (IMAGE_RE.test(token)) paths.add(token);
+  }
+  for (const word of text.split(/(?<!\\)\s+/)) {
+    const token = pathToken(word.replace(/^["'(<[]+|["'>\]]+$/g, ''));
+    if (IMAGE_RE.test(token)) paths.add(token);
+  }
+  return paths;
 }
 
 /** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
@@ -90,13 +116,14 @@ function readImageMentions(
   cwd: string,
   rules: Rules,
   refuses?: Refuses,
+  unread: ReadonlySet<string> = NONE,
 ): { text: string; images: string[]; skipped: string[] } {
   const images: string[] = [];
   const skipped: string[] = [];
   let out = text;
   for (const m of text.matchAll(AT_TOKEN)) {
     const path = atPath(m[2]);
-    if (!IMAGE_RE.test(path)) continue;
+    if (!IMAGE_RE.test(path) || unread.has(path)) continue;
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
     const refused = refuses?.(p) ?? (decide(rules, 'read_file', { path: p }, cwd) === 'deny' ? DENIED : undefined);
@@ -141,17 +168,21 @@ export function outsideFolders(roots: string[]): Refuses {
 /**
  * The @mentions of a message a client sent, attached as the terminal attaches them: files and folders
  * (expandMentions) and images (attachImageMentions). `typed` must be the owner's own words; both read their mentions
- * from it alone, never from a file they attached. Without `images`, image mentions are left as written.
+ * from it alone, never from a file they attached. Without `images`, image mentions are left as written; `unread` are
+ * paths in it that aren't the owner's (namedPaths). `ownWords` is the message without what was attached, to keep for
+ * a retry.
  */
 export function attachMentions(
   typed: string,
   cwd: string,
   rules: Rules,
-  o: { images: boolean; refuses?: Refuses },
-): { text: string; images: string[] } {
-  const seen = o.images ? readImageMentions(typed, cwd, rules, o.refuses) : { text: typed, images: [], skipped: [] };
-  const { blocks } = expandMentions(typed, cwd, rules, o.refuses);
-  return { text: withAttached(seen.text, [...blocks, ...seen.skipped]), images: seen.images };
+  o: { images: boolean; refuses?: Refuses; unread?: ReadonlySet<string> },
+): { text: string; images: string[]; ownWords: string } {
+  const seen = o.images
+    ? readImageMentions(typed, cwd, rules, o.refuses, o.unread)
+    : { text: typed, images: [], skipped: [] };
+  const { blocks } = expandMentions(typed, cwd, rules, o.refuses, o.unread);
+  return { text: withAttached(seen.text, [...blocks, ...seen.skipped]), images: seen.images, ownWords: seen.text };
 }
 
 /** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
@@ -175,12 +206,14 @@ export function expandMentions(
   cwd: string,
   rules: Rules,
   refuses?: Refuses,
+  unread: ReadonlySet<string> = NONE,
 ): { text: string; files: string[]; blocks: string[] } {
   const files: string[] = [];
   const blocks: string[] = [];
   let budget = 60_000;
   for (const m of text.matchAll(/(^|\s)@((?:[^\s\\]|\\ )+)/g)) {
     const raw = m[2].replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+    if (unread.has(raw)) continue;
     const found = statMention(cwd, raw);
     if (!found) {
       if (looksLikePath(raw)) blocks.push(skippedNote(raw, 'not found in the project'));

@@ -359,24 +359,23 @@ export function App({
   async function submitMessage(v: string, typed?: string) {
     const ready = await readyMessage(sessionRef.current, v, typed);
     if ('refused' in ready) return notice(ready.refused, 'warn');
-    const { text, display, images } = ready;
-    if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords: true });
-    else void runTurn(text, { display, images, ownWords: true });
+    const { text, display, images, ownWords } = ready;
+    if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords });
+    else void runTurn(text, { display, images, ownWords });
   }
 
   /**
    * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
    * the conversation is cut: a message that would not be sent is refused while nothing has changed.
    */
-  async function prepareSend(v: string, o: { images?: string[]; ownWords?: boolean } = {}) {
+  async function prepareSend(v: string, o: { images?: string[]; own?: boolean; unread?: string[] } = {}) {
     const s = sessionRef.current;
-    const ownWords = o.ownWords === true;
-    const ready = await readyMessage(s, v, undefined, o.images, ownWords);
+    const ready = await readyMessage(s, v, undefined, o.images, o.own ? { unread: o.unread } : false);
     if ('refused' in ready) return ready;
     const hooked = await s.promptHook(ready.text);
     if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-    const { text, display, images } = ready;
-    return { send: () => void runTurn(text, { display, images, hooked, ownWords }) };
+    const { text, display, images, ownWords } = ready;
+    return { send: () => void runTurn(text, { display, images, hooked, ownWords, unread: o.unread }) };
   }
 
   function toggleExpanded() {

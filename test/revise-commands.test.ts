@@ -183,7 +183,7 @@ describe('revising a conversation', () => {
       const host = commandHost(s, { prepare });
       const out = await reviseConversation(host, { action: 'edit', turn: 1, text: 'first question shot.png' });
       expect(out).toEqual({ ok: false, reason: 'send', message: refused.refused });
-      expect(prepare).toHaveBeenCalledWith('first question shot.png', { ownWords: true });
+      expect(prepare).toHaveBeenCalledWith('first question shot.png', { own: true });
       expect(s.messages).toHaveLength(11);
       expect(JSON.stringify(store.loadSession(s.id))).toBe(saved);
       expect(host.resetTranscript).not.toHaveBeenCalled();
@@ -634,7 +634,7 @@ describe('/edit and /delete in the terminal', () => {
     expect(s.messages).toHaveLength(11);
     await editingOf(host).onDone('write the file instead');
     expect(texts(s)).toEqual(['first question']);
-    expect(host.prepareSend).toHaveBeenCalledWith('write the file instead', { ownWords: true });
+    expect(host.prepareSend).toHaveBeenCalledWith('write the file instead', { own: true });
     expect(host.send).toHaveBeenCalledWith('write the file instead');
     expect(host.reset).toHaveBeenCalledTimes(1);
   });
@@ -658,7 +658,7 @@ describe('/edit and /delete in the terminal', () => {
     expect(second.id).not.toBe(first.id);
     await second.onDone('edit the file, no picture');
     expect(texts(s)).toEqual(['first question']);
-    expect(prepareSend).toHaveBeenLastCalledWith('edit the file, no picture', { ownWords: true });
+    expect(prepareSend).toHaveBeenLastCalledWith('edit the file, no picture', { own: true });
   });
 
   it('says in the box that a message keeps the image it was sent with', async () => {
@@ -667,7 +667,7 @@ describe('/edit and /delete in the terminal', () => {
     await runSlash('/edit', host);
     expect(editingOf(host).title).toBe('Editing message 1 (its image stays attached)');
     await editingOf(host).onDone('what is this, really?');
-    expect(host.prepareSend).toHaveBeenCalledWith('what is this, really?', { images: ['aGk='], ownWords: true });
+    expect(host.prepareSend).toHaveBeenCalledWith('what is this, really?', { images: ['aGk='], own: true });
   });
 
   it('Esc in the prompt box leaves the conversation alone', async () => {

@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, LEADING_SUMMARY, stripContext } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY, namedPaths, stripContext } from '../attachments';
 import { type StoredMessage, unwrapCall } from './request';
 import { WRITE_TOOLS, wasDeclined } from './toolcall';
 
@@ -37,10 +37,14 @@ export interface UserTurn {
   index: number;
   /** What the owner typed, without the context quail put around it. */
   text: string;
+  /** What a client shows for it (stripContext), when that differs from `text`. */
+  shown?: string;
   /** Images pasted with it, which a resend carries along. */
   images?: Message['images'];
-  /** The words are the owner's own (StoredMessage.ownWords), so a resend attaches what they name. */
-  ownWords?: boolean;
+  /** `text` is the owner's own words (StoredMessage.ownWords), so a resend attaches what they name. */
+  own?: boolean;
+  /** Paths in `text` that aren't the owner's. */
+  unread?: string[];
 }
 
 /**
@@ -52,12 +56,17 @@ export function userTurns(messages: Message[], compactedTurns = 0): UserTurn[] {
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
+    const { ownWords, unread } = m as StoredMessage;
+    const shown = stripContext(m.content);
+    const own = typeof ownWords === 'string';
     turns.push({
       number,
       index,
-      text: stripContext(m.content),
+      text: own ? ownWords : shown,
+      ...(own && shown !== ownWords ? { shown } : {}),
       ...(m.images?.length ? { images: m.images } : {}),
-      ...((m as StoredMessage).ownWords ? { ownWords: true } : {}),
+      ...(own ? { own } : {}),
+      ...(unread?.length ? { unread } : {}),
     });
   });
   return turns;
@@ -99,7 +108,9 @@ export interface Revision {
   /** The new text (edit), or the message's own text (retry). */
   text: string;
   /** Whether `text` is the owner's own words, to be read for @mentions and image paths when it is sent. */
-  ownWords: boolean;
+  own: boolean;
+  /** Paths in `text` that are not to be read even so. */
+  unread: string[];
 }
 
 /** What the analysis reads of a session. */
@@ -177,10 +188,27 @@ export function planRevision(
       `quail could not tell where message ${turn.number}'s turn starts in this conversation, so nothing was changed. /rewind can still go back to an earlier turn.`,
     );
   }
-  const text = ask.action === 'edit' ? (ask.text ?? '').trim() : turn.text;
-  // New text in an edit is the owner's; the same words again are whoever's they were.
-  const ownWords = text !== turn.text || turn.ownWords === true;
-  return { ok: true, action: ask.action, turn, later: last.number - turn.number, text, ownWords };
+  const later = last.number - turn.number;
+  if (ask.action !== 'edit') {
+    // The same message again: whoever's words it was, with the same paths left unread.
+    const unread = turn.unread ?? [];
+    return { ok: true, action: ask.action, turn, later, text: turn.text, own: turn.own === true, unread };
+  }
+  const text = (ask.text ?? '').trim();
+  return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text) };
+}
+
+/**
+ * The paths in an edit's `text` that the old message named without the owner writing them: what a custom command, a
+ * web page or a hook put there stays unread when a typo is fixed. Only paths the edit adds, and the owner's own from
+ * before, are attached.
+ */
+function notAdded(turn: UserTurn, text: string): string[] {
+  const theirs = new Set(turn.unread);
+  const owned = turn.own ? [...namedPaths(turn.text)].filter((p) => !theirs.has(p)) : [];
+  const before = new Set([...namedPaths(turn.text), ...namedPaths(turn.shown ?? '')]);
+  for (const p of owned) before.delete(p);
+  return [...namedPaths(text)].filter((p) => before.has(p));
 }
 
 const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');

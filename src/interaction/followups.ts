@@ -11,8 +11,8 @@ export interface Followup {
   /** What was in the input box, so ↑ can take it back to edit. */
   typed?: string;
   images?: string[];
-  /** The message is the owner's own words (StoredMessage.ownWords). */
-  ownWords?: boolean;
+  /** The owner's own words in the message (StoredMessage.ownWords). */
+  ownWords?: string;
   model?: string;
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
