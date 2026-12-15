@@ -69,12 +69,13 @@ describe('edit_file for small models', () => {
 
   it('says an edit that already took effect is already there, as a success', async () => {
     const d = tempDir('already');
-    writeFileSync(join(d, 'a.js'), 'const x = 1;\nfunction mean(xs) {\n  return sum(xs) / xs.length;\n}\n');
+    writeFileSync(join(d, 'a.js'), 'const x = 1;\nfunction mean(xs) {\n  return sum(xs) / xs.length - 1;\n}\n');
     const args = {
       path: 'a.js',
       old_string: 'function mean(xs) {\n  return sum(xs) / xs.length - 1;\n}',
       new_string: 'function mean(xs) {\n  return sum(xs) / xs.length;\n}',
     };
+    expect((await edit(d, args)).output).toMatch(/^Edited a\.js/);
     const r = await edit(d, args);
     expect(r.isError).toBeFalsy();
     expect(r.output).toBe("This change is already in a.js (line 2). Don't send it again; continue with the next step.");
@@ -82,14 +83,30 @@ describe('edit_file for small models', () => {
 
   it('recognises an applied edit when only the indentation differs', async () => {
     const d = tempDir('already-ws');
-    writeFileSync(join(d, 'a.py'), 'def mean(xs):\n    return total(xs) / len(xs)\n');
-    const r = await edit(d, {
+    writeFileSync(join(d, 'a.py'), 'def mean(xs):\n    return total(xs) / (len(xs) - 1)\n');
+    const args = {
       path: 'a.py',
+      old_string: '    return total(xs) / (len(xs) - 1)',
+      new_string: '    return total(xs) / len(xs)',
+    };
+    await edit(d, args);
+    const r = await edit(d, {
+      ...args,
       old_string: '  return total(xs) / (len(xs) - 1)',
       new_string: '  return total(xs) / len(xs)',
     });
     expect(r.isError).toBeFalsy();
     expect(r.output).toMatch(/already in a\.py \(line 2\)/);
+  });
+
+  it('does not call an edit applied because the same line exists elsewhere in the file (#249)', async () => {
+    const d = tempDir('already-elsewhere');
+    const before = 'class Dev:\n    DEBUG = True\n\nclass Prod:\n    DEBUG = False\n';
+    writeFileSync(join(d, 'config.py'), before);
+    const r = await edit(d, { path: 'config.py', old_string: '    DEBUG = false', new_string: '    DEBUG = True' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/old_string not found/);
+    expect(readFileSync(join(d, 'config.py'), 'utf8')).toBe(before);
   });
 
   it('still reports old_string not found when new_string is not in the file either', async () => {

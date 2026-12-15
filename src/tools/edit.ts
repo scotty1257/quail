@@ -186,6 +186,26 @@ function undoStack(conversation: string): UndoEntry[] {
 const remember = (change: UndoEntry) => undoStack(change.conversation).push(change);
 
 /**
+ * What quail has written into each file, per conversation: the replacement texts (whitespace squashed) of its
+ * edit_file calls. A miss answers "already applied" only for a text in here, because the same line elsewhere in the
+ * file (DEBUG = True in another class) says nothing about this edit having been made (#249).
+ */
+const writtenTexts = new Map<string, Set<string>>();
+
+const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
+const writtenKey = (conversation: string | undefined, abs: string) => `${conversation ?? ''}\0${abs}`;
+
+function noteWritten(conversation: string | undefined, abs: string, newStr: string): void {
+  const key = writtenKey(conversation, abs);
+  const set = writtenTexts.get(key) ?? new Set<string>();
+  set.add(squashed(newStr));
+  writtenTexts.set(key, set);
+}
+
+const wasWritten = (conversation: string | undefined, abs: string, newStr: string) =>
+  writtenTexts.get(writtenKey(conversation, abs))?.has(squashed(newStr)) ?? false;
+
+/**
  * The last change can't be undone cleanly because the file changed after quail wrote it: what is there now, what
  * undoing would write, and the change itself, which undoOverwrite needs when the user chooses to overwrite.
  */
@@ -602,7 +622,7 @@ type Applied =
   | { ok: false; error: string };
 
 /** Apply the call's changes in order (all or nothing). */
-function applyAll(text: string, a: EditArgs): Applied {
+function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boolean = () => false): Applied {
   const asked = changesIn(a);
   if (!asked.ok) return asked;
   const edits = asked.changes;
@@ -620,7 +640,10 @@ function applyAll(text: string, a: EditArgs): Applied {
     if (!m.ok) {
       const missing = m.error.startsWith('old_string not found');
       // Small models re-send an edit that already worked; "not found, copy it exactly" sends them round again.
-      const line = missing && edits.length === 1 ? appliedAt(cur, e.old_string, e.new_string) : undefined;
+      const line =
+        missing && edits.length === 1 && wasApplied(e.new_string)
+          ? appliedAt(cur, e.old_string, e.new_string)
+          : undefined;
       if (line !== undefined) return { ok: 'already', line };
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
       return {
@@ -666,7 +689,7 @@ export const editFileTool = defineTool({
       };
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
-    const m = applyAll(before, a);
+    const m = applyAll(before, a, (n) => wasWritten(ctx.conversation, abs, n));
     if (m.ok === 'already')
       return {
         output: `This change is already in ${a.path} (line ${m.line}). Don't send it again; continue with the next step.`,
@@ -680,6 +703,7 @@ export const editFileTool = defineTool({
       };
     const failed = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
     if (failed) return failed;
+    noteWritten(ctx.conversation, abs, m.lastNew);
     const d = renderDiff(a.path, before, m.result);
     return {
       output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
