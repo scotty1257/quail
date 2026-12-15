@@ -55,3 +55,46 @@ describe('a quote in a comment does not hide the next line (#227)', () => {
     expect(parseShellLine('ls # x').opaque).toBe(true);
   });
 });
+
+describe('a here-doc body does not hide what follows it (#228)', () => {
+  it.each([
+    "cat > notes.md <<'EOF'\nIt's done\nEOF\nfind . -delete",
+    "cat <<EOF > a.md\ndon't\nEOF\ngit --no-pager push",
+    'cat <<-EOF\n\tsay "hi\n\tEOF\nfind . -delete',
+    "cat <<A <<B\ndon't\nA\nwon't\nB\nfind . -delete",
+    "cat <<\\EOF\ndon't\nEOF\nfind . -delete",
+    "cat << 'END OF IT'\ndon't\nEND OF IT\nfind . -delete",
+    "cat <<EOF\r\ndon't\r\nEOF\r\nfind . -delete",
+    "x=$(cat <<'EOF'\ndon't\nEOF\n)\nfind . -delete",
+    "cat <<EOF\ndon't $(find . -delete)\nEOF",
+    "cat <<EOF\ndon't `find . -delete`\nEOF",
+    "cat <<EOF\n' ${x:-$(find . -delete)}\nEOF",
+    'sh <<EOF\nfind . -delete\nEOF',
+    "bash <<'EOF'\ncat <<X\ndon't\nX\nfind . -delete\nEOF",
+    'cat <<< "it\'s"\nfind . -delete',
+    // A joined line is not the terminator in an unquoted body.
+    "cat <<EOF\na \\\nEOF\ndon't\nEOF\nfind . -delete",
+    // `<<` in arithmetic is a shift, so the lines after it are still commands.
+    'echo $((1<<2))\nfind . -delete',
+    "echo $((1<<2))\necho 'a\n2\n'; find . -delete",
+    "(( x = 1 <<2 ))\necho 'a\n2\n'; find . -delete",
+  ])('%j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+
+  it('is still refused by a deny rule', () => {
+    expect(deny("cat <<EOF > a.md\ndon't\nEOF\ngit push")).toBe('deny');
+  });
+
+  it('reads the lines after the terminator as statements, and not the body', () => {
+    expect(statements("cat <<EOF\nit's x\nEOF\nls")).toEqual(['cat', 'ls']);
+  });
+
+  it('keeps reading the body as commands when no line ends the here-doc', () => {
+    expect(statements('cat <<EOF\nls')).toEqual(['cat', 'ls']);
+  });
+
+  it('leaves a here-doc that only writes a file without danger', () => {
+    expect(danger("cat > notes.md <<'EOF'\nIt's done\nEOF\nls")).toBeUndefined();
+  });
+});

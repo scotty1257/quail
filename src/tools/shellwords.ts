@@ -129,6 +129,33 @@ const KEYWORDS = new Set([
 ]);
 const GLOB = new Set(['*', '?', '[']);
 
+/** A here-doc whose body starts after the line being read. */
+interface HereDoc {
+  delimiter: string;
+  /** `<<-`: leading tabs are dropped from the body and the terminator. */
+  stripsTabs: boolean;
+  /** No part of the delimiter was quoted, so the shell expands the body and a `\` joins its lines. */
+  expands: boolean;
+}
+
+/**
+ * The body of the here-doc that starts at `from`, and where the line after its terminator starts, or undefined when
+ * no line ends it.
+ */
+function hereDocBody(src: string, from: number, doc: HereDoc): { body: string; next: number } | undefined {
+  let joined = false;
+  for (let at = from; at < src.length; ) {
+    const newline = src.indexOf('\n', at);
+    const end = newline < 0 ? src.length : newline;
+    const written = src.slice(at, end);
+    const line = doc.stripsTabs ? written.replace(/^\t+/, '') : written;
+    if (!joined && line === doc.delimiter) return { body: src.slice(from, at), next: end + 1 };
+    // An odd number of backslashes at the end joins the next line on, so that line can't be the terminator.
+    joined = doc.expands && (/\\*$/.exec(written)?.[0].length ?? 0) % 2 === 1;
+    at = end + 1;
+  }
+}
+
 interface Word {
   text: string;
   /** Some part was quoted or escaped, so it can't be a keyword. */
@@ -177,6 +204,10 @@ class Reader {
   /** The word being read has an expansion in it. */
   private wordExpands = false;
   private parens = 0;
+  /** Set inside `((…))` to the parenthesis depth outside it: `<<` there is a shift, not a here-doc. */
+  private arithmetic: number | undefined;
+  /** The here-docs opened on this line, in order. */
+  private hereDocs: HereDoc[] = [];
 
   constructor(src: string, start: number, depth: number, found: Found, inSubstitution = false) {
     if (depth > MAX_DEPTH) throw new TooDeep();
@@ -212,7 +243,9 @@ class Reader {
       if (c === '(' || c === ')') {
         this.markOpaque(); // a subshell, a function definition, a case pattern
         this.endStatement();
+        if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
+        if (this.arithmetic !== undefined && this.parens <= this.arithmetic) this.arithmetic = undefined;
         this.i++;
         continue;
       }
@@ -235,6 +268,7 @@ class Reader {
         this.endStatement();
         this.pending = separator;
         this.i += separator.length;
+        if (separator === '\n') this.readHereDocs();
         continue;
       }
       this.addWord(this.readWord());
@@ -254,12 +288,50 @@ class Reader {
     this.i = newline < 0 ? this.src.length : newline;
   }
 
+  /**
+   * Skips the bodies of the here-docs opened on the line that just ended, so a quote in one can't swallow the commands
+   * after it. Each body is still read as a script of its own, for `sh <<EOF`, and for a `<<` that was not a here-doc
+   * after all: no line goes unread. A body nothing ends is left to be read as the lines that follow.
+   */
+  private readHereDocs() {
+    for (const doc of this.hereDocs.splice(0)) {
+      const found = hereDocBody(this.src, this.i, doc);
+      if (!found) return;
+      this.i = found.next;
+      readScript(found.body, this.depth + 1, this.found);
+      // A quote in the body is plain text to the shell, so it can't hide a `$(…)` from this second pass.
+      if (doc.expands) new Reader(found.body, 0, this.depth + 1, this.found).readExpansions();
+    }
+  }
+
+  /** Collects the commands in every `$(…)` and backtick pair of a here-doc body. */
+  readExpansions() {
+    const s = this.src;
+    while (this.i < s.length) {
+      if (s[this.i] === '\\') this.i += 2;
+      else if (s[this.i] === '$') this.readDollar();
+      else if (s[this.i] === '`') this.readBackticks();
+      else this.i++;
+    }
+  }
+
+  /** Notes the here-doc whose delimiter is `w`. */
+  private openHereDoc(operator: string, w: Word) {
+    if (operator === '<<<' || this.arithmetic !== undefined || w.expands) return;
+    // In a CRLF line the shell takes the `\r` as part of the delimiter. A `\r` anywhere else is left unread as one.
+    const carriageReturn = this.src[w.end] === '\r';
+    if (carriageReturn && this.src[w.end + 1] !== '\n') return;
+    const delimiter = carriageReturn ? `${w.text}\r` : w.text;
+    this.hereDocs.push({ delimiter, stripsTabs: operator === '<<-', expands: !w.quoted });
+  }
+
   /** Adds a word to the statement, unless it is a redirection's file, a file descriptor number or a keyword. */
   private addWord(w: Word) {
     if (this.redirectTarget) {
       const operator = this.redirectTarget;
       this.redirectTarget = undefined;
-      if (!HERE_DOCS.has(operator)) {
+      if (HERE_DOCS.has(operator)) this.openHereDoc(operator, w);
+      else {
         this.found.redirects.push({ operator, target: w.text, unresolved: w.expands, fd: this.fd });
         // Only `2>&1` and a plain `>/dev/null` leave the line readable to the safe check; anything else may write.
         const quiet =
