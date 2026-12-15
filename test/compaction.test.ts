@@ -234,6 +234,30 @@ describe('compaction in the loop', () => {
       await go(s, 'look around');
       expect(fake.requests.filter(isCompaction)).toHaveLength(1);
     });
+
+    // A step of the turn itself would retry a 500; the summary is optional, so it never ends the turn.
+    it('reports an automatic summary the provider refused, holds off the next, and goes on with the turn', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { error: { status: 500, message: 'internal error' } } : undefined);
+      fake.script = [grep('lorem'), grep('ipsum'), { content: 'done' }];
+      const evs = await go(s, 'look around');
+      expect(fake.requests.filter(isCompaction)).toHaveLength(1);
+      expect(evs.filter((e) => e.type === 'notice' && /summary/i.test(e.text))).toHaveLength(1);
+      expect(s.messages.at(-1)?.content).toBe('done');
+    });
+
+    it('still stops the turn when the owner aborts during the automatic summary', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+      const stop = new AbortController();
+      const running = (async () => {
+        for await (const _ of s.run('look around', { signal: stop.signal, approve: async () => 'yes' }));
+      })().catch((e) => e);
+      await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
+      stop.abort();
+      expect(fake.requests.filter(isCompaction)).toHaveLength(1);
+      await running;
+    });
   });
 
   it('maps message counts to positions and back when nothing has been compacted', async () => {

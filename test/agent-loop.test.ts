@@ -472,6 +472,17 @@ describe('watchdog outside the main loop', () => {
     expect(compactNotice(outcome).text).toMatch(/didn't finish.*unchanged/);
   });
 
+  // doneReason 'length' means the 2048-token cap ended the reply; the half-written JSON is no summary.
+  it('leaves the conversation alone when the summary stops at its token limit', async () => {
+    const s = await stalled();
+    const before = [...s.messages];
+    fake.script = [{ content: '{"task":"ship it","constraints":["never touch prod', doneReason: 'length' }];
+    expect(await s.compact(sig())).toBe('unfinished');
+    expect(s.messages).toEqual(before);
+    expect(s.summary).toBe('');
+    expect(s.pinned).toEqual({ task: '', constraints: [], decisions: [], files: [], progress: '' });
+  });
+
   it('says there is nothing to compact only when the conversation is too short', async () => {
     const s = await stalled();
     s.messages = s.messages.slice(0, 1);

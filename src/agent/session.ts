@@ -656,6 +656,24 @@ export class Session {
   }
 
   /**
+   * A summary the turn asks for on its own. It is optional, so it never ends the turn: a provider error (a 429 or 500
+   * a main step would retry, a timeout, a bad request) becomes a notice and the history stays as it was. Either way a
+   * summary that did not come back waits out the cooldown, so a failing server isn't asked at every step. An abort
+   * still stops the turn. A /compact the owner types calls compact() directly and shows the error.
+   */
+  private async *compactAutomatically(signal?: AbortSignal, budget?: number): AsyncGenerator<AgentEvent> {
+    const before = this.contextUsage;
+    try {
+      if ((await this.compact(signal, { budget })) === 'compacted') return yield { type: 'compacted', before };
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      const why = e instanceof Error ? e.message : String(e);
+      yield { type: 'notice', text: `The summary failed (${why}), so the conversation is unchanged.`, tone: 'info' };
+    }
+    this.sinceCompaction = 0;
+  }
+
+  /**
    * A number for a point in the conversation that survives compaction. Message indices shift down when compaction
    * removes the oldest messages, so a checkpoint stores this instead of an index and maps it back with indexAt.
    */
@@ -1010,10 +1028,7 @@ export class Session {
         const compaction = this.shouldCompact();
         if (compaction === 'summarize') {
           yield { type: 'compacting' };
-          const before = this.contextUsage;
-          if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
-          // A summary that did not come back waits out the cooldown too, so a stalled server isn't asked every step.
-          else this.sinceCompaction = 0;
+          yield* this.compactAutomatically(opts.signal);
         } else if (compaction === 'trim') {
           let dropped = 0;
           if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
@@ -1588,11 +1603,7 @@ export class Session {
   private async *makeRoomOn(model: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
     if (this.fitsModel(model)) return true;
     yield { type: 'compacting' };
-    const before = this.contextUsage;
-    if ((await this.compact(signal, { budget: this.budgetFor(model) })) === 'compacted')
-      yield { type: 'compacted', before };
-    // As in the turn loop: a summary that did not come back is not asked for again at the next step.
-    else this.sinceCompaction = 0;
+    yield* this.compactAutomatically(signal, this.budgetFor(model));
     if (this.fitsModel(model)) return true;
     if (this.trimToolOutput(1)) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
     if (this.fitsModel(model)) return true;

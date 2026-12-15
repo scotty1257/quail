@@ -20,7 +20,9 @@ export interface ContinuationSource {
 /**
  * One more turn of a conversation, answered as JSON in `format` (a compaction summary, a subagent's report). The
  * conversation is resent as it stands, so everything before the instruction is a cache hit and only the answer is
- * decoded. Undefined when the request never finished: the watchdog cut it off, or the reply was cut off mid-stream.
+ * decoded. Undefined when the request never finished: the watchdog cut it off, the reply was cut off mid-stream, or
+ * it stopped at `maxTokens` (`doneReason` 'length'): JSON cut off there is a fragment, and a caller that stored it
+ * as the summary would replace the history with it.
  * The instruction itself is not added to the history.
  */
 export async function continuation(
@@ -52,7 +54,7 @@ export async function continuation(
         watch.progress(ev.type === 'progress' ? '' : ev.text);
         continue;
       }
-      raw = ev.message.content;
+      raw = ev.stats.metrics.doneReason === 'length' ? undefined : ev.message.content;
       s.recorder.record(
         req.messages,
         req.tools ?? [],
