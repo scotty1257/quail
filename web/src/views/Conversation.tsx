@@ -17,7 +17,7 @@ import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
-import { surfaceAction } from '../surface';
+import { effectFloor, surfaceAction } from '../surface';
 import { setTerminalOpen, sidePanes, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
@@ -70,12 +70,19 @@ export function Conversation({
   const closeModelPicker = useCallback(() => setPickingModel(false), []);
 
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
-  const effectSeq = useRef(conversations.get(sessionId)?.lastSeq ?? 0);
+  // Frame numbers count per conversation, so what this page has seen is kept for the conversation it is showing.
+  const effectSeen = useRef({ sessionId, seq: conversations.get(sessionId)?.lastSeq ?? 0 });
+  // Reset when the conversation changes, before any of its frames arrive: later, lastSeq would count them as replayed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of conversation resets the floor
+  useEffect(() => {
+    effectSeen.current = effectFloor(effectSeen.current, sessionId, conversations.get(sessionId)?.lastSeq ?? 0);
+  }, [sessionId]);
   useEffect(
     () =>
       connection.onEvent((f) => {
-        if (f.sessionId !== sessionId || f.seq <= effectSeq.current) return;
-        effectSeq.current = f.seq;
+        const seen = effectSeen.current;
+        if (f.sessionId !== sessionId || seen.sessionId !== sessionId || f.seq <= seen.seq) return;
+        seen.seq = f.seq;
         clientEffect(f, (surface, arg) => {
           const action = surfaceAction(surface, arg);
           if ('go' in action) onGo?.(action.go);

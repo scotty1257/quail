@@ -1,0 +1,114 @@
+import { act, createElement } from 'react';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { effectFloor } from '../web/src/surface';
+import { installFakeWindow } from './fake-dom';
+
+/*
+ * Switching from one open conversation to another (a row under Recent) renders the same <Conversation> with a new
+ * sessionId, as web/src/main.tsx does: no key.
+ */
+const win = installFakeWindow();
+vi.stubGlobal('CSS', { supports: () => false, escape: (s: string) => s });
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    disconnect() {}
+  },
+);
+vi.stubGlobal(
+  'MutationObserver',
+  class {
+    observe() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  },
+);
+vi.mock('@astryxdesign/core/Chat', async (original) => ({
+  ...(await original<object>()),
+  ChatLayout: (p: { composer: unknown; children: unknown }) =>
+    createElement('div', null, p.children as never, p.composer as never),
+  useChatLayoutContext: () => null,
+}));
+
+vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null }));
+vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
+let createRoot: typeof import('react-dom/client').createRoot;
+let Conversation: typeof import('../web/src/views/Conversation').Conversation;
+let emptyConversation: typeof import('../web/src/store').emptyConversation;
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  ({ Conversation } = await import('../web/src/views/Conversation'));
+  ({ emptyConversation } = await import('../web/src/store'));
+});
+afterAll(() => vi.unstubAllGlobals());
+
+describe('after switching conversations', () => {
+  it('a command in the second one still has its effect on the page (/settings, /copy, /export)', async () => {
+    const listeners = new Set<(f: unknown) => void>();
+    const connection = {
+      onEvent: (fn: (f: unknown) => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      onState: (fn: (s: string) => void) => {
+        fn('ready');
+        return () => {};
+      },
+      offers: () => false,
+      capabilities: [],
+      request: async () => ({}),
+    } as never;
+    // A long conversation (500 frames) and a short one (5 frames): every conversation numbers its frames from 1.
+    const states: Record<string, ReturnType<typeof emptyConversation>> = {
+      long: { ...emptyConversation(), lastSeq: 500 },
+      short: { ...emptyConversation(), lastSeq: 5 },
+    };
+    const conversations = { subscribe: () => () => {}, get: (id: string) => states[id], resets: () => 0 } as never;
+    const onGo = vi.fn();
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    const show = (sessionId: string) =>
+      act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId, onGo })));
+    await show('long');
+    await show('short');
+    // /settings typed in the short conversation: the engine answers with a client.effect.
+    await act(async () => {
+      for (const fn of listeners)
+        fn({
+          kind: 'event',
+          sessionId: 'short',
+          seq: 6,
+          controller: { kind: 'client.effect', effect: 'open', surface: 'settings' },
+        });
+    });
+    expect(onGo).toHaveBeenCalledWith({ page: 'settings' });
+    // A frame the short conversation had already replayed (seq 5) does not run again.
+    onGo.mockClear();
+    await act(async () => {
+      for (const fn of listeners)
+        fn({
+          kind: 'event',
+          sessionId: 'short',
+          seq: 5,
+          controller: { kind: 'client.effect', effect: 'open', surface: 'settings' },
+        });
+    });
+    expect(onGo).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+});
+
+describe('effectFloor', () => {
+  it('keeps the floor in the same conversation', () => {
+    const seen = { sessionId: 'a', seq: 7 };
+    expect(effectFloor(seen, 'a', 500)).toBe(seen);
+  });
+
+  it("starts again from the new conversation's replayed frames, so a replayed effect does not run twice", () => {
+    expect(effectFloor({ sessionId: 'long', seq: 500 }, 'short', 5)).toEqual({ sessionId: 'short', seq: 5 });
+  });
+});

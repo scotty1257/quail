@@ -26,3 +26,17 @@ export function surfaceAction(surface: string, arg?: string): SurfaceAction {
       return { error: `The page can't open ${surface}. Run the command in the terminal.` };
   }
 }
+
+/**
+ * The highest frame number whose effect this page has already acted on, for the conversation it shows. The frame
+ * numbers of one conversation mean nothing in another (each counts from 1), so when the page moves to a new
+ * conversation the floor starts again from the frames that conversation had already replayed (`replayed`), and an
+ * effect that was replayed on reopening still does not run twice.
+ */
+export function effectFloor(
+  seen: { sessionId: string; seq: number },
+  sessionId: string,
+  replayed: number,
+): { sessionId: string; seq: number } {
+  return seen.sessionId === sessionId ? seen : { sessionId, seq: replayed };
+}
