@@ -2774,7 +2774,7 @@ button.row-title:disabled {
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3);
-  border-radius: var(--radius-md, var(--spacing-2));
+  border-radius: var(--spacing-2);
   background-color: var(--color-background-body);
   background-image: linear-gradient(var(--color-accent-muted), var(--color-accent-muted));
   color: var(--color-text-primary);
@@ -3706,16 +3706,21 @@ button.row-title:disabled {
   color: var(--color-syntax-comment);
 }
 
+/*
+ * A diff's lines: added in the success colour, removed in the error colour, its headers (@@, diff, ---) muted as a
+ * comment. Astryx's --color-syntax-added, -removed and -diff-header are line backgrounds (a faint tint, and
+ * transparent), so as text colours they left the lines all but invisible.
+ */
 .code-block code::highlight(tok-added) {
-  color: var(--color-syntax-added);
+  color: var(--color-text-success);
 }
 
 .code-block code::highlight(tok-removed) {
-  color: var(--color-syntax-removed);
+  color: var(--color-text-error);
 }
 
 .code-block code::highlight(tok-meta) {
-  color: var(--color-syntax-diff-header);
+  color: var(--color-syntax-comment);
 }
 
 /*
