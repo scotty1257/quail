@@ -1,9 +1,7 @@
 import chalk from 'chalk';
+import { readyMessage } from './agent/ready';
 import type { AgentEvent, Session } from './agent/session';
-import { attachImageMentions, imageMentions, noVisionNotice } from './attachments';
 import { fail } from './cli/fail';
-import { modelCapabilities } from './llm/client';
-import { hasLocalProjector } from './localmodels';
 import { tightenPermissions } from './privatefs';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
@@ -32,23 +30,6 @@ export async function runHeadless(session: Session, prompt: string, format: Outp
   } finally {
     shutdown.run();
   }
-}
-
-/**
- * The prompt with the images it names with `@` (`@shot.png`) attached, when the model can see images; a bare path
- * stays for the tools. Vision is checked before anything is read. For a model that can't see, the prompt goes as
- * written (the path is still there for its tools) and stderr says why.
- */
-async function withImages(session: Session, prompt: string): Promise<{ text: string; images?: string[] }> {
-  if (!imageMentions(prompt).length) return { text: prompt };
-  const caps = await modelCapabilities(session.config.host, session.model);
-  if (!caps.includes('vision')) {
-    const notice = noVisionNotice(session.model, hasLocalProjector(session.config, session.model));
-    process.stderr.write(chalk.hex(theme.warn)(`quail: ${notice}\n`));
-    return { text: prompt };
-  }
-  const att = attachImageMentions(prompt, session.cwd, session.settings.rules);
-  return { text: att.text, ...(att.images.length ? { images: att.images } : {}) };
 }
 
 /** `warning: true` beside `is_error` when the call did its job but a check after it failed; nothing otherwise. */
@@ -174,9 +155,14 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       auto: session.auto,
     });
   try {
-    const { text, images } = await withImages(session, prompt);
+    // The prompt is the owner's words, read as a page's message is: `@` attaches, a bare image path is left for the
+    // tools. A prompt that can't go (an image for a model that can't see) is the run's error, and nothing is sent.
+    const ready = await readyMessage(session, { text: prompt, own: {} }, {});
+    if ('refused' in ready) throw new Error(ready.refused);
+    const { text, images, ownWords } = ready;
     for await (const ev of session.run(text, {
       images,
+      ownWords,
       signal: ac.signal,
       // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
       // A plan from --plan is printed, not approved.

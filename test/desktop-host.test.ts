@@ -639,7 +639,8 @@ describe('session host', () => {
     });
   });
 
-  it('passes images from turn.submit to the model with the message', async () => {
+  it('passes images from turn.submit to a model that can see, with the message', async () => {
+    fake.capabilities = ['completion', 'tools', 'vision'];
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     fake.script = [{ content: 'A cat.' }];
     const sub = request('turn.submit', { sessionId, text: 'what is this?', images: ['aGVsbG8='] });

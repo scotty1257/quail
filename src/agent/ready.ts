@@ -1,0 +1,145 @@
+import {
+  expandMentions,
+  extractImages,
+  noVisionNotice,
+  outsideFolders,
+  readImageMentions,
+  stripContext,
+  withAttached,
+} from '../attachments';
+import { type Config, routeModel } from '../config';
+import { modelCapabilities } from '../llm/client';
+import { hasLocalProjector } from '../localmodels';
+import type { Rules } from '../settings';
+
+/**
+ * The one pipeline every front end (the terminal, the desktop app and quail web, quail -p) puts a user's message
+ * through before Session.run: attach what the owner's words name, within the sender's limits, then check the model
+ * can take what is going. A message that can't go comes back as a refusal sentence and nothing is sent.
+ */
+
+/** Who sent a message, and so what its words may attach. */
+export interface Sender {
+  /**
+   * The folders a sender that isn't at this machine (a browser) may reach: a mention that leads outside them, once
+   * symlinks are followed, is refused. Absent for the terminal, the desktop app and quail -p.
+   */
+  mentionRoots?: string[];
+  /**
+   * A typed image path attaches without an `@`: the terminal, where a dragged-in file and ctrl+v arrive as a path.
+   * Senders whose images come as data leave a bare path as text for the tools.
+   */
+  barePaths?: boolean;
+}
+
+/** A message on its way to the model. */
+export interface Draft {
+  /** The text, with any pasted blocks already expanded. */
+  text: string;
+  /** What the terminal's input showed (pasted blocks folded), shown in the transcript in place of `text`. */
+  typed?: string;
+  /** Images (base64) that came with it: pasted, sent by a page, or kept by a retried or edited message. */
+  images?: string[];
+  /**
+   * Present when `text` is the owner's own words, whose mentions are read; `unread` are paths in it that aren't
+   * theirs (namedPaths). Absent for text quail wrote (a briefing, a custom command, a skill): nothing it names is read.
+   */
+  own?: { unread?: string[] };
+}
+
+/** A message ready for Session.run. */
+export interface PreparedMessage {
+  /** The message with @-mentioned files appended and image paths swapped for `[image: name]`. */
+  text: string;
+  /** The transcript line, with a chip per attachment; undefined to show `text` as it is. */
+  display?: string;
+  /** Base64 images: the ones it came with, then the ones it names. */
+  images?: string[];
+  /** The message without what was attached, to keep for a retry (StoredMessage.ownWords); absent for quail's text. */
+  ownWords?: string;
+}
+
+/** A message ready to send, or the sentence that says why it can't go. */
+export type Readied = PreparedMessage | { refused: string };
+
+/** Where a message's mentions are read from, under which rules. */
+export interface Reader {
+  cwd: string;
+  rules: Rules;
+}
+
+/** What readyMessage reads of a Session. */
+export interface ReadySession {
+  cwd: string;
+  model: string;
+  config: Config;
+  settings: { rules: Rules };
+}
+
+/** Why `model` can't take images, or undefined when it can. Passed in by tests; asks the model's server otherwise. */
+export type VisionCheck = (model: string, config: Config) => Promise<string | undefined>;
+
+/** One chip per attachment for the transcript line: 📄 for a mentioned file or folder, 📎 for an image. */
+export function attachmentChips(files: string[], images: string[]): string {
+  return [...files.map((f) => `📄 ${f}`), ...images.map((n) => `📎 ${n}`)].join('  ');
+}
+
+/**
+ * A draft with what its owner's words name attached: files and folders (expandMentions) and images (by `@`, or any
+ * typed path for a sender with `barePaths`), all read from the owner's words alone, never from a file they attached
+ * (#230). Reads the disk but asks nothing of the model.
+ */
+export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): PreparedMessage {
+  const carried = draft.images ?? [];
+  if (!draft.own) return { text: draft.text, ...(carried.length ? { images: carried } : {}) };
+  const { cwd, rules } = reader;
+  const { text: value, typed } = draft;
+  const unread = new Set(draft.own.unread);
+  const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
+  const mentions = expandMentions(value, cwd, rules, refuses, unread);
+  const att = sender.barePaths
+    ? extractImages(value, cwd, rules, unread, refuses)
+    : readImageMentions(value, cwd, rules, refuses, unread);
+  const text = withAttached(att.text, [...mentions.blocks, ...att.skipped]);
+  const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
+  const chips = attachmentChips(mentions.files, att.names);
+  const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
+  const images = [...carried, ...att.images];
+  return {
+    text,
+    ...(display !== undefined ? { display } : {}),
+    ...(images.length ? { images } : {}),
+    ownWords: att.text,
+  };
+}
+
+/**
+ * A draft as the session's model can take it: prepareMessage, then refused when an image it carries is unreadable
+ * or the model (as its alias routes) can't see images. Every front end sends through here, so a typed message, a
+ * page's message, a queued one, a retry, an edit and a `quail -p` prompt are checked alike.
+ */
+export async function readyMessage(
+  s: ReadySession,
+  draft: Draft,
+  sender: Sender,
+  vision: VisionCheck = visionRefusal,
+): Promise<Readied> {
+  if (draft.images?.some((image) => !isBase64(image))) return { refused: UNREADABLE_IMAGE };
+  const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules }, sender);
+  if (!prepared.images) return prepared;
+  const blind = await vision(routeModel(s.config, s.model), s.config);
+  return blind ? { refused: blind } : prepared;
+}
+
+/** Said when an image that came with a message isn't base64: a client sent something quail can't read. */
+const UNREADABLE_IMAGE = "An attached image couldn't be read, so nothing was sent: remove it and attach it again.";
+
+/** Whether `s` is non-empty standard base64, the only form an image goes to a model in. */
+const isBase64 = (s: string) => s.length > 0 && s.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+
+/** Asks the model's server whether it takes images, and says what to change when it doesn't. */
+export async function visionRefusal(model: string, config: Config): Promise<string | undefined> {
+  const caps = await modelCapabilities(config.host, model);
+  if (caps.includes('vision')) return undefined;
+  return noVisionNotice(model, hasLocalProjector(config, model));
+}

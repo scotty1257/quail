@@ -171,15 +171,32 @@ describe('@mentions from a client of the hub', () => {
     expect(sent()).toContain('[image: shot.png]');
   });
 
-  it('sends a message for a model that cannot see without the image, saying so', async () => {
+  it('sends nothing for a model that cannot see, saying why, as the terminal does', async () => {
     writeFileSync(join(cwd, 'shot.png'), 'png');
     fake.capabilities = ['completion', 'tools'];
     const c = await conversation();
+    const asked = fake.requests.length;
     await c.say('what is in @shot.png and @notes.md');
-    expect(userMessage()?.images ?? []).toEqual([]);
-    expect(sent()).toContain('what is in @shot.png');
-    expect(sent()).toContain('heron-seven');
+    expect(fake.requests.length).toBe(asked);
+    expect(c.notices().join('\n')).toContain("can't see images: switch with /model");
+  });
+
+  it('sends nothing when an image the page sent goes to a model that cannot see', async () => {
+    fake.capabilities = ['completion', 'tools'];
+    const c = await conversation();
+    const asked = fake.requests.length;
+    await c.say('what is this', { images: [Buffer.from('png').toString('base64')] });
+    expect(fake.requests.length).toBe(asked);
     expect(c.notices().join('\n')).toContain("can't see images");
+  });
+
+  it("refuses an image the page sent that isn't base64", async () => {
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const c = await conversation();
+    const asked = fake.requests.length;
+    await c.say('what is this', { images: ['not an image!'] });
+    expect(fake.requests.length).toBe(asked);
+    expect(c.notices().join('\n')).toContain("An attached image couldn't be read");
   });
 
   it('attaches the file of a queued message, which comes back to the composer as typed', async () => {

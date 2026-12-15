@@ -384,16 +384,20 @@ describe('quail -p with an image in the prompt', () => {
     fake.capabilities = ['completion', 'tools', 'thinking'];
   }, 60_000);
 
-  it('leaves the path in the prompt for a model that cannot, and says why on stderr', async () => {
+  it('sends nothing for a model that cannot, and fails saying why on stderr', async () => {
     const { home, cwd } = dirs();
     png(cwd);
     fake.script = [{ content: 'ok' }];
+    const asked = fake.requests.length;
 
-    const { stderr } = await headless(home, cwd, 'what does @shot.png say?');
+    const error = await headless(home, cwd, 'what does @shot.png say?').then(
+      () => ({ code: 0, stderr: '' }),
+      (e: { code: number; stderr: string }) => e,
+    );
 
-    expect(lastUser()?.images).toBeUndefined();
-    expect(lastUser()?.content).toContain('@shot.png');
-    expect(stderr).toContain("small can't see images");
+    expect(error.code).toBe(1);
+    expect(error.stderr).toContain("small can't see images: switch with /model");
+    expect(fake.requests.slice(asked).filter((r) => r.messages.length)).toEqual([]);
   }, 60_000);
 
   it('leaves an image path without @ for the tools, even for a model that can see', async () => {

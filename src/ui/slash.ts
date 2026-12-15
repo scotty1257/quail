@@ -117,7 +117,13 @@ export function commandHostFor(
       );
     },
     refresh: () => h.rerender(),
-    submit: (text, opts) => (opts?.images?.length ? h.runTurn(text, { images: opts.images }) : h.submitMessage(text)),
+    submit: async (text, opts) => {
+      if (!opts?.images?.length) return h.submitMessage(text);
+      // Images go through the same checks as a typed message's, so a model that can't see them never gets them.
+      const ready = await h.prepareSend(text, { images: opts.images, own: true });
+      if ('refused' in ready) h.notice(ready.refused, 'warn');
+      else ready.send();
+    },
     setAuto: (on) => {
       if (on !== session.auto) h.toggleAuto();
     },

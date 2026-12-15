@@ -11,6 +11,8 @@ const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 const TRAILING_PUNCT = /[,.;:!?)]+$/;
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
+/** The largest image quail attaches from disk. */
+const MAX_IMAGE_BYTES = 20_000_000;
 
 /** What could be an image path in a message: a quoted span, or a word with any "\ " spaces. */
 const PATH_CANDIDATES = /'([^']+)'|"([^"]+)"|((?:[^\s\\]|\\ )+)/g;
@@ -24,15 +26,17 @@ const NONE: ReadonlySet<string> = new Set();
  * escapes spaces as "\ " or wraps the path in quotes) and turn them into attachments.
  *
  * `text` is only ever what the owner typed or pasted: run over attached file contents, a file that merely named an
- * image (`"icon": "/somewhere/passport.png"`) sent it to the model (#230). A read deny rule wins here as it does for
- * @file mentions, with a note in `skipped`. The marker left in the text is the path from `cwd`, so the egress guard
- * (userTaint) can tell an image from outside the project; `names` are the file names, for the transcript's chips.
+ * image (`"icon": "/somewhere/passport.png"`) sent it to the model (#230). A read deny rule (or `refuses`) wins here as
+ * it does for @file mentions, with a note in `skipped`; so does an image over 20 MB. A path that isn't there is left as
+ * prose. The marker left in the text is the path from `cwd`, so the egress guard (userTaint) can tell an image from
+ * outside the project; `names` are the file names, for the transcript's chips.
  */
 export function extractImages(
   text: string,
   cwd: string,
   rules: Rules,
   unread: ReadonlySet<string> = NONE,
+  refuses?: Refuses,
 ): { text: string; images: string[]; names: string[]; skipped: string[] } {
   const images: string[] = [];
   const names: string[] = [];
@@ -45,11 +49,21 @@ export function extractImages(
     if (!IMAGE_RE.test(token) || unread.has(token)) continue;
     const p = resolvePath(cwd, token);
     const punct = raw.match(TRAILING_PUNCT)?.[0] ?? '';
+    const rel = relative(cwd, p) || token;
+    // Refused before quail looks, so a sender held to its folders can't learn what exists outside them.
+    const outside = refuses?.(p);
+    if (outside) {
+      skipped.add(skippedNote(rel, outside));
+      continue;
+    }
     try {
-      if (!existsSync(p) || statSync(p).size > 20_000_000) continue;
-      const rel = relative(cwd, p);
+      if (!existsSync(p) || !statSync(p).isFile()) continue;
       if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
         skipped.add(skippedNote(rel, DENIED));
+        continue;
+      }
+      if (statSync(p).size > MAX_IMAGE_BYTES) {
+        skipped.add(skippedNote(rel, 'it is over 20 MB'));
         continue;
       }
       images.push(readFileSync(p).toString('base64'));
@@ -93,32 +107,23 @@ export function namedPaths(text: string): Set<string> {
 const AT_TOKEN = /(^|\s)@((?:[^\s\\]|\\ )+)/g;
 const atPath = (raw: string) => raw.replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
 
-/** The image paths a message names with `@` (`@shot.png`), as written. Nothing is read. */
-export function imageMentions(text: string): string[] {
-  return [...text.matchAll(AT_TOKEN)].map((m) => atPath(m[2])).filter((p) => IMAGE_RE.test(p));
-}
-
 /**
- * Attach the images a message names with `@` (quail -p, and a page's message). Only `@` tokens: a bare path
- * (`optimise assets/icons/logo.png`) is something to work on with the tools, not to look at. An attached one becomes
- * `[image: <path as written>]`, so the model can still name it to its tools, and userTaint can tell what was read.
- * Read rules apply as for @file mentions (expandMentions): a deny rule skips the image with a note; a secret or a file
- * outside the project is attached, since the user named it, and taints the conversation for the egress guard.
+ * The images a message names with `@` (`@shot.png`), read: what a sender whose images arrive as data (a page, the
+ * desktop app, quail -p) attaches from disk. Only `@` tokens: a bare path (`optimise assets/icons/logo.png`) is
+ * something to work on with the tools, not to look at. An attached one becomes `[image: <path as written>]`, so the
+ * model can still name it to its tools, and userTaint can tell what was read. Read rules apply as for @file mentions
+ * (expandMentions): a deny rule or `refuses` skips the image with a note in `skipped`; a secret or a file outside the
+ * project is attached, since the owner named it, and taints the conversation for the egress guard.
  */
-export function attachImageMentions(text: string, cwd: string, rules: Rules): { text: string; images: string[] } {
-  const seen = readImageMentions(text, cwd, rules);
-  return { text: withAttached(seen.text, seen.skipped), images: seen.images };
-}
-
-/** attachImageMentions with its notes apart, for a caller that puts them in one block with the files'. */
-function readImageMentions(
+export function readImageMentions(
   text: string,
   cwd: string,
   rules: Rules,
   refuses?: Refuses,
   unread: ReadonlySet<string> = NONE,
-): { text: string; images: string[]; skipped: string[] } {
+): { text: string; images: string[]; names: string[]; skipped: string[] } {
   const images: string[] = [];
+  const names: string[] = [];
   const skipped: string[] = [];
   let out = text;
   for (const m of text.matchAll(AT_TOKEN)) {
@@ -134,16 +139,17 @@ function readImageMentions(
     try {
       const info = statSync(p);
       if (!info.isFile()) skipped.push(skippedNote(rel, 'not a regular file'));
-      else if (info.size > 20_000_000) skipped.push(skippedNote(rel, 'it is over 20 MB'));
+      else if (info.size > MAX_IMAGE_BYTES) skipped.push(skippedNote(rel, 'it is over 20 MB'));
       else {
         images.push(readFileSync(p).toString('base64'));
+        names.push(basename(p));
         out = out.replace(`@${m[2].replace(TRAILING_PUNCT, '')}`, `[image: ${path}]`);
       }
     } catch (e) {
       skipped.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
     }
   }
-  return { text: out, images, skipped };
+  return { text: out, images, names, skipped };
 }
 
 /**
@@ -163,26 +169,6 @@ export function outsideFolders(roots: string[]): Refuses {
     if (real === undefined) return "quail can't tell where it leads";
     if (!roots.some((root) => within(root, real))) return 'it is outside the folders quail may use here';
   };
-}
-
-/**
- * The @mentions of a message a client sent, attached as the terminal attaches them: files and folders
- * (expandMentions) and images (attachImageMentions). `typed` must be the owner's own words; both read their mentions
- * from it alone, never from a file they attached. Without `images`, image mentions are left as written; `unread` are
- * paths in it that aren't the owner's (namedPaths). `ownWords` is the message without what was attached, to keep for
- * a retry.
- */
-export function attachMentions(
-  typed: string,
-  cwd: string,
-  rules: Rules,
-  o: { images: boolean; refuses?: Refuses; unread?: ReadonlySet<string> },
-): { text: string; images: string[]; ownWords: string } {
-  const seen = o.images
-    ? readImageMentions(typed, cwd, rules, o.refuses, o.unread)
-    : { text: typed, images: [], skipped: [] };
-  const { blocks } = expandMentions(typed, cwd, rules, o.refuses, o.unread);
-  return { text: withAttached(seen.text, [...blocks, ...seen.skipped]), images: seen.images, ownWords: seen.text };
 }
 
 /** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
@@ -219,7 +205,7 @@ export function expandMentions(
       if (looksLikePath(raw)) blocks.push(skippedNote(raw, 'not found in the project'));
       continue;
     }
-    if (IMAGE_RE.test(raw)) continue; // images are attached separately by extractImages
+    if (IMAGE_RE.test(raw)) continue; // images are attached separately (src/agent/ready.ts)
     const { p, info } = found;
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;

@@ -220,8 +220,9 @@ describe('network calls after a secret read', () => {
 
   it('ask after the user attached a file from outside the project', async () => {
     const s = await session();
-    const { prepareMessage } = await import('../src/ui/mentions');
-    const { text } = prepareMessage(`look at @${join(home, 'notes.txt')}`, undefined, project, s.settings.rules);
+    const { prepareMessage } = await import('../src/agent/ready');
+    const draft = { text: `look at @${join(home, 'notes.txt')}`, own: {} };
+    const { text } = prepareMessage(draft, { cwd: project, rules: s.settings.rules }, {});
     fake.script = [send, { content: 'done' }];
     const asked: ApprovalRequest[] = [];
     for await (const _ of s.run(text, {

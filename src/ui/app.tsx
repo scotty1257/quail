@@ -1,5 +1,6 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readyMessage, type Sender } from '../agent/ready';
 import { blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { type CustomCommand, loadCommands } from '../commands';
@@ -30,7 +31,7 @@ import { TextInput } from './input';
 import { isLiveItem, useItemRenderer } from './items';
 import { guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
-import { mentionCandidates, readyMessage } from './mentions';
+import { mentionCandidates } from './mentions';
 import type { ModelBrowser } from './modelbrowser';
 import { ModelPanel } from './modelpanel';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
@@ -42,6 +43,9 @@ import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
 import { TurnStatus, TurnView, useTurn } from './turn';
 import { chromeLayout, transcriptKey } from './viewport';
+
+/** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
+const TERMINAL: Sender = { barePaths: true };
 
 export interface AppProps {
   session: Session;
@@ -357,7 +361,7 @@ export function App({
   }
 
   async function submitMessage(v: string, typed?: string) {
-    const ready = await readyMessage(sessionRef.current, v, typed);
+    const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
     if ('refused' in ready) return notice(ready.refused, 'warn');
     const { text, display, images, ownWords } = ready;
     if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords });
@@ -370,7 +374,8 @@ export function App({
    */
   async function prepareSend(v: string, o: { images?: string[]; own?: boolean; unread?: string[] } = {}) {
     const s = sessionRef.current;
-    const ready = await readyMessage(s, v, undefined, o.images, o.own ? { unread: o.unread } : false);
+    const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
+    const ready = await readyMessage(s, draft, TERMINAL);
     if ('refused' in ready) return ready;
     const hooked = await s.promptHook(ready.text);
     if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };

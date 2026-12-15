@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
+import { type Sender as MessageSender, type Readied, readyMessage } from '../agent/ready';
 import { type RefusalReason, userTurns } from '../agent/revise';
 import {
   type AgentEvent,
@@ -9,7 +10,6 @@ import {
   type PromptHook,
   type Session,
 } from '../agent/session';
-import { attachMentions, imageMentions, noVisionNotice, outsideFolders } from '../attachments';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
@@ -20,8 +20,6 @@ import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
-import { modelCapabilities } from '../llm/client';
-import { hasLocalProjector } from '../localmodels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
 import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
@@ -154,11 +152,9 @@ const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 
 /**
  * What the sender of a request may attach with @mentions. Without `mentionRoots` the sender is at this machine (the
  * desktop app, the stdio helper) and mentions reach what they reach in the terminal; with it (a browser) a mention
- * that leads outside those folders is refused.
+ * that leads outside those folders is refused. Images arrive as data here, so a bare image path is never read.
  */
-export interface Sender {
-  mentionRoots?: string[];
-}
+export type Sender = Pick<MessageSender, 'mentionRoots'>;
 
 /** What the owner sent: the text, and any images (base64) that go with it. */
 interface Input {
@@ -655,15 +651,13 @@ export class SessionHost {
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
       prepare: async (text, o) => {
-        // What can refuse a message here: an image for a model that can't see, and the UserPromptSubmit hooks.
-        const ready = o?.own
-          ? await attach(live.session, text, sender, o.unread)
-          : { text, images: [], blind: undefined, ownWords: undefined };
-        if (ready.blind) return { refused: ready.blind };
+        // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
+        const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
+        const ready = await readyMessage(live.session, draft, messageSender(sender));
+        if ('refused' in ready) return ready;
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-        const images = [...(o?.images ?? []), ...ready.images];
-        const { ownWords } = ready;
+        const { images, ownWords } = ready;
         const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread };
         return { send: () => this.startTurn(live, input) };
       },
@@ -886,8 +880,7 @@ export class SessionHost {
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
   private async runTurn(live: Live, turn: RunningTurn, input: Input): Promise<void> {
-    const { text, hooked, spoken, mentions } = input;
-    let { images } = input;
+    const { text, hooked, spoken } = input;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
@@ -895,27 +888,24 @@ export class SessionHost {
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
-      let message = input.attached ?? text;
-      let { ownWords } = input;
-      if (mentions) {
-        const ready = await attach(session, text, mentions);
-        ({ text: message, ownWords } = ready);
-        images = [...(images ?? []), ...ready.images];
-        if (ready.blind) this.emitEvent(live, turnId, { type: 'notice', text: ready.blind });
-      }
-      const events = live.session.run(message, {
-        signal: turn.controller.signal,
-        approve: (req) => this.approve(live, turn, req),
-        interactive: true,
-        ...(images?.length ? { images } : {}),
-        ...(hooked ? { hooked } : {}),
-        ...(spoken ? { spoken } : {}),
-        ownWords,
-        unread: input.unread,
-      });
-      for await (const event of events) {
-        this.emitEvent(live, turnId, projectEvent(event));
-        if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
+      const ready = await readied(session, input);
+      // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
+      if ('refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
+      else {
+        const events = live.session.run(ready.text, {
+          signal: turn.controller.signal,
+          approve: (req) => this.approve(live, turn, req),
+          interactive: true,
+          ...(ready.images?.length ? { images: ready.images } : {}),
+          ...(hooked ? { hooked } : {}),
+          ...(spoken ? { spoken } : {}),
+          ownWords: ready.ownWords,
+          unread: input.unread,
+        });
+        for await (const event of events) {
+          this.emitEvent(live, turnId, projectEvent(event));
+          if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
+        }
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
@@ -1048,26 +1038,23 @@ export class SessionHost {
   }
 }
 
+/** The host's sender as the message pipeline takes it: only the folders, never anything that widens what is read. */
+const messageSender = (sender: Sender): MessageSender =>
+  sender.mentionRoots ? { mentionRoots: sender.mentionRoots } : {};
+
 /**
- * The message as the model gets it: its @mentions attached, under the read rules and the sender's limits. When it
- * names an image and the model can't see, the image stays a path in the text and `blind` says why.
+ * A turn's message as the model gets it. One that a retry or an edit readied before the cut (`attached`) goes as it
+ * is; anything else goes through readyMessage now: the owner's words (`mentions`) have what they name attached under
+ * the sender's limits, quail's own text attaches nothing, and either is refused when its images can't go.
  */
-async function attach(
-  session: Session,
-  typed: string,
-  sender: Sender,
-  unread: string[] = [],
-): Promise<{ text: string; images: string[]; ownWords: string; blind?: string }> {
-  let blind: string | undefined;
-  const skip = new Set(unread);
-  if (imageMentions(typed).some((path) => !skip.has(path))) {
-    const model = routeModel(session.config, session.model);
-    const caps = await modelCapabilities(session.config.host, model);
-    if (!caps.includes('vision')) blind = noVisionNotice(model, hasLocalProjector(session.config, model));
+async function readied(session: Session, input: Input): Promise<Readied> {
+  if (input.attached !== undefined) {
+    const images = input.images?.length ? { images: input.images } : {};
+    return { text: input.attached, ...images, ownWords: input.ownWords };
   }
-  const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
-  const o = { images: !blind, refuses, unread: skip };
-  return { ...attachMentions(typed, session.cwd, session.settings.rules, o), blind };
+  const own = input.mentions ? { own: {} } : {};
+  const draft = { text: input.text, images: input.images, ...own };
+  return readyMessage(session, draft, messageSender(input.mentions ?? {}));
 }
 
 /** A queued message as the clients list it. */
