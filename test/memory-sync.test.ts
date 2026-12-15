@@ -9,7 +9,7 @@ import { type Config, DEFAULTS, loadConfig } from '../src/config';
 import { saveKey, storedKey } from '../src/credentials';
 import { afterCapture } from '../src/memory/capture';
 import { runMemoryCommand } from '../src/memory/commands';
-import { recentEpisodes, storeEpisode } from '../src/memory/episodes';
+import { nextEpisodeTime, recentEpisodes, storeEpisode } from '../src/memory/episodes';
 import { storedProfile, storeProfile } from '../src/memory/profile';
 import { backgroundSync, REMOTE_KEY, syncMemory, syncNotice } from '../src/memory/sync';
 import * as store from '../src/store/db';
@@ -175,6 +175,48 @@ describe('one memory, synced', () => {
     await syncMemory(config);
     expect(recentEpisodes().map((e) => e.title)).toEqual(['Planning the trip']);
     expect(storedProfile()?.sections.identity).toBe('A developer.');
+  });
+
+  describe('a conversation summarised on both sides', () => {
+    const episode = (summary: string, at: number) => ({
+      sessionId: 'web-session',
+      title: 'Trip',
+      summary,
+      topics: ['trip'],
+      mode: 'chat',
+      cwd: '/work',
+      at,
+    });
+
+    it("does not write the Mac's older copy of a summary over the cloud's newer one", async () => {
+      onServer(() => storeEpisode(episode('Thinking about a trip.', 1000)));
+      await syncMemory(config);
+      onServer(() => storeEpisode(episode('Booked Lisbon for May.', 2000)));
+      await syncMemory(config);
+
+      expect(onServer(() => recentEpisodes())[0].summary).toBe('Booked Lisbon for May.');
+      expect(recentEpisodes()[0].summary).toBe('Booked Lisbon for May.');
+    });
+
+    it('keeps the newer summary when an older one arrives for the same conversation', () => {
+      storeEpisode(episode('Newer.', 2000));
+      storeEpisode(episode('Older.', 1000));
+      expect(recentEpisodes()).toHaveLength(1);
+      expect(recentEpisodes()[0].summary).toBe('Newer.');
+      storeEpisode(episode('Newest.', 3000));
+      expect(recentEpisodes()[0].summary).toBe('Newest.');
+    });
+
+    it("still sends a newer summary from the Mac, even when the Mac's clock runs behind the cloud's", async () => {
+      onServer(() => storeEpisode(episode('Cloud, on a fast clock.', 9_000_000)));
+      await syncMemory(config);
+      // The Mac summarises the same conversation later, but its clock reads earlier than the cloud's.
+      storeEpisode({ ...episode('Mac, continued later.', 0), at: nextEpisodeTime('web-session', 5000) });
+      await syncMemory(config);
+
+      expect(onServer(() => recentEpisodes())[0].summary).toBe('Mac, continued later.');
+      expect(recentEpisodes()[0].summary).toBe('Mac, continued later.');
+    });
   });
 
   it('changes nothing when memory.remote is unset', async () => {

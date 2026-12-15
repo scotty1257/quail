@@ -75,7 +75,13 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   const parsed = parseEpisode(raw);
   if (!parsed) return;
   if (looksSecret(`${parsed.title}\n${parsed.summary}`)) return;
-  const episode: Episode = { sessionId: s.id, mode: s.mode, cwd: s.cwd, at: Date.now(), ...parsed };
+  const episode: Episode = {
+    sessionId: s.id,
+    mode: s.mode,
+    cwd: s.cwd,
+    at: nextEpisodeTime(s.id, Date.now()),
+    ...parsed,
+  };
   storeEpisode(episode);
   return episode;
 }
@@ -95,11 +101,33 @@ function parseEpisode(raw: unknown): Pick<Episode, 'title' | 'summary' | 'topics
   return { title: j.title.trim().slice(0, 120), summary: j.summary.trim().slice(0, 1200), topics: topics.slice(0, 6) };
 }
 
-/** Store an episode, replacing the session's earlier one. Sync (D2) applies remote episodes through here too. */
+/**
+ * The `at` for a summary made now: `now`, but always after the session's stored one. Episodes from the cloud carry the
+ * cloud's clock, so a Mac whose clock runs behind would otherwise write a newer summary that loses to an older one.
+ */
+export function nextEpisodeTime(sessionId: string, now: number): number {
+  const row = getDb().prepare('SELECT at FROM episodes WHERE session_id = ?').get(sessionId) as
+    | { at: number }
+    | undefined;
+  return row ? Math.max(now, row.at + 1) : now;
+}
+
+/**
+ * Store an episode, replacing the session's earlier one, never a later one: sync sends and pulls episodes both ways,
+ * and an old copy coming back must not undo a newer summary made on the other side. Sync applies remote episodes
+ * through here too.
+ */
 export function storeEpisode(e: Episode): void {
   const db = getDb();
   db.exec('SAVEPOINT episode');
   try {
+    const held = db.prepare('SELECT at FROM episodes WHERE session_id = ?').get(e.sessionId) as
+      | { at: number }
+      | undefined;
+    if (held && held.at > e.at) {
+      db.exec('RELEASE episode');
+      return;
+    }
     db.prepare('DELETE FROM episodes WHERE session_id = ?').run(e.sessionId);
     db.prepare('DELETE FROM episodes_fts WHERE session_id = ?').run(e.sessionId);
     db.prepare(
