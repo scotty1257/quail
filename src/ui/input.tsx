@@ -150,6 +150,11 @@ export function TextInput({
   const hiddenBelow = count - listTop.current - visible.length;
   useEffect(() => onSuggesting?.(suggesting), [suggesting, onSuggesting]);
 
+  const acceptsNothing = (c: Completion, k: number, s: string) => {
+    const item = c.items[Math.min(k, c.items.length - 1)];
+    return s.slice(0, c.start) + item.value + s.slice(c.end) === s;
+  };
+
   const accept = (c: Completion, k: number) => {
     const item = c.items[Math.min(k, c.items.length - 1)];
     const s = v.current;
@@ -237,8 +242,17 @@ export function TextInput({
         if (key.upArrow) return setSel((x) => (x - 1 + live.items.length) % live.items.length);
         if (key.downArrow) return setSel((x) => (x + 1) % live.items.length);
         if (key.escape) return setDismissed(true);
-        // Enter on a "@" suggestion picks it; on a slash command it runs what's typed.
-        if (key.return && !key.shift && !key.meta && live.items[0].value.startsWith('@')) return accept(live, sel);
+        // Enter on a "@" suggestion picks it; on a slash command it runs what's typed. A pick that would change
+        // nothing (a folder typed out in full: `@src/`, which gets no trailing space) sends the message instead,
+        // or Enter would reopen the same list for ever.
+        if (
+          key.return &&
+          !key.shift &&
+          !key.meta &&
+          live.items[0].value.startsWith('@') &&
+          !acceptsNothing(live, sel, s)
+        )
+          return accept(live, sel);
       }
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
