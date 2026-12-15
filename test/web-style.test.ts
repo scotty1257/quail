@@ -44,16 +44,18 @@ function token(name: string): Record<Theme, string> {
   return value ? lightDark(value.trim()) : lightDark(neutralTheme.tokens[`--${name}`]);
 }
 
+/** The WCAG relative luminance of a #rrggbb colour: 0 for black, 1 for white. */
+function luminance(hex: string): number {
+  const [r, g, bl] = [1, 3, 5].map((i) => {
+    const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+}
+
 /** WCAG contrast between two #rrggbb colours. */
 function contrast(a: string, b: string): number {
-  const lum = (hex: string) => {
-    const [r, g, bl] = [1, 3, 5].map((i) => {
-      const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-  };
-  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 }
 
@@ -1758,15 +1760,17 @@ describe('the browser stylesheet', () => {
     expect(declared('.suggestion-chips .astryx-button', 'max-width')).toBe('100%');
   });
 
-  it('draws the composer flat everywhere: a box a step up from the page, a hairline border and no shadow', () => {
+  it('draws the composer a step below the page everywhere: a darker fill, a hairline border and a small shadow', () => {
     const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
     const section = stripComments(raw.slice(raw.indexOf('/* == Composer == */'), raw.indexOf('/* == Sign in == */')));
     const rule = section.match(/\.astryx-chat-composer > :has\(\.composer-text\)\s*\{([^}]*)\}/)?.[1] ?? '';
-    // The box is Covey's surface in both themes, read by value so a cool grey can't slip back in.
-    expect(rule).toMatch(/background-color:\s*var\(--color-background-surface\);/);
-    for (const theme of THEMES) expect(token('color-background-surface')[theme]).toBe(COVEY[theme].surface);
+    // The box is darker than the page in both themes, read by value so it can't drift lighter than the body.
+    expect(rule).toMatch(/background-color:\s*var\(--quail-composer-fill\);/);
+    const fill = token('quail-composer-fill');
+    const body = token('color-background-body');
+    for (const theme of THEMES) expect(luminance(fill[theme]), theme).toBeLessThan(luminance(body[theme]));
     expect(rule).toMatch(/border-color:\s*var\(--color-border\)/);
-    expect(rule).toMatch(/box-shadow:\s*none/);
+    expect(rule).toMatch(/box-shadow:\s*var\(--quail-composer-shadow\)/);
     // Astryx draws the border (inside the padding) only for a flat composer.
     const composer = readFileSync(join(ROOT, 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
     const props = composer.slice(composer.indexOf('<ChatComposer'), composer.indexOf('drawer={'));
@@ -1778,7 +1782,7 @@ describe('the browser stylesheet', () => {
     expect(declared(box, 'border-color')).toBe('var(--color-border)');
     // Astryx turns the border accent, adds an inset ring and, from the keyboard, an outline; this rule wins over all
     // three, at rest and focused alike, since Astryx's rules sit in a cascade layer.
-    expect(declared(box, 'box-shadow')).toBe('none');
+    expect(declared(box, 'box-shadow')).toBe('var(--quail-composer-shadow)');
     expect(declared(box, 'outline')).toBe('none');
     expect(CSS).not.toMatch(/:has\(\.composer-text\):focus/);
     // The controls inside the box still ring themselves under the keyboard: the plus, Send and the mic with Astryx's
@@ -3237,6 +3241,28 @@ describe('the 3D viewer pane beside the image viewer', () => {
   });
 });
 
+describe('the composer, sidebar and home layout', () => {
+  it('rounds Send as a square at a field radius, not a circle', () => {
+    expect(declared('.astryx-chat-send-button', '--_button-radius')).toBe('var(--radius-element)');
+    expect(declared('.astryx-chat-send-button', 'border-radius')).toBe('var(--radius-element)');
+  });
+
+  it('frosts the sidebar: the page colour at 98% over a blur, with the app window clear behind it', () => {
+    const glass = CSS.match(/\.astryx-app-shell-sidenav\s*\{([^}]*backdrop-filter[^}]*)\}/)?.[1] ?? '';
+    expect(glass).toMatch(/background-color:\s*color-mix\(in srgb, var\(--color-background-body\) 98%, transparent\)/);
+    expect(glass).toMatch(/backdrop-filter:\s*blur\(/);
+    expect(declared(':where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"]', 'background-color')).toBe(
+      'var(--color-background-body)',
+    );
+  });
+
+  it('stands home 48px off the sidebar: the main area padding and 32px more', () => {
+    expect(declared('.astryx-app-shell:has(.astryx-app-shell-sidenav) .home', 'margin-inline')).toBe(
+      'var(--spacing-8) auto',
+    );
+  });
+});
+
 describe('the side column beside the transcript', () => {
   it('holds its panes as round cards that stand off the transcript and the window edges', () => {
     for (const pane of ['.conversation-side > .view3d', '.conversation-side > .terminal-pane']) {
@@ -3260,8 +3286,16 @@ describe('the side column beside the transcript', () => {
     }
   });
 
-  it('stacks the column under the transcript in a row too narrow for both', () => {
+  it('stacks the column under the transcript in a row too narrow for both, edge to edge as an editor panel', () => {
     expect(declared('.conversation-row.stacked', 'flex-direction')).toBe('column');
+    expect(declared('.conversation-row.stacked > .conversation-side', 'padding')).toBe('0');
+    expect(declared('.conversation-row.stacked > .conversation-side', 'gap')).toBe('0');
+    for (const pane of ['.view3d', '.terminal-pane']) {
+      const stacked = `.conversation-row.stacked > .conversation-side > ${pane}`;
+      expect(declared(stacked, 'border-radius'), pane).toBe('0');
+      expect(declared(stacked, 'border'), pane).toBe('0');
+      expect(declared(stacked, 'border-block-start'), pane).toBe('1px solid var(--color-border)');
+    }
     expect(CSS).not.toContain('with-terminal');
   });
 });

@@ -735,6 +735,26 @@ button.shell-account:focus-visible {
   border-inline-end: 1px solid var(--color-border);
 }
 
+/*
+ * The sidebar is frosted glass: the page's colour at 98%, over a blur of whatever is behind it. In the Quail app that
+ * is the desktop, through the window's sidebar material (electron/windows.ts), so the window's own layers are clear
+ * there and the main area paints the page colour itself; in a browser the sidebar has only the page behind it.
+ */
+.astryx-app-shell-sidenav {
+  background-color: color-mix(in srgb, var(--color-background-body) 98%, transparent);
+  backdrop-filter: blur(var(--spacing-6)) saturate(1.6);
+}
+
+:root[data-title-bar="hidden"],
+:root[data-title-bar="hidden"] body,
+:root[data-title-bar="hidden"] .astryx-app-shell {
+  background-color: transparent;
+}
+
+:where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"] {
+  background-color: var(--color-background-body);
+}
+
 /* Beside the folded rail, in the Quail app, the rows under the rail's header draw the line instead (above). */
 :root[data-title-bar="hidden"] .astryx-app-shell-sidenav:has(.shell-heading > :only-child) {
   border-inline-end: none;
@@ -2394,6 +2414,15 @@ button.row-title:disabled {
   .chirp {
     transition: none;
   }
+}
+
+/*
+ * Beside the sidebar, home stands 48px off its edge (the main area's 16px padding and 32px more) rather than centring
+ * in the main area, so the bird, the greeting and the composer keep one place however wide the window is. On a phone
+ * the sidebar is a top bar and home stays centred.
+ */
+.astryx-app-shell:has(.astryx-app-shell-sidenav) .home {
+  margin-inline: var(--spacing-8) auto;
 }
 
 /* The composer and the error lines above it take the column's full width. */
@@ -4287,21 +4316,28 @@ button.row-title:disabled {
 }
 
 /*
- * The composer's box is flat, in a conversation and on home alike: a hairline in the theme's border colour, no shadow,
- * and Covey's surface colour for the box, in both themes, with the hairline marking its edge. ChatComposer's
- * elevation="none" draws the border inside its padding; this unlayered rule re-colours it, since Astryx paints it the
- * darker control edge. The box has no class of its own, so it is found as the composer's child that holds the
- * message box.
+ * The composer's box sits a step below the page, in a conversation and on home alike: a fill darker than the page
+ * (--quail-composer-fill), a hairline in the theme's border colour and a small drop shadow that lifts it off the page.
+ * ChatComposer's elevation="none" draws the border inside its padding; this unlayered rule re-colours it, since Astryx
+ * paints it the darker control edge. The box has no class of its own, so it is found as the composer's child that
+ * holds the message box.
  *
  * Focus leaves the box as it is: the caret in it says where typing goes, and a ring round the whole composer said it
  * again, louder, every time the page opened. So the rule also wins over Astryx's accent border, inset ring and
- * keyboard outline on focus. The plus, the mic, Send and the chips inside the box still ring themselves.
+ * keyboard outline on focus, keeping the same shadow. The plus, the mic, Send and the chips inside the box still ring
+ * themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--color-border);
   outline: none;
-  background-color: var(--color-background-surface);
-  box-shadow: none;
+  background-color: var(--quail-composer-fill);
+  box-shadow: var(--quail-composer-shadow);
+}
+
+/* Send is a rounded square, at a field's radius, rather than Astryx's circle. */
+.astryx-chat-send-button {
+  --_button-radius: var(--radius-element);
+  border-radius: var(--radius-element);
 }
 
 /*
@@ -5647,5 +5683,17 @@ button.talk-speaking:focus-visible {
 
 .conversation-row.stacked > .conversation-side {
   flex: 1 1 0;
-  padding: 0 var(--spacing-3) var(--spacing-3);
+  gap: 0;
+  padding: 0;
+}
+
+/*
+ * Under the transcript the panes fill the chat area edge to edge, as an editor's panel does: no inset, no rounding,
+ * and only a hairline along the top to part them from the transcript and from each other.
+ */
+.conversation-row.stacked > .conversation-side > .view3d,
+.conversation-row.stacked > .conversation-side > .terminal-pane {
+  border: 0;
+  border-block-start: 1px solid var(--color-border);
+  border-radius: 0;
 }

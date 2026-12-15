@@ -1049,10 +1049,16 @@ describe('menuTemplate', () => {
 });
 
 describe('titleBarFor', () => {
-  it("hides an app window's title bar, puts its buttons on the page's top row and tells the page", () => {
+  it("hides an app window's title bar, puts its buttons on the page's top row, frosts what is behind and tells the page", () => {
     for (const path of ['/', '/c/abc', '/settings']) {
       expect(titleBarFor(parseRoute(path))).toEqual({
-        window: { titleBarStyle: 'hidden', trafficLightPosition: WINDOW_BUTTONS },
+        window: {
+          titleBarStyle: 'hidden',
+          trafficLightPosition: WINDOW_BUTTONS,
+          vibrancy: 'sidebar',
+          visualEffectState: 'followWindow',
+          backgroundColor: '#00000000',
+        },
         args: [HIDDEN_TITLE_BAR_ARG],
       });
     }

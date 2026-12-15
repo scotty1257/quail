@@ -13,7 +13,10 @@ export const WINDOW_BUTTONS = { x: 20, y: 25 };
 
 /** A window's title bar: its options, and the arguments that tell its pages about it. */
 export interface TitleBar {
-  window: Pick<BrowserWindowConstructorOptions, 'titleBarStyle' | 'trafficLightPosition'>;
+  window: Pick<
+    BrowserWindowConstructorOptions,
+    'titleBarStyle' | 'trafficLightPosition' | 'vibrancy' | 'visualEffectState' | 'backgroundColor'
+  >;
   /** webPreferences.additionalArguments, which the preload reads into DesktopBridge.titleBarHidden. */
   args: string[];
 }
@@ -23,11 +26,21 @@ export interface TitleBar {
  * runs to the top edge, its top row moves the window, and the window's buttons sit on that row. A document window
  * keeps the standard bar, which carries the file's icon (⌘-click it for the folders above). A window keeps the bar it
  * opened with whatever page it later shows, since macOS can't change it.
+ *
+ * An app window is also frosted glass under the page (macOS's sidebar material, kept on when the window is in the
+ * background), with a clear background so the material shows: app.css paints the main area solid and the sidebar at
+ * 98%, so what is behind the window tints the sidebar and nothing else.
  */
 export function titleBarFor(route: Route): TitleBar {
   if (route.page === 'document') return { window: {}, args: [] };
   return {
-    window: { titleBarStyle: 'hidden', trafficLightPosition: WINDOW_BUTTONS },
+    window: {
+      titleBarStyle: 'hidden',
+      trafficLightPosition: WINDOW_BUTTONS,
+      vibrancy: 'sidebar',
+      visualEffectState: 'followWindow',
+      backgroundColor: '#00000000',
+    },
     args: [HIDDEN_TITLE_BAR_ARG],
   };
 }

@@ -132,6 +132,15 @@
   --quail-popover-shadow: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28));
 
   /*
+   * The composer's box: a step darker than the page (the body colour) in both themes, and a small shadow under it,
+   * deeper in dark, where a light one disappears.
+   */
+  --quail-composer-fill: light-dark(#dcd8d1, #12100e);
+  --quail-composer-shadow:
+    0 1px 2px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.3)),
+    0 2px 8px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.35));
+
+  /*
    * Covey's motion: controls move smoothly on the soft ease or Astryx's own curves (stepped, they read as dropped
    * frames); only the pixel art (the birds, the egg, the hatch) moves in whole steps, so no frame blurs its pixels.
    * Under Reduce Motion nothing moves. A glide takes --quail-glide, a control's quick move --quail-snap, a fade out
