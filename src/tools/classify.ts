@@ -734,7 +734,9 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
       ? 'changes folder, so quail cannot follow the paths after it (cd into the project is fine)'
       : undefined) ??
-    (line.opaque ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
+    // opaqueOther, not opaque: a quiet redirect (`2>&1`) hides nothing, so the word `eval` or `cd` in `npm run eval 2>&1`
+    // is only a word (#271).
+    (line.opaqueOther ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
   if (danger) return { safe: false, danger };
   // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
   // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).
