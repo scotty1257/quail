@@ -11,7 +11,8 @@ export interface ApiOptions {
   origin: string;
   /**
    * Runs the part of a request that touches the database. The server runs it in place; the sync tests run it against
-   * the cloud's own database file in the same process (withDatabase). It is called once per request, after the body.
+   * the cloud's own database file in the same process (withDatabase). It is called to check who is asking, before the
+   * body is read, and again for the route itself, after it.
    */
   inDb?: <T>(fn: () => T) => T;
   /** The tests move the clock. */
@@ -77,10 +78,13 @@ interface DeviceLink {
 
 const links = new Map<string, DeviceLink>();
 
+/** The POSTs anyone may send: the first and last steps of a device link, from a command line with no token yet. */
+const OPEN_POSTS = new Set(['/api/device/start', '/api/device/poll']);
+
 /**
  * Serves /api/*: the memory the Mac syncs with (events, episodes, profile) and the device link that gives the Mac its
  * token. True when the request was an /api route and has been answered. Memory routes need a device bearer token or a
- * session cookie; a POST carrying a cookie must also come from the page's own origin. Every refusal is a status and
+ * session cookie, asked for before the body is read; a POST carrying a cookie must also come from the page's own origin. Every refusal is a status and
  * a sentence; a malformed body is refused whole, never applied in part.
  */
 export async function handleApi(req: IncomingMessage, res: ServerResponse, o: ApiOptions): Promise<boolean> {
@@ -89,10 +93,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, o: Ap
   if (req.method !== 'GET' && req.method !== 'POST') return answer(res, 405, { error: 'Use GET or POST.' });
   if (req.method === 'POST' && crossSite(req, o))
     return answer(res, 403, { error: 'This request came from another site.' });
+  const inDb = o.inDb ?? ((fn) => fn());
+  // Refused before the body is read, so nobody can make the server take in a push it will only turn away.
+  const open = req.method === 'POST' && OPEN_POSTS.has(path);
+  if (!open && !inDb(() => principalOf(req, o))) return notSignedIn(res);
   const body = req.method === 'POST' ? await readJson(req, MAX_BODY_BYTES) : {};
   if (body === undefined) return answer(res, 400, { error: 'The request body is not JSON, or is too big.' });
   const query = new URL(req.url ?? '/', 'http://quail').searchParams;
-  const inDb = o.inDb ?? ((fn) => fn());
   return inDb(() => route(req, res, o, path, body, query));
 }
 
@@ -108,7 +115,8 @@ function route(
   // The device link's first and last steps come from a command line that has no token yet.
   if (path === '/api/device/start' && req.method === 'POST') return startLink(res, o, body, now);
   if (path === '/api/device/poll' && req.method === 'POST') return pollLink(res, body, now);
-  if (!principalOf(req, o)) return answer(res, 401, { error: 'Not signed in. Run quail remote login again.' });
+  // Asked again: the sign-in may have been ended while the body was arriving.
+  if (!principalOf(req, o)) return notSignedIn(res);
   const route = `${req.method} ${path}`;
   switch (route) {
     case 'GET /api/memory/events':
@@ -135,6 +143,10 @@ function route(
     default:
       return answer(res, 404, { error: 'No such route.' });
   }
+}
+
+function notSignedIn(res: ServerResponse): true {
+  return answer(res, 401, { error: 'Not signed in. Run quail remote login again.' });
 }
 
 /** Events after the caller's cursor, in the server's order, and the cursor to ask from next. */

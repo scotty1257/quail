@@ -304,17 +304,24 @@ function addressOf(req: IncomingMessage, o: AuthOptions): string {
   return o.addressOf?.(req) ?? req.socket.remoteAddress ?? 'unknown';
 }
 
-/** The body as a JSON object, or undefined when it is too big, not JSON, or not an object. An empty body is {}. */
+/**
+ * The body as a JSON object, or undefined when it is too big, cut off before its end (the client went away), not
+ * JSON, or not an object. An empty body is {}. It never rejects.
+ */
 export async function readJson(
   req: IncomingMessage,
   maxBytes = MAX_BODY_BYTES,
 ): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > maxBytes) return undefined;
-    chunks.push(chunk as Buffer);
+  try {
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > maxBytes) return undefined;
+      chunks.push(chunk as Buffer);
+    }
+  } catch {
+    return undefined;
   }
   const text = Buffer.concat(chunks).toString('utf8');
   if (text.trim() === '') return {};

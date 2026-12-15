@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect as tcpConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -337,6 +337,102 @@ describe('quail web', () => {
     const res = await get(check?.[1] ?? '', { host: '10.0.0.5:8080' });
     expect(res.status).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ ok: true });
+  });
+});
+
+describe('a request that fails ends only itself', () => {
+  /** What would have stopped a real `quail web`: Node exits on either unless something handles it. */
+  let fatal: unknown[] = [];
+  const record = (e: unknown) => fatal.push(e);
+  beforeEach(() => {
+    fatal = [];
+    process.on('unhandledRejection', record);
+    process.on('uncaughtException', record);
+  });
+  afterEach(() => {
+    process.off('unhandledRejection', record);
+    process.off('uncaughtException', record);
+  });
+
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  /** The head of a POST that promises 100 bytes of body; the test decides how many of them arrive. */
+  function postHead(path: string, headers: Record<string, string>): string {
+    const lines = Object.entries({ Host: 'quail.example', ...headers, 'Content-Length': '100' });
+    return `POST ${path} HTTP/1.1\r\n${lines.map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`;
+  }
+
+  /** Makes every database read and write throw, as a full or damaged volume would. */
+  function breakDatabase() {
+    vi.stubEnv('QUAIL_DB', root);
+    store.closeDb();
+  }
+
+  it.each([
+    ['/auth/login/options', (): Record<string, string> => ({ Origin: ORIGIN })],
+    ['/api/device/start', (): Record<string, string> => ({})],
+    ['/api/device/poll', (): Record<string, string> => ({})],
+    ['/api/memory/events', (): Record<string, string> => ({ Origin: ORIGIN, Cookie: signedInCookie() })],
+  ])('a body cut off part way through %s leaves the server running', async (path, headers) => {
+    const socket = tcpConnect(port, '127.0.0.1');
+    await new Promise<void>((ok) => socket.on('connect', () => ok()));
+    socket.write(`${postHead(path, headers())}{`);
+    await settle();
+    socket.destroy();
+    await settle();
+    expect(fatal).toEqual([]);
+    expect((await get('/healthz')).status).toBe(200);
+  });
+
+  it.each(['/api/memory/events', '/api/memory/episodes', '/api/device/approve'])(
+    'refuses a POST to %s from nobody without waiting for its body',
+    async (path) => {
+      const socket = tcpConnect(port, '127.0.0.1');
+      await new Promise<void>((ok) => socket.on('connect', () => ok()));
+      let reply = '';
+      socket.on('data', (c) => (reply += c));
+      socket.write(postHead(path, {}));
+      await waitFor(() => (reply ? true : undefined), 'a reply before the body');
+      expect(reply).toMatch(/^HTTP\/1\.1 401 /);
+      socket.destroy();
+    },
+  );
+
+  it.each(['/auth/devices', '/api/memory/events', '/tiles/3/1/1.png'])(
+    'answers 500 when handling %s throws, and keeps serving',
+    async (path) => {
+      const cookie = signedInCookie();
+      breakDatabase();
+      expect((await get(path, { cookie })).status).toBe(500);
+      expect(fatal).toEqual([]);
+      expect((await get('/healthz')).status).toBe(200);
+    },
+  );
+
+  it('refuses an upgrade whose sign-in cannot be checked, and keeps serving', async () => {
+    const cookie = signedInCookie();
+    breakDatabase();
+    await expect(connect({ origin: ORIGIN, cookie })).rejects.toThrow('401');
+    expect(fatal).toEqual([]);
+    expect((await get('/healthz')).status).toBe(200);
+  });
+
+  it('closes an open socket whose sign-in can no longer be checked, and keeps serving', async () => {
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    ws.send(hello);
+    breakDatabase();
+    ws.send(JSON.stringify({ kind: 'request', requestId: 'x', method: 'session.live', params: {} }));
+    expect(await closed).toBe(1008);
+    expect(fatal).toEqual([]);
+  });
+
+  it('cuts off a file it cannot read, and keeps serving', async () => {
+    chmodSync(join(staticDir, 'assets', 'app.js'), 0o000);
+    await expect(get('/assets/app.js')).rejects.toThrow();
+    await settle();
+    expect(fatal).toEqual([]);
+    expect((await get('/healthz')).status).toBe(200);
   });
 });
 

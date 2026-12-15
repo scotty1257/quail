@@ -1,6 +1,6 @@
 import { createReadStream, realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { Duplex } from 'node:stream';
+import { type Duplex, pipeline } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { Config } from '../config';
 import type { SessionHub } from '../desktop/hub';
@@ -35,7 +35,8 @@ const HEALTH_CHECK_PATH = '/healthz';
 /**
  * `quail web`'s HTTP server: the browser client's files, passkey sign-in, and the protocol over a WebSocket at /ws
  * for a signed-in browser. It fails closed at every step: a request for another Host name, an upgrade from another
- * Origin or without a session, and a static path that could leave staticDir are all refused.
+ * Origin or without a session, and a static path that could leave staticDir are all refused. A request that fails ends
+ * only itself: nothing thrown while serving one reaches Node, which would stop every conversation with the process.
  */
 export async function startWebServer(_config: Config, o: WebOptions): Promise<Server> {
   const url = new URL(o.origin);
@@ -55,13 +56,15 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
 
   const server = createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
-    void route(req, res, { host: url.host, auth, staticRoot, tiles });
+    route(req, res, { host: url.host, auth, staticRoot, tiles }).catch((e) => abandon(res, e));
   });
   server.on('upgrade', (req, socket, head) => {
+    // Node leaves an upgraded socket without an error listener, so a reset during a refusal would end the process.
+    socket.on('error', () => socket.destroy());
     const refusal = upgradeRefusal(req, url, auth);
     if (refusal) return refuseUpgrade(socket, refusal);
     // The sign-in is checked again while the socket is open: signing a device out, or its session expiring, ends it.
-    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub, () => !!passkeyPrincipal(req, auth)));
+    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub, () => signedIn(req, auth)));
   });
   server.on('close', () => wss.close());
   return new Promise((ok, fail) => {
@@ -92,13 +95,22 @@ async function route(req: IncomingMessage, res: ServerResponse, { host, auth, st
   serveStatic(req, res, path, staticRoot);
 }
 
+/** The answer to a request whose handling threw: a 500, or the connection closed if an answer had already begun. */
+function abandon(res: ServerResponse, error: unknown) {
+  console.error(`quail web: a request failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (res.headersSent) res.destroy();
+  else json(res, 500, { error: 'The server could not finish that. Try again, and check the server log.' });
+}
+
 /** Streams the file `resolveStatic` picks for the path, or answers with why there is none. */
 function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string, staticRoot: string) {
   const target = resolveStatic(staticRoot, rawPath);
   if (!target.ok) return json(res, target.status, { error: target.error });
   res.writeHead(200, { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(target.file).pipe(res);
+  // pipeline, not pipe: a file that can't be read (gone since it was resolved) cuts off this response, where pipe
+  // leaves the stream's error uncaught. It also closes the file when the browser goes away. Nothing is left to do.
+  pipeline(createReadStream(target.file), res, () => {});
 }
 
 /**
@@ -131,8 +143,20 @@ function upgradeRefusal(
   if ((req.url ?? '').split('?')[0] !== '/ws') return { status: 404, text: 'Not Found' };
   if (req.headers.host?.toLowerCase() !== url.host) return { status: 403, text: 'Forbidden' };
   if (req.headers.origin !== url.origin) return { status: 403, text: 'Forbidden' };
-  if (!passkeyPrincipal(req, auth)) return { status: 401, text: 'Unauthorized' };
+  if (!signedIn(req, auth)) return { status: 401, text: 'Unauthorized' };
   return undefined;
+}
+
+/**
+ * Whether the request behind a socket is still signed in. The upgrade and the socket's rechecks run in listeners and
+ * timers, where a throw would end the process, so a sign-in that can't be read (a database error) counts as none.
+ */
+function signedIn(req: IncomingMessage, auth: AuthOptions): boolean {
+  try {
+    return !!passkeyPrincipal(req, auth);
+  } catch {
+    return false;
+  }
 }
 
 function refuseUpgrade(socket: Duplex, refusal: { status: number; text: string }) {
