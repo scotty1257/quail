@@ -139,6 +139,11 @@
   --quail-composer-shadow:
     0 1px 2px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.3)),
     0 2px 8px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.35));
+  /* On home the box stands further off the page: less round, and a wider, softer shadow under it. */
+  --quail-composer-radius: 0.875rem;
+  --quail-composer-lift:
+    0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3)),
+    0 12px 32px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.45));
 
   /*
    * Covey's motion: controls move smoothly on the soft ease or Astryx's own curves (stepped, they read as dropped
@@ -265,8 +270,8 @@
   --quail-heading-leading: 1.3;
   --quail-tracking-heading: -0.012em;
   --quail-tracking-display: -0.02em;
-  /* Covey's Literata sizes: the greeting at 34px and page titles at 28px, each on a 1.2 line. */
-  --quail-greeting-size: 2.125rem;
+  /* The greeting at 30px in the interface face, and page titles at 28px in Literata, each on a 1.2 line. */
+  --quail-greeting-size: 1.875rem;
   --quail-title-size: 1.75rem;
   --quail-display-leading: 1.2;
   --quail-tracking-title: -0.015em;

@@ -861,12 +861,11 @@ button.shell-account:focus-visible {
 }
 
 /*
- * A page's title is set in the display serif, Literata, like the home greeting: the two places a page introduces
- * itself. Large type tracks tighter. Section headings and a reply's own headings stay in the interface face.
+ * A page's title is set in the display serif, Literata. Large type tracks tighter. Section headings, a reply's own
+ * headings and home's greeting (below) stay in the interface face.
  */
 .page-head h1,
-.sign-in h1,
-.home-greeting {
+.sign-in h1 {
   font-family: var(--font-family-display);
   font-optical-sizing: auto;
   letter-spacing: var(--quail-tracking-display);
@@ -2211,6 +2210,8 @@ button.row-title:disabled {
  * can centre, and grows past it in a short window, where the main area scrolls instead of clipping the top.
  */
 .home {
+  /* Where the composer's words start inside its box: the bird and the greeting line up with them. */
+  --quail-home-inset: var(--spacing-4);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -2226,11 +2227,15 @@ button.row-title:disabled {
 }
 
 /*
- * The greeting: large type in the primary colour, under the bird. It is a sentence, not a label, so it takes the
- * display weight at the full display size; medium read as shouting at this width.
+ * The greeting: large type in the primary colour, under the bird. It is set in the interface face, as a start
+ * screen's prompt is, rather than the titles' serif, at the display weight and tracked tight; medium read as shouting
+ * at this width. It starts where the composer's words do (--quail-home-inset), so the two read as one column.
  */
 .home-greeting {
   margin: 0;
+  padding-inline-start: var(--quail-home-inset);
+  font-family: var(--font-family-interface);
+  letter-spacing: var(--quail-tracking-display);
   font-size: var(--quail-greeting-size);
   line-height: var(--quail-display-leading);
   font-weight: var(--quail-weight-display);
@@ -2247,6 +2252,16 @@ button.row-title:disabled {
 .home-bird {
   position: relative;
   display: flex;
+  /* A margin, not padding: the box stays the bird's own size, which the bubble is placed from. */
+  margin-inline-start: var(--quail-home-inset);
+}
+
+/*
+ * A small mark over the greeting rather than a figure: 2px an art pixel, so 80 by 64. It is set on the drawing, which
+ * carries the large size's own --quail-pixel.
+ */
+.home-bird .quail-lg {
+  --quail-pixel: var(--spacing-0-5);
 }
 
 .home-bird-button {
@@ -2417,12 +2432,12 @@ button.row-title:disabled {
 }
 
 /*
- * Beside the sidebar, home stands 48px off its edge (the main area's 16px padding and 32px more) rather than centring
- * in the main area, so the bird, the greeting and the composer keep one place however wide the window is. On a phone
- * the sidebar is a top bar and home stays centred.
+ * Beside the sidebar, home stays centred but never comes closer than 48px to the sidebar's edge (the main area's 16px
+ * padding and 32px more): in a narrow window the column gives up width instead. On a phone the sidebar is a top bar
+ * and the column keeps the main area's own padding.
  */
 .astryx-app-shell:has(.astryx-app-shell-sidenav) .home {
-  margin-inline: var(--spacing-8) auto;
+  max-width: min(var(--quail-page-width), 100% - var(--spacing-8) * 2);
 }
 
 /* The composer and the error lines above it take the column's full width. */
@@ -4475,6 +4490,25 @@ button.row-title:disabled {
 .composer-pick:has(> [data-astryx-focus-owner]:focus-visible) {
   outline: none;
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+/*
+ * On home the box is the page's one thing to do, so it stands further off the page, as a start screen's box does:
+ * less round, a wider and softer shadow, more room inside and its words a size up. Its choices (Mode, Project, Model)
+ * are bare words with a chevron rather than filled chips, and take a fill only under the pointer.
+ */
+.home .astryx-chat-composer > :has(.composer-text) {
+  border-radius: var(--quail-composer-radius);
+  box-shadow: var(--quail-composer-lift);
+}
+
+.home .composer-text {
+  font-size: var(--font-size-lg);
+}
+
+.home .composer-pick:not(:hover) {
+  background-color: transparent;
+  color: var(--color-text-secondary);
 }
 
 /*

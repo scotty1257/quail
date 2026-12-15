@@ -1463,7 +1463,7 @@ describe('the browser stylesheet', () => {
       const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-literata.txt'), 'utf8');
       expect(licence).toMatch(/^Copyright 2017 The Literata Project Authors/);
       // The display rules let the optical-size axis follow the font size.
-      expect(rule('.home-greeting')).toContain('font-optical-sizing: auto');
+      expect(rule('.page-head h1')).toContain('font-optical-sizing: auto');
     });
 
     it('lightens the page: nothing heavier than 500 but the send arrow', () => {
@@ -1485,9 +1485,9 @@ describe('the browser stylesheet', () => {
       expect(rule('.md h4')).toContain('font-weight: var(--quail-weight-title)');
     });
 
-    it("sets the greeting at 34px and page titles at 28px, on a 1.2 line, tracked as Covey's type table says", () => {
+    it("sets the greeting at 30px and page titles at 28px, on a 1.2 line, tracked as Covey's type table says", () => {
       const px = (name: string) => Number.parseFloat(raw(name)) * 16;
-      expect(px('quail-greeting-size')).toBe(34);
+      expect(px('quail-greeting-size')).toBe(30);
       expect(px('quail-title-size')).toBe(28);
       expect(raw('quail-display-leading')).toBe('1.2');
       expect(raw('quail-tracking-display')).toBe('-0.02em');
@@ -1638,13 +1638,12 @@ describe('the browser stylesheet', () => {
       expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
     });
 
-    it('keeps the display serif to the greeting, titles, brand, section headings and answers, never a heading in one', () => {
+    it('keeps the display serif to titles, brand, section headings and answers, never a heading in one', () => {
       const users = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
         .filter((m) => m[2].includes('var(--font-family-display)'))
         .flatMap((m) => m[1].split(',').map((s) => s.trim()));
       expect(users.sort()).toEqual(
         [
-          '.home-greeting',
           '.page-head h1',
           '.sign-in h1',
           '.shell-title',
@@ -3256,10 +3255,28 @@ describe('the composer, sidebar and home layout', () => {
     );
   });
 
-  it('stands home 48px off the sidebar: the main area padding and 32px more', () => {
-    expect(declared('.astryx-app-shell:has(.astryx-app-shell-sidenav) .home', 'margin-inline')).toBe(
-      'var(--spacing-8) auto',
+  it('centres home, but never closer than 48px to the sidebar: the main area padding and 32px more', () => {
+    expect(declared('.astryx-app-shell:has(.astryx-app-shell-sidenav) .home', 'max-width')).toBe(
+      'min(var(--quail-page-width), 100% - var(--spacing-8) * 2)',
     );
+    expect(declared('.home', 'margin-inline')).toBe('auto');
+  });
+
+  it("sets home's greeting in the interface face, lined up with the composer's words, over a small bird", () => {
+    expect(declared('.home-greeting', 'font-family')).toBe('var(--font-family-interface)');
+    expect(declared('.home-greeting', 'padding-inline-start')).toBe('var(--quail-home-inset)');
+    // A margin, so the bird's box stays its own size for the bubble.
+    expect(declared('.home-bird', 'margin-inline-start')).toBe('var(--quail-home-inset)');
+    expect(declared('.home-bird', 'padding-inline-start')).toBeUndefined();
+    expect(declared('.home-bird .quail-lg', '--quail-pixel')).toBe('var(--spacing-0-5)');
+  });
+
+  it("stands home's composer off the page: less round, a softer wider shadow, a size up, and bare choices", () => {
+    const box = '.home .astryx-chat-composer > :has(.composer-text)';
+    expect(declared(box, 'border-radius')).toBe('var(--quail-composer-radius)');
+    expect(declared(box, 'box-shadow')).toBe('var(--quail-composer-lift)');
+    expect(declared('.home .composer-text', 'font-size')).toBe('var(--font-size-lg)');
+    expect(declared('.home .composer-pick:not(:hover)', 'background-color')).toBe('transparent');
   });
 });
 
