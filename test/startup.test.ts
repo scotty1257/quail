@@ -250,12 +250,12 @@ describe('switchMode', () => {
     expect(code.conversation.view.pinned.task).toBe('build a site');
 
     code.plan = [{ text: 'write index.html', status: 'pending' }] as typeof code.plan;
-    const cps = {} as NonNullable<typeof code.checkpoints>;
-    code.checkpoints = cps;
+    const cps = { checkpointing: true } as typeof code.history;
+    code.history = cps;
     const chat = switchMode(code, 'chat');
     expect(chat.plan).toEqual([]); // chat has no plan tool to update it with
     const back = switchMode(chat, 'code');
-    expect(back.checkpoints).toBe(cps); // /rewind still reaches the turns taken before the switch
+    expect(back.history).toBe(cps); // /rewind still reaches the turns taken before the switch
     expect(back.conversation.view.summary).toBe('earlier work');
     // The sessions left behind can no longer change the conversation.
     expect(() => code.conversation.apply({ kind: 'append', messages: [] })).toThrow(/handed over/);

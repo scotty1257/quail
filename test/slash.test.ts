@@ -528,11 +528,11 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
     const cutTo = vi.fn();
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
-    const checkpoints = { list: [cp], idle: async () => {}, planRestore, restore };
+    const history = { checkpointing: true, checkpoints: async () => [cp], planRestore, restore };
     const indexAt = vi.fn(() => index);
     // A conversation whose position lookup the test answers.
     const conversation = { view: { ...Conversation.load().view, indexAt } };
-    const host = fakeHost({}, { checkpoints, conversation, cutTo, save: vi.fn() } as never);
+    const host = fakeHost({}, { history, conversation, cutTo, save: vi.fn() } as never);
     return { host, cp, restore, cutTo };
   }
 

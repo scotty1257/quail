@@ -361,17 +361,18 @@ describe('revising a conversation', () => {
     /** A session whose second turn changed a.txt, bracketed as the session brackets a tool call. */
     async function edited() {
       const s = session([user('one'), said('1')], { checkpoints: true });
-      const cps = s.checkpoints!;
+      const cps = s.history;
       writeFileSync(join(s.cwd, 'a.txt'), 'a0\n');
-      const cp = (await cps.snapshot('two', s.conversation.view.position()))!;
+      await cps.startTurn('two', s.conversation.view.position());
+      const cp = (await cps.checkpoints()).at(-1)!;
       s.conversation.apply({
         kind: 'append',
         messages: [user('two'), called('edit_file', { path: 'a.txt' }), result('edit_file'), said('2')],
       });
-      const mark = await cps.beginTool();
+      const endCall = await cps.begin({ name: 'edit_file', risk: 'write', path: join(s.cwd, 'a.txt') });
       writeFileSync(join(s.cwd, 'a.txt'), 'a1\n');
-      await cps.endTool(mark);
-      await cps.settle();
+      await endCall();
+      await cps.endTurn();
       return { s, cps, cp };
     }
 
@@ -384,7 +385,7 @@ describe('revising a conversation', () => {
         'ok',
       );
       expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('a1\n');
-      expect(cps.list).toEqual([cp]);
+      expect(await cps.checkpoints()).toEqual([cp]);
       expect(cp.messageCount).toBe(2);
       // /rewind to the kept checkpoint: the file goes back and the conversation stays cut where it is.
       const picked = commandHost(s, { pick: vi.fn(async () => cp.sha) });
@@ -453,9 +454,9 @@ describe('revising a conversation', () => {
     it('says nothing about files when a deleted turn left them as they were', async () => {
       const s = session([user('one'), said('1')], { checkpoints: true });
       writeFileSync(join(s.cwd, 'a.txt'), 'a0\n');
-      await s.checkpoints!.snapshot('two', s.conversation.view.position());
+      await s.history.startTurn('two', s.conversation.view.position());
       s.conversation.apply({ kind: 'append', messages: [user('two'), said('2')] });
-      await s.checkpoints!.settle();
+      await s.history.endTurn();
       const host = commandHost(s);
       await reviseConversation(host, { action: 'delete', turn: 2 });
       expect(host.notice).toHaveBeenCalledWith('Deleted message 2.', 'ok');

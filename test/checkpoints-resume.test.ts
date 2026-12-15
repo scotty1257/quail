@@ -12,12 +12,12 @@ describe('checkpoints after /resume (#42)', () => {
     const cwd = tempDir('resume-cp');
     writeFileSync(join(cwd, 'a.txt'), 'a0\n');
     const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
-    const cps = first.checkpoints!;
-    await cps.snapshot('first turn', 0);
-    const mark = await cps.beginTool();
+    const history = first.history;
+    await history.startTurn('first turn', 0);
+    const endCall = await history.begin({ name: 'run_command', risk: 'exec' });
     writeFileSync(join(cwd, 'a.txt'), 'a1\n');
-    await cps.endTool(mark);
-    await cps.settle();
+    await endCall();
+    await history.endTurn();
     first.conversation.apply({
       kind: 'append',
       messages: [
@@ -29,10 +29,9 @@ describe('checkpoints after /resume (#42)', () => {
 
     writeFileSync(join(cwd, 'a.txt'), 'edited after the session ended\n');
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
-    const again = resumed.checkpoints!;
-    await again.idle();
-    expect(again.list.map((c) => c.label)).toEqual(['first turn']);
-    const plan = await again.planRestore(again.list[0]);
+    const again = await resumed.history.checkpoints();
+    expect(again.map((c) => c.label)).toEqual(['first turn']);
+    const plan = await resumed.history.planRestore(again[0]);
     expect(plan.conflicts).toEqual(['a.txt']);
   });
 
@@ -40,12 +39,11 @@ describe('checkpoints after /resume (#42)', () => {
     const cwd = tempDir('resume-cp-gone');
     writeFileSync(join(cwd, 'a.txt'), 'a0\n');
     const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
-    await first.checkpoints!.snapshot('real', 0);
-    first.checkpoints!.list.push({ sha: 'f'.repeat(40), label: 'gone', messageCount: 2, time: Date.now() });
+    await first.history.startTurn('real', 0);
+    first.history.saved?.push({ sha: 'f'.repeat(40), label: 'gone', messageCount: 2, time: Date.now() });
     first.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'x' }] });
     first.save();
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
-    await resumed.checkpoints!.idle();
-    expect(resumed.checkpoints!.list.map((c) => c.label)).toEqual(['real']);
+    expect((await resumed.history.checkpoints()).map((c) => c.label)).toEqual(['real']);
   });
 });

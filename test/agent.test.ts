@@ -315,8 +315,8 @@ describe('agent loop', () => {
     s.auto = true;
     await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v2');
-    const cp = s.checkpoints!.list[0];
-    const { changed } = await s.checkpoints!.restore(cp);
+    const cp = (await s.history.checkpoints())[0];
+    const { changed } = await s.history.restore(cp);
     expect(changed.length).toBe(2);
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v1');
     expect(() => readFileSync(join(s.cwd, 'new.txt'))).toThrow();
@@ -329,8 +329,8 @@ describe('agent loop', () => {
     fake.script = [call('write_file', { path: 'local.cfg', content: 'v2' }), { content: 'ok' }];
     s.auto = true;
     await collect(s.run('change it', { signal: new AbortController().signal, approve: async () => 'yes' }));
-    await s.checkpoints!.settle();
-    await s.checkpoints!.restore(s.checkpoints!.list[0]);
+    await s.history.endTurn();
+    await s.history.restore((await s.history.checkpoints())[0]);
     expect(readFileSync(join(s.cwd, 'local.cfg'), 'utf8')).toBe('v1');
   });
 
@@ -344,8 +344,8 @@ describe('agent loop', () => {
     ];
     s.auto = true;
     await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
-    await s.checkpoints!.settle();
-    const plan = await s.checkpoints!.planRestore(s.checkpoints!.list[0]);
+    await s.history.endTurn();
+    const plan = await s.history.planRestore((await s.history.checkpoints())[0]);
     expect(plan.changed.length).toBe(2);
     expect(plan.conflicts).toEqual([]);
   });
@@ -365,8 +365,8 @@ describe('agent loop', () => {
     expect(existsSync(join(s.cwd, 'x.txt'))).toBe(true);
     stop.abort();
     await expect(running).rejects.toThrow('Interrupted'); // the subagent's aborted request travels up the task call
-    await s.checkpoints!.idle(); // the turn settled its checkpoint itself; a second settle would record the whole disk
-    const plan = await s.checkpoints!.planRestore(s.checkpoints!.list[0]);
+    await s.history.checkpoints(); // the turn settled its checkpoint itself; a second settle would record the whole disk
+    const plan = await s.history.planRestore((await s.history.checkpoints())[0]);
     expect(plan.changed.map((line) => line.split('\t').at(-1))).toEqual(['x.txt']);
     expect(plan.conflicts).toEqual([]);
   });

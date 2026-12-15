@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage } from '../attachments';
-import type { Checkpoints } from '../checkpoints';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
 import {
@@ -70,6 +69,7 @@ import { callTaint, EgressGuard, egressReason, outputTaint, UNKNOWN_COMPACTED } 
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
+import { type FileHistory, openFileHistory } from './filehistory';
 import {
   announcesNextStep,
   browserTools,
@@ -142,10 +142,13 @@ export interface SessionInit {
    * absent for a new conversation.
    */
   compacted?: CompactedCount | null;
-  /** The position the newest saved checkpoint recorded, which tells whether an old save's positions hold (load). */
-  newestCheckpointCount?: number;
   /** A live conversation another Session handed over (a mode switch); the saved fields above are then not read. */
   conversation?: Conversation;
+  /**
+   * The conversation's file history (filehistory.ts): one with checkpoints (createSession), the one a mode switch
+   * hands over, or a subagent's forwarding one. Without it the session keeps /undo and takes no checkpoints.
+   */
+  history?: FileHistory;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -240,7 +243,11 @@ export class Session {
   grounding: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
   escalateAfter: number;
-  checkpoints?: Checkpoints;
+  /**
+   * The conversation's file history: the checkpoint before each turn, what each tool call changed, and /undo. It sits
+   * beside `conversation` and is handed over with it on a mode switch; /clear keeps it (see FileHistory).
+   */
+  history: FileHistory;
   /** Plan mode: read-only investigation that ends with a plan for the user to approve. */
   planMode = false;
   /** The current task plan (plan tool / approved plan), re-shown to the model every step. */
@@ -291,6 +298,7 @@ export class Session {
     this.mode = o.mode;
     this.cwd = o.cwd;
     this.model = routeModel(o.config, o.model);
+    this.history = o.history ?? openFileHistory({ cwd: o.cwd, conversation: this.id });
     this.think = o.config.think[o.mode];
     this.auto = isProjectMode(o.mode) && o.config.autoApprove;
     this.tools = o.tools;
@@ -300,7 +308,7 @@ export class Session {
       o.conversation ??
       Conversation.load(
         { messages: o.messages ?? [], summary: o.summary, pinned: o.pinned, compacted: o.compacted },
-        { newestCheckpointCount: o.newestCheckpointCount },
+        { newestCheckpointCount: this.history.newestSaved },
       );
     this.title = o.title ?? null;
     this.buildSystem = o.systemPrompt;
@@ -332,10 +340,6 @@ export class Session {
 
   /** A subagent may only run these (by name); everything else is refused. Undefined = no restriction. */
   allowedTools?: Set<string>;
-  /** A subagent's parent's checkpoints: it takes none, but what its file tools replace is noted there. */
-  parentCheckpoints?: Checkpoints;
-  /** A subagent's parent's conversation id: the parent's /undo reverts what the subagent writes. */
-  parentId?: string;
   /** A subagent's role and rules, sent ahead of its task in the first user message. */
   brief?: string;
 
@@ -430,7 +434,7 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         messages,
         this.egress.taint ?? '',
-        { pinned, summary, checkpoints: this.checkpoints?.list, compacted, view3d: this.viewer3d?.saved },
+        { pinned, summary, checkpoints: this.history.saved, compacted, view3d: this.viewer3d?.saved },
       );
     } catch {}
   }
@@ -458,6 +462,7 @@ export class Session {
     this.prefix = undefined;
     this.surface = undefined;
     this.id = randomUUID();
+    this.history.newConversation(this.id);
     this.title = null;
   }
 
@@ -656,7 +661,7 @@ export class Session {
     if (touchedPlan(dropped)) this.plan = [];
     if (derivedTitle) this.title = titleFrom(view.messages);
     const end = view.position();
-    for (const cp of this.checkpoints?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
+    this.history.cut(end);
     this.lastPromptTokens = 0;
     if (this.ephemeral) return;
     if (view.messages.length || view.summary || o.resending) return this.store();
@@ -705,14 +710,14 @@ export class Session {
       cwd: this.cwd,
       config: this.config,
       signal,
-      conversation: this.parentId ?? this.id,
+      conversation: this.history.conversation,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
-      deleteRecoverable: this.checkpoints ? (paths) => this.checkpoints?.canRestore(paths) ?? false : undefined,
+      deleteRecoverable: this.history.deleteRecoverable,
       // Reminders may be appended to a stored tool result, hence startsWith.
       inContext: (tool, output) => {
         const text = normalizeText(output);
@@ -865,7 +870,7 @@ export class Session {
     try {
       yield* this.turnEvents(input, opts);
     } finally {
-      void this.checkpoints?.settle();
+      void this.history.endTurn();
     }
   }
 
@@ -1669,15 +1674,8 @@ export class Session {
 
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
-    const changesFiles = risk === 'write' || risk === 'exec' || name === 'task';
-    // A file the project ignores is in no snapshot; one quail's file tools write joins them, so /rewind covers it (#49).
-    // Either way the file about to be replaced is noted, so that no rewind deletes it (#222).
-    if (WRITE_TOOLS.has(name) && typeof args.path === 'string') {
-      const file = targetPath(this.cwd, args.path);
-      await this.checkpoints?.adoptIgnored(file);
-      await this.parentCheckpoints?.noteReplaced(file);
-    }
-    const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
+    const path = WRITE_TOOLS.has(name) && typeof args.path === 'string' ? targetPath(this.cwd, args.path) : undefined;
+    const endCall = await this.history.begin({ name, risk, path });
     let started = 0;
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
@@ -1753,12 +1751,7 @@ export class Session {
     } finally {
       // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
       // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
-      if (WRITE_TOOLS.has(name) && typeof args.path === 'string') {
-        const file = targetPath(this.cwd, args.path);
-        await this.checkpoints?.noteWritten(file);
-        await this.parentCheckpoints?.noteWritten(file);
-      }
-      if (changesFiles) await this.checkpoints?.endTool(mark);
+      await endCall();
     }
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.
     const capped = capOutput(result.output, {

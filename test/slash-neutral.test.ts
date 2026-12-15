@@ -82,14 +82,14 @@ describe('commands without the terminal UI', () => {
       changed: [],
       untouched: { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] },
     }));
-    const checkpoints = {
-      idle: async () => {},
-      list: [cp],
+    const history = {
+      checkpointing: true,
+      checkpoints: async () => [cp],
       planRestore: vi.fn(async () => ({ conflicts: ['a.txt'] })),
       conflicts: vi.fn(async () => [conflict]),
       restore,
     };
-    const { host } = recordingHost({ checkpoints, save: vi.fn() } as never, {
+    const { host } = recordingHost({ history, save: vi.fn() } as never, {
       pick: vi.fn(async () => 'abc'),
       confirm: vi.fn(async () => 'cancel'),
     });

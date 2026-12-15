@@ -388,8 +388,7 @@ describe('cutting a session', () => {
 
   it('keeps the checkpoints of dropped turns, pointing at the cut so a later /rewind cannot land mid-turn', async () => {
     const s = await threeTurns({ checkpoints: true });
-    const cps = s.checkpoints!;
-    await cps.idle();
+    const cps = { list: await s.history.checkpoints() };
     const turns = userTurns(s.conversation.view.messages);
     expect(cps.list.map((c) => [c.label, c.messageCount])).toEqual(turns.map((t) => [t.text, t.index]));
     s.cutTo(turns[1].index);
@@ -401,8 +400,7 @@ describe('cutting a session', () => {
     // The conversation grows again: the stale checkpoint still names a turn boundary, never the middle of a turn.
     fake.script = [read, { content: 'new two' }];
     await go(s, 'second question, again');
-    await cps.idle();
-    const stale = cps.list[2];
+    const stale = (await s.history.checkpoints())[2];
     expect(stale.label).toBe('third question');
     expect(cutIsClean(s.conversation.view.messages, s.conversation.view.indexAt(stale.messageCount)!)).toBe(true);
     expect(store.loadCheckpoints(s.id).map((c) => c.messageCount)).toEqual([0, 2, 2, 2]);
@@ -413,10 +411,8 @@ describe('cutting a session', () => {
     const write = { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'made.txt', content: 'x' } } }] };
     fake.script = [write, { content: 'made it' }];
     await go(s, 'make a file');
-    const cps = s.checkpoints!;
-    await cps.idle();
     // No front end called settle(): the turn did, however it was run.
-    const plan = await cps.planRestore(cps.list.at(-1)!);
+    const plan = await s.history.planRestore((await s.history.checkpoints()).at(-1)!);
     expect(plan.conflicts).toEqual([]);
     expect(plan.changed.map((line) => line.split('\t').at(-1))).toEqual(['made.txt']);
   });
@@ -636,13 +632,13 @@ describe('cutting a session', () => {
         const writer = switched === 'before' ? roundTrip(before) : before;
         fake.script = [write, { content: 'made it' }];
         await go(writer, 'make a file');
-        await writer.checkpoints!.idle();
+        await writer.history.checkpoints();
         const s = switched === 'after' ? roundTrip(writer) : writer;
         const positions = [away, s.conversation.view.numbering.away];
         expect(existsSync(join(s.cwd, 'made.txt'))).toBe(true);
         const turn = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).at(-1)!;
         expect([turn.number, turn.text]).toEqual([3, 'make a file']);
-        return { s, turn, cp: s.checkpoints!.list.at(-1)!, positions };
+        return { s, turn, cp: (await s.history.checkpoints()).at(-1)!, positions };
       }
 
       it('has its checkpoint at its own first message, counted as before', async () => {
@@ -719,9 +715,9 @@ describe('cutting a session', () => {
         expect(evs.some((e) => e.type === 'compacted')).toBe(true);
         expect(s.conversation.view.position(0)).toBeGreaterThan(0);
         expect(userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns)).toHaveLength(2); // the second turn and the third
-        await s.checkpoints!.idle();
+        await s.history.checkpoints();
         const resumed = resumeSession(s, store.loadSession(s.id)!);
-        if (o.waitForCheckpoints !== false) await resumed.checkpoints!.idle();
+        if (o.waitForCheckpoints !== false) await resumed.history.checkpoints();
         expect([resumed.conversation.view.position(0), resumed.conversation.view.position()]).toEqual([
           s.conversation.view.position(0),
           s.conversation.view.position(),
@@ -788,7 +784,7 @@ describe('cutting a session', () => {
 
       it('/rewind to the last turn puts back only its file and cuts where that turn began', async () => {
         const s = await reopened();
-        const cp = s.checkpoints!.list.at(-1)!;
+        const cp = (await s.history.checkpoints()).at(-1)!;
         expect(cp.label).toBe('write three.txt');
         const turn = userTurns(s.conversation.view.messages, s.conversation.view.numbering.turns).at(-1)!;
         expect(turn.text).toBe('write three.txt');
@@ -816,12 +812,12 @@ describe('cutting a session', () => {
         const s = await session({ checkpoints: true });
         fake.script = [writes('one.txt'), { content: 'wrote one' }];
         await go(s, 'write one.txt');
-        await s.checkpoints!.idle();
+        await s.history.checkpoints();
         // As an older quail saved a conversation it had compacted: a summary, and no count.
         store.getDb().prepare('UPDATE sessions SET compacted = NULL, summary = ? WHERE id = ?').run('Task: x', s.id);
         const old = resumeSession(s, store.loadSession(s.id)!);
-        await old.checkpoints!.idle();
-        const host = hostOf(old, { pick: vi.fn(async () => old.checkpoints!.list[0].sha) });
+        await old.history.checkpoints();
+        const host = hostOf(old, { pick: vi.fn(async () => (await old.history.checkpoints())[0].sha) });
         const messages = [...old.conversation.view.messages];
         const refused = await reviseConversation(host, { action: 'retry' });
         expect(refused).toMatchObject({ ok: false, reason: 'files' });
@@ -838,10 +834,10 @@ describe('cutting a session', () => {
           const s = await session({ checkpoints: true });
           fake.script = [writes('one.txt'), { content: 'wrote one' }];
           await go(s, 'write one.txt');
-          await s.checkpoints!.idle();
+          await s.history.checkpoints();
           store.getDb().prepare('UPDATE sessions SET compacted = NULL, summary = ? WHERE id = ?').run('Task: x', s.id);
           const back = resumeSession(s, store.loadSession(s.id)!);
-          await back.checkpoints!.idle();
+          await back.history.checkpoints();
           expect(back.conversation.view.numbering.known).toBe(false);
           return back;
         }
@@ -894,17 +890,17 @@ describe('cutting a session', () => {
         fake.script = [writes('one.txt'), { content: 'wrote one' }, { content: 'two' }];
         await go(s, 'write one.txt');
         await go(s, 'say two');
-        await s.checkpoints!.idle();
+        await s.history.checkpoints();
         // The first turn (four messages) dropped: the second turn's checkpoint, at 4, is past the two that are left.
         const kept = s.conversation.view.messages.slice(-2);
         store.saveSession({ id: s.id, mode: 'code', model: 'small', title: null, cwd: s.cwd }, kept, '', {
-          checkpoints: s.checkpoints!.list,
+          checkpoints: s.history.saved,
         });
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
-        expect(s.checkpoints!.list.some((cp) => cp.messageCount > kept.length)).toBe(true);
+        expect((await s.history.checkpoints()).some((cp) => cp.messageCount > kept.length)).toBe(true);
         const back = resumeSession(s, store.loadSession(s.id)!);
         expect(back.conversation.view.numbering.known).toBe(false);
-        await back.checkpoints!.idle();
+        await back.history.checkpoints();
         expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({
           ok: false,
           reason: 'files',
@@ -922,12 +918,14 @@ describe('cutting a session', () => {
         s.clear();
         fake.script = [{ content: 'four' }];
         await go(s, 'say four');
-        await s.checkpoints!.idle();
-        expect(s.checkpoints!.list.some((cp) => cp.messageCount > s.conversation.view.messages.length)).toBe(true);
+        await s.history.checkpoints();
+        expect(
+          (await s.history.checkpoints()).some((cp) => cp.messageCount > s.conversation.view.messages.length),
+        ).toBe(true);
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
         const back = resumeSession(s, store.loadSession(s.id)!);
         expect(back.conversation.view.numbering.known).toBe(true);
-        await back.checkpoints!.idle();
+        await back.history.checkpoints();
         fake.script = [{ content: 'four again' }];
         expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({ ok: true });
       });

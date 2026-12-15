@@ -2,8 +2,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
+import { openFileHistory } from '../src/agent/filehistory';
 import type { Session } from '../src/agent/session';
-import { Checkpoints, type Untouched } from '../src/checkpoints';
+import type { Untouched } from '../src/checkpoints';
 import { editFileTool, undoLast } from '../src/tools/edit';
 import type { ConflictPrompt } from '../src/ui/conflict';
 import { helpList, type Picker, runSlash, type SlashHost } from '../src/ui/slash';
@@ -18,6 +19,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     think: false,
     mode: 'code',
     conversation: Conversation.load(),
+    history: openFileHistory({ cwd, conversation: '' }),
     ...session,
   } as unknown as Session;
   const host: SlashHost = {
@@ -104,16 +106,17 @@ describe('/rewind with a conflict', () => {
     const cwd = tempDir('rewind');
     writeFileSync(join(cwd, 'a.txt'), 'a0\n');
     writeFileSync(join(cwd, 'b.txt'), 'b0\n');
-    const cps = new Checkpoints(cwd);
-    const cp = (await cps.snapshot('first turn', 1))!;
-    const mark = await cps.beginTool(); // quail's edits, as the session brackets a tool call
+    const cps = openFileHistory({ cwd, conversation: '', checkpoints: true });
+    await cps.startTurn('first turn', 1);
+    const [cp] = await cps.checkpoints();
+    const endCall = await cps.begin({ name: 'run_command', risk: 'exec' }); // quail's edits, as the session brackets them
     writeFileSync(join(cwd, 'a.txt'), 'a1\n');
     writeFileSync(join(cwd, 'b.txt'), 'b1\n');
-    await cps.endTool(mark);
-    await cps.settle();
+    await endCall();
+    await cps.endTurn();
     writeFileSync(join(cwd, 'a.txt'), 'mine\n'); // the user's editor, after the turn
     const host = fakeHost(cwd, {
-      checkpoints: cps,
+      history: cps,
       conversation: Conversation.load({ messages: [{ role: 'user', content: 'x' }] }),
       cutTo: vi.fn(),
       save: vi.fn(),
@@ -132,7 +135,7 @@ describe('/rewind with a conflict', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b1\n');
     expect(host.s.cutTo).not.toHaveBeenCalled();
-    expect(cps.list.length).toBe(1);
+    expect(await cps.checkpoints()).toHaveLength(1);
   });
 
   it('skip keeps the conflicting file, restores the rest and trims the conversation', async () => {
@@ -163,7 +166,7 @@ describe('/rewind with a conflict', () => {
     const { cwd, cps, host } = await rewindHost();
     await promptOf(host).onChoose('cancel');
     const retry = fakeHost(cwd, {
-      checkpoints: cps,
+      history: cps,
       conversation: Conversation.load({
         messages: [
           { role: 'assistant', content: 'hi' },
@@ -187,14 +190,15 @@ describe('what /retry says', () => {
   function retryHost(plan: { conflicts: string[] }, untouched = NONE) {
     const cp = { sha: 'abc123', label: 'x', messageCount: 1, time: Date.now() };
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
-    const checkpoints = {
-      list: [cp],
-      idle: async () => {},
+    const history = {
+      checkpointing: true,
+      checkpoints: async () => [cp],
+      checkpointBefore: async (position: number) => (position === cp.messageCount ? cp : undefined),
       planRestore: vi.fn(async () => ({ ...plan, changed: [], untouched })),
       restore,
     };
     const host = fakeHost(tempDir('retry-says'), {
-      checkpoints,
+      history,
       conversation: Conversation.load({
         messages: [
           { role: 'assistant', content: 'hi' },
@@ -241,16 +245,17 @@ describe('/undo and later rewinds', () => {
     const cwd = tempDir('undo-settle');
     writeFileSync(join(cwd, 'foo.txt'), 'foo0\n');
     writeFileSync(join(cwd, 'bar.txt'), 'bar0\n');
-    const cps = new Checkpoints(cwd);
-    const cp = (await cps.snapshot('turn', 0))!;
-    const mark = await cps.beginTool();
+    const cps = openFileHistory({ cwd, conversation: '', checkpoints: true });
+    await cps.startTurn('turn', 0);
+    const [cp] = await cps.checkpoints();
+    const endCall = await cps.begin({ name: 'run_command', risk: 'exec' });
     await editFileTool.run({ path: 'bar.txt', old_string: 'bar0', new_string: 'bar1' } as never, toolCtx(cwd) as never);
     await editFileTool.run({ path: 'foo.txt', old_string: 'foo0', new_string: 'foo1' } as never, toolCtx(cwd) as never);
-    await cps.endTool(mark);
-    await cps.settle();
+    await endCall();
+    await cps.endTurn();
     writeFileSync(join(cwd, 'foo.txt'), 'mine\n'); // the user's editor, after the turn
-    await runSlash('/undo', fakeHost(cwd, { checkpoints: cps })); // foo.txt: asks, nothing written
-    await runSlash('/undo', fakeHost(cwd, { checkpoints: cps })); // bar.txt: reverted
+    await runSlash('/undo', fakeHost(cwd, { history: cps })); // foo.txt: asks, nothing written
+    await runSlash('/undo', fakeHost(cwd, { history: cps })); // bar.txt: reverted
     expect(readFileSync(join(cwd, 'bar.txt'), 'utf8')).toBe('bar0\n');
     const { conflicts } = await cps.planRestore(cp);
     expect(conflicts).toEqual(['foo.txt']);

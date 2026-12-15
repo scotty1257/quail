@@ -295,12 +295,10 @@ describe('/rewind to before quail first edited a file the checkpoint does not ho
     writeFileSync(join(cwd, '.gitignore'), '');
     await cps.settle();
     await cps.snapshot('turn 3', 4);
-    await byQuail(cps, () => {});
-    await cps.noteReplaced(env);
-    await byQuail(cps, () => {
-      writeFileSync(`${env}.tmp`, 'DEBUG=1\n');
-      renameSync(`${env}.tmp`, env);
-    });
+    // The subagent's call is bracketed inside the parent's bracket around the task call (see forwardFileHistory).
+    const task = await cps.beginTool();
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await cps.endTool(task);
     await cps.settle();
     await cps.restore(first);
     expect(existsSync(env)).toBe(true);

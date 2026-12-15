@@ -134,12 +134,12 @@ const UNKNOWN_POSITIONS_RETRY =
  * which names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore.
  */
 async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: number; left: string[] } | Refusal> {
-  const cps = s.checkpoints;
-  // A reopened conversation reads its checkpoints back in the background: wait, or there are none to restore.
-  await cps?.idle();
-  if (cps?.list.length && !s.conversation.view.numbering.known) return refusal('files', UNKNOWN_POSITIONS_RETRY);
-  const cp = cps?.list.findLast((c) => c.messageCount === s.conversation.view.position(at));
-  if (!cps || !cp) return { restored: 0, left: [] };
+  const cps = s.history;
+  // A reopened conversation reads its checkpoints back in the background: this waits, or there are none to restore.
+  if ((await cps.checkpoints()).length && !s.conversation.view.numbering.known)
+    return refusal('files', UNKNOWN_POSITIONS_RETRY);
+  const cp = await cps.checkpointBefore(s.conversation.view.position(at));
+  if (!cp) return { restored: 0, left: [] };
   try {
     const { conflicts } = await cps.planRestore(cp);
     if (conflicts.length) {
@@ -165,19 +165,15 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
  */
 async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const at = plan.turn.index;
-  const cps = s.checkpoints;
-  await cps?.idle();
   // Positions this conversation can't vouch for could name another turn's checkpoint (#211).
   const cp = s.conversation.view.numbering.known
-    ? cps?.list.findLast((c) => c.messageCount === s.conversation.view.position(at))
+    ? await s.history.checkpointBefore(s.conversation.view.position(at))
     : undefined;
   let changed = calledWriteTool(s.conversation.view.messages.slice(at));
-  if (cps && cp) {
+  if (cp) {
     try {
-      const { changed: paths, conflicts } = await cps.planRestore(cp);
       // What changed outside quail was not the turn's doing; /rewind asks about those files itself.
-      const outside = new Set(conflicts);
-      changed = paths.some((line) => !outside.has(line.split('\t').at(-1) ?? ''));
+      changed = await s.history.changedByQuail(cp);
     } catch {
       // The checkpoint could not be compared: go by what the conversation shows.
     }

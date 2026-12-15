@@ -1,11 +1,11 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
 import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, userTurns } from '../../agent/revise';
-import { type Checkpoint, type Checkpoints, RestoreError, rewindReport } from '../../checkpoints';
+import { type Checkpoint, RestoreError, rewindReport } from '../../checkpoints';
 import { isProjectMode } from '../../config';
 import { type Conflict, sameConflicts } from '../../fileside';
 import { runShell } from '../../settings';
-import { type UndoConflict, undoLast, undoOverwrite } from '../../tools/edit';
+import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
 import { conflictPatch } from '../conflictpatch';
 import { cutConversation, reviseConversation } from '../revise';
@@ -31,9 +31,9 @@ export async function cmdCompact(ctx: CommandContext) {
 export async function cmdUndo(ctx: CommandContext) {
   const { notice } = ctx.host;
   try {
-    const r = await undoLast(ctx.host.session().id);
+    const r = await ctx.host.session().history.undo();
     if (!r) notice('Nothing to undo', 'info');
-    else if (r.ok) await undone(ctx, r.path);
+    else if (r.ok) undone(ctx, r.path);
     else if (r.conflict) await askUndoOverwrite(ctx, r.conflict);
     else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
   } catch (e) {
@@ -41,12 +41,8 @@ export async function cmdUndo(ctx: CommandContext) {
   }
 }
 
-/**
- * Report a revert. That one file changed on quail's say-so, so a later /rewind needn't ask about it; only its path
- * is settled, so edits made elsewhere since the turn still get asked about.
- */
-async function undone(ctx: CommandContext, path: string) {
-  await ctx.host.session().checkpoints?.settlePath(path);
+/** Report a revert (the file history has settled that one path, so a later /rewind needn't ask about it). */
+function undone(ctx: CommandContext, path: string) {
   ctx.host.notice(`Reverted last change to ${tildify(path)}`, 'ok');
 }
 
@@ -68,8 +64,8 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   if (choice !== 'overwrite')
     return notice(`Left ${path} as it is. /undo again goes on to the change before it, if there is one.`, 'info');
   try {
-    const r = await undoOverwrite(conflict);
-    if (r.ok) await undone(ctx, r.path);
+    const r = await s.history.undoOverwrite(conflict);
+    if (r.ok) undone(ctx, r.path);
     else notice(`Didn't undo ${path}: ${r.reason}`, 'warn');
   } catch (e) {
     notice(`Undo failed: ${(e as Error).message}`, 'error');
@@ -80,14 +76,14 @@ export async function cmdDiff(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const cps = s.checkpoints;
   const which = arg === 'turn' || arg === 'git' ? arg : 'session';
-  const cp = which === 'turn' ? cps?.list.at(-1) : cps?.list[0];
   let patch: string;
   let what: string;
   try {
-    if (which !== 'git' && cps && cp) {
-      patch = await cps.diffSince(cp);
+    const list = which === 'git' ? [] : await s.history.checkpoints();
+    const cp = which === 'turn' ? list.at(-1) : list[0];
+    if (cp) {
+      patch = await s.history.diffSince(cp);
       what = which === 'turn' ? `since the start of “${cp.label}”` : 'this session';
     } else {
       const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', {
@@ -233,15 +229,15 @@ export async function cmdRewind(ctx: CommandContext) {
   const { host } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const cps = s.checkpoints;
-  if (!cps)
+  const cps = s.history;
+  if (!cps.checkpointing)
     return notice(
       isProjectMode(s.mode) ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code and work mode',
       'info',
     );
   // A reopened conversation reads its checkpoints back in the background: list them once they are all there.
-  await cps.idle();
-  if (!cps.list.length)
+  const list = await cps.checkpoints();
+  if (!list.length)
     return notice(cps.offReason ?? 'No checkpoints yet — one is taken at the start of every turn', 'info');
   // Its checkpoints' positions may name other turns than they were taken before (#211): refuse rather than guess.
   if (!s.conversation.view.numbering.known)
@@ -251,14 +247,14 @@ export async function cmdRewind(ctx: CommandContext) {
     );
   const sha = await host.pick({
     title: 'Rewind to before…',
-    items: [...cps.list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
+    items: [...list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
   });
-  const cp = sha === undefined ? undefined : cps.list.find((c) => c.sha === sha);
+  const cp = sha === undefined ? undefined : list.find((c) => c.sha === sha);
   if (!cp) return;
   let shown: Conflict[];
   try {
     const { conflicts } = await cps.planRestore(cp);
-    if (!conflicts.length) return rewindTo(ctx, cps, cp);
+    if (!conflicts.length) return rewindTo(ctx, cp);
     shown = await cps.conflicts(cp, conflicts);
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
@@ -285,7 +281,7 @@ export async function cmdRewind(ctx: CommandContext) {
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
   }
-  await rewindTo(ctx, cps, cp, choice === 'skip' ? shown.map((c) => c.path) : []);
+  await rewindTo(ctx, cp, choice === 'skip' ? shown.map((c) => c.path) : []);
 }
 
 /** `n thing` or `n things`. */
@@ -295,13 +291,13 @@ const plural = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}
  * Restore the files to `cp`, leaving the paths in `keep` as they are, and trim the conversation to match. The
  * conversation is only touched once the files are back, so a failed restore leaves both as they were.
  */
-async function rewindTo(ctx: CommandContext, cps: Checkpoints, cp: Checkpoint, keep: string[] = []) {
+async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: string[] = []) {
   const { host } = ctx;
   const s = host.session();
   const notice = host.notice;
   try {
     const kept = new Set(keep);
-    const done = await cps.restore(cp, { keep });
+    const done = await s.history.restore(cp, { keep });
     const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
     const at = s.conversation.view.indexAt(cp.messageCount);

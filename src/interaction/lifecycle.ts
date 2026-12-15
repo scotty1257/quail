@@ -98,6 +98,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     // The same conversation, handed over: its messages, summary, numbers and memos go on, and the old Session can no
     // longer change it.
     conversation: current.conversation.handOver(),
+    history: current.history,
     title: current.title,
     rules: current.cliRules,
     // The same conversation, so the same open part and scene.
@@ -110,7 +111,6 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.egress = current.egress; // the same conversation, so the same taint
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
   if (mode === 'code') next.plan = current.plan; // chat and work have no plan tool to keep it up to date
-  next.checkpoints = current.checkpoints ?? next.checkpoints; // so /rewind reaches turns from before a round trip
   return next;
 }
 

@@ -1,14 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
+import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
 import type { AgentEvent } from '../agent/session';
 import { Session } from '../agent/session';
 import { type AgentDef, loadAgents, taskTool } from '../agents';
 import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { remindersTool } from '../apple';
-import { Checkpoints } from '../checkpoints';
 import { detectBuild, detectTest } from '../checks';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
@@ -19,7 +20,7 @@ import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { loadSkills } from '../skills';
-import { allMemories, listTodos, loadCheckpoints, type SavedCheckpoint } from '../store/db';
+import { allMemories, listTodos } from '../store/db';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
@@ -475,20 +476,11 @@ function gitStatusBlock(s: Session): string | undefined {
   return `<git_status>\n${git.text}\n</git_status>`;
 }
 
-/** Snapshot the folder before a project mode's turn, so /rewind and /undo can bring it back. */
+/** Snapshot the folder before a project mode's turn, so /rewind and /retry can bring it back. */
 async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentEvent, void> {
-  // s.checkpoints, not the one createSession made: a mode switch may hand this session the earlier instance.
-  const cps = s.checkpoints;
-  if (!cps) return;
-  if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.conversation.view.position()))
-    yield { type: 'checkpoint' };
-  const warning = cps.takeWarning();
-  if (warning) yield { type: 'notice', text: warning };
-}
-
-/** The checkpoint taken last, by its time; on a tie the later one in the list. Undefined for none. */
-function newestCheckpoint(list: SavedCheckpoint[]): SavedCheckpoint | undefined {
-  return list.reduce<SavedCheckpoint | undefined>((best, cp) => (!best || cp.time >= best.time ? cp : best), undefined);
+  const started = await s.history.startTurn(input, s.conversation.view.position());
+  if (started.checkpoint) yield { type: 'checkpoint' };
+  if (started.notice) yield { type: 'notice', text: started.notice };
 }
 
 export function createSession(o: {
@@ -509,6 +501,11 @@ export function createSession(o: {
   compacted?: CompactedCount | null;
   /** A live conversation another session handed over (a mode switch; see SessionInit.conversation). */
   conversation?: Conversation;
+  /**
+   * The file history handed over with `conversation`. Kept when it takes checkpoints, so /rewind reaches the turns
+   * before a round trip through chat mode; otherwise this session opens its own.
+   */
+  history?: FileHistory;
   /**
    * Load the user's and the project's skills (default true). Bench and eval pass false: their tool list must not depend
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
@@ -535,10 +532,18 @@ export function createSession(o: {
           return p;
         }
       : prompt;
-  const checkpoints = isProjectMode(o.mode) && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
-  // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42).
-  const savedCheckpoints = checkpoints && o.id ? loadCheckpoints(o.id) : [];
-  if (checkpoints && o.id) void checkpoints.resume(savedCheckpoints);
+  const id = o.id ?? randomUUID();
+  // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42). Saved
+  // without the count, a conversation whose newest checkpoint names a position past its end had its oldest turns
+  // dropped by an older quail (no summary to tell): Conversation.load marks its positions unknown (#211).
+  const history = o.history?.checkpointing
+    ? o.history
+    : openFileHistory({
+        cwd: o.cwd,
+        conversation: id,
+        checkpoints: isProjectMode(o.mode) && o.config.checkpoints,
+        resume: o.id !== undefined,
+      });
 
   async function* beforeTurn(
     s: Session,
@@ -619,7 +624,7 @@ export function createSession(o: {
     model: o.model ?? o.config.models[o.mode],
     tools,
     systemPrompt,
-    id: o.id,
+    id,
     messages: o.messages,
     title: o.title,
     beforeTurn,
@@ -628,17 +633,14 @@ export function createSession(o: {
     pinned: o.pinned,
     summary: o.summary,
     compacted: o.compacted,
-    // Saved without the count, a conversation whose newest checkpoint names a position past its end had its oldest
-    // turns dropped by an older quail (no summary to tell): Conversation.load marks its positions unknown (#211).
-    newestCheckpointCount: newestCheckpoint(savedCheckpoints)?.messageCount,
     conversation: o.conversation,
+    history,
     viewer3d: o.viewer3d ?? newViewer(o.view3d),
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;
     },
   });
-  session.checkpoints = checkpoints;
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';
@@ -676,6 +678,8 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
     systemPrompt: () => parent.system().content,
     ephemeral: true,
     viewer3d: parent.viewer3d,
+    // Its tool calls go into the parent's history, so the parent's /rewind and /undo cover them.
+    history: forwardFileHistory(parent.history),
   });
   child.inheritPrefix(parent);
   child.settings = parent.settings;
@@ -683,8 +687,6 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
   child.allowed = parent.allowed;
   // One conversation's taint: what the child reads reaches the parent through its report, and the reverse.
   child.egress = parent.egress;
-  child.parentCheckpoints = parent.checkpoints;
-  child.parentId = parent.id;
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = def.think;

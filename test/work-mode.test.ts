@@ -189,8 +189,8 @@ describe('a work session', () => {
   });
 
   it('snapshots the folder for /rewind when checkpoints are on', () => {
-    expect(workSession(projectDir(), { checkpoints: true }).checkpoints).toBeDefined();
-    expect(workSession().checkpoints).toBeUndefined();
+    expect(workSession(projectDir(), { checkpoints: true }).history.checkpointing).toBe(true);
+    expect(workSession().history.checkpointing).toBe(false);
   });
 
   it('loads the skills, as code mode does', () => {
@@ -335,7 +335,7 @@ describe('switching to and from work mode', () => {
     const work = switchMode(code, 'work');
     expect(work.planMode).toBe(false);
     expect(work.plan).toEqual([]);
-    expect(work.checkpoints).toBe(code.checkpoints);
+    expect(work.history).toBe(code.history);
   });
 
   it('/work says plan mode is off when it was on, since auto carries over and plan mode cannot', async () => {

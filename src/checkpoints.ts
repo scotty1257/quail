@@ -561,17 +561,6 @@ export class Checkpoints {
   }
 
   /**
-   * Call before one of quail's file tools writes `abs` in a conversation that takes no checkpoints of its own (a
-   * subagent, on its parent's), so that no rewind deletes a file that was there before the write.
-   */
-  noteReplaced(abs: string): Promise<void> {
-    return this.exclusive(async () => {
-      const rel = projectPath(this.cwd, abs);
-      if (this.ready && rel && !isRegenerable(rel)) this.noteOnDisk(rel);
-    });
-  }
-
-  /**
    * Call before one of quail's file tools writes `abs`. When the project ignores that file, it joins the snapshots
    * from now on, and the turn's checkpoint is amended to hold it as it is now (or to know it was absent), so /rewind
    * restores or removes it like any other file. Build folders and files over the snapshot size cap stay out.
