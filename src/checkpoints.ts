@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -573,7 +573,7 @@ export class Checkpoints {
       const rel = projectPath(this.cwd, abs);
       const cp = this.list.at(-1);
       const base = this.turnTree;
-      if (!this.ready || !rel || isRegenerable(rel)) return;
+      if (!this.ready || !rel || this.disposable(rel)) return;
       this.noteOnDisk(rel);
       if (!cp || !base || this.adopted.has(rel)) return;
       try {
@@ -831,7 +831,7 @@ export class Checkpoints {
     for (const abs of paths) {
       const rel = projectPath(this.cwd, abs);
       if (rel === undefined) return false;
-      if (!existsSync(abs) || isRegenerable(rel)) continue;
+      if (!existsSync(abs) || this.disposable(rel)) continue;
       inProject.push(rel);
     }
     return inProject.length === 0 || this.snapshotHolds(inProject);
@@ -909,6 +909,25 @@ export class Checkpoints {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Whether `rel` is build or dependency output that no snapshot should hold: under a folder named like one (see
+   * EXCLUDES) and not a file the project's own git tracks. A tracked file there (release scripts in build/) is source,
+   * so quail's edits to it are adopted and restored like any other, and auto mode does not treat deleting it as free.
+   * A project that is not a repository, or a check that fails, reads as untracked: the old rule.
+   */
+  private disposable(rel: string): boolean {
+    if (!isRegenerable(rel)) return false;
+    if (this.inNestedRepo(rel)) return true;
+    const ls = spawnSync('git', ['--literal-pathspecs', 'ls-files', '-z', '--', rel], {
+      cwd: this.cwd,
+      timeout: 5000,
+      encoding: 'utf8',
+      maxBuffer: 50_000_000,
+      env: shadowGitEnv(),
+    });
+    return ls.error !== undefined || ls.status !== 0 || ls.stdout === '';
   }
 
   /**
@@ -1221,6 +1240,7 @@ export class Checkpoints {
     // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
     const keep = new Set([...keepPaths, ...guarded]);
     const targets = changed.map((c) => c.split('\t').at(-1) ?? '').filter((p) => !keep.has(p));
+    const modes = this.fileModes(targets);
     try {
       if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
       else await this.restoreExcept(cp, keep, before);
@@ -1228,6 +1248,7 @@ export class Checkpoints {
       if (e instanceof RestoreError) throw e;
       throw await this.partialFailure(cp, targets, before, e);
     }
+    this.restoreModes(modes);
     // Kept files differ from the checkpoint, so measuring later changes from it keeps them flagged for a later rewind.
     this.settled = cp.sha;
     this.turnTree = undefined;
@@ -1235,6 +1256,40 @@ export class Checkpoints {
     this.list = this.list.filter((c) => c.time <= cp.time);
     await Promise.all(dropped.map((c) => rm(this.heldRecord(c), { force: true }).catch(() => {})));
     return { changed, untouched };
+  }
+
+  /** The permission bits of the regular files at these project-relative paths, read before a restore replaces them. */
+  private fileModes(paths: string[]): Map<string, number> {
+    const modes = new Map<string, number>();
+    for (const p of paths) {
+      try {
+        const st = lstatSync(join(this.cwd, p));
+        if (st.isFile()) modes.set(p, st.mode & 0o7777);
+      } catch {
+        // gone: the restore recreates it, and git has only the executable bit to give it
+      }
+    }
+    return modes;
+  }
+
+  /**
+   * Put back the permissions a restore lost: git records only the executable bit, so a file it writes comes out as
+   * 0644 or 0755 under the umask, and a 0600 secrets file would turn world-readable. A file keeps the mode it had
+   * unless the checkpoint disagrees about the executable bit, which then wins (a rewind of a chmod +x). Best effort:
+   * a file that can't be changed stays as git wrote it.
+   */
+  private restoreModes(modes: Map<string, number>) {
+    for (const [p, mode] of modes) {
+      try {
+        const file = join(this.cwd, p);
+        const st = lstatSync(file);
+        if (!st.isFile() || (st.mode & 0o7777) === mode) continue;
+        if (((st.mode & 0o111) !== 0) !== ((mode & 0o111) !== 0)) continue;
+        chmodSync(file, mode);
+      } catch {
+        // gone, or not ours to change
+      }
+    }
   }
 
   /**
