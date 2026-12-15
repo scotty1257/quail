@@ -105,6 +105,33 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- Auto mode now asks before `find … -exec rm` and `find … | xargs rm`, as it already did for `find -delete`.
+- A glob such as `cat ../other/.env*` now asks before reading another project's `.env` file.
+- Commands that merely contain the word "environment", or a name like `awsRegion`, no longer ask or count as reading secrets.
+- Searches that exclude the `.git` folder (`find -not -path './.git/*'`, `grep -v '.git/'`) no longer ask in auto mode.
+- A quiet `2>&1` no longer makes auto mode ask about commands that contain the word "eval" or "cd".
+- `security find-generic-password -w`, `gh auth token` and similar commands that print saved secrets now ask first and count as reading a secret for the network guard.
+- When the sandbox can't run `ps` or `top`, quail says so instead of claiming the command wrote outside the project.
+- `/rewind` and `/retry` keep a file's permissions, so a 0600 secrets file is no longer turned into a world-readable 0644 one.
+- `/rewind` now restores quail's edits to files your git tracks inside `build/`, `out/`, `target/`, `coverage/` and similar folders; untracked build output is still left out, and auto mode asks before deleting tracked files there.
+- Leaving a `--worktree` session no longer deletes its branch when the commits are on no other branch; it keeps the worktree and says where the commits are.
+- `@` completion now offers file names with accents, CJK or emoji instead of quoted escape codes.
+- Enter now sends a message that ends in an `@folder` instead of reopening the suggestion list.
+- A dragged-in macOS screenshot (with the narrow space before AM/PM) is now attached, and `@` mentions and `quail -p` read such names too.
+- An `@file` that quail leaves out because the 60,000-character limit is used up, or because it is a binary file such as a PDF, now gets a note telling the model why.
+- A queued message with a big paste, taken back with ↑ and sent again, now sends the pasted text instead of `[pasted #1 · 12 lines]`.
+- An answer that mentions `<think>` or `</think>` keeps all its text when the server sends reasoning separately.
+- An answer cut off at the token limit now ends with a notice naming the limit and `watchdog.maxTokens`, instead of just stopping.
+- Re-reading a file or re-running a check after a subagent has changed files is no longer stopped as a repeated call.
+- Checking a running background job again and again is no longer stopped as a repeated call while it is still running or printing new output, up to ten checks in a row with nothing new.
+- `calculate` no longer glues function arguments together: `max(100,200)` answers 200, not 100200, and functions check their argument count.
+- One very long memory no longer stops memory sync. The cloud takes memories up to 20,000 characters, one it still refuses is skipped and reported, and a memory over 1,000 characters is shortened in the prompt.
+- `/clear` soon after a turn no longer loses what quail was about to remember from it.
+- `fetch_url` now reads pages whose whole content sits inside a form.
+- `places` searches a business name such as Bank of America by that name, and falls back to the kind of place when a name finds nothing.
+- `edit_file` says "already applied" only for a change it made itself, and keeps a tab-indented file's tabs at every level, so Python files no longer end up with mixed tabs and spaces.
+- `grep` says when it cut results (50 per file, 200 in all) and no longer fails when a matching file has a huge line.
+- Files with accents, non-Latin characters, emoji, quotes or tabs in their names now appear in the project map, "Did you mean" hints and the `@` file list.
 - When the context fills and quail drops old turns, the "dropped the N oldest turns" notice no longer counts a `!` command's output as a turn.
 - quail web and the desktop app: in a code block that shows a diff, added and removed lines are readable again, and the `@@`, `diff` and `---` header lines show. They had been drawn in background colours, close to invisible.
 - `/rewind` now asks before overwriting a file you saved while a subagent was working, as it already did for the main agent's edits, and puts back gitignored files a subagent changed. A file you save after the subagent's last edit or command, before it finishes, still counts as quail's.
