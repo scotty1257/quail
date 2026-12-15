@@ -262,6 +262,15 @@ function repoMap(files: string[], maxEntries = 120): string {
   return [...top.sort(), ...[...dirs].sort().map(([d, n]) => `${d} (${n} files)`)].slice(0, maxEntries).join('\n');
 }
 
+/** The most of one memory the prompt carries; memories sync up to 20,000 characters and ride on every message. */
+const MEMORY_PROMPT_CHARS = 1000;
+
+/** One memory as a line of the per-message context: long text is cut and marked as shortened, never stored cut. */
+export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
+  const text = m.text.length > MEMORY_PROMPT_CHARS ? `${m.text.slice(0, MEMORY_PROMPT_CHARS)}… (shortened)` : m.text;
+  return `- ${text} (#${m.id})`;
+}
+
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
 function chatContext(s: Session, viewer: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
@@ -274,7 +283,7 @@ function chatContext(s: Session, viewer: string[] = []): string {
     '<context>',
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
-    memories.length ? `${heading}\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
+    memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
     todos.length
       ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
       : '',
