@@ -1,4 +1,4 @@
-import type { Connection } from './connection';
+import type { SessionRow } from '../../src/desktop/protocol/results';
 
 /**
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
@@ -12,15 +12,9 @@ export interface RecentItem {
 }
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
-export interface SavedConversation {
-  id: string;
-  title: string | null;
-  updated: number;
-  /** Pinned to the top of the lists (sessions.pin): sessions.list sends these first. */
-  pinned?: boolean;
-}
+export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt'>;
 
-/** How many conversations the rail lists. */
+/** How many conversations the rail lists, and so asks the saved-conversations store for (saved.ts). */
 export const RECENT_LIMIT = 8;
 
 const UNTITLED = 'Untitled conversation';
@@ -37,7 +31,7 @@ export function recentItems(saved: SavedConversation[], current?: { id: string; 
     id: s.id,
     title: nameOf(current?.id === s.id ? (current.title ?? s.title) : s.title),
     updated: s.updated,
-    ...(s.pinned ? { pinned: true } : {}),
+    ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
   }));
   if (!current) return rows.slice(0, RECENT_LIMIT);
   if (rows.some((r) => r.id === current.id)) {
@@ -51,17 +45,6 @@ export function recentItems(saved: SavedConversation[], current?: { id: string; 
   const pinned = rows.filter((r) => r.pinned);
   const rest = rows.filter((r) => !r.pinned);
   return [...pinned, { id: current.id, title: nameOf(current.title) }, ...rest].slice(0, RECENT_LIMIT);
-}
-
-/** Loads the list from the server: sessions.list with limit RECENT_LIMIT, the pinned conversations first. */
-export async function loadRecent(request: Connection['request']): Promise<SavedConversation[]> {
-  const reply = await request('sessions.list', { limit: RECENT_LIMIT });
-  return reply.sessions.map((s) => ({
-    id: s.id,
-    title: s.title,
-    updated: s.updated,
-    ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
-  }));
 }
 
 /** The groups Recent lists its conversations under: the pinned ones, then by date, newest first. */

@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
 import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
-import { dayGroups, findSessions, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
+import { savedStore } from '../web/src/saved';
+import { dayGroups, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
@@ -111,6 +112,8 @@ describe('the router', () => {
 
 /** A request that never answers: the page stays in its loading state, which is what a static render shows. */
 const never = (() => new Promise(() => {})) as never;
+/** The saved-conversations store over a request that never answers. */
+const neverSaved = savedStore(never);
 
 /**
  * Every input, select and textarea in `out` is named by a label element or `aria-labelledby`, not a bare `aria-label`:
@@ -135,7 +138,7 @@ describe('labels, loading and empty states', () => {
   it('every field on the data pages has a visible label, not just a placeholder', () => {
     const pages = [
       createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }),
-      createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }),
+      createElement(SessionsPage, { request: never, saved: neverSaved, query: '', onQuery: () => {} }),
       createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
       // The clone form is shut until the page's egg is pressed; this is the page with it open.
       createElement(ProjectsView, {
@@ -179,9 +182,9 @@ describe('labels, loading and empty states', () => {
     );
     // A chat has no Project picker, so it has no projects to wait for.
     expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBeUndefined();
-    expect(loading(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }))).toBe(
-      'Loading conversations…',
-    );
+    expect(
+      loading(createElement(SessionsPage, { request: never, saved: neverSaved, query: '', onQuery: () => {} })),
+    ).toBe('Loading conversations…');
     expect(loading(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }))).toBe(
       'Loading memory…',
     );
@@ -627,7 +630,9 @@ describe('a fact row', () => {
 
   it('keeps the wide pages search and add fields at the form width', () => {
     const memoryPage = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
-    const sessions = html(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }));
+    const sessions = html(
+      createElement(SessionsPage, { request: never, saved: neverSaved, query: '', onQuery: () => {} }),
+    );
     expect(memoryPage).toContain('<div class="field-row">');
     // The Conversations page is a reading width itself, and its search box spans the list it filters.
     expect(sessions).toContain('Search conversations');
@@ -856,7 +861,7 @@ describe('the sessions page', () => {
         ],
       };
     };
-    const hits = await findSessions(request as never, '  parser ');
+    const hits = await savedStore(request as never).search('  parser ');
     expect(sent).toEqual([['sessions.list', { query: 'parser', limit: 200 }]]);
     const out = html(createElement(SessionList, listProps(hits)));
     expect(out).toContain('href="/c/s1"');
@@ -1237,22 +1242,12 @@ describe('a failed save keeps the form open', () => {
 
   it("a conversation rename that fails shows the engine's sentence and rejects, so the form stays open", async () => {
     const errors: (string | undefined)[] = [];
-    let reloads = 0;
-    const actions = sessionActions(
-      refuse,
-      () => reloads++,
-      (e) => errors.push(e),
-    );
+    const actions = sessionActions(savedStore(refuse), (e) => errors.push(e));
     await expect(actions.rename('s1', 'New title')).rejects.toThrow('The engine is busy.');
     expect(errors).toEqual(['The engine is busy.']);
-    expect(reloads).toBe(0);
-    const ok = sessionActions(
-      (async () => ({})) as never,
-      () => reloads++,
-      (e) => errors.push(e),
-    );
+    const ok = sessionActions(savedStore((async () => ({})) as never), (e) => errors.push(e));
     await ok.rename('s1', 'New title');
-    expect(reloads).toBe(1);
+    expect(errors).toEqual(['The engine is busy.']);
   });
 
   it('a fact edit or forget that fails rejects, so the fact shows the error and keeps the text', async () => {

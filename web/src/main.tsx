@@ -17,8 +17,9 @@ import {
 } from './desktop';
 import { leave } from './foot';
 import { portSocket } from './portsocket';
-import { loadRecent, recentItems, type SavedConversation } from './recent';
+import { RECENT_LIMIT, recentItems } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
+import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
 import { startTheme } from './theme';
 import { trackViewport } from './viewport';
@@ -58,6 +59,8 @@ function makeConnection(): Connection {
 const connection = makeConnection();
 const conversations = new Conversations(connection);
 const request = connection.request.bind(connection) as Connection['request'];
+/** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
+const saved = savedStore(request);
 
 /** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
 const NOTIFY_AFTER_S = 20;
@@ -118,21 +121,14 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? isWorking(conversations.get(openId)) : false),
   );
-  const [saved, setSaved] = useState<SavedConversation[]>([]);
-  // Counts the renames and deletes made on the Conversations page, which the rail's list must follow.
-  const [savedEdits, setSavedEdits] = useState(0);
-  const savedChanged = useCallback(() => setSavedEdits((n) => n + 1), []);
-  const loads = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation, title or edit is the trigger
+  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
+  // The engine says nothing when the saved list changes elsewhere (another tab or device, a conversation saving or
+  // being titled), so the list is read again whenever it may have: on reconnecting, on a new page or conversation,
+  // and when the open conversation's title changes. A change made through the store reads it again by itself.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
   useEffect(() => {
-    if (state !== 'ready') return;
-    const mine = ++loads.current;
-    loadRecent(request)
-      .then((rows) => {
-        if (mine === loads.current) setSaved(rows);
-      })
-      .catch(() => {});
-  }, [state, route.page, openId, liveTitle, savedEdits]);
+    if (state === 'ready') saved.refresh();
+  }, [state, route.page, openId, liveTitle]);
 
   const go = useCallback((next: Route) => {
     history.pushState(null, '', routePath(next));
@@ -221,14 +217,14 @@ function App() {
       current={route.page}
       notice={(state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined}
       error={error}
-      recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
+      recent={recentItems(savedRows.slice(0, RECENT_LIMIT), openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
       working={working}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
-      <Body route={route} open={open} go={go} search={search} savedChanged={savedChanged} />
+      <Body route={route} open={open} go={go} search={search} />
     </Shell>
   );
 }
@@ -303,14 +299,11 @@ function Body({
   open,
   go,
   search,
-  savedChanged,
 }: {
   route: Route;
   open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
-  /** The Conversations page renamed or deleted a saved conversation. */
-  savedChanged: () => void;
 }) {
   const voice = useVoiceAvailable(connection);
   switch (route.page) {
@@ -320,9 +313,9 @@ function Body({
       return (
         <SessionsPage
           request={request}
+          saved={saved}
           query={route.q ?? ''}
           onQuery={(q) => search({ page: 'sessions', q })}
-          onChanged={savedChanged}
         />
       );
     case 'projects':

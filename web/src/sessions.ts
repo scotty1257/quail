@@ -30,13 +30,6 @@ const UNTITLED = 'Untitled conversation';
 /** The name a row is shown and spoken by. */
 export const sessionName = (session: Pick<SessionRow, 'title'>): string => session.title?.trim() || UNTITLED;
 
-/** The newest saved conversations, or, for a search, the ones whose title or messages hold the phrase. */
-export async function findSessions(request: Request, query: string): Promise<SessionRow[]> {
-  const q = query.trim();
-  const reply = await request('sessions.list', q ? { query: q, limit: SESSIONS_LIMIT } : { limit: SESSIONS_LIMIT });
-  return reply.sessions;
-}
-
 /**
  * How long the search box waits after the last key before it asks the engine. A search reads every saved
  * conversation's messages (50 to 80 ms on a large store), and a word typed at an ordinary pace is a key every 100 ms

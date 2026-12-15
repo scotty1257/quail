@@ -11,7 +11,8 @@ import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
 import { addRecord, supersedeRecord } from '../src/store/memory';
-import { deleteEach, deleteReport, findSessions, totalConversations } from '../web/src/sessions';
+import { savedRows, savedStore } from '../web/src/saved';
+import { deleteReport, SESSIONS_LIMIT, totalConversations } from '../web/src/sessions';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -319,8 +320,12 @@ describe('sessions', () => {
       if (!served.ok) throw Object.assign(new Error(served.error.message), { code: served.error.code });
       return served.result;
     };
-    expect(await findSessions(request as never, '')).toHaveLength(5);
-    const outcome = await deleteEach(request as never, ['s-one', 's-cut', 's-shape', 'live1']);
+    // The page's store, listening as the page does: what it loads, and what it reads back after the delete.
+    const saved = savedStore(request as never);
+    const listed = () => savedRows(saved.view(), SESSIONS_LIMIT) ?? [];
+    saved.subscribe(() => {}, SESSIONS_LIMIT);
+    await vi.waitFor(() => expect(listed()).toHaveLength(5));
+    const outcome = await saved.remove(['s-one', 's-cut', 's-shape', 'live1']);
     expect(outcome).toEqual({
       deleted: ['s-one', 's-cut', 's-shape'],
       gone: [],
@@ -331,7 +336,8 @@ describe('sessions', () => {
       description: 'That conversation is open. Close it, then delete it.',
     });
     // What the page reads back for its list and its count.
-    const left = await findSessions(request as never, '');
+    await vi.waitFor(() => expect(listed()).toHaveLength(2));
+    const left = listed();
     expect(left.map((s) => s.id).sort()).toEqual(['live1', 's-kept']);
     expect(totalConversations(left, undefined)).toBe(2);
   });

@@ -1,13 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Connection } from '../web/src/connection';
-import {
-  foldedDayLabel,
-  loadRecent,
-  RECENT_LIMIT,
-  type RecentItem,
-  recentGroups,
-  recentItems,
-} from '../web/src/recent';
+import { foldedDayLabel, RECENT_LIMIT, type RecentItem, recentGroups, recentItems } from '../web/src/recent';
 
 /** A saved row's `updated`: any fixed time, since recentItems only carries it. */
 const SAVED_AT = 1_700_000_000_000;
@@ -61,7 +53,7 @@ describe('recentItems', () => {
 
 describe('pinned conversations in Recent', () => {
   const saved = [
-    { id: 'p', title: 'Pinned', updated: 1, pinned: true },
+    { id: 'p', title: 'Pinned', updated: 1, pinnedAt: 50 },
     { id: 'a', title: 'A', updated: 3 },
   ];
 
@@ -80,35 +72,6 @@ describe('pinned conversations in Recent', () => {
       ['Pinned', ['p']],
       ['Older', ['a']],
     ]);
-  });
-
-  it('learns which are pinned from sessions.list, which sends them first', async () => {
-    const request = vi.fn(async () => ({
-      sessions: [
-        { id: 'p', title: 'P', updated: 1, pinnedAt: 50 },
-        { id: 'a', title: 'A', updated: 20 },
-      ],
-    }));
-    expect(await loadRecent(request as unknown as Connection['request'])).toEqual([
-      { id: 'p', title: 'P', updated: 1, pinned: true },
-      { id: 'a', title: 'A', updated: 20 },
-    ]);
-  });
-});
-
-describe('loadRecent', () => {
-  it('asks sessions.list for the limit and returns each id, title and when it was saved', async () => {
-    const request = vi.fn(async () => ({
-      sessions: [
-        { id: 'a', title: 'A', cwd: '/x', updated: 20 },
-        { id: 'b', title: null, updated: 10 },
-      ],
-    }));
-    expect(await loadRecent(request as unknown as Connection['request'])).toEqual([
-      { id: 'a', title: 'A', updated: 20 },
-      { id: 'b', title: null, updated: 10 },
-    ]);
-    expect(request).toHaveBeenCalledWith('sessions.list', { limit: RECENT_LIMIT });
   });
 });
 

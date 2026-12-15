@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
   allModes,
   confirmText,
@@ -30,10 +31,8 @@ import {
   countLine,
   type DeleteOutcome,
   dayLabel,
-  deleteEach,
   deleteReport,
   findDefaultFolders,
-  findSessions,
   focusesSearch,
   type GroupBy,
   type GroupSays,
@@ -97,13 +96,12 @@ export interface SessionActions {
 }
 
 /**
- * Rename and pin for the sessions page. A failure shows the engine's sentence on the page and still rejects, so the
- * row that asked keeps its form open instead of losing what the owner typed. Deleting goes through deleteEach, one or
- * many.
+ * Rename and pin for the sessions page, through the saved-conversations store, which reads the list again once the
+ * engine has the change. A failure shows the engine's sentence on the page and still rejects, so the row that asked
+ * keeps its form open instead of losing what the owner typed. Deleting goes through the store's remove, one or many.
  */
 export function sessionActions(
-  request: Request,
-  reload: () => void,
+  saved: Pick<SavedStore, 'rename' | 'pin'>,
   setError: (error: string | undefined) => void,
 ): SessionActions {
   const report = (e: Error) => {
@@ -111,8 +109,8 @@ export function sessionActions(
     throw e;
   };
   return {
-    rename: (sessionId, title) => request('sessions.rename', { sessionId, title }).then(reload, report),
-    pin: (sessionId, pinned) => request('sessions.pin', { sessionId, pinned }).then(reload, report),
+    rename: (sessionId, title) => saved.rename(sessionId, title).catch(report),
+    pin: (sessionId, pinned) => saved.pin(sessionId, pinned).catch(report),
   };
 }
 
@@ -903,15 +901,16 @@ function rowMenuButton(id: string): HTMLElement | undefined {
  */
 export function SessionsPage({
   request,
+  saved,
   query,
   onQuery,
-  onChanged = nothing,
 }: {
+  /** For what the store does not cover: the default folders and Preview's glance. */
   request: Request;
+  /** The saved conversations, shared with the sidebar's Recent list: a change made here shows there too. */
+  saved: SavedStore;
   query: string;
   onQuery: (query: string) => void;
-  /** A conversation was renamed or deleted here: the sidebar's Recent list reads the saved ones again. */
-  onChanged?: () => void;
 }): ReactNode {
   const { isMobile } = useAppShellMobile();
   const [error, setError] = useState<string>();
@@ -941,7 +940,8 @@ export function SessionsPage({
   };
 
   const text = query.trim();
-  const loaded = useLoad(() => findSessions(request, ''), []);
+  const view = useSaved(saved, SESSIONS_LIMIT);
+  const loadedRows = savedRows(view, SESSIONS_LIMIT);
   // Where a conversation without a project opens; a row in one names no folder. Until they come, or if they don't,
   // every row names its folder.
   const folders = useLoad(() => findDefaultFolders(request), [request]);
@@ -962,25 +962,27 @@ export function SessionsPage({
   const [found, setFound] = useState<SearchAnswer<SessionRow[]>>();
   const [search, setSearch] = useState<SearchRunner>();
   useEffect(() => {
-    const runner = searchRunner<SessionRow[]>({ search: (words) => findSessions(request, words), deliver: setFound });
+    const runner = searchRunner<SessionRow[]>({ search: (words) => saved.search(words), deliver: setFound });
     setSearch(runner);
     return () => runner.stop();
-  }, [request]);
+  }, [saved]);
   useEffect(() => search?.ask(text), [search, text]);
   const searchAgain = useCallback(() => search?.again(), [search]);
-  const reload = useCallback(() => {
-    loaded.reload();
+  // A rename, pin or delete made through the store leaves the search's hits as they were before it: ask again.
+  const seenEdits = useRef(view.edits);
+  useEffect(() => {
+    if (view.edits === seenEdits.current) return;
+    seenEdits.current = view.edits;
     searchAgain();
-    onChanged();
-  }, [loaded.reload, searchAgain, onChanged]);
+  }, [view.edits, searchAgain]);
   // The same object from one render to the next, as the row callbacks below are, so a memoised row is not redrawn.
-  const actions = useMemo(() => sessionActions(request, reload, setError), [request, reload]);
+  const actions = useMemo(() => sessionActions(saved, setError), [saved]);
 
   const answer = found?.text === text ? found : undefined;
   const hits = answer?.rows;
   const shown = useMemo(
-    () => shownSessions({ loaded: loaded.data ?? [], hits, text, filter }),
-    [loaded.data, hits, text, filter],
+    () => shownSessions({ loaded: loadedRows ?? [], hits, text, filter }),
+    [loadedRows, hits, text, filter],
   );
   // The headings are worded for the day the list was last worked out on; any change to the list works them out again.
   const [groups, now] = useMemo(() => {
@@ -1079,8 +1081,7 @@ export function SessionsPage({
       setDone(undefined);
       setDeleting({ done: 0, total: rows.length });
       try {
-        return await deleteEach(
-          request,
+        return await saved.remove(
           rows.map((s) => s.id),
           (n) => setDeleting({ done: n, total: rows.length }),
         );
@@ -1095,15 +1096,14 @@ export function SessionsPage({
     // A conversation that went takes its Preview with it.
     const gone = new Set([...outcome.deleted, ...outcome.gone]);
     setInspecting((open) => (open && gone.has(open.id) ? undefined : open));
-    reload();
   };
 
   // The question stays worded while its dialog closes, after `asking` is cleared.
   const asked = useRef<ReturnType<typeof confirmText>>(undefined);
   if (asking) asked.current = confirmText(asking);
   const confirm = asked.current;
-  const state = pageState(loaded.data);
-  const rows = loaded.data ?? [];
+  const state = pageState(loadedRows);
+  const rows = loadedRows ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = onlyNewest(rows, text);
   // What the chips count and the title totals, so All and the title say the same number.
@@ -1129,10 +1129,10 @@ export function SessionsPage({
           />
         )}
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-        <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
+        <LoadError what="conversations" error={view.error} onRetry={saved.refresh} />
         <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
         <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
-        {state === 'loading' && !loaded.error && <Loading text="Loading conversations…" />}
+        {state === 'loading' && !view.error && <Loading text="Loading conversations…" />}
         {state === 'empty' && <SessionsEmpty />}
         {state === 'list' && (
           <>

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
+import { savedStore } from '../web/src/saved';
 import {
   allModes,
   confirmText,
@@ -15,7 +16,6 @@ import {
   deleteEach,
   deleteReport,
   findDefaultFolders,
-  findSessions,
   focusesSearch,
   GROUP_BY_KEY,
   inspectSession,
@@ -567,37 +567,12 @@ describe('pinned conversations', () => {
     expect(out).toContain(`Tue 1 Dec, ${timeOfDay(at(12, 1))}`);
   });
 
-  it('are pinned and unpinned by the engine, which the page then reads again', async () => {
-    const sent: unknown[] = [];
-    const request = async (method: string, params: unknown) => {
-      sent.push([method, params]);
-      return { pinned: true };
-    };
-    let reloads = 0;
-    const actions = sessionActions(
-      request as never,
-      () => reloads++,
-      () => {},
-    );
-    await actions.pin('s1', true);
-    await actions.pin('s1', false);
-    expect(sent).toEqual([
-      ['sessions.pin', { sessionId: 's1', pinned: true }],
-      ['sessions.pin', { sessionId: 's1', pinned: false }],
-    ]);
-    expect(reloads).toBe(2);
-  });
-
   it('show the engine’s sentence when a pin fails', async () => {
     const errors: (string | undefined)[] = [];
     const request = async () => {
       throw new Error('No saved conversation has that id.');
     };
-    const actions = sessionActions(
-      request as never,
-      () => {},
-      (e) => errors.push(e),
-    );
+    const actions = sessionActions(savedStore(request as never), (e) => errors.push(e));
     await expect(actions.pin('gone', true)).rejects.toThrow();
     expect(errors).toEqual(['No saved conversation has that id.']);
   });
@@ -997,20 +972,6 @@ describe('renaming in place', () => {
 });
 
 describe('asking the engine', () => {
-  it('loads the newest conversations, or searches with the same limit', async () => {
-    const sent: unknown[] = [];
-    const request = async (method: string, params: unknown) => {
-      sent.push([method, params]);
-      return { sessions: [row('s1', { description: 'A sentence.' })] };
-    };
-    expect(await findSessions(request as never, '')).toEqual([row('s1', { description: 'A sentence.' })]);
-    await findSessions(request as never, '  parser ');
-    expect(sent).toEqual([
-      ['sessions.list', { limit: SESSIONS_LIMIT }],
-      ['sessions.list', { query: 'parser', limit: SESSIONS_LIMIT }],
-    ]);
-  });
-
   it('inspects one conversation', async () => {
     const sent: unknown[] = [];
     const glance = { session: row('s1'), messages: 4, first: 'Hello', last: { role: 'assistant', text: 'Done.' } };
@@ -1179,7 +1140,15 @@ describe('timeOfDay', () => {
 /** A request that never answers: the page as it first draws, before anything has loaded. */
 const never = () => new Promise<never>(() => {});
 const page = (over: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(createElement(SessionsPage, { request: never as never, query: '', onQuery() {}, ...over }));
+  renderToStaticMarkup(
+    createElement(SessionsPage, {
+      request: never as never,
+      saved: savedStore(never as never),
+      query: '',
+      onQuery() {},
+      ...over,
+    }),
+  );
 
 describe('the page', () => {
   it('is the standard reading width, not the wide one: its search and row buttons stay near the titles', () => {
