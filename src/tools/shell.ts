@@ -263,6 +263,7 @@ export const jobsTool = defineTool({
       output: `${body}\n[${jobLine(j)}]`,
       summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${running ? 'running' : `exit ${j.exitCode}`}`,
       progressed: running || !!fresh.trim(),
+      idle: running && !fresh.trim(),
     };
   },
   // Its totals start again after a poll that moved on, so a dev server can be watched for as long as it runs.

@@ -14,23 +14,36 @@ export class RepeatedCalls {
   /** Calls recorded with `rereads`, whose totals a change resets. */
   private rereaders = new Set<string>();
 
+  /** Consecutive polls of a running job that returned nothing new, per exact call; new output clears them. */
+  private idle = new Map<string, number>();
+
+  /** Idle polls in a row before one more is stopped: each is a near-empty model step. */
+  static readonly MAX_IDLE = 10;
+
   /** Runs of one exact call in a turn before it's stopped however much changed in between. */
   static readonly PER_TURN = 6;
 
   /** Should this call be stopped as a repeat: twice with nothing changed, or too often this turn. */
   stuck(name: string, args: unknown): boolean {
     const k = key(name, args);
-    return (this.runs.get(k) ?? 0) >= 2 || (this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN;
+    return (
+      (this.idle.get(k) ?? 0) >= RepeatedCalls.MAX_IDLE ||
+      (this.runs.get(k) ?? 0) >= 2 ||
+      (this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN
+    );
   }
 
   /**
    * Record a call that ran. `changed`: it succeeded and may have changed the project (a write or a command).
    * `rereads`: it reads what other calls change (ToolDef.rereads), so its per-turn total starts again after a change.
    * `progressed`: its own answer moved on (new output from a running job), so even this exact call starts counting
-   * again; it also counts as a change for the others.
+   * again; it also counts as a change for the others. `idle`: that progress was only "still running", with no new
+   * output; too many of those in a row are stopped (MAX_IDLE).
    */
-  ran(name: string, args: unknown, changed: boolean, rereads = false, progressed = false) {
+  ran(name: string, args: unknown, changed: boolean, rereads = false, progressed = false, idle = false) {
     const k = key(name, args);
+    if (progressed && idle) this.idle.set(k, (this.idle.get(k) ?? 0) + 1);
+    else if (progressed) this.idle.delete(k);
     const n = progressed ? 1 : (this.runs.get(k) ?? 0) + 1;
     changed ||= progressed;
     if (changed) {

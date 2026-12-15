@@ -77,3 +77,26 @@ describe('polling a background job', () => {
     expect(await pollJob('echo once', 300)).toContain('Stopped a repeated jobs call');
   }, 20_000);
 });
+
+describe('RepeatedCalls idle polls', () => {
+  const args = { action: 'output', id: 1 };
+  const idlePoll = (r: import('../src/agent/repeats').RepeatedCalls) => r.ran('jobs', args, false, true, true, true);
+
+  it('stops a running job polled too many times in a row with nothing new', async () => {
+    const { RepeatedCalls } = await import('../src/agent/repeats');
+    const r = new RepeatedCalls();
+    for (let i = 0; i < RepeatedCalls.MAX_IDLE; i++) {
+      expect(r.stuck('jobs', args)).toBe(false);
+      idlePoll(r);
+    }
+    expect(r.stuck('jobs', args)).toBe(true);
+  });
+
+  it('starts the streak again after a poll with new output', async () => {
+    const { RepeatedCalls } = await import('../src/agent/repeats');
+    const r = new RepeatedCalls();
+    for (let i = 0; i < RepeatedCalls.MAX_IDLE; i++) idlePoll(r);
+    r.ran('jobs', args, false, true, true, false);
+    expect(r.stuck('jobs', args)).toBe(false);
+  });
+});

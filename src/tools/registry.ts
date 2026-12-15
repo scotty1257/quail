@@ -83,6 +83,8 @@ export interface ToolResult {
    * repeated-call guard then counts the call like a change instead of a repeat.
    */
   progressed?: boolean;
+  /** With `progressed`: only because the job is still running; it printed nothing new. */
+  idle?: boolean;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**
