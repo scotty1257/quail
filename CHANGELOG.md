@@ -106,6 +106,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- Inline code in quail web, the desktop app and the terminal shows entity text such as `&lt;` and `&amp;` as written instead of turning it into `<` and `&`, so an answer about HTML escaping reads correctly.
 - When a message fails to send in the web app, it comes back to the box ahead of anything you typed while it was on its way, instead of replacing it. Taking back a queued message with ↑ works the same way.
 - Auto mode now asks before `find … -exec rm` and `find … | xargs rm`, as it already did for `find -delete`.
 - A glob such as `cat ../other/.env*` now asks before reading another project's `.env` file.
