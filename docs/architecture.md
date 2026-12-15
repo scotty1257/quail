@@ -62,8 +62,9 @@ in `src/interaction/slash/index.ts`. A missing handler fails at load. Run `npm r
 (the agent retries by kind, see `src/agent/turn.ts`), and add a fake server test. Read docs/performance.md first:
 a backend that can't reuse its cache costs minutes per turn on long conversations.
 
-**A harness message** (text quail sends in the user's role). Give it a tag that `isHarnessMessage` in
-`src/attachments.ts` recognises, or `/retry`, titles and resumed transcripts mistake it for the user's words.
+**A harness message** (text quail sends in the user's role). Append it with `kind: 'harness'` (a `!` run is
+`'shell'`): `Conversation.apply` refuses a user message without a kind, and `/retry`, titles and resumed transcripts
+read the kind. The tag regex in `src/agent/kind.ts` only classifies saves from before kinds were stored.
 
 ## Terminal and Mac app parity
 

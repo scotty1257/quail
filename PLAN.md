@@ -342,7 +342,7 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
      plan block, which already sits outside the cached prefix. `tests`: as `list`, and a turn that changed source files
      but added no test asks once for one test per rule. Both reuse the plan tool and the `AutoCheckGate` round limit;
      neither adds a tool or touches the system prompt per turn (the prompt line is fixed, so the prefix stays frozen).
-     Messages quail sends get a harness tag in `isHarnessMessage`.
+     Messages quail sends are appended with `kind: 'harness'`.
    - *Step 3, judge (~6 h GPU).* Three arms on the same build, `--runs 6`: off, list, tests. Adopt the cheaper variant
      that has app-task pass@1 at least +8 points against off with the 95% interval's lower bound above −5 overall,
      wall-clock within +30%, and `bench verify` clean. Then one gpt-oss:20b off/on pair (3 runs). If neither variant
