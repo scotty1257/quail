@@ -84,6 +84,24 @@ export function mentionText(path: string): string {
 }
 
 /**
+ * The message after a path is picked for the @ mention at `start`: only the mention (from its @ to the caret) is
+ * replaced, the words after the caret stay, and the caret lands after the path. When the text already goes on with a
+ * space, that space serves as the one mentionText would add.
+ */
+export function completeMention(
+  text: string,
+  mention: { start: number },
+  caret: number,
+  path: string,
+): { value: string; caret: number } {
+  const tail = text.slice(caret);
+  const inserted = mentionText(path);
+  const joined = /^\s/.test(tail) && inserted.endsWith(' ') ? inserted.slice(0, -1) : inserted;
+  const head = text.slice(0, mention.start) + joined;
+  return { value: head + tail, caret: head.length + (joined === inserted ? 0 : 1) };
+}
+
+/**
  * For a menu's onMouseDown: stops the press from moving focus off the message box. Without it, choosing a row blurs
  * the textarea, which on a phone hides the keyboard and shows it again when the click refocuses the box. The click
  * still happens, and the arrow keys never left the box.

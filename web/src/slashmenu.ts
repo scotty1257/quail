@@ -192,6 +192,8 @@ export interface MenuRow {
   value: string;
   label: string;
   hint?: string;
+  /** Where the caret goes in `value`; the end when absent. A file picked mid-message leaves the rest after it. */
+  caret?: number;
 }
 
 /** The top and bottom of a box on screen, in CSS pixels from the top of the window. */

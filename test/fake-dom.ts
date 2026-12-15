@@ -203,6 +203,10 @@ export class FakeNode {
   removeEventListener(type: string, fn: (e: FakeEvent) => void, options?: boolean | { capture?: boolean }) {
     this.listeners.removeEventListener(type, fn, options);
   }
+  /** A text box's selection, as a browser sets it. */
+  setSelectionRange(start: number, end: number) {
+    Object.assign(this, { selectionStart: start, selectionEnd: end });
+  }
   /** Gives this element the focus, as a browser does: blur on the old element, then focus and focusin on this one. */
   focus() {
     const doc = this.ownerDocument;

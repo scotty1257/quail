@@ -21,6 +21,7 @@ import { type Attachment, attachmentFrom, dataUrl, imageRoom, type Picture } fro
 import {
   type CommandEntry,
   type ComposerTarget,
+  completeMention,
   composerKey,
   composerPlaceholder,
   deliverLine,
@@ -28,7 +29,6 @@ import {
   holdFocus,
   insertSpoken,
   mentionAt,
-  mentionText,
   queuedRecall,
   recalledFrom,
 } from '../composer';
@@ -423,6 +423,15 @@ export function Composer({
     });
   }
 
+  /** A menu row goes in the box, and the caret to where the row says (after a path picked mid-message). */
+  function pickRow(row: MenuRow) {
+    setText(row.value);
+    if (row.caret === undefined) return;
+    const box = area.current;
+    const caret = row.caret;
+    requestAnimationFrame(() => box?.setSelectionRange(caret, caret));
+  }
+
   /** Enter and Escape belong to the recording while there is one, wherever the focus is in the composer. */
   function onDictationKey(e: React.KeyboardEvent) {
     const action = dictationKey(
@@ -567,9 +576,7 @@ export function Composer({
     if (!boxFocused()) return setMenu('none');
     const paths = r?.paths ?? [];
     setMenu(paths.length ? 'files' : 'none');
-    const rows = paths
-      .slice(0, 12)
-      .map((p) => ({ value: `${value.slice(0, mention.start)}${mentionText(p)}`, label: p }));
+    const rows = paths.slice(0, 12).map((p) => ({ ...completeMention(value, mention, caret, p), label: p }));
     setSections([{ rows }]);
     setSelected(0);
   }
@@ -672,7 +679,7 @@ export function Composer({
       case 'pick': {
         e.preventDefault();
         const choice = suggestions[selected];
-        if (choice) setText(choice.value);
+        if (choice) pickRow(choice);
         return setMenu('none');
       }
       case 'closeMenu':
@@ -701,7 +708,7 @@ export function Composer({
           menuRef={menuRef}
           onHover={setSelected}
           onPick={(row) => {
-            setText(row.value);
+            pickRow(row);
             setMenu('none');
             area.current?.focus();
           }}
