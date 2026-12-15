@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { expandMentions } from '../src/attachments';
+import { expandMentions, extractImages, namedPaths, readImageMentions } from '../src/attachments';
 import type { Rules } from '../src/settings';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
@@ -167,5 +167,58 @@ describe('expandMentions with a location or a big file', () => {
     expect(r.files).toEqual([]);
     expect(r.text).toContain('big.txt');
     expect(r.text).toContain('2 MB');
+  });
+});
+
+describe('expandMentions says why it left a mention out', () => {
+  it('notes each file after the 60,000-character budget is used up', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    for (const n of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) writeFileSync(join(dir, n), 'x'.repeat(40_000));
+    const { blocks, files } = expandMentions('compare @a.txt @b.txt @c.txt @d.txt', dir, noRules);
+    expect(files).toEqual(['a.txt', 'b.txt']);
+    expect(blocks.filter((b) => b.startsWith('<skipped'))).toEqual([
+      expect.stringContaining('path="c.txt"'),
+      expect.stringContaining('path="d.txt"'),
+    ]);
+    expect(blocks[2]).toContain('60,000');
+  });
+
+  it('notes a binary file, and still attaches the text files around it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    writeFileSync(join(dir, 'report.pdf'), Buffer.from('%PDF-1.4\u0000\u0001binary'));
+    writeFileSync(join(dir, 'a.txt'), 'hello');
+    const { text, files } = expandMentions('summarise @report.pdf and @a.txt', dir, noRules);
+    expect(files).toEqual(['a.txt']);
+    expect(text).toContain('<skipped path="report.pdf">it is a binary file');
+    expect(text).toContain('<file path="a.txt">');
+  });
+});
+
+describe('a path ends only at ASCII whitespace', () => {
+  const shot = 'Screenshot 2026-12-14 at 10.00.00 AM.png';
+
+  it('attaches a dragged-in macOS screenshot, whose name holds U+202F', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    writeFileSync(join(dir, shot), 'png');
+    const typed = `look at ${join(dir, shot).replace(/ /g, '\\ ')} please`;
+    expect(extractImages(typed, dir, noRules).names).toEqual([shot]);
+  });
+
+  it('attaches an @image and an @file with U+202F, U+00A0 or U+3000 in the name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    const note = 'a b　c.md';
+    writeFileSync(join(dir, shot), 'png');
+    writeFileSync(join(dir, note), 'the note');
+    const at = (name: string) => `@${name.replace(/ /g, '\\ ')}`;
+    expect(readImageMentions(`see ${at(shot)} now`, dir, noRules).names).toEqual([shot]);
+    expect(expandMentions(`read ${at(note)} now`, dir, noRules).files).toEqual([note]);
+    expect(namedPaths(`see ${at(shot)} now`)).toContain(shot);
+  });
+
+  it('still ends a path at a tab or a newline', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    writeFileSync(join(dir, 'a.md'), 'x');
+    writeFileSync(join(dir, 'b.md'), 'y');
+    expect(expandMentions('@a.md\t@b.md\n@a.md', dir, noRules).files).toEqual(['a.md', 'b.md']);
   });
 });

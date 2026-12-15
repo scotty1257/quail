@@ -113,7 +113,8 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
       const items = rankCommands(before, commands).map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
       return items.length ? { start: 0, end: cursor, items } : undefined;
     }
-    const m = before.match(/(?:^|\s)@((?:[^\s\\]|\\ )*)$/);
+    // ASCII whitespace only ends the token: a name may hold U+202F, as a macOS screenshot's does.
+    const m = before.match(/(?:^|[ \t\n\r\f\v])@((?:[^ \t\n\r\f\v\\]|\\ )*)$/);
     if (!m) return;
     const q = m[1].replace(/\\ /g, ' ');
     const start = cursor - m[1].length - 1;

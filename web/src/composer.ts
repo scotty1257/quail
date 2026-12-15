@@ -70,7 +70,7 @@ export function commandMatches(list: CommandEntry[], typed: string): CommandEntr
  */
 export function mentionAt(text: string, caret: number): { start: number; prefix: string } | undefined {
   const before = text.slice(0, caret);
-  const match = /(^|\s)@((?:\\ |[^\s@])*)$/.exec(before);
+  const match = /(^|[ \t\n\r\f\v])@((?:\\ |[^ \t\n\r\f\v@])*)$/.exec(before);
   if (!match) return undefined;
   return { start: before.length - match[2].length - 1, prefix: match[2].replace(/\\ /g, ' ') };
 }
