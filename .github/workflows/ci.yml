@@ -29,8 +29,9 @@ jobs:
 
   # Prefix verification against a real chat template: every recorded request must extend the previous one when
   # rendered and tokenized by llama-server (Phase 1.5). A small model is enough; it's the template that matters.
+  # Linux, not macOS: GitHub's macOS arm64 runners were often never assigned, failing the job after a 15-minute wait.
   prefix-verification:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +40,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci && npm run build
-      - run: brew install llama.cpp
+      - name: Install llama.cpp
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install llama.cpp
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
       - name: Start llama-server (Qwen3-0.6B)
         run: |
           llama-server -hf ggml-org/Qwen3-0.6B-GGUF -c 16384 --jinja --port 8089 --no-webui > llama.log 2>&1 &
