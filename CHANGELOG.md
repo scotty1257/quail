@@ -105,6 +105,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- A summary cut off at its token limit no longer replaces your history with a fragment of broken JSON: compaction says it didn't finish and leaves the conversation as it was. When the provider refuses an automatic summary (a 429, a 500 or a timeout), you get a notice and your message is still answered, where before the whole turn failed.
+- Memory sync no longer overwrites a conversation summary made on quail web with an older copy from the Mac; the newer summary wins on both sides, even when the two clocks disagree.
+- quail web shows an approval or question that is still waiting when you reload the page or open the conversation on another device, even in a long conversation.
+- A device that slept while its conversation was closed and reopened now rebuilds the whole transcript in quail web, instead of showing it with messages missing.
+- After switching to another conversation in the web app, `/settings`, `/copy`, `/export` and `/output` work again.
+- Picking a file from the `@` menu in the middle of a message in the web app no longer deletes the text after the cursor.
 - quail web and the desktop app: when a queued message started as the previous turn ended, that turn never hatched ("Done in …") and the next one counted its time from the wrong start. Each turn is now timed from its own start and end.
 - `quail web` no longer stops, losing running conversations, when a connection drops part way through a request or a request fails, and it limits what someone who isn't signed in can make it hold in memory.
 - Removing a passkey in `quail web` now also signs out the device that used it. Sync tokens are separate: sign them out under Signed-in devices.
