@@ -50,3 +50,26 @@ describe('git checkout of a path asks (#229)', () => {
     expect(danger(command)).toBeUndefined();
   });
 });
+
+describe('git checkout and switch with -f or -p in a cluster of flags asks', () => {
+  it.each([
+    'git checkout -qf main',
+    'git checkout -fq main',
+    'git checkout -qp',
+    'git checkout -qfb fix',
+    'git switch -qf main',
+  ])('%j', (command) => {
+    expect(danger(command)).toBe(GIT);
+  });
+
+  // Letters after -b, -B, -c or -C are the new branch's name, not flags.
+  it.each([
+    'git checkout -q main',
+    'git checkout -bfix',
+    'git checkout -qBperf',
+    'git switch -cfix',
+    'git switch -q main',
+  ])('%j does not', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+});

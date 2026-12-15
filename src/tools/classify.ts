@@ -197,6 +197,12 @@ function namesPath(word: string, folder: string | undefined): boolean {
   return looksLikePath(word) && !VERSION_TAG.test(word);
 }
 
+/** `-f` or `-p`, alone or in a cluster (`-qf`). It stops at `-b` and `-B`, whose value is the rest of the word. */
+const CHECKOUT_FORCE_FLAG = /^-[^-bB]*[fp]/;
+
+/** The same for `git switch`, where `-c` and `-C` take the value. */
+const SWITCH_FORCE_FLAG = /^-[^-cC]*f/;
+
 /**
  * Whether `git checkout` throws away uncommitted work: it forces past local changes, or it takes paths (a `--` with a
  * word after it, a `.`, two words, or one that names a path, see namesPath). `git checkout main` and
@@ -204,7 +210,7 @@ function namesPath(word: string, folder: string | undefined): boolean {
  */
 function checkoutDiscards(args: string[], folder: string | undefined): boolean {
   // `-p` picks hunks to discard; the rest force past local changes or name every path.
-  if (args.some((a) => ['-f', '--force', '-p', '--patch', '.'].includes(a))) return true;
+  if (args.some((a) => CHECKOUT_FORCE_FLAG.test(a) || ['--force', '--patch', '.'].includes(a))) return true;
   if (args.some((a) => a.startsWith('--pathspec-from-file'))) return true;
   const dashes = args.indexOf('--');
   if (dashes !== -1 && dashes < args.length - 1) return true;
@@ -265,7 +271,7 @@ function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
     case 'stash':
       return args[0] === 'clear' || args[0] === 'drop';
     case 'switch':
-      return args.some((a) => ['-f', '--force', '--discard-changes'].includes(a));
+      return args.some((a) => SWITCH_FORCE_FLAG.test(a) || ['--force', '--discard-changes'].includes(a));
     case 'branch':
       return args.includes('-D');
     default:
