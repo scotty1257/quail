@@ -13,7 +13,7 @@ import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
-import { isHarnessMessage, stripContext } from '../src/interaction/strip';
+import { stripContext } from '../src/interaction/strip';
 import { startMcp, stopMcp } from '../src/mcp';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -604,7 +604,6 @@ describe('session host', () => {
       expect(context).toContain(SPOKEN_CONTEXT);
       expect(sent.endsWith('\n\nwhat time is it')).toBe(true);
       expect(stripContext(sent)).toBe('what time is it');
-      expect(isHarnessMessage(sent)).toBe(false);
       expect(controllers('turn.started').at(-1)).toMatchObject({ input: 'what time is it' });
     });
 

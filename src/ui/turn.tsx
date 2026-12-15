@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
-import { shellContext } from '../attachments';
+import { shellRunMessages } from '../attachments';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -382,16 +382,7 @@ export function useTurn({
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });
-      // Its output in the user's role and a short acknowledgement that keeps the roles alternating. Not a turn: no
-      // model call, and never a numbered message.
-      const acknowledgement = `(Noted the output of \`${cmd}\`.)`;
-      s.conversation.apply({
-        kind: 'append',
-        messages: [
-          { role: 'user', content: shellContext(cmd, out, r.code) },
-          { role: 'assistant', content: acknowledgement },
-        ],
-      });
+      s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
       s.save();
     } finally {
       setRunningTool(null);

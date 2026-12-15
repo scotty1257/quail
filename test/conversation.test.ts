@@ -10,12 +10,15 @@ import type { Message } from 'ollama';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PinnedFacts } from '../src/agent/compaction';
 import { Conversation, type View } from '../src/agent/conversation';
+import type { MessageKind } from '../src/agent/kind';
 import type { StoredMessage } from '../src/agent/request';
 import { INTERRUPTED_BY_USER } from '../src/agent/toolcall';
 import { LEADING_SUMMARY } from '../src/attachments';
 import * as store from '../src/store/db';
 
-const user = (content: string): StoredMessage => ({ role: 'user', content });
+const user = (content: string, kind: MessageKind = 'owner'): StoredMessage => ({ role: 'user', kind, content });
+/** A user message as a save from before kinds were stored holds it. */
+const unkinded = (content: string): StoredMessage => ({ role: 'user', content });
 const assistant = (content: string): StoredMessage => ({ role: 'assistant', content });
 const tokens = (m: Message) => Math.ceil(m.content.length / 4);
 const facts = (task: string): PinnedFacts => ({ task, constraints: [], decisions: [], files: [], progress: '' });
@@ -48,8 +51,8 @@ describe('the cache prefix', () => {
         // What a request sent: everything but the newest message, which an amend may still add to.
         const sent = before.messages.slice(0, -1).map((m) => JSON.stringify(m));
         if (next() < 0.6) {
-          const role = next() < 0.5 ? 'user' : 'assistant';
-          c.apply({ kind: 'append', messages: [{ role, content: `m${step}` }], told: { git: `g${step}` } });
+          const m = next() < 0.5 ? user(`m${step}`) : assistant(`m${step}`);
+          c.apply({ kind: 'append', messages: [m], told: { git: `g${step}` } });
         } else c.apply({ kind: 'amendLast', text: `\n\nr${step}`, told: { reminder: `r${step}` } });
         const after = c.view;
         expect(after.lineage).toBe(before.lineage);
@@ -183,10 +186,25 @@ describe('positions and numbers', () => {
     const c = Conversation.load();
     c.apply({
       kind: 'append',
-      messages: [user('q1'), assistant('a'), user('<user_shell>ls</user_shell>'), assistant('noted'), user('q2')],
+      messages: [
+        user('q1'),
+        assistant('a'),
+        user('<user_shell>ls</user_shell>', 'shell'),
+        assistant('noted'),
+        // Counted by its stored kind: a harness message needs no tag.
+        user('Please check the build again.', 'harness'),
+        assistant('ok'),
+        user('q2'),
+      ],
     });
-    expectOk(c.apply({ kind: 'compact', basis: c.view.generation, cut: 4, tokensOf: tokens }));
+    expectOk(c.apply({ kind: 'compact', basis: c.view.generation, cut: 6, tokensOf: tokens }));
     expect(c.view.numbering.turns).toBe(1);
+  });
+
+  it('refuse a user message appended without a kind', () => {
+    const c = Conversation.load();
+    expect(() => c.apply({ kind: 'append', messages: [unkinded('q')] })).toThrow(/without a kind/);
+    expect(c.view.messages).toHaveLength(0);
   });
 });
 
@@ -313,12 +331,12 @@ describe('old saves round-trip through the store', () => {
   }
 
   it('compacted NULL without a summary: positions are known', () => {
-    const v = roundTrip([user('q'), assistant('a')], { compacted: null });
+    const v = roundTrip([unkinded('q'), assistant('a')], { compacted: null });
     expect(v.numbering).toEqual({ away: 0, turns: 0, known: true });
   });
 
   it('compacted NULL with a summary: positions are not known', () => {
-    const v = roundTrip([user('<conversation_summary>\nS\n</conversation_summary>\n\nq'), assistant('a')], {
+    const v = roundTrip([unkinded('<conversation_summary>\nS\n</conversation_summary>\n\nq'), assistant('a')], {
       summary: 'S',
       compacted: null,
     });
@@ -328,7 +346,7 @@ describe('old saves round-trip through the store', () => {
   });
 
   it('a leading [summary] message moves onto the first user message', () => {
-    const v = roundTrip([{ role: 'system', content: '[summary] what came before' }, user('q'), assistant('a')], {
+    const v = roundTrip([{ role: 'system', content: '[summary] what came before' }, unkinded('q'), assistant('a')], {
       compacted: null,
     });
     expect(v.summary).toBe('what came before');
@@ -340,7 +358,7 @@ describe('old saves round-trip through the store', () => {
 
   it('a dangling tool call gets its interrupted result', () => {
     const call = { function: { name: 'read_file', arguments: { path: 'a' } } };
-    const v = roundTrip([user('q'), { role: 'assistant', content: '', tool_calls: [call, call] }], {});
+    const v = roundTrip([unkinded('q'), { role: 'assistant', content: '', tool_calls: [call, call] }], {});
     expect(v.messages.slice(2)).toEqual([
       { role: 'tool', content: INTERRUPTED_BY_USER, tool_name: 'read_file' },
       { role: 'tool', content: INTERRUPTED_BY_USER, tool_name: 'read_file' },
@@ -348,12 +366,48 @@ describe('old saves round-trip through the store', () => {
   });
 
   it('a newest checkpoint past the end of a save without the count: positions are not known', () => {
-    const messages = [user('q'), assistant('a')];
+    const messages = [unkinded('q'), assistant('a')];
     expect(roundTrip(messages, { compacted: null }, { newestCheckpointCount: 5 }).numbering.known).toBe(false);
     expect(roundTrip(messages, { compacted: null }, { newestCheckpointCount: 2 }).numbering.known).toBe(true);
     // With the count saved, the checkpoints are trusted.
     const counted = roundTrip(messages, { compacted: { away: 4, turns: 2 } }, { newestCheckpointCount: 9 });
     expect(counted.numbering).toEqual({ away: 4, turns: 2, known: true });
+  });
+
+  it('a save mixing messages with and without kinds: the old ones are classified once, and saved with kinds', () => {
+    const shell = '<user_shell command="ls" exit="0">\na.txt\n</user_shell>';
+    const v = roundTrip(
+      [
+        unkinded('q1'),
+        assistant('a1'),
+        unkinded('[automatic check] `npm test` failed'),
+        assistant('fixed'),
+        unkinded(shell),
+        assistant('noted'),
+        // Saved by this quail: the stored kind is read, whatever the text says.
+        user('Run the checks once more.', 'harness'),
+        assistant('ok'),
+        user('[Stop hook] is what I typed'),
+        assistant('a2'),
+        { role: 'user', content: 'q3', kind: 'nonsense' } as unknown as StoredMessage,
+      ],
+      {},
+    );
+    expect(v.messages.filter((m) => m.role === 'user').map((m) => m.kind)).toEqual([
+      'owner',
+      'harness',
+      'shell',
+      'harness',
+      'owner',
+      'owner',
+    ]);
+    const c = Conversation.load(v.saved);
+    expectOk(c.apply({ kind: 'compact', basis: c.view.generation, cut: 10, tokensOf: tokens }));
+    expect(c.view.numbering.turns).toBe(2);
+    const id = 'mixed-again';
+    store.saveSession({ id, mode: 'chat', model: 'm', title: 't', cwd: '/tmp' }, v.saved.messages, '', v.saved);
+    const raw = store.loadSessionById(id)?.messages ?? [];
+    expect(raw.filter((m) => m.role === 'user').every((m) => (m as StoredMessage).kind)).toBe(true);
   });
 
   it('saves and loads its own shape back unchanged', () => {

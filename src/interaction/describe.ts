@@ -1,4 +1,5 @@
-import { isHarnessMessage, stripContext } from './strip';
+import { isHarnessMessage } from '../agent/kind';
+import { stripContext } from './strip';
 
 /** About how long a conversation's description is, in characters: one line of a list on a wide screen. */
 export const DESCRIPTION_CHARS = 120;
@@ -18,11 +19,12 @@ export interface DescriptionSource {
   /** The saved episode's summary (src/memory/episodes.ts), when memory capture wrote one. */
   summary?: string | null;
   /**
-   * The contents of the conversation's user-role messages, in order. It is iterated only when there is no summary,
-   * and no further than the first message with words the owner typed, so a caller can read them one at a time.
-   * Only the first DESCRIPTION_READ_CHARS of each are looked at, so a caller may pass just that much.
+   * The conversation's user-role messages, in order: their contents and stored kinds (none in an older save). It is
+   * iterated only when there is no summary, and no further than the first message with words the owner typed, so a
+   * caller can read them one at a time. Only the first DESCRIPTION_READ_CHARS of each content are looked at, so a
+   * caller may pass just that much.
    */
-  userMessages?: Iterable<string>;
+  userMessages?: Iterable<{ content: string; kind?: unknown }>;
 }
 
 /**
@@ -35,9 +37,9 @@ export interface DescriptionSource {
 export function describeConversation(source: DescriptionSource): string | undefined {
   const summary = oneLine((source.summary ?? '').slice(0, DESCRIPTION_READ_CHARS));
   if (summary) return unlessTitle(clipToWords(firstSentence(summary), DESCRIPTION_CHARS), source.title);
-  for (const content of source.userMessages ?? []) {
+  for (const { content, kind } of source.userMessages ?? []) {
     const head = content.slice(0, DESCRIPTION_READ_CHARS);
-    if (isHarnessMessage(head)) continue;
+    if (isHarnessMessage({ role: 'user', content: head, kind })) continue;
     const typed = oneLine(typedStart(head, content.length > head.length));
     // A message that is only an attachment has no words to go by: the next one may.
     if (!hasWords(typed.replace(PLACEHOLDERS, ' '))) continue;
@@ -182,12 +184,12 @@ export interface ConversationGlance {
  * What Quick inspect shows of a conversation's messages, without sending the conversation itself. `messages` must be
  * a list: a caller that read it from storage checks that first.
  */
-export function inspectConversation(messages: { role: string; content: string }[]): ConversationGlance {
+export function inspectConversation(messages: { role: string; content: string; kind?: unknown }[]): ConversationGlance {
   const read: { role: 'user' | 'assistant'; text: string }[] = [];
   for (const m of messages) {
     // A damaged row can hold a message with no text; it is passed over, as describeSessions passes it over.
     if (typeof m?.content !== 'string') continue;
-    if (m.role === 'user' && !isHarnessMessage(m.content)) {
+    if (m.role === 'user' && !isHarnessMessage(m)) {
       const typed = stripContext(m.content).trim();
       if (typed) read.push({ role: 'user', text: typed });
     } else if (m.role === 'assistant' && m.content.trim()) read.push({ role: 'assistant', text: m.content.trim() });

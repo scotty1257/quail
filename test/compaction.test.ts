@@ -267,9 +267,9 @@ describe('compaction in the loop', () => {
     s.conversation.apply({
       kind: 'append',
       messages: [
-        { role: 'user', content: 'a' },
+        { role: 'user', kind: 'owner', content: 'a' },
         { role: 'assistant', content: 'b' },
-        { role: 'user', content: 'c' },
+        { role: 'user', kind: 'owner', content: 'c' },
       ],
     });
     expect(s.conversation.view.indexAt(s.conversation.view.position(3))).toBe(3);

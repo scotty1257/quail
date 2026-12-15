@@ -1,7 +1,7 @@
 import { renderPinned } from './agent/compaction';
 import type { FailureKind } from './agent/failures';
+import { isHarnessMessage } from './agent/kind';
 import type { Session } from './agent/session';
-import { isHarnessMessage } from './attachments';
 import { calibration } from './llm/calibration';
 import type { TelemetryRecord } from './telemetry';
 import { estimateTokens } from './tokens';
@@ -282,7 +282,7 @@ export function contextReport(c: ContextInput, strip: (content: string) => strin
   c.messages.forEach((m, i) => {
     images += m.images?.length ?? 0;
     if (m.role === 'user') {
-      const typed = isHarnessMessage(m.content) ? '' : strip(m.content);
+      const typed = isHarnessMessage(m) ? '' : strip(m.content);
       const all = est(m.content);
       const t = Math.min(all, est(typed));
       const summary = /^<conversation_summary>/.test(m.content)

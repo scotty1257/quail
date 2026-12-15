@@ -315,7 +315,7 @@ describe('switching to and from work mode', () => {
     const cwd = projectDir();
     const config = testConfig({ models: { ...DEFAULTS.models, chat: 'talker', work: 'writer' } });
     const chat = createSession({ config, mode: 'chat', cwd, skills: false });
-    chat.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'hi' }] });
+    chat.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'hi' }] });
     chat.allowed.add('write_file');
     chat.auto = true;
     const work = switchMode(chat, 'work');
@@ -357,11 +357,14 @@ describe('switching to and from work mode', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const work = workSession(cwd);
-      work.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'draft the letter' }] });
+      work.conversation.apply({
+        kind: 'append',
+        messages: [{ role: 'user', kind: 'owner', content: 'draft the letter' }],
+      });
       work.save();
       vi.setSystemTime(Date.now() + 60_000);
       const code = createSession({ config: testConfig(), mode: 'code', cwd, skills: false });
-      code.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'fix the bug' }] });
+      code.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'fix the bug' }] });
       code.save();
       expect(store.latestSession(continueMode('work'), cwd)?.id).toBe(work.id);
       expect(store.latestSession(continueMode(undefined), cwd)?.id).toBe(code.id);

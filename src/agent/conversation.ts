@@ -2,6 +2,7 @@ import type { Message } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { CompactedCount } from '../store/db';
 import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compaction';
+import { kindOf } from './kind';
 import type { StoredMessage } from './request';
 import { ownerTurnCount } from './revise';
 import { INTERRUPTED_BY_USER } from './toolcall';
@@ -71,7 +72,10 @@ export interface View {
 type Tells = Partial<Record<Memo, string>>;
 
 export type Change =
-  /** Add messages after the end. The next user message carries the summary if no message does. */
+  /**
+   * Add messages after the end. The next user message carries the summary if no message does. A user message must
+   * carry its kind (StoredMessage.kind): one without is refused, so no count has to guess it from the text.
+   */
   | { kind: 'append'; messages: StoredMessage[]; told?: Tells }
   /** Add `text` to the end of the last message (a reminder on the newest, not yet sent, message). */
   | { kind: 'amendLast'; text: string; told?: Tells }
@@ -139,11 +143,12 @@ export class Conversation {
   /**
    * A conversation from what was saved (none: a new, empty one). Never throws on old data: it moves the summary of
    * the oldest saves out of their leading `[summary]` system message, answers a tool call left without results (a
-   * session saved while a tool ran), and works out whether the positions of a save without the compaction count can
-   * be trusted. `newestCheckpointCount` is the position the newest saved checkpoint recorded.
+   * session saved while a tool ran), gives each user message of a save that predates stored kinds its kind (kindOf),
+   * and works out whether the positions of a save without the compaction count can be trusted.
+   * `newestCheckpointCount` is the position the newest saved checkpoint recorded.
    */
   static load(saved?: SavedConversation, o: { newestCheckpointCount?: number } = {}): Conversation {
-    let messages: StoredMessage[] = Array.isArray(saved?.messages) ? [...saved.messages] : [];
+    let messages: StoredMessage[] = Array.isArray(saved?.messages) ? saved.messages.map(withKind) : [];
     let summary = typeof saved?.summary === 'string' ? saved.summary : '';
     const first = messages[0];
     // Sessions saved before summaries moved into history kept them as a leading system message.
@@ -202,6 +207,8 @@ export class Conversation {
     const s = this.state;
     switch (c.kind) {
       case 'append': {
+        const unkinded = c.messages.find((m) => m.role === 'user' && !m.kind);
+        if (unkinded) throw new Error(`a user message was appended without a kind: ${unkinded.content.slice(0, 60)}`);
         const added = this.carrySummary(c.messages);
         const messages = freezeAll([...s.messages, ...added]);
         return this.commit({ ...s, messages, told: recordTold(s.told, c.told, messages.length) }, false, []);
@@ -302,6 +309,12 @@ export function danglingResults(messages: readonly Message[]): StoredMessage[] {
     if (m.role === 'user') return [];
   }
   return [];
+}
+
+/** A loaded message with its kind: a user message saved before kinds were stored gets one from its text. */
+function withKind(m: StoredMessage): StoredMessage {
+  const kind = kindOf(m);
+  return kind && m.kind !== kind ? { ...m, kind } : m;
 }
 
 function recordTold(told: State['told'], tells: Tells | undefined, at: number): State['told'] {

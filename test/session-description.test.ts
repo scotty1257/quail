@@ -10,6 +10,7 @@ import {
   clipToWords,
   DESCRIPTION_CHARS,
   DESCRIPTION_READ_CHARS,
+  type DescriptionSource,
   describeConversation,
   INSPECT_CHARS,
   inspectConversation,
@@ -24,10 +25,19 @@ import { displayWidth } from '../src/ui/graphemes';
 const LONG =
   'Please look at the parser in src/parse.ts and tell me why it drops the last token whenever the input ends without a trailing newline, then fix it and add a test';
 
+/** A source whose user messages are read as an older save stores them: contents without a kind. */
+function describeTexts(source: Omit<DescriptionSource, 'userMessages'> & { userMessages?: Iterable<string> }) {
+  const { userMessages, ...rest } = source;
+  function* rows(texts: Iterable<string>) {
+    for (const content of texts) yield { content };
+  }
+  return describeConversation({ ...rest, ...(userMessages ? { userMessages: rows(userMessages) } : {}) });
+}
+
 describe('describeConversation', () => {
   it("is the saved summary's first sentence when there is one", () => {
     expect(
-      describeConversation({
+      describeTexts({
         title: 'Lisbon trip',
         summary: 'The user planned four days in Lisbon in May. Flights were booked with TAP.',
         userMessages: ['never read'],
@@ -36,13 +46,13 @@ describe('describeConversation', () => {
   });
 
   it('does not end the sentence inside a number, a version or a file name', () => {
-    expect(describeConversation({ summary: 'Moved quail.db to v2.1 and paid 3.50 for it. Then stopped.' })).toBe(
+    expect(describeTexts({ summary: 'Moved quail.db to v2.1 and paid 3.50 for it. Then stopped.' })).toBe(
       'Moved quail.db to v2.1 and paid 3.50 for it.',
     );
   });
 
   it('cuts a long summary sentence on a word boundary, with an ellipsis', () => {
-    const out = describeConversation({ summary: `${LONG}. Then more.` }) as string;
+    const out = describeTexts({ summary: `${LONG}. Then more.` }) as string;
     expect(out.length).toBeLessThanOrEqual(DESCRIPTION_CHARS + 1);
     expect(out.endsWith('…')).toBe(true);
     // Every word of the description is a whole word of the source.
@@ -51,7 +61,7 @@ describe('describeConversation', () => {
   });
 
   it('falls back to the start of the first message the user typed, on one line', () => {
-    const out = describeConversation({ title: 'Renamed by hand', userMessages: [`${LONG}\n\nand a second paragraph`] });
+    const out = describeTexts({ title: 'Renamed by hand', userMessages: [`${LONG}\n\nand a second paragraph`] });
     expect(out).toMatch(/^Please look at the parser in src\/parse\.ts/);
     expect(out).not.toContain('\n');
     expect((out as string).length).toBeLessThanOrEqual(DESCRIPTION_CHARS + 1);
@@ -65,8 +75,16 @@ describe('describeConversation', () => {
         yield m;
       }
     }
-    expect(describeConversation({ userMessages: messages() })).toMatch(/^Please look at the parser/);
+    expect(describeTexts({ userMessages: messages() })).toMatch(/^Please look at the parser/);
     expect(read).toHaveLength(3);
+  });
+
+  it('skips a message stored as a harness message, whatever its text', () => {
+    const userMessages = [
+      { content: 'Run the checks again', kind: 'harness' },
+      { content: LONG, kind: 'owner' },
+    ];
+    expect(describeConversation({ userMessages })).toMatch(/^Please look at the parser/);
   });
 
   it('never reads the messages when a summary describes the conversation', () => {
@@ -75,7 +93,7 @@ describe('describeConversation', () => {
         throw new Error('the messages were read');
       },
     } as Iterable<string>;
-    expect(describeConversation({ summary: 'Planned a trip.', userMessages: messages })).toBe('Planned a trip.');
+    expect(describeTexts({ summary: 'Planned a trip.', userMessages: messages })).toBe('Planned a trip.');
   });
 
   it("drops the context quail added and the attachments' placeholders", () => {
@@ -86,19 +104,19 @@ describe('describeConversation', () => {
       '',
       '<attached_files>\n<file path="a.ts">x</file>\n</attached_files>',
     ].join('\n');
-    const out = describeConversation({ title: 'Build failure', userMessages: [content] }) as string;
+    const out = describeTexts({ title: 'Build failure', userMessages: [content] }) as string;
     // An attachment is named for what it is: taking its placeholder out would leave "What is in and in that".
     expect(out).toMatch(/^What is in an image and in pasted text that explains why the build/);
     expect(out).not.toMatch(/context|attached_files|image:|pasted #|\[/);
   });
 
   it('says nothing when the first message only repeats the title', () => {
-    expect(
-      describeConversation({ title: 'How do I reverse a list?', userMessages: ['How do I  reverse a list?'] }),
-    ).toBe(undefined);
-    expect(describeConversation({ title: null, userMessages: [] })).toBe(undefined);
+    expect(describeTexts({ title: 'How do I reverse a list?', userMessages: ['How do I  reverse a list?'] })).toBe(
+      undefined,
+    );
+    expect(describeTexts({ title: null, userMessages: [] })).toBe(undefined);
     // A message that is only an attachment has no words to describe the conversation by.
-    expect(describeConversation({ title: 'x', userMessages: ['[image: a.png]'] })).toBe(undefined);
+    expect(describeTexts({ title: 'x', userMessages: ['[image: a.png]'] })).toBe(undefined);
   });
 
   describe('under a title that is the start of the same message', () => {
@@ -108,40 +126,38 @@ describe('describeConversation', () => {
     it('carries on where the title stops, from the start of the word it was cut in', () => {
       // A title is the first 70 characters of the first message, so it can stop inside a word, as here in "without".
       const title = typed.slice(0, typed.indexOf('without') + 4);
-      expect(describeConversation({ title, userMessages: [typed] })).toBe(
+      expect(describeTexts({ title, userMessages: [typed] })).toBe(
         '… without a trailing newline? Fix it and add a test',
       );
     });
 
     it('carries on from the next word when the title stops between words', () => {
       const title = 'Why is the parser dropping the last token';
-      expect(describeConversation({ title, userMessages: [typed] })).toBe(
+      expect(describeTexts({ title, userMessages: [typed] })).toBe(
         '… whenever the input ends without a trailing newline? Fix it and add a test',
       );
       // The context quail put in front of the words is not part of the comparison.
-      expect(describeConversation({ title, userMessages: [`<context>\nnow\n</context>\n\n${typed}`] })).toMatch(
+      expect(describeTexts({ title, userMessages: [`<context>\nnow\n</context>\n\n${typed}`] })).toMatch(
         /^… whenever the input/,
       );
     });
 
     it('shows nothing when nothing is left to add', () => {
-      expect(describeConversation({ title: typed.slice(0, 70), userMessages: [typed.slice(0, 70)] })).toBe(undefined);
+      expect(describeTexts({ title: typed.slice(0, 70), userMessages: [typed.slice(0, 70)] })).toBe(undefined);
       // Only an attachment or a question mark is left: neither says what the conversation is about.
-      expect(describeConversation({ title: 'Compare these', userMessages: ['Compare these [image: a.png]'] })).toBe(
-        undefined,
-      );
-      expect(describeConversation({ title: 'Thanks', userMessages: ['Thanks!'] })).toBe(undefined);
+      expect(describeTexts({ title: 'Compare these', userMessages: ['Compare these [image: a.png]'] })).toBe(undefined);
+      expect(describeTexts({ title: 'Thanks', userMessages: ['Thanks!'] })).toBe(undefined);
     });
 
     it('names an attachment the title stopped inside, instead of printing the end of its placeholder', () => {
       const message = 'Look at [image: screenshot-of-the-page.png] and say what is wrong with the layout';
-      expect(describeConversation({ title: 'Look at [image: screensh', userMessages: [message] })).toBe(
+      expect(describeTexts({ title: 'Look at [image: screensh', userMessages: [message] })).toBe(
         '… an image and say what is wrong with the layout',
       );
     });
 
     it('cuts a long continuation like any description', () => {
-      const out = describeConversation({ title: LONG.slice(0, 70), userMessages: [`${LONG}, ${LONG}`] }) as string;
+      const out = describeTexts({ title: LONG.slice(0, 70), userMessages: [`${LONG}, ${LONG}`] }) as string;
       expect(out.startsWith('… ')).toBe(true);
       expect(out.endsWith('…')).toBe(true);
       expect(out.length).toBeLessThanOrEqual(DESCRIPTION_CHARS + 3);
@@ -149,12 +165,12 @@ describe('describeConversation', () => {
     });
 
     it('starts from the beginning under a title the owner wrote', () => {
-      expect(describeConversation({ title: 'Parser bug', userMessages: [typed] })).toMatch(/^Why is the parser/);
+      expect(describeTexts({ title: 'Parser bug', userMessages: [typed] })).toMatch(/^Why is the parser/);
     });
   });
 
   describe("the summary's first sentence", () => {
-    const first = (summary: string) => describeConversation({ summary });
+    const first = (summary: string) => describeTexts({ summary });
 
     it('does not stop at an abbreviation or an initial', () => {
       expect(first('The U.S. Senate voted on the bill in March. Then it adjourned.')).toBe(
@@ -197,8 +213,8 @@ describe('describeConversation', () => {
       // Spreading 20 MB into code points took about 290 ms; a bounded cut takes microseconds.
       expect(quickest(() => clipToWords(pasted, 120))).toBeLessThan(60);
       const spaced = `Summarise this log for me ${'lorem ipsum dolor '.repeat(1_200_000)}`;
-      expect(describeConversation({ userMessages: [spaced] })).toMatch(/^Summarise this log for me lorem/);
-      expect(quickest(() => describeConversation({ title: 'Log', userMessages: [spaced] }))).toBeLessThan(60);
+      expect(describeTexts({ userMessages: [spaced] })).toMatch(/^Summarise this log for me lorem/);
+      expect(quickest(() => describeTexts({ title: 'Log', userMessages: [spaced] }))).toBeLessThan(60);
     });
 
     it('still cuts between whole characters', () => {
@@ -207,13 +223,13 @@ describe('describeConversation', () => {
 
     it('looks only at the start of a message: words past DESCRIPTION_READ_CHARS are never reached', () => {
       const far = `${'x'.repeat(DESCRIPTION_READ_CHARS)} and the words out here`;
-      expect(describeConversation({ userMessages: [far] })).not.toMatch(/out here/);
+      expect(describeTexts({ userMessages: [far] })).not.toMatch(/out here/);
       // What quail attached after the words has lost its closing tag to the cut, and is still left out.
       const attached = `Read this file\n\n<attached_files>\n${'y'.repeat(DESCRIPTION_READ_CHARS)}\n</attached_files>`;
-      expect(describeConversation({ title: 'Renamed', userMessages: [attached] })).toBe('Read this file');
+      expect(describeTexts({ title: 'Renamed', userMessages: [attached] })).toBe('Read this file');
       // A block in front of the words that runs past the cut hides them: there is no description, not the block's text.
       const buried = `<api_reference>\n${'z'.repeat(DESCRIPTION_READ_CHARS)}\n</api_reference>\n\nWhat does it say?`;
-      expect(describeConversation({ title: 'Renamed', userMessages: [buried] })).toBe(undefined);
+      expect(describeTexts({ title: 'Renamed', userMessages: [buried] })).toBe(undefined);
     });
   });
 });

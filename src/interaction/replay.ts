@@ -1,9 +1,8 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
+import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
 import { saidAt, shownMap } from '../agent/request';
-import { isOwnerMessage } from '../agent/revise';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
-import { isHarnessMessage } from '../attachments';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
 
@@ -110,7 +109,7 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
   let number: number | undefined;
   let turnId: string | undefined;
   messages.forEach((m, index) => {
-    if (m.role === 'user' && isHarnessMessage(m.content)) {
+    if (isHarnessMessage(m)) {
       out.push({ turnId, body: { event: { type: 'notice', text: firstLine(m.content, NOTICE_MAX) } } });
     } else if (m.role === 'user') {
       if (turnId !== undefined) out.push(turnEnded(turnId, number));

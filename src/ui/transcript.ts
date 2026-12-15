@@ -1,7 +1,8 @@
 import chalk from 'chalk';
 import { useCallback, useState } from 'react';
+import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { stripContext } from '../attachments';
 import { replayedCall, replayedResults } from '../interaction/replay';
 import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
@@ -41,7 +42,7 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
   const byName = new Map(s.tools.map((t) => [t.name, t]));
   const { messages } = s.conversation.view;
   for (const [index, m] of messages.entries()) {
-    if (m.role === 'user' && isHarnessMessage(m.content))
+    if (isHarnessMessage(m))
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {

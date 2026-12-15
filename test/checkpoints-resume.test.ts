@@ -21,7 +21,7 @@ describe('checkpoints after /resume (#42)', () => {
     first.conversation.apply({
       kind: 'append',
       messages: [
-        { role: 'user', content: 'first turn' },
+        { role: 'user', kind: 'owner', content: 'first turn' },
         { role: 'assistant', content: 'done' },
       ],
     });
@@ -41,7 +41,7 @@ describe('checkpoints after /resume (#42)', () => {
     const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
     await first.history.startTurn('real', 0);
     first.history.saved?.push({ sha: 'f'.repeat(40), label: 'gone', messageCount: 2, time: Date.now() });
-    first.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'x' }] });
+    first.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'x' }] });
     first.save();
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
     expect((await resumed.history.checkpoints()).map((c) => c.label)).toEqual(['real']);

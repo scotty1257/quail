@@ -1,7 +1,8 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, LEADING_SUMMARY } from '../attachments';
+import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { estimateTokens } from '../tokens';
+import { isHarnessMessage } from './kind';
 import type { ReasoningReplay } from './request';
 
 /**
@@ -224,7 +225,7 @@ export function dropOldToolOutput(
  */
 function turnStarts(messages: readonly Message[]): number[] {
   const all = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
-  const real = all.filter((i) => !isHarnessMessage(messages[i].content));
+  const real = all.filter((i) => !isHarnessMessage(messages[i]));
   return real.length ? real : all;
 }
 

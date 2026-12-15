@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { browserTools, isUiPath, tryItMessage } from '../src/agent/finishnudges';
-import { isHarnessMessage } from '../src/attachments';
 
 describe('isUiPath', () => {
   it('counts files that make up a UI', () => {
@@ -94,10 +93,9 @@ describe('browserTools', () => {
 });
 
 describe('tryItMessage', () => {
-  it('starts with its tag, which isHarnessMessage recognises', () => {
+  it('starts with its tag', () => {
     const m = tryItMessage({ screen: true, browser: [] });
     expect(m).toMatch(/^\[try it\] You changed UI files\./);
-    expect(isHarnessMessage(m)).toBe(true);
   });
 
   it('names the screen tool when only it is available', () => {

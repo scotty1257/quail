@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { isHarnessMessage } from '../agent/kind';
+import { stripContext } from '../attachments';
 import type { Config } from '../config';
 import { ftsQuery, getDb } from '../store/db';
 import { completeFast } from '../util/llm';
@@ -35,7 +36,7 @@ interface EpisodeSource {
 }
 
 const userTurns = (messages: readonly Message[]) =>
-  messages.filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
+  messages.filter((m) => m.role === 'user' && !isHarnessMessage(m)).length;
 
 /**
  * Summarise a conversation with the fast model and store it as the session's episode. Undefined (and nothing stored)
@@ -44,7 +45,7 @@ const userTurns = (messages: readonly Message[]) =>
 export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Episode | undefined> {
   if (userTurns(s.messages) < MIN_USER_TURNS) return;
   const transcript = s.messages
-    .filter((m) => (m.role === 'user' && !isHarnessMessage(m.content)) || (m.role === 'assistant' && m.content))
+    .filter((m) => (m.role === 'user' && !isHarnessMessage(m)) || (m.role === 'assistant' && m.content))
     .map(
       (m) =>
         `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${(m.role === 'user' ? stripContext(m.content) : m.content).slice(0, 1500)}`,

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { isHarnessMessage } from '../attachments';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
 import {
@@ -539,7 +538,7 @@ export class Session {
     );
     const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return 0;
-    const turns = messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
+    const turns = messages.slice(0, cut).filter((m) => m.role === 'user' && m.kind !== 'harness').length;
     // Without pinned facts: the turns are dropped, and any earlier summary rides on the first kept message.
     const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, tokensOf });
     if (!applied.ok) return 0;
@@ -914,7 +913,12 @@ export class Session {
 
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     // The conversation puts the compaction summary in front when no message carries it any more.
-    const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
+    const userMsg: StoredMessage = {
+      role: 'user',
+      kind: 'owner',
+      content: extra ? `${extra}\n\n${input}` : input,
+      at: Date.now(),
+    };
     if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
     if (opts.unread?.length) userMsg.unread = opts.unread;
     if (opts.images?.length) userMsg.images = opts.images;
@@ -1310,6 +1314,7 @@ export class Session {
       if (r.outcome === 'rejected') return 'done';
       this.add({
         role: 'user',
+        kind: 'harness',
         content:
           r.outcome === 'feedback'
             ? `[plan feedback] Change the plan: ${r.feedback}`
@@ -1322,7 +1327,7 @@ export class Session {
     if (this.continueApplies(state, assistant)) {
       state.announceNudges++;
       yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it", tone: 'info' };
-      this.add({ role: 'user', content: CONTINUE_MESSAGE });
+      this.add({ role: 'user', kind: 'harness', content: CONTINUE_MESSAGE });
       this.nextStep = 'continue';
       return 'again';
     }
@@ -1333,7 +1338,7 @@ export class Session {
     if (this.finishGateApplies(state)) {
       state.finishChecked = true;
       yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task', tone: 'info' };
-      this.add({ role: 'user', content: FINISH_CHECK_MESSAGE });
+      this.add({ role: 'user', kind: 'harness', content: FINISH_CHECK_MESSAGE });
       this.nextStep = 'finish_check';
       return 'again';
     }
@@ -1342,7 +1347,7 @@ export class Session {
       state.triedIt = true;
       yield { type: 'notice', text: 'Try it: asked the model to run what it built and use it', tone: 'info' };
       const tools = { screen: state.byName.has(SCREEN_TOOL), browser: browserTools(state.byName.keys()) };
-      this.add({ role: 'user', content: tryItMessage(tools) });
+      this.add({ role: 'user', kind: 'harness', content: tryItMessage(tools) });
       this.nextStep = 'try_it';
       return 'again';
     }
@@ -1352,7 +1357,7 @@ export class Session {
     if (!h.block) return 'done';
     state.stopBlocks++;
     yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
-    this.add({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
+    this.add({ role: 'user', kind: 'harness', content: `[Stop hook] Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
   }
@@ -1421,7 +1426,7 @@ export class Session {
     if (opts.signal.aborted) return 'done';
     if (r.ok) return 'passed';
     state.verifyRounds++;
-    this.add({ role: 'user', content: r.message });
+    this.add({ role: 'user', kind: 'harness', content: r.message });
     this.nextStep = 'check';
     return 'again';
   }

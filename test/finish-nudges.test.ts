@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { announcesNextStep, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE } from '../src/agent/finishnudges';
-import { isHarnessMessage, toMarkdown } from '../src/attachments';
+import { toMarkdown } from '../src/attachments';
 
 describe('announcesNextStep', () => {
   const announcing = [
@@ -49,14 +49,9 @@ describe('announcesNextStep', () => {
 });
 
 describe('finish nudge messages', () => {
-  it('carry tags that mark them as harness messages', () => {
+  it('carry tags that say what they are', () => {
     expect(FINISH_CHECK_MESSAGE.startsWith('[finish check] ')).toBe(true);
-    expect(isHarnessMessage(FINISH_CHECK_MESSAGE)).toBe(true);
-    expect(isHarnessMessage('[finish checklist] 1, 2')).toBe(false);
     expect(CONTINUE_MESSAGE.startsWith('[continue] ')).toBe(true);
-    expect(isHarnessMessage(CONTINUE_MESSAGE)).toBe(true);
-    expect(isHarnessMessage('[continue the list] 1, 2')).toBe(false);
-    expect(isHarnessMessage('continue')).toBe(false);
   });
 
   it('are kept out of exports as your words', () => {

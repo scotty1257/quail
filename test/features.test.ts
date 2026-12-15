@@ -233,16 +233,23 @@ describe('stripping a stored message', () => {
 });
 
 import { withSummary } from '../src/agent/compaction';
-import { isHarnessMessage } from '../src/attachments';
+import { kindOf } from '../src/agent/kind';
 import { LEADING_SUMMARY, searchableText, searchableToolText } from '../src/interaction/strip';
 
-describe('isHarnessMessage', () => {
-  it('tells quail-added messages from typed ones', () => {
-    expect(isHarnessMessage('[plan approved, auto mode on] Implement the plan now')).toBe(true);
-    expect(isHarnessMessage('[automatic check] `npm test` failed')).toBe(true);
-    expect(isHarnessMessage('[Stop hook] Before finishing: x')).toBe(true);
-    expect(isHarnessMessage('[1, 2, 3] — sort this')).toBe(false);
-    expect(isHarnessMessage('fix the parser')).toBe(false);
+/** A user message as an older save holds it: no kind. */
+const unkinded = (content: string) => kindOf({ role: 'user', content });
+
+describe('kindOf on a message saved before kinds were stored', () => {
+  it('tells quail-added messages and ! runs from typed ones by their tags', () => {
+    expect(unkinded('[plan approved, auto mode on] Implement the plan now')).toBe('harness');
+    expect(unkinded('[automatic check] `npm test` failed')).toBe('harness');
+    expect(unkinded('[Stop hook] Before finishing: x')).toBe('harness');
+    expect(unkinded('[try it] You changed UI files.')).toBe('harness');
+    expect(unkinded('<user_shell command="ls" exit="0">\na\n</user_shell>')).toBe('shell');
+    expect(unkinded('[1, 2, 3] — sort this')).toBe('owner');
+    expect(unkinded('[finish checklist] 1, 2')).toBe('owner');
+    expect(unkinded('[continue the list] 1, 2')).toBe('owner');
+    expect(unkinded('fix the parser')).toBe('owner');
   });
   it('still recognises a harness message kept first after a compaction', () => {
     const kinds = [
@@ -253,11 +260,18 @@ describe('isHarnessMessage', () => {
       '[plan feedback] add tests',
       '[plan approved with auto mode] go',
     ];
-    for (const m of kinds) expect(isHarnessMessage(withSummary('earlier turns', m))).toBe(true);
+    for (const m of kinds) expect(unkinded(withSummary('earlier turns', m))).toBe('harness');
+    expect(unkinded(withSummary('earlier turns', '<user_shell command="ls" exit="0">\n</user_shell>'))).toBe('shell');
   });
   it('does not take a typed message after a compaction for a harness one', () => {
-    expect(isHarnessMessage(withSummary('earlier turns', 'please fix the login bug'))).toBe(false);
-    expect(isHarnessMessage('please fix it\n[automatic check] failed')).toBe(false);
+    expect(unkinded(withSummary('earlier turns', 'please fix the login bug'))).toBe('owner');
+    expect(unkinded('please fix it\n[automatic check] failed')).toBe('owner');
+  });
+  it('reads a stored kind over the text, and gives no kind outside the user role', () => {
+    expect(kindOf({ role: 'user', content: 'run the checks', kind: 'harness' })).toBe('harness');
+    expect(kindOf({ role: 'user', content: '[Stop hook] my own words', kind: 'owner' })).toBe('owner');
+    expect(kindOf({ role: 'user', content: '[Stop hook] x', kind: 'nonsense' })).toBe('harness');
+    expect(kindOf({ role: 'assistant', content: 'hi', kind: 'owner' })).toBeUndefined();
   });
   it('keeps them out of exports as your words', () => {
     const md = toMarkdown('t', 'm', [

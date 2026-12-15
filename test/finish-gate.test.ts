@@ -123,6 +123,9 @@ describe('finish gate (checks.finishGate)', () => {
       .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
       .filter(Boolean);
     expect(tags).toEqual(['automatic check', 'finish check']);
+    // Each is stored with its kind, so no count reads the tags.
+    const kinds = s.conversation.view.messages.filter((m) => m.role === 'user').map((m) => m.kind);
+    expect(kinds).toEqual(['owner', 'harness', 'harness']);
     const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
     expect(checks).toHaveLength(3);
     expect(s.conversation.view.messages.at(-1)!.content).toBe('checked, done');
@@ -222,6 +225,8 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
       .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
       .filter(Boolean);
     expect(tags).toEqual(['continue', 'finish check']);
+    const kinds = s.conversation.view.messages.filter((m) => m.role === 'user').map((m) => m.kind);
+    expect(kinds).toEqual(['owner', 'harness', 'harness']);
     expect(s.conversation.view.messages.at(-1)!.content).toBe('checked, done');
   });
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
 import { calledWriteTool, cutIsClean, planRevision, userTurns } from '../src/agent/revise';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { shellContext } from '../src/attachments';
@@ -16,7 +17,9 @@ import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
-const user = (content: string): Message => ({ role: 'user', content });
+const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
+const harness = (content: string): StoredMessage => ({ role: 'user', kind: 'harness', content });
+const shellRun = (content: string): StoredMessage => ({ role: 'user', kind: 'shell', content });
 const said = (content: string): Message => ({ role: 'assistant', content });
 const called = (name: string, args: Record<string, unknown> = {}): Message => ({
   role: 'assistant',
@@ -33,9 +36,9 @@ const THREE: Message[] = [
   called('edit_file', { path: 'a.txt' }),
   result('edit_file'),
   said('edited'),
-  user('[automatic check] npm test failed'),
+  harness('[automatic check] npm test failed'),
   said('fixed the test'),
-  user('<user_shell command="ls" exit="0">\na.txt\n</user_shell>'),
+  shellRun('<user_shell command="ls" exit="0">\na.txt\n</user_shell>'),
   user('third question'),
   said('third answer'),
 ];
@@ -56,7 +59,7 @@ describe('the owner’s messages, numbered', () => {
 
   it('does not take a shell run that carries the summary for a typed message', () => {
     const kept = [
-      user(
+      shellRun(
         '<conversation_summary>\nTask: x\n</conversation_summary>\n\n<user_shell command="ls" exit="0">\n</user_shell>',
       ),
       user('next'),
@@ -494,7 +497,7 @@ describe('cutting a session', () => {
       fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
       const compacting = s.compact();
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
-      s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'one more' }] });
+      s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'one more' }] });
       expect(await compacting).toBe('changed');
       expect(s.conversation.view.summary).toBe('');
       expect(s.conversation.view.messages).toHaveLength(count + 1);
@@ -573,7 +576,7 @@ describe('cutting a session', () => {
       s.conversation.apply({
         kind: 'append',
         messages: [
-          { role: 'user', content: shellContext('ls', 'a.txt', 0) },
+          { role: 'user', kind: 'shell', content: shellContext('ls', 'a.txt', 0) },
           { role: 'assistant', content: '(Noted the output of `ls`.)' },
         ],
       });

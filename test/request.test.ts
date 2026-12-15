@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildRequest, canonicalMessage, freezeTools, saidAt, stableStringify } from '../src/agent/request';
+import {
+  buildRequest,
+  canonicalMessage,
+  freezeTools,
+  type StoredMessage,
+  saidAt,
+  stableStringify,
+} from '../src/agent/request';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { normalizeText } from '../src/util/text';
@@ -34,6 +41,23 @@ const history: Message[] = [
 ];
 
 describe('buildRequest', () => {
+  it('sends the same bytes whether the messages carry their kind or not', () => {
+    const kinded: StoredMessage[] = [
+      { role: 'user', kind: 'owner', content: 'hi' },
+      history[1],
+      history[2],
+      { role: 'user', kind: 'shell', content: '<user_shell command="ls" exit="0">\na\n</user_shell>' },
+      { role: 'assistant', content: 'noted' },
+      { role: 'user', kind: 'harness', content: '[automatic check] failed' },
+    ];
+    const bare = kinded.map(({ kind: _, ...m }) => m);
+    for (const reasoning of ['preserve', 'drop'] as const) {
+      const a = JSON.stringify(buildRequest({ prefix, history: kinded, reasoning }));
+      expect(a).toBe(JSON.stringify(buildRequest({ prefix, history: bare, reasoning })));
+      expect(a).not.toContain('"kind"');
+    }
+  });
+
   it('produces identical bytes for the same state', () => {
     const a = JSON.stringify(buildRequest({ prefix, history, reasoning: 'preserve' }));
     const b = JSON.stringify(buildRequest({ prefix, history: structuredClone(history), reasoning: 'preserve' }));

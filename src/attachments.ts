@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
+import type { StoredMessage } from './agent/request';
 import { shareDocument } from './interaction/share';
-import { isHarnessMessage, LEADING_SUMMARY, stripContext } from './interaction/strip';
+import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
 
@@ -319,7 +320,18 @@ export function shellContext(command: string, output: string, code: number | nul
   return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
 }
 
-export { isHarnessMessage, LEADING_SUMMARY, stripContext };
+/**
+ * What a `!cmd` run adds to the conversation: its output in the user's role, stored as a shell run (never a numbered
+ * message or a turn), and a short acknowledgement that keeps the roles alternating. No model call is made for it.
+ */
+export function shellRunMessages(command: string, output: string, code: number | null): StoredMessage[] {
+  return [
+    { role: 'user', kind: 'shell', content: shellContext(command, output, code) },
+    { role: 'assistant', content: `(Noted the output of \`${command}\`.)` },
+  ];
+}
+
+export { LEADING_SUMMARY, stripContext };
 
 /**
  * Why an image can't go to `model`, and what to do. A `local/…` model on llama-server sees images once its folder has

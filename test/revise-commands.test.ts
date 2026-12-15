@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
+import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -22,7 +23,9 @@ beforeAll(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const user = (content: string): Message => ({ role: 'user', content });
+const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
+const harness = (content: string): StoredMessage => ({ role: 'user', kind: 'harness', content });
+const shellRun = (content: string): StoredMessage => ({ role: 'user', kind: 'shell', content });
 const said = (content: string): Message => ({ role: 'assistant', content });
 const called = (name: string, args: Record<string, unknown> = {}): Message => ({
   role: 'assistant',
@@ -39,9 +42,9 @@ const three = (): Message[] => [
   called('edit_file', { path: 'a.txt', old_string: 'a', new_string: 'b' }),
   result('edit_file'),
   said('edited'),
-  user('[automatic check] npm test failed'),
+  harness('[automatic check] npm test failed'),
   said('fixed the test'),
-  user('<user_shell command="ls" exit="0">\na.txt\n</user_shell>'),
+  shellRun('<user_shell command="ls" exit="0">\na.txt\n</user_shell>'),
   user('third question'),
   said('third answer'),
 ];

@@ -1,6 +1,7 @@
 import type { Message, Tool, ToolCall } from 'ollama';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import { CALL_TOOL } from '../tools/meta';
+import type { MessageKind } from './kind';
 
 /**
  * The only code that turns session state into a request body.
@@ -81,9 +82,13 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * from a web page or a hook can survive stripContext). It is never set on text quail or a repository wrote (a custom
  * command, a skill, an MCP prompt, a briefing), and a message without it attaches nothing (fails closed). `unread`
  * are paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread.
+ *
+ * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  */
 export type StoredMessage = Message & {
   at?: number;
+  /** Who a user-role message is from (src/agent/kind.ts); set by whoever appends it, never sent. */
+  kind?: MessageKind;
   map?: MapDisplay;
   ownWords?: string;
   unread?: string[];

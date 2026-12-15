@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, LEADING_SUMMARY, namedPaths, splitInput, stripContext } from '../attachments';
+import { namedPaths, splitInput, stripContext } from '../attachments';
+import { isHarnessMessage, isOwnerMessage } from './kind';
 import { type StoredMessage, unwrapCall } from './request';
 import { WRITE_TOOLS, wasDeclined } from './toolcall';
 
@@ -16,15 +17,9 @@ import { WRITE_TOOLS, wasDeclined } from './toolcall';
  */
 
 /**
- * Whether the owner typed this message and sent it to the model. A message quail sent in the user's role (plan
- * feedback, an automatic check) is not one, and neither is a `!` shell run: both belong to the turn they follow.
+ * How many messages the owner typed are in `messages` (kind `owner`). A message quail sent in the user's role and a
+ * `!` shell run are not: both belong to the turn they follow.
  */
-export function isOwnerMessage(m: Message): boolean {
-  if (m.role !== 'user' || isHarnessMessage(m.content)) return false;
-  return !m.content.replace(LEADING_SUMMARY, '').startsWith('<user_shell');
-}
-
-/** How many messages the owner typed are in `messages`. */
 export function ownerTurnCount(messages: readonly Message[]): number {
   return messages.filter(isOwnerMessage).length;
 }
@@ -266,6 +261,6 @@ export function touchedPlan(messages: readonly Message[]): boolean {
 
 /** The title a conversation gets from its first message: what the owner typed, on one line, cut to 70 characters. */
 export function titleFrom(messages: readonly Message[]): string | null {
-  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '';
+  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m))?.content ?? '';
   return stripContext(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
 }

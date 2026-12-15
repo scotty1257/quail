@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AgentEvent, Session } from '../src/agent/session';
-import { shellContext } from '../src/attachments';
+import { shellRunMessages } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession } from '../src/interaction/lifecycle';
 import { replayFrames } from '../src/interaction/replay';
@@ -271,15 +271,15 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
 describe('what was saved outside a turn, or by an older quail, loads again', () => {
   it('a shell command noted with !cmd', () => {
     const s = session('ollama', 'chat');
-    s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: shellContext('ls', 'a.txt', 0) }] });
-    s.conversation.apply({ kind: 'append', messages: [{ role: 'assistant', content: '(Noted the output of `ls`.)' }] });
+    s.conversation.apply({ kind: 'append', messages: shellRunMessages('ls', 'a.txt', 0) });
+    expect(s.conversation.view.messages.map((m) => m.kind)).toEqual(['shell', undefined]);
     s.save();
     expectLoads(s);
   });
 
   it('a session saved while a tool ran: its call gets a result when it is resumed', () => {
     const s = session('ollama', 'code');
-    s.conversation.apply({ kind: 'append', messages: [{ role: 'user', content: 'go' }] });
+    s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'go' }] });
     s.conversation.apply({
       kind: 'append',
       messages: [

@@ -10,7 +10,8 @@
  */
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
-import { harnessNoteLine, isHarnessMessage, stripContext } from './strip';
+import { isHarnessMessage } from '../agent/kind';
+import { harnessNoteLine, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
 export type ShareFormat = 'html' | 'markdown';
@@ -91,7 +92,7 @@ export function shareDocument(messages: readonly Message[], options: ShareOption
 function markdownDocument(messages: readonly Message[], title: string, date: Date, model?: string): string {
   const lines = [`# ${title}`, '', `_${[date.toLocaleString(), model].filter(Boolean).join(' · ')}_`, ''];
   for (const m of messages) {
-    if (m.role === 'user' && isHarnessMessage(m.content)) lines.push(`> ⚙ ${harnessNoteLine(m.content)}`, '');
+    if (isHarnessMessage(m)) lines.push(`> ⚙ ${harnessNoteLine(m.content)}`, '');
     else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
     else if (m.role === 'assistant') {
       const answer = withoutLeadingThinking(m.content);
@@ -132,8 +133,7 @@ function withoutLeadingThinking(content: string): string {
 }
 
 function messageHtml(m: Message): string[] {
-  if (m.role === 'user' && isHarnessMessage(m.content))
-    return [`<p class="note">⚙ ${escapeHtml(harnessNoteLine(m.content))}</p>`];
+  if (isHarnessMessage(m)) return [`<p class="note">⚙ ${escapeHtml(harnessNoteLine(m.content))}</p>`];
   if (m.role === 'user') {
     const typed = stripContext(m.content);
     if (!typed.trim()) return [];

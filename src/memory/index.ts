@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { isHarnessMessage } from '../agent/kind';
+import { stripContext } from '../attachments';
 import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
@@ -317,7 +318,7 @@ const suggestPrompt = (known: string, limit: number) =>
  */
 function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
   return messages
-    .filter((m) => m.role === 'user' && !isHarnessMessage(m.content))
+    .filter((m) => m.role === 'user' && !isHarnessMessage(m))
     .flatMap((m) => worthReading(stripContext(m.content).trim(), mode) ?? []);
 }
 

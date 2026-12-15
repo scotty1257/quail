@@ -82,7 +82,7 @@ describe('llama-server stopping in the middle of a turn', () => {
 describe('llama-server stopping before a summary (compaction)', () => {
   const turns = (n: number) =>
     Array.from({ length: n }, (_, i) => [
-      { role: 'user' as const, content: `question ${i} ${'x'.repeat(400)}` },
+      { role: 'user' as const, kind: 'owner' as const, content: `question ${i} ${'x'.repeat(400)}` },
       { role: 'assistant' as const, content: `answer ${i} ${'y'.repeat(400)}` },
     ]).flat();
   const summary = JSON.stringify({ task: 't', constraints: [], decisions: [], files: [], progress: 'p' });
