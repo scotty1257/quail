@@ -1,6 +1,6 @@
 import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from '../web/src/views/page';
 import { type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -29,7 +29,8 @@ vi.mock('../web/src/views/ModelPicker', async (original) => ({
   ModelPicker: () => null,
 }));
 
-const win = installFakeWindow();
+/** The fake page: one for the imports below, then a fresh one for each test, its stubs undone after it. */
+let win = installFakeWindow();
 let createRoot: typeof import('react-dom/client').createRoot;
 let Settings: typeof import('../web/src/views/Settings');
 let Home: typeof import('../web/src/views/Home');
@@ -41,15 +42,17 @@ beforeAll(async () => {
   Home = await import('../web/src/views/Home');
 });
 
+beforeEach(() => {
+  win = installFakeWindow();
+});
+
 afterEach(async () => {
   for (const { root, node } of mounted.splice(0)) {
     await act(async () => root.unmount());
     node.parentNode?.removeChild(node);
   }
   seen.number = undefined;
-});
-
-afterAll(() => {
+  // A test's fetch stub must not answer the next test's loads.
   vi.unstubAllGlobals();
 });
 

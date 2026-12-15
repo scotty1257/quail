@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ASTRYX,
+  args,
   CSS,
   contrast,
   decls,
@@ -12,8 +13,10 @@ import {
   REDUCE_MOTION,
   ROOT,
   type Rule,
+  resolveVars,
   rulesOf,
   THEMES,
+  type Theme,
   themeValue,
   token,
   tokenValue,
@@ -32,8 +35,17 @@ const TEXT = 4.5;
 /** WCAG 1.4.11: a control's parts, a focus ring and a mark at 3:1. WCAG exempts disabled text; quail holds it to 3:1. */
 const MARK = 3;
 
-/** The grounds text sits on when no rule around it paints one: the page and a card (the surface). */
-const PAGE_GROUNDS = ['var(--color-background-body)', 'var(--color-background-surface)'];
+/**
+ * The grounds text sits on when no rule around it paints one: the page, a card or popover (the surface), and code's
+ * muted fill. Text that only ever sits on one of them still has to read on all, since a rule can't tell which.
+ */
+const PAGE_GROUNDS = [
+  'var(--color-background-body)',
+  'var(--color-background-surface)',
+  'var(--color-background-card)',
+  'var(--color-background-popover)',
+  'var(--color-background-muted)',
+];
 
 /** Values that take a colour from elsewhere, which is checked where it is set. */
 const INHERITS = /^(inherit|currentColor|unset|initial)$/i;
@@ -68,28 +80,82 @@ function groundCandidates(selector: string): string[] {
   return [...new Set(out)];
 }
 
-/** A background that paints one colour: not none, an image or a gradient. */
-const solidBackground = (rule: Rule) => {
-  const value = last(rule, 'background-color', 'background');
-  return value && !/^(none|transparent)$|gradient|url\(/.test(value) && !INHERITS.test(value) ? value : undefined;
-};
+/** What one rule paints behind its text: a colour, a layer over it (a one-colour gradient), or a fill no one can read. */
+type Fill = { colour?: string; layer?: string } | { problem: string };
 
 /**
- * The grounds under a rule's text: its own background, else the background of the nearest rule that names an
- * ancestor (or the element itself without its state) in the same at-rules, else the page and a card.
+ * A rule's background, read in declaration order so a shorthand resets what came before it. Undefined where the rule
+ * paints nothing of its own (no fill, none, transparent, or inherit, which is its parent's). A gradient of one colour
+ * (`linear-gradient(x, x)`, quail's way to lay a tint over a fill) is a layer; any other image is a problem, since the
+ * colour under the text can't be read from it.
  */
-function groundsOf(rule: Rule, rules: Rule[], selector: string, ownFill = true): string[] {
-  const own = ownFill ? solidBackground(rule) : undefined;
-  if (own) return [own];
-  for (const candidate of groundCandidates(selector)) {
-    const painted = rules
-      .filter((r) => r.selectors.includes(candidate) && r.at.every((a) => rule.at.includes(a)))
-      .map(solidBackground)
-      .filter((v): v is string => v !== undefined)
-      .at(-1);
-    if (painted) return [painted];
+function fillOf(rule: Rule, selector: string): Fill | undefined {
+  let colour: string | undefined;
+  let image: string | undefined;
+  for (const [p, v] of decls(rule.body)) {
+    if (p === 'background') {
+      colour = undefined;
+      image = undefined;
+      if (/gradient\(|url\(/.test(v)) image = v;
+      else colour = v;
+    } else if (p === 'background-color') colour = v;
+    else if (p === 'background-image') image = v;
   }
-  return PAGE_GROUNDS;
+  if (colour && /^(none|transparent)$/.test(colour)) colour = undefined;
+  if (colour && INHERITS.test(colour)) colour = undefined;
+  if (image === 'none') image = undefined;
+  let layer: string | undefined;
+  if (image) {
+    const stops = /^linear-gradient\(/.test(image) ? args(image) : [];
+    if (stops.length < 2 || stops.some((stop) => stop !== stops[0])) {
+      return { problem: `\`${selector}\` sits on ${image}, whose colour under the text can't be read` };
+    }
+    layer = stops[0];
+  }
+  return colour || layer ? { colour, layer } : undefined;
+}
+
+/** A rule's own fill when it is one plain colour: the fill a pseudo-element draws a ring with. */
+const solidBackground = (rule: Rule) => {
+  const fill = fillOf(rule, '');
+  return fill && !('problem' in fill) && !fill.layer ? fill.colour : undefined;
+};
+
+/** A ground as the colours laid on it, bottom first, or why it can't be read. */
+type Ground = { stack: string[] } | { problem: string };
+
+/**
+ * The grounds under a rule's text, each a stack of colours bottom first: its own fill, then the fills of the nearest
+ * rules that name an ancestor (or the element itself without its state) in the same at-rules, down to the first that
+ * paints a colour; with no colour, the page grounds under whatever layers were found. A fill it can't read is reported,
+ * never passed over for the page.
+ */
+function groundsOf(rule: Rule, rules: Rule[], selector: string, ownFill = true): Ground[] {
+  let above: string[] = [];
+  const sources: (Fill | undefined)[] = ownFill ? [fillOf(rule, selector)] : [];
+  const fills = function* () {
+    yield* sources;
+    for (const candidate of groundCandidates(selector)) {
+      yield rules
+        .filter((r) => r.selectors.includes(candidate) && r.at.every((a) => rule.at.includes(a)))
+        .map((r) => fillOf(r, candidate))
+        .filter((f) => f !== undefined)
+        .at(-1);
+    }
+  };
+  for (const fill of fills()) {
+    if (!fill) continue;
+    if ('problem' in fill) return [{ problem: fill.problem }];
+    const own = fill.layer ? [fill.layer] : [];
+    if (fill.colour) return [{ stack: [fill.colour, ...own, ...above] }];
+    above = [...own, ...above];
+  }
+  return PAGE_GROUNDS.map((g) => ({ stack: [g, ...above] }));
+}
+
+/** A ground's stack painted to one colour in a theme: each colour laid over the one under it, the first over the page. */
+function paintGround(stack: string[], theme: Theme, vars: Record<string, string> = {}): string {
+  return stack.reduce((under, colour) => paint(colour, theme, under, vars), token('color-background-body')[theme]);
 }
 
 /**
@@ -155,12 +221,17 @@ function unreadableText(css: string): string[] {
       }
       const least = /disabled/.test(colour) ? MARK : TEXT;
       for (const ground of groundsOf(rule, rules, selector)) {
-        for (const vars of variants([colour, ground], ownVars(rule), all)) {
+        if ('problem' in ground) {
+          out.push(ground.problem);
+          continue;
+        }
+        const named = ground.stack.join(' under ');
+        for (const vars of variants([colour, ...ground.stack], ownVars(rule), all)) {
           for (const theme of THEMES) {
             try {
-              const under = paint(ground, theme, token('color-background-body')[theme], vars);
+              const under = paintGround(ground.stack, theme, vars);
               const ratio = contrast(paint(colour, theme, under, vars), under);
-              if (ratio < least) out.push(`${theme}: ${selector} ${colour} on ${ground} is ${ratio.toFixed(2)}:1`);
+              if (ratio < least) out.push(`${theme}: ${selector} ${colour} on ${named} is ${ratio.toFixed(2)}:1`);
             } catch (e) {
               out.push(`${selector}: ${(e as Error).message}`);
             }
@@ -202,11 +273,16 @@ function faintFocus(css: string): string[] {
       // A ring drawn as a pseudo-element's fill stands on what is under that pseudo-element, not on itself.
       const ringIsFill = own !== undefined && own === solidBackground(rule);
       for (const ground of groundsOf(rule, rules, selector.replace(/::(?:before|after)$/, ''), !ringIsFill)) {
+        if ('problem' in ground) {
+          out.push(ground.problem);
+          continue;
+        }
+        const named = ground.stack.join(' under ');
         for (const theme of THEMES) {
           try {
-            const under = paint(ground, theme, token('color-background-body')[theme]);
+            const under = paintGround(ground.stack, theme);
             const ratio = contrast(paint(colour, theme, under), under);
-            if (ratio < MARK) out.push(`${theme}: ${selector} ring ${colour} on ${ground} is ${ratio.toFixed(2)}:1`);
+            if (ratio < MARK) out.push(`${theme}: ${selector} ring ${colour} on ${named} is ${ratio.toFixed(2)}:1`);
           } catch (e) {
             out.push(`${selector}: ${(e as Error).message}`);
           }
@@ -246,14 +322,16 @@ describe('contrast', () => {
     }
   });
 
-  it('reads every syntax colour on the code background, in both themes', () => {
+  // A code block is filled with --color-background-muted (.code-block in app.css), not Astryx's
+  // --color-syntax-background, so its tokens are read on the muted fill.
+  it('reads every syntax colour on the code block’s muted fill, in both themes', () => {
     const names = [...new Set([...ASTRYX.matchAll(/--(color-syntax-[a-z-]+):/g)].map((m) => m[1]))].filter(
       (n) => !/-(background|marker)$/.test(n),
     );
     expect(names.length).toBeGreaterThanOrEqual(13);
     for (const theme of THEMES) {
       for (const name of names) {
-        const ratio = contrast(token(name)[theme], token('color-syntax-background')[theme]);
+        const ratio = contrast(token(name)[theme], token('color-background-muted')[theme]);
         expect(ratio, `${theme}: --${name}`).toBeGreaterThanOrEqual(TEXT);
       }
     }
@@ -261,7 +339,8 @@ describe('contrast', () => {
 
   it('finds text that does not read: on its own fill, on an ancestor’s, or on the page', () => {
     expect(unreadableText('.a { color: var(--color-text-primary) }')).toEqual([]);
-    expect(unreadableText('.a { color: var(--color-background-surface) }')).toHaveLength(4);
+    // Text with no fill of its own is read on every page ground, in both themes: the surface fails on all but one.
+    expect(unreadableText('.a { color: var(--color-background-surface) }').length).toBeGreaterThanOrEqual(8);
     // An ancestor's fill is the ground: on-accent reads on the accent and not on the page.
     expect(
       unreadableText('.a { background-color: var(--color-accent) }\n.a .b { color: var(--color-on-accent) }'),
@@ -273,6 +352,22 @@ describe('contrast', () => {
     expect(unreadableText(modes).some((line) => line.startsWith('light: .n'))).toBe(true);
     // A colour the reader can't paint is a failure, not a pass.
     expect(unreadableText('.a { color: hwb(0 0% 0%) }')).toEqual(['.a: paint cannot read hwb(0 0% 0%)']);
+    // A ground it can't read is a failure too, never the page: a picture, a fading gradient, an unknown fill.
+    expect(unreadableText('.a { background-image: url(x.png) }\n.a .b { color: var(--color-text-primary) }')).toEqual([
+      "`.a` sits on url(x.png), whose colour under the text can't be read",
+    ]);
+    expect(
+      unreadableText(
+        '.a { background: linear-gradient(var(--color-accent), transparent) }\n.a .b { color: var(--color-text-primary) }',
+      ),
+    ).toHaveLength(1);
+    expect(
+      unreadableText('.a { background-color: hwb(0 0% 0%) }\n.a .b { color: var(--color-text-primary) }').length,
+    ).toBeGreaterThan(0);
+    // A one-colour gradient is a tint laid over the fill under it, and is read that way.
+    const tint = 'linear-gradient(var(--color-accent), var(--color-accent))';
+    expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-on-accent) }`)).toEqual([]);
+    expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-accent) }`).length).toBe(10);
   });
 
   it('reads every colour quail sets on text on what is under it, in both themes', () => {
@@ -289,8 +384,8 @@ describe('contrast', () => {
       ),
     ).toEqual([]);
     expect(
-      faintFocus('.a:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--color-border) }'),
-    ).toHaveLength(4);
+      faintFocus('.a:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--color-border) }').length,
+    ).toBeGreaterThanOrEqual(4);
   });
 
   it('keeps a ring on every focused control quail styles, 3:1 on the ground under it', () => {
@@ -332,9 +427,163 @@ describe('motion', () => {
   });
 });
 
+/** CSS's named colours (CSS Color 4, all 148), any of which is a colour written out. */
+const NAMED_COLOURS = [
+  'aliceblue',
+  'antiquewhite',
+  'aqua',
+  'aquamarine',
+  'azure',
+  'beige',
+  'bisque',
+  'black',
+  'blanchedalmond',
+  'blue',
+  'blueviolet',
+  'brown',
+  'burlywood',
+  'cadetblue',
+  'chartreuse',
+  'chocolate',
+  'coral',
+  'cornflowerblue',
+  'cornsilk',
+  'crimson',
+  'cyan',
+  'darkblue',
+  'darkcyan',
+  'darkgoldenrod',
+  'darkgray',
+  'darkgreen',
+  'darkgrey',
+  'darkkhaki',
+  'darkmagenta',
+  'darkolivegreen',
+  'darkorange',
+  'darkorchid',
+  'darkred',
+  'darksalmon',
+  'darkseagreen',
+  'darkslateblue',
+  'darkslategray',
+  'darkslategrey',
+  'darkturquoise',
+  'darkviolet',
+  'deeppink',
+  'deepskyblue',
+  'dimgray',
+  'dimgrey',
+  'dodgerblue',
+  'firebrick',
+  'floralwhite',
+  'forestgreen',
+  'fuchsia',
+  'gainsboro',
+  'ghostwhite',
+  'gold',
+  'goldenrod',
+  'gray',
+  'green',
+  'greenyellow',
+  'grey',
+  'honeydew',
+  'hotpink',
+  'indianred',
+  'indigo',
+  'ivory',
+  'khaki',
+  'lavender',
+  'lavenderblush',
+  'lawngreen',
+  'lemonchiffon',
+  'lightblue',
+  'lightcoral',
+  'lightcyan',
+  'lightgoldenrodyellow',
+  'lightgray',
+  'lightgreen',
+  'lightgrey',
+  'lightpink',
+  'lightsalmon',
+  'lightseagreen',
+  'lightskyblue',
+  'lightslategray',
+  'lightslategrey',
+  'lightsteelblue',
+  'lightyellow',
+  'lime',
+  'limegreen',
+  'linen',
+  'magenta',
+  'maroon',
+  'mediumaquamarine',
+  'mediumblue',
+  'mediumorchid',
+  'mediumpurple',
+  'mediumseagreen',
+  'mediumslateblue',
+  'mediumspringgreen',
+  'mediumturquoise',
+  'mediumvioletred',
+  'midnightblue',
+  'mintcream',
+  'mistyrose',
+  'moccasin',
+  'navajowhite',
+  'navy',
+  'oldlace',
+  'olive',
+  'olivedrab',
+  'orange',
+  'orangered',
+  'orchid',
+  'palegoldenrod',
+  'palegreen',
+  'paleturquoise',
+  'palevioletred',
+  'papayawhip',
+  'peachpuff',
+  'peru',
+  'pink',
+  'plum',
+  'powderblue',
+  'purple',
+  'rebeccapurple',
+  'red',
+  'rosybrown',
+  'royalblue',
+  'saddlebrown',
+  'salmon',
+  'sandybrown',
+  'seagreen',
+  'seashell',
+  'sienna',
+  'silver',
+  'skyblue',
+  'slateblue',
+  'slategray',
+  'slategrey',
+  'snow',
+  'springgreen',
+  'steelblue',
+  'tan',
+  'teal',
+  'thistle',
+  'tomato',
+  'turquoise',
+  'violet',
+  'wheat',
+  'white',
+  'whitesmoke',
+  'yellow',
+  'yellowgreen',
+];
+
 /** A colour written as a literal rather than read from a token: a hex, a colour function or a named colour. */
-const LITERAL_COLOUR =
-  /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gray|grey|silver|orange|yellow|purple|pink|brown|navy|teal|maroon|olive|lime|aqua|fuchsia|cyan|magenta)(?![\w-])/i;
+const LITERAL_COLOUR = new RegExp(
+  `#[0-9a-f]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(|(?<![\\w-])(?:${NAMED_COLOURS.join('|')})(?![\\w-])`,
+  'i',
+);
 
 /** Where `css` writes a colour of its own: each declaration that holds a literal colour. Custom property names aside. */
 function literalColours(css: string): string[] {
@@ -366,6 +615,9 @@ describe('colours come from the theme', () => {
     ).toHaveLength(3);
     expect(literalColours('.a { color: color-mix(in srgb, var(--color-red) 10%, transparent) }')).toEqual([]);
     expect(literalColours('.a { color: color-mix(in srgb, black 10%, transparent) }')).toHaveLength(1);
+    expect(literalColours('.a { color: rebeccapurple }\n.b { fill: papayawhip }')).toHaveLength(2);
+    // A keyword or property name that only contains a colour's name is not one.
+    expect(literalColours('.a { animation-name: tan-in; text-wrap: balance }')).toEqual([]);
     expect(undeclaredTokens('.a { --x: 1px; padding: var(--x) var(--spacing-2) var(--no-such-token) }')).toEqual([
       'no-such-token',
     ]);
@@ -375,9 +627,44 @@ describe('colours come from the theme', () => {
     expect(literalColours(CSS)).toEqual([]);
   });
 
+  /**
+   * The lengths and durations `css` writes out, anywhere (keyframes too), and the percentages its rules' values
+   * write outside a colour mix (a mix's share is a colour, not a size). A whole or a half (of the box, the window or
+   * the container: centring, filling) is a share, not a size, and so are 0 and a 1px hairline.
+   */
+  const literalLengths = (css: string) => {
+    const SHARES = ['0', '0%', '1px', '50%', '100%', '100dvh', '50cqi', '100cqi'];
+    const unit =
+      /(?<![\w-])\d*\.?\d+(?:px|rem|em|ex|ch|ms|s|[dsl]?v(?:h|w|min|max|i|b)|cq(?:w|h|i|b|min|max))(?![\w-])/g;
+    const percent = /(?<![\w-])\d*\.?\d+%/g;
+    const percents = rulesOf(css).flatMap((r) =>
+      decls(r.body).flatMap(([, v]) => v.replace(/color-mix\(.*\)/g, '').match(percent) ?? []),
+    );
+    return [...(css.match(unit) ?? []), ...percents].filter((v) => !SHARES.includes(v));
+  };
+
+  it('finds a length written out in any unit', () => {
+    expect(literalLengths('.a { inline-size: 3dvh; block-size: 2svh; gap: 1vmin; max-inline-size: 30cqw }')).toEqual([
+      '3dvh',
+      '2svh',
+      '1vmin',
+      '30cqw',
+    ]);
+    expect(
+      literalLengths('.a { padding: 4px 1.5rem; inline-size: 40%; border: 1px solid; flex: 0; top: 50% }'),
+    ).toEqual(['4px', '1.5rem', '40%']);
+    expect(literalLengths('.a { color: color-mix(in srgb, var(--x) 30%, transparent) }')).toEqual([]);
+    expect(literalLengths('@keyframes k { 40% { translate: 0 2px } }')).toEqual(['2px']);
+  });
+
   it('writes no length of its own: 0 and a 1px hairline aside, sizes, spaces and durations are tokens', () => {
-    const lengths = (CSS.match(/(?<![\w-])\d*\.?\d+(px|rem|em|ms|s|vh|vw|ch)\b/g) ?? []).filter((v) => v !== '0');
-    expect(lengths.filter((v) => v !== '1px')).toEqual([]);
+    expect(literalLengths(CSS)).toEqual([
+      // The model picker's gaps follow the window's height down to its smallest, between two spacing tokens.
+      '3dvh',
+      '2dvh',
+      // A project row's name keeps two fifths of the row before its path takes the rest.
+      '40%',
+    ]);
   });
 
   it('reads only tokens something declares, so none falls back to a browser default', () => {
@@ -401,33 +688,65 @@ const FINGER = 24;
 /** The last compound of a selector: `.a > .b:hover` → `.b:hover`. */
 const lastCompound = (selector: string) => selector.split(/\s*[\s>+~]\s*(?![^[(]*[\])])/).at(-1) ?? selector;
 
-/** A compound that names something pressed or dragged: a button, a link, an option, or a control named for one. */
-const CONTROL =
-  /^(?:button|a|summary|input|select)(?![\w-])|\[role="(?:option|button|tab|switch|separator|menuitem)"\]|\.[\w-]+-(?:button|toggle|trigger|remove|handle|grip|chip|option|pick)(?![\w-])/;
+/**
+ * A compound that names something pressed or dragged: a button, a link, an option (its role in any quoting), a
+ * control named for one, or one of Astryx's controls quail sizes by class.
+ *
+ * What it can't see: a control sized by an Astryx prop (`size="sm"` on a Button or IconButton) or by an inline style
+ * in a component. Those sizes are in web/src, not in app.css, so a test of the component holds them.
+ */
+const CONTROL = new RegExp(
+  [
+    /^(?:button|a|summary|input|select)(?![\w-])/.source,
+    /\[role=(["']?)(?:option|button|tab|switch|separator|menuitem|slider|checkbox|radio)\1\]/.source,
+    /\.[\w-]+-(?:button|toggle|trigger|remove|handle|grip|chip|option|pick)(?![\w-])/.source,
+    /\.astryx-(?:slider-thumb|dropdown-menu-item|side-nav-item|switch|checkbox-indicator)(?![\w-])/.source,
+  ].join('|'),
+);
 
 /** Whether a rule sets the size Astryx's controls inside it take. */
 const setsElementSize = (rule: Rule) => decls(rule.body).some(([p]) => p.startsWith('--size-element-'));
 
-const BLOCK = ['height', 'min-height', 'block-size', 'min-block-size'];
-const INLINE = ['width', 'min-width', 'inline-size', 'min-inline-size'];
+/** An axis's fixed size (`height`, `block-size`, or Astryx's `--size-element-*`) and its least (`min-height`, …). */
+const BLOCK = { size: ['height', 'block-size'], least: ['min-height', 'min-block-size'] };
+const INLINE = { size: ['width', 'inline-size'], least: ['min-width', 'min-inline-size'] };
+type Axis = typeof BLOCK;
 const COARSE = '@media (pointer: coarse)';
 
+/** A value that sizes an element by its contents, its row or its container rather than a fixed length. */
+const NOT_FIXED = /%|(?<![\w-])(?:auto|min-content|max-content|fit-content|none|stretch|fill-available)(?![\w-])/;
+
 /**
- * The fixed size a set of rules gives an element along an axis, in CSS pixels: the last size declared, plus twice
- * how far a pseudo-element's negative inset reaches past it (a press area larger than the drawing). Undefined where
- * no rule sets a fixed size: a percentage, `auto` or 0 sizes it by its contents or its row.
+ * A length declared in a rule, in CSS pixels, or undefined where it is not a fixed length: its var() names are
+ * resolved first, so a token called `--size-auto-…` is read for its value, not its name.
  */
-function pressSize(rules: Rule[], selector: string, properties: string[]): number | undefined {
+function fixedPx(value: string, vars: Record<string, string>): number | undefined {
+  const resolved = resolveVars(value, vars);
+  return NOT_FIXED.test(resolved) ? undefined : lengthPx(resolved);
+}
+
+/**
+ * The fixed size a set of rules gives an element along an axis, in CSS pixels, plus twice how far a pseudo-element's
+ * negative inset reaches past it (a press area larger than the drawing). Its size is the last fixed size declared, at
+ * least its last minimum; undefined where neither is a fixed length, or the minimum is 0 (a reset, not a size). A
+ * fixed size of 0 is 0: nothing to press.
+ */
+function pressSize(rules: Rule[], selector: string, axis: Axis): number | undefined {
   const own = rules.filter((r) => r.selectors.includes(selector));
-  const sizes = own.flatMap((r) =>
-    decls(r.body)
-      .filter(([p]) => properties.includes(p) || p.startsWith('--size-element-'))
-      .map(([, v]) => ({ v, vars: ownVars(r) })),
-  );
-  const size = sizes.at(-1);
-  if (!size || /%|auto|content|none|fit|stretch/.test(size.v)) return undefined;
-  const px = lengthPx(size.v, size.vars);
-  if (px === 0) return undefined;
+  const lastOf = (match: (p: string) => boolean) =>
+    own
+      .flatMap((r) =>
+        decls(r.body)
+          .filter(([p]) => match(p))
+          .map(([, v]) => ({ v, vars: ownVars(r) })),
+      )
+      .at(-1);
+  const sized = lastOf((p) => axis.size.includes(p) || p.startsWith('--size-element-'));
+  const least = lastOf((p) => axis.least.includes(p));
+  const size = sized && fixedPx(sized.v, sized.vars);
+  const minimum = least && fixedPx(least.v, least.vars);
+  const px = size === undefined ? minimum || undefined : Math.max(size, minimum ?? 0);
+  if (px === undefined) return undefined;
   const reach = rules
     .filter((r) => r.selectors.some((s) => s === `${selector}::after` || s === `${selector}::before`))
     .map((r) => last(r, 'inset'))
@@ -440,28 +759,30 @@ function pressSize(rules: Rule[], selector: string, properties: string[]): numbe
 
 /**
  * The controls `css` makes too small for a finger: each control (or Astryx's controls inside a rule that sets their
- * `--size-element-*`) whose fixed size, under a coarse pointer, is less than FINGER along an axis it sets.
+ * `--size-element-*`) whose fixed size, under a coarse pointer, is less than FINGER along an axis it sets. Only
+ * unconditional rules and those under COARSE size it: a size under another query (a wide window, a mouse) may not hold.
  */
 function smallTargets(css: string): string[] {
   const all = rulesOf(css);
-  const fine = all.filter((r) => !r.at.includes(COARSE));
+  const finger = all.filter((r) => r.at.every((a) => a === COARSE));
+  const mouse = all.filter((r) => r.at.length === 0);
+  const sizes = [...BLOCK.size, ...BLOCK.least, ...INLINE.size, ...INLINE.least];
   const out: string[] = [];
   const sized = new Set(
     all
       .filter((r) => !r.selectors.some((s) => /::(?:before|after)$/.test(s)))
-      .filter((r) => setsElementSize(r) || decls(r.body).some(([p]) => [...BLOCK, ...INLINE].includes(p)))
+      .filter((r) => setsElementSize(r) || decls(r.body).some(([p]) => sizes.includes(p)))
       .flatMap((r) => r.selectors)
       .filter((s) => CONTROL.test(lastCompound(s)) || all.some((r) => r.selectors.includes(s) && setsElementSize(r))),
   );
   for (const selector of sized) {
-    for (const [axis, properties] of [
+    for (const [name, axis] of [
       ['tall', BLOCK],
       ['wide', INLINE],
     ] as const) {
-      const finger = pressSize(all, selector, properties);
-      if (finger !== undefined && finger < FINGER) {
-        const mouse = pressSize(fine, selector, properties);
-        out.push(`${selector} is ${finger}px ${axis} under a finger (${mouse}px for a mouse)`);
+      const px = pressSize(finger, selector, axis);
+      if (px !== undefined && px < FINGER) {
+        out.push(`${selector} is ${px}px ${name} under a finger (${pressSize(mouse, selector, axis)}px for a mouse)`);
       }
     }
   }
@@ -482,8 +803,25 @@ describe('touch targets', () => {
     ]);
     // Only the control itself: an icon inside it is not pressed on its own.
     expect(smallTargets('.x-button .icon { inline-size: 12px }')).toEqual([]);
-    // A size the row or the contents set is not a fixed size.
+    // A size the row or the contents set is not a fixed size, read after its var() names are resolved.
     expect(smallTargets('.x-button { min-width: 0; inline-size: 100% }')).toEqual([]);
+    expect(smallTargets('.x-button { --auto-wide: 12px; inline-size: var(--auto-wide) }')).toEqual([
+      '.x-button is 12px wide under a finger (12px for a mouse)',
+    ]);
+    // Nothing to press is a failure; a minimum of 0 is a reset, not a size.
+    expect(smallTargets('.x-button { block-size: 0 }')).toEqual([
+      '.x-button is 0px tall under a finger (0px for a mouse)',
+    ]);
+    expect(smallTargets('.x-button { min-block-size: 0 }')).toEqual([]);
+    // A size under another query may not hold under a finger, so it neither passes nor fails a control.
+    expect(
+      smallTargets('.x-button { min-height: 20px }\n@media (min-width: 1px) { .x-button { min-height: 40px } }'),
+    ).toEqual(['.x-button is 20px tall under a finger (20px for a mouse)']);
+    expect(smallTargets('@media (hover: hover) { .x-button { min-height: 20px } }')).toEqual([]);
+    // Options in any quoting, and Astryx's controls by class.
+    for (const control of ['[role=option]', "[role='option']", '.astryx-switch', '.astryx-dropdown-menu-item']) {
+      expect(smallTargets(`.list ${control} { min-height: 20px }`), control).toHaveLength(1);
+    }
   });
 
   it(`gives every control quail sizes at least ${FINGER}px each way it sets under a finger`, () => {

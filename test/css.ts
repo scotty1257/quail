@@ -33,18 +33,22 @@ export const normalized = (value: string) =>
 /** `text` with every character a regular expression gives a meaning escaped. */
 export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A CSS function's arguments, split at its top-level commas: `f(a, g(b, c))` → ['a', 'g(b, c)']. */
-export function args(call: string): string[] {
-  const inner = call.slice(call.indexOf('(') + 1, call.lastIndexOf(')'));
+/** `text` split at its top-level commas, outside any brackets or parentheses: `a, :not(b, c)` → ['a', ':not(b, c)']. */
+export function splitTopLevel(text: string): string[] {
   const out = [''];
   let depth = 0;
-  for (const ch of inner) {
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
     if (ch === ',' && depth === 0) out.push('');
     else out[out.length - 1] += ch;
   }
   return out.map((a) => a.trim());
+}
+
+/** A CSS function's arguments, split at its top-level commas: `f(a, g(b, c))` → ['a', 'g(b, c)']. */
+export function args(call: string): string[] {
+  return splitTopLevel(call.slice(call.indexOf('(') + 1, call.lastIndexOf(')')));
 }
 
 /**
@@ -64,8 +68,10 @@ const DESCENDED_AT_RULES = ['@media', '@supports'];
 const SKIPPED_AT_RULES = ['@keyframes', '@font-face'];
 
 /**
- * Every style rule in `css`, nested ones included. Any other at-rule (@container, @layer, @scope, @starting-style, a
- * statement other than @import) is an error, so a rule can't sit where these tests don't look.
+ * Every style rule in `css`, those inside @media and @supports included, in sheet order. Anything it would misread is
+ * an error, so a rule can't sit where these tests don't look: any other at-rule (@container, @layer, @scope,
+ * @starting-style, a statement other than @import), a rule nested in a style rule (CSS nesting), and a brace that
+ * does not pair.
  */
 export function rulesOf(css: string): Rule[] {
   const out: Rule[] = [];
@@ -75,11 +81,15 @@ export function rulesOf(css: string): Rule[] {
     for (let open = text.indexOf('{'); open !== -1; open = text.indexOf('{', start)) {
       let close = open + 1;
       for (let depth = 1; depth > 0; close++) {
+        if (close >= text.length)
+          throw new Error(`rulesOf found a { with no } to close it: ${text.slice(open - 40, open + 1)}`);
         if (text[close] === '{') depth++;
         else if (text[close] === '}') depth--;
       }
       // Statements (`@import …;`) end in a semicolon and run straight into the next rule's head.
-      const statements = text.slice(start, open).split(';');
+      const before = text.slice(start, open);
+      if (before.includes('}')) throw new Error(`rulesOf found a } with no { before it: ${before.trim()}`);
+      const statements = before.split(';');
       const head = (statements.pop() ?? '').trim().replace(/\s+/g, ' ');
       for (const statement of statements.map((s) => s.trim()).filter(Boolean)) {
         if (atName(statement) !== '@import') throw new Error(`rulesOf cannot read the statement: ${statement}`);
@@ -89,10 +99,13 @@ export function rulesOf(css: string): Rule[] {
       else if (head.startsWith('@') && !SKIPPED_AT_RULES.includes(atName(head))) {
         throw new Error(`rulesOf does not read inside ${atName(head)}, so a rule there would be missed: ${head}`);
       } else if (!head.startsWith('@')) {
-        out.push({ selectors: head.split(',').map((s) => s.trim()), body: inner, at, offset: base + open });
+        if (inner.includes('{')) throw new Error(`rulesOf does not read a rule nested in another: ${head}`);
+        out.push({ selectors: splitTopLevel(head), body: inner, at, offset: base + open });
       }
       start = close;
     }
+    const rest = text.slice(start);
+    if (rest.includes('}')) throw new Error(`rulesOf found a } with no { before it: ${rest.trim()}`);
   };
   walk(css, [], 0);
   return out;
@@ -143,6 +156,29 @@ export function tokenValue(name: string): string | undefined {
   return value === undefined ? undefined : normalized(value);
 }
 
+/**
+ * `value` with every var() replaced by what it stands for (the rule's own `vars`, then the theme's token, then its
+ * fallback), so a test reads the value and not the names in it. A var() with none of these is an error.
+ */
+export function resolveVars(value: string, vars: Record<string, string> = {}): string {
+  let text = value;
+  for (let start = text.indexOf('var('), guard = 0; start !== -1; start = text.indexOf('var('), guard++) {
+    if (guard > 100) throw new Error(`resolveVars found a var() that refers to itself in ${value}`);
+    let end = start + 4;
+    for (let depth = 1; depth > 0; end++) {
+      if (end >= text.length) throw new Error(`resolveVars found an unclosed var() in ${value}`);
+      if (text[end] === '(') depth++;
+      else if (text[end] === ')') depth--;
+    }
+    const [name, ...fallback] = args(text.slice(start, end));
+    const bare = name.replace(/^--/, '');
+    const swap = vars[bare] ?? tokenValue(bare) ?? (fallback.length ? fallback.join(', ') : undefined);
+    if (swap === undefined) throw new Error(`resolveVars cannot read ${name} in ${value}`);
+    text = text.slice(0, start) + swap + text.slice(end);
+  }
+  return normalized(text);
+}
+
 /** Whether Covey sets a token: in its own block, or by the neutral theme pointing it at a token Covey sets. */
 export function coveySets(name: string): boolean {
   if (themeValue(name) !== undefined) return true;
@@ -152,9 +188,10 @@ export function coveySets(name: string): boolean {
 
 /** The `[light, dark]` halves of a `light-dark(a, b)` value. */
 export function lightDark(value: string): Record<Theme, string> {
-  const m = value.match(/^light-dark\(\s*([^,]+?)\s*,\s*([^)]+?)\s*\)$/);
-  if (!m) throw new Error(`not a light-dark() value: ${value}`);
-  return { light: m[1], dark: m[2] };
+  const text = normalized(value);
+  const halves = /^light-dark\(.*\)$/.test(text) ? args(text) : [];
+  if (halves.length !== 2) throw new Error(`not a light-dark() value: ${value}`);
+  return { light: halves[0], dark: halves[1] };
 }
 
 /**

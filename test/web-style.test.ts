@@ -118,6 +118,37 @@ describe("the stylesheet tests' own reader", () => {
     expect(lengthPx('max(calc(1rem - 8px), 4px)')).toBe(8);
     expect(() => lengthPx('50%')).toThrow(/lengthPx/);
   });
+
+  it('splits a selector list and a function at top-level commas only, and refuses a brace that does not pair', () => {
+    expect(args('f(a, g(b, c), d)')).toEqual(['a', 'g(b, c)', 'd']);
+    expect(rulesOf('.a:not(:hover, :has(.b)), :where(div, label) .c { color: red }')[0].selectors).toEqual([
+      '.a:not(:hover, :has(.b))',
+      ':where(div, label) .c',
+    ]);
+    expect(rulesOf('[data-x="a,b"], .c { color: red }')[0].selectors).toEqual(['[data-x="a,b"]', '.c']);
+    for (const broken of ['.a { color: red }\n}', '.a { color: red', '} .a { color: red }']) {
+      expect(() => rulesOf(broken), broken).toThrow(/rulesOf/);
+    }
+    // CSS nesting is a rule it would misread as one rule, so it refuses it.
+    expect(() => rulesOf('.a { color: red; .b { color: blue } }')).toThrow(/nested/);
+  });
+
+  it('paints known colours: a translucent layer, a mix in sRGB and in OKLab, and light-dark()', () => {
+    // Half-black over white is 127 a channel (0x80 / 255 of black).
+    expect(composite('#00000080', '#ffffff')).toBe('#7f7f7f');
+    expect(paint('#00000080', 'light', '#ffffff')).toBe('#7f7f7f');
+    expect(paint('transparent', 'dark', '#123456')).toBe('#123456');
+    expect(paint('color-mix(in srgb, #ff0000 25%, #0000ff)', 'light', '#ffffff')).toBe('#4000bf');
+    // OKLab's halfway between white and black is L 0.5, which is rgb(99 99 99): darker than sRGB's #808080.
+    expect(paint('color-mix(in oklab, #ffffff 50%, #000000)', 'light', '#ffffff')).toBe('#636363');
+    const value = 'light-dark(#ffffff, color-mix(in srgb, #000000 50%, #ffffff))';
+    expect(lightDark(value)).toEqual({ light: '#ffffff', dark: 'color-mix(in srgb, #000000 50%, #ffffff)' });
+    expect(paint(value, 'dark', '#000000')).toBe('#808080');
+    expect(paint('var(--x)', 'light', '#ffffff', { x: '#010203' })).toBe('#010203');
+    expect(paint('var(--no-such-token, #abcdef)', 'light', '#ffffff')).toBe('#abcdef');
+    expect(() => lightDark('#ffffff')).toThrow(/light-dark/);
+    expect(() => paint('rgb(0 0 0)', 'light', '#ffffff')).toThrow(/paint/);
+  });
 });
 
 describe('the browser stylesheet', () => {
@@ -885,5 +916,92 @@ describe('the 3D viewer pane beside the image viewer', () => {
 
   it('styles every class the pane draws with', () => {
     for (const name of pane) expect(CSS, name).toMatch(new RegExp(`\\.${name}(?![\\w-])`));
+  });
+});
+
+/**
+ * Decisions the general rules can't see, each held by name: what a finger presses gets more than WCAG's least, the
+ * controls that must show a keyboard focus, and the layout and press-through choices a regression has broken before.
+ */
+describe('the stylesheet’s named decisions', () => {
+  const COARSE = '@media (pointer: coarse)';
+  /** The last value `property` takes on `selector` under a coarse pointer. */
+  const coarse = (selector: string, property: string) =>
+    rulesOf(CSS)
+      .filter((r) => r.at.includes(COARSE) && r.selectors.includes(selector))
+      .flatMap((r) => decls(r.body))
+      .filter(([p]) => p === property)
+      .map(([, v]) => v)
+      .at(-1);
+  /** The line a menu row's words sit on, in px: the menu's 14px type at Astryx's 20px leading. */
+  const MENU_LINE = 20;
+
+  it('gives what a finger presses its chosen size, not only the least a rule allows', () => {
+    const sizes: [selector: string, px: number | undefined, least: number][] = [
+      // An approval's answers are a column of rows pressed one after another, so 36px, not 24.
+      [
+        '.approval-answers [role="option"]',
+        lengthPx(coarse('.approval-answers [role="option"]', 'min-height') ?? ''),
+        36,
+      ],
+      // Every button in a message's row and the edit bar's Cancel take the row's element size.
+      ['.message-actions', lengthPx(coarse('.message-actions', '--size-element-sm') ?? ''), 40],
+      ['.editing-bar', lengthPx(coarse('.editing-bar', '--size-element-sm') ?? ''), 40],
+      ['.turn-stats-toggle', lengthPx(coarse('.turn-stats-toggle', 'min-block-size') ?? ''), 40],
+      // A menu row is its line and its padding above and below: 44px.
+      ['.menu-option', 2 * lengthPx(coarse('.menu-option', 'padding-block') ?? '') + MENU_LINE, 44],
+    ];
+    for (const tool of ['.viewer-tools button', '.viewer-choices button', '.viewer-zoom button']) {
+      sizes.push([tool, lengthPx(coarse(tool, 'min-inline-size') ?? ''), 40]);
+      sizes.push([tool, lengthPx(coarse(tool, 'min-block-size') ?? ''), 40]);
+    }
+    for (const [selector, px, least] of sizes) expect(px, selector).toBeGreaterThanOrEqual(least);
+  });
+
+  it('rings each control that must show a keyboard focus', () => {
+    const ringed = (selector: string) =>
+      rulesOf(CSS)
+        .filter((r) => r.selectors.includes(selector))
+        .flatMap((r) => decls(r.body))
+        .some(
+          ([p, v]) =>
+            (p === 'outline' && v.includes('var(--focus-outline-width)')) ||
+            (p === 'box-shadow' && v.startsWith('inset 0 0 0 var(--focus-outline-width)')),
+        );
+    for (const selector of [
+      '.approval-answers [role="option"]:focus-visible',
+      '.queued-edit:focus-visible',
+      '.turn-stats-toggle:focus-visible',
+      '.composer-pick:focus-visible',
+      '.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible)',
+      '.attachment-remove:focus-visible::before',
+      '.attachment-open:focus-visible',
+      '.sent-image:focus-visible',
+      '.viewer-canvas:focus-visible',
+      '.viewer-box:focus-visible',
+      '.viewer-grip:focus-visible',
+      '.settings-nav-item:focus-visible',
+      '.settings-fold:focus-visible',
+      '.map-view:focus-visible',
+      'button.shell-account:focus-visible',
+    ]) {
+      expect(ringed(selector), selector).toBe(true);
+    }
+    // The settings list scrolls itself, which clips what is drawn outside it, so these rings sit inside the box.
+    expect(declared('.settings-wide .settings-tools', 'overflow-y')).toBe('auto');
+    expect(declared('.settings-nav-item:focus-visible', 'outline-offset')).toBe(
+      'calc(var(--focus-outline-width) * -1)',
+    );
+    expect(declared('.settings-fold:focus-visible', 'outline-offset')).toBe('var(--focus-outline-offset)');
+  });
+
+  it("floats the composer's menu out of the page's flow, against the composer", () => {
+    // Home's bird and greeting jumped 165px when the menu opened in the column, the time this was lost.
+    expect(declaredAtTop('.composer', 'position')).toBe('relative');
+    expect(declaredAtTop('.menu-lift', 'position')).toBe('absolute');
+  });
+
+  it("lets a press on an edited thumbnail's mark reach the thumbnail under it", () => {
+    expect(declared('.attachment-edited', 'pointer-events')).toBe('none');
   });
 });
