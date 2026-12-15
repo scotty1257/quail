@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { type Episode, episodesSince, storeEpisode } from '../memory/episodes';
 import { storedProfile } from '../memory/profile';
-import { applyEvent, eventsAfter, MEMORY_KINDS, type MemoryEvent } from '../store/memory';
+import { applyEvent, eventsAfter, MAX_SYNCED_TEXT, MEMORY_KINDS, type MemoryEvent } from '../store/memory';
 import { COOKIE, cookieValue, passkeyPrincipal, principalOf, readJson, SECRET_SHAPE } from './auth';
 import { hashSecret, issueDeviceToken, newSecret } from './passkeys';
 
@@ -34,7 +34,7 @@ const id = z.string().min(1).max(100);
 const record = z.object({
   id: z.number(),
   uid: id,
-  text: z.string().max(4000),
+  text: z.string().max(MAX_SYNCED_TEXT),
   kind: z.enum(MEMORY_KINDS as [string, ...string[]]),
   source: z.enum(['user', 'auto', 'tool', 'import']),
   sessionId: z.string().max(200).nullable(),

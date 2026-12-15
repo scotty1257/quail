@@ -19,6 +19,7 @@ import {
   deviceName,
   editRecord,
   forgetRecord,
+  MAX_SYNCED_TEXT,
   recordByUid,
   recordHistory,
   undoLastEvent,
@@ -86,6 +87,47 @@ afterEach(async () => {
 });
 
 const texts = (records: { text: string }[]) => records.map((r) => r.text).sort();
+
+describe('a long memory', () => {
+  it('syncs when it is longer than the old 4000-character cap', async () => {
+    // The memory tool and /memory edit put no limit on a memory's length, and journals already hold such memories.
+    addRecord({ text: `Packing list: ${'socks, '.repeat(700)}`, source: 'tool' });
+    addRecord({ text: 'Lives in Leeds.', source: 'user' });
+    const result = await syncMemory(config);
+
+    expect(result).toEqual({ pushed: 2, pulled: 0 });
+    expect(texts(onServer(() => activeRecords()))).toContain('Lives in Leeds.');
+    expect(unsyncedEvents()).toHaveLength(0);
+  });
+
+  it('one the cloud refuses is skipped and reported, not called an outage, and the rest syncs', async () => {
+    addRecord({ text: 'Lives in Leeds.', source: 'user' });
+    addRecord({ text: 'x'.repeat(MAX_SYNCED_TEXT + 1), source: 'import' });
+    addRecord({ text: 'Likes tea', source: 'user' });
+    const result = await syncMemory(config);
+
+    expect(result).toEqual({ pushed: 2, pulled: 0, refused: 1 });
+    expect(texts(onServer(() => activeRecords()))).toEqual(['Likes tea', 'Lives in Leeds.']);
+    expect(unsyncedEvents()).toHaveLength(1);
+    expect(syncNotice(result, 'https://quail.fly')).toMatch(/refused/);
+
+    // Later changes keep syncing around it.
+    addRecord({ text: 'Has a cat', source: 'user' });
+    expect(await syncMemory(config)).toEqual({ pushed: 1, pulled: 0, refused: 1 });
+  });
+
+  it('a refused request that is not a push is not reported as unreachable', async () => {
+    await stopServer();
+    const refuser = createServer((_req, res) => res.writeHead(400).end('{}'));
+    await new Promise<void>((ok) => refuser.listen(0, '127.0.0.1', ok));
+    const remote = `http://127.0.0.1:${(refuser.address() as AddressInfo).port}`;
+    try {
+      expect(await syncMemory({ ...config, memory: { capture: 'off', remote } })).toEqual({ refused: true });
+    } finally {
+      await new Promise<void>((ok) => refuser.close(() => ok()));
+    }
+  });
+});
 
 describe('one memory, synced', () => {
   it('a fact saved on the Mac appears on the server and the reverse', async () => {

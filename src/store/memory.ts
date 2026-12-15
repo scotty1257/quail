@@ -256,6 +256,13 @@ function insertRecord(handle: Handle, input: NewRecord): MemoryRecord {
   return rowById(handle, Number(r.lastInsertRowid)) as MemoryRecord;
 }
 
+/**
+ * The longest memory text the cloud accepts when events sync. The memory tool, /memory edit and import set no limit of
+ * their own, and a journal may already hold a long one, so this is a ceiling well above any real memory rather than
+ * the 4000 the schema once had.
+ */
+export const MAX_SYNCED_TEXT = 20_000;
+
 /** Save a new memory and journal it. */
 export function addRecord(input: NewRecord): MemoryRecord {
   return tx((handle) => {
