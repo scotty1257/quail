@@ -159,7 +159,8 @@ const frameTakes = (map: unknown) => agentEventSchema.safeParse(toolEnd(map)).su
 const pageTakes = (map: unknown) => readMapDisplay(map) !== undefined;
 
 describe('the two readers of a map', () => {
-  it('agree on every value of a generated corpus, taking some and refusing more', () => {
+  // About 1s alone; past the 5s default when other checks share the machine.
+  it('agree on every value of a generated corpus, taking some and refusing more', { timeout: 20_000 }, () => {
     const disagreements: string[] = [];
     let taken = 0;
     const cases = 12000;

@@ -676,7 +676,9 @@ describe('cutting a session', () => {
 
     // The hub reopens a conversation it closed for being idle, and /resume and `quail -r` open saved ones: the
     // positions checkpoints recorded must still name the same turns there (#211).
-    describe('reopened from its saved copy', () => {
+    // Git-heavy: about 1s alone, but well past vitest's 5s default when other checks share the machine. A test that
+    // times out keeps running and scribbles on the shared fake, failing its neighbours too.
+    describe('reopened from its saved copy', { timeout: 20_000 }, () => {
       const writes = (path: string, times = 1) => ({
         tool_calls: [{ function: { name: 'write_file', arguments: { path, content: `${path} `.repeat(times) } } }],
       });
