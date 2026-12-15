@@ -5,14 +5,15 @@ import { join } from 'node:path';
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 export function listMentionPaths(cwd: string): string[] {
   try {
-    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+    const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 3000,
       maxBuffer: 50_000_000,
     });
-    const files = out.split('\n').filter(Boolean);
+    // -z: git otherwise quotes a name with non-ASCII letters as "caf\303\251-notes.md", quotes included.
+    const files = out.split('\0').filter(Boolean);
     if (files.length) return withDirs(files.slice(0, 20000));
   } catch {}
   const out: string[] = [];
