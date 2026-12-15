@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -192,14 +192,22 @@ const remember = (change: UndoEntry) => undoStack(change.conversation).push(chan
  */
 const writtenTexts = new Map<string, Set<string>>();
 
-const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** How many files' records are kept, and how many replacements per file: the oldest go first. */
+const WRITTEN_FILES = 200;
+const WRITTEN_PER_FILE = 50;
+
+const squashed = (s: string) => createHash('sha1').update(s.replace(/\s+/g, ' ').trim()).digest('hex');
 const writtenKey = (conversation: string | undefined, abs: string) => `${conversation ?? ''}\0${abs}`;
 
 function noteWritten(conversation: string | undefined, abs: string, newStr: string): void {
   const key = writtenKey(conversation, abs);
   const set = writtenTexts.get(key) ?? new Set<string>();
+  set.delete(squashed(newStr));
   set.add(squashed(newStr));
+  if (set.size > WRITTEN_PER_FILE) set.delete(set.values().next().value as string);
+  writtenTexts.delete(key); // re-inserted last, so Map order is least recently used first
   writtenTexts.set(key, set);
+  if (writtenTexts.size > WRITTEN_FILES) writtenTexts.delete(writtenTexts.keys().next().value as string);
 }
 
 const wasWritten = (conversation: string | undefined, abs: string, newStr: string) =>
@@ -405,20 +413,93 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const cr = lineEnd(text) === '\r\n' ? '\r' : '';
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
-  // A blank line stays empty: indented like the rest it would be a line of spaces, which the model can't see in
-  // read_file and the project's formatter or linter then fails the edit for. Blank means spaces and tabs only: a form
-  // feed or a no-break space is something the model wrote.
-  const reindent = (l: string) => {
-    if (/^[ \t]*$/.test(l)) return '';
-    return l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l;
-  };
-  const newLines = body === '' ? [] : body.split(/\r?\n/).map((l) => reindent(l) + cr);
+  const newLines = (body === '' ? [] : indentLines(actualIndent, givenIndent, oldStr, body.split(/\r?\n/))).map(
+    (l) => l + cr,
+  );
   // The file's last line has no \r when the file doesn't end in a newline; the line replacing it mustn't gain one.
   const last = newLines.length - 1;
   if (cr && i + want.length === lines.length && !lines[lines.length - 1].endsWith('\r') && last >= 0)
     newLines[last] = newLines[last].replace(/\r$/, '');
   lines.splice(i, want.length, ...newLines);
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
+}
+
+/** The leading spaces and tabs of a line. */
+const indentOf = (l: string) => l.match(/^[ \t]*/)![0];
+
+/**
+ * The lines that start inside a multi-line string: an unterminated backtick (Go raw strings, JS templates), a
+ * triple quote (Python) or a heredoc body (`<<EOF` in a Makefile or shell script). Their spaces are the text's own.
+ * When in doubt a line counts as inside, which only means it is left alone.
+ */
+function literalLines(lines: string[]): boolean[] {
+  const inside: boolean[] = [];
+  // What ends the region: the same quote token, or the heredoc's tag alone on a line.
+  let open: string | undefined;
+  for (const l of lines) {
+    inside.push(open !== undefined);
+    if (open !== undefined && !QUOTES.includes(open)) {
+      if (l.trim() === open) open = undefined;
+      continue;
+    }
+    for (const m of l.matchAll(/`|"""|'''|<<-?\s*['"]?([A-Za-z_]\w*)/g)) {
+      if (open === undefined) {
+        open = m[1] ?? m[0];
+        if (m[1]) break; // a heredoc body starts on the next line
+      } else if (m[0] === open) open = undefined;
+    }
+  }
+  return inside;
+}
+
+const QUOTES = ['`', '"""', "'''"];
+
+/**
+ * Re-indents the model's replacement lines to fit the file; blank lines stay empty (indented like the rest they would
+ * be lines of spaces, which the model can't see in read_file and a formatter or linter then fails the edit for; blank
+ * means spaces and tabs only, since a form feed or a no-break space is something the model wrote).
+ *
+ * In a tab-indented file the model's spaces become tabs at every level, not only on the first line: a level is the
+ * smallest space step in what it sent, so 4 spaces more than the first line is one more tab. A mix of tabs and spaces
+ * is what Python refuses (TabError) and linters flag (#253). That is done only when the whole block is consistent
+ * (every indent a pure run of spaces and a whole number of steps), and never for lines inside a multi-line string,
+ * whose spaces are data. Anything else keeps the model's spaces after the file's first-line indent, as a space-indented
+ * file does.
+ */
+function indentLines(actualIndent: string, givenIndent: string, oldStr: string, newLines: string[]): string[] {
+  const plain = (l: string) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l);
+  const base = givenIndent.startsWith(' ') ? givenIndent.length : 0;
+  const tabFile = /^\t+$/.test(actualIndent) && base > 0;
+  const skip = literalLines(newLines);
+  const oldLines = oldStr.split('\n');
+  const oldSkip = literalLines(oldLines);
+  const code = newLines.filter((l, i) => !skip[i] && l.trim() !== '');
+  const oldCode = oldLines.filter((l, i) => !oldSkip[i] && l.trim() !== '');
+  // The model's step: the smallest distance between a line's space indent and the first line's.
+  const gaps = [...oldCode, ...code]
+    .filter((l) => /^ +\S/.test(l))
+    .map((l) => Math.abs(indentOf(l).length - base))
+    .filter((w) => w > 0);
+  const step = gaps.length ? Math.min(...gaps) : 4;
+  const spacesOnly = (lead: string) => /^ *$/.test(lead);
+  const consistent =
+    tabFile &&
+    code.every((l) => {
+      const lead = indentOf(l);
+      if (!spacesOnly(lead)) return false;
+      if (l.startsWith(givenIndent)) return (lead.length - base) % step === 0;
+      return lead.length < base && (base - lead.length) % step === 0;
+    });
+  return newLines.map((l, i) => {
+    if (/^[ \t]*$/.test(l)) return '';
+    if (skip[i]) return l; // a string's own text, whatever the first line's indent was
+    if (!consistent) return plain(l);
+    const lead = indentOf(l);
+    if (l.startsWith(givenIndent))
+      return actualIndent + '\t'.repeat((lead.length - base) / step) + l.slice(lead.length);
+    const up = (base - lead.length) / step;
+    return actualIndent.slice(0, Math.max(0, actualIndent.length - up)) + l.slice(lead.length);
+  });
 }
 
 // ── guard rails for small models ────────────────────────────────────────────
