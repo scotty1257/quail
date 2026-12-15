@@ -113,4 +113,5 @@ Then press the mic in the browser and say a sentence. On shared-cpu-2x, if speec
   each capture and on `/memory sync`; the cloud decides the order when both sides changed one memory.
 - To remove a lost device, remove its passkey under Settings ▸ Passkeys, which also signs out what it signed in.
   Signed-in devices signs a device out and keeps its passkey. The last passkey can't be removed from a page; enrol
-  another device first.
+  another device first. Removing a passkey does not end sync tokens (from `quail remote login` or `quail web token`):
+  check Signed-in devices and sign those out too, including any name you don't recognise.

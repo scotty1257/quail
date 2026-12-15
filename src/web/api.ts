@@ -21,6 +21,8 @@ export interface ApiOptions {
 
 /** A push larger than this is refused unread: 500 events of a few hundred bytes each fit easily. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** The body of a POST that needs no sign-in is `{device}` or `{secret}`, so anyone at all is read no further. */
+const MAX_OPEN_BODY_BYTES = 1024;
 /** The most events or episodes one request moves, each way. The Mac pushes and pulls in pages this size. */
 export const SYNC_PAGE = 500;
 /** How long a device link from `quail remote login` waits for the owner to approve it. */
@@ -84,8 +86,8 @@ const OPEN_POSTS = new Set(['/api/device/start', '/api/device/poll']);
 /**
  * Serves /api/*: the memory the Mac syncs with (events, episodes, profile) and the device link that gives the Mac its
  * token. True when the request was an /api route and has been answered. Memory routes need a device bearer token or a
- * session cookie, asked for before the body is read; a POST carrying a cookie must also come from the page's own origin. Every refusal is a status and
- * a sentence; a malformed body is refused whole, never applied in part.
+ * session cookie, asked for before the body is read; a POST carrying a cookie must also come from the page's own
+ * origin. Every refusal is a status and a sentence; a malformed body is refused whole, never applied in part.
  */
 export async function handleApi(req: IncomingMessage, res: ServerResponse, o: ApiOptions): Promise<boolean> {
   const path = (req.url ?? '').split('?')[0];
@@ -97,7 +99,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, o: Ap
   // Refused before the body is read, so nobody can make the server take in a push it will only turn away.
   const open = req.method === 'POST' && OPEN_POSTS.has(path);
   if (!open && !inDb(() => principalOf(req, o))) return notSignedIn(res);
-  const body = req.method === 'POST' ? await readJson(req, MAX_BODY_BYTES) : {};
+  const body = req.method === 'POST' ? await readJson(req, open ? MAX_OPEN_BODY_BYTES : MAX_BODY_BYTES) : {};
   if (body === undefined) return answer(res, 400, { error: 'The request body is not JSON, or is too big.' });
   const query = new URL(req.url ?? '/', 'http://quail').searchParams;
   return inDb(() => route(req, res, o, path, body, query));

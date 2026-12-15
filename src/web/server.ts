@@ -69,7 +69,12 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
   server.on('close', () => wss.close());
   return new Promise((ok, fail) => {
     server.once('error', fail);
-    server.listen(o.port ?? 0, o.host ?? '127.0.0.1', () => ok(server));
+    server.listen(o.port ?? 0, o.host ?? '127.0.0.1', () => {
+      // A later error (no file descriptors left to accept with) is logged: unheard, it would end the process.
+      server.off('error', fail);
+      server.on('error', (e) => console.error(`quail web: the server reported an error: ${e.message}`));
+      ok(server);
+    });
   });
 }
 
@@ -160,7 +165,10 @@ function signedIn(req: IncomingMessage, auth: AuthOptions): boolean {
 }
 
 function refuseUpgrade(socket: Duplex, refusal: { status: number; text: string }) {
-  socket.end(`HTTP/1.1 ${refusal.status} ${refusal.text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  // Destroyed once the answer is out: end() alone leaves the connection open for as long as the client likes.
+  socket.end(`HTTP/1.1 ${refusal.status} ${refusal.text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () =>
+    socket.destroy(),
+  );
 }
 
 function clientAddress(req: IncomingMessage, trustProxy: boolean): string {

@@ -398,6 +398,49 @@ describe('a request that fails ends only itself', () => {
     },
   );
 
+  it.each(['/api/device/start', '/api/device/poll'])(
+    'stops reading a body sent to %s, which needs no sign-in, after a kilobyte',
+    async (path) => {
+      const socket = tcpConnect(port, '127.0.0.1');
+      await new Promise<void>((ok) => socket.on('connect', () => ok()));
+      let reply = '';
+      let closed = false;
+      socket.on('data', (c) => (reply += c));
+      socket.on('error', () => {});
+      socket.on('close', () => (closed = true));
+      // Far more than the two routes need, and still short of what the head promises: the server must not wait.
+      socket.write(`${postHead(path, {}).replace('Content-Length: 100', 'Content-Length: 100000')}${'x'.repeat(2000)}`);
+      await waitFor(() => (reply || closed ? true : undefined), 'the server to give up on the body');
+      expect(reply === '' || reply.startsWith('HTTP/1.1 400 ')).toBe(true);
+      socket.destroy();
+      expect((await get('/healthz')).status).toBe(200);
+    },
+  );
+
+  it('closes a refused upgrade, even when the client keeps its end open', async () => {
+    const socket = tcpConnect({ port, host: '127.0.0.1', allowHalfOpen: true });
+    await new Promise<void>((ok) => socket.on('connect', () => ok()));
+    let reply = '';
+    socket.on('data', (c) => (reply += c));
+    socket.on('error', () => {});
+    const head = 'GET /ws HTTP/1.1\r\nHost: quail.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n';
+    socket.write(head);
+    await waitFor(() => (reply ? true : undefined), 'the refusal');
+    await settle();
+    const open = await new Promise<number>((ok) => server.getConnections((_e, n) => ok(n)));
+    socket.destroy();
+    expect(reply).toMatch(/^HTTP\/1\.1 403 /);
+    expect(open).toBe(0);
+  });
+
+  it('keeps serving after the listening server reports an error', async () => {
+    const failed = () => server.emit('error', new Error('accept EMFILE'));
+    // Twice: the listener that reports a failed start must not be the only one, and it runs once.
+    expect(failed).not.toThrow();
+    expect(failed).not.toThrow();
+    expect((await get('/healthz')).status).toBe(200);
+  });
+
   it.each(['/auth/devices', '/api/memory/events', '/tiles/3/1/1.png'])(
     'answers 500 when handling %s throws, and keeps serving',
     async (path) => {
