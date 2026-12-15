@@ -330,6 +330,8 @@
 :root[data-title-bar="hidden"] {
   --quail-window-buttons-end: calc(var(--spacing-12) + var(--spacing-8));
   --quail-window-buttons-clear: calc(var(--quail-window-buttons-end) + var(--spacing-3));
+  /* Beside the folded rail: where the top row's words start, after the buttons, the 32px logo and a 12px gap. */
+  --quail-rail-row-start: calc(var(--quail-window-buttons-clear) + var(--spacing-8) * 859 / 963 + var(--spacing-3));
 }
 
 /*
@@ -357,11 +359,34 @@
 }
 
 /*
- * The collapsed rail is narrower than the buttons. They stand where its logo stood, so the logo gives way (its box
- * stays, and the rail's rows with it), and a conversation's top row starts after them (below, with .chat-corner).
+ * The folded rail is narrower than the buttons, so the top row runs across the whole window and the rail starts under
+ * it: the rail's header takes the main area's colour, and the line beside the rail starts at the header's foot. The
+ * rows under the header draw that line, since the panel's own border (dropped below, with its rule) would run up
+ * through the top row. The header stays 64px, as tall as the wide sidebar's, so the rows under it don't move when
+ * the sidebar folds.
+ */
+:root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :first-child {
+  box-sizing: border-box;
+  min-block-size: calc(var(--quail-title-line) + var(--spacing-4));
+  background-color: var(--color-background-surface);
+}
+
+:root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :not(:first-child) {
+  box-shadow: inset -1px 0 var(--color-border);
+}
+
+/*
+ * The rail's logo stands on the top row after the buttons, centred on them, where it still links home and nods while
+ * the conversation works. It is fixed because the rail clips whatever reaches past its edge. What follows it on the
+ * row starts at --quail-rail-row-start (.chat-corner and .page-frame, below).
  */
 :root[data-title-bar="hidden"] .shell-heading:has(> :only-child) {
-  visibility: hidden;
+  position: fixed;
+  inset-block-start: var(--spacing-4);
+  inset-inline-start: var(--quail-window-buttons-clear);
+  /* Astryx stretches the link across its header; fixed, that would be the window's width, all of it a link. */
+  inline-size: max-content;
+  margin: 0;
 }
 
 /*
@@ -659,17 +684,11 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Beside the collapsed rail, in the Quail app, the window's buttons reach into the main area, and the top row starts
- * after them: past the rail's 56px, its 1px line and the main area's 16px padding.
+ * Beside the folded rail, in the Quail app, the window's buttons and the logo stand at the left of the top row, and a
+ * conversation's title starts after them, at --quail-rail-row-start: past the rail's 56px and the main area's 16px.
  */
 :root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .chat-corner {
-  padding-inline-start: calc(
-    var(--quail-window-buttons-clear) -
-    var(--spacing-12) -
-    var(--spacing-2) -
-    1px -
-    var(--spacing-4)
-  );
+  padding-inline-start: calc(var(--quail-rail-row-start) - var(--spacing-12) - var(--spacing-2) - var(--spacing-4));
 }
 
 /*
@@ -714,6 +733,11 @@ button.shell-account:focus-visible {
  */
 .astryx-app-shell-sidenav {
   border-inline-end: 1px solid var(--color-border);
+}
+
+/* Beside the folded rail, in the Quail app, the rows under the rail's header draw the line instead (above). */
+:root[data-title-bar="hidden"] .astryx-app-shell-sidenav:has(.shell-heading > :only-child) {
+  border-inline-end: none;
 }
 
 /*
@@ -764,6 +788,14 @@ button.shell-account:focus-visible {
  */
 .astryx-app-shell:has(.astryx-app-shell-sidenav) .page-frame {
   margin-inline-start: var(--spacing-4);
+}
+
+/*
+ * Beside the folded rail, in the Quail app, a page starts where a conversation's title does, after the logo on the top
+ * row, so its title and everything under it keep one left edge.
+ */
+:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .page-frame {
+  margin-inline-start: calc(var(--quail-rail-row-start) - var(--spacing-12) - var(--spacing-2) - var(--spacing-4));
 }
 
 .page-frame-form {
