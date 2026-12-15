@@ -1,10 +1,12 @@
 import {
   expandMentions,
   extractImages,
+  inputBlock,
   namedPaths,
   noVisionNotice,
   outsideFolders,
   readImageMentions,
+  splitInput,
   stripContext,
   withAttached,
 } from '../attachments';
@@ -99,20 +101,21 @@ export function attachmentChips(files: string[], images: string[]): string {
  */
 export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): PreparedMessage {
   const carried = draft.images ?? [];
-  const input = draft.input === undefined ? '' : `\n\n<input>\n${draft.input}\n</input>`;
+  const input = draft.input === undefined ? '' : inputBlock(draft.input);
   if (!draft.own) return { text: draft.text + input, ...(carried.length ? { images: carried } : {}) };
   const { cwd, rules } = reader;
-  const { text: value, typed } = draft;
+  const { typed } = draft;
+  // A retried or edited message keeps its input block after the owner's words: only the words before it are read.
+  const { owned: value, input: kept } = splitInput(draft.text);
   const unread = new Set(draft.own.unread);
-  // Only the owner's words are scanned; the input's paths are kept as unread so a retry, which reads the whole stored
-  // message, still skips them.
+  // The input's paths are also kept as unread: a second guard for a retry, which splits the stored words again.
   const notOwned = [...unread, ...(draft.input === undefined ? [] : namedPaths(draft.input))];
   const refuses = sender.mentionRoots ? outsideFolders(sender.mentionRoots) : undefined;
   const mentions = expandMentions(value, cwd, rules, refuses, unread);
   const att = sender.barePaths
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
-  const ownWords = att.text + input;
+  const ownWords = att.text + kept + input;
   const text = withAttached(ownWords, [...mentions.blocks, ...att.skipped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);

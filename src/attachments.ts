@@ -103,6 +103,23 @@ export function namedPaths(text: string): Set<string> {
   return paths;
 }
 
+/** Where piped input (`curl page | quail ask "summarise"`) starts in a message: always after the owner's words. */
+const INPUT_MARK = '\n\n<input>\n';
+
+/** `input` in the <input> block a message carries it in, after the owner's words. */
+export const inputBlock = (input: string) => `${INPUT_MARK}${input}\n</input>`;
+
+/**
+ * A message split into the owner's typed words and the piped input after them, which is never read for mentions or
+ * image paths, on the first send or on a retry or an edit. The split is at the first <input> marker: the owner's words
+ * come first, so text in the input can't move it earlier, and a marker the owner typed themselves only means less is
+ * read. Scanning the two apart also keeps a quote in the typed words from pairing with one in the input.
+ */
+export function splitInput(text: string): { owned: string; input: string } {
+  const at = text.indexOf(INPUT_MARK);
+  return at < 0 ? { owned: text, input: '' } : { owned: text.slice(0, at), input: text.slice(at) };
+}
+
 /** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
 const AT_TOKEN = /(^|\s)@((?:[^\s\\]|\\ )+)/g;
 const atPath = (raw: string) => raw.replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');

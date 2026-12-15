@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, LEADING_SUMMARY, namedPaths, stripContext } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY, namedPaths, splitInput, stripContext } from '../attachments';
 import { type StoredMessage, unwrapCall } from './request';
 import { WRITE_TOOLS, wasDeclined } from './toolcall';
 
@@ -205,10 +205,11 @@ export function planRevision(
  */
 function notAdded(turn: UserTurn, text: string): string[] {
   const theirs = new Set(turn.unread);
-  const owned = turn.own ? [...namedPaths(turn.text)].filter((p) => !theirs.has(p)) : [];
+  // Only the words before a piped <input> block were ever the owner's (splitInput); the block itself is never read.
+  const owned = turn.own ? [...namedPaths(splitInput(turn.text).owned)].filter((p) => !theirs.has(p)) : [];
   const before = new Set([...namedPaths(turn.text), ...namedPaths(turn.shown ?? '')]);
   for (const p of owned) before.delete(p);
-  return [...namedPaths(text)].filter((p) => before.has(p));
+  return [...namedPaths(splitInput(text).owned)].filter((p) => before.has(p));
 }
 
 const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');
