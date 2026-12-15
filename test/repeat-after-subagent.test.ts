@@ -32,12 +32,13 @@ async function session(patch: Partial<Config> = {}, mode: 'code' | 'chat' = 'cod
 
 async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
   const evs: AgentEvent[] = [];
-  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' }))
-    evs.push(e);
+  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
   return evs;
 }
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
-const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+const call = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
 
 describe('the repeated-call guard after a subagent edits', () => {
   it('runs the same read again once a task has changed the file', async () => {
@@ -56,6 +57,6 @@ describe('the repeated-call guard after a subagent edits', () => {
     ];
     const evs = await run(s, 'fix a.txt');
     expect(notices(evs)).not.toContain('Stopped a repeated read_file call');
-    expect(s.messages.filter((m) => m.role === 'tool').at(-1)?.content).toContain('new');
+    expect(s.conversation.view.messages.filter((m) => m.role === 'tool').at(-1)?.content).toContain('new');
   });
 });

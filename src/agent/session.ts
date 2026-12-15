@@ -1728,7 +1728,7 @@ export class Session {
       state.repeats.ran(
         name,
         admitted.args,
-        !result.isError && (risk === 'write' || risk === 'exec'),
+        !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
         tool.rereads?.(args) ?? false,
       );
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
