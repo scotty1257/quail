@@ -78,6 +78,11 @@ export interface ToolResult {
    * its automatic check runs on them.
    */
   edited?: boolean;
+  /**
+   * jobs output: the job is still running or had new output, so asking again can give a different answer. The
+   * repeated-call guard then counts the call like a change instead of a repeat.
+   */
+  progressed?: boolean;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**

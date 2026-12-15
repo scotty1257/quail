@@ -1730,6 +1730,7 @@ export class Session {
         admitted.args,
         !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
         tool.rereads?.(args) ?? false,
+        !result.isError && !!result.progressed,
       );
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });

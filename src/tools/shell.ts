@@ -262,8 +262,11 @@ export const jobsTool = defineTool({
     return {
       output: `${body}\n[${jobLine(j)}]`,
       summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${running ? 'running' : `exit ${j.exitCode}`}`,
+      progressed: running || !!fresh.trim(),
     };
   },
+  // Its totals start again after a poll that moved on, so a dev server can be watched for as long as it runs.
+  rereads: (a) => a.action === 'output',
 });
 
 /** Told to the model when a command ended with a process it started still running, which quail then stopped. */

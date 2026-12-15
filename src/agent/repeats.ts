@@ -26,10 +26,13 @@ export class RepeatedCalls {
   /**
    * Record a call that ran. `changed`: it succeeded and may have changed the project (a write or a command).
    * `rereads`: it reads what other calls change (ToolDef.rereads), so its per-turn total starts again after a change.
+   * `progressed`: its own answer moved on (new output from a running job), so even this exact call starts counting
+   * again; it also counts as a change for the others.
    */
-  ran(name: string, args: unknown, changed: boolean, rereads = false) {
+  ran(name: string, args: unknown, changed: boolean, rereads = false, progressed = false) {
     const k = key(name, args);
-    const n = (this.runs.get(k) ?? 0) + 1;
+    const n = progressed ? 1 : (this.runs.get(k) ?? 0) + 1;
+    changed ||= progressed;
     if (changed) {
       this.runs.clear();
       for (const r of this.rereaders) this.totals.delete(r);

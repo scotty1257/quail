@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -30,37 +30,50 @@ async function session(patch: Partial<Config> = {}, mode: 'code' | 'chat' = 'cod
   return createSession({ config, mode, cwd, model: 'fake/m' });
 }
 
-async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
+async function _run(s: Awaited<ReturnType<typeof session>>, input: string) {
   const evs: AgentEvent[] = [];
-  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' }))
-    evs.push(e);
+  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
   return evs;
 }
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
-const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+const call = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+
+/** Starts `command` in the background, then has the model poll `jobs output` four times (the third used to be stopped). */
+async function pollJob(command: string, settleMs: number) {
+  const s = await session({ sandbox: false });
+  s.auto = true;
+  const poll = { ...call('jobs', { action: 'output', id: 0 }), delayMs: 0 };
+  const script: Record<string, unknown>[] = [call('run_command', { command, background: true })];
+  llama.script = script;
+  const { listJobs } = await import('../src/tools/shell');
+  const evs: AgentEvent[] = [];
+  const gen = s.run('start it and watch', { signal: new AbortController().signal, approve: async () => 'yes' });
+  for await (const e of gen) {
+    evs.push(e);
+    if (e.type === 'tool_end' && e.name === 'run_command') {
+      // The job id is global, so it is read once the job exists.
+      poll.tool_calls[0].function.arguments.id = listJobs(s.cwd)[0]!.id;
+      script.push(poll, poll, poll, poll, { content: 'done' });
+      await new Promise((r) => setTimeout(r, settleMs));
+    }
+    if (e.type === 'tool_end' && e.name === 'jobs') await new Promise((r) => setTimeout(r, 400));
+  }
+  s.close();
+  return notices(evs);
+}
 
 describe('polling a background job', () => {
-  it('returns new output on the third look', async () => {
-    const s = await session({ sandbox: false });
-    s.auto = true;
-    const poll = { ...call('jobs', { action: 'output', id: 0 }), delayMs: 0 };
-    llama.script = [
-      call('run_command', { command: 'for i in 1 2 3 4 5 6 7 8 9; do echo line $i; sleep 0.3; done', background: true }),
-    ];
-    const { listJobs } = await import('../src/tools/shell');
-    const real = llama.script;
-    // The job id is global, so it is read after the job starts.
-    const gen = s.run('start it and watch', { signal: new AbortController().signal, approve: async () => 'yes' });
-    const evs: AgentEvent[] = [];
-    for await (const e of gen) {
-      evs.push(e);
-      if (e.type === 'tool_end' && e.name === 'run_command') {
-        poll.tool_calls[0].function.arguments.id = listJobs(s.cwd)[0]!.id;
-        real.push(poll, poll, poll, { content: 'done' });
-      }
-      if (e.type === 'tool_end' && e.name === 'jobs') await new Promise((r) => setTimeout(r, 500));
-    }
-    s.close();
-    expect(notices(evs)).not.toContain('Stopped a repeated jobs call');
-  });
+  it('lets a running job with new output be read again and again', async () => {
+    expect(await pollJob('while true; do echo tick; sleep 0.2; done', 0)).not.toContain('Stopped a repeated jobs call');
+  }, 20_000);
+
+  it('lets a running job with nothing new yet be read again', async () => {
+    expect(await pollJob('echo ready; sleep 30', 0)).not.toContain('Stopped a repeated jobs call');
+  }, 20_000);
+
+  it('still stops a finished job read again with nothing new', async () => {
+    expect(await pollJob('echo once', 300)).toContain('Stopped a repeated jobs call');
+  }, 20_000);
 });
