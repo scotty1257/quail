@@ -73,3 +73,23 @@ describe('git checkout and switch with -f or -p in a cluster of flags asks', () 
     expect(danger(command)).toBeUndefined();
   });
 });
+
+// A folder quail can't work out must not hide what the flags alone say.
+describe('git in a folder quail cannot work out still asks for what discards work', () => {
+  const flags = ['-f', '--force', '-qf', '-p', '--patch', '-qp', '-- a', '.', '--pathspec-from-file=list'];
+  const globals = ['-C ~/p', '-C ~', '--work-tree=~/p', '--work-tree $HOME/p'];
+
+  it.each(globals.flatMap((g) => flags.map((f) => `git ${g} checkout ${f}`)))('%j', (command) => {
+    expect(danger(command)).toBe(GIT);
+  });
+
+  it.each(
+    globals.flatMap((g) => ['-f', '--force', '-qf', '--discard-changes'].map((f) => `git ${g} switch ${f} main`)),
+  )('%j', (command) => {
+    expect(danger(command)).toBe(GIT);
+  });
+
+  it('switching a branch there is no discard', () => {
+    expect(danger('git -C ~/p switch main')).toBeUndefined();
+  });
+});

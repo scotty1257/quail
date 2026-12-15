@@ -262,9 +262,9 @@ function isDestructiveGit(argv: string[], cwd: string | undefined): boolean {
       return args.some((a) => /^-\w*f/.test(a) || a === '--force');
     case 'checkout': {
       const folder = cwd === undefined ? undefined : gitFolder(globals, cwd);
-      // A folder quail can't work out: any word could be a file in it.
-      if (folder === null) return positionalWords(args, CHECKOUT_VALUE_OPTIONS).length > 0;
-      return checkoutDiscards(args, folder);
+      if (folder !== null) return checkoutDiscards(args, folder);
+      // A folder quail can't work out: the flags still count, and any word could be a file in it.
+      return checkoutDiscards(args, undefined) || positionalWords(args, CHECKOUT_VALUE_OPTIONS).length > 0;
     }
     case 'restore':
       return restoreDiscards(args);
