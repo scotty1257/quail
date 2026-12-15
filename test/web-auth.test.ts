@@ -8,7 +8,7 @@ import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/store/db';
 import { type AuthOptions, enrolmentLink, handleAuth, principalOf } from '../src/web/auth';
-import { deviceForToken, issueDeviceToken } from '../src/web/passkeys';
+import { deviceForToken, issueDeviceToken, startSession } from '../src/web/passkeys';
 
 const ORIGIN = 'https://quail.example';
 const RP_ID = 'quail.example';
@@ -357,5 +357,40 @@ describe('passkeys and devices', () => {
     expect(last.status).toBe(409);
     expect(last.body.error).toMatch(/last passkey/i);
     expect((await call('/auth/revoke', {}, { cookie })).status).toBe(400);
+  });
+
+  it('removing a passkey signs out what it signed in, and nothing else, even under the same name', async () => {
+    const kept = new Authenticator();
+    const lost = new Authenticator();
+    // Both are enrolled as "laptop": the name cannot say which sign-in belongs to which passkey.
+    const keptRegistered = cookieValue((await enrol(kept)).cookie);
+    const lostRegistered = cookieValue((await enrol(lost)).cookie);
+    const keptSignedIn = cookieValue((await login(kept)).cookie);
+    const lostSignedIn = cookieValue((await login(lost)).cookie);
+    clock += 61_000; // past the sign-in rate limit's minute
+    const removed = await call('/auth/revoke', { passkey: b64url(lost.id) }, { cookie: keptSignedIn });
+    expect(removed.status).toBe(200);
+    for (const cookie of [lostRegistered, lostSignedIn]) {
+      expect((await call('/me', {}, { cookie })).status).toBe(401);
+    }
+    for (const cookie of [keptRegistered, keptSignedIn]) {
+      expect((await call('/me', {}, { cookie })).status).toBe(200);
+    }
+  });
+
+  it('removing a passkey signs out sessions saved before sessions recorded their passkey', async () => {
+    const kept = new Authenticator();
+    const lost = new Authenticator();
+    await enrol(kept);
+    const token = tokenOf(enrolmentLink(opts));
+    const options = await call('/auth/register/options', { token, device: 'phone' });
+    await call('/auth/register/verify', { token, response: lost.register(String(options.body.challenge)) });
+    const old = (device: string) => `__Host-quail=${startSession(device, clock)}`;
+    const oldPhone = old('phone');
+    const oldLaptop = old('laptop');
+    const cookie = cookieValue((await login(kept)).cookie);
+    expect((await call('/auth/revoke', { passkey: b64url(lost.id) }, { cookie })).status).toBe(200);
+    expect((await call('/me', {}, { cookie: oldPhone })).status).toBe(401);
+    expect((await call('/me', {}, { cookie: oldLaptop })).status).toBe(200);
   });
 });

@@ -111,5 +111,6 @@ Then press the mic in the browser and say a sentence. On shared-cpu-2x, if speec
 - Share memory with the Mac: run `quail remote login https://quail.fly` there, open the link it prints in a
   signed-in browser, check the six letters match, and approve. Memory then syncs when the terminal starts, after
   each capture and on `/memory sync`; the cloud decides the order when both sides changed one memory.
-- To remove a device, use Settings ▸ Signed-in devices in the browser. The last passkey can't be removed from a page;
-  enrol another device first.
+- To remove a lost device, remove its passkey under Settings ▸ Passkeys, which also signs out what it signed in.
+  Signed-in devices signs a device out and keeps its passkey. The last passkey can't be removed from a page; enrol
+  another device first.

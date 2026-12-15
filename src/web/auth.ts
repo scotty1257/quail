@@ -126,8 +126,8 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
 }
 
 /**
- * Signs a device out everywhere (`{device}`) or removes a passkey (`{passkey}`), for someone signed in. The last
- * passkey is refused, so the owner can't lock themselves out from a browser.
+ * Signs a device out everywhere (`{device}`) or removes a passkey and signs out what it signed in (`{passkey}`), for
+ * someone signed in. The last passkey is refused, so the owner can't lock themselves out from a browser.
  */
 function revoke(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
   if (!passkeyPrincipal(req, o)) return answer(res, 401, { error: 'Sign in with your passkey to do that.' });
@@ -230,7 +230,7 @@ async function registerVerify(res: ServerResponse, o: AuthOptions, body: Record<
     },
     clock(o),
   );
-  return signedIn(res, device, o);
+  return signedIn(res, { id: credential.id, device }, o);
 }
 
 async function loginOptions(res: ServerResponse, o: AuthOptions) {
@@ -254,9 +254,12 @@ async function loginVerify(res: ServerResponse, o: AuthOptions, body: Record<str
     credential: { id: passkey.id, publicKey: passkey.publicKey as never, counter: passkey.counter },
     requireUserVerification: true,
   });
-  if (!verified.verified) return answer(res, 401, { error: 'That passkey did not sign in. Try again.' });
+  // Looked up again: it may have been removed while the signature was being checked.
+  if (!verified.verified || !passkeyById(passkey.id)) {
+    return answer(res, 401, { error: 'That passkey did not sign in. Try again.' });
+  }
   passkeyUsed(passkey.id, verified.authenticationInfo.newCounter, clock(o));
-  return signedIn(res, passkey.device, o);
+  return signedIn(res, passkey, o);
 }
 
 function logout(req: IncomingMessage, res: ServerResponse) {
@@ -266,11 +269,11 @@ function logout(req: IncomingMessage, res: ServerResponse) {
   return answer(res, 200, { signedOut: true });
 }
 
-function signedIn(res: ServerResponse, device: string, o: AuthOptions) {
-  const id = startSession(device, clock(o));
+function signedIn(res: ServerResponse, passkey: { id: string; device: string }, o: AuthOptions) {
+  const id = startSession(passkey.device, clock(o), passkey.id);
   const maxAge = SESSION_DAYS * 24 * 60 * 60;
   res.setHeader('Set-Cookie', `${COOKIE}=${id}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`);
-  return answer(res, 200, { device });
+  return answer(res, 200, { device: passkey.device });
 }
 
 /** Takes a challenge out of the table: it is good once, for its kind, before it expires. */

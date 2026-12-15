@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { getDb } from '../store/db';
+import { addColumn, getDb } from '../store/db';
 
 type DB = ReturnType<typeof getDb>;
 
@@ -31,6 +31,8 @@ function db(): DB {
     CREATE TABLE IF NOT EXISTS web_enrolments (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS web_device_tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL, created INTEGER NOT NULL);
   `);
+  // Which passkey signed a session in. NULL in sessions saved before it was recorded (see revokePasskey).
+  addColumn(handle, 'web_sessions', 'passkey', 'TEXT');
   ready.add(handle);
   return handle;
 }
@@ -97,12 +99,15 @@ export function spendEnrolment(token: string, now: number): boolean {
   );
 }
 
-/** Starts a signed-in session for `device`; returns the cookie value (the database keeps only its hash). */
-export function startSession(device: string, now: number): string {
+/**
+ * Starts a signed-in session for `device`, signed in with the passkey `passkey`, so removing that passkey ends it.
+ * Returns the cookie value (the database keeps only its hash).
+ */
+export function startSession(device: string, now: number, passkey?: string): string {
   const id = newSecret();
   db()
-    .prepare('INSERT INTO web_sessions (hash, device, created, expires) VALUES (?, ?, ?, ?)')
-    .run(hashSecret(id), device, now, now + SESSION_DAYS * DAY_MS);
+    .prepare('INSERT INTO web_sessions (hash, device, passkey, created, expires) VALUES (?, ?, ?, ?, ?)')
+    .run(hashSecret(id), device, passkey ?? null, now, now + SESSION_DAYS * DAY_MS);
   return id;
 }
 
@@ -174,13 +179,19 @@ export function revokeDevice(device: string): number {
 }
 
 /**
- * Removes a passkey. The last one is refused: without a passkey nobody can sign in again until someone runs
- * `quail web enroll` at the server.
+ * Removes a passkey and ends the sessions it signed in, so a lost device is signed out with it. A session that
+ * doesn't say which passkey it was is ended if it has the passkey's device name: two devices can share a name, and
+ * signing one out too often costs a tap, where keeping the lost one signed in costs everything. The last passkey is
+ * refused: without one nobody can sign in again until someone runs `quail web enroll` at the server.
  */
 export function revokePasskey(id: string): 'revoked' | 'last' | 'unknown' {
-  if (!passkeyById(id)) return 'unknown';
+  const passkey = passkeyById(id);
+  if (!passkey) return 'unknown';
   const { n } = db().prepare('SELECT COUNT(*) AS n FROM web_passkeys').get() as { n: number };
   if (n <= 1) return 'last';
+  db()
+    .prepare('DELETE FROM web_sessions WHERE passkey = ? OR (passkey IS NULL AND device = ?)')
+    .run(id, passkey.device);
   db().prepare('DELETE FROM web_passkeys WHERE id = ?').run(id);
   return 'revoked';
 }
