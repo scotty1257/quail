@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints, rewindConflicts } from '../src/checkpoints';
+import { dataDir } from '../src/paths';
 import { tempDir } from './helpers';
 
 /** A project with a.txt and b.txt, a checkpoint at the start of a turn, and quail's edits during that turn. */
@@ -305,6 +306,64 @@ describe('/rewind to before quail first edited a file the checkpoint does not ho
     expect(existsSync(env)).toBe(true);
   });
 
+  it('removes a file quail created again after a rewind, or after the owner deleted it (/retry)', async () => {
+    const { cwd, cps, first } = await twoTurns();
+    const made = join(cwd, 'a.py');
+    await byFileTool(cps, made, 'a\n');
+    await byFileTool(cps, made, 'b\n');
+    await cps.settle();
+    await cps.restore(first);
+    expect(existsSync(made)).toBe(false);
+    for (const label of ['again', 'once more']) {
+      const cp = (await cps.snapshot(label, 2))!;
+      await byFileTool(cps, made, 'c\n');
+      await byFileTool(cps, made, 'd\n');
+      await cps.settle();
+      await cps.restore(cp);
+      expect(existsSync(made)).toBe(false);
+    }
+    await byFileTool(cps, made, 'e\n');
+    await byFileTool(cps, made, 'f\n');
+    rmSync(made);
+    await cps.settle();
+    const cp = (await cps.snapshot('after the owner deleted it', 4))!;
+    await byFileTool(cps, made, 'g\n');
+    await byFileTool(cps, made, 'h\n');
+    await cps.settle();
+    await cps.restore(cp);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it('removes the new name of a file quail renamed and then edited, and brings back the old one', async () => {
+    const { cwd, cps } = await twoTurns();
+    const [from, to] = [join(cwd, 'a.ts'), join(cwd, 'b.ts')];
+    writeFileSync(from, 'one\n');
+    const cp = (await cps.snapshot('rename it', 4))!;
+    await byQuail(cps, () => renameSync(from, to));
+    await byFileTool(cps, to, 'two\n');
+    await byFileTool(cps, to, 'three\n');
+    await cps.settle();
+    await cps.restore(cp);
+    expect(readFileSync(from, 'utf8')).toBe('one\n');
+    expect(existsSync(to)).toBe(false);
+  });
+
+  it('keeps a file it cannot judge when the record of what was replaced is damaged', async () => {
+    const { cwd, env, cps, first } = await twoTurns();
+    const made = join(cwd, 'created.cfg'); // quail's own, which an intact record lets the rewind remove
+    await byFileTool(cps, env, 'DEBUG=1\n');
+    await byFileTool(cps, made, 'a\n');
+    await cps.settle();
+    const shadow = join(dataDir(), 'checkpoints');
+    for (const repo of readdirSync(shadow)) {
+      const record = join(shadow, repo, 'replaced.json');
+      if (existsSync(record)) writeFileSync(record, '{"cut short');
+    }
+    await cps.restore(first);
+    expect(existsSync(env)).toBe(true);
+    expect(existsSync(made)).toBe(true);
+  });
+
   it('removes a file quail created, however often quail edited it since', async () => {
     const { cwd, cps, first } = await twoTurns();
     const made = join(cwd, 'created.cfg');
@@ -326,4 +385,5 @@ async function byFileTool(cps: Checkpoints, path: string, content: string) {
     writeFileSync(`${path}.tmp`, content);
     renameSync(`${path}.tmp`, path);
   });
+  await cps.noteWritten(path);
 }

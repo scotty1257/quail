@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cmdUndo } from '../src/interaction/slash/history';
 import { editFileTool, undoLast, undoOverwrite, writeFileTool } from '../src/tools/edit';
 import { stubHome, tempDir, toolCtx } from './helpers';
 
@@ -129,6 +130,21 @@ describe('/undo belongs to one conversation (#223)', () => {
     expect(await undoLast('b')).toBeUndefined();
     expect(readFileSync(file, 'utf8')).toBe('new\n');
     expect(await undoLast('a')).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('old\n');
+  });
+
+  it('is what /undo passes: the id of the session it is typed in', async () => {
+    const proj = tempDir('proj');
+    const file = join(proj, 'notes.md');
+    writeFileSync(file, 'old\n');
+    await writeFileTool.run({ path: 'notes.md', content: 'new\n' } as never, inConversation('mine', proj));
+    const notice = vi.fn();
+    const undoIn = (id: string) =>
+      cmdUndo({ host: { notice, session: () => ({ id, cwd: proj }) }, arg: '', cmd: '/undo' } as never);
+    await undoIn('other');
+    expect(notice).toHaveBeenLastCalledWith('Nothing to undo', 'info');
+    expect(readFileSync(file, 'utf8')).toBe('new\n');
+    await undoIn('mine');
     expect(readFileSync(file, 'utf8')).toBe('old\n');
   });
 });

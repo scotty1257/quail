@@ -150,6 +150,8 @@ export class Checkpoints {
    * then on, so /rewind brings them back; other ignored files are never snapshotted (#49).
    */
   private adopted = new Set<string>();
+  /** The files a file tool is about to replace, by path: which file each was (see recordOnDisk and noteWritten). */
+  private replacing = new Map<string, string>();
   /**
    * The git work in progress. Every public step queues behind it: most of them stage (`git add -A`), and two at once
    * fight over the shadow index's lock. settle() runs in the background after a turn, so /diff or /rewind straight
@@ -474,38 +476,88 @@ export class Checkpoints {
   }
 
   /**
-   * The files that were on disk before one of quail's file tools replaced them: by path, the span of time each is
+   * The files that were on disk before one of quail's file tools replaced them: by path, the spans of time one is
    * known to have been there. A file tool writes by rename, so the new file's creation time no longer shows that it
    * is older than a checkpoint which does not hold it, and a rewind there would delete it as made since (#222).
    * Undefined when the record is there and can't be read.
    */
-  private readReplaced(): Map<string, Span> | undefined {
+  private readReplaced(): Map<string, Span[]> | undefined {
     try {
-      const saved = JSON.parse(readFileSync(this.replacedFile, 'utf8')) as Record<string, Span>;
-      const spans = Object.entries(saved);
-      return spans.every(([, span]) => Array.isArray(span) && span.every(Number.isFinite)) ? new Map(spans) : undefined;
+      const saved = JSON.parse(readFileSync(this.replacedFile, 'utf8')) as Record<string, Span[]>;
+      const entries = Object.entries(saved);
+      return entries.every(([, spans]) => Array.isArray(spans) && spans.every(isSpan)) ? new Map(entries) : undefined;
     } catch (e) {
       return (e as NodeJS.ErrnoException).code === 'ENOENT' ? new Map() : undefined;
     }
   }
 
-  /** Add to the record that `rel` was on disk from `from` until now. An unreadable record is left as it is. */
-  private recordOnDisk(rel: string, from: number) {
-    const spans = this.readReplaced();
-    if (!spans) return;
-    const key = replacedKey(rel);
-    const [since, until] = spans.get(key) ?? [from, from];
-    spans.set(key, [Math.min(since, from), Math.max(until, Date.now())]);
-    writePrivateFile(this.replacedFile, JSON.stringify(Object.fromEntries(spans)));
+  private writeReplaced(record: Map<string, Span[]>) {
+    writePrivateFile(this.replacedFile, JSON.stringify(Object.fromEntries(record)));
   }
 
-  /** Before a file tool replaces the file at `rel`, if there is one: record it, from its creation time on. */
+  /** What tells the file now at `rel` from any other, and when it was made. Throws when there is none. */
+  private identify(rel: string) {
+    const st = lstatSync(join(this.cwd, rel), { bigint: true });
+    return {
+      id: `${st.ino}:${st.birthtimeNs}`,
+      born: Number(st.birthtimeNs) / 1e6,
+      // As git's index stores it (see heldInodes).
+      inode: Number(BigInt.asUintN(32, st.ino)),
+    };
+  }
+
+  /**
+   * Add to the record that the file now at `rel` has been there since `from` (its creation, unless given). It
+   * lengthens a span only when that span last saw this very file: after a delete and a new file of the same name a
+   * new span starts, so the record never claims the gap. An unreadable record is left as it is.
+   */
+  private recordOnDisk(rel: string, from?: number) {
+    const file = this.identify(rel);
+    this.replacing.set(rel, file.id);
+    const record = this.readReplaced();
+    if (!record) return;
+    const key = replacedKey(rel);
+    const spans = record.get(key) ?? [];
+    let span = spans.find((s) => s.seen === file.id);
+    if (!span) {
+      span = { from: file.born, until: 0, inode: file.inode, seen: file.id };
+      spans.push(span);
+    }
+    span.from = Math.min(span.from, from ?? span.from);
+    span.until = Date.now();
+    this.writeReplaced(record.set(key, spans));
+  }
+
+  /** Before a file tool replaces the file at `rel`, if there is one: record it. */
   private noteOnDisk(rel: string) {
+    this.replacing.delete(rel);
     try {
-      this.recordOnDisk(rel, Number(lstatSync(join(this.cwd, rel), { bigint: true }).birthtimeNs) / 1e6);
+      this.recordOnDisk(rel);
     } catch {
       // no file there yet, or the record can't be written
     }
+  }
+
+  /**
+   * Call after a file tool's write (and whatever checks and hooks rewrote the file), so that the next write knows the
+   * file it finds as the one this left.
+   */
+  noteWritten(abs: string): Promise<void> {
+    return this.exclusive(async () => {
+      const rel = projectPath(this.cwd, abs);
+      const before = rel && this.replacing.get(rel);
+      if (!rel || !before) return; // nothing was there before the write: the next one starts a span of its own
+      this.replacing.delete(rel);
+      try {
+        const record = this.readReplaced();
+        const span = record?.get(replacedKey(rel))?.find((s) => s.seen === before);
+        if (!record || !span) return;
+        span.seen = this.identify(rel).id;
+        this.writeReplaced(record);
+      } catch {
+        // gone again, or the record can't be written: the next write starts a new span
+      }
+    });
   }
 
   /**
@@ -931,7 +983,8 @@ export class Checkpoints {
    * - it is older, but the checkpoint held this very file under another name (the same inode): quail renamed it.
    * Anything under a name the checkpoint recorded as left out is kept whatever its age: a file there may have been
    * replaced since, and its creation time is then new. So is a file one of quail's file tools replaced that was
-   * there when the checkpoint was taken (see readReplaced); if that record can't be read, every such file is kept.
+   * there when the checkpoint was taken (see readReplaced), unless the checkpoint held the file that was replaced
+   * under another name (quail renamed it, then edited it); if that record can't be read, every such file is kept.
    *
    * What this can't see: a file an ignore rule hid at the checkpoint, or a nested repository's file, that a command
    * since replaced with a new file (as `sed -i` does) before becoming stageable. It reads as made since.
@@ -958,10 +1011,7 @@ export class Checkpoints {
     const older: { path: string; inode: number }[] = [];
     const taken = BigInt(cp.time) * 1_000_000n;
     const replaced = this.readReplaced();
-    const wasThere = (path: string) => {
-      const [from, until] = replaced?.get(replacedKey(path)) ?? [1, 0];
-      return !replaced || (from <= cp.time && cp.time <= until);
-    };
+    let held: Set<number> | undefined;
     for (const c of changes) {
       if (c.status !== 'A' || inUntouched(c.path, untouched)) continue;
       const name = cp.leftOut?.find((skipped) => isUnder(c.path, skipped));
@@ -969,7 +1019,10 @@ export class Checkpoints {
         leftOut.add(name);
         continue;
       }
-      if (wasThere(c.path)) {
+      // The files known to have been at this path when the checkpoint was taken, where a file tool replaced them.
+      const there = replaced?.get(replacedKey(c.path))?.filter((r) => r.from <= cp.time && cp.time <= r.until) ?? [];
+      if (there.length) held ??= await this.heldInodes(cp);
+      if (!replaced || !there.every((r) => held?.has(r.inode))) {
         if (existsSync(join(this.cwd, c.path))) leftOut.add(c.path);
         continue;
       }
@@ -982,7 +1035,7 @@ export class Checkpoints {
       }
     }
     if (older.length) {
-      const held = await this.heldInodes(cp);
+      held ??= await this.heldInodes(cp);
       untouched.older = older.filter((f) => !held?.has(f.inode)).map((f) => f.path);
     }
     untouched.leftOut = [...leftOut].sort();
@@ -1288,8 +1341,18 @@ function rawChanges(stdout: string): Change[] {
   return changes;
 }
 
-/** The first and last time, in ms, a file is known to have been on disk (see Checkpoints.readReplaced). */
-type Span = [from: number, until: number];
+/** One stretch for which a path is known to have had a file (see Checkpoints.readReplaced). */
+interface Span {
+  /** The first and last time, in ms. */
+  from: number;
+  until: number;
+  /** The inode of the first file of the stretch, as heldInodes has them. */
+  inode: number;
+  /** The file quail last saw there (see Checkpoints.identify). */
+  seen: string;
+}
+
+const isSpan = (s: Span) => [s?.from, s?.until, s?.inode].every(Number.isFinite) && typeof s.seen === 'string';
 
 /** A path as the replaced-file record names it: one spelling for the names the Mac's file system calls one file. */
 const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();

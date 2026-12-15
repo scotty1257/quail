@@ -1834,6 +1834,11 @@ export class Session {
     } finally {
       // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
       // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
+      if (WRITE_TOOLS.has(name) && typeof args.path === 'string') {
+        const file = targetPath(this.cwd, args.path);
+        await this.checkpoints?.noteWritten(file);
+        await this.parentCheckpoints?.noteWritten(file);
+      }
       if (changesFiles) await this.checkpoints?.endTool(mark);
     }
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.

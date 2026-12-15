@@ -200,10 +200,11 @@ export type UndoResult =
 const sideOf = (bytes: Buffer | null): FileSide => (bytes === null ? { kind: 'missing' } : { kind: 'file', bytes });
 
 /**
- * Revert the last change this conversation (its subagents included) made to a file. When the file has changed since (saved from the user's editor,
- * restored by /rewind, deleted, or replaced by a link), undoing would throw those changes away, so it writes nothing
- * and returns the conflict for the user to look at; only undoOverwrite writes over it. A directory in the file's place
- * is refused outright. The refused change is dropped, so the next /undo goes on to the one before it.
+ * Revert the last change this conversation (its subagents included) made to a file. When the file has changed since
+ * (saved from the user's editor, restored by /rewind, deleted, or replaced by a link), undoing would throw those
+ * changes away, so it writes nothing and returns the conflict for the user to look at; only undoOverwrite writes over
+ * it. A directory in the file's place is refused outright. The refused change is dropped, so the next /undo goes on to
+ * the one before it.
  */
 export async function undoLast(conversation: string): Promise<UndoResult | undefined> {
   const stack = undoStack(conversation);
