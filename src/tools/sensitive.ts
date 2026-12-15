@@ -73,6 +73,18 @@ const SECRET_MARKERS = [
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
+ * The SECRET_MARKERS as patterns that stop at the end of a name: `environ` is `/proc/1/environ` but not `environment`,
+ * and `.aws` is `~/.aws/config` but not `this.awsRegion`. Only what follows is checked, not what comes before: a
+ * variable can end right before a marker (`$D.ssh`), and the backstop is there for what the reader can't follow.
+ * Only a letter after the name ends the match: `_`, a digit or punctuation still counts (`credentials_prod`,
+ * `.ssh_backup`, `environ2`, `.ssh/`, `.ssh*`, `.npmrc.bak`), since a backup or dump of a secret holds the same secret.
+ */
+const SECRET_MARKER_PATTERNS = SECRET_MARKERS.map((m) => ({
+  marker: m,
+  pattern: new RegExp(`${escapeRegex(m)}(?![a-z])`, 'i'),
+}));
+
+/**
  * A shell startup file named in a shell line, as a whole file name only: `.profile` as a substring would catch
  * `go tool pprof cpu.profile`, `webpack.profile.js` and `~/.profile.d/`. The name must follow the start, `/`, `~`,
  * a space, a quote or `=`, and end the word (space, quote, `;`, `&`, `|`, `)`, a redirect or the end).
@@ -247,8 +259,7 @@ export function sensitiveTextReason(text: string): string | undefined {
 
 /** The secret half of sensitiveTextReason: a shell line that names a secret location or a shell startup file. */
 export function secretTextReason(text: string): string | undefined {
-  const lower = text.toLowerCase();
-  const secret = SECRET_MARKERS.find((m) => lower.includes(m.toLowerCase()));
+  const secret = SECRET_MARKER_PATTERNS.find(({ pattern }) => pattern.test(text))?.marker;
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
   const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];
   if (startup) return `the command mentions ${startup}, a shell startup file where API keys are often exported`;
