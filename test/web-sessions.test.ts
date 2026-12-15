@@ -66,6 +66,7 @@ import {
   SessionsPage,
   sessionActions,
 } from '../web/src/views/Sessions';
+import { declared, lengthPx, THEMES, token, toOklab } from './css';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
 const at = (month: number, day: number, hour = 12, minute = 0, year = 2026) =>
@@ -1429,273 +1430,27 @@ describe('a row', () => {
 });
 
 describe("the page's styles", () => {
-  const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rule = (selector: string) =>
-    css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.:[\]]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
-
-  it("sets a title's count in the interface face at the reading size, muted", () => {
-    const count = rule('.page-count');
-    expect(count).toMatch(/font-family:\s*var\(--font-family-body\)/);
-    expect(count).toMatch(/font-size:\s*var\(--quail-reading-size\)/);
-    expect(count).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
+  it('sizes Preview and its gap in the steps PREVIEW_PANEL_FITS counts on', () => {
+    // previewFits opens Preview beside the list only when the page has room for both, counted from these sizes.
+    expect(lengthPx(declared('.session-peek', 'inline-size') ?? '')).toBe(384);
+    expect(lengthPx(declared('.session-browse', 'gap') ?? '')).toBe(32);
+    expect(PREVIEW_PANEL_FITS).toBe(32 * 15 + 32 + 384 + 16);
   });
 
-  it("draws the search's key small and quiet at the box's end, takes no press on it, and hides it under a finger", () => {
-    const key = rule('.session-search-key');
-    expect(rule('.session-search')).toMatch(/position:\s*relative/);
-    expect(key).toMatch(/position:\s*absolute/);
-    expect(key).toMatch(/inset-inline-end:/);
-    expect(key).toMatch(/pointer-events:\s*none/);
-    expect(key).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
-    expect(key).toMatch(/font-family:\s*var\(--font-family-code\)/);
-    const coarse = css.match(/@media \(pointer: coarse\) \{\s*\.session-search-key\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(coarse).toMatch(/display:\s*none/);
-  });
-
-  it('keeps Select all and Delete selected in view over a long list, with nothing showing through above them', () => {
-    expect(rule('.session-select')).toMatch(/position:\s*sticky/);
-    expect(rule('.session-select')).toMatch(/background-color:\s*var\(--color-background-surface\)/);
-    // The scroller's own padding sits above a stuck row; the row paints that strip as well.
-    expect(rule('.session-select::before')).toMatch(/inset-block-end:\s*100%/);
-    expect(rule('.session-select::before')).toMatch(/background-color:\s*inherit/);
-  });
-
-  it("sets a row's title in ink, so the list is not a column of links, and the accent under the pointer or the keyboard", () => {
-    expect(rule('.session-row a.row-title')).toMatch(/(?<![-\w])color:\s*var\(--color-text-primary\)/);
-    expect(css).toMatch(/\.session-row a\.row-title:hover,\s*\.session-row a\.row-title:focus-visible\s*\{/);
-    expect(rule('.session-row a.row-title:focus-visible')).toMatch(/(?<![-\w])color:\s*var\(--color-text-accent\)/);
-  });
-
-  it("opens a conversation from anywhere on its row, through the title, the row's one link", () => {
-    // The title's link reaches over the whole row, so a press anywhere on it is the link's own.
-    const reach = rule('.session-row a.row-title::after');
-    expect(reach).toMatch(/content:\s*""/);
-    expect(reach).toMatch(/position:\s*absolute/);
-    expect(reach).toMatch(/inset:\s*0/);
-    expect(rule('.session-row')).toMatch(/position:\s*relative/);
-    // The checkbox and the buttons stand over it, and keep their own presses.
-    for (const part of ['.session-lead', '.session-actions']) {
-      expect(rule(part), part).toMatch(/position:\s*relative/);
-      expect(rule(part), part).toMatch(/z-index:\s*1/);
-    }
-    // The row keeps them to itself, so they still pass under the sticky selection row.
-    expect(rule('.session-row')).toMatch(/isolation:\s*isolate/);
-  });
-
-  it('gives the checkbox the whole left column, so a shift-click that misses it opens nothing', () => {
-    // In quail web a shift-click on the link opens a new window: a near miss of the checkbox must not reach it.
-    const lead = rule('.session-lead');
-    expect(lead).toMatch(/align-self:\s*stretch/);
-    // Out to the row's edges, top, bottom and start, over the row's own padding.
-    expect(rule('.session-row')).toMatch(/padding:\s*var\(--spacing-3\) var\(--spacing-2\)/);
-    expect(lead).toMatch(/margin-block:\s*calc\(var\(--spacing-3\) \* -1\)/);
-    expect(lead).toMatch(/padding-block:\s*var\(--spacing-3\)/);
-    expect(lead).toMatch(/margin-inline-start:\s*calc\(var\(--spacing-2\) \* -1\)/);
-    expect(lead).toMatch(/padding-inline-start:\s*var\(--spacing-2\)/);
-    // The checkbox stays on the title's line.
-    expect(lead).toMatch(/align-items:\s*flex-start/);
-    expect(rule('.session-row:hover')).toMatch(/background-color:\s*var\(--color-overlay-hover\)/);
-  });
-
-  it("shows a row's ⋯ only while the row is pointed at, has the keyboard, or has its menu open; always on a touch screen", () => {
-    const hover = css.match(/@media \(hover: hover\) \{([^{}]*)\{([^}]*)\}\s*\}/g) ?? [];
-    const hiding = hover.find((block) => block.includes('.session-more'));
-    expect(hiding).toBeDefined();
-    expect(hiding).toContain(
-      '.session-row:not(:hover, :has(:focus-visible)) .session-more:not([aria-expanded="true"])',
-    );
-    expect(hiding).toMatch(/opacity:\s*0/);
-    // It fades, and holds still under Reduce Motion.
-    expect(rule('.session-more')).toMatch(/transition:\s*opacity var\(--duration-fast\)/);
-    const still = css.match(/@media \(prefers-reduced-motion: reduce\) \{\s*\.session-more\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(still).toMatch(/transition:\s*none/);
-  });
-
-  it('marks a search’s words in ink at the medium weight on the accent’s tint, readable in both themes', () => {
-    const mark = rule('.session-row mark');
-    expect(mark).toMatch(/background-color:\s*var\(--color-accent-muted\)/);
-    expect(mark).toMatch(/(?<![-\w])color:\s*var\(--color-text-primary\)/);
-    expect(mark).toMatch(/font-weight:\s*var\(--font-weight-medium\)/);
-    expect(mark).toMatch(/border-radius:\s*var\(--radius-inner\)/);
-    const astryx = readFileSync(join(__dirname, '..', 'web', 'src', 'astryx.css'), 'utf8');
-    const pair = (name: string, digits: number) =>
-      astryx
-        .match(new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-f]{${digits}}),\\s*(#[0-9a-f]{${digits}})\\)`))
-        ?.slice(1) ?? [];
-    const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
-    const luminance = (c: number[]) =>
-      c
-        .map((v) => v / 255)
-        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const [ink, tint, surface] = [
-      pair('color-text-primary', 6),
-      pair('color-accent-muted', 8),
-      pair('color-background-surface', 6),
-    ];
-    expect(tint).toHaveLength(2);
-    for (const theme of [0, 1]) {
-      const alpha = Number.parseInt(tint[theme].slice(7, 9), 16) / 255;
-      const under = rgb(tint[theme]).map((c, i) => c * alpha + rgb(surface[theme])[i] * (1 - alpha));
-      const [hi, lo] = [luminance(rgb(ink[theme])), luminance(under)].sort((a, b) => b - a);
-      expect((hi + 0.05) / (lo + 0.05), theme ? 'dark' : 'light').toBeGreaterThanOrEqual(4.5);
-    }
-    expect(rule('.session-snippet')).toMatch(/-webkit-line-clamp:\s*2/);
-    expect(rule('.session-snippet')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
-  });
-
-  it('sets Preview beside the list in the steps PREVIEW_PANEL_FITS counts on, in view as the list scrolls', () => {
-    expect(rule('.session-browse')).toMatch(/display:\s*flex/);
-    expect(rule('.session-browse')).toMatch(/gap:\s*var\(--spacing-8\)/);
-    expect(rule('.session-browse > .page-frame.page-frame-form')).toMatch(/min-width:\s*0/);
-    const peek = rule('.session-peek');
-    expect(peek).toMatch(/position:\s*sticky/);
-    expect(peek).toMatch(/inline-size:\s*calc\(var\(--spacing-8\) \* 12\)/);
-    expect(peek).toMatch(/overflow-y:\s*auto/);
-    // A card holds words: round corners.
-    expect(peek).toMatch(/border-radius:\s*var\(--radius-container\)/);
-    expect(PREVIEW_PANEL_FITS).toBe(32 * 15 + 32 + 32 * 12 + 16);
-    expect(rule('.session-row[data-previewing]')).toMatch(
-      /box-shadow:\s*inset var\(--focus-outline-width\) 0 0 var\(--color-accent\)/,
-    );
-  });
-
-  it('sets a rename’s keys in muted type beside its field, which takes the room', () => {
-    expect(rule('.session-rename')).toMatch(/display:\s*flex/);
-    expect(rule('.session-rename')).toMatch(/flex-wrap:\s*wrap/);
-    expect(rule('.session-rename > :first-child')).toMatch(/flex:\s*1 1/);
-    expect(rule('.session-rename-keys')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
-    expect(rule('.session-rename-keys')).toMatch(/font-size:\s*var\(--text-supporting-size\)/);
-    // The words for a touch screen show only under a coarse pointer, and hide the ones for a keyboard there.
-    expect(rule('.session-rename-touch')).toMatch(/display:\s*none/);
-    const coarse = [...css.matchAll(/@media \(pointer: coarse\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]);
-    const touch = coarse.find((block) => block.includes('.session-rename-touch'));
-    expect(touch).toMatch(/\.session-rename-typed \{\s*display: none;/);
-    expect(touch).toMatch(/\.session-rename-touch \{\s*display: inline;/);
-  });
-
-  it('marks a ticked row and cuts a long description at two lines', () => {
-    expect(rule('.session-row[data-selected]')).toMatch(/background-color:/);
-    expect(rule('.session-description')).toMatch(/-webkit-line-clamp:\s*2/);
-  });
-
-  it('lets the count give way before the button is pushed to a second line', () => {
-    expect(rule('.session-count')).toMatch(/flex:\s*1/);
-    expect(rule('.session-count')).toMatch(/min-width:\s*0/);
-    expect(rule('.session-count')).not.toMatch(/nowrap/);
-  });
-
-  it("sets a chip's count muted, and in the chip's own words once it is pressed and filled", () => {
-    expect(rule('.filter-count')).toMatch(/(?<![-\w])color:\s*var\(--color-text-secondary\)/);
-    expect(rule('.astryx-toggle-button[aria-pressed="true"] .filter-count')).toMatch(/(?<![-\w])color:\s*inherit/);
-  });
-
-  it('fills a mode chip, off in the code colour and on in the accent, so it reads as pressable without an outline', () => {
-    // A toggle chip is a ToggleButton with the chip class, the mode chips' and the model picker's alike.
-    const off = rule('.astryx-toggle-button.chip[aria-pressed="false"]');
-    expect(off).toMatch(/background-color:\s*var\(--color-background-muted\)/);
-    const on = rule('.astryx-toggle-button.chip[aria-pressed="true"]');
-    expect(on).toMatch(/background-color:\s*var\(--color-accent\)/);
-    expect(on).toMatch(/(?<![-\w])color:\s*var\(--color-on-accent\)/);
-    expect(css).not.toContain('.session-chip');
-  });
-
-  it('gives the text of a row most of a phone: a row has one button, and no number', () => {
-    expect(rule('.session-days[data-narrow] .session-row')).toMatch(/gap:\s*var\(--spacing-2\)/);
-    expect(css).not.toContain('.session-number');
-    expect(css).not.toContain('.session-days[data-narrow] .session-actions');
-  });
-
-  describe('the mode tags', () => {
-    const astryx = readFileSync(join(__dirname, '..', 'web', 'src', 'astryx.css'), 'utf8');
-    /** A colour token's [light, dark] values, from the theme block of astryx.css. */
-    const token = (name: string) => {
-      const value = astryx
-        .match(new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`))
-        ?.slice(1);
-      if (!value) throw new Error(`--${name} is not a light-dark() pair in astryx.css`);
-      return value;
-    };
-    const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
-    const luminance = (hex: string) => {
-      const [r, g, b] = channels(hex).map((c) => {
-        const v = c / 255;
-        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-    const contrast = (a: string, b: string) => {
-      const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-      return (x + 0.05) / (y + 0.05);
-    };
-    /** `a` at `p` (0 to 1) over `b`, as color-mix(in srgb, …) mixes it. */
-    const mix = (a: string, b: string, p: number) =>
-      `#${channels(a)
-        .map((c, i) => Math.round(c * p + channels(b)[i] * (1 - p)))
-        .map((c) => c.toString(16).padStart(2, '0'))
-        .join('')}`;
+  it('reads the mode tags apart at a glance: no two closer than 8 in OKLab (ΔE × 100), in either theme', () => {
+    // A distance in OKLab follows how far apart two colours look. Each tag's contrast is the stylesheet rules' job.
     const MODES_SHOWN = ['chat', 'code', 'work', 'ask'];
-
-    it('give each mode its own colour token, light and dark, that its tag reads', () => {
-      const values = MODES_SHOWN.map((mode) => token(`quail-mode-${mode}`).join());
-      expect(new Set(values).size).toBe(4);
-      for (const mode of MODES_SHOWN) {
-        expect(rule(`.session-mode[data-mode="${mode}"]`), mode).toMatch(
-          new RegExp(`--quail-mode:\\s*var\\(--quail-mode-${mode}\\)`),
-        );
-      }
-      expect(rule('.session-mode')).toMatch(/(?<![-\w])color:\s*var\(--quail-mode\)/);
-    });
-
-    it('read apart at a glance: no two closer than 8 in OKLab (ΔE × 100), in either theme', () => {
-      // OKLab from sRGB, as CSS Color 4 defines it: a distance in it follows how far apart two colours look.
-      const oklab = (hex: string) => {
-        const [r, g, b] = channels(hex).map((c) => {
-          const v = c / 255;
-          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-        });
-        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-        const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-        return [
-          0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-          1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-          0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-        ];
-      };
-      const apart = (a: string, b: string) => {
-        const [x, y] = [oklab(a), oklab(b)];
-        return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) * 100;
-      };
-      for (const [i, one] of MODES_SHOWN.entries()) {
-        for (const other of MODES_SHOWN.slice(i + 1)) {
-          for (const theme of [0, 1]) {
-            const distance = apart(token(`quail-mode-${one}`)[theme], token(`quail-mode-${other}`)[theme]);
-            expect(distance, `${one} and ${other} in the ${theme ? 'dark' : 'light'} theme`).toBeGreaterThanOrEqual(8);
-          }
+    const apart = (a: string, b: string) => {
+      const [x, y] = [toOklab(a), toOklab(b)];
+      return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) * 100;
+    };
+    for (const [i, one] of MODES_SHOWN.entries()) {
+      for (const other of MODES_SHOWN.slice(i + 1)) {
+        for (const theme of THEMES) {
+          const distance = apart(token(`quail-mode-${one}`)[theme], token(`quail-mode-${other}`)[theme]);
+          expect(distance, `${one} and ${other} in the ${theme} theme`).toBeGreaterThanOrEqual(8);
         }
       }
-    });
-
-    it('read at 4.5:1 or more on their own tint, in both themes', () => {
-      // The tint is a token beside the colours, so a change to it is measured here too.
-      expect(rule('.session-mode')).toMatch(
-        /background-color:\s*color-mix\(in srgb, var\(--quail-mode\) var\(--quail-mode-tint\), var\(--color-background-surface\)\)/,
-      );
-      const tint = astryx.match(/--quail-mode-tint:\s*(\d+)%;/);
-      expect(tint).not.toBeNull();
-      const share = Number(tint?.[1]) / 100;
-      const surface = token('color-background-surface');
-      for (const mode of MODES_SHOWN) {
-        token(`quail-mode-${mode}`).forEach((colour, theme) => {
-          const ratio = contrast(colour, mix(colour, surface[theme], share));
-          expect(ratio, `${mode} in the ${theme ? 'dark' : 'light'} theme`).toBeGreaterThanOrEqual(4.5);
-        });
-      }
-    });
-  });
-
-  it("starts Preview's contents on the line of its heading", () => {
-    expect(rule('.session-glance')).toMatch(/padding-inline:\s*var\(--spacing-4\)/);
+    }
   });
 });

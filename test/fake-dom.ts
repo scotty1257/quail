@@ -354,6 +354,18 @@ export class FakeDocument extends FakeNode {
     node.nodeValue = text;
     return node;
   }
+  /** The first element in the tree with this id: Astryx reads a banner's words through its aria-labelledby. */
+  getElementById(id: string): FakeNode | null {
+    const find = (node: FakeNode): FakeNode | null => {
+      if (node.attributes.get('id') === id) return node;
+      for (const child of node.childNodes) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    return find(this);
+  }
 }
 
 /** Capture from the window down to the target, then bubble back up, stopping where a listener stops it. */

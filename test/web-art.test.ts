@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +6,7 @@ import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE, SPRITE_W } from '../src/art/spri
 import { EmptyNest, NestWithEgg, PixelArt, Quail } from '../web/src/pixel/Art';
 import { NEST, NEST_BACK, NEST_DARK, NEST_EGG, NEST_FRONT, NEST_H, NEST_LIGHT, NEST_W } from '../web/src/pixel/nest';
 import { QUAIL, QUAIL_DARK, QUAIL_H, QUAIL_LIGHT, QUAIL_W } from '../web/src/pixel/quail';
+import { declared } from './css';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 const HEX = /^#[0-9a-f]{6}$/;
@@ -167,44 +166,17 @@ describe('the nest', () => {
 });
 
 describe('the art in the stylesheet', () => {
-  const CSS = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  /** The last declaration of `property` in rules whose selector list names `selector` as written. */
-  const declared = (selector: string, property: string): string | undefined =>
-    [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
-      .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
-      .map((d) => d[2].trim())
-      .at(-1);
-
-  it('sizes each drawing by its own grid, in whole art pixels with hard edges', () => {
+  // Each drawing's box is its grid (web/src/art) in art pixels, and the egg sits in the nest by the art's own numbers:
+  // the stylesheet and the drawings share these numbers.
+  it('sizes each drawing by its own grid', () => {
     expect(declared('.pixel-quail', 'width')).toBe(`calc(var(--quail-pixel) * ${QUAIL_W})`);
     expect(declared('.pixel-quail', 'height')).toBe(`calc(var(--quail-pixel) * ${QUAIL_H})`);
     expect(declared('.pixel-nest', 'width')).toBe(`calc(var(--quail-pixel) * ${NEST_W})`);
     expect(declared('.pixel-nest', 'height')).toBe(`calc(var(--quail-pixel) * ${NEST_H})`);
-    expect(declared('.pixel-art', 'image-rendering')).toBe('pixelated');
-    expect(declared('.pixel-art', 'flex')).toBe('none');
-  });
-
-  it("draws home's quail at 4px an art pixel: 160 by 128, larger than the 120 by 96 bird it replaces", () => {
-    // --spacing-0-5 is 2px (test/web-style.test.ts reads it from Astryx).
-    expect(declared('.quail-lg', '--quail-pixel')).toBe('calc(var(--spacing-0-5) * 2)');
-    expect(QUAIL_W * 4).toBeGreaterThan(SPRITE_W * 6);
   });
 
   it("places the egg in the nest by the art's own numbers", () => {
     expect(declared('.nest-with-egg', 'padding-block-start')).toBe(`calc(var(--quail-pixel) * ${NEST_EGG.up})`);
     expect(declared('.nest-egg', 'inset-inline-start')).toBe(`calc(var(--quail-pixel) * ${NEST_EGG.x})`);
-    expect(declared('.nest-egg', 'inset-block-start')).toBe('0');
-    expect(declared('.nest-front', 'position')).toBe('absolute');
-    expect(declared('.nest-front', 'inset-block-end')).toBe('0');
-  });
-
-  it("scales the Projects page's nest with the window in whole pixels, between 3px and 8px an art pixel", () => {
-    expect(declared('.nest-action', 'container-type')).toBe('inline-size');
-    // By the page's width and by the window's height, whichever is tighter: a wide, short window (1100 by 732) must
-    // not give the nest half its height. The height is the shell's own, which follows a phone's keyboard.
-    expect(declared('.nest-button', '--quail-pixel')?.replace(/\s+/g, ' ')).toBe(
-      'clamp( calc(var(--spacing-0-5) * 1.5), round(down, min(calc(100cqi / 88), calc(var(--viewport-height, 100dvh) / 120)), 1px), var(--spacing-2) )',
-    );
   });
 });

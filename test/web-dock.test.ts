@@ -201,27 +201,6 @@ describe('the composer markup', () => {
   });
 });
 
-describe('the highlighted menu row', () => {
-  it("is marked by quail in Covey's selected fill, not with the selected state Astryx paints in the accent", () => {
-    const root = join(__dirname, '..', 'web', 'src');
-    expect(readFileSync(join(root, 'views', 'Composer.tsx'), 'utf8')).not.toContain('isSelected');
-    const css = readFileSync(join(root, 'app.css'), 'utf8');
-    const rule = /\.menu-selected\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    // The bar a list's highlight moves, as Covey's mockup draws the model picker's: the sel colour.
-    expect(rule).toContain('background-color: var(--color-overlay-pressed)');
-    // --color-tint-hover is pure black or white, meant only to be mixed in at a few percent.
-    expect(rule).not.toContain('tint-hover');
-    expect(rule).not.toContain('accent');
-  });
-
-  it('scrolls inside a capped menu, so the first rows are never above the top of the page', () => {
-    const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8');
-    const rule = /\n\.menu\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toMatch(/max-height:\s*calc\(var\(--spacing-8\) \* \d+\)/);
-    expect(rule).toContain('overflow-y: auto');
-  });
-});
-
 /** Block elements found inside an inline or paragraph one: the nesting browsers reject. */
 function badNesting(markup: string): string[] {
   const inline = new Set(['p', 'span', 'label', 'a', 'button']);

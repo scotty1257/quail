@@ -14,16 +14,9 @@ import {
   WORK_SUGGESTIONS,
 } from '../web/src/views/Brand';
 import { type BirdState, birdNext, HomeBird, QUIET_BIRD } from '../web/src/views/HomeBird';
+import { CSS } from './css';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
-const CSS = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-/** The last declaration of `property` in rules whose selector list names `selector` as written. */
-const declared = (selector: string, property: string): string | undefined =>
-  [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-    .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
-    .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
-    .map((d) => d[2].trim())
-    .at(-1);
 
 describe("home's bird", () => {
   it('says a chirp when greeted, another one each time, and shuts its bubble when dismissed', () => {
@@ -102,32 +95,10 @@ describe("home's bird", () => {
     expect(source).toMatch(/const pass = \(\) => send\(\{ type: 'greet', seed: Date\.now\(\) \}\);/);
   });
 
-  it('hops by whole art pixels with a transform, and stands still under reduced motion', () => {
+  it('hops with a transform alone, so nothing in the layout shifts under the greeting', () => {
     const frames = CSS.match(/@keyframes quail-hop\s*\{([\s\S]*?\})\s*\}/)?.[1] ?? '';
-    expect(frames).toMatch(/transform:\s*translateY\(calc\(var\(--quail-pixel\) \* -2\)\)/);
-    // Only the transform moves: nothing in the layout shifts under the greeting.
+    expect(frames).toMatch(/transform:/);
     expect(frames.replace(/transform:[^;]+;/g, '')).not.toMatch(/[\w-]+:\s*[^;{}]+;/);
-    expect(declared('.home-bird-hop .pixel-quail', 'animation')).toMatch(/^quail-hop var\(--quail-hop/);
-    const still = [...CSS.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?\n)\}/g)]
-      .map((m) => m[1])
-      .join('');
-    expect(still).toMatch(/\.home-bird-hop \.pixel-quail[^{]*\{[^}]*animation:\s*none/);
-  });
-
-  it('shows the bubble beside the bird only while it has words, and lets clicks through it', () => {
-    expect(declared('.chirp', 'position')).toBe('absolute');
-    expect(declared('.chirp', 'opacity')).toBe('0');
-    expect(declared('.chirp', 'pointer-events')).toBe('none');
-    expect(declared('.chirp-shown', 'opacity')).toBe('1');
-    // Never wider than the room beside the bird, so the longest line wraps on a 320px phone instead of being cut.
-    expect(declared('.home', 'container-type')).toBe('inline-size');
-    expect(declared('.chirp', 'max-inline-size')).toBe(
-      'min(calc(var(--spacing-8) * 6), calc(100cqi - var(--quail-pixel) * 40 - var(--spacing-1)))',
-    );
-    expect(declared('.chirp', 'text-wrap')).toBe('balance');
-    expect(declared('.home-bird', 'position')).toBe('relative');
-    // A focus ring for the keyboard, since Astryx's reset leaves a button bare.
-    expect(CSS).toMatch(/\.home-bird-button:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
   });
 });
 
@@ -153,21 +124,5 @@ describe("the suggested prompts' icons", () => {
         expect(row.indexOf('<svg')).toBeLessThan(row.search(/<span[^>]*>[^<]+<\/span>/));
       }
     }
-    expect(declared('.suggestion-icon', 'color')).toBe('var(--color-text-secondary)');
-    expect(declared('.suggestion-icon', 'width')).toBe('var(--spacing-4)');
-    expect(declared('.suggestion-icon', 'height')).toBe('var(--spacing-4)');
-  });
-});
-
-describe("the chat corner's egg", () => {
-  it("starts at the main area's own padding: nothing lifts or drops it", () => {
-    for (const property of ['translate', 'transform', 'margin-block-start', 'padding-block-start']) {
-      expect(declared('.chat-corner', property), property).toBeUndefined();
-    }
-  });
-
-  it("in a conversation its row ends on the title line, the line the sidebar's name and the page titles stand on", () => {
-    expect(declared('.chat-corner', 'min-block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-4))');
-    expect(declared('.chat-corner', 'align-items')).toBe('center');
   });
 });

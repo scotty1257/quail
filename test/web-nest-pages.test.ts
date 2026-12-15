@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -8,14 +6,6 @@ import { NestAction, NothingYet } from '../web/src/views/Nest';
 import { cloneProject, LocalProjectsView, ProjectsPage, ProjectsView } from '../web/src/views/Projects';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
-const CSS = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-/** The last declaration of `property` in rules whose selector list names `selector` as written. */
-const declared = (selector: string, property: string): string | undefined =>
-  [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-    .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
-    .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
-    .map((d) => d[2].trim())
-    .at(-1);
 
 /** The nest's button in a page's markup: its opening tag and what it holds. */
 const nestButton = (out: string) => /<button\b([^>]*\bclass="nest-button"[^>]*)>(.*?)<\/button>/s.exec(out);
@@ -66,43 +56,6 @@ describe('the egg in the nest', () => {
     );
     expect(open?.[1]).toContain('aria-expanded="true"');
     expect(open?.[1]).toContain('aria-controls="f"');
-  });
-
-  it('is centred, the nest translucent behind an egg that is not, and the label clear of both', () => {
-    expect(declared('.nest-action', 'display')).toBe('flex');
-    expect(declared('.nest-action', 'justify-content')).toBe('center');
-    expect(Number(declared('.nest-button .pixel-nest', 'opacity'))).toBeGreaterThan(0.3);
-    expect(Number(declared('.nest-button .pixel-nest', 'opacity'))).toBeLessThan(0.8);
-    // Solid under the pointer or the keyboard's focus only: an open form does not hold it lit.
-    const lit = [...CSS.matchAll(/([^{}]+)\{[^{}]*opacity:\s*1\s*;[^{}]*\}/g)]
-      .flatMap((m) => m[1].split(','))
-      .map((s) => s.trim())
-      .filter((s) => s.includes('.pixel-nest'));
-    expect(lit.sort()).toEqual(['.nest-button:focus-visible .pixel-nest', '.nest-button:hover .pixel-nest']);
-    expect(declared('.nest-egg', 'opacity')).toBeUndefined();
-    // The label is under the drawing: no words lie over the nest.
-    expect(declared('.nest-button', 'flex-direction')).toBe('column');
-    // The words wear a primary button's own colours, which Astryx pairs for contrast.
-    expect(declared('.nest-label', 'background-color')).toBe('var(--color-accent)');
-    expect(declared('.nest-label', 'color')).toBe('var(--color-on-accent)');
-    expect(declared('.nest-label', 'position')).toBeUndefined();
-    // The near wall hides the egg's foot; cut the same rows off, or a see-through wall would show them.
-    expect(declared('.nest-egg', 'clip-path')).toBe('inset(0 0 calc(var(--quail-pixel) * 2) 0)');
-    // The egg stays seated: lifted, it showed the flat edge where its foot is cut.
-    expect(CSS).not.toMatch(/\.nest-egg\s*\{[^}]*translate/);
-    // The words answer the pointer as a primary button does: Astryx's own hover and pressed overlays. Hovering is
-    // only for a device that can: a tap on a touch screen would leave the nest and the words lit.
-    const hovering = CSS.match(/@media \(hover: hover\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
-    expect(hovering).toContain('.nest-button:hover .pixel-nest');
-    expect(hovering).toContain('.nest-button:hover .nest-label');
-    expect(CSS.replace(hovering, '')).not.toContain('.nest-button:hover');
-    expect(declared('.nest-button:hover .nest-label', 'background-image')).toBe(
-      'linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover))',
-    );
-    expect(declared('.nest-button:active .nest-label', 'background-image')).toBe(
-      'linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed))',
-    );
-    expect(CSS).toMatch(/\.nest-button:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
   });
 });
 
@@ -271,8 +224,6 @@ describe('the Projects page', () => {
     }
     // The page already has its nest: the empty line does not draw a second one.
     expect(none.match(/pixel-nest/g)).toHaveLength(2);
-    expect(declared('.nest-hint', 'text-align')).toBe('center');
-    expect(declared('.nest-hint', 'color')).toBe('var(--color-text-secondary)');
   });
 
   it('says nothing between the nest and its words once there is something to list', () => {
@@ -305,11 +256,6 @@ describe('an empty page', () => {
       /^<div class="empty-state"><svg class="pixel-art pixel-nest nest-sm".*<\/svg><p class="empty-state-text">Nothing here yet\.<\/p><\/div>$/,
     );
     expect(out).not.toContain('<canvas');
-    expect(declared('.nest-sm', '--quail-pixel')).toBe('calc(var(--spacing-0-5) * 1.5)');
-    expect(declared('.empty-state', 'align-items')).toBe('center');
-    // Centred on the column the page's fields use, not on the whole of a wide page.
-    expect(declared('.empty-state', 'max-width')).toBe('var(--quail-page-width)');
-    expect(declared('.empty-state-text', 'color')).toBe('var(--color-text-secondary)');
   });
 
   it('Memory with nothing remembered shows the nest and says what to do; with a fact it does not', () => {

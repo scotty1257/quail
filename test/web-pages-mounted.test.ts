@@ -1,0 +1,176 @@
+import { act, createElement, type ReactElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Request } from '../web/src/views/page';
+import { type FakeNode, installFakeWindow } from './fake-dom';
+
+/*
+ * The settings and home pages in a running page: React's client renderer on a fake document, so their effects load
+ * what they load and a failure reaches the screen. Astryx's NumberInput is a stand-in that keeps its props, so a test
+ * steps and commits it by calling its handlers as the control would.
+ */
+
+const seen = vi.hoisted(() => ({
+  number: undefined as
+    | { onChange: (value: number | null) => void; onBlur: () => void; onEnter: () => void; value: number | null }
+    | undefined,
+}));
+
+vi.mock('@astryxdesign/core/NumberInput', () => ({
+  NumberInput: (props: NonNullable<typeof seen.number>) => {
+    seen.number = props;
+    return null;
+  },
+}));
+
+// The model picker's dialog, closed here, looks itself up with CSS.escape, which the fake document does not have.
+vi.mock('../web/src/views/ModelPicker', async (original) => ({
+  ...(await original<typeof import('../web/src/views/ModelPicker')>()),
+  ModelPicker: () => null,
+}));
+
+const win = installFakeWindow();
+let createRoot: typeof import('react-dom/client').createRoot;
+let Settings: typeof import('../web/src/views/Settings');
+let Home: typeof import('../web/src/views/Home');
+const mounted: { root: Root; node: FakeNode }[] = [];
+
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  Settings = await import('../web/src/views/Settings');
+  Home = await import('../web/src/views/Home');
+});
+
+afterEach(async () => {
+  for (const { root, node } of mounted.splice(0)) {
+    await act(async () => root.unmount());
+    node.parentNode?.removeChild(node);
+  }
+  seen.number = undefined;
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Mounts `element` and lets its effects and their loads settle; the node it is drawn in. */
+async function mount(element: ReactElement): Promise<FakeNode> {
+  const node = win.document.createElement('div');
+  win.document.body.appendChild(node);
+  const root = createRoot(node as unknown as Element);
+  mounted.push({ root, node });
+  await act(async () => root.render(element));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return node;
+}
+
+/** An engine that answers the settings page with no fields and leaves every other question unanswered. */
+const engine = ((method: string) => {
+  if (method === 'config.fields') return Promise.resolve({ fields: [] });
+  return new Promise(() => {});
+}) as Request;
+
+describe('a number field saves on commit', () => {
+  const field = {
+    key: 'maxSteps',
+    section: 'Agent',
+    label: 'Max steps',
+    help: 'Steps per turn.',
+    kind: 'number' as const,
+    applies: 'now' as const,
+    editable: true,
+    value: 10,
+  };
+
+  it("saves on blur or Enter, once, with the last step's value, not on each step Astryx reports through onChange", async () => {
+    // NumberInput's onChange fires on every arrow-key step; saving there wrote the config once per step.
+    const saved: unknown[][] = [];
+    const onSet = async (...args: unknown[]) => {
+      saved.push(args);
+      return undefined;
+    };
+    await mount(createElement(Settings.SettingsView, { fields: [field], onSet }));
+    const number = () => {
+      if (!seen.number) throw new Error('the number field did not render');
+      return seen.number;
+    };
+    await act(async () => {
+      number().onChange(11);
+      number().onChange(12);
+      number().onChange(13);
+    });
+    expect(saved).toEqual([]);
+    await act(async () => number().onBlur());
+    expect(saved).toEqual([['maxSteps', 13]]);
+    await act(async () => number().onChange(14));
+    await act(async () => number().onEnter());
+    expect(saved).toEqual([
+      ['maxSteps', 13],
+      ['maxSteps', 14],
+    ]);
+  });
+});
+
+describe('the settings page asks /auth only in the browser', () => {
+  /** A fetch that records each path and answers /auth/devices with no passkeys and no devices. */
+  function recordFetch() {
+    const paths: string[] = [];
+    vi.stubGlobal('fetch', async (path: string) => {
+      paths.push(path);
+      return new Response(JSON.stringify({ passkeys: [], devices: [] }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    return paths;
+  }
+
+  it('in the browser it reads the passkeys and signed-in devices from /auth/devices, once', async () => {
+    const paths = recordFetch();
+    await mount(createElement(Settings.SettingsPage, { request: engine }));
+    expect(paths).toEqual(['/auth/devices']);
+  });
+
+  it('in the app, which has no passkeys or devices, it fetches nothing at all', async () => {
+    const paths = recordFetch();
+    const desktop = {
+      openSettingsFile: () => {},
+      engineInfo: async () => ({ appVersion: '1.2.3', configPath: '/Users/me/.config/quail/config.toml', log: '' }),
+    };
+    await mount(createElement(Settings.SettingsPage, { request: engine, desktop }));
+    expect(paths).toEqual([]);
+  });
+});
+
+describe('a failed load shows instead of being dropped', () => {
+  it("shows the app's engine details that failed to load, with the reason", async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const desktop = {
+      openSettingsFile: () => {},
+      engineInfo: async () => {
+        throw new Error('the engine did not answer');
+      },
+    };
+    const node = await mount(createElement(Settings.SettingsPage, { request: engine, desktop }));
+    expect(node.textContent).toContain("Couldn't load engine details: the engine did not answer");
+  });
+
+  it("shows the app's recent folders that failed to load, with the reason", async () => {
+    const request = ((method: string) => {
+      if (method === 'session.live') return Promise.resolve({ roots: ['/work'] });
+      if (method === 'projects.list') return Promise.resolve({ projects: [] });
+      return new Promise(() => {});
+    }) as Request;
+    const desktop = {
+      recentFolders: async () => {
+        throw new Error('the list is unreadable');
+      },
+      chooseFolder: async () => undefined,
+    };
+    const node = await mount(
+      createElement(Home.HomePage, { request, desktop, onStart: async () => {}, startMode: 'code' }),
+    );
+    expect(node.textContent).toContain("Couldn't load recent folders: the list is unreadable");
+  });
+});

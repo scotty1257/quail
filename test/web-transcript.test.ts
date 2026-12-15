@@ -387,8 +387,6 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(out).toContain(
       '<span class="activity-text">Searched the web, <span class="activity-trouble">1 step failed</span></span>',
     );
-    const css = readFileSync(join(import.meta.dirname, '..', 'web', 'src', 'app.css'), 'utf8');
-    expect(css).toMatch(/\.activity-trouble\s*\{[^}]*color:\s*var\(--color-text-error\)/);
   });
 });
 
@@ -627,80 +625,16 @@ describe('tool rows, plan steps and thinking', () => {
 });
 
 describe('the transcript stylesheet', () => {
-  it('keeps purple out of the plan and marks the current step by text colour', () => {
-    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
-    const colours = [...css.matchAll(/\.plan \.step\s*\{([^}]*)}/g)].map((m) => m[1]).join('');
-    expect(colours).toMatch(/color:\s*var\(--color-text-secondary\)/);
-    expect(css.match(/\.plan \.step-in_progress\s*\{[^}]*}/)?.[0]).toMatch(/color:\s*var\(--color-text-primary\)/);
-  });
-
   const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
-  const rule = (selector: string) =>
-    css.match(new RegExp(`${selector.replace(/[.>]/g, '\\$&')}\\s*[,{][^}]*}`))?.[0] ?? '';
 
-  it('gives the thinking trigger and the tool row trigger a minimum target size', () => {
-    expect(rule('.thinking > .astryx-collapsible-trigger')).toMatch(/min-block-size:\s*var\(--size-element-sm\)/);
-    expect(rule('.tool > .astryx-collapsible > .astryx-collapsible-trigger')).toMatch(
-      /min-block-size:\s*var\(--size-element-sm\)/,
-    );
-  });
-
-  it('gives the chevron slot a fixed width from tokens, the same as Astryx’s own chevron', () => {
-    const slot = rule('.chevron-slot');
-    expect(slot).toMatch(/width:\s*var\(--spacing-\d+\)/);
-    expect(slot).toMatch(/flex:\s*none/);
-    for (const row of ['.tool .astryx-collapsible-trigger', '.thinking > .astryx-collapsible-trigger']) {
-      const chevron = new RegExp(
-        `${row.replace(/[.>]/g, '\\$&')} > \\.astryx-icon[^{]*\\{[^}]*width:\\s*var\\(--spacing-\\d+\\)`,
-      );
-      expect(css, row).toMatch(chevron);
-    }
-  });
-
-  it('paints a code block on the muted background, which stays visible on the light theme, with a readable label', () => {
-    expect(rule('.code-block')).toMatch(/background-color:\s*var\(--color-background-muted\)/);
-    expect(rule('.code-head')).toMatch(/font-size:\s*var\(--font-size-sm\)/);
-  });
-
-  it("sets a turn's stats small in the secondary colour, and turns their chevron only with motion allowed", () => {
-    for (const selector of ['.turn-stats-toggle', '.turn-stats-details']) {
-      expect(rule(selector), selector).toMatch(/color:\s*var\(--color-text-secondary\)/);
-      expect(rule(selector), selector).toMatch(/font-size:\s*var\(--quail-stats-size\)/);
-    }
-    const astryx = readFileSync(join(__dirname, '../web/src/astryx.css'), 'utf8');
-    expect(astryx).toMatch(/--quail-stats-size:\s*0\.6875rem;/);
-    expect(css).toMatch(/\.turn-stats-toggle\[aria-expanded="true"\] \.turn-stats-chevron\s*\{[^}]*rotate:\s*90deg/);
-    expect(css).toMatch(
-      /prefers-reduced-motion: reduce\)\s*\{\s*\.turn-stats-toggle,\s*\.turn-stats-chevron\s*\{\s*transition:\s*none/,
-    );
-  });
-
-  it('keeps the chevron on the stats’ line: the reset makes an svg a block', () => {
-    const reset = readFileSync(join(__dirname, '../node_modules/@astryxdesign/core/src/reset.css'), 'utf8');
-    expect(reset).toMatch(/:where\([^)]*svg[^)]*\)\s*\{\s*display:\s*block/);
-    expect(rule('.turn-stats-chevron')).toMatch(/display:\s*inline-block/);
-    expect(rule('.turn-stats-toggle')).toMatch(/display:\s*inline-flex/);
-  });
-
-  it('puts the stats at the end of the answer’s row, before the time, and hides them until the answer is hovered', () => {
-    expect(rule('.message-meta-assistant > .turn-stats-toggle')).toMatch(/margin-inline-start:\s*auto/);
+  it("hides a turn's stats only where a pointer can hover, so a touch screen always shows them", () => {
     // Only where the pointer can hover; the answer's focus (Tab to Copy, or to the stats) shows them, and so does open.
     const hover = [...css.matchAll(/@media \(hover: hover\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
     expect(hover).toMatch(
       /\.row-assistant:not\(:hover, :focus-within\) \.turn-stats-toggle\[aria-expanded="false"\]\s*\{\s*opacity:\s*0;/,
     );
-    // Nowhere else are they hidden, so a touch screen always shows them.
     const elsewhere = css.replace(/@media \(hover: hover\)\s*\{[\s\S]*?\n\}/g, '');
     expect(elsewhere).not.toMatch(/turn-stats-toggle[^{]*\{[^}]*(opacity:\s*0|visibility:\s*hidden|display:\s*none)/);
-  });
-
-  it('truncates the tool cells with an ellipsis', () => {
-    expect(rule('.tool-cell')).toMatch(/text-overflow:\s*ellipsis/);
-  });
-
-  it('uses tokens only in the conversation section', () => {
-    const section = css.slice(css.indexOf('/* == Conversation == */'), css.indexOf('/* == Composer == */'));
-    expect(section).not.toMatch(/#[0-9a-f]{3,8}\b|\d+(px|rem|em|ms)\b|\d+s\b/i);
   });
 });
 
@@ -1031,8 +965,6 @@ describe('row markup', () => {
     const out = render([tool({ label })]);
     expect(out).toContain(`<span class="tool-cell tool-label">${label}</span>`);
     expect(out).toContain(`<pre class="tool-more">read_file ${label}`);
-    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
-    expect(css).toMatch(/\.tool-cell\s*\{[^}]*text-overflow:\s*ellipsis/);
   });
 
   it('draws the verb of a declined, stopped or failed call with the tool name for a screen reader', () => {

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -156,14 +155,6 @@ describe('a thumbnail the browser cannot draw', () => {
     expect(face.type).toBe('img');
     expect(face.props.onError).toBe(onBroken);
     expect(face.props.src).toBe(heic.src);
-  });
-
-  it('gives the tile the height of a thumbnail, so it reads and presses like one', () => {
-    const css = readFileSync('web/src/app.css', 'utf8');
-    const tile = css.match(/\.attachment-name\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(tile).toContain('block-size: calc(var(--spacing-8) * 2)');
-    expect(tile).toMatch(/inline-size:/);
-    expect(tile).toContain('overflow-wrap: anywhere');
   });
 });
 

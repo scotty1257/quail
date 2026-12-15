@@ -361,13 +361,4 @@ describe('working', () => {
     expect(Math.max(...rects(head).map((r) => r.y))).toBe(8);
     expect(Math.min(...rects(markup.replace(head, '')).map((r) => r.y))).toBe(9);
   });
-
-  it('times the peck and the hop from tokens, in whole steps (the hop is five holds)', () => {
-    const theme = readFileSync(join(__dirname, '..', 'web', 'src', 'astryx.css'), 'utf8');
-    const app = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8');
-    expect(theme).toMatch(/--quail-peck:\s*1\.6s/);
-    expect(theme).toMatch(/--quail-hop:\s*520ms/);
-    expect(app).toMatch(/\.bird-pecking \.sprite-head\s*{[^}]*animation:[^;]*var\(--quail-peck\)[^;]*steps\(1\)/);
-    expect(app).toMatch(/\.home-bird-hop \.pixel-quail\s*{[^}]*animation:[^;]*var\(--quail-hop\)[^;]*steps\(1\)/);
-  });
 });

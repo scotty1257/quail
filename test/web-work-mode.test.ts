@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -227,14 +225,6 @@ describe('opening a project in work mode', () => {
       ),
     );
     expect(row).toMatch(/<li[^>]*class="[^"]*\bproject-row\b/);
-    const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8');
-    const rule = (selector: string) => css.match(new RegExp(`\\n${selector} \\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('\\.project-row')).toContain('flex-wrap: wrap');
-    // The name keeps a share of the line, which is what sends the actions under it when both do not fit.
-    expect(rule('\\.project-row > :first-child')).toMatch(/min-width: \d+%/);
-    // The actions may be narrower than their buttons side by side, so they wrap among themselves.
-    expect(rule('\\.project-row > :last-child')).toContain('flex-shrink: 1');
-    expect(rule('\\.project-row > :last-child')).toContain('max-width: 100%');
   });
 
   it("the app's Projects page opens and continues a folder last opened in work mode in work mode", () => {

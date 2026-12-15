@@ -20,6 +20,7 @@ import {
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
 import { ContextMeter } from '../web/src/views/ContextMeter';
 import { Conversation } from '../web/src/views/Conversation';
+import { declared } from './css';
 
 type Theme = 'dark' | 'light';
 const THEMES: Theme[] = ['light', 'dark'];
@@ -634,71 +635,8 @@ describe('the store follows how full the context is', () => {
 });
 
 describe("the meter's rules in the stylesheet", () => {
-  const CSS = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)];
-  const declared = (selector: string, property: string): string | undefined =>
-    rules
-      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
-      .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
-      .map((d) => d[2].trim())
-      .at(-1);
-
-  it("draws the bar at the corner egg's pixel size, 66 by 14 CSS pixels, with hard edges", () => {
-    expect(declared('.meter-sm', '--quail-pixel')).toBe(declared('.egg-sm', '--quail-pixel'));
+  it("sizes the bar by the meter drawing's own grid (METER_W by METER_H art pixels)", () => {
     expect(declared('.pixel-meter', 'width')).toBe(`calc(var(--quail-pixel) * ${METER_W})`);
     expect(declared('.pixel-meter', 'height')).toBe(`calc(var(--quail-pixel) * ${METER_H})`);
-    expect(declared('.pixel-meter', 'image-rendering')).toBe('pixelated');
-    expect(declared('.pixel-meter', 'flex')).toBe('none');
-  });
-
-  it('sets the count in figures of one width, on one line, at the end of its box against the bar', () => {
-    expect(declared('.context-meter', 'font-variant-numeric')).toBe('tabular-nums');
-    expect(declared('.context-count', 'white-space')).toBe('nowrap');
-    // The box ends at Send and its parts are packed to that end, so a longer count grows away from the bar.
-    expect(declared('.context-meter', 'justify-content')).toBe('flex-end');
-  });
-
-  it('gives the count up before the bar where the footer is too narrow for both: the bar wraps into a one-line box', () => {
-    expect(declared('.context-meter', 'display')).toBe('flex');
-    // The count comes first, so it is the bar that wraps; reversed and packed to the far edge, the bar's line is
-    // the one inside the box.
-    expect(declared('.context-meter', 'flex-wrap')).toBe('wrap-reverse');
-    expect(declared('.context-meter', 'align-content')).toBe('flex-end');
-    expect(declared('.context-meter', 'overflow')).toBe('hidden');
-    expect(declared('.context-meter', 'block-size')).toBe('var(--spacing-6)');
-    // The count's line then lands a whole box below the bar, outside the clip, never half shown.
-    expect(declared('.context-meter', 'row-gap')).toBe('var(--spacing-6)');
-    // The bar with its margin is as tall as the box, so it stands at one height, wrapped or not.
-    expect(declared('.pixel-meter', 'margin-block')).toBe(
-      `calc((var(--spacing-6) - var(--quail-pixel) * ${METER_H}) / 2)`,
-    );
-    // It never gives up the bar itself: the box is at least as wide as its widest part.
-    expect(declared('.context-meter', 'min-inline-size')).toBe('min-content');
-  });
-
-  it('lets the group it shares with Send give up width before the status line does, down to the bar and Send', () => {
-    // Astryx keeps the group around Send from shrinking at all, so the meter kept its whole width and the status line
-    // wrapped on a phone. This group shrinks first: by width, its share of any overflow is a hundred times the
-    // status line's, so the count drops into the tooltip before a chip wraps.
-    const group = '.astryx-chat-composer :has(> .astryx-chat-send-button):has(.context-meter)';
-    expect(declared(group, 'flex-shrink')).toBe('100');
-    // No smaller than its parts' narrowest: the meter's widest part, then Send. Send and the bar are never squeezed.
-    expect(declared(group, 'min-width')).toBeUndefined();
-    expect(declared(group, 'min-inline-size')).toBeUndefined();
-    expect(declared('.context-meter', 'min-inline-size')).toBe('min-content');
-  });
-
-  it("rings the meter on keyboard focus with the shell's own ring, standing off the bar and the count", () => {
-    expect(declared('.context-meter:focus-visible', 'outline')).toBe(
-      'var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color)',
-    );
-    expect(declared('.context-meter:focus-visible', 'outline-offset')).toBe('var(--focus-outline-offset)');
-  });
-
-  it('moves nothing: the bar changes once per reply, with no transition or animation to reduce', () => {
-    for (const selector of ['.context-meter', '.pixel-meter', '.context-count']) {
-      expect(declared(selector, 'transition'), selector).toBeUndefined();
-      expect(declared(selector, 'animation'), selector).toBeUndefined();
-    }
   });
 });

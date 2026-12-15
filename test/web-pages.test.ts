@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
@@ -1259,18 +1257,6 @@ describe('a failed save keeps the form open', () => {
   });
 });
 
-describe('a number field saves on commit', () => {
-  it('saves on blur or Enter, not on each step Astryx reports through onChange', () => {
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Settings.tsx'), 'utf8');
-    const field = source.slice(source.indexOf('<NumberInput'), source.indexOf('/>', source.indexOf('<NumberInput')));
-    const onChange = field.slice(field.indexOf('onChange='), field.indexOf('onBlur='));
-    // NumberInput's onChange fires on every arrow-key step; saving there wrote the config once per step.
-    expect(onChange).not.toMatch(/\bchange\(/);
-    expect(field).toMatch(/onBlur=\{\(\) => change\(/);
-    expect(field).toMatch(/onEnter=\{\(\) => change\(/);
-  });
-});
-
 /** The React elements under `node` that have a prop named `prop`, found without rendering. */
 function elementsWith(node: unknown, prop: string): { props: Record<string, unknown> }[] {
   if (Array.isArray(node)) return node.flatMap((n) => elementsWith(n, prop));
@@ -1341,28 +1327,20 @@ describe("the desktop app's pages", () => {
     expect(page).toContain('Projects');
   });
 
-  it('Settings in the app shows the engine section and no devices, and fetches nothing from /auth', () => {
-    const fetched = vi.fn();
-    vi.stubGlobal('fetch', fetched);
-    try {
-      const desktop = {
-        openSettingsFile: () => {},
-        engineInfo: async () => ({ appVersion: '1.2.3', configPath, log: '' }),
-      };
-      const app = html(createElement(SettingsPage, { request: never, desktop }));
-      expect(app).toContain('Engine');
-      expect(app).toContain('Open config.toml');
-      expect(app).not.toContain('Passkeys');
-      expect(app).not.toContain('Signed-in devices');
-      expect(fetched).not.toHaveBeenCalled();
-      const web = html(createElement(SettingsPage, { request: never }));
-      expect(web).toContain('Passkeys');
-      expect(web).not.toContain('Open config.toml');
-      const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Settings.tsx'), 'utf8');
-      expect(source.match(/\/auth\/devices/g)).toHaveLength(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it('Settings in the app shows the engine section and no devices', () => {
+    // What each asks /auth for is tested mounted, with its effects run (test/web-pages-mounted.test.ts).
+    const desktop = {
+      openSettingsFile: () => {},
+      engineInfo: async () => ({ appVersion: '1.2.3', configPath, log: '' }),
+    };
+    const app = html(createElement(SettingsPage, { request: never, desktop }));
+    expect(app).toContain('Engine');
+    expect(app).toContain('Open config.toml');
+    expect(app).not.toContain('Passkeys');
+    expect(app).not.toContain('Signed-in devices');
+    const web = html(createElement(SettingsPage, { request: never }));
+    expect(web).toContain('Passkeys');
+    expect(web).not.toContain('Open config.toml');
   });
 
   it('the engine section shows the version, and the failure and log when the engine stopped', () => {
@@ -1441,15 +1419,5 @@ describe("the desktop app's pages", () => {
       createElement(SettingsView, { fields: [{ ...field, editable: false }], onSet: async () => undefined }),
     );
     expect(locked).toContain('Set in config.toml on the machine');
-  });
-
-  it('shows a failed engine or recent-folders load instead of dropping it', () => {
-    const read = (f: string) => readFileSync(join(__dirname, '..', 'web', 'src', 'views', f), 'utf8');
-    expect(read('Settings.tsx')).toMatch(
-      /<LoadError what="engine details" error=\{engine\.error\} onRetry=\{engine\.reload\} \/>/,
-    );
-    expect(read('Home.tsx')).toMatch(
-      /<LoadError what="recent folders" error=\{recent\.error\} onRetry=\{recent\.reload\} \/>/,
-    );
   });
 });

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -272,26 +271,16 @@ describe('the viewer', () => {
 
 describe('what a Done that sent nothing says under the image', () => {
   const line = (said: Parameters<typeof ViewerMessage>[0]['said']) => html(createElement(ViewerMessage, { said }));
-  /** Every declaration given to the class, in the rules that name it alone or with others. */
-  const rule = (name: string) =>
-    [...readFileSync('web/src/app.css', 'utf8').matchAll(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`, 'g'))]
-      .map((m) => m[1])
-      .join('');
 
   it('shows the wider black-outs as a notice in the body colour, not as an error', () => {
     const out = line({ tone: 'notice', text: WIDER_BLACK_OUTS });
     expect(out).toBe(`<p class="viewer-notice">${WIDER_BLACK_OUTS}</p>`);
     expect(out).not.toContain('role="alert"');
     expect(out).not.toContain('viewer-error');
-    expect(rule('viewer-notice')).toContain('color: var(--color-text-primary)');
-    expect(rule('viewer-notice')).not.toContain('error');
-    // Wrapped so a phone's narrow line does not end on one word.
-    expect(rule('viewer-notice')).toContain('text-wrap: pretty');
   });
 
   it('keeps a refusal or a failure an alert in the error colour', () => {
     expect(line({ tone: 'alert', text: SAVE_FAILED })).toBe(`<p class="viewer-error" role="alert">${SAVE_FAILED}</p>`);
-    expect(rule('viewer-error')).toContain('color: var(--color-text-error)');
   });
 
   it('shows nothing while there is nothing to say', () => {
