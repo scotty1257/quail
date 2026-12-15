@@ -149,6 +149,11 @@ describe('commandAction', () => {
     expect(commandAction({ kind: 'allowOnce' }, { ...view, pending: undefined })).toBeUndefined();
   });
 
+  it('never answers yes while the approval’s Edit or note form holds it, and still declines', () => {
+    expect(commandAction({ kind: 'allowOnce' }, { ...view, allowHeld: true })).toBeUndefined();
+    expect(commandAction({ kind: 'decline' }, { ...view, allowHeld: true })).toBeDefined();
+  });
+
   it('declines an unanswered approval', () => {
     expect(commandAction({ kind: 'decline' }, view)).toEqual({
       request: ['decision.answer', { sessionId: 's1', decisionId: 'd1', answer: 'no' }],

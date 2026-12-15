@@ -101,9 +101,46 @@ export function approvalKey(
 ): 'yes' | 'no' | undefined {
   if (block.answer !== undefined || open !== undefined) return undefined;
   if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && block.choices.includes('yes')) return 'yes';
+  if (isAllowKey(e) && block.choices.includes('yes')) return 'yes';
   return undefined;
 }
+
+/** One entry for each card whose Edit or note form holds Allow Once back. */
+const holds = new Set<symbol>();
+const holdListeners = new Set<() => void>();
+
+/**
+ * Holds Allow Once back while a card's Edit or note form is open: the command as asked is then not what the owner
+ * means to run. It covers every card in the page, and the app's menu too (WindowState.allowHeld), which answers the
+ * oldest waiting approval without seeing the cards. Returns the release.
+ */
+export function holdAllow(): () => void {
+  const hold = Symbol();
+  const tell = () => {
+    for (const listener of holdListeners) listener();
+  };
+  holds.add(hold);
+  tell();
+  return () => {
+    holds.delete(hold);
+    tell();
+  };
+}
+
+/** Whether a form is holding Allow Once back. */
+export const allowHeld = (): boolean => holds.size > 0;
+
+/** Listens for allowHeld changing; the returned function stops listening. */
+export function subscribeAllowHeld(listener: () => void): () => void {
+  holdListeners.add(listener);
+  return () => {
+    holdListeners.delete(listener);
+  };
+}
+
+/** Whether a key is Cmd/Ctrl+Enter, which allows once, on the page and as the app menu's accelerator. */
+export const isAllowKey = (e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean =>
+  e.key === 'Enter' && (e.ctrlKey || e.metaKey);
 
 /**
  * The card's line about its keys, in the names the keyboard prints on them: ⌘↩ on an Apple keyboard, Ctrl+Enter

@@ -32,11 +32,13 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
 const win = installFakeWindow();
 let createRoot: typeof import('react-dom/client').createRoot;
 let ApprovalCard: typeof import('../web/src/views/ApprovalCard').ApprovalCard;
+let allowHeld: typeof import('../web/src/approval').allowHeld;
 const mounted: { root: Root; nodes: FakeNode[] }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ ApprovalCard } = await import('../web/src/views/ApprovalCard'));
+  ({ allowHeld } = await import('../web/src/approval'));
 });
 
 afterEach(async () => {
@@ -319,15 +321,43 @@ describe('answers that need words', () => {
       }
       expect(p.answers, label).toEqual([]);
       expect(p.folding(), label).toBeNull();
+      // Nor may the app's menu, which gets every key the page does not take and can also be clicked.
+      expect(allowHeld(), label).toBe(true);
+      for (const at of [field, p.composer]) {
+        await p.focus(at);
+        for (const mods of [{ metaKey: true }, { ctrlKey: true }])
+          expect((await p.key('Enter', mods)).defaultPrevented, label).toBe(true);
+      }
       // Back to the answers, Ctrl+Enter allows once again.
       const back = p.container.querySelectorAll('button').find((b) => b.textContent === 'Back');
       if (!back) throw new Error('no Back button');
       await p.click(back);
       expect(p.focused()).toBe(p.composer);
+      expect(allowHeld(), label).toBe(false);
       await p.key('Enter', { ctrlKey: true });
       await p.key('Enter', { ctrlKey: true });
       expect(p.answers, label).toEqual(['yes']);
     }
+  });
+
+  it('keep the key and the menu held on a card without the window keys, and on the way to the engine', async () => {
+    const older = await page(approval(), { autoFocus: false });
+    const newest = await page(approval({ id: 't:3', decisionId: 'd2', label: 'ls', command: 'ls' }));
+    await older.click(older.option('Edit the command first'));
+    const field = older.container.querySelector('textarea');
+    if (!field) throw new Error('no form');
+    await older.focus(field);
+    expect((await older.key('Enter', { metaKey: true })).defaultPrevented).toBe(true);
+    expect([...older.answers, ...newest.answers]).toEqual([]);
+    // Sent, the form folds away but the engine has not answered: a second press must not allow the original.
+    const form = older.form();
+    if (!form) throw new Error('no form');
+    await older.fire(form, 'submit');
+    expect(allowHeld()).toBe(true);
+    expect((await older.key('Enter', { metaKey: true })).defaultPrevented).toBe(true);
+    expect(newest.answers).toEqual([]);
+    await older.render(approval({ answer: 'edit' }), false);
+    expect(allowHeld()).toBe(false);
   });
 
   it('open the Edit form without answering, blinking or folding, and send once when it is submitted', async () => {

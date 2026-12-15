@@ -287,6 +287,7 @@ describe('asWindowState', () => {
     const state = { sessionId: 's1', cwd: '/w', canStop: true, approvalWaiting: false };
     expect(asWindowState(state)).toEqual(state);
     expect(asWindowState({ canStop: false, approvalWaiting: true })).toEqual({ canStop: false, approvalWaiting: true });
+    expect(asWindowState({ ...state, allowHeld: true })).toEqual({ ...state, allowHeld: true });
   });
 
   it('refuses anything else', () => {
@@ -296,6 +297,7 @@ describe('asWindowState', () => {
       { canStop: 'yes', approvalWaiting: false },
       { canStop: true },
       { canStop: true, approvalWaiting: false, sessionId: 3 },
+      { canStop: true, approvalWaiting: true, allowHeld: 'yes' },
     ])
       expect(asWindowState(bad)).toBeUndefined();
   });
@@ -933,6 +935,12 @@ describe('menuTemplate', () => {
       { kind: 'decline' },
       { kind: 'reveal' },
     ]);
+  });
+
+  it('greys Allow Once while the page holds it for an open Edit or note form', () => {
+    const m = menu({ focused: state({ sessionId: 'a', approvalWaiting: true, allowHeld: true }) });
+    expect(m.find('Allow Once').enabled).toBe(false);
+    expect(m.find('Decline').enabled).toBe(true);
   });
 
   it('toggles the terminal from View with Ctrl-`, when the focused window shows a folder', () => {

@@ -37,6 +37,8 @@ export interface WindowState {
   cwd?: string;
   canStop: boolean;
   approvalWaiting: boolean;
+  /** A card's Edit or note form is open, so Allow Once, which would run the command as asked, is off. */
+  allowHeld?: boolean;
 }
 
 /** A document's text and when it last changed on disk, or the sentence that says why it couldn't be read. */
@@ -150,6 +152,8 @@ export interface CommandView {
   sessionId?: string;
   cwd?: string;
   pending?: { decisionId: string; choices: string[] };
+  /** As WindowState.allowHeld, read when the command arrives, since the menu may not have heard of it yet. */
+  allowHeld?: boolean;
 }
 
 /** What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open. */
@@ -169,7 +173,7 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'stop':
       return view.sessionId ? { request: ['turn.interrupt', { sessionId: view.sessionId }] } : undefined;
     case 'allowOnce':
-      return answerAction(view, 'yes');
+      return view.allowHeld ? undefined : answerAction(view, 'yes');
     case 'decline':
       return answerAction(view, 'no');
     case 'reveal':

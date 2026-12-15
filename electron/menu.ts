@@ -108,7 +108,7 @@ function conversationMenu(
       {
         label: 'Allow Once',
         accelerator: 'CmdOrCtrl+Return',
-        enabled: approval,
+        enabled: approval && focused?.allowHeld !== true,
         click: () => send({ kind: 'allowOnce' }),
       },
       { label: 'Decline', enabled: approval, click: () => send({ kind: 'decline' }) },

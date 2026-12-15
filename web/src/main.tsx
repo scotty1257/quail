@@ -1,6 +1,7 @@
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { allowHeld, subscribeAllowHeld } from './approval';
 import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
@@ -268,9 +269,10 @@ function useDesktopWindow(
   const canStop = useSyncExternalStore(subscribe, () => view0().state.canStop);
   const waiting = useSyncExternalStore(subscribe, () => view0().pending);
   const approvalWaiting = waiting !== undefined;
+  const held = useSyncExternalStore(subscribeAllowHeld, allowHeld);
   useEffect(() => {
-    bridge?.state({ sessionId, cwd, canStop, approvalWaiting });
-  }, [sessionId, cwd, canStop, approvalWaiting]);
+    bridge?.state({ sessionId, cwd, canStop, approvalWaiting, allowHeld: held });
+  }, [sessionId, cwd, canStop, approvalWaiting, held]);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
@@ -280,13 +282,17 @@ function useDesktopWindow(
   useEffect(
     () =>
       bridge?.onCommand((command) =>
-        runCommand(command, view.current, {
-          request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
-          go: (next) => latest.current.go(next),
-          reveal: (path) => bridge.reveal(path),
-          open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
-          fail: (message) => latest.current.fail(message),
-        }),
+        runCommand(
+          command,
+          { ...view.current, allowHeld: allowHeld() },
+          {
+            request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
+            go: (next) => latest.current.go(next),
+            reveal: (path) => bridge.reveal(path),
+            open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
+            fail: (message) => latest.current.fail(message),
+          },
+        ),
       ),
     [],
   );

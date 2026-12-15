@@ -14,11 +14,14 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import {
   type ApprovalButton,
+  allowHeld,
   answeredMark,
   answeredText,
   approvalButtons,
   approvalKey,
   type ButtonAnswer,
+  holdAllow,
+  isAllowKey,
   keysHint,
   listKey,
   riskLine,
@@ -109,7 +112,8 @@ export function ApprovalCard({
       // Sent from here, the card has nothing more to say until the engine's frame comes: the keys go on untouched.
       if (sentFor.current === decisionId) return;
       const answer = approvalKey(e, block, open);
-      if (!answer) return;
+      // Another card's open form holds Allow Once back (holdAllow).
+      if (!answer || (answer === 'yes' && allowHeld())) return;
       // Taken here, in the capture phase, the key never reaches the list's own keydown as well.
       e.preventDefault();
       e.stopPropagation();
@@ -118,6 +122,22 @@ export function ApprovalCard({
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
   }, [autoFocus, waiting, open, block, decisionId, send]);
+
+  // With a form open, Cmd/Ctrl+Enter is taken whether or not this card owns the window's keys, and until the engine
+  // answers: a key the page leaves alone reaches the app's menu, whose Allow Once would run the command as asked.
+  const holding = waiting && open !== undefined;
+  useEffect(() => {
+    if (!holding) return;
+    const release = holdAllow();
+    const take = (e: KeyboardEvent) => {
+      if (isAllowKey(e)) e.preventDefault();
+    };
+    addEventListener('keydown', take, true);
+    return () => {
+      removeEventListener('keydown', take, true);
+      release();
+    };
+  }, [holding]);
 
   /**
    * Hears the fold finish: when it ends, and when it is cut short (Reduce Motion turned on mid-fold, or the card

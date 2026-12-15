@@ -108,14 +108,16 @@ export function pagePath(url: string): string | undefined {
 /** What a page said about its window (DesktopBridge.state), or undefined when it isn't that shape. */
 export function asWindowState(value: unknown): WindowState | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { sessionId, cwd, canStop, approvalWaiting } = value as Record<string, unknown>;
+  const { sessionId, cwd, canStop, approvalWaiting, allowHeld } = value as Record<string, unknown>;
   if (typeof canStop !== 'boolean' || typeof approvalWaiting !== 'boolean') return undefined;
   if (!optionalString(sessionId) || !optionalString(cwd)) return undefined;
+  if (allowHeld !== undefined && typeof allowHeld !== 'boolean') return undefined;
   return {
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(cwd === undefined ? {} : { cwd }),
     canStop,
     approvalWaiting,
+    ...(allowHeld === undefined ? {} : { allowHeld }),
   };
 }
 
