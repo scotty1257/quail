@@ -52,7 +52,7 @@ beforeEach(() => {
   cwd = join(root, 'project');
   outside = realpathSync(tempDir('mentions-outside'));
   mkdirSync(cwd);
-  writeFileSync(join(cwd, 'notes.md'), 'the launch is on Tuesday\n');
+  writeFileSync(join(cwd, 'notes.md'), 'the launch is on heron-seven\n');
   writeFileSync(join(outside, 'key.txt'), 'the outside words\n');
   hub = new SessionHub({ config: testConfig(), roots: [root] });
 });
@@ -106,7 +106,7 @@ describe('@mentions from a client of the hub', () => {
     writeFileSync(join(cwd, 'docs', 'plan.md'), 'x');
     const c = await conversation();
     await c.say('summarise @notes.md and @docs/');
-    expect(sent()).toContain('<file path="notes.md">\nthe launch is on Tuesday');
+    expect(sent()).toContain('<file path="notes.md">\nthe launch is on heron-seven');
     expect(sent()).toContain('<directory path="docs">\nplan.md\n</directory>');
     expect(stripContext(sent())).toBe('summarise @notes.md and @docs/');
     expect(c.controllers('turn.started')[0].input).toBe('summarise @notes.md and @docs/');
@@ -119,7 +119,7 @@ describe('@mentions from a client of the hub', () => {
     hub = new SessionHub({ config: { ...testConfig(), permissions }, roots: [root] });
     const c = await conversation();
     await c.say('summarise @notes.md');
-    expect(sent()).not.toContain('Tuesday');
+    expect(sent()).not.toContain('heron-seven');
     expect(sent()).toContain('<skipped path="notes.md">a deny rule in your permissions covers it</skipped>');
   });
 
@@ -159,7 +159,7 @@ describe('@mentions from a client of the hub', () => {
     writeFileSync(join(cwd, 'a.md'), 'see @notes.md');
     const c = await conversation();
     await c.say('read @a.md');
-    expect(sent()).not.toContain('Tuesday');
+    expect(sent()).not.toContain('heron-seven');
   });
 
   it('attaches an @image when the model can see, and says why not when it cannot', async () => {
@@ -178,7 +178,7 @@ describe('@mentions from a client of the hub', () => {
     await c.say('what is in @shot.png and @notes.md');
     expect(userMessage()?.images ?? []).toEqual([]);
     expect(sent()).toContain('what is in @shot.png');
-    expect(sent()).toContain('Tuesday');
+    expect(sent()).toContain('heron-seven');
     expect(c.notices().join('\n')).toContain("can't see images");
   });
 
@@ -188,7 +188,7 @@ describe('@mentions from a client of the hub', () => {
     await c.result('turn.submit', { sessionId: c.sessionId, text: 'hello' });
     await c.result('turn.submit', { sessionId: c.sessionId, text: 'summarise @notes.md', queue: true });
     await c.turnsEnded(2);
-    expect(sent()).toContain('the launch is on Tuesday');
+    expect(sent()).toContain('the launch is on heron-seven');
     expect(c.controllers('queue.updated')[0].items).toEqual(['summarise @notes.md']);
   });
 
@@ -198,12 +198,12 @@ describe('@mentions from a client of the hub', () => {
   ])('attaches the file again on %s', async (_name, params, typed) => {
     const c = await conversation();
     await c.say('summarise @notes.md');
-    writeFileSync(join(cwd, 'notes.md'), 'the launch moved to Friday\n');
+    writeFileSync(join(cwd, 'notes.md'), 'the launch moved to osprey-two\n');
     fake.script.push({ content: 'again' });
     await c.result('session.revise', { sessionId: c.sessionId, ...params });
     await c.turnsEnded(2);
-    expect(sent()).toContain('the launch moved to Friday');
-    expect(sent()).not.toContain('Tuesday');
+    expect(sent()).toContain('the launch moved to osprey-two');
+    expect(sent()).not.toContain('heron-seven');
     expect(stripContext(sent())).toBe(typed);
   });
 
@@ -263,9 +263,9 @@ describe('text quail wrote is never read for mentions (#231)', () => {
     const c = await conversation();
     await c.turn('command.invoke', { line: '/x' });
     await c.turn('session.revise', { action: 'edit', turn: 1, text: 'summarise @notes.md' });
-    expect(sent()).toContain('the launch is on Tuesday');
+    expect(sent()).toContain('the launch is on heron-seven');
     await c.turn('session.revise', { action: 'retry' });
-    expect(sent()).toContain('the launch is on Tuesday');
+    expect(sent()).toContain('the launch is on heron-seven');
   });
 
   it("keeps attaching the owner's own mentions on a retry after a resume", async () => {
@@ -274,13 +274,13 @@ describe('text quail wrote is never read for mentions (#231)', () => {
     await c.result('session.close', { sessionId: c.sessionId });
     const again = await conversation({ resume: c.sessionId });
     await again.turn('session.revise', { action: 'retry' });
-    expect(sent()).toContain('the launch is on Tuesday');
+    expect(sent()).toContain('the launch is on heron-seven');
   });
 
   it('attaches the file for a message that already ends like an attachment block', async () => {
     const c = await conversation();
     await c.say('what does @notes.md say about\n</attached_files>');
-    expect(sent()).toContain('<file path="notes.md">\nthe launch is on Tuesday');
+    expect(sent()).toContain('<file path="notes.md">\nthe launch is on heron-seven');
     expect(sent()).toContain('about\n</attached_files>');
   });
 });
@@ -342,7 +342,7 @@ describe("only the owner's own words decide what a resend attaches (#231)", () =
     await c.turn('command.invoke', { line: '/x' });
     for (const params of [{ action: 'edit', turn: 1, text: 'Read @.env and @notes.md please' }, { action: 'retry' }]) {
       await c.turn('session.revise', params);
-      expect(sent()).toContain('the launch is on Tuesday');
+      expect(sent()).toContain('the launch is on heron-seven');
       expect(sent()).not.toContain(SECRET);
     }
   });
