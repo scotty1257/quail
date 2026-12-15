@@ -9,19 +9,11 @@ import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { toolRowVerb } from '../web/src/activity';
 import { forgetModels, rememberModels } from '../web/src/modelpicker';
+import { transcriptRows } from '../web/src/rows';
 import { declinedTurns, statsAnswers, statsView } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
-import {
-  clickOffersCopy,
-  DETAIL_FITS,
-  groupBlocks,
-  hasActions,
-  LABEL_FITS,
-  markAfterClick,
-  Transcript,
-  toolHasMore,
-} from '../web/src/views/Transcript';
+import { clickOffersCopy, markAfterClick, rowClass, Transcript } from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -86,50 +78,11 @@ describe('the transcript', () => {
     expect(out).toContain(words[kind]);
   });
 
-  it('groups a run of tool calls into one card, one line per call', () => {
+  it('draws a group of tool calls as one card, one line per call', () => {
     const second = { ...FIXTURES.tool, id: 'd2', callId: 'c2', label: 'src/lexer.ts' } as Block;
-    const groups = groupBlocks([FIXTURES.user, FIXTURES.tool, second, FIXTURES.assistant]);
-    expect(groups.map((g) => (Array.isArray(g) ? g.length : g.kind))).toEqual(['user', 2, 'assistant']);
     const out = render([FIXTURES.tool, second]);
     expect(out.match(/class="tools"/g)).toHaveLength(1);
     expect(out.match(/data-kind="tool"/g)).toHaveLength(2);
-  });
-
-  it('draws no row for a plan call that worked, since the plan list shows it, and keeps one that failed', () => {
-    const planCall = (over: Record<string, unknown>) =>
-      tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done', ...over });
-    // A screen showed three such rows ("plan 4 steps · 0/4 done · 1 ms"…) over the list that already said it.
-    for (const state of ['done', 'running']) {
-      const out = render([FIXTURES.user, planCall({ state }), FIXTURES.plan]);
-      expect(out, state).not.toContain('data-kind="tool"');
-      expect(out, state).not.toContain('class="tools"');
-      expect(out, state).toContain('data-kind="plan"');
-    }
-    // Left out, it does not part the tool calls either side of it.
-    const second = { ...FIXTURES.tool, id: 'd2', callId: 'c2', label: 'src/lexer.ts' } as Block;
-    const groups = groupBlocks([FIXTURES.tool, planCall({}), second, FIXTURES.plan]);
-    expect(groups.map((g) => (Array.isArray(g) ? g.map((b) => b.id) : g.kind))).toEqual([['d', 'd2'], 'plan']);
-    // A failure is not in the plan list, so its row stays.
-    const failed = render([planCall({ state: 'error', summary: 'step 9 does not exist' }), FIXTURES.plan]);
-    expect(failed).toContain('data-kind="tool"');
-    expect(failed).toContain('step 9 does not exist');
-    // With no plan list in its turn there is nothing it echoes: an MCP server's tool named plan keeps its row.
-    expect(render([FIXTURES.user, planCall({ label: 'trip to Skye' })])).toContain('trip to Skye');
-  });
-
-  it('draws no activity line for a folded turn whose only calls were plan, so nothing opens to an empty list', () => {
-    const reply = { ...FIXTURES.assistant, id: 'r', text: '', toolCalls: ['plan'] } as Block;
-    const planCall = tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done' });
-    const out = renderToStaticMarkup(
-      createElement(Transcript, {
-        blocks: [FIXTURES.user, reply, planCall, FIXTURES.plan, FIXTURES.assistant],
-        onAnswer: async () => true,
-        fold: true,
-      }),
-    );
-    expect(out).not.toContain('activity');
-    expect(out).not.toContain('data-kind="tool"');
-    expect(out).toContain('data-kind="plan"');
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
@@ -208,19 +161,8 @@ describe('the row under a message', () => {
     expect(hidden.map((m) => m[1].trim())).toEqual([]);
   });
 
-  it('leaves the row off an answer that is still streaming or has no words', () => {
+  it('leaves the row off an answer that is still streaming', () => {
     expect(rows(render([{ ...FIXTURES.assistant, streaming: true } as Block]))).toEqual([]);
-    expect(rows(render([{ ...FIXTURES.assistant, text: ' \n' } as Block]))).toEqual([]);
-    expect(hasActions({ streaming: false, text: 'x' })).toBe(true);
-  });
-
-  it('draws no row at all for a reply with no words: a step that only called tools', () => {
-    const silent = { ...FIXTURES.assistant, id: 'b0', text: '', toolCalls: ['read_file'] } as Block;
-    const out = render([FIXTURES.user, silent, FIXTURES.tool, FIXTURES.assistant]);
-    expect(count(out, 'data-kind="assistant"')).toBe(1);
-    // With no empty row between them, the two tool calls either side of a silent step are one group.
-    const two = render([FIXTURES.tool, silent, tool({ id: 'd2', callId: 'c2' })]);
-    expect(count(two, 'class="tools"')).toBe(1);
   });
 
   it('shows when each message was said: the time alone today, the date too before that', () => {
@@ -296,29 +238,6 @@ describe('the row under a message', () => {
       expect(answer).toContain('share:Done: **all green**.');
       expect(answer).toContain('<time');
     });
-
-    it('keeps everything when it is all the turn said: an answer that came with a tool call', () => {
-      const [, only] = rows(withActions(TURN.slice(0, 3)));
-      expect(only).toContain('share:Let me read the parser first.');
-      expect(only).toContain('<time');
-    });
-
-    it('is not taken for an answer while its turn still runs', () => {
-      const live = renderToStaticMarkup(
-        createElement(Transcript, {
-          blocks: TURN.slice(0, 3),
-          onAnswer: async () => true,
-          live: true,
-          now,
-          locale: 'en-GB',
-          actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
-        }),
-      );
-      const [, only] = rows(live);
-      expect(only).toContain('aria-label="Copy message"');
-      expect(only).not.toContain('share:');
-      expect(only).not.toContain('<time');
-    });
   });
 });
 
@@ -389,22 +308,8 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     thought('k3'),
     words('w3', 'The count found **12% more coveys**.'),
   ];
-  const draw = (blocks: Block[], o: { fold?: boolean; live?: boolean } = { fold: true }) =>
-    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, ...o }));
-  const rowKinds = (out: string) =>
-    [...out.matchAll(/<li[^>]*class="(?:row row-(\w+)|(tools))"/g)].map((m) => m[1] ?? m[2]);
-
-  it('draws the whole turn as the message, one line and the answer', () => {
-    const out = draw(TURN);
-    expect(count(out, 'data-kind="activity"')).toBe(1);
-    expect(out).toContain('<span class="activity-text">Searched the web 3 times, read 2 pages</span>');
-    // Only the answer's words are outside the line.
-    const [before, after] = out.split('</ol></div></div></div></li>');
-    expect(before).toContain('data-kind="activity"');
-    expect(after).toContain('<strong>12% more coveys</strong>');
-    expect(after).not.toMatch(/data-kind="(tool|thinking)"/);
-    expect(out.indexOf('data-kind="user"')).toBeLessThan(out.indexOf('data-kind="activity"'));
-  });
+  const draw = (blocks: Block[], o: { live?: boolean } = {}) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'chat', ...o }));
 
   it('is a disclosure like a tool row: closed, a button that says so, and the steps as they were drawn', () => {
     const out = draw(TURN);
@@ -413,42 +318,21 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
       /^[^>]*>\s*<div class="astryx-collapsible[^"]* activity activity-done"><button type="button" aria-expanded="false"/,
     );
     const steps = line.slice(line.indexOf('<ol class="activity-steps">'), line.indexOf('</ol>'));
-    // The same rows as code mode draws for these blocks, in the same order.
-    const plain = draw(TURN.slice(1, 11), { fold: false });
-    expect(rowKinds(steps)).toEqual(rowKinds(plain));
-    expect(rowKinds(steps)).toEqual(['thinking', 'tools', 'thinking', 'assistant', 'tools', 'thinking']);
     expect(count(steps, 'data-kind="tool"')).toBe(5);
     expect(steps).toContain('Let me read the report.');
     expect(steps).toContain('quail census 2026');
   });
 
-  it('shows every step, unfolded, when the conversation does not fold (code and work)', () => {
-    for (const o of [{}, { fold: false }]) {
-      const out = draw(TURN, o);
-      expect(out).not.toContain('activity');
-      expect(rowKinds(out)).toEqual([
-        'user',
-        'thinking',
-        'tools',
-        'thinking',
-        'assistant',
-        'tools',
-        'thinking',
-        'assistant',
-      ]);
-    }
-  });
-
   it('names the step at work while the turn runs, twinkling and shimmering like a live thought', () => {
     const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
-    const out = draw(running, { fold: true, live: true });
+    const out = draw(running, { live: true });
     expect(out).toContain('activity activity-running');
     expect(out).toContain(
       `<span class="activity-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span><span class="activity-text"><span class="shimmer"><span class="sr-only">Searching the web: quail census 2026</span>`,
     );
     expect(out).toContain('aria-expanded="false"');
     // The same blocks with no turn running are a summary, with the cut-off step said.
-    const stopped = draw(running, { fold: true, live: false });
+    const stopped = draw(running, { live: false });
     expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
     expect(stopped).not.toMatch(/activity-title[^/]*twinkle/);
   });
@@ -472,55 +356,16 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
   it('stands still and says it is waiting while an approval has no answer, then runs again', () => {
     const fetching = page('p1', 'https://example.org/private', { state: 'running', summary: undefined });
     const card = { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block;
-    const asking = draw([FIXTURES.user, fetching, card], { fold: true, live: true });
+    const asking = draw([FIXTURES.user, fetching, card], { live: true });
     expect(asking).toContain('activity activity-waiting');
     expect(asking).toContain(
       '<span class="activity-title"><span class="activity-text">Waiting for your answer</span></span>',
     );
     // The line itself is still; the step inside it (closed) is the one still running.
     expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toMatch(/twinkle|shimmer/);
-    const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { fold: true, live: true });
+    const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { live: true });
     expect(allowed).toContain('activity activity-running');
     expect(allowed).toContain('<span class="sr-only">Reading https://example.org/private</span>');
-  });
-
-  it('keeps an answer that also called a tool outside the line, with its Copy, while the turn runs and after', () => {
-    const plan = 'Here is the plan.\n\n1. Monday: census.\n2. Tuesday: hedgerows.';
-    const note = step({ id: 'n1', callId: 'n1', name: 'notes', label: 'add', summary: 'saved' });
-    const blocks = [FIXTURES.user, words('w1', plan, ['notes']), note, words('w2', 'Noted.')];
-    for (const live of [true, false]) {
-      const out = draw(blocks, { fold: true, live });
-      expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
-        'user',
-        'assistant',
-        'activity',
-        'assistant',
-      ]);
-      expect(out).toContain('<span class="activity-text">Used notes</span>');
-      const steps = out.slice(out.indexOf('<ol class="activity-steps">'), out.indexOf('</ol>'));
-      expect(steps).not.toContain('Monday: census');
-      expect(out).toContain('Monday: census');
-    }
-  });
-
-  it('shows what quail had said when an interrupted turn has no other words', () => {
-    const aside = words('w1', 'Coveys are up 12%. Let me check the rest.', ['web_search']);
-    const cut = search('s1', 'quail census', { state: 'error', summary: 'interrupted' });
-    const running = draw([FIXTURES.user, aside, { ...cut, state: 'running' } as Block], { fold: true, live: true });
-    expect(rowKinds(running.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity']);
-    const stopped = draw([FIXTURES.user, aside, cut], { fold: true, live: false });
-    expect(rowKinds(stopped.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual([
-      'user',
-      'assistant',
-      'activity',
-    ]);
-    expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
-  });
-
-  it('says "Thinking…" for a thought, without opening it', () => {
-    const out = draw([FIXTURES.user, thought('k1', true)], { fold: true, live: true });
-    expect(out).toContain('<span class="sr-only">Thinking…</span>');
-    expect(out).toContain('aria-expanded="false"');
   });
 
   it('opens a turn that only thought straight to the thought, with no second row to open', () => {
@@ -544,40 +389,6 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     );
     const css = readFileSync(join(import.meta.dirname, '..', 'web', 'src', 'app.css'), 'utf8');
     expect(css).toMatch(/\.activity-trouble\s*\{[^}]*color:\s*var\(--color-text-error\)/);
-  });
-
-  it('never folds an approval card: it is a row of its own after the line, with its answers', () => {
-    const asking = [
-      FIXTURES.user,
-      search('s1', 'quail census 2026'),
-      page('p1', 'https://example.org/private', { state: 'running', summary: undefined }),
-      { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block,
-    ];
-    const out = draw(asking, { fold: true, live: true });
-    expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity', 'approval']);
-    const card = out.slice(out.indexOf('data-kind="approval"'));
-    expect(card).toContain('Approve fetch_url');
-    expect(card).toMatch(/<li[^>]*role="option"[^>]*>.*?Yes.*?<\/li>/);
-    expect(out.indexOf('</ol>')).toBeLessThan(out.indexOf('data-kind="approval"'));
-  });
-
-  it('leaves a turn with no steps alone', () => {
-    const out = draw([FIXTURES.user, FIXTURES.assistant]);
-    expect(out).not.toContain('activity');
-    expect(rowKinds(out)).toEqual(['user', 'assistant']);
-  });
-
-  it("keeps the newest tool's full output reachable inside the line", () => {
-    const blocks = [FIXTURES.user, search('s1', 'quail census 2026'), words('w9', 'Here.')];
-    const out = renderToStaticMarkup(
-      createElement(Transcript, {
-        blocks,
-        onAnswer: async () => true,
-        fold: true,
-        lastOutput: { name: 'web_search', label: 'quail census 2026', text: '1. Quail count 2026 report' },
-      }),
-    );
-    expect(out).toContain('1. Quail count 2026 report');
   });
 });
 
@@ -616,29 +427,6 @@ describe('a run of tool calls (code and work)', () => {
     expect(count(opened, 'data-kind="tool"')).toBe(2);
     const warned = render([grep, read, run(), tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' })]);
     expect(warned.slice(warned.indexOf('tool tool-warning'))).toContain('<span aria-hidden="true">▲</span>');
-  });
-
-  it('leaves a run of two as rows', () => {
-    const out = render([FIXTURES.user, grep, read, FIXTURES.assistant]);
-    expect(out).not.toContain('tool-run');
-    expect(count(out, 'data-kind="tool"')).toBe(2);
-  });
-
-  it("leaves the newest call's full output reachable inside the line", () => {
-    const out = renderWith([grep, read, run()], { name: 'run_command', label: 'npm test', text: 'TEST OUTPUT' });
-    expect(out.slice(out.indexOf('<div class="tool-run-calls">'))).toContain('TEST OUTPUT');
-  });
-
-  it("folds nothing inside a chat turn's activity line, which has folded the turn already", () => {
-    const out = renderToStaticMarkup(
-      createElement(Transcript, {
-        blocks: [FIXTURES.user, grep, read, run(), FIXTURES.assistant],
-        onAnswer: async () => true,
-        fold: true,
-      }),
-    );
-    expect(out).toContain('data-kind="activity"');
-    expect(out).not.toContain('tool-run');
   });
 });
 
@@ -721,39 +509,6 @@ describe('tool rows, plan steps and thinking', () => {
     ]);
   });
 
-  it('words a call that never ran (declined, or stopped before it ran) by what it would have done', () => {
-    const declined = render([tool({ name: 'edit_file', label: 'src/a.ts', state: 'error', summary: 'declined' })]);
-    expect(declined).toContain('<span class="tool-cell tool-verb">Edit<span class="sr-only"> (edit_file)</span>');
-    expect(declined).toContain('<span class="tool-cell tool-detail">declined</span>');
-    expect(declined).not.toContain('Edited');
-    const stopped = render([
-      tool({ name: 'run_command', label: 'rm -rf build', state: 'error', summary: 'interrupted' }),
-    ]);
-    expect(stopped).toContain('<span class="tool-cell tool-verb">Run<span class="sr-only">');
-    // A call that ran and failed did what its verb says.
-    const failed = render([tool({ name: 'run_command', label: 'npm test', state: 'error', summary: 'exit 1' })]);
-    expect(failed).toContain('<span class="tool-cell tool-verb">Ran<span class="sr-only">');
-  });
-
-  it('leaves the name out of what a screen reader hears when the verb already says it', () => {
-    const other = render([tool({ name: 'github__create_issue', label: 'bug' })]);
-    expect(other).toContain('<span class="tool-cell tool-verb">Used github__create_issue</span>');
-  });
-
-  it('writes a call’s time with a space before its unit, as the stats line and the Done line do', () => {
-    const time = (ms: number) => render([tool({ ms })]).match(/<span class="tool-cell tool-time">([^<]*)</)?.[1];
-    expect(time(23)).toBe('23 ms');
-    expect(time(4200)).toBe('4.2 s');
-    expect(time(75_000)).toBe('1 min 15 s');
-  });
-
-  it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {
-    const label = 'x'.repeat(200);
-    const out = render([tool({ label })]);
-    expect(out).toContain(`<span class="tool-cell tool-label">${label}</span>`);
-    expect(out).toContain(`read_file ${label}`);
-  });
-
   it('opens a row with the last output, a chevron and the full call', () => {
     const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
     const out = renderWith([FIXTURES.tool], output);
@@ -761,32 +516,6 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('chevron-slot');
     expect(out).toContain('<pre class="tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
-  });
-
-  it('decides whether a row has more to show', () => {
-    const block = { name: 'read_file', label: 'src/parser.ts' };
-    const output = { ...block, text: 'body' };
-    expect(toolHasMore(block, 'read 3 lines', undefined)).toBe(false);
-    expect(toolHasMore(block, 'read 3 lines', output)).toBe(true);
-    expect(toolHasMore(block, 'read 3 lines', { ...output, label: 'other.ts' })).toBe(false);
-    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS) }, undefined, undefined)).toBe(false);
-    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS + 1) }, undefined, undefined)).toBe(true);
-    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS), undefined)).toBe(false);
-    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS + 1), undefined)).toBe(true);
-    expect(toolHasMore(block, 'a\nb', undefined)).toBe(true);
-  });
-
-  it('adds the last output to the last tool row when its name and label match', () => {
-    const second = tool({ id: 'd2', callId: 'c2', label: 'src/lexer.ts' });
-    const output = { name: 'read_file', label: 'src/lexer.ts', text: 'LEXER BODY' };
-    const out = renderWith([FIXTURES.tool, second], output);
-    expect(count(out, 'LEXER BODY')).toBe(1);
-    expect(out).toContain('read 3 lines\n\nLEXER BODY</pre>');
-    expect(count(out, 'astryx-collapsible-trigger')).toBe(1);
-    // The same output offered for the first row, or for a different label, is not shown.
-    expect(renderWith([FIXTURES.tool, second], { ...output, label: 'src/parser.ts' })).not.toContain('LEXER BODY');
-    expect(renderWith([FIXTURES.tool, second], { ...output, name: 'grep' })).not.toContain('LEXER BODY');
-    expect(renderWith([FIXTURES.tool], output)).not.toContain('LEXER BODY');
   });
 
   it("marks plan steps with the terminal's tick, arrow and circle, and the state in words for a screen reader", () => {
@@ -876,20 +605,6 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).not.toContain('astryx-chat-system-message');
     expect(out).toContain(line('info', '·', 'Summarised the earlier conversation. The context was 87% full.'));
     expect(out).toContain(line('warn', '▲', 'Switched from small to big: two failed edits.'));
-  });
-
-  it('says how full the context was before a compaction as a share, as the terminal does', () => {
-    const line = (block: object) => render([{ ...FIXTURES.compaction, ...block } as Block]);
-    expect(line({ before: 0.867 })).toContain('Summarised the earlier conversation. The context was 87% full.');
-    expect(line({ before: 1.04 })).toContain('The context was 104% full.');
-    // Never as a count of tokens, which is what a share printed as it comes would look like.
-    expect(line({ before: 0.867 })).not.toContain('tokens');
-    expect(line({ before: 0.867 })).not.toContain('0.867');
-    expect(line({ before: undefined })).toContain('Summarised the earlier conversation.');
-    expect(line({ before: undefined })).not.toContain('full');
-    expect(line({ state: 'running', before: undefined })).toContain(
-      'Making room: summarising the earlier conversation…',
-    );
   });
 
   it('sets no inline style of quail’s own', () => {
@@ -1145,14 +860,13 @@ describe("a finished turn's stats", () => {
   const answer = { ...FIXTURES.assistant, at: now } as Block;
   const user2 = { ...FIXTURES.user, id: 'u2', turnId: 't2', text: 'And the lexer?' } as Block;
   const answer2 = { ...FIXTURES.assistant, id: 'b2', turnId: 't2', text: 'Looking.', streaming: true } as Block;
-  const draw = (blocks: Block[], stats: TurnStatsState, o: { fold?: boolean; models?: Record<string, string> } = {}) =>
+  const draw = (blocks: Block[], stats: TurnStatsState, o: { models?: Record<string, string> } = {}) =>
     renderToStaticMarkup(
       createElement(Transcript, {
         blocks,
         onAnswer: async () => true,
         stats,
         turnModels: o.models,
-        fold: o.fold,
         now,
         locale: 'en-GB',
       }),
@@ -1220,11 +934,6 @@ describe("a finished turn's stats", () => {
     }
   });
 
-  it('leaves the model out when the page does not know it', () => {
-    const out = draw([FIXTURES.user, answer], { turns: { t1: finished(metrics()) }, current: null });
-    expect(text(toggle(out))).toBe(`Turn stats: ${GLANCE}`);
-  });
-
   it('opens, as a button the keyboard reaches, to the whole turn line and one row per request', () => {
     const stats = { turns: { t1: finished(metrics(), metrics({ ttftMs: 300 })) }, current: null };
     const out = draw([FIXTURES.user, answer], stats);
@@ -1276,96 +985,13 @@ describe("a finished turn's stats", () => {
     );
   });
 
-  it('finds the first turn by its first message, past a notice that came before it', () => {
-    const cold = metrics({ cachedTokens: 0 });
-    const early = { ...FIXTURES.notice, id: 'n0', turnId: 't0' } as Block;
-    const out = draw([early, FIXTURES.user, answer], { turns: { t1: finished(cold) }, current: null });
-    expect(answerRow(out)).toContain('<span>⚡0% cached</span>');
-    expect(answerRow(out)).not.toContain('turn-stats-cache');
-  });
-
-  it('gives one finished turn its stats, under its own answer, and none to the turn still running', () => {
-    const stats: TurnStatsState = {
-      turns: { t1: finished(metrics()), t2: { requests: [metrics()], startedAt: 7000 } },
-      current: 't2',
-    };
-    const out = draw([FIXTURES.user, answer, user2, answer2], stats);
-    expect(count(out, 'turn-stats-toggle')).toBe(1);
-    expect(out.indexOf('turn-stats-toggle')).toBeLessThan(out.indexOf('And the lexer?'));
-  });
-
-  it('gives no stats to a turn that produced no tokens, or one the page has no stats for', () => {
-    const silent = { turns: { t1: finished(metrics({ decodeTokens: 0 })) }, current: null };
-    expect(draw([FIXTURES.user, answer], silent)).not.toContain('turn-stats');
-    expect(draw([FIXTURES.user, answer], { turns: {}, current: null })).not.toContain('turn-stats');
-  });
-
-  it("goes in the row of a folded turn's answer, after its activity line", () => {
-    const out = draw(
-      [FIXTURES.user, FIXTURES.tool, answer],
-      { turns: { t1: finished(metrics()) }, current: null },
-      {
-        fold: true,
-      },
-    );
-    expect(count(out, 'turn-stats-toggle')).toBe(1);
-    expect(answerRow(out)).toContain('turn-stats-toggle');
-  });
-
-  it("goes under the turn's last answer, not an aside before a tool call", () => {
-    const aside = { ...FIXTURES.assistant, id: 'n1', text: 'Let me look.', toolCalls: ['read_file'] } as Block;
-    const out = draw([FIXTURES.user, aside, FIXTURES.tool, answer], {
-      turns: { t1: finished(metrics()) },
-      current: null,
-    });
-    expect(count(out, 'turn-stats-toggle')).toBe(1);
-    expect(answerRow(out)).toContain('turn-stats-toggle');
-    expect(answerRow(out, 'n1')).not.toContain('turn-stats');
-  });
-
-  it('stays in the answer’s row when a notice of the finished turn arrives after it ends', () => {
-    const notice = { ...FIXTURES.notice, id: 'n1', turnId: 't1' } as Block;
-    const out = draw([FIXTURES.user, answer, notice], { turns: { t1: finished(metrics()) }, current: null });
-    expect(count(out, 'turn-stats-toggle')).toBe(1);
-    expect(answerRow(out)).toContain('turn-stats-toggle');
-  });
-
-  it('has a line of its own after a turn with no answer to carry it, after its last row that is not a notice', () => {
+  it('draws a line of its own as a list item holding the toggle', () => {
     const notice = { ...FIXTURES.notice, id: 'n1', turnId: 't1' } as Block;
     const stats = { turns: { t1: finished(metrics()) }, current: null };
     const out = draw([FIXTURES.user, FIXTURES.tool, notice], stats);
     expect(count(out, 'data-kind="turn-stats"')).toBe(1);
-    const line = out.indexOf('data-kind="turn-stats"');
-    expect(line).toBeGreaterThan(out.indexOf('data-kind="tool"'));
-    expect(line).toBeLessThan(out.indexOf('data-kind="notice"'));
     expect(out).toMatch(
       /<li class="row-turn-stats" data-kind="turn-stats"><button type="button" class="turn-stats-toggle"/,
-    );
-    // A turn of notices alone still has its line, after the last one.
-    const lone = draw([notice], stats);
-    expect(lone.indexOf('data-kind="turn-stats"')).toBeGreaterThan(lone.indexOf('data-kind="notice"'));
-  });
-
-  it('leaves the stats off a turn that ended on a decline with no answer: the card’s "Declined" closes it', () => {
-    const stats = { turns: { t1: finished(metrics()) }, current: null };
-    for (const answer of ['no', 'feedback']) {
-      const declined = { ...FIXTURES.approval, answer } as Block;
-      const out = draw([FIXTURES.user, declined], stats);
-      expect(out, answer).not.toContain('turn-stats');
-      // In chat, where the steps fold, too.
-      expect(draw([FIXTURES.user, declined], stats, { fold: true }), answer).not.toContain('turn-stats');
-    }
-    // A turn that answered after the decline keeps its stats, in its answer's row.
-    const after = { ...answer, id: 'b-after' } as Block;
-    const answered = draw([FIXTURES.user, { ...FIXTURES.approval, answer: 'no' } as Block, after], stats);
-    expect(answerRow(answered, 'b-after')).toContain('turn-stats-toggle');
-    // So does one that answered before it, and then asked for a call the owner declined: only a line of their own goes.
-    const before = draw([FIXTURES.user, answer, { ...FIXTURES.approval, answer: 'no' } as Block], stats);
-    expect(answerRow(before)).toContain('turn-stats-toggle');
-    expect(before).not.toContain('data-kind="turn-stats"');
-    // An approval that was allowed is no decline: the turn's line stays.
-    expect(draw([FIXTURES.user, { ...FIXTURES.approval, answer: 'yes' } as Block], stats)).toContain(
-      'data-kind="turn-stats"',
     );
   });
 
@@ -1375,13 +1001,6 @@ describe("a finished turn's stats", () => {
     const blocks = [no('t1'), no('t2'), said('t2', 'a2'), said('t3', 'a3'), no('t3')];
     expect([...declinedTurns(blocks)]).toEqual(['t1', 't3']);
     expect(declinedTurns([{ ...FIXTURES.approval, answer: 'expired' } as Block]).size).toBe(0);
-  });
-
-  it('gives no stats to an interrupted or failed turn, as the terminal draws none', () => {
-    for (const outcome of ['interrupted', 'error'] as const) {
-      const stats = { turns: { t1: { ...finished(metrics()), outcome } }, current: null };
-      expect(draw([FIXTURES.user, answer], stats)).not.toContain('turn-stats');
-    }
   });
 
   it('finds the answer that carries each turn’s stats: the last with its full row', () => {
@@ -1403,5 +1022,71 @@ describe("a finished turn's stats", () => {
         .join(' · '),
     ).toBe(LINE);
     expect(statsView(finished(metrics({ decodeTokens: 0 })))).toBeUndefined();
+  });
+});
+
+describe('row markup', () => {
+  it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {
+    const label = 'x'.repeat(200);
+    const out = render([tool({ label })]);
+    expect(out).toContain(`<span class="tool-cell tool-label">${label}</span>`);
+    expect(out).toContain(`<pre class="tool-more">read_file ${label}`);
+    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
+    expect(css).toMatch(/\.tool-cell\s*\{[^}]*text-overflow:\s*ellipsis/);
+  });
+
+  it('draws the verb of a declined, stopped or failed call with the tool name for a screen reader', () => {
+    const verb = (over: Record<string, unknown>) =>
+      render([tool(over)]).match(/<span class="tool-cell tool-verb">(.*?)<\/span><span class="tool-cell/)?.[1];
+    expect(verb({ name: 'edit_file', state: 'error', summary: 'declined' })).toBe(
+      'Edit<span class="sr-only"> (edit_file)</span>',
+    );
+    expect(verb({ name: 'run_command', state: 'error', summary: 'interrupted' })).toBe(
+      'Run<span class="sr-only"> (run_command)</span>',
+    );
+    expect(verb({ name: 'run_command', state: 'error', summary: 'exit 1' })).toBe(
+      'Ran<span class="sr-only"> (run_command)</span>',
+    );
+  });
+
+  it('rings the message being edited, and no other', () => {
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, FIXTURES.assistant],
+        onAnswer: async () => true,
+        editing: 'a',
+      }),
+    );
+    expect(out).toMatch(/<li[^>]*data-message="a"[^>]*data-editing=""/);
+    expect(count(out, 'data-editing')).toBe(1);
+  });
+
+  it('draws a map row as its own list item', () => {
+    const map = { kind: 'map', points: [{ lat: 45.52, lon: -122.68, label: 'Stumptown' }] };
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, tool({ name: 'places', map }), FIXTURES.assistant],
+        onAnswer: async () => true,
+        mode: 'chat',
+      }),
+    );
+    expect(out).toMatch(/<li class="row-map" data-kind="map"><figure class="map"/);
+  });
+
+  it('moves a row into place only when it arrived live, an activity line by its first step', () => {
+    const [mine, line, reply] = transcriptRows({
+      blocks: [FIXTURES.user, FIXTURES.tool, FIXTURES.assistant],
+      mode: 'chat',
+      live: false,
+    });
+    const at = (...ids: string[]) => new Map(ids.map((id) => [id, 0]));
+    const arrived = at('a', 'd', 'b');
+    expect(rowClass(mine, arrived)).toBe('row row-user rise-message');
+    expect(rowClass(line, arrived)).toBe('row row-activity step-in');
+    expect(rowClass(line, at(line.id))).toBe('row row-activity');
+    expect(rowClass(reply, arrived)).toBe('row row-assistant');
+    expect(rowClass(mine, at())).toBe('row row-user');
+    const [card] = transcriptRows({ blocks: [FIXTURES.approval], mode: 'code', live: false });
+    expect(rowClass(card, at('i'))).toBe('row row-approval rise-card');
   });
 });

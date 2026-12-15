@@ -5,24 +5,8 @@ import { ChevronRight } from 'lucide-react';
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
-import type { TurnStats, TurnStatsState } from '../../../src/interaction/turnstats';
-import { duration } from '../../../src/util/duration';
-import {
-  type Activity,
-  activityPhase,
-  activitySummary,
-  asideIds,
-  callPhase,
-  currentStep,
-  deedsSentence,
-  echoesPlan,
-  foldActivity,
-  foldRun,
-  thoughtWords,
-  toolRowVerb,
-  turnMaps,
-  verbHidesName,
-} from '../activity';
+import type { TurnStatsState } from '../../../src/interaction/turnstats';
+import type { TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
@@ -30,46 +14,30 @@ import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame, useReducedMotion } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
-import { declinedTurns, type StatsPart, type StatsView, statsAnswers, statsView } from '../turnfoot';
+import {
+  type ActivityRow,
+  type AnswerRow,
+  type LastOutput,
+  type LineTone,
+  type PlanRow,
+  type ThinkingRow,
+  type ToolCallRow,
+  type ToolPiece,
+  type ToolsRow,
+  type TranscriptRow,
+  transcriptRows,
+  type UserRow,
+} from '../rows';
+import type { StatsPart, StatsView } from '../turnfoot';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { SentImages } from './SentImages';
 
-type ToolBlock = Extract<Block, { kind: 'tool' }>;
-
 /** A message: the owner's own words, or one of quail's replies. */
 export type MessageBlock = Extract<Block, { kind: 'user' | 'assistant' }>;
 
-/** The newest tool result in full, as the store keeps it. The last tool row it belongs to can expand to show it. */
-export interface LastOutput {
-  name: string;
-  label: string;
-  text: string;
-}
-
 export type { Answer } from './ApprovalCard';
-
-/**
- * The transcript's rows with each run of tool calls folded into one group, as the Mac app draws them: a turn that
- * reads six files is one card of six lines, not six cards. Two blocks have nothing to draw and are left out, so they
- * neither leave an empty row nor part the tool calls either side of them:
- *
- * - a reply with no words (a step that only called tools), whose row would leave a gap under the message before it;
- * - a call of the plan tool that only echoes the plan list drawn for its turn (see echoesPlan). A folded transcript
- *   has left these out already, so here `blocks` is the whole transcript, which holds the turn's list.
- */
-export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
-  const out: (Block | ToolBlock[])[] = [];
-  for (const block of blocks) {
-    if (block.kind === 'assistant' && block.text.trim() === '') continue;
-    if (echoesPlan(block, blocks)) continue;
-    const last = out.at(-1);
-    if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
-    else out.push(block.kind === 'tool' ? [block] : block);
-  }
-  return out;
-}
 
 /** What the transcript needs to draw the row under a message; the same for every message. */
 interface MessageRow {
@@ -82,48 +50,35 @@ interface MessageRow {
   onError?: (message: string) => void;
 }
 
-/** What every row needs from the transcript, whether it is drawn at the top or inside an activity line. */
+/**
+ * What the page adds to the rows (see transcriptRows): what the owner does here and what arrived while he watched,
+ * by row id, and what an element needs to act.
+ */
 interface Drawing {
   onAnswer: SendAnswer;
   /** The conversation's working folder, which an approval card names. */
   folder?: string;
-  /** The newest tool call, which can open to its full output. */
-  lastToolId?: string;
-  lastOutput?: LastOutput;
-  /** The approval waiting for an answer, which takes focus. */
-  waiting?: string;
-  /** A turn is running, so the newest turn's activity line may be. */
-  live: boolean;
   /** The message the owner last clicked, whose Copy button is lit. */
   marked?: string;
   /** The owner's message being edited in the composer, whose bubble is ringed. */
   editing?: string;
-  /** The replies that are asides before a tool call: they get Copy and nothing else under them. */
-  asides: ReadonlySet<string>;
-  /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
-  sentImages?: ReadonlyMap<string, string[]>;
   /** The blocks that arrived while the page watched live: their rows move into place (see nextArrivals). */
   arrived: Arrivals['arrived'];
   /** Names the live watch while the page has one, so a streaming answer's words fade in (see useArrivals). */
   watch?: string;
-  /** Each turn's stats and model, for a finished turn's answer row; left out, no turn has them. */
-  stats?: TurnStatsState['turns'];
-  turnModels?: Readonly<Record<string, string>>;
-  /** The answer whose row carries each turn's stats, by turn (see statsAnswers). */
-  statsAnswers: ReadonlyMap<string, string>;
-  /** The conversation's first turn, the owner's first message's, whose cache share is not coloured (see statsView). */
-  firstTurn?: string;
-  /** The turns that ended on a decline: they have no stats line of their own (see declinedTurns). */
-  declined: ReadonlySet<string>;
   row: MessageRow;
 }
 
+/**
+ * The conversation's transcript: the rows transcriptRows works out, each drawn as its element. Nothing about which
+ * rows there are, or in what order, is decided here.
+ */
 export function Transcript({
   blocks,
   onAnswer,
   folder,
   lastOutput,
-  fold = false,
+  mode = 'code',
   live = false,
   marked: startsMarked,
   sentImages,
@@ -142,16 +97,14 @@ export function Transcript({
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
   folder?: string;
   lastOutput?: LastOutput;
-  /**
-   * Fold each turn's thoughts and tool calls into one activity line (chat and ask; see foldsActivity). Left out,
-   * every step is a row, as code and work show them.
-   */
-  fold?: boolean;
+  /** The conversation's mode: chat and ask fold each turn's steps into one activity line (see foldsActivity). */
+  mode?: string;
   /** A turn is running: the newest turn's activity line names the step at work. */
   live?: boolean;
   /** The message that starts out marked; a click sets it from then on (the tests pass one). */
   marked?: string;
-  sentImages?: Drawing['sentImages'];
+  /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
+  sentImages?: ReadonlyMap<string, string[]>;
   /** The owner's message being edited in the composer. */
   editing?: string;
   /** The conversation shown: what arrived live is told apart per conversation, whose block ids can be the same. */
@@ -167,31 +120,28 @@ export function Transcript({
   const [marked, setMarked] = useState(startsMarked);
   useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
-  const asides = asideIds(blocks, live);
+  const rows = transcriptRows({
+    blocks,
+    mode,
+    live,
+    stats: stats?.turns,
+    turnModels,
+    models: rememberedModels()?.models,
+    lastOutput,
+    sentImages,
+  });
   const drawing: Drawing = {
     onAnswer,
     folder,
-    lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
-    lastOutput,
-    waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
-    live,
     marked,
     editing,
-    asides,
-    sentImages,
     arrived: arrivals.arrived,
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
-    stats: stats?.turns,
-    turnModels,
-    statsAnswers: statsAnswers(blocks, asides),
-    // The first message's turn: a notice can come before it, on a turn of its own.
-    firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
-    declined: declinedTurns(blocks),
     row: { actionsFor, now, locale, onError },
   };
   return (
     <ol className="transcript" ref={list}>
-      <Rows rows={fold ? foldActivity(blocks, live) : blocks} drawing={drawing} top />
+      <Rows rows={rows} drawing={drawing} />
     </ol>
   );
 }
@@ -224,95 +174,111 @@ export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, wa
   return last.current.cuts;
 }
 
-/**
- * The list items for a run of rows: each tool group, each activity line and each other block.
- *
- * A tool result that found places or a route has a map (see MapView). Where every step is a row, the map is drawn
- * under its tool row. Where a turn's steps fold into an activity line, the map is a row of its own after the line
- * and so directly above the answer: the line is closed, and a map hidden in it would never be seen. `maps` is false
- * for the steps inside an opened line, so those maps are not drawn a second time. Either way turnMaps chooses: a
- * map whose places are all on another map beside it is drawn once, on the one that has more.
- */
-function Rows({
-  rows,
+/** The list items for some rows, each keyed by its row so a row that arrives later remounts none before it. */
+function Rows({ rows, drawing }: { rows: readonly TranscriptRow[]; drawing: Drawing }): ReactNode {
+  return rows.map((row) => <RowItem key={row.id} row={row} drawing={drawing} />);
+}
+
+/** The list item for one row. */
+function RowItem({ row, drawing }: { row: TranscriptRow; drawing: Drawing }): ReactNode {
+  switch (row.kind) {
+    case 'tools':
+      return <ToolGroup row={row} drawing={drawing} />;
+    case 'map':
+      return (
+        <li className="row-map" data-kind="map">
+          <MapView map={row.map} locale={drawing.row.locale} />
+        </li>
+      );
+    case 'turn-stats':
+      return (
+        <li className="row-turn-stats" data-kind="turn-stats">
+          <TurnStatsLine view={row.stats} />
+        </li>
+      );
+    default: {
+      const message = row.kind === 'user' || row.kind === 'assistant';
+      return (
+        <li
+          className={rowClass(row, drawing.arrived)}
+          data-kind={row.kind}
+          data-message={message ? row.id : undefined}
+          data-marked={row.id === drawing.marked ? '' : undefined}
+          data-editing={row.id === drawing.editing ? '' : undefined}
+        >
+          <RowBody row={row} drawing={drawing} />
+        </li>
+      );
+    }
+  }
+}
+
+/** What a row of a block draws inside its list item. */
+function RowBody({
+  row,
   drawing,
-  maps = true,
-  top = false,
 }: {
-  rows: (Block | Activity)[];
+  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'turn-stats' }>;
   drawing: Drawing;
-  maps?: boolean;
-  /**
-   * The transcript's own rows, not the steps inside an activity line: a finished turn with no answer row to carry its
-   * stats gets them on a line after it, and a run of tool calls folds into one line (foldRun). Inside an activity
-   * line, which has folded the turn already, neither.
-   */
-  top?: boolean;
 }): ReactNode {
-  const groups = groupRows(rows);
-  const anchors = top ? lineAnchors(groups) : new Set<number>();
-  // Every row is a fragment of the row and its line, so a turn that finishes adds the line without remounting the
-  // row above it: a remount would replay its arrival and close what the owner had opened.
-  return groups.map((g, i) => {
-    const turnId = turnOf(g);
-    // A turn that ended on a decline has no line of its own: the card's "Declined" is its last word. One that
-    // answered before the decline still has its stats, in that answer's row.
-    const own =
-      anchors.has(i) && !drawing.statsAnswers.has(turnId) && !drawing.declined.has(turnId)
-        ? finishedStats(drawing, turnId)
-        : undefined;
-    return (
-      <Fragment key={rowKey(g)}>
-        <RowItem g={g} drawing={drawing} maps={maps} runs={top} />
-        {own && (
-          <li className="row-turn-stats" data-kind="turn-stats">
-            <TurnStatsLine view={own} />
-          </li>
-        )}
-      </Fragment>
-    );
-  });
-}
-
-/** What a turn's stats show once it has finished; nothing while it runs, or for a turn the page has no stats for. */
-function finishedStats(drawing: Drawing, turnId: string): StatsView | undefined {
-  const stats = drawing.stats?.[turnId];
-  if (!stats || !turnFinished(stats)) return undefined;
-  return statsView(stats, drawing.turnModels?.[turnId], {
-    first: turnId === drawing.firstTurn,
-    models: rememberedModels()?.models,
-  });
-}
-
-type Row = Block | ToolBlock[] | Activity;
-
-const rowKey = (g: Row) => (Array.isArray(g) ? g[0].id : g.id);
-const turnOf = (g: Row) => (Array.isArray(g) ? (g.at(-1)?.turnId ?? '') : g.turnId);
-
-const isNotice = (g: Row) => !Array.isArray(g) && g.kind === 'notice';
-
-/**
- * The rows a turn's own stats line goes after, for a turn with no answer row to carry them: each turn's last row that
- * is not a notice. The engine can send a notice
- * after the turn has ended (what it remembered, a conversation reopened from its save), and the reducer gives it the
- * finished turn's id; anchored on the last row, the line would jump under it and its fragment would remount, closing
- * a line the owner had opened. A turn of notices alone takes its last one.
- */
-function lineAnchors(groups: readonly Row[]): Set<number> {
-  const last = new Map<string, number>();
-  groups.forEach((g, i) => {
-    const turnId = turnOf(g);
-    const held = last.get(turnId);
-    if (held === undefined || !isNotice(g) || isNotice(groups[held])) last.set(turnId, i);
-  });
-  return new Set(last.values());
+  switch (row.kind) {
+    case 'user':
+      return <UserMessage row={row} drawing={drawing} />;
+    case 'assistant':
+      return <AnswerMessage row={row} drawing={drawing} />;
+    case 'thinking':
+      return <Thinking row={row} />;
+    case 'plan':
+      return <PlanList row={row} />;
+    case 'notice':
+    case 'compaction':
+    case 'escalation':
+      return <SystemLine tone={row.tone}>{row.text}</SystemLine>;
+    case 'approval':
+      return (
+        <ApprovalCard block={row.block} onAnswer={drawing.onAnswer} autoFocus={row.focused} folder={drawing.folder} />
+      );
+    case 'activity':
+      return <ActivityLine row={row} drawing={drawing} />;
+  }
 }
 
 /**
- * A turn that ended done, so its numbers are final. As in the terminal, which draws its line only after a turn that
- * finished, a running, interrupted or failed turn has none.
+ * How a row moves into place when it arrived live: the owner's message rises from the composer, an approval rises
+ * like a card, and an activity line (a chat turn's steps) drops in like a step. An activity line arrives with its
+ * first step. Every other row, and every row that did not arrive live, just appears.
  */
-export const turnFinished = (t: TurnStats) => t.outcome === 'done';
+const ARRIVES: Partial<Record<TranscriptRow['kind'], string>> = {
+  user: 'rise-message',
+  approval: 'rise-card',
+  activity: 'step-in',
+};
+
+/** A row's classes: its kind, and how it moves into place when it arrived live (ARRIVES). */
+export function rowClass(row: TranscriptRow, arrived: Arrivals['arrived']): string {
+  const base = `row row-${row.kind}`;
+  const move = ARRIVES[row.kind];
+  const id = row.kind === 'activity' ? row.firstStep : row.id;
+  return move && arrived.has(id) ? `${base} ${move}` : base;
+}
+
+/** The maps of a piece of a tool group, drawn after it: a map is part of the answer, and a folded run is closed. */
+const pieceMaps = (maps: readonly TurnMap[], drawing: Drawing) =>
+  maps.map(({ id, map }) => <MapView key={`map-${id}`} map={map} locale={drawing.row.locale} />);
+
+/** A run of tool calls: each call's row, or a run folded into one line, each followed by the maps it found. */
+function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): ReactNode {
+  return (
+    <li className="tools">
+      {row.pieces.map((p: ToolPiece) => (
+        <Fragment key={p.kind === 'run' ? p.id : p.call.id}>
+          {p.kind === 'run' ? <ToolRun piece={p} drawing={drawing} /> : <ToolCall call={p.call} drawing={drawing} />}
+          {pieceMaps(p.maps, drawing)}
+        </Fragment>
+      ))}
+    </li>
+  );
+}
 
 /** Stats parts joined by the terminal's dots, the cache share coloured by how good it is. */
 function StatsParts({ parts }: { parts: readonly StatsPart[] }): ReactNode {
@@ -379,114 +345,6 @@ function TurnStatsLine({ view }: { view: StatsView }): ReactNode {
 }
 
 /**
- * One row of the transcript: a tool group, an activity line (with the maps it found) or another block. A tool group
- * with `runs` folds a long run into one line (foldRun); the maps of the calls it folds are drawn after that line, since
- * a map is part of the answer and the line is closed.
- */
-function RowItem({ g, drawing, maps, runs }: { g: Row; drawing: Drawing; maps: boolean; runs: boolean }): ReactNode {
-  if (Array.isArray(g)) {
-    const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
-    const mapsOf = (calls: ToolBlock[]) =>
-      calls.flatMap((b) => {
-        const map = shown.get(b.id);
-        return map ? [<MapView key={`map-${b.id}`} map={map} locale={drawing.row.locale} />] : [];
-      });
-    const pieces = runs ? foldRun(g) : g.map((call) => ({ kind: 'call' as const, call }));
-    return (
-      <li className="tools">
-        {pieces.map((p) =>
-          p.kind === 'calls' ? (
-            <Fragment key={`run-${p.calls[0].id}`}>
-              <ToolRun calls={p.calls} drawing={drawing} />
-              {mapsOf(p.calls)}
-            </Fragment>
-          ) : (
-            <Fragment key={p.call.id}>
-              <ToolCall block={p.call} drawing={drawing} />
-              {mapsOf([p.call])}
-            </Fragment>
-          ),
-        )}
-      </li>
-    );
-  }
-  const row = (
-    <li
-      className={rowClass(g, drawing.arrived)}
-      data-kind={g.kind}
-      data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
-      data-marked={g.id === drawing.marked ? '' : undefined}
-      data-editing={g.id === drawing.editing ? '' : undefined}
-    >
-      {g.kind === 'activity' ? (
-        <ActivityLine activity={g} drawing={drawing} />
-      ) : (
-        <BlockView
-          block={g}
-          onAnswer={drawing.onAnswer}
-          folder={drawing.folder}
-          focused={g.id === drawing.waiting}
-          row={drawing.row}
-          aside={drawing.asides.has(g.id)}
-          stats={drawing.statsAnswers.get(g.turnId) === g.id ? finishedStats(drawing, g.turnId) : undefined}
-          sent={drawing.sentImages?.get(g.id)}
-          watch={drawing.watch}
-          arrived={drawing.arrived.has(g.id)}
-        />
-      )}
-    </li>
-  );
-  if (g.kind !== 'activity') return row;
-  return (
-    <>
-      {row}
-      {turnMaps(g.steps).map(({ id, map }) => (
-        <li key={`map-${id}`} className="row-map" data-kind="map">
-          <MapView map={map} locale={drawing.row.locale} />
-        </li>
-      ))}
-    </>
-  );
-}
-
-/**
- * How a row moves into place when it arrived live: the owner's message rises from the composer, an approval rises
- * like a card, and an activity line (a chat turn's steps) drops in like a step. An activity line arrives with its
- * first step. Every other row, and every row that did not arrive live, just appears.
- */
-const ARRIVES: Partial<Record<Block['kind'] | 'activity', string>> = {
-  user: 'rise-message',
-  approval: 'rise-card',
-  activity: 'step-in',
-};
-
-function rowClass(g: Block | Activity, arrived: Arrivals['arrived']): string {
-  const base = `row row-${g.kind}`;
-  const move = ARRIVES[g.kind];
-  const id = g.kind === 'activity' ? g.steps[0]?.id : g.id;
-  return move && id !== undefined && arrived.has(id) ? `${base} ${move}` : base;
-}
-
-/** groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped. */
-function groupRows(rows: (Block | Activity)[]): (Block | ToolBlock[] | Activity)[] {
-  const out: (Block | ToolBlock[] | Activity)[] = [];
-  let run: Block[] = [];
-  const flush = () => {
-    out.push(...groupBlocks(run));
-    run = [];
-  };
-  for (const row of rows) {
-    if (row.kind !== 'activity') run.push(row);
-    else {
-      flush();
-      out.push(row);
-    }
-  }
-  flush();
-  return out;
-}
-
-/**
  * A running activity line's words, as a live thought draws its own: the twinkling star, then the step at work with
  * a bright band sweeping across it. Split out so only a running line listens to the page clock.
  */
@@ -502,9 +360,9 @@ function LiveActivity({ text }: { text: string }): ReactNode {
   );
 }
 
-/** A done line's words: what the steps did, then what failed (as an error), then what the owner declined or stopped. */
-function ActivitySummary({ steps }: { steps: Activity['steps'] }): ReactNode {
-  const { text, failed, unrun } = activitySummary(steps);
+/** A closed line's words: what the steps did, then what failed (as an error), then what the owner declined or stopped. */
+function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
+  const { text, failed, unrun } = title;
   return (
     <span className="activity-text">
       {text}
@@ -517,48 +375,31 @@ function ActivitySummary({ steps }: { steps: Activity['steps'] }): ReactNode {
 }
 
 /**
- * One turn's steps as a single line (chat and ask). While the turn runs it names the step at work; while an approval
- * waits it stands still and says so, since then it is the owner who is deciding; once the answer arrives it is a
- * summary of what was done, with anything that failed in the error colour. It is a disclosure like a tool row,
- * closed until the owner opens it, and opened it shows the steps as the transcript draws them unfolded (a lone
- * thought as its text).
+ * One turn's steps as a single line (chat and ask), a disclosure like a tool row, closed until the owner opens it.
+ * While it runs, its words twinkle and shimmer as a live thought's do; opened, it shows the steps as the transcript
+ * draws them unfolded (a lone thought as its text).
  */
-function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Drawing }): ReactNode {
-  const phase = activityPhase(activity, drawing.live);
-  const title =
-    phase === 'running' ? (
-      <LiveActivity text={currentStep(activity.steps)} />
-    ) : phase === 'waiting' ? (
-      <span className="activity-text">Waiting for your answer</span>
-    ) : (
-      <ActivitySummary steps={activity.steps} />
-    );
-  // A turn that only thought opens straight to the thought: a "Thought" row inside would be a second thing to open.
-  const only = activity.steps.length === 1 ? activity.steps[0] : undefined;
+function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }): ReactNode {
   return (
     <Collapsible
-      className={`activity activity-${phase}`}
+      className={`activity activity-${row.phase}`}
       chevronPosition="start"
       defaultIsOpen={false}
-      trigger={<span className="activity-title">{title}</span>}
+      trigger={
+        <span className="activity-title">
+          {row.phase === 'running' ? <LiveActivity text={row.title.text} /> : <ActivityTitle title={row.title} />}
+        </span>
+      }
     >
-      {only?.kind === 'thinking' ? (
-        <p className="thinking-text">{only.text}</p>
+      {row.thought !== undefined ? (
+        <p className="thinking-text">{row.thought}</p>
       ) : (
         <ol className="activity-steps">
-          <Rows rows={activity.steps} drawing={drawing} maps={false} />
+          <Rows rows={row.steps} drawing={drawing} />
         </ol>
       )}
     </Collapsible>
   );
-}
-
-/**
- * Whether an answer has its row yet: only once it has finished and has words, so a half-written one is never
- * copied or shared.
- */
-export function hasActions(block: { streaming: boolean; text: string }): boolean {
-  return !block.streaming && block.text.trim() !== '';
 }
 
 /**
@@ -624,32 +465,66 @@ const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' 
  */
 const STEP_MARK = { done: '✓', in_progress: '▸', pending: '○' } as const;
 
+/** The plan, each step on the tool rows' grid: an empty chevron slot, its mark, then its words. */
+function PlanList({ row }: { row: PlanRow }): ReactNode {
+  return (
+    <ul className="plan" aria-label="Plan">
+      {row.steps.map((step, i) => (
+        <li key={i} className={`mark-line step step-${step.status}`}>
+          <span className="chevron-slot" aria-hidden="true" />
+          <span className="mark-slot" aria-hidden="true">
+            {STEP_MARK[step.status]}
+          </span>
+          <span className="mark-line-text">
+            <span className="sr-only">{STEP_WORDS[step.status]}: </span>
+            {step.text}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * A streaming thought's title, as the terminal draws it: the twinkling star in the row's mark slot and "Thinking…"
- * with a bright band sweeping across it. Split out so only a live thought listens to the page clock.
+ * A streaming thought's title, as the terminal draws it: the twinkling star in the row's mark slot and its words
+ * with a bright band sweeping across them. Split out so only a live thought listens to the page clock.
  */
-function LiveThinking(): ReactNode {
+function LiveThinking({ text }: { text: string }): ReactNode {
   const frame = useFrame(FRAME_MS);
   return (
     <>
       <span className="mark-slot" aria-hidden="true">
         <Twinkle frame={frame} />
       </span>
-      <Shimmer text="Thinking…" frame={frame} />
+      <Shimmer text={text} frame={frame} />
     </>
   );
 }
 
-/**
- * A finished thought's title: how long it took ("Thought for 4 s"), or plain "Thought" when its frames carried no
- * times, after an empty mark slot, so its words stay where the live ones were.
- */
-function ThoughtTitle({ ms }: { ms?: number }): ReactNode {
+/** A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. */
+function Thinking({ row }: { row: ThinkingRow }): ReactNode {
   return (
-    <>
-      <span className="mark-slot" aria-hidden="true" />
-      {thoughtWords(ms) ?? 'Thought'}
-    </>
+    <Collapsible
+      key={String(row.streaming)}
+      className="thinking"
+      chevronPosition="start"
+      defaultIsOpen={row.streaming}
+      trigger={
+        <span className="thinking-title">
+          {row.streaming ? (
+            <LiveThinking text={row.title} />
+          ) : (
+            // An empty mark slot, so the words stay where the live ones were.
+            <>
+              <span className="mark-slot" aria-hidden="true" />
+              {row.title}
+            </>
+          )}
+        </span>
+      }
+    >
+      <p className="thinking-text">{row.text}</p>
+    </Collapsible>
   );
 }
 
@@ -669,7 +544,7 @@ function MessageRowView({
   aside: boolean;
   stats?: StatsView;
 }): ReactNode {
-  const { toggle, details } = useStatsDisclosure(aside ? undefined : stats);
+  const { toggle, details } = useStatsDisclosure(stats);
   return (
     <>
       <MessageActions
@@ -687,108 +562,35 @@ function MessageRowView({
   );
 }
 
-function BlockView({
-  block,
-  onAnswer,
-  folder,
-  focused,
-  row,
-  aside,
-  stats,
-  sent,
-  watch,
-  arrived,
-}: {
-  block: Block;
-  onAnswer: SendAnswer;
-  folder?: string;
-  focused: boolean;
-  row: MessageRow;
-  /** The block is an aside before a tool call (see asideIds). */
-  aside: boolean;
-  /** The turn's stats, for the answer whose row carries them. */
-  stats?: StatsView;
-  /** The images sent with this message, when this page sent it. */
-  sent?: string[];
-  /** The live watch, which a streaming answer's words fade in under. */
-  watch?: string;
-  /** The block arrived while the page watched live, so the words an answer mounts with are new too. */
-  arrived?: boolean;
-}): ReactNode {
-  switch (block.kind) {
-    case 'user':
-      return (
-        <>
-          <ChatMessage sender="user">
-            <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
-          </ChatMessage>
-          <SentImages images={sent} />
-          <MessageRowView block={block} row={row} aside={aside} />
-        </>
-      );
-    case 'assistant':
-      return (
-        <>
-          <ChatMessage sender="assistant">
-            <AnswerText text={block.text} streaming={block.streaming} watch={watch} fresh={arrived} />
-          </ChatMessage>
-          {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} stats={stats} />}
-        </>
-      );
-    case 'thinking':
-      // Keyed on streaming so the row opens while it streams and folds once, when the thought is done.
-      return (
-        <Collapsible
-          key={String(block.streaming)}
-          className="thinking"
-          chevronPosition="start"
-          defaultIsOpen={block.streaming}
-          trigger={
-            <span className="thinking-title">
-              {block.streaming ? <LiveThinking /> : <ThoughtTitle ms={block.ms} />}
-            </span>
-          }
-        >
-          <p className="thinking-text">{block.text}</p>
-        </Collapsible>
-      );
-    case 'plan':
-      // Each step is on the tool rows' grid: an empty chevron slot, its mark, then its words.
-      return (
-        <ul className="plan" aria-label="Plan">
-          {block.steps.map((step, i) => (
-            <li key={i} className={`mark-line step step-${step.status}`}>
-              <span className="chevron-slot" aria-hidden="true" />
-              <span className="mark-slot" aria-hidden="true">
-                {STEP_MARK[step.status]}
-              </span>
-              <span className="mark-line-text">
-                <span className="sr-only">{STEP_WORDS[step.status]}: </span>
-                {step.text}
-              </span>
-            </li>
-          ))}
-        </ul>
-      );
-    case 'notice':
-      return <SystemLine tone={block.tone ?? 'warn'}>{block.text}</SystemLine>;
-    case 'compaction':
-      return <SystemLine tone="info">{compactionLine(block.state, block.before)}</SystemLine>;
-    case 'escalation':
-      return <SystemLine tone="warn">{`Switched from ${block.from} to ${block.to}: ${block.reason}.`}</SystemLine>;
-    case 'approval':
-      return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} folder={folder} />;
-    case 'tool':
-      return <ToolLine block={block} />;
-  }
+/** The owner's message: the bubble, the images this page sent with it, and the row under it. */
+function UserMessage({ row, drawing }: { row: UserRow; drawing: Drawing }): ReactNode {
+  return (
+    <>
+      <ChatMessage sender="user">
+        <ChatMessageBubble className="user-bubble">{row.block.text}</ChatMessageBubble>
+      </ChatMessage>
+      <SentImages images={row.sent} />
+      <MessageRowView block={row.block} row={drawing.row} aside={false} />
+    </>
+  );
 }
 
-/**
- * How a system line reads, with the terminal's mark and colour for each (src/ui/components.tsx Notice), as the
- * terminal draws the same events (src/ui/turn.tsx): a warning, which a notice is unless the engine marks it as
- * information and a switch of model always is, or information, which a routine notice and a compaction are.
- */
-type LineTone = 'warn' | 'info';
+/** One of quail's replies, with the row under it once it has finished with words. */
+function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): ReactNode {
+  return (
+    <>
+      <ChatMessage sender="assistant">
+        <AnswerText
+          text={row.block.text}
+          streaming={row.block.streaming}
+          watch={drawing.watch}
+          fresh={drawing.arrived.has(row.id)}
+        />
+      </ChatMessage>
+      {row.actions && <MessageRowView block={row.block} row={drawing.row} aside={row.aside} stats={row.stats} />}
+    </>
+  );
+}
 
 const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·' };
 
@@ -825,32 +627,17 @@ function AnswerText(o: { text: string; streaming: boolean; watch?: string; fresh
   );
 }
 
-/** A tool call's row, with the newest call's full output and the drop-in of one that arrived live. */
-function ToolCall({ block, drawing }: { block: ToolBlock; drawing: Drawing }): ReactNode {
-  return (
-    <ToolLine
-      block={block}
-      output={block.id === drawing.lastToolId ? drawing.lastOutput : undefined}
-      arrived={drawing.arrived.has(block.id)}
-    />
-  );
+/** A tool call's row, with the drop-in of one that arrived live. */
+function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): ReactNode {
+  return <ToolLine call={call} arrived={drawing.arrived.has(call.id)} />;
 }
-
-/**
- * How long a tool call or a run of them took: milliseconds under a second, then as every time on the page is written,
- * with a space before the unit ("23 ms", "4.2 s", "1 min 15 s").
- */
-const toolTime = (ms: number | undefined): string =>
-  ms === undefined ? '' : ms < 1000 ? `${ms} ms` : duration(ms / 1000, 'spaced');
 
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
  * ran 1 command") on the rows' grid after an empty mark slot, and their time together at the far edge. It is a
  * disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows.
  */
-function ToolRun({ calls, drawing }: { calls: ToolBlock[]; drawing: Drawing }): ReactNode {
-  const timed = calls.filter((c) => c.ms !== undefined);
-  const time = timed.length ? toolTime(timed.reduce((sum, c) => sum + (c.ms ?? 0), 0)) : '';
+function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }>; drawing: Drawing }): ReactNode {
   return (
     <div className="tool" data-kind="tool-run">
       <Collapsible
@@ -859,59 +646,19 @@ function ToolRun({ calls, drawing }: { calls: ToolBlock[]; drawing: Drawing }): 
         trigger={
           <span className="tool-row">
             <span className="mark-slot" aria-hidden="true" />
-            <span className="tool-cell tool-run-words">{deedsSentence(calls)}</span>
-            {time && <span className="tool-cell tool-time">{time}</span>}
+            <span className="tool-cell tool-run-words">{piece.words}</span>
+            {piece.time && <span className="tool-cell tool-time">{piece.time}</span>}
           </span>
         }
       >
         <div className="tool-run-calls">
-          {calls.map((b) => (
-            <ToolCall key={b.id} block={b} drawing={drawing} />
+          {piece.calls.map((c) => (
+            <ToolCall key={c.id} call={c} drawing={drawing} />
           ))}
         </div>
       </Collapsible>
     </div>
   );
-}
-
-/** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
-export const LABEL_FITS = 48;
-export const DETAIL_FITS = 40;
-
-/**
- * The line for a compaction. `before` is the share of the usable context that was in use when the summary started
- * (0.867, or above 1 for a context that overflowed), so it is said as the terminal says it: a percentage, never a
- * count of tokens. A finished compaction with no share says only that it happened.
- */
-function compactionLine(state: 'running' | 'done', before: number | undefined): string {
-  if (state === 'running') return 'Making room: summarising the earlier conversation…';
-  const share = before !== undefined && Number.isFinite(before) && before > 0 ? Math.round(before * 100) : undefined;
-  const was = share === undefined ? '' : ` The context was ${share}% full.`;
-  return `Summarised the earlier conversation.${was}`;
-}
-
-const isMine = (block: { name: string; label: string }, output: LastOutput | undefined): output is LastOutput =>
-  output !== undefined && output.name === block.name && output.label === block.label;
-
-/**
- * Whether opening a tool row would show anything the row does not: its full output (the newest tool only), or a
- * label or detail too long for the line. A row with nothing more is drawn without a caret and does not open.
- */
-export function toolHasMore(
-  block: { name: string; label: string },
-  detail: string | undefined,
-  output: LastOutput | undefined,
-): boolean {
-  if (isMine(block, output) && output.text) return true;
-  if (block.label.length > LABEL_FITS) return true;
-  return detail !== undefined && (detail.length > DETAIL_FITS || detail.includes('\n'));
-}
-
-/** What a tool row shows when opened: the full call, what it reported, and the newest result when it is this one. */
-function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutput | undefined): string {
-  const lines = [`${block.name} ${block.label}`];
-  if (detail) lines.push(detail);
-  return isMine(block, output) ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
 }
 
 /**
@@ -928,7 +675,7 @@ const TROUBLE_MARK = {
  * The status mark of a tool row, each with its word for a screen reader: while it runs, the terminal's braille
  * spinner in the muted text colour; after, the success square, or a warning's or a failure's mark (TROUBLE_MARK).
  */
-function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number }): ReactNode {
+function ToolStatus({ state, frame }: { state: ToolCallRow['state']; frame: number }): ReactNode {
   if (state === 'warning' || state === 'error') {
     const { glyph, word } = TROUBLE_MARK[state];
     return (
@@ -946,35 +693,30 @@ function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number
 /**
  * One tool call. A row with something more to show is a Collapsible whose trigger holds the cells; one without is
  * a plain row with the same cells and an empty slot the width of the chevron, so both line up. It leads with a plain
- * verb (toolRowVerb), and the tool's own name is the row's tooltip and heads what it opens to. A tooltip reaches
- * neither the keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for a
- * screen reader. While it runs, its verb shimmers as the terminal's name does; only a running row listens to the
- * page clock.
+ * verb, and the tool's own name is the row's tooltip and heads what it opens to. A tooltip reaches neither the
+ * keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for a screen reader.
+ * While it runs, its verb shimmers as the terminal's name does; only a running row listens to the page clock.
  */
-function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastOutput; arrived?: boolean }): ReactNode {
-  const running = block.state === 'running';
-  const className = `tool tool-${block.state}${arrived ? ' step-in' : ''}`;
+function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): ReactNode {
+  const running = call.state === 'running';
+  const className = `tool tool-${call.state}${arrived ? ' step-in' : ''}`;
   const frame = useFrame(FRAME_MS, running);
-  const time = toolTime(block.ms);
-  const detail = running ? (block.progress ?? 'running') : block.summary;
-  const more = toolHasMore(block, detail, output);
-  const verb = toolRowVerb(block.name, callPhase(block));
   const cells = (
     <>
-      <ToolStatus state={block.state} frame={frame} />
+      <ToolStatus state={call.state} frame={frame} />
       <span className="tool-cell tool-verb">
-        {running ? <Shimmer text={verb} frame={frame} /> : verb}
-        {verbHidesName(block.name) && <span className="sr-only"> ({block.name})</span>}
+        {running ? <Shimmer text={call.verb} frame={frame} /> : call.verb}
+        {call.sayName && <span className="sr-only"> ({call.name})</span>}
       </span>
-      {block.label && <span className="tool-cell tool-label">{block.label}</span>}
-      <span className="tool-cell tool-detail">{detail}</span>
-      {time && <span className="tool-cell tool-time">{time}</span>}
+      {call.label && <span className="tool-cell tool-label">{call.label}</span>}
+      <span className="tool-cell tool-detail">{call.detail}</span>
+      {call.time && <span className="tool-cell tool-time">{call.time}</span>}
     </>
   );
-  if (!more) {
+  if (call.more === undefined) {
     return (
       <div className={className} data-kind="tool">
-        <div className="tool-row" title={block.name}>
+        <div className="tool-row" title={call.name}>
           <span className="chevron-slot" aria-hidden="true" />
           {cells}
         </div>
@@ -987,12 +729,12 @@ function ToolLine({ block, output, arrived }: { block: ToolBlock; output?: LastO
         chevronPosition="start"
         defaultIsOpen={false}
         trigger={
-          <span className="tool-row" title={block.name}>
+          <span className="tool-row" title={call.name}>
             {cells}
           </span>
         }
       >
-        <pre className="tool-more">{toolMore(block, detail, output)}</pre>
+        <pre className="tool-more">{call.more}</pre>
       </Collapsible>
     </div>
   );

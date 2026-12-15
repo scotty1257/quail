@@ -7,7 +7,6 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { SquareTerminal } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { foldsActivity } from '../activity';
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
@@ -310,7 +309,7 @@ export function Conversation({
                 onAnswer={answer}
                 folder={state.status.cwd}
                 lastOutput={state.lastOutput}
-                fold={foldsActivity(state.status.mode)}
+                mode={state.status.mode}
                 live={state.status.busy}
                 editing={revisions.editing}
                 actionsFor={actionsFor}

@@ -478,7 +478,7 @@ const answer: Block = {
   toolCalls: [],
 };
 const transcript = (blocks: Block[], fold: boolean) =>
-  renderToStaticMarkup(createElement(Transcript, { blocks, fold, onAnswer: async () => true }));
+  renderToStaticMarkup(createElement(Transcript, { blocks, mode: fold ? 'chat' : 'code', onAnswer: async () => true }));
 
 describe('which maps a folded turn shows', () => {
   const HERE: MapDisplay = { kind: 'map', points: [], origin: YOU };
@@ -549,39 +549,5 @@ describe('the map in the transcript', () => {
     expect(reply).toBeGreaterThan(map);
     // It is outside the closed disclosure, whose steps are not in the markup at all.
     expect(out.slice(activity, map)).not.toContain('<figure class="map"');
-  });
-
-  it('shows the map while the turn still runs, and stacks two results of one turn', () => {
-    const out = transcript(
-      [user, tool('places', { map: CAFES }), tool('route', { map: ROUTE }), tool('now', { state: 'running' })],
-      true,
-    );
-    expect(count(out, '<figure class="map"')).toBe(2);
-    expect(out.indexOf('Map: 5 places near you')).toBeLessThan(out.indexOf('Map: route from Portland'));
-  });
-
-  it('draws where the owner is once, on the map that has more, whether the steps are folded or not', () => {
-    const here: MapDisplay = { kind: 'map', points: [], origin: YOU };
-    const steps = [tool('location', { map: here }), tool('places', { map: CAFES })];
-    for (const fold of [true, false]) {
-      const out = transcript([user, ...steps, answer], fold);
-      expect(count(out, '<figure class="map"'), String(fold)).toBe(1);
-      expect(out).toContain('Map: 5 places near you');
-    }
-    // Alone, it is drawn: it is the only thing that shows where quail thinks the owner is.
-    expect(transcript([user, steps[0], answer], false)).toContain('Map: where you are');
-  });
-
-  it('draws no map for a result with no coordinates, a failed call or a call still running', () => {
-    const rows = [
-      tool('places', { summary: 'none found' }),
-      tool('route', { state: 'error', summary: 'no route' }),
-      tool('places', { state: 'running' }),
-    ];
-    for (const fold of [true, false]) {
-      const out = transcript([user, ...rows, answer], fold);
-      expect(out).not.toContain('<figure class="map"');
-      expect(out).not.toContain('data-kind="map"');
-    }
   });
 });

@@ -81,8 +81,16 @@ export function declinedTurns(blocks: readonly Block[]): Set<string> {
   return out;
 }
 
-/** A finished reply that has its row: one with words, done streaming (see hasActions in Transcript). */
-const hasRow = (b: Block): boolean => b.kind === 'assistant' && !b.streaming && b.text.trim() !== '';
+/**
+ * Whether an answer has the row under it yet: only once it has finished and has words, so a half-written one is never
+ * copied or shared.
+ */
+export function hasActions(block: { streaming: boolean; text: string }): boolean {
+  return !block.streaming && block.text.trim() !== '';
+}
+
+/** A finished reply that has its row (see hasActions). */
+const hasRow = (b: Block): boolean => b.kind === 'assistant' && hasActions(b);
 
 /**
  * Which answer of each turn carries the turn's stats in its row: the turn's last reply that has the full row, so not

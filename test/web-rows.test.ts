@@ -1,0 +1,659 @@
+import { describe, expect, it } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import type { MapDisplay } from '../src/interaction/map';
+import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
+import {
+  type ActivityRow,
+  type AnswerRow,
+  DETAIL_FITS,
+  groupBlocks,
+  LABEL_FITS,
+  type RowsInput,
+  type ToolCallRow,
+  type ToolsRow,
+  type TranscriptRow,
+  toolHasMore,
+  transcriptRows,
+} from '../web/src/rows';
+import { hasActions } from '../web/src/turnfoot';
+
+const t = 't1';
+const user = { id: 'a', kind: 'user', turnId: t, text: 'Fix the parser' } as Block;
+const answer = {
+  id: 'b',
+  kind: 'assistant',
+  turnId: t,
+  text: 'Done: **all green**.',
+  streaming: false,
+  toolCalls: [],
+} as Block;
+const thinking = { id: 'c', kind: 'thinking', turnId: t, text: 'Weighing two fixes', streaming: true } as Block;
+const read = {
+  id: 'd',
+  kind: 'tool',
+  turnId: t,
+  callId: 'c1',
+  name: 'read_file',
+  label: 'src/parser.ts',
+  state: 'done',
+  ms: 8,
+  summary: 'read 3 lines',
+} as Block;
+const plan = {
+  id: 'e',
+  kind: 'plan',
+  turnId: t,
+  steps: [
+    { text: 'Write the test', status: 'done' },
+    { text: 'Fix it', status: 'in_progress' },
+  ],
+} as Block;
+const notice = { id: 'f', kind: 'notice', turnId: t, text: 'Remembered 2 things about you.', ends: false } as Block;
+const compaction = { id: 'g', kind: 'compaction', turnId: t, state: 'done', before: 0.867 } as Block;
+const escalation = {
+  id: 'h',
+  kind: 'escalation',
+  turnId: t,
+  from: 'small',
+  to: 'big',
+  reason: 'two failed edits',
+} as Block;
+const approval = {
+  id: 'i',
+  kind: 'approval',
+  turnId: t,
+  decisionId: 'd1',
+  tool: 'run_command',
+  label: 'npm test',
+  risk: 'exec',
+  choices: ['yes', 'always', 'no'],
+} as Block;
+
+const tool = (over: Record<string, unknown>) => ({ ...read, ...over }) as Block;
+const words = (id: string, text: string, toolCalls: string[] = []) => ({ ...answer, id, text, toolCalls }) as Block;
+const rows = (blocks: Block[], o: Partial<RowsInput> = {}) =>
+  transcriptRows({ blocks, mode: 'code', live: false, ...o });
+const chat = (blocks: Block[], o: Partial<RowsInput> = {}) => rows(blocks, { mode: 'chat', ...o });
+const kinds = (list: readonly TranscriptRow[]) => list.map((r) => r.kind);
+const ofKind = <K extends TranscriptRow['kind']>(list: readonly TranscriptRow[], kind: K) =>
+  list.filter((r): r is Extract<TranscriptRow, { kind: K }> => r.kind === kind);
+const activity = (list: readonly TranscriptRow[]): ActivityRow => {
+  const [line] = ofKind(list, 'activity');
+  if (!line) throw new Error('no activity line');
+  return line;
+};
+const answerRow = (list: readonly TranscriptRow[], id = 'b'): AnswerRow | undefined =>
+  ofKind(list, 'assistant').find((r) => r.id === id);
+/** Every tool call's row in a tools row, those folded into a run included. */
+const calls = (row: ToolsRow): ToolCallRow[] => row.pieces.flatMap((p) => (p.kind === 'run' ? p.calls : [p.call]));
+const onlyCall = (list: readonly TranscriptRow[]): ToolCallRow => {
+  const [group] = ofKind(list, 'tools');
+  return calls(group)[0];
+};
+
+describe('the transcript rows', () => {
+  it('gives each block kind a row of its kind, a tool call a group of tools', () => {
+    const blocks = [user, answer, thinking, read, plan, notice, compaction, escalation, approval];
+    expect(kinds(rows(blocks))).toEqual([
+      'user',
+      'assistant',
+      'thinking',
+      'tools',
+      'plan',
+      'notice',
+      'compaction',
+      'escalation',
+      'approval',
+    ]);
+  });
+
+  it('groups a run of tool calls into one row, one call each', () => {
+    const second = tool({ id: 'd2', callId: 'c2', label: 'src/lexer.ts' });
+    const groups = groupBlocks([user, read, second, answer]);
+    expect(groups.map((g) => (Array.isArray(g) ? g.length : g.kind))).toEqual(['user', 2, 'assistant']);
+    const list = rows([read, second]);
+    expect(kinds(list)).toEqual(['tools']);
+    expect(calls(list[0] as ToolsRow).map((c) => c.id)).toEqual(['d', 'd2']);
+  });
+
+  it('draws no row for a reply with no words, which then does not part the tool calls either side of it', () => {
+    const silent = words('b0', '', ['read_file']);
+    expect(kinds(rows([user, silent, read, answer]))).toEqual(['user', 'tools', 'assistant']);
+    const two = rows([read, silent, tool({ id: 'd2', callId: 'c2' })]);
+    expect(kinds(two)).toEqual(['tools']);
+    expect(calls(two[0] as ToolsRow)).toHaveLength(2);
+  });
+
+  it('draws no row for a plan call that worked, since the plan list shows it, and keeps one that failed', () => {
+    const planCall = (over: Record<string, unknown>) =>
+      tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done', ...over });
+    for (const state of ['done', 'running']) {
+      expect(kinds(rows([user, planCall({ state }), plan])), state).toEqual(['user', 'plan']);
+    }
+    // Left out, it does not part the tool calls either side of it.
+    const second = tool({ id: 'd2', callId: 'c2', label: 'src/lexer.ts' });
+    const groups = groupBlocks([read, planCall({}), second, plan]);
+    expect(groups.map((g) => (Array.isArray(g) ? g.map((b) => b.id) : g.kind))).toEqual([['d', 'd2'], 'plan']);
+    // A failure is not in the plan list, so its row stays.
+    const failed = rows([planCall({ state: 'error', summary: 'step 9 does not exist' }), plan]);
+    expect(kinds(failed)).toEqual(['tools', 'plan']);
+    expect(onlyCall(failed).detail).toBe('step 9 does not exist');
+    // With no plan list in its turn there is nothing it echoes: an MCP server's tool named plan keeps its row.
+    expect(onlyCall(rows([user, planCall({ label: 'trip to Skye' })])).label).toBe('trip to Skye');
+  });
+
+  it('draws no activity line for a folded turn whose only calls were plan, so nothing opens to an empty list', () => {
+    const reply = words('r', '', ['plan']);
+    const planCall = tool({ id: 'p', callId: 'cp', name: 'plan', label: '4 steps', summary: '0/4 done' });
+    expect(kinds(chat([user, reply, planCall, plan, answer]))).toEqual(['user', 'plan', 'assistant']);
+  });
+
+  it('focuses the approval still waiting for an answer, and no other', () => {
+    expect(ofKind(rows([approval]), 'approval')[0].focused).toBe(true);
+    const answered = { ...approval, answer: 'yes' } as Block;
+    expect(ofKind(rows([answered]), 'approval')[0].focused).toBe(false);
+    const later = { ...approval, id: 'i2', decisionId: 'd2' } as Block;
+    expect(ofKind(rows([approval, later]), 'approval').map((r) => r.focused)).toEqual([false, true]);
+  });
+
+  it('carries the images this page sent with a message, and none for a message sent without', () => {
+    const sentImages = new Map([['a', ['iVBORw0KGgo=']]]);
+    expect(ofKind(rows([user], { sentImages }), 'user')[0].sent).toEqual(['iVBORw0KGgo=']);
+    expect(ofKind(rows([user], { sentImages: new Map([['zz', ['x']]]) }), 'user')[0].sent).toBeUndefined();
+    expect(ofKind(rows([user]), 'user')[0].sent).toBeUndefined();
+  });
+});
+
+describe('the row under an answer', () => {
+  it('is there once the answer has finished with words, never while it streams', () => {
+    expect(answerRow(rows([answer]))?.actions).toBe(true);
+    expect(answerRow(rows([{ ...answer, streaming: true } as Block]))?.actions).toBe(false);
+    // A reply with no words has no row at all (see groupBlocks).
+    expect(rows([{ ...answer, text: ' \n' } as Block])).toEqual([]);
+    expect(hasActions({ streaming: false, text: 'x' })).toBe(true);
+  });
+
+  describe('an aside before a tool call', () => {
+    const TURN: Block[] = [
+      user,
+      words('n1', 'Let me read the parser first.', ['read_file']),
+      tool({ id: 'd1', callId: 'c1' }),
+      words('n2', 'Now the tests.', ['read_file']),
+      tool({ id: 'd2', callId: 'c2' }),
+      answer,
+    ];
+
+    it('is an aside, so its row has Copy alone; the answer of the turn is not', () => {
+      const list = rows(TURN);
+      expect(answerRow(list, 'n1')?.aside).toBe(true);
+      expect(answerRow(list, 'n2')?.aside).toBe(true);
+      expect(answerRow(list, 'b')?.aside).toBe(false);
+    });
+
+    it('is no aside when it is all the turn said: an answer that came with a tool call', () => {
+      expect(answerRow(rows(TURN.slice(0, 3)), 'n1')?.aside).toBe(false);
+    });
+
+    it('is not taken for an answer while its turn still runs', () => {
+      expect(answerRow(rows(TURN.slice(0, 3), { live: true }), 'n1')?.aside).toBe(true);
+    });
+  });
+});
+
+describe("a turn's steps folded into one line (chat and ask)", () => {
+  const search = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name: 'web_search', label, summary: '5 results', ...over });
+  const page = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name: 'fetch_url', label, summary: 'Census · 6,112 chars', ...over });
+  const thought = (id: string, streaming = false) => ({ ...thinking, id, streaming }) as Block;
+  const TURN: Block[] = [
+    user,
+    thought('k1'),
+    words('w1', '', ['web_search']),
+    search('s1', 'quail census 2026'),
+    thought('k2'),
+    words('w2', 'Let me read the report.', ['web_search', 'web_search', 'fetch_url', 'fetch_url']),
+    search('s2', 'bobwhite covey count'),
+    search('s3', 'hedgerow scheme funding'),
+    page('p1', 'https://example.org/report'),
+    page('p2', 'https://example.org/news'),
+    thought('k3'),
+    words('w3', 'The count found **12% more coveys**.'),
+  ];
+
+  it('makes the whole turn the message, one line and the answer, with a summary of what was done', () => {
+    const list = chat(TURN);
+    expect(kinds(list)).toEqual(['user', 'activity', 'assistant']);
+    const line = activity(list);
+    expect(line.phase).toBe('done');
+    expect(line.title).toEqual({ text: 'Searched the web 3 times, read 2 pages' });
+    expect(line.firstStep).toBe('k1');
+  });
+
+  it('folds in ask as in chat, and in neither code nor work', () => {
+    expect(kinds(rows(TURN, { mode: 'ask' }))).toEqual(['user', 'activity', 'assistant']);
+    for (const mode of ['code', 'work']) {
+      expect(kinds(rows(TURN, { mode })), mode).toEqual([
+        'user',
+        'thinking',
+        'tools',
+        'thinking',
+        'assistant',
+        'tools',
+        'thinking',
+        'assistant',
+      ]);
+    }
+  });
+
+  it('opens to the steps as code mode draws them, in the same order', () => {
+    const steps = activity(chat(TURN)).steps;
+    expect(kinds(steps)).toEqual(kinds(rows(TURN.slice(1, 11))));
+    expect(kinds(steps)).toEqual(['thinking', 'tools', 'thinking', 'assistant', 'tools', 'thinking']);
+    expect(ofKind(steps, 'tools').flatMap(calls)).toHaveLength(5);
+    expect(answerRow(steps, 'w2')?.block.text).toBe('Let me read the report.');
+  });
+
+  it('names the step at work while the turn runs, and says what was cut off once it is not', () => {
+    const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
+    const live = activity(chat(running, { live: true }));
+    expect(live.phase).toBe('running');
+    expect(live.title).toEqual({ text: 'Searching the web: quail census 2026' });
+    const stopped = activity(chat(running));
+    expect(stopped.phase).toBe('done');
+    expect(stopped.title).toEqual({ text: '', unrun: '1 step stopped' });
+  });
+
+  it("says the owner's own acts (declined, stopped) apart from a failure", () => {
+    const failed = page('p9', 'https://council.example.org', { state: 'error', summary: 'HTTP 503' });
+    const declined = page('p8', 'https://example.org/private', { state: 'error', summary: 'declined' });
+    const line = activity(chat([user, search('s9', 'hedgerows'), failed, declined, words('w9', 'Two pages failed.')]));
+    expect(line.title).toEqual({ text: 'Searched the web', failed: '1 step failed', unrun: '1 step declined' });
+  });
+
+  it('waits while an approval has no answer, then runs again', () => {
+    const fetching = page('p1', 'https://example.org/private', { state: 'running', summary: undefined });
+    const card = { ...approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block;
+    const asking = chat([user, fetching, card], { live: true });
+    expect(activity(asking).phase).toBe('waiting');
+    expect(activity(asking).title).toEqual({ text: 'Waiting for your answer' });
+    // The card is never folded: it is a row of its own after the line.
+    expect(kinds(asking)).toEqual(['user', 'activity', 'approval']);
+    const allowed = activity(chat([user, fetching, { ...card, answer: 'yes' } as Block], { live: true }));
+    expect(allowed.phase).toBe('running');
+    expect(allowed.title).toEqual({ text: 'Reading https://example.org/private' });
+  });
+
+  it('keeps an answer that also called a tool outside the line, while the turn runs and after', () => {
+    const answered = 'Here is the plan.\n\n1. Monday: census.\n2. Tuesday: hedgerows.';
+    const note = tool({ id: 'n1', callId: 'n1', name: 'notes', label: 'add', summary: 'saved' });
+    for (const live of [true, false]) {
+      const list = chat([user, words('w1', answered, ['notes']), note, words('w2', 'Noted.')], { live });
+      expect(kinds(list)).toEqual(['user', 'assistant', 'activity', 'assistant']);
+      expect(activity(list).title.text).toBe('Used notes');
+      expect(kinds(activity(list).steps)).toEqual(['tools']);
+      expect(answerRow(list, 'w1')?.aside).toBe(false);
+    }
+  });
+
+  it('shows what quail had said when an interrupted turn has no other words', () => {
+    const aside = words('w1', 'Coveys are up 12%. Let me check the rest.', ['web_search']);
+    const cut = search('s1', 'quail census', { state: 'error', summary: 'interrupted' });
+    expect(kinds(chat([user, aside, { ...cut, state: 'running' } as Block], { live: true }))).toEqual([
+      'user',
+      'activity',
+    ]);
+    const stopped = chat([user, aside, cut]);
+    expect(kinds(stopped)).toEqual(['user', 'assistant', 'activity']);
+    expect(activity(stopped).title).toEqual({ text: '', unrun: '1 step stopped' });
+  });
+
+  it('says "Thinking…" while a thought streams', () => {
+    expect(activity(chat([user, thought('k1', true)], { live: true })).title).toEqual({ text: 'Thinking…' });
+  });
+
+  it('opens a turn that only thought straight to the thought, with no rows inside', () => {
+    const line = activity(chat([user, thought('k1'), words('w9', 'A covey is a small flock.')]));
+    expect(line.title).toEqual({ text: 'Thought for a moment' });
+    expect(line.thought).toBe('Weighing two fixes');
+    expect(line.steps).toEqual([]);
+  });
+
+  it('leaves a turn with no steps alone', () => {
+    expect(kinds(chat([user, answer]))).toEqual(['user', 'assistant']);
+  });
+
+  it("keeps the newest tool's full output reachable inside the line", () => {
+    const lastOutput = { name: 'web_search', label: 'quail census 2026', text: '1. Quail count 2026 report' };
+    const steps = activity(chat([user, search('s1', 'quail census 2026'), words('w9', 'Here.')], { lastOutput })).steps;
+    expect(calls(ofKind(steps, 'tools')[0])[0].more).toContain('1. Quail count 2026 report');
+  });
+
+  it('is only ever running for the newest turn', () => {
+    const second = { ...user, id: 'u2', turnId: 't2' } as Block;
+    const list = chat([user, search('s1', 'a'), second, { ...search('s2', 'b', { state: 'running' }), turnId: 't2' }], {
+      live: true,
+    });
+    expect(ofKind(list, 'activity').map((r) => r.phase)).toEqual(['done', 'running']);
+  });
+});
+
+describe('a run of tool calls (code and work)', () => {
+  const grep = tool({ id: 'g1', callId: 'g1', name: 'grep', label: '"notchCell" in .', summary: 'no matches', ms: 23 });
+  const file = tool({ id: 'r1', callId: 'r1', name: 'read_file', label: 'notes.md', summary: '3 lines', ms: 1 });
+  const run = (over: Record<string, unknown> = {}) =>
+    tool({ id: 'c1', callId: 'c1', name: 'run_command', label: 'npm test', summary: '12 passed', ms: 4200, ...over });
+  const pieces = (list: readonly TranscriptRow[]) => ofKind(list, 'tools')[0].pieces;
+
+  it('folds three or more into one line that says what they did and how long they took together', () => {
+    const [only, ...rest] = pieces(rows([user, grep, file, run(), answer]));
+    expect(rest).toEqual([]);
+    if (only.kind !== 'run') throw new Error('not a run');
+    expect(only.words).toBe('Searched once, read 1 file, ran 1 command');
+    expect(only.time).toBe('4.2 s');
+    expect(only.calls.map((c) => c.id)).toEqual(['g1', 'r1', 'c1']);
+  });
+
+  it('keeps a failed call on its own row after the line, and one that left a failed check', () => {
+    const failed = run({ state: 'error', summary: 'exit 1: 1 failed, 11 passed' });
+    const shape = (list: readonly TranscriptRow[]) =>
+      pieces(list).map((p) => (p.kind === 'run' ? p.calls.map((c) => c.id) : `${p.call.id}:${p.call.state}`));
+    expect(shape(rows([user, grep, file, failed]))).toEqual([['g1', 'r1'], 'c1:error']);
+    const warned = tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' });
+    expect(shape(rows([grep, file, run(), warned]))).toEqual([['g1', 'r1', 'c1'], 'e1:warning']);
+  });
+
+  it('leaves a run of two as rows', () => {
+    expect(pieces(rows([user, grep, file, answer])).map((p) => p.kind)).toEqual(['call', 'call']);
+  });
+
+  it("leaves the newest call's full output reachable inside the line", () => {
+    const lastOutput = { name: 'run_command', label: 'npm test', text: 'TEST OUTPUT' };
+    const [line] = pieces(rows([grep, file, run()], { lastOutput }));
+    expect(line.kind === 'run' && line.calls.at(-1)?.more).toContain('TEST OUTPUT');
+  });
+
+  it("folds nothing inside a chat turn's activity line, which has folded the turn already", () => {
+    const steps = activity(chat([user, grep, file, run(), answer])).steps;
+    expect(ofKind(steps, 'tools')[0].pieces.map((p) => p.kind)).toEqual(['call', 'call', 'call']);
+  });
+});
+
+describe('a tool call row', () => {
+  it("leads with a plain verb in the call's phase, and says the tool's name when the verb hides it", () => {
+    expect(onlyCall(rows([tool({ state: 'running', ms: undefined })]))).toMatchObject({
+      verb: 'Reading',
+      sayName: true,
+      detail: 'running',
+    });
+    expect(onlyCall(rows([tool({ state: 'running', progress: 'reading' })])).detail).toBe('reading');
+    for (const state of ['done', 'warning', 'error']) {
+      expect(onlyCall(rows([tool({ state })])).verb, state).toBe('Read');
+    }
+    expect(onlyCall(rows([tool({ name: 'github__create_issue', label: 'bug' })]))).toMatchObject({
+      verb: 'Used github__create_issue',
+      sayName: false,
+    });
+  });
+
+  it('words a call that never ran (declined, or stopped before it ran) by what it would have done', () => {
+    const declined = onlyCall(
+      rows([tool({ name: 'edit_file', label: 'src/a.ts', state: 'error', summary: 'declined' })]),
+    );
+    expect(declined).toMatchObject({ verb: 'Edit', detail: 'declined' });
+    const stopped = rows([tool({ name: 'run_command', state: 'error', summary: 'interrupted' })]);
+    expect(onlyCall(stopped).verb).toBe('Run');
+    // A call that ran and failed did what its verb says.
+    expect(onlyCall(rows([tool({ name: 'run_command', state: 'error', summary: 'exit 1' })])).verb).toBe('Ran');
+  });
+
+  it('writes its time with a space before the unit, and none when it is not known', () => {
+    const time = (ms?: number) => onlyCall(rows([tool({ ms })])).time;
+    expect(time(23)).toBe('23 ms');
+    expect(time(4200)).toBe('4.2 s');
+    expect(time(75_000)).toBe('1 min 15 s');
+    expect(time(undefined)).toBe('');
+  });
+
+  it('opens only when it has more to show: a long label whole, or the last output with the full call', () => {
+    expect(onlyCall(rows([read])).more).toBeUndefined();
+    const label = 'x'.repeat(200);
+    expect(onlyCall(rows([tool({ label })])).more).toBe(`read_file ${label}\nread 3 lines`);
+    const lastOutput = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
+    expect(onlyCall(rows([read], { lastOutput })).more).toBe('read_file src/parser.ts\nread 3 lines\n\nPARSER BODY');
+  });
+
+  it('decides whether a row has more to show', () => {
+    const block = { name: 'read_file', label: 'src/parser.ts' };
+    const output = { ...block, text: 'body' };
+    expect(toolHasMore(block, 'read 3 lines', undefined)).toBe(false);
+    expect(toolHasMore(block, 'read 3 lines', output)).toBe(true);
+    expect(toolHasMore(block, 'read 3 lines', { ...output, label: 'other.ts' })).toBe(false);
+    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS) }, undefined, undefined)).toBe(false);
+    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS + 1) }, undefined, undefined)).toBe(true);
+    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS), undefined)).toBe(false);
+    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS + 1), undefined)).toBe(true);
+    expect(toolHasMore(block, 'a\nb', undefined)).toBe(true);
+  });
+
+  it('gives the last output to the last tool row only, when its name and label match', () => {
+    const second = tool({ id: 'd2', callId: 'c2', label: 'src/lexer.ts' });
+    const output = { name: 'read_file', label: 'src/lexer.ts', text: 'LEXER BODY' };
+    const more = (lastOutput: typeof output, blocks = [read, second]) =>
+      calls(ofKind(rows(blocks, { lastOutput }), 'tools')[0]).map((c) => c.more);
+    expect(more(output)).toEqual([undefined, 'read_file src/lexer.ts\nread 3 lines\n\nLEXER BODY']);
+    // The same output offered for the first row, or for a different name, is not shown.
+    expect(more({ ...output, label: 'src/parser.ts' })).toEqual([undefined, undefined]);
+    expect(more({ ...output, name: 'grep' })).toEqual([undefined, undefined]);
+    expect(more(output, [read])).toEqual([undefined]);
+  });
+});
+
+describe('thoughts, plans and system lines', () => {
+  it('titles a thought "Thinking…" while it streams, how long it took once done', () => {
+    const title = (over: Record<string, unknown>) => ofKind(rows([{ ...thinking, ...over } as Block]), 'thinking')[0];
+    expect(title({})).toMatchObject({ streaming: true, title: 'Thinking…', text: 'Weighing two fixes' });
+    expect(title({ streaming: false, ms: 4200 }).title).toBe('Thought for 4 s');
+    expect(title({ streaming: false, ms: 600 }).title).toBe('Thought for a moment');
+    // A thought whose frames carried no times says only that it happened.
+    expect(title({ streaming: false }).title).toBe('Thought');
+  });
+
+  it("carries the plan's steps as they are", () => {
+    expect(ofKind(rows([plan]), 'plan')[0].steps).toEqual((plan as Extract<Block, { kind: 'plan' }>).steps);
+  });
+
+  it('makes a notice a warning unless the engine marks it as information', () => {
+    expect(rows([notice])[0]).toMatchObject({ kind: 'notice', tone: 'warn', text: 'Remembered 2 things about you.' });
+    expect(rows([{ ...notice, tone: 'info' } as Block])[0]).toMatchObject({ tone: 'info' });
+  });
+
+  it('makes a compaction information and a switch of model a warning, as the terminal does', () => {
+    expect(rows([compaction, escalation])).toMatchObject([
+      { kind: 'compaction', tone: 'info', text: 'Summarised the earlier conversation. The context was 87% full.' },
+      { kind: 'escalation', tone: 'warn', text: 'Switched from small to big: two failed edits.' },
+    ]);
+  });
+
+  it('says how full the context was before a compaction as a share, never a count of tokens', () => {
+    const line = (over: object) => (rows([{ ...compaction, ...over } as Block])[0] as { text: string }).text;
+    expect(line({ before: 1.04 })).toBe('Summarised the earlier conversation. The context was 104% full.');
+    expect(line({ before: undefined })).toBe('Summarised the earlier conversation.');
+    expect(line({ state: 'running', before: undefined })).toBe('Making room: summarising the earlier conversation…');
+  });
+});
+
+describe('the maps a turn found', () => {
+  const CAFES: MapDisplay = {
+    kind: 'map',
+    points: [
+      { lat: 45.5226, lon: -122.6814, label: 'Stumptown' },
+      { lat: 45.5191, lon: -122.6795, label: 'Heart' },
+    ],
+    origin: { lat: 45.520247, lon: -122.674194, label: 'Portland, Oregon', you: true },
+  };
+  const HERE: MapDisplay = { kind: 'map', points: [], origin: CAFES.origin };
+  const places = (id: string, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name: 'places', label: 'coffee', summary: '2 found', map: CAFES, ...over });
+  const reply = words('w', 'Stumptown is the closest.');
+
+  it('goes under its tool row where every step is a row (code and work)', () => {
+    const list = rows([user, places('p1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
+    expect(ofKind(list, 'tools')[0].pieces[0].maps).toEqual([{ id: 'p1', map: CAFES }]);
+  });
+
+  it('is a row of its own in chat, after the activity line and above the answer, never in the fold', () => {
+    const list = chat([user, places('p1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'activity', 'map', 'assistant']);
+    expect(ofKind(list, 'map')[0]).toMatchObject({ id: 'map-p1', map: CAFES });
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces[0].maps).toEqual([]);
+  });
+
+  it('shows the maps while the turn still runs, each a row of its own in the order found', () => {
+    const route = places('r1', { name: 'route', map: { kind: 'map', points: CAFES.points, route: [] } });
+    const list = chat([user, places('p1'), route, places('n', { name: 'now', map: undefined, state: 'running' })], {
+      live: true,
+    });
+    expect(kinds(list)).toEqual(['user', 'activity', 'map', 'map']);
+    expect(ofKind(list, 'map').map((r) => r.id)).toEqual(['map-p1', 'map-r1']);
+  });
+
+  it('draws where the owner is once, on the map that has more, folded or not', () => {
+    const steps = [places('h', { name: 'location', map: HERE }), places('p1')];
+    expect(ofKind(chat([user, ...steps, reply]), 'map').map((r) => r.id)).toEqual(['map-p1']);
+    expect(ofKind(rows([user, ...steps, reply]), 'tools')[0].pieces.flatMap((p) => p.maps.map((m) => m.id))).toEqual([
+      'p1',
+    ]);
+  });
+
+  it('draws none for a failed call or one still running', () => {
+    const blocks = [user, places('p1', { state: 'error' }), places('p2', { state: 'running' }), reply];
+    expect(ofKind(chat(blocks), 'map')).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.maps)).toEqual([]);
+  });
+});
+
+describe("a finished turn's stats", () => {
+  const metrics = (over: Partial<RequestStat> = {}): RequestStat => ({
+    backend: 'llama-server',
+    promptTokens: 15_000,
+    cachedTokens: 13_800,
+    cachedEstimated: false,
+    evaluatedTokens: 1200,
+    prefillMs: 210,
+    decodeTokens: 340,
+    decodeMs: 3900,
+    reasoningTokens: 0,
+    loadMs: 0,
+    reloaded: false,
+    wallMs: 4300,
+    ttftMs: 400,
+    ...over,
+  });
+  const finished = (...requests: RequestStat[]): TurnStats => ({
+    requests,
+    startedAt: 1000,
+    endedAt: 6000,
+    outcome: 'done',
+  });
+  const DONE: TurnStatsState['turns'] = { t1: finished(metrics()) };
+  const user2 = { ...user, id: 'u2', turnId: 't2', text: 'And the lexer?' } as Block;
+  const answer2 = { ...answer, id: 'b2', turnId: 't2', text: 'Looking.' } as Block;
+  const glance = (row: AnswerRow | undefined) => row?.stats?.glance.map((p) => p.text).join(' · ');
+  const statsLines = (list: readonly TranscriptRow[]) => ofKind(list, 'turn-stats');
+
+  it("goes in the answer's row, led by the model's short name, with no line of its own", () => {
+    const list = rows([user, read, answer], { stats: DONE, turnModels: { t1: 'ornith-35b' } });
+    expect(glance(answerRow(list))).toBe('Ornith 35B · 87 tok/s · ⚡92% cached');
+    expect(statsLines(list)).toEqual([]);
+  });
+
+  it('names the model by its catalogue name when the page has the catalogue, and leaves it out when unknown', () => {
+    const id = 'openrouter/qwen/qwen3-coder';
+    const models = [{ id, name: 'Qwen: Qwen3 Coder 480B A35B' }];
+    const named = rows([answer], { stats: DONE, turnModels: { t1: id }, models });
+    expect(answerRow(named)?.stats?.glance[0].text).toBe('Qwen3 Coder 480B A35B');
+    expect(glance(answerRow(rows([user, answer], { stats: DONE })))).toBe('87 tok/s · ⚡92% cached');
+  });
+
+  it("leaves the cache share muted on the conversation's first turn, coloured after it", () => {
+    const cold = { t1: finished(metrics({ cachedTokens: 0 })), t2: finished(metrics({ cachedTokens: 0 })) };
+    const list = rows([user, answer, user2, answer2], { stats: cold });
+    const tone = (row?: AnswerRow) => row?.stats?.glance.find((p) => p.kind === 'cache')?.tone;
+    expect(tone(answerRow(list))).toBeUndefined();
+    expect(tone(answerRow(list, 'b2'))).toBe('poor');
+    // The first turn is the first message's, past a notice that came before it on a turn of its own.
+    const early = { ...notice, id: 'n0', turnId: 't0' } as Block;
+    expect(tone(answerRow(rows([early, user, answer], { stats: cold })))).toBeUndefined();
+  });
+
+  it('gives one finished turn its stats, and none to the turn still running', () => {
+    const stats = { t1: finished(metrics()), t2: { requests: [metrics()], startedAt: 7000 } };
+    const list = rows([user, answer, user2, { ...answer2, streaming: true } as Block], { stats });
+    expect(answerRow(list)?.stats).toBeDefined();
+    expect(answerRow(list, 'b2')?.stats).toBeUndefined();
+    expect(statsLines(list)).toEqual([]);
+  });
+
+  it('gives none to a turn that produced no tokens, one the page has no stats for, or one interrupted or failed', () => {
+    expect(answerRow(rows([user, answer], { stats: { t1: finished(metrics({ decodeTokens: 0 })) } }))?.stats).toBe(
+      undefined,
+    );
+    expect(answerRow(rows([user, answer], { stats: {} }))?.stats).toBeUndefined();
+    for (const outcome of ['interrupted', 'error'] as const) {
+      const list = rows([user, answer], { stats: { t1: { ...finished(metrics()), outcome } } });
+      expect(answerRow(list)?.stats, outcome).toBeUndefined();
+      expect(statsLines(list), outcome).toEqual([]);
+    }
+  });
+
+  it("goes in the row of a folded turn's answer, after its activity line", () => {
+    const list = chat([user, read, answer], { stats: DONE });
+    expect(kinds(list)).toEqual(['user', 'activity', 'assistant']);
+    expect(answerRow(list)?.stats).toBeDefined();
+  });
+
+  it("goes under the turn's last answer, not an aside before a tool call", () => {
+    const aside = words('n1', 'Let me look.', ['read_file']);
+    const list = rows([user, aside, read, answer], { stats: DONE });
+    expect(answerRow(list, 'n1')?.stats).toBeUndefined();
+    expect(answerRow(list)?.stats).toBeDefined();
+  });
+
+  it("stays in the answer's row when a notice of the finished turn arrives after it ends", () => {
+    const late = { ...notice, id: 'n1' } as Block;
+    const list = rows([user, answer, late], { stats: DONE });
+    expect(answerRow(list)?.stats).toBeDefined();
+    expect(statsLines(list)).toEqual([]);
+  });
+
+  it('has a line of its own after a turn with no answer to carry it, after its last row that is not a notice', () => {
+    const late = { ...notice, id: 'n1' } as Block;
+    expect(kinds(rows([user, read, late], { stats: DONE }))).toEqual(['user', 'tools', 'turn-stats', 'notice']);
+    // A turn of notices alone still has its line, after the last one.
+    expect(kinds(rows([late], { stats: DONE }))).toEqual(['notice', 'turn-stats']);
+  });
+
+  it('leaves the stats off a turn that ended on a decline with no answer: the card’s "Declined" closes it', () => {
+    for (const said of ['no', 'feedback']) {
+      const declined = { ...approval, answer: said } as Block;
+      expect(kinds(rows([user, declined], { stats: DONE })), said).toEqual(['user', 'approval']);
+      expect(kinds(chat([user, declined], { stats: DONE })), said).toEqual(['user', 'approval']);
+    }
+    const no = { ...approval, answer: 'no' } as Block;
+    // A turn that answered after the decline keeps its stats, in its answer's row.
+    const after = { ...answer, id: 'b-after' } as Block;
+    expect(answerRow(rows([user, no, after], { stats: DONE }), 'b-after')?.stats).toBeDefined();
+    // So does one that answered before it: only a line of their own goes.
+    const before = rows([user, answer, no], { stats: DONE });
+    expect(answerRow(before)?.stats).toBeDefined();
+    expect(statsLines(before)).toEqual([]);
+    // An approval that was allowed is no decline: the turn's line stays.
+    expect(kinds(rows([user, { ...approval, answer: 'yes' } as Block], { stats: DONE }))).toEqual([
+      'user',
+      'approval',
+      'turn-stats',
+    ]);
+  });
+});
