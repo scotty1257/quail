@@ -46,7 +46,8 @@ const assistant = (seq: number, m: RequestMetrics = metrics()) =>
 const statusModel = (seq: number, model: string) =>
   frame(seq, { controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model } });
 
-const fold = (frames: Frame[], from: ConversationState = emptyConversation()) => frames.reduce(applyFrame, from);
+const fold = (frames: Frame[], from: ConversationState = emptyConversation()) =>
+  frames.reduce((s, f) => applyFrame(s, f, 0), from);
 
 /** Two turns: the first makes two requests, the second one. */
 const conversation = (): Frame[] => [
@@ -93,8 +94,8 @@ describe('the turn stats in the store', () => {
 
   it('ignores a repeated frame after a reconnect', () => {
     const s = fold(conversation());
-    expect(applyFrame(s, assistant(4))).toBe(s);
-    expect(applyFrame(s, assistant(7)).stats.turns.t2.requests).toHaveLength(1);
+    expect(applyFrame(s, assistant(4), 0)).toBe(s);
+    expect(applyFrame(s, assistant(7), 0).stats.turns.t2.requests).toHaveLength(1);
   });
 
   it("fills the same way from a replay of the hub's buffered frames, whose numbering starts partway", () => {

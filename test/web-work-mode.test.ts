@@ -107,10 +107,10 @@ describe('a work conversation in the page', () => {
         seq,
         controller: { kind: 'status.changed', mode, auto: true, planMode: false, model: 'm2', think: false },
       }) as unknown as EventFrame;
-    const work = applyFrame(emptyConversation({ mode: 'code' }), changed(1, 'work'));
+    const work = applyFrame(emptyConversation({ mode: 'code' }), changed(1, 'work'), 0);
     expect(work.status).toMatchObject({ mode: 'work', auto: true, model: 'm2' });
     // The rest of the event still applies: only the mode the page cannot name is left as it was.
-    const unknown = applyFrame(work, changed(2, 'plan'));
+    const unknown = applyFrame(work, changed(2, 'plan'), 0);
     expect(unknown.status).toMatchObject({ mode: 'work', auto: true, model: 'm2' });
   });
 

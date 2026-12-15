@@ -14,7 +14,6 @@ import {
   foldActivity,
   foldRun,
   foldsActivity,
-  hasRunningActivity,
   isNarration,
   thoughtWords,
 } from '../web/src/activity';
@@ -445,15 +444,6 @@ describe('whether the line is running, waiting or done', () => {
     const [first, second] = activities(foldActivity(blocks, true));
     expect(activityPhase(first, true)).toBe('done');
     expect(activityPhase(second, true)).toBe('running');
-  });
-
-  it('tells the page whether any line is running, so only one thing on it moves', () => {
-    expect(hasRunningActivity([user(), thought(true)], true)).toBe(true);
-    expect(hasRunningActivity([user(), thought(true)], false)).toBe(false);
-    // Nothing of the turn yet: no line, so the busy line is what says quail is working.
-    expect(hasRunningActivity([user()], true)).toBe(false);
-    expect(hasRunningActivity([user(), search('a'), said('The count', { streaming: true })], true)).toBe(false);
-    expect(hasRunningActivity([user(), read('x', { state: 'running' }), approval()], true)).toBe(false);
   });
 });
 

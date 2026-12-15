@@ -7,14 +7,13 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { SquareTerminal } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { foldsActivity, hasRunningActivity } from '../activity';
+import { foldsActivity } from '../activity';
 import { answerError } from '../approval';
-import { BUSY_HOLD_MS, busyLineState, busySeed } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { suggest } from '../draft';
-import { hatchDue, hatchKey, type Watch, watchTurn } from '../hatch';
 import { Markdown } from '../markdown';
+import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -97,22 +96,6 @@ export function Conversation({
     onError: setError,
   });
 
-  // The hatch follows only a turn this page watched run: what it has seen is page-local, and opening or switching to a
-  // conversation (or a replay that rebuilt it) starts from nothing, as does a reconnect until it has caught up.
-  // Updating the ref in render is safe: the same inputs give the same Watch, so a render that runs twice changes
-  // nothing.
-  const watch = useRef<Watch | undefined>(undefined);
-  watch.current = watchTurn(
-    watch.current,
-    {
-      session: sessionId,
-      resets: conversations.resets(sessionId),
-      busy: state?.status.busy ?? false,
-      endedId: state?.ended?.turnId,
-      caughtUp: state?.caughtUp ?? false,
-    },
-    Date.now(),
-  );
   const voice = useVoiceAvailable(connection);
   const blocksNow = state?.transcript.blocks ?? [];
   const talk = useTalk({
@@ -138,9 +121,14 @@ export function Conversation({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [speaking, talk.phase, talk.interrupt]);
-  const [hatched, setHatched] = useState<string>();
-  const endedKey = state?.ended ? hatchKey(sessionId, state.ended.turnId) : undefined;
-  const dropHatch = useCallback(() => setHatched(endedKey), [endedKey]);
+  // What the page had seen when it began showing this conversation, so a turn it did not watch never hatches. Set in
+  // render: hatchOnScreen is pure, so a render that runs twice changes nothing.
+  const shown = useRef<Shown>(undefined);
+  const [dropped, setDropped] = useState<string>();
+  const onScreen = hatchOnScreen({ sessionId, phase: state?.phase, shown: shown.current, dropped });
+  shown.current = onScreen.shown;
+  const hatch = onScreen.hatch;
+  const dropHatch = useCallback(() => setDropped(hatch?.key), [hatch?.key]);
 
   // The Quail app's terminal: shown per conversation, toggled by View ▸ Terminal or the corner's button. quail web has
   // no terminal on its bridge (it has no bridge at all), so it never offers one.
@@ -192,39 +180,20 @@ export function Conversation({
     };
     return [...revise, share];
   };
-  const turns = blocks.filter((b) => b.kind === 'user').length;
+  // Unlike the phase's `owner`, this outlives the turn: an approval a turn ended on stays unanswered in the transcript.
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
-
-  const fold = foldsActivity(state.status.mode);
-  const busy = busyLineState({
-    busy: state.status.busy,
-    approvalWaiting,
-    awaiting: state.awaiting,
-    activityRunning: fold && hasRunningActivity(blocks, state.status.busy),
-    blocks,
-  });
+  const line = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
   const busyLine =
-    busy === 'shown' ? (
-      <BusyLine seed={busySeed(sessionId, turns)} />
+    line &&
+    (line.held ? (
+      <Held ms={BUSY_HOLD_MS}>
+        <BusyLine seed={line.seed} />
+      </Held>
     ) : (
-      busy === 'held' && (
-        <Held ms={BUSY_HOLD_MS}>
-          <BusyLine seed={busySeed(sessionId, turns)} />
-        </Held>
-      )
-    );
-  const { startedAt, endedAt } = watch.current;
-  const hatching =
-    !state.status.busy &&
-    state.ended !== undefined &&
-    hatchKey(sessionId, state.ended.turnId) !== hatched &&
-    startedAt !== undefined &&
-    endedAt !== undefined &&
-    hatchDue({ startedAt, endedAt, ended: state.ended, blocks });
+      <BusyLine seed={line.seed} />
+    ));
   // Where the busy line was, the egg hatches, and its line fades out a few seconds later.
-  const tail =
-    busyLine ||
-    (hatching && <HatchHold key={endedKey} seconds={((endedAt ?? 0) - (startedAt ?? 0)) / 1000} onDone={dropHatch} />);
+  const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   const heading = conversationHeading(state.status);
@@ -341,7 +310,7 @@ export function Conversation({
                 onAnswer={answer}
                 folder={state.status.cwd}
                 lastOutput={state.lastOutput}
-                fold={fold}
+                fold={foldsActivity(state.status.mode)}
                 live={state.status.busy}
                 editing={revisions.editing}
                 actionsFor={actionsFor}

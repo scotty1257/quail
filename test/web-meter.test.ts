@@ -444,7 +444,7 @@ describe('the context meter', () => {
     const frame = (seq: number, body: object) =>
       ({ kind: 'event', sessionId: 's', seq, ...body }) as unknown as Parameters<typeof applyFrame>[1];
     const before = emptyConversation({ contextUsed: 12_400, contextLimit: 131_072, contextCompactAt: 95_846 });
-    const after = applyFrame(before, frame(1, { event: { type: 'text', text: 'A covey' } }));
+    const after = applyFrame(before, frame(1, { event: { type: 'text', text: 'A covey' } }), 0);
     expect(after).not.toBe(before);
     for (const key of ['contextUsed', 'contextLimit', 'contextCompactAt'] as const) {
       expect(after.status[key]).toBe(before.status[key]);
@@ -469,6 +469,7 @@ describe('the conversation page', () => {
     applyFrame(
       emptyConversation({ contextUsed: 12_400, ...status }),
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
+      0,
     );
   const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
 
@@ -559,43 +560,45 @@ describe('the store follows how full the context is', () => {
     const s = applyFrame(
       emptyConversation(),
       frame(1, { controller: { ...status, contextUsed: 7000, contextLimit: 32_768, contextCompactAt: 19_169 } }),
+      0,
     );
     expect(s.status).toMatchObject({ contextUsed: 7000, contextLimit: 32_768, contextCompactAt: 19_169 });
   });
 
   it('keeps the count it has when a status frame carries none, and follows the next that does', () => {
-    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }));
-    s = applyFrame(s, frame(2, { controller: { ...status, contextLimit: 131_072 } }));
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }), 0);
+    s = applyFrame(s, frame(2, { controller: { ...status, contextLimit: 131_072 } }), 0);
     expect(s.status).toMatchObject({ contextUsed: 900, contextLimit: 131_072 });
-    s = applyFrame(s, frame(3, { controller: { ...status, contextUsed: 1200, contextLimit: 131_072 } }));
+    s = applyFrame(s, frame(3, { controller: { ...status, contextUsed: 1200, contextLimit: 131_072 } }), 0);
     expect(s.status).toMatchObject({ contextUsed: 1200, contextLimit: 131_072 });
   });
 
   it("never takes a request's estimated size for the count: only the engine's own figure moves the meter", () => {
-    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 80_000 } }));
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 80_000 } }), 0);
     // The estimate runs high (about 1.2 times what the server counts on the development Mac).
-    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 96_000, newTokens: 300 } }));
+    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 96_000, newTokens: 300 } }), 0);
     expect(s.status.contextUsed).toBe(80_000);
     // Before anything is measured there is no count at all, so no meter.
     const first = applyFrame(
       emptyConversation({ contextLimit: 131_072 }),
       frame(1, { event: { type: 'request', promptTokens: 3318, newTokens: 3318 } }),
+      0,
     );
     expect(contextMeter(first.status)).toBeUndefined();
   });
 
   it('drops the window when the model it moved to has none the engine can state', () => {
-    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextLimit: 131_072 } }));
-    s = applyFrame(s, frame(2, { controller: { ...status, model: 'other', contextUsed: 900 } }));
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextLimit: 131_072 } }), 0);
+    s = applyFrame(s, frame(2, { controller: { ...status, model: 'other', contextUsed: 900 } }), 0);
     expect(s.status.contextLimit).toBeUndefined();
     expect(s.status.contextCompactAt).toBeUndefined();
     expect(contextMeter(s.status)).toMatchObject({ text: '900 tokens' });
   });
 
   it('hides the meter again when the engine says nothing is used (/clear)', () => {
-    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }));
+    let s = applyFrame(emptyConversation(), frame(1, { controller: { ...status, contextUsed: 900 } }), 0);
     expect(contextMeter(s.status)).toBeDefined();
-    s = applyFrame(s, frame(2, { controller: { ...status, contextUsed: 0, contextLimit: 131_072 } }));
+    s = applyFrame(s, frame(2, { controller: { ...status, contextUsed: 0, contextLimit: 131_072 } }), 0);
     expect(contextMeter(s.status)).toBeUndefined();
   });
 

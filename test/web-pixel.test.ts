@@ -335,16 +335,16 @@ describe('working', () => {
     let s = emptyConversation();
     expect(isWorking(undefined)).toBe(false);
     expect(isWorking(s)).toBe(false);
-    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'run the tests' }));
+    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'run the tests' }), 0);
     expect(isWorking(s)).toBe(true);
-    s = applyFrame(s, at(2, { ...asked, decisionId: 'd1', choices: ['yes', 'no'] }));
+    s = applyFrame(s, at(2, { ...asked, decisionId: 'd1', choices: ['yes', 'no'] }), 0);
     expect(isWorking(s)).toBe(false);
-    s = applyFrame(s, at(3, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }));
+    s = applyFrame(s, at(3, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }), 0);
     expect(isWorking(s)).toBe(true);
-    s = applyFrame(s, at(4, { ...asked, decisionId: 'd2', choices: ['yes', 'no'] }));
-    s = applyFrame(s, at(5, { kind: 'approval.expired', decisionId: 'd2' }));
+    s = applyFrame(s, at(4, { ...asked, decisionId: 'd2', choices: ['yes', 'no'] }), 0);
+    s = applyFrame(s, at(5, { kind: 'approval.expired', decisionId: 'd2' }), 0);
     expect(isWorking(s)).toBe(true);
-    s = applyFrame(s, at(6, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }));
+    s = applyFrame(s, at(6, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }), 0);
     expect(isWorking(s)).toBe(false);
   });
 

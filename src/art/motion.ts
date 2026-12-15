@@ -52,7 +52,7 @@ export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', 
 
 /**
  * The words shown while quail works. Thirty-four of them, a count no small stride divides, so a seed that steps by
- * turn (see busySeed in web/src/busy.ts) visits every word before it repeats.
+ * turn (see busySeed in web/src/phase.ts) visits every word before it repeats.
  */
 export const VERBS = [
   'Pecking',

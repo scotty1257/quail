@@ -6,7 +6,7 @@ import { Shimmer } from '../pixel/Shimmer';
 
 /**
  * The line shown while quail works: the egg speckling in, then a bird word ("Pecking…") with a light sweeping across
- * it from muted to ink. The word starts at `seed` (busySeed) and moves on every few seconds while the line stays up.
+ * it from muted to ink. The word starts at `seed` (the phase's busyLine, src/phase.ts) and moves on every few seconds while the line stays up.
  * A screen reader hears each word once; the egg and the lit letters are hidden from it.
  */
 export function BusyLine({ seed }: { seed: number }): ReactNode {
@@ -21,7 +21,7 @@ export function BusyLine({ seed }: { seed: number }): ReactNode {
 
 /**
  * Draws its children only once it has been on the page for `ms`. The busy line is held this way after an answer's
- * last word (see busyLineState): it never flashes before a turn that ends at once, and it does appear when a Stop
+ * last word (see busyLineOf in web/src/phase.ts): it never flashes before a turn that ends at once, and it does appear when a Stop
  * hook or a check keeps the turn running.
  */
 export function Held({ ms, children }: { ms: number; children?: ReactNode }): ReactNode {

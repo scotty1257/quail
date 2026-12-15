@@ -28,6 +28,7 @@ const asked = (status: Parameters<typeof emptyConversation>[0]) =>
   applyFrame(
     emptyConversation(status),
     frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
+    0,
   );
 
 /** The corner's row: from its start to the conversation under it. */

@@ -1,9 +1,11 @@
+import type { ViewerState } from '../../src/desktop/protocol/results';
 import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
 import type { Scene } from '../../src/model3d/scene';
 import type { Connection, EventFrame, MethodParams } from './connection';
+import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
 import { forgetSentImages, resetSentImages } from './sent';
 
@@ -67,11 +69,14 @@ export interface ConversationState {
    * shows through it, whatever the transcript ends with.
    */
   awaiting: boolean;
-  /**
-   * How the last turn ended, from its turn.ended; cleared when the next turn starts. The hatch reads it (hatchDue),
-   * and only for a turn this page watched run.
-   */
+  /** How the last turn ended, from its turn.ended; cleared when the next turn starts. */
   ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error' };
+  /**
+   * Where the conversation stands (web/src/phase.ts): idle, working, waiting for the first token or on the owner, with
+   * the busy line, the hatch and the times of the turn this page watched run. Derived from the rest after every
+   * change, so the views read it and never work it out themselves.
+   */
+  phase: Phase;
   /** The last seq folded. */
   lastSeq: number;
   /**
@@ -87,11 +92,6 @@ export interface ConversationState {
   viewer?: ViewerState;
 }
 
-export interface ViewerState {
-  scene: Scene | null;
-  meshId: string | null;
-}
-
 export function emptyConversation(status?: Partial<StatusLine>): ConversationState {
   return {
     transcript: EMPTY_TRANSCRIPT,
@@ -102,21 +102,52 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     queue: [],
     outputs: [],
     awaiting: false,
+    phase: { kind: 'idle' },
     lastSeq: 0,
     caughtUp: false,
   };
 }
 
 /**
- * Folds one event frame into a conversation. The transcript goes through the shared reducer
- * (src/interaction/reduce.ts), which only this page runs: the Mac app's Swift reducer is a port of it, held to the
- * same golden transcripts, and the terminal draws its own rows. The rest (approvals, prompts, the queue, the status
- * line) is what only a live client needs. A frame at or below lastSeq is a repeat after a reconnect and
- * changes nothing. The first frame of an empty conversation sets where its numbering starts, because a replay after
- * a reset begins partway through the hub's sequence.
+ * Folds one event frame into a conversation, arriving at `now` by the page's clock (which times the turns the page
+ * watches run: see watchTurn). The transcript goes through the shared reducer (src/interaction/reduce.ts), which only
+ * this page runs: the Mac app's Swift reducer is a port of it, held to the same golden transcripts, and the terminal
+ * draws its own rows. The rest (approvals, prompts, the queue, the status line, the phase) is what only a live client
+ * needs. A frame at or below lastSeq is a repeat after a reconnect and changes nothing. The first frame of an empty
+ * conversation sets where its numbering starts, because a replay after a reset begins partway through the hub's
+ * sequence.
  */
-export function applyFrame(s: ConversationState, f: EventFrame): ConversationState {
+export function applyFrame(s: ConversationState, f: EventFrame, now: number): ConversationState {
   if (f.seq <= s.lastSeq) return s;
+  const turn = s.caughtUp ? watchTurn(s.phase.turn, { busy: s.status.busy, frame: f, now }) : undefined;
+  return phased(foldFrame(s, f), f.sessionId, turn);
+}
+
+/**
+ * The state with its phase worked out again from the rest (see phaseOf), after a change that is not a frame but
+ * changes what the phase reads: an attach reply's status, falling behind or catching up.
+ */
+export function withPhase(s: ConversationState, sessionId: string): ConversationState {
+  return phased(s, sessionId, s.phase.turn);
+}
+
+/** The state with its phase worked out from the rest, `turn` being the turn the page watches. */
+function phased(s: ConversationState, sessionId: string, turn: WatchedTurn | undefined): ConversationState {
+  const phase = phaseOf({
+    sessionId,
+    busy: s.status.busy,
+    mode: s.status.mode,
+    awaiting: s.awaiting,
+    caughtUp: s.caughtUp,
+    blocks: s.transcript.blocks,
+    ended: s.ended,
+    turn,
+  });
+  return { ...s, phase };
+}
+
+/** Everything a frame changes but the phase. */
+function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
   // The frame's time goes with it, so a message can show when it was said.
   const stamp = { seq: f.seq, ...(f.at === undefined ? {} : { at: f.at }) };
@@ -286,7 +317,11 @@ export class Conversations {
   private readonly fences = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly connection: Connection) {
+  /** `now` is the page's clock, which times the turns the page watches run; a test gives its own. */
+  constructor(
+    private readonly connection: Connection,
+    private readonly now: () => number = Date.now,
+  ) {
     connection.onEvent((frame) => {
       // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
       // conversation lets them go. A reset frame comes in order with every frame before it, so the page knows what
@@ -294,10 +329,10 @@ export class Conversations {
       if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId, 'heard');
       if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
-      const next = applyFrame(state, frame);
+      const next = applyFrame(state, frame, this.now());
       // The rebuild comes straight after the reset, as a replay does after its reply: wait it out the same way.
       if (next !== state && frame.controller?.kind === 'transcript.reset') {
-        this.set(frame.sessionId, { ...next, caughtUp: false });
+        this.set(frame.sessionId, withPhase({ ...next, caughtUp: false }, frame.sessionId));
         this.fence(frame.sessionId);
       } else if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
     });
@@ -327,10 +362,8 @@ export class Conversations {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
     const known = this.states.get(sessionId);
-    this.set(sessionId, {
-      ...(known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) }),
-      caughtUp: false,
-    });
+    const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) };
+    this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
     this.follow(sessionId);
     // A resumed conversation's history follows the reply, and so does a running one's: the hub answers an open that
     // resumes it with its attach reply, which says nothing of `resumed`. A new conversation pays one round trip.
@@ -368,11 +401,11 @@ export class Conversations {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
-      this.set(sessionId, { ...emptyConversation(status), ...viewerFrom(result) });
+      this.set(sessionId, withPhase({ ...emptyConversation(status), ...viewerFrom(result) }, sessionId));
     } else {
       const state = this.states.get(sessionId) ?? emptyConversation();
       const next = { ...state, status: { ...state.status, ...status }, ...viewerFrom(result), caughtUp: false };
-      this.set(sessionId, next);
+      this.set(sessionId, withPhase(next, sessionId));
     }
     this.fence(sessionId);
   }
@@ -391,7 +424,8 @@ export class Conversations {
     this.connection.request('session.snapshot', { sessionId }).then(
       () => {
         const state = this.states.get(sessionId);
-        if (state && this.fences.get(sessionId) === n) this.set(sessionId, { ...state, caughtUp: true });
+        if (state && this.fences.get(sessionId) === n)
+          this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
       },
       () => {},
     );

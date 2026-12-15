@@ -1,11 +1,13 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EGG_H, EGG_W } from '../../../src/art/egg';
 import { duration } from '../../../src/util/duration';
-import { HATCH_SHOW_MS } from '../hatch';
 import { CAP_ROWS, CHICK_W, chickRgba, eggRows } from '../pixel/chick';
 import { eggRgba } from '../pixel/Egg';
 import { useReducedMotion } from '../pixel/frame';
 import { useTheme } from '../theme';
+
+/** How long the hatched line stays before it fades out. */
+const HATCH_SHOW_MS = 4000;
 
 /** A canvas of its own width and height holding `bytes`, drawn before paint. Decoration, so hidden from screen readers. */
 function Pixels({ className, bytes, width }: { className: string; bytes: Uint8ClampedArray; width: number }) {

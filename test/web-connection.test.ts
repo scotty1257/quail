@@ -450,7 +450,7 @@ describe('applyFrame', () => {
       .split('\n');
     let state = emptyConversation();
     for (const line of lines) {
-      state = applyFrame(state, { kind: 'event', sessionId: 's1', ...JSON.parse(line) } as EventFrame);
+      state = applyFrame(state, { kind: 'event', sessionId: 's1', ...JSON.parse(line) } as EventFrame, 0);
     }
     const golden = JSON.parse(readFileSync(join(fixtures, 'transcripts', `${name}.json`), 'utf8'));
     expect(JSON.parse(JSON.stringify(state.transcript.blocks))).toEqual(golden.blocks);
@@ -460,9 +460,9 @@ describe('applyFrame', () => {
     const frame = (seq: number, at: number | undefined, body: object) =>
       ({ kind: 'event', sessionId: 's1', seq, ...(at === undefined ? {} : { at }), ...body }) as EventFrame;
     let s = emptyConversation();
-    s = applyFrame(s, frame(1, 1000, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }));
-    s = applyFrame(s, frame(2, 2000, { event: { type: 'text', text: 'Hello.' } }));
-    s = applyFrame(s, frame(3, undefined, { controller: { kind: 'turn.started', turnId: 't2', input: 'again' } }));
+    s = applyFrame(s, frame(1, 1000, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }), 0);
+    s = applyFrame(s, frame(2, 2000, { event: { type: 'text', text: 'Hello.' } }), 0);
+    s = applyFrame(s, frame(3, undefined, { controller: { kind: 'turn.started', turnId: 't2', input: 'again' } }), 0);
     expect(s.transcript.blocks).toMatchObject([
       { kind: 'user', at: 1000 },
       { kind: 'assistant', at: 2000 },
@@ -476,13 +476,13 @@ describe('applyFrame', () => {
       ({ kind: 'event', sessionId: 's1', seq, controller }) as EventFrame;
     let s = emptyConversation();
     expect(s.ended).toBeUndefined();
-    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'hi' }));
+    s = applyFrame(s, at(1, { kind: 'turn.started', turnId: 't1', input: 'hi' }), 0);
     expect(s.ended).toBeUndefined();
-    s = applyFrame(s, at(2, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }));
+    s = applyFrame(s, at(2, { kind: 'turn.ended', turnId: 't1', outcome: 'done' }), 0);
     expect(s.ended).toEqual({ turnId: 't1', outcome: 'done' });
-    s = applyFrame(s, at(3, { kind: 'turn.started', turnId: 't2', input: 'again' }));
+    s = applyFrame(s, at(3, { kind: 'turn.started', turnId: 't2', input: 'again' }), 0);
     expect(s.ended).toBeUndefined();
-    s = applyFrame(s, at(4, { kind: 'turn.ended', turnId: 't2', outcome: 'interrupted' }));
+    s = applyFrame(s, at(4, { kind: 'turn.ended', turnId: 't2', outcome: 'interrupted' }), 0);
     expect(s.ended).toEqual({ turnId: 't2', outcome: 'interrupted' });
   });
 
@@ -500,22 +500,24 @@ describe('applyFrame', () => {
         risk: 'write',
         choices: ['yes', 'no'],
       }),
+      0,
     );
     expect(s.pending.map((p) => p.decisionId)).toEqual(['d1']);
-    s = applyFrame(s, at(2, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }));
+    s = applyFrame(s, at(2, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }), 0);
     expect(s.pending).toEqual([]);
-    s = applyFrame(s, at(3, { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Model', items: [] }));
+    s = applyFrame(s, at(3, { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Model', items: [] }), 0);
     expect(s.prompt?.promptId).toBe('p1');
-    s = applyFrame(s, at(4, { kind: 'prompt.closed', promptId: 'p1' }));
+    s = applyFrame(s, at(4, { kind: 'prompt.closed', promptId: 'p1' }), 0);
     expect(s.prompt).toBeUndefined();
-    s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }));
+    s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }), 0);
     expect(s.queue).toEqual(['next']);
     s = applyFrame(
       s,
       at(6, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),
+      0,
     );
     expect(s.status).toMatchObject({ mode: 'code', auto: true, model: 'm' });
-    const again = applyFrame(s, at(6, { kind: 'queue.updated', items: [] }));
+    const again = applyFrame(s, at(6, { kind: 'queue.updated', items: [] }), 0);
     expect(again).toBe(s);
   });
 });
@@ -529,10 +531,10 @@ describe('context use', () => {
   });
 
   it("leaves the count alone when a request goes out: that event's size is an estimate, not what the engine counts", () => {
-    let s = applyFrame(emptyConversation(), frame(1, status(9000)));
-    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 12000, newTokens: 300 } }));
+    let s = applyFrame(emptyConversation(), frame(1, status(9000)), 0);
+    s = applyFrame(s, frame(2, { event: { type: 'request', promptTokens: 12000, newTokens: 300 } }), 0);
     expect(s.status.contextUsed).toBe(9000);
-    s = applyFrame(s, frame(3, status(9400)));
+    s = applyFrame(s, frame(3, status(9400)), 0);
     expect(s.status.contextUsed).toBe(9400);
   });
 
@@ -671,14 +673,15 @@ describe('waiting for the first token', () => {
     let s = applyFrame(
       emptyConversation(),
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+      0,
     );
     expect(s.awaiting).toBe(false);
-    s = applyFrame(s, frame(2, request));
+    s = applyFrame(s, frame(2, request), 0);
     expect(s.awaiting).toBe(true);
-    s = applyFrame(s, frame(3, { event: { type: 'thinking', text: 'hm' } }));
+    s = applyFrame(s, frame(3, { event: { type: 'thinking', text: 'hm' } }), 0);
     expect(s.awaiting).toBe(false);
-    s = applyFrame(s, frame(4, request));
-    s = applyFrame(s, frame(5, { event: { type: 'text', text: 'Hello.' } }));
+    s = applyFrame(s, frame(4, request), 0);
+    s = applyFrame(s, frame(5, { event: { type: 'text', text: 'Hello.' } }), 0);
     expect(s.awaiting).toBe(false);
   });
 
@@ -686,18 +689,20 @@ describe('waiting for the first token', () => {
     let s = applyFrame(
       emptyConversation(),
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+      0,
     );
-    s = applyFrame(s, frame(2, request));
-    s = applyFrame(s, frame(3, { controller: { kind: 'queue.updated', items: ['next'] } }));
+    s = applyFrame(s, frame(2, request), 0);
+    s = applyFrame(s, frame(3, { controller: { kind: 'queue.updated', items: ['next'] } }), 0);
     expect(s.awaiting).toBe(true);
     s = applyFrame(
       s,
       frame(4, {
         controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false },
       }),
+      0,
     );
     expect(s.awaiting).toBe(true);
-    s = applyFrame(s, frame(5, { event: { type: 'mode', auto: true, planMode: false } }));
+    s = applyFrame(s, frame(5, { event: { type: 'mode', auto: true, planMode: false } }), 0);
     expect(s.awaiting).toBe(true);
     // What the request produced ends the wait: a thought, a word, the reply, a tool call, or a notice about it.
     for (const event of [
@@ -707,7 +712,7 @@ describe('waiting for the first token', () => {
       { type: 'tool_start', id: 'c1', name: 'now', label: '', risk: 'safe' },
       { type: 'notice', text: 'The model sent an empty reply.' },
     ]) {
-      expect(applyFrame(s, frame(6, { event })).awaiting, event.type).toBe(false);
+      expect(applyFrame(s, frame(6, { event }), 0).awaiting, event.type).toBe(false);
     }
   });
 
@@ -715,28 +720,33 @@ describe('waiting for the first token', () => {
     let s = applyFrame(
       emptyConversation(),
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+      0,
     );
-    s = applyFrame(s, frame(2, request));
-    s = applyFrame(s, frame(3, { controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } }));
+    s = applyFrame(s, frame(2, request), 0);
+    s = applyFrame(s, frame(3, { controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } }), 0);
     expect(s.awaiting).toBe(false);
   });
 });
 
 describe('what a page keeps for commands', () => {
   it('keeps the last tool output for /output', () => {
-    const s = applyFrame(emptyConversation(), {
-      kind: 'event',
-      sessionId: 's1',
-      seq: 1,
-      event: {
-        type: 'tool_end',
-        id: 'c1',
-        name: 'run_command',
-        label: 'npm test',
-        ms: 5,
-        result: { output: 'all 12 passed', summary: '12 passed' },
-      },
-    } as unknown as EventFrame);
+    const s = applyFrame(
+      emptyConversation(),
+      {
+        kind: 'event',
+        sessionId: 's1',
+        seq: 1,
+        event: {
+          type: 'tool_end',
+          id: 'c1',
+          name: 'run_command',
+          label: 'npm test',
+          ms: 5,
+          result: { output: 'all 12 passed', summary: '12 passed' },
+        },
+      } as unknown as EventFrame,
+      0,
+    );
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
   });
 

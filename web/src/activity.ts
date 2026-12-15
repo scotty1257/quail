@@ -174,15 +174,6 @@ export function activityPhase(activity: Activity, live: boolean): 'running' | 'w
 }
 
 /**
- * Whether a folded transcript has a running activity line. That line is animated, so the page hides its busy line
- * then: one thing moves, not two.
- */
-export function hasRunningActivity(blocks: Block[], live: boolean): boolean {
-  if (!live) return false;
-  return foldActivity(blocks, live).some((row) => row.kind === 'activity' && activityPhase(row, live) === 'running');
-}
-
-/**
  * What the line names while it runs: the tool at work, or "Thinking…" while a thought streams and between steps,
  * when the model is deciding what to do next.
  */

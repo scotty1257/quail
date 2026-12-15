@@ -265,7 +265,7 @@ describe('the approval card', () => {
         controller: { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' },
       },
     ] as EventFrame[];
-    for (const f of frames) state = applyFrame(state, f);
+    for (const f of frames) state = applyFrame(state, f, 0);
     const block = state.transcript.blocks.at(-1) as Approval;
     const html = card(block);
     expect(html).not.toContain('<button');

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
+import { applyFrame, type Conversations, emptyConversation, withPhase } from '../web/src/store';
 import {
   CODE_SUGGESTIONS,
   EmptyConversation,
@@ -159,7 +159,9 @@ describe('the conversation page', () => {
     request: () => new Promise(() => {}),
     engineVersion: '0.4.0',
   } as unknown as Connection;
-  const page = (state: ReturnType<typeof emptyConversation>) => {
+  /** The page for a hand-built state, its phase worked out as the store would. */
+  const page = (built: ReturnType<typeof emptyConversation>) => {
+    const state = withPhase(built, 's');
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     return html(createElement(Conversation, { connection, conversations, sessionId: 's' }));
   };
@@ -216,6 +218,7 @@ describe('the conversation page', () => {
     const user = applyFrame(
       emptyConversation({ busy: true }),
       frame(1, { line: { kind: 'user', text: 'hello', turnId: 't' } }),
+      0,
     );
     // If the frame shape above is not the reducer's, fall back to a hand-built state.
     const withUser = {

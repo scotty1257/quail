@@ -1,8 +1,8 @@
+import type { ViewerState } from '../../../src/desktop/protocol/results';
 import type { Camera } from '../../../src/model3d/camera';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
 import type { Connection } from '../connection';
-import type { ViewerState } from '../store';
 
 /**
  * The narrow interface the viewer pane depends on: the scene and the part in, the owner's actions and snapshot answers

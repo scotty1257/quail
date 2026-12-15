@@ -107,7 +107,7 @@ describe("a conversation's model picker", () => {
         think: false,
       },
     } as EventFrame;
-    const after = applyFrame(before, frame);
+    const after = applyFrame(before, frame, 0);
     const { sent, press, marked } = picker(after.status.model);
     expect(marked()).toEqual([HOSTED.id]);
     press(LOCAL.id);
