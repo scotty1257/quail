@@ -15,8 +15,8 @@ import {
   searchSecretReason,
   secretLocations,
   secretPathReason,
+  runsLaterTextReason,
   secretTextReason,
-  sensitiveTextReason,
 } from './sensitive';
 import { type Command, parseShellLine, type Redirect, type ShellLine, wrappedCommand } from './shellwords';
 
@@ -712,6 +712,75 @@ function recoverableDelete(
   return recoverable(paths);
 }
 
+/** find tests whose value is a pattern matched against paths, not a path to work on. */
+const FIND_PATTERN_TESTS = new Set(['-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex']);
+/** Options of grep and ripgrep whose value is a glob that filters files, whatever it says. */
+const SEARCH_GLOB_OPTIONS = ['--exclude', '--exclude-dir', '--include', '--include-dir', '--glob', '--iglob', '-g'];
+
+/** Which words of one find, grep or ripgrep command are patterns to match, not paths it touches. */
+function patternWords(argv: string[]): Set<number> {
+  const found = new Set<number>();
+  const program = programName(argv[0] ?? '');
+  if (program === 'find') {
+    for (let i = 0; i + 1 < argv.length; i++) if (FIND_PATTERN_TESTS.has(argv[i])) found.add(i + 1);
+    return found;
+  }
+  if (!['grep', 'egrep', 'fgrep', 'rg'].includes(program)) return found;
+  let patternGiven = false;
+  let positional: number | undefined;
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i];
+    if (word === '--') {
+      positional ??= i + 1;
+      break;
+    }
+    const attached = SEARCH_GLOB_OPTIONS.some((o) => o.startsWith('--') && word.startsWith(`${o}=`));
+    if (attached) found.add(i);
+    else if (SEARCH_GLOB_OPTIONS.includes(word)) found.add(++i);
+    else if (word === '--regexp') {
+      patternGiven = true;
+      found.add(++i);
+    } else if (word === '--file') {
+      patternGiven = true;
+      i++; // patterns come from a file, which is a path
+    } else if (/^-[A-Za-z]*[ef]/.test(word)) {
+      // `-e PATTERN`, `-ne PATTERN` or `-ePATTERN` gives the pattern by option, so no word by position is one. `-f FILE`
+      // gives patterns in a file, which is a path.
+      patternGiven = true;
+      const at = word.search(/[ef]/);
+      const pattern = word[at] === 'e';
+      if (at === word.length - 1) {
+        i++;
+        if (pattern) found.add(i);
+      } else if (pattern) found.add(i);
+    } else if (!word.startsWith('-') && positional === undefined) positional = i;
+  }
+  // Without -e or -f the first word that is not an option is the pattern. A mistake (a value of -m taken for it) can
+  // only leave a path counted as a path.
+  if (!patternGiven && positional !== undefined) found.add(positional);
+  return found;
+}
+
+/**
+ * The text the runs-later markers are looked for in. A line the reader sees in full, where every program only reads
+ * and only pipes join them, gets its words with the patterns taken out (`find . -not -path './.git/*'`,
+ * `grep -v '.git/'` exclude .git, they don't touch it). Any other line is searched as written.
+ */
+function runsLaterText(line: ShellLine, cmd: string): string {
+  const readable =
+    !line.opaqueOther &&
+    line.statements.length > 0 &&
+    line.connectors.every((c) => c === '|') &&
+    line.statements.every((s) => isReadOnly(s.argv));
+  if (!readable) return cmd;
+  return line.commands
+    .flatMap((c) => {
+      const patterns = patternWords(c.argv);
+      return c.argv.filter((_, i) => !patterns.has(i));
+    })
+    .join('\n');
+}
+
 /** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
 function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined, o: DeleteOptions) {
   const line = parseShellLine(cmd);
@@ -729,7 +798,8 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     argvDanger(line, cwd) ??
     unresolvedDanger(line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
-    sensitiveTextReason(cmd) ??
+    secretTextReason(cmd) ??
+    runsLaterTextReason(runsLaterText(line, cmd)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
     (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
       ? 'changes folder, so quail cannot follow the paths after it (cd into the project is fine)'

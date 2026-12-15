@@ -89,3 +89,40 @@ describe('#269 a secret marker matches a whole name, not the start of a longer w
     expect(commandReadTaint(command, cwd)).toBeDefined();
   });
 });
+
+describe('#270 a search that only excludes .git does not ask', () => {
+  it.each([
+    "find . -name '*.ts' -not -path './.git/*'",
+    "find . -type f -not -path '*/.git/*' | head -20",
+    "grep -rn TODO . | grep -v '.git/'",
+    "grep -rn TODO . --exclude-dir=.git/ --exclude-dir '.git/'",
+    "grep -rn -e TODO --exclude-dir '.git/' src",
+    "rg TODO -g '!.git/' src",
+    "rg -g '!.git/*' TODO",
+    "find . ! -path './.git/*' -name '*.md' 2>&1",
+  ])('runs %j', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+  it.each([
+    'echo x > .git/hooks/pre-commit',
+    'cp x .git/hooks/',
+    'cd .git && cp x hooks/',
+    'cat .git/config',
+    'ls .git/hooks',
+    "find .git/hooks -not -path './.git/x'",
+    "grep -rn TODO .git/hooks | grep -v '.git/x'",
+    'grep -e TODO .git/config',
+    'grep -rnf patterns .git/config',
+    'grep -f .git/patterns -r . | grep -v foo',
+    'grep -v foo .git/config',
+    "find . -name '*.ts' -not -path './.git/*' -exec cp x .git/hooks/ \;",
+    "find . -not -path './.git/*' > .git/hooks/x",
+    "find . -not -path './.git/*' | tee .git/hooks/x",
+    "grep -rn TODO . | grep -v '.git/' > .git/hooks/x",
+    "cat $(echo .git/hooks/x) | grep -v '.git/'",
+    "git config core.hooksPath x | grep -v '.git/'",
+    'git rev-parse --git-path hooks',
+  ])('still asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+});

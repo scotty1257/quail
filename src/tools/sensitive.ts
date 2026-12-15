@@ -250,8 +250,11 @@ export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
  * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
  */
 export function sensitiveTextReason(text: string): string | undefined {
-  const secret = secretTextReason(text);
-  if (secret) return secret;
+  return secretTextReason(text) ?? runsLaterTextReason(text);
+}
+
+/** The runs-later half of sensitiveTextReason: a shell line that names `.git/`, `.husky`, `.envrc` and the like. */
+export function runsLaterTextReason(text: string): string | undefined {
   const lower = text.toLowerCase();
   const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
   if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
