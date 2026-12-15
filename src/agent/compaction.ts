@@ -194,14 +194,14 @@ function removedNote(m: Message, why: string): string {
 }
 
 /** Indexes of the tool results in `messages`, oldest first. */
-const toolResultsAt = (messages: Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+const toolResultsAt = (messages: readonly Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
 
 /**
  * Tool output older than the last `keep` results, replaced with a one-line note (results under 200 tokens and ones
  * already removed stay). Returns the new history and the tokens freed.
  */
 export function dropOldToolOutput(
-  messages: Message[],
+  messages: readonly Message[],
   keep: number,
   tokens: (text: string) => number,
 ): { messages: Message[]; freed: number } {
@@ -222,7 +222,7 @@ export function dropOldToolOutput(
  * the continue nudge) are not turn starts: a cut there keeps the check result and loses the request it followed. If
  * there is no real request at all, every user message counts, as before.
  */
-function turnStarts(messages: Message[]): number[] {
+function turnStarts(messages: readonly Message[]): number[] {
   const all = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
   const real = all.filter((i) => !isHarnessMessage(messages[i].content));
   return real.length ? real : all;
@@ -233,7 +233,7 @@ function turnStarts(messages: Message[]): number[] {
  * always kept, even over the allowance, so the model never loses the request it is working on. Call only with at
  * least one user message.
  */
-export function keepFrom(messages: Message[], allowance: number, tokensOf: (m: Message) => number): number {
+export function keepFrom(messages: readonly Message[], allowance: number, tokensOf: (m: Message) => number): number {
   const userIdx = turnStarts(messages);
   const size = (from: number, to?: number) => messages.slice(from, to).reduce((a, m) => a + tokensOf(m), 0);
   let cut = userIdx[userIdx.length - 1];
@@ -256,7 +256,7 @@ export function withSummary(summary: string, content: string): string {
  * The kept turns after a compaction: older tool output in them goes too (the last three results stay), and the
  * first message carries the new summary in place of any earlier one.
  */
-export function keptTurns(tail: Message[], summary: string, tokensOf: (m: Message) => number): Message[] {
+export function keptTurns(tail: readonly Message[], summary: string, tokensOf: (m: Message) => number): Message[] {
   const keepTools = new Set(toolResultsAt(tail).slice(-3));
   const trimmed = tail.map((m, i) =>
     m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300

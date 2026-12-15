@@ -25,7 +25,7 @@ export function isOwnerMessage(m: Message): boolean {
 }
 
 /** How many messages the owner typed are in `messages`. */
-export function ownerTurnCount(messages: Message[]): number {
+export function ownerTurnCount(messages: readonly Message[]): number {
   return messages.filter(isOwnerMessage).length;
 }
 
@@ -51,7 +51,7 @@ export interface UserTurn {
  * The owner's messages still in the conversation, oldest first. `compactedTurns` is how many compaction has already
  * summarised away (Session.compactedTurns), so numbers stay the same before and after a compaction.
  */
-export function userTurns(messages: Message[], compactedTurns = 0): UserTurn[] {
+export function userTurns(messages: readonly Message[], compactedTurns = 0): UserTurn[] {
   const turns: UserTurn[] = [];
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
@@ -219,7 +219,7 @@ const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');
  * message the owner typed, and no tool call before it is left without its results. Anything else is refused: a
  * call split from its result makes every later request malformed.
  */
-export function cutIsClean(messages: Message[], index: number): boolean {
+export function cutIsClean(messages: readonly Message[], index: number): boolean {
   const at = messages[index];
   if (!at || !isOwnerMessage(at)) return false;
   let owed = 0;
@@ -232,7 +232,7 @@ export function cutIsClean(messages: Message[], index: number): boolean {
 }
 
 /** Whether any of these messages called a tool `names` holds; `call_tool(name, …)` counts as the tool it stands for. */
-function called(messages: Message[], names: Set<string>): boolean {
+function called(messages: readonly Message[], names: Set<string>): boolean {
   return messages.some(
     (m) =>
       m.role === 'assistant' &&
@@ -246,7 +246,7 @@ function called(messages: Message[], names: Set<string>): boolean {
  * the result that follows in the same place; a call with no result (a conversation cut off mid-step) is counted,
  * since a sentence too many about files is better than a changed file nobody mentioned.
  */
-export function calledWriteTool(messages: Message[]): boolean {
+export function calledWriteTool(messages: readonly Message[]): boolean {
   return messages.some((m, at) => {
     if (m.role !== 'assistant') return false;
     return (m.tool_calls ?? []).some((call, k) => {
@@ -260,12 +260,12 @@ export function calledWriteTool(messages: Message[]): boolean {
 const PLAN_TOOLS = new Set(['plan', 'exit_plan']);
 
 /** Whether any of these messages wrote or ticked the plan (the plan tool, or a plan approved out of plan mode). */
-export function touchedPlan(messages: Message[]): boolean {
+export function touchedPlan(messages: readonly Message[]): boolean {
   return called(messages, PLAN_TOOLS);
 }
 
 /** The title a conversation gets from its first message: what the owner typed, on one line, cut to 70 characters. */
-export function titleFrom(messages: Message[]): string | null {
+export function titleFrom(messages: readonly Message[]): string | null {
   const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '';
   return stripContext(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
 }
