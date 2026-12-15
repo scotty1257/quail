@@ -76,6 +76,15 @@ export function filledText(now: string, draft: Pick<Draft, 'text' | 'append'>): 
 }
 
 /**
+ * The box's text once a failed send comes back to it: the failed message, and after it, a blank line between, what
+ * the owner typed while the request was out. The box was cleared when the send began, so anything in it now is newer.
+ */
+export function failedText(failed: string, now: string): string {
+  if (now.trim() === '') return failed;
+  return `${failed}\n\n${now}`;
+}
+
+/**
  * Where a suggestion's … sits in the box once the box shows it (`box`, from filledText), to select so typing replaces
  * it: the first one in the suggestion's own words, which are the end of the box. Undefined when it has none.
  */

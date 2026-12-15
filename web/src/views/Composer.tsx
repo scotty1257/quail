@@ -33,7 +33,7 @@ import {
   recalledFrom,
 } from '../composer';
 import type { Connection } from '../connection';
-import { blankIn, type Draft, filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
+import { blankIn, type Draft, failedText, filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
 import { recalledSent } from '../sent';
 import {
   commandMenu,
@@ -591,10 +591,13 @@ export function Composer({
     await deliver(line, images, queued);
   }
 
-  /** Sends a line and its images; when that fails, both go back in the box and onError says why. */
+  /**
+   * Sends a line and its images; when that fails, both go back in the box ahead of anything added since, and onError
+   * says why.
+   */
   async function deliver(line: string, sent: string[], queued: boolean) {
     await deliverLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
-      setText(back.text);
+      setText((now) => failedText(back.text, now));
       addData(back.images, 'start');
       onError(message);
     });
