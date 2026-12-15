@@ -32,12 +32,13 @@ async function session(patch: Partial<Config> = {}, mode: 'code' | 'chat' = 'cod
 
 async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
   const evs: AgentEvent[] = [];
-  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' }))
-    evs.push(e);
+  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
   return evs;
 }
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
-const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+const call = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
 
 describe('an answer cut off at the decode limit', () => {
   it('tells the user it was cut off', async () => {
@@ -45,5 +46,18 @@ describe('an answer cut off at the decode limit', () => {
     llama.script = [{ content: 'The three steps are: first, open the', doneReason: 'length' }];
     const evs = await run(s, 'explain');
     expect(notices(evs).join('\n')).toMatch(/limit|cut off|maxTokens/i);
+  });
+
+  it('says nothing about a reply that ended normally', async () => {
+    const s = await session();
+    llama.script = [{ content: 'All done.', doneReason: 'stop' }];
+    expect(notices(await run(s, 'explain')).join('\n')).not.toMatch(/limit|cut off/i);
+  });
+
+  it('keeps the stored answer as the model wrote it', async () => {
+    const s = await session();
+    llama.script = [{ content: 'The three steps are: first, open the', doneReason: 'length' }];
+    await run(s, 'explain');
+    expect(s.conversation.view.messages.at(-1)?.content).toBe('The three steps are: first, open the');
   });
 });

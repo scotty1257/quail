@@ -959,7 +959,12 @@ export class Session {
         const assistant = answered.reply;
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
-          if ((yield* this.finishStep(assistant, state, opts)) === 'done') return;
+          if ((yield* this.finishStep(assistant, state, opts)) === 'done') {
+            // An event, not a history message: the stored answer is what the model wrote, and the prefix stays put.
+            if (answered.hitLimit && assistant?.content.trim())
+              yield { type: 'notice', text: this.cutOffAnswerNotice(), ends: true };
+            return;
+          }
           continue;
         }
 
@@ -1030,7 +1035,7 @@ export class Session {
     state: TurnState,
     step: number,
     opts: TurnOptions,
-  ): AsyncGenerator<AgentEvent, { reply?: Message; cutOffAt?: number } | 'retry' | 'stop'> {
+  ): AsyncGenerator<AgentEvent, { reply?: Message; cutOffAt?: number; hitLimit?: boolean } | 'retry' | 'stop'> {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
     const stepThink = state.noThinkOnce
@@ -1055,6 +1060,7 @@ export class Session {
     const started = Date.now();
     let reply: Message | undefined;
     let cutOffAt: number | undefined;
+    let hitLimit = false;
     let failed: StepFailure | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
@@ -1102,6 +1108,7 @@ export class Session {
           // cutOffCall). The cap is the number the model is told about, so it is only known when one is set.
           const hitCap = ev.stats.metrics.doneReason === 'length' && limits.maxTokens > 0;
           cutOffAt = hitCap && m.tool_calls?.length ? limits.maxTokens : undefined;
+          hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');
         else {
@@ -1160,7 +1167,7 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetried = false;
-    return { reply, cutOffAt };
+    return { reply, cutOffAt, hitLimit };
   }
 
   /**
@@ -1436,6 +1443,13 @@ export class Session {
    * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
    * headless run has no one to say it, so it is told which setting lets the run take more steps.
    */
+  /** Why an answer stops mid-sentence: the decode cap (`watchdog.maxTokens`) or a limit the server set. */
+  private cutOffAnswerNotice(): string {
+    const cap = this.config.watchdog.maxTokens;
+    const limit = cap > 0 ? `the ${cap}-token limit (watchdog.maxTokens in config.toml)` : "the server's token limit";
+    return `The answer stopped at ${limit} and may be cut off. Say "continue" to get the rest.`;
+  }
+
   private stepLimitNotice(opts: TurnOptions): string {
     const limit = this.config.maxSteps;
     if (opts.interactive) return `Reached the step limit (${limit}). Say "continue" to keep going.`;
