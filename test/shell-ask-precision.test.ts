@@ -126,3 +126,34 @@ describe('#270 a search that only excludes .git does not ask', () => {
     expect(danger(command)).toBeDefined();
   });
 });
+
+describe('#267 an rm fed by find or xargs asks like find -delete', () => {
+  it.each([
+    'find . -type f -exec rm {} +',
+    'find . -type f -exec rm {} \;',
+    'find . -type f | xargs rm',
+    'find . -type f -print0 | xargs -0 rm',
+    'find . -type f | xargs -I{} rm {}',
+    'find . -name "*.log" -execdir /bin/rm {} +',
+    'find . -ok rm {} \;',
+    'find . -type f -exec sh -c \'rm "$1"\' _ {} \;',
+    'find . -type f -exec unlink {} \;',
+    'ls | xargs -n1 shred',
+    'find . -delete',
+  ])('asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+  it.each([
+    'rm build/out.txt',
+    'find . -name "*.ts" -exec grep -l TODO {} +',
+    'find . -type f | xargs grep TODO',
+    'find . -type f | xargs wc -l',
+    'find src -name "*.ts" -exec cat {} +',
+  ])('does not ask for %j', (command) => {
+    // The ones that run are not asserted safe here, only that they are not called deletes.
+    expect(danger(command)).not.toBe('recursive/forced delete');
+  });
+  it('lets a plain rm of a project file run', () => {
+    expect(danger('rm build/out.txt')).toBeUndefined();
+  });
+});

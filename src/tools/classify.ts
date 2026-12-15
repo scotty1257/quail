@@ -286,6 +286,23 @@ export const AMPERSAND_HINT =
 /** The package managers whose `publish` uploads a package, whatever options come before it. */
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
 
+/** A word that is the program `rm`, `unlink` or `shred` (by name or path), alone or inside a quoted script. */
+const DELETER_WORD = /(^|[\s/;&|(])(rm|unlink|shred)(?=$|[\s;&|)])/;
+
+/**
+ * Whether `find -exec rm {} +`, `find | xargs rm` or the like: a delete whose files come from find or xargs, so it has
+ * no `-r` or `-f` for RM_FORCED to see yet removes everything find lists, gitignored files that /rewind can't restore
+ * included. Any word after the exec action (find) or after xargs that is a deleting program counts, so `sh -c 'rm "$1"'`
+ * and `xargs -0 -I{} rm {}` do too; a mention in a harmless command (`xargs echo rm`) asks, which is the safe side.
+ */
+function deletesWhatItIsGiven(argv: string[]): boolean {
+  const program = (argv[0] ?? '').split('/').pop();
+  if (program === 'xargs') return argv.slice(1).some((word) => DELETER_WORD.test(word));
+  if (program !== 'find') return false;
+  const exec = argv.findIndex((word) => ['-exec', '-execdir', '-ok', '-okdir'].includes(word));
+  return exec >= 0 && argv.slice(exec + 1).some((word) => DELETER_WORD.test(word));
+}
+
 /**
  * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, `find -delete`
  * (the same as `rm -rf`, but nothing in its words says `rm`), and `dd` with its files in any order. Reads each
@@ -295,6 +312,7 @@ function argvDanger(line: ShellLine, cwd: string | undefined): string | undefine
   for (const { argv } of line.commands) {
     if (isDestructiveGit(argv, cwd)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
+    if (deletesWhatItIsGiven(argv)) return 'recursive/forced delete';
     // The `dd\s+if=` pattern needs a word character after `if=` and `if=` first: `dd if=/dev/zero of=x` passed it.
     if (argv[0] === 'dd' && argv.some((a) => /^(if|of)=/.test(a))) return 'system-level command';
     // Any word, not only the one after the program: `npm -w pkg publish` publishes too.
