@@ -99,6 +99,40 @@ export function ignoredFiles(path: string): string[] {
   return out.split('\0').filter(Boolean);
 }
 
+/**
+ * How many commits the session made that no other ref holds: those of the branch and of wherever HEAD is now, minus
+ * the start and everything on another branch, remote or tag. Counting `base..HEAD` alone said 0 once the session
+ * switched to another branch or detached HEAD, and the branch was then deleted with its commits (#254). Commits
+ * already merged elsewhere don't count: deleting the branch loses nothing. A branch that can't be read throws, and
+ * the worktree is kept.
+ */
+function ownCommits(w: Worktree): number {
+  const tips = ['HEAD'];
+  if (git(w.path, ['for-each-ref', `refs/heads/${w.branch}`])) tips.push(`refs/heads/${w.branch}`);
+  const args = ['rev-list', '--count', ...tips, '--not', w.base, `--exclude=${w.branch}`, '--branches'];
+  return Number(git(w.path, [...args, '--remotes', '--tags'])) || 0;
+}
+
+const safely = (f: () => string) => {
+  try {
+    return f();
+  } catch {
+    return '';
+  }
+};
+
+/** Where HEAD is, said for a kept worktree whose HEAD isn't on the session's branch; empty when it is. */
+function headNote(w: Worktree): string {
+  let onBranch = '';
+  try {
+    onBranch = git(w.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  } catch {}
+  if (onBranch === w.branch) return '';
+  if (onBranch) return `\n  HEAD is on ${onBranch}, not ${w.branch}; what ${w.branch} holds is kept`;
+  const sha = git(w.path, ['rev-parse', '--short=8', 'HEAD']);
+  return `\n  HEAD is detached at ${sha}; keep what it holds with: git -C ${w.path} branch <name> ${sha}`;
+}
+
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
   let dirty = '';
@@ -106,7 +140,7 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
   let ignored: string[];
   try {
     dirty = git(w.path, ['status', '--porcelain']);
-    ahead = Number(git(w.path, ['rev-list', '--count', `${w.base}..HEAD`])) || 0;
+    ahead = ownCommits(w);
     ignored = ignoredFiles(w.path);
   } catch (e) {
     const why = (e as Error).message.split('\n')[0];
@@ -135,6 +169,6 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     .join(' and ');
   return {
     removed: false,
-    message: `worktree kept (${what}): ${w.path}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
+    message: `worktree kept (${what}): ${w.path}${safely(() => headNote(w))}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
   };
 }
