@@ -407,6 +407,8 @@ export class OpenAIBackend implements Backend {
     let timings: LlamaTimings | undefined;
     let finish: string | undefined;
     let sawDone = false;
+    // The server splits reasoning out itself (llama-server --jinja, OpenRouter), so tags in content are the answer's own text.
+    let nativeReasoning = false;
     let ttft = 0;
     const decoder = new TextDecoder();
     let pending = '';
@@ -439,10 +441,14 @@ export class OpenAIBackend implements Backend {
       if (!ttft && (d.content || d.reasoning || d.reasoning_content || d.tool_calls)) ttft = Date.now() - started;
       const reasoning = d.reasoning ?? d.reasoning_content;
       if (reasoning) {
+        nativeReasoning = true;
         thinking += reasoning;
         yield { type: 'thinking', text: reasoning };
       }
-      if (d.content) {
+      if (d.content && nativeReasoning) {
+        content += d.content;
+        yield { type: 'text', text: d.content };
+      } else if (d.content) {
         const s = split.push(d.content);
         if (s.retract) {
           content = content.slice(s.retract.length);
