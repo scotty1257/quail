@@ -101,6 +101,13 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- Choosing Cancel when Quit asks about an unsaved document now leaves Quail working, instead of leaving conversations with no engine.
+- In the Quail app, pressing ⌘Return while editing a command or writing a note on an approval no longer runs the original command.
+- `/rewind` no longer deletes a file such as `.env` that was already there before quail first edited it; it keeps the file and names it.
+- `/undo` only reverts changes made in the conversation you type it in, so it no longer touches another conversation's project or reaches back past `/clear`.
+- Attaching a file with `@` no longer also sends any image the file happens to mention, and a deny rule now covers typed image paths too.
+- `@file` and `@folder` now work on the web page and in the desktop app, attaching what they name as they do in the terminal.
+- `/retry` and `/edit` attach only files you named yourself, never ones named by a command, a web page or a hook.
 - When a site turns quail away with a bot check (Cloudflare, AWS WAF, DataDome, reddit), `fetch_url` now says so, instead of calling the page one that "needs JavaScript" or reporting a bare HTTP 403. It tells the model that fetching that site again won't help and to use the search result's snippet or another result, and `quail stats` counts these as `bot_check`.
 - The notice shown when switching thinking for one step made the model re-read the whole conversation reads as a full sentence and says plainly that thinking stays fixed for the rest of the session.
 - `ctrl+t` voice input no longer fails on every recording when the whisper model download saved an error page (Hugging Face's 15-byte "Entry not found") under the model's name: quail names the file and the command to download it again, and `quail doctor` warns instead of showing voice input as ready.
