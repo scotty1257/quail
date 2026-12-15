@@ -117,6 +117,11 @@ const SEPARATORS = ['&&', '||', ';;', '|&', ';', '|', '&', '\n', '\r'];
 const REDIRECTIONS = ['&>>', '<<<', '<<-', '&>', '<<', '>>', '<&', '>&', '<>', '>|', '<', '>'];
 /** Characters that end a word. Each one is handled by Reader.read as a blank, a parenthesis or an operator. */
 const WORD_END = new Set([...BLANKS, '\n', '\r', ';', '&', '|', '(', ')', '<', '>']);
+/**
+ * What a `#` must follow to start a comment. Not `\r`: the reader ends a word there, but the shell takes it as part of
+ * the word, so what comes after a `\r#` still runs.
+ */
+const BEFORE_COMMENT = new Set([...BLANKS, '\n', ';', '&', '|', '(', ')', '<', '>']);
 /** Reserved words of control flow and grouping. The command after one still runs, so the reader skips them. */
 const KEYWORDS = new Set([
   ...['if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac'],
@@ -191,6 +196,10 @@ class Reader {
         this.i++;
         continue;
       }
+      if (c === '#' && (this.i === 0 || BEFORE_COMMENT.has(s[this.i - 1]))) {
+        this.skipComment();
+        continue;
+      }
       if (c === '\\' && isOneOf(s[this.i + 1], '\n\r')) {
         this.markOpaque(); // a line continuation
         this.i += 1 + lineBreakLength(s, this.i + 1);
@@ -233,6 +242,16 @@ class Reader {
     if (this.inSubstitution) this.markOpaque(); // never closed
     this.endStatement();
     return this.i;
+  }
+
+  /**
+   * Moves to the newline that ends a comment, so a quote inside it can't swallow the lines after. The line stays
+   * opaque, so no allow rule covers it.
+   */
+  private skipComment() {
+    this.markOpaque();
+    const newline = this.src.indexOf('\n', this.i);
+    this.i = newline < 0 ? this.src.length : newline;
   }
 
   /** Adds a word to the statement, unless it is a redirection's file, a file descriptor number or a keyword. */
@@ -332,7 +351,7 @@ class Reader {
           w.globAtStart ||= w.text === '';
           w.glob = true;
         }
-        // Brace expansion and groups, or a comment.
+        // Brace expansion and groups, or a `#` after a `\r`, which the shell reads differently.
         if (c === '{' || c === '}' || (c === '#' && this.i === w.start)) this.markOpaque();
         w.text += c;
         this.i++;
