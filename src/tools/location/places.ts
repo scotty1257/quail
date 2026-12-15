@@ -97,9 +97,19 @@ function leftover(w: string): string {
  * words are all it says; one with a word of its own left over ("Bank of America", "Museum of Modern Art") is a
  * business name and is searched whole.
  */
-export function placeFilter(what: string): { tag?: [string, string]; cuisine?: string; name?: string } {
+export function placeFilter(what: string): PlaceFilter {
+  if (leftover(what.toLowerCase().trim())) return { name: what.trim() };
+  return categoryFilter(what) ?? { name: what.trim() };
+}
+
+type PlaceFilter = { tag?: [string, string]; cuisine?: string; name?: string };
+
+/**
+ * The category a query names, whatever else it says: "open late pharmacy" is a pharmacy. The second try when a search
+ * by name finds nothing, since a word of its own may be a description ("wifi cafe") and not part of a name.
+ */
+export function categoryFilter(what: string): PlaceFilter | undefined {
   const w = what.toLowerCase().trim();
-  if (leftover(w)) return { name: what.trim() };
   const cuisine = CUISINES.find((c) => new RegExp(`\\b${c}\\b`).test(w));
   for (const [re, tag] of CATEGORIES) {
     if (re.test(w)) {
@@ -109,7 +119,7 @@ export function placeFilter(what: string): { tag?: [string, string]; cuisine?: s
   }
   // "thai" alone means Thai restaurants.
   if (cuisine) return { tag: ['amenity', 'restaurant'], cuisine };
-  return { name: what.trim() };
+  return undefined;
 }
 
 const quote = (s: string) => s.replace(/[\\"]/g, '\\$&');
@@ -148,9 +158,14 @@ export function viewbox(c: { lat: number; lon: number }, meters: number): string
   return `${c.lon - dLon},${c.lat + dLat},${c.lon + dLon},${c.lat - dLat}`;
 }
 
-async function nominatimNearby(what: string, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
+async function nominatimNearby(
+  what: string,
+  f: PlaceFilter,
+  center: Place,
+  r: number,
+  signal: AbortSignal,
+): Promise<Hit[]> {
   // "coffee" finds nothing as free text; the structured amenity search for "cafe" finds every café.
-  const f = placeFilter(what);
   const term: Record<string, string> = f.tag
     ? { amenity: [f.cuisine, f.tag[1].replace(/_/g, ' ')].filter(Boolean).join(' ') }
     : { q: what };
@@ -181,8 +196,7 @@ async function nominatimNearby(what: string, center: Place, r: number, signal: A
   });
 }
 
-async function overpassNearby(what: string, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
-  const f = placeFilter(what);
+async function overpassNearby(f: PlaceFilter, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
   const sel = f.tag
     ? `["${quote(f.tag[0])}"="${quote(f.tag[1])}"]${f.cuisine ? `["cuisine"~"${quote(f.cuisine)}",i]` : ''}`
     : `["name"~"${quote(reEscape(f.name!))}",i]`;
@@ -224,25 +238,33 @@ export const placesTool = defineTool({
     // exhaustive but the public servers are often overloaded, so it is only the fallback. With no radius given,
     // widen the search until something turns up (2 → 8 → 25 km): the nearest café may be a town away.
     const radii = radius_km ? [radius_km] : [2, 8, 25];
-    let r = 0;
-    let hits: Hit[] = [];
-    for (const km of radii) {
-      r = Math.round(km * 1000);
-      hits = (await nominatimNearby(what, center, r, ctx.signal).catch(() => [] as Hit[])).filter(
-        (x) => x.dist <= r * 1.05,
-      );
-      if (hits.length) break;
-    }
-    let unavailable = '';
-    if (!hits.length) {
-      try {
-        hits = await overpassNearby(what, center, r, AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)]));
-      } catch (e) {
-        if (ctx.signal.aborted) throw e;
-        unavailable =
-          ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
+    const search = async (f: PlaceFilter, text: string) => {
+      let r = 0;
+      let hits: Hit[] = [];
+      for (const km of radii) {
+        r = Math.round(km * 1000);
+        hits = (await nominatimNearby(text, f, center, r, ctx.signal).catch(() => [] as Hit[])).filter(
+          (x) => x.dist <= r * 1.05,
+        );
+        if (hits.length) break;
       }
-    }
+      let unavailable = '';
+      if (!hits.length) {
+        try {
+          hits = await overpassNearby(f, center, r, AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)]));
+        } catch (e) {
+          if (ctx.signal.aborted) throw e;
+          unavailable =
+            ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
+        }
+      }
+      return { r, hits, unavailable };
+    };
+    const first = placeFilter(what);
+    let { r, hits, unavailable } = await search(first, what);
+    // A name that finds nothing may be a description of a kind of place ("wifi cafe"): try the category it names.
+    const kind = first.name && !hits.length ? categoryFilter(what) : undefined;
+    if (kind) ({ r, hits, unavailable } = await search(kind, what));
     const found = hits
       .filter((x) => x.dist <= r * 1.05)
       .sort((a, b) => a.dist - b.dist)

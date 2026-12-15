@@ -152,6 +152,18 @@ describe('location', () => {
 });
 
 describe('places', () => {
+  it('tries the category when a search by name finds nothing', async () => {
+    for (const what of ['wifi cafe', 'open late cafe']) {
+      asked = [];
+      const result = await run('places', { what });
+      expect(result.output).toContain('Stumptown Coffee');
+      const first = asked.find(
+        (u) => u.host === 'nominatim.openstreetmap.org' && u.searchParams.has('q') && u.searchParams.get('q') === what,
+      );
+      expect(first, 'searched by name first').toBeDefined();
+    }
+  });
+
   it('numbers the places as its text does, measured from the owner, with the text unchanged', async () => {
     const result = await run('places', { what: 'coffee' });
     expect(result.output).toBe(
