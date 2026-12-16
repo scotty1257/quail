@@ -313,14 +313,17 @@ function repairJson(text: string): string {
 }
 
 /** Keys that name a call or describe its wrapper, so they are not arguments when a call's arguments are written flat. */
-const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type', 'id']);
+const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type']);
 
 /**
  * The arguments of a call that has no arguments key and writes them beside its name, as `{"name":"grep","pattern":"x"}`.
  * Small models do this often; without it the call would run with no arguments and fail validation.
  */
 function flatArguments(fn: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(fn).filter(([key]) => !NON_ARGUMENT_KEYS.has(key)));
+  // Tools that take an `id` (jobs, memory, flags) take a number; a wire-format call id is a string like "call_1".
+  return Object.fromEntries(
+    Object.entries(fn).filter(([key, v]) => !NON_ARGUMENT_KEYS.has(key) && (key !== 'id' || typeof v === 'number')),
+  );
 }
 
 function normalize(o: unknown, known: Set<string>): ToolCall | undefined {

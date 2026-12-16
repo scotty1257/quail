@@ -312,3 +312,19 @@ describe('parseArgs coercion of stringly-typed values', () => {
     if (!r.ok) expect(r.error).toMatch(/files:/);
   });
 });
+
+describe('a flat tool call written as text', () => {
+  it('keeps a numeric id argument', () => {
+    const r = extractToolCalls('<tool_call>{"name":"jobs","action":"kill","id":3}</tool_call>', new Set(['jobs']));
+    expect(r.calls[0]?.function.arguments).toEqual({ action: 'kill', id: 3 });
+  });
+  it('ignores a wire-format id', () => {
+    const r = extractToolCalls('{"id":"call_1","name":"jobs","action":"list"}', new Set(['jobs']));
+    expect(r.calls[0]?.function.arguments).toEqual({ action: 'list' });
+    const w = extractToolCalls(
+      '{"id":"call_1","type":"function","function":{"name":"jobs","arguments":{"action":"list"}}}',
+      new Set(['jobs']),
+    );
+    expect(w.calls[0]?.function.arguments).toEqual({ action: 'list' });
+  });
+});
