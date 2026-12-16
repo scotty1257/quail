@@ -209,3 +209,9 @@ this helper does not, and answers its methods `unavailable`.
   git status, web results, reminder, API hints and files quail added to it, and a tool's result without the reminder
   and API hints, so words only in those find nothing; a compaction summary's text and a `!` command's output are
   searched, as records of the conversation. Finding the line costs the search no second reading of the messages.
+
+## Protocol 1.6
+
+1.6 adds one optional field and changes no earlier shape. `status.changed` carries `title`, the conversation's title,
+when it has one. A rename of the open conversation (`sessions.rename` on the hub) sends a `status.changed` with the new
+title, so every page following it shows the name.

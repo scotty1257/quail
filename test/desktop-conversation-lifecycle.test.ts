@@ -93,6 +93,15 @@ describe('renaming an open conversation', () => {
     expect((await a.result('sessions.list', {})).sessions[0].title).toBe('My trip plan');
   });
 
+  it('trims a title and turns control characters into spaces', async () => {
+    store.saveSession({ id: 's-t', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
+    const a = client();
+    await a.result('sessions.rename', { sessionId: 's-t', title: '  Trip\nplan\u0007 ' });
+    expect(store.loadSession('s-t')?.title).toBe('Trip plan');
+    const empty = await a.call('sessions.rename', { sessionId: 's-t', title: ' \n ' });
+    expect(empty.ok).toBe(false);
+  });
+
   it('still renames a conversation that is not open', async () => {
     store.saveSession({ id: 's-old', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
     const a = client();
@@ -125,6 +134,26 @@ describe('deleting an open conversation', () => {
     expect(reply.ok === false && reply.error.code).toBe('busy');
     expect(hub.live()).toHaveLength(1);
     await a.result('turn.interrupt', { sessionId });
+  });
+
+  it('refuses a turn from another page while it closes, and the deleted row stays deleted', async () => {
+    fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;
+    await say(a, sessionId, 'hi');
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    const deleting = a.call('sessions.delete', { sessionIds: [sessionId] });
+    await new Promise((r) => setImmediate(r));
+    const late = b.call('turn.submit', { sessionId, text: 'too late' });
+    const reattach = b.call('session.attach', { sessionId, afterSeq: 0 });
+    expect((await deleting).ok).toBe(true);
+    const refused = await late;
+    expect(refused.ok).toBe(false);
+    expect((await reattach).ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.hasSession(sessionId)).toBe(false);
+    expect(hub.live()).toEqual([]);
   });
 
   it('removes a project whose only conversations are idle, but not one with a turn running', async () => {

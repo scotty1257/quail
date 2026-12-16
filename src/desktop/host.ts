@@ -924,9 +924,16 @@ export class SessionHost {
   async closeIfIdle(): Promise<boolean> {
     const live = this.live;
     if (!live) return true;
-    if (held(live) || this.broker.pending(live.session.id).length > 0) return false;
+    // No await before close() starts: the hub has already taken the conversation out of its table by then.
+    if (!this.idle()) return false;
     await this.close(live);
     return true;
+  }
+
+  /** Whether nothing is working in the conversation: no turn, no command and no approval waiting. */
+  idle(): boolean {
+    const live = this.live;
+    return !live || (!held(live) && this.broker.pending(live.session.id).length === 0);
   }
 
   private async close(live: Live): Promise<Served> {
@@ -1177,7 +1184,7 @@ function statusFrame(session: Session, busy?: boolean): Extract<Controller, { ki
     planMode: session.planMode,
     model: session.model,
     think: session.think,
-    title: session.title,
+    ...optional({ title: session.title ?? undefined }),
     ...contextFigures(session),
     ...optional({ busy }),
   };

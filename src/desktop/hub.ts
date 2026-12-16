@@ -136,6 +136,8 @@ export class SessionHub {
   private clientCount = 0;
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
+  /** Conversations a delete or a project removal has closed and is still working on: nothing may reopen them yet. */
+  private readonly deleting = new Set<string>();
   /** Conversations being reopened from their save, so a second attach waits for the same one. */
   private readonly reopening = new Map<string, Promise<Reopened>>();
   /** Saved conversations an open is resuming, until its host has replied; a second open of one waits, then joins. */
@@ -265,7 +267,14 @@ export class SessionHub {
         return new SessionHost({ config: this.config, send: (f) => send(client, f) }).handle(frame);
     }
     if (isDataRequest(frame)) {
-      const served = await serveData(this.dataContext(client), frame);
+      // The conversations a data method closed stay closed until it has finished (a delete's rows go after its closes).
+      const held: string[] = [];
+      let served: Awaited<ReturnType<typeof serveData>>;
+      try {
+        served = await serveData(this.dataContext(client, held), frame);
+      } finally {
+        for (const id of held) this.deleting.delete(id);
+      }
       if (served.ok)
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
       return reply(client, frame.requestId, served.error.code, served.error.message);
@@ -319,15 +328,15 @@ export class SessionHub {
   }
 
   /** What a data method may see: only the conversations this client follows, and whether any one is running. */
-  private dataContext(client: Client): DataContext {
+  private dataContext(client: Client, held: string[]): DataContext {
     return {
       config: this.config,
       cwdOf: (sessionId) =>
         client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
       isLive: (sessionId) => this.conversations.has(sessionId),
       renameLive: (sessionId, title) => this.conversations.get(sessionId)?.host.rename(sessionId, title) ?? false,
-      closeIdle: (sessionId) => this.closeIdle(sessionId),
-      closeIdleIn: (folder) => this.closeIdleIn(folder),
+      closeIdle: (sessionId) => this.closeIdle(sessionId, held),
+      closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
       operator: client.operator,
     };
@@ -339,6 +348,7 @@ export class SessionHub {
     // Resuming or continuing a conversation that is running joins it: a second engine on one session would overwrite
     // its save.
     const resume = this.sessionToResume(frame.params);
+    if (resume && this.deleting.has(resume)) return reply(client, frame.requestId, 'busy', DELETING);
     // Another open is resuming the same saved conversation and its host has not replied yet (it may be waiting on
     // the model list): wait for it, then join what it opened. Opening alongside it would start a second engine.
     while (resume && this.resuming.has(resume)) await this.resuming.get(resume);
@@ -442,6 +452,7 @@ export class SessionHub {
   private async attachTo(client: Client, frame: Extract<RequestFrame, { method: 'session.attach' }>): Promise<void> {
     const { sessionId, afterSeq, generation } = frame.params;
     await this.closing.get(sessionId);
+    if (this.deleting.has(sessionId)) return reply(client, frame.requestId, 'busy', DELETING);
     let conversation = this.conversations.get(sessionId);
     let reopened = false;
     if (!conversation) {
@@ -587,22 +598,35 @@ export class SessionHub {
 
   /**
    * Closes a conversation nobody is working in, as the page's Close would: saved, its clients told, forgotten.
-   * False when it is running a turn or waiting for an approval, which stays open.
+   * False when it is running a turn, a command or waiting for an approval, which stays open. The check and the
+   * removal from `conversations` happen with no await between, so a turn.submit from another page cannot slip in
+   * while the save is written (it would be refused as no open conversation), and `deleting` keeps an attach from
+   * reopening it before the caller is done with it.
    */
-  private async closeIdle(sessionId: string): Promise<boolean> {
+  private async closeIdle(sessionId: string, held: string[]): Promise<boolean> {
     // One the idle timer is already closing saves itself; wait, or its save would bring back a deleted row.
     await this.closing.get(sessionId);
     const conversation = this.conversations.get(sessionId);
     if (!conversation) return true;
-    if (!(await conversation.host.closeIfIdle())) return false;
-    this.dropClosed(sessionId);
+    if (!conversation.host.idle()) return false;
+    this.deleting.add(sessionId);
+    held.push(sessionId);
+    clearTimeout(conversation.idleTimer);
+    this.conversations.delete(sessionId);
+    const closed = conversation.host.closeIfIdle().then(() => undefined);
+    this.closing.set(
+      sessionId,
+      closed.finally(() => this.closing.delete(sessionId)),
+    );
+    await closed;
+    for (const client of conversation.clients) client.following.delete(sessionId);
     return true;
   }
 
   /** Closes every idle conversation whose folder is inside `folder`, so the folder can be removed. */
-  private async closeIdleIn(folder: string): Promise<void> {
+  private async closeIdleIn(folder: string, held: string[]): Promise<void> {
     const inside = this.live().filter((c) => isInside(folder, c.cwd));
-    await Promise.all(inside.map((c) => this.closeIdle(c.sessionId)));
+    await Promise.all(inside.map((c) => this.closeIdle(c.sessionId, held)));
   }
 
   private dropClosed(sessionId: string): void {
@@ -625,6 +649,9 @@ export class SessionHub {
     return `${cwd} is outside the folders quail may use here (${this.roots.join(', ')}). Choose a folder inside one.`;
   }
 }
+
+/** Said to a page that opens or attaches a conversation while a delete is closing it. */
+const DELETING = 'That conversation is being deleted. Try again in a moment.';
 
 /** Why a request was refused, as a reply carries it. */
 type Refusal = { code: ErrorCode; message: string };

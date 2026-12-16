@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":13,"at":1797170760000,"controller":{"kind":"status.changed","mode":"chat","auto":false,"planMode":false,"model":"local/ornith-35b-gguf","think":false,"title":"My trip plan"}}

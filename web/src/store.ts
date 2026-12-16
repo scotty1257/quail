@@ -237,6 +237,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
           planMode: c.planMode,
           model: c.model,
           think: c.think,
+          ...(typeof c.title === 'string' ? { title: c.title } : {}),
           ...contextFrom(c),
           // A command that holds the conversation (/compact) says when it starts and ends; other frames leave it.
           ...(typeof c.busy === 'boolean' ? { busy: c.busy } : {}),

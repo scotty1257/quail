@@ -106,6 +106,8 @@ let controllerFields: [String: [Field]] = [
         opt("contextUsed", .count), opt("contextLimit", .sequence), opt("contextCompactAt", .sequence),
         // 1.3: a command that holds the conversation (/compact) started (true) or ended (false).
         opt("busy", .bool),
+        // 1.6: the conversation's title, when it has one (a rename of the open conversation sends a new one).
+        opt("title", .string),
     ],
     "session.saved": [req("kind", .literal("session.saved")), req("sessionId", .string)],
     "session.closed": [

@@ -47,6 +47,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-prompt-requested.json',
       'event-status-changed-busy.json',
       'event-status-changed-context.json',
+      'event-status-changed-title.json',
       'event-tool-end-map-route.json',
       'event-tool-end-map.json',
       'event-tool-start.json',
@@ -195,7 +196,7 @@ describe('request params are checked against their method', () => {
 
 describe('version', () => {
   it('is 1.5 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 5 });
+    expect(PROTOCOL).toEqual({ major: 1, minor: 6 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');

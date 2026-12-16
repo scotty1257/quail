@@ -219,8 +219,8 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     planMode: z.boolean(),
     model: z.string(),
     think: thinkSchema,
-    /** The conversation's title, sent when it is renamed so an open page shows the new name. */
-    title: z.string().nullable().optional(),
+    /** The conversation's title, 1.6: sent when it has one, so a page shows a rename of the open conversation. */
+    title: z.string().optional(),
     contextUsed: count.optional(),
     contextLimit: positive.optional(),
     contextCompactAt: positive.optional(),

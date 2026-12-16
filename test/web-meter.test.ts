@@ -557,6 +557,12 @@ describe('the store follows how full the context is', () => {
     ({ kind: 'event', sessionId: 's1', seq, ...body }) as unknown as Parameters<typeof applyFrame>[1];
   const status = { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false };
 
+  it('shows a rename: a status frame with a title sets it, one without keeps the last', () => {
+    const named = applyFrame(emptyConversation(), frame(1, { controller: { ...status, title: 'My trip plan' } }), 0);
+    expect(named.status.title).toBe('My trip plan');
+    expect(applyFrame(named, frame(2, { controller: status }), 0).status.title).toBe('My trip plan');
+  });
+
   it('takes the window and the compaction point from a status frame, and the count when it carries one', () => {
     const s = applyFrame(
       emptyConversation(),
