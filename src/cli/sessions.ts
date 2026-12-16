@@ -33,12 +33,13 @@ function sessions(args: string[]) {
     return d < 1 / 24 ? 'just now' : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`;
   };
   store.repairTitles(stripContext);
-  if (action === 'list' || /^\d+$/.test(action)) {
-    const n = Number(/^\d+$/.test(action) ? action : (rest[0] ?? 20)) || 20;
+  if (action === 'list' || action === 'search' || /^\d+$/.test(action)) {
+    // `search` always searches, even for a number; `list 5` and `sessions 5` limit the list, `list <words>` searches.
+    const numeric = (w?: string) => w !== undefined && /^\d+$/.test(w);
+    const words = action === 'list' && numeric(rest[0]) ? rest.slice(1) : rest;
+    const n = Number(numeric(action) ? action : action === 'list' && numeric(rest[0]) ? rest[0] : 20) || 20;
     const rows = store.describeSessions(
-      rest.length && !/^\d+$/.test(rest[0])
-        ? store.searchSessions(rest.join(' '), n)
-        : store.listSessions(undefined, n),
+      words.length ? store.searchSessions(words.join(' '), n) : store.listSessions(undefined, n),
     );
     if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
@@ -76,6 +77,5 @@ function sessions(args: string[]) {
     const { deleted, keptPinned } = store.pruneSessions(days);
     return console.log(pruneLine(deleted, keptPinned, days));
   }
-  if (action === 'search') return sessions(['list', ...rest]);
   fail('Usage: quail sessions [list [n] | search <words> | rm <id…> | prune <days>]');
 }
