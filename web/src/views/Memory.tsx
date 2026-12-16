@@ -171,7 +171,15 @@ export function Fact({
         endContent={
           !editing && (
             <span className="row-actions">
-              <Button variant="ghost" label="Edit" onClick={() => setEditing(true)} />
+              <Button
+                variant="ghost"
+                label="Edit"
+                onClick={() => {
+                  // The draft is read when the form opens, so it starts from the fact as it is now.
+                  setText(memory.text);
+                  setEditing(true);
+                }}
+              />
               <Button
                 variant="ghost"
                 label="History"
@@ -328,7 +336,15 @@ export function MemoryPage({
 
   function exportAll() {
     if (!data) return;
-    const lines = data.memories.map((m) => `- ${m.text} (${m.kind}, ${shortDate(m.created)})`);
+    // The loaded list is only the matches while a search is typed, so an export fetches everything.
+    const everything = query.trim()
+      ? request('memory.list', {}).then((m) => m.memories)
+      : Promise.resolve(data.memories);
+    void everything.then((memories) => download(memories)).catch((e: Error) => setError(e.message));
+  }
+
+  function download(memories: MemoryRecord[]) {
+    const lines = memories.map((m) => `- ${m.text} (${m.kind}, ${shortDate(m.created)})`);
     const url = URL.createObjectURL(
       new Blob([`# What Quail remembers\n\n${lines.join('\n')}\n`], { type: 'text/markdown' }),
     );
