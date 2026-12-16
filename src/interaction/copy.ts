@@ -1,9 +1,24 @@
-/** Fenced code blocks in a Markdown answer, in order. */
+/**
+ * Fenced code blocks in a Markdown answer, in order. A fence is three or more backticks at the start of a line, and
+ * it closes only on a fence of backticks at least as long with nothing after them, so an answer that shows Markdown
+ * inside four backticks stays one block. A block never closed is not a block, as before.
+ */
 export function codeBlocks(md: string): { lang: string; code: string }[] {
-  return [...md.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((m) => ({
-    lang: m[1].trim(),
-    code: m[2].replace(/\n$/, ''),
-  }));
+  const blocks: { lang: string; code: string }[] = [];
+  let open: { lang: string; width: number; lines: string[] } | undefined;
+  for (const line of md.split('\n')) {
+    if (!open) {
+      const m = line.match(/^ {0,3}(`{3,})([^`]*)$/);
+      if (m) open = { lang: m[2].trim(), width: m[1].length, lines: [] };
+      continue;
+    }
+    const close = line.match(/^ {0,3}(`{3,})\s*$/);
+    if (close && close[1].length >= open.width) {
+      blocks.push({ lang: open.lang, code: open.lines.join('\n') });
+      open = undefined;
+    } else open.lines.push(line);
+  }
+  return blocks;
 }
 
 export type CopyPick =

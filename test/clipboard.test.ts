@@ -31,4 +31,17 @@ describe('pickCopy', () => {
     });
     expect(pickCopy('plain', 'list')).toEqual({ kind: 'info', text: 'The last answer has no code blocks' });
   });
+  it('keeps a four-backtick block that shows a code fence as one block', () => {
+    const md = '````markdown\n# Title\n\n```sh\nnpm test\n```\n\nThe end.\n````\n';
+    expect(pickCopy(md, 'code')).toMatchObject({
+      kind: 'copy',
+      text: '# Title\n\n```sh\nnpm test\n```\n\nThe end.',
+    });
+    expect(pickCopy(md, 'list')).toMatchObject({ kind: 'list' });
+    expect(pickCopy(`${md}\n\`\`\`ts\nlet x;\n\`\`\`\n`, '2')).toMatchObject({ text: 'let x;' });
+  });
+  it('closes a fence only on a fence at least as long, and ignores a block that never closes', () => {
+    expect(pickCopy('```ts\na\n`` not a fence\n```\nafter', 'code')).toMatchObject({ text: 'a\n`` not a fence' });
+    expect(pickCopy('```ts\nunfinished', 'code')).toEqual({ kind: 'info', text: 'The last answer has no code block' });
+  });
 });
