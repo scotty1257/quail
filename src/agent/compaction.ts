@@ -91,7 +91,10 @@ const dedupe = (xs: string[], cap: number) => {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const x of xs) {
-    const k = x.toLowerCase().replace(/\W+/g, ' ').trim();
+    const k = x
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}+#]+/gu, ' ')
+      .trim();
     if (!k || seen.has(k)) continue;
     seen.add(k);
     out.push(x);

@@ -6,6 +6,7 @@ import {
   dropOldToolOutput,
   keepFrom,
   keptTurns,
+  mergePinned,
   withSummary,
 } from '../src/agent/compaction';
 import { DEFAULTS } from '../src/config';
@@ -107,5 +108,24 @@ describe('keptTurns', () => {
     expect(out[0].content).toBe(withSummary('new', 'task'));
     expect(out[1].content).toMatch(/^\[output removed during compaction \(1 lines\)/);
     expect(out.slice(2).map((m) => m.content)).toEqual([big, big, big]);
+  });
+});
+
+describe('pinned facts', () => {
+  const none = { task: '', constraints: [], decisions: [], files: [], progress: '' };
+  it('keeps constraints written in a non-Latin script', () => {
+    const r = mergePinned(none, { ...none, constraints: ['Отвечай только по-русски', '只用中文回答'] });
+    expect(r.constraints).toEqual(['Отвечай только по-русски', '只用中文回答']);
+  });
+  it('keeps two facts that differ only by a symbol', () => {
+    const r = mergePinned(
+      { ...none, decisions: ['Write the new module in C'] },
+      { ...none, decisions: ['Write the new module in C++'] },
+    );
+    expect(r.decisions).toEqual(['Write the new module in C', 'Write the new module in C++']);
+  });
+  it('still merges case and punctuation-only duplicates', () => {
+    const r = mergePinned({ ...none, constraints: ['Use tabs.'] }, { ...none, constraints: ['use TABS!'] });
+    expect(r.constraints).toEqual(['Use tabs.']);
   });
 });
