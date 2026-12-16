@@ -371,7 +371,17 @@ type Match = { ok: true; result: string; fuzzy: boolean; count: number } | { ok:
 /** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
 export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
-  const count = text.split(oldStr).length - 1;
+  let count = text.split(oldStr).length - 1;
+  // The model writes \n; a CRLF file holds \r\n, so a multi-line old_string finds nothing exactly. Look for it with the
+  // file's own line ends before falling to the line matcher, which can't replace every copy (#300).
+  if (count === 0 && oldStr.includes('\n') && lineEnd(text) === '\r\n') {
+    const crlf = asLineEnds(oldStr, '\r\n');
+    const crlfCount = text.split(crlf).length - 1;
+    if (crlfCount > 0) {
+      oldStr = crlf;
+      count = crlfCount;
+    }
+  }
   if (count === 1 || (count > 1 && replaceAll)) {
     const insert = asLineEnds(newStr, lineEnd(text));
     return {
