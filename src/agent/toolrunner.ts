@@ -438,7 +438,7 @@ export class ToolRunner {
     opts: CallOptions,
   ): Promise<{ declined: ApprovalAnswer } | { edit?: { args: Record<string, unknown>; note: string } }> {
     const preview = await tool.preview?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
-    const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd);
+    const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
@@ -499,4 +499,12 @@ export class ToolRunner {
     if (tool !== 'run_command') this.host.allowed.add(tool);
     else if (rule) this.host.allowed.add(rule);
   }
+}
+
+/**
+ * Whether any of these calls runs a subagent (ToolTraits.runsAgent): its requests displace this conversation from the
+ * server's cache, so the next step resumes rather than reusing the last prefill. An unknown tool runs none.
+ */
+export function callsRunAgent(calls: ToolCall[], callable: Map<string, ToolDef>): boolean {
+  return calls.some((c) => traitsOf(callable.get(c.function.name)).runsAgent);
 }

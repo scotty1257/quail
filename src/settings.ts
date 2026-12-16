@@ -11,7 +11,7 @@ import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
-import { traitsByName } from './tooltraits';
+import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tooltraits';
 import { readSmallFile } from './util/smallfile';
 import { tailText } from './util/text';
 
@@ -908,12 +908,27 @@ function suggestCommandRule(command: string): string | undefined {
   return subcommand ? `run_command(${program} ${sub}*)` : `run_command(${escapeGlob(raw)})`;
 }
 
-/** A sensible rule to offer for "always allow this in the project". */
-export function suggestRule(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
+/**
+ * A sensible rule to offer for "always allow this in the project", or undefined to offer none. `traits` are the
+ * calling tool's own (an MCP tool's are a copy of UNKNOWN_TRAITS, so it keeps its bare-name rule); by default the
+ * built-in's of that name.
+ */
+export function suggestRule(
+  tool: string,
+  args: Record<string, unknown>,
+  cwd: string,
+  traits: ToolTraits = traitsByName(tool),
+): string | undefined {
   const subject = ruleSubject(tool, args, cwd);
   if (tool === 'run_command') return suggestCommandRule(subject ?? '');
-  if (traitsByName(tool).writesPath && subject) {
-    if (subject.startsWith('..')) return undefined;
+  // A tool quail knows nothing about (no traits declared, or a built-in whose module isn't loaded) gets no rule: the
+  // bare name would allow every call of it, which for edit_file means every file (fails closed).
+  const named = traitsByName(tool);
+  if (traits === UNKNOWN_TRAITS) return undefined;
+  // A rule names a tool, not a tool object: if the built-in of this name writes files (an MCP tool can share the name),
+  // the rule must be scoped to a folder, and a call without a path gets none.
+  if (traits.writesPath || named.writesPath) {
+    if (!subject || subject.startsWith('..')) return undefined;
     const dir = dirname(subject);
     return `${tool}(${dir === '.' ? '**' : `${dir}/**`})`;
   }
