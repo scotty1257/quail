@@ -4139,6 +4139,17 @@ button.row-title:disabled {
   overflow-x: auto;
 }
 
+/*
+ * Math typeset by KaTeX (web/src/math.tsx; its own stylesheet sets the faces and sizes). Display math wider than the
+ * answer scrolls on its own, as a table does, instead of widening the page. Scrolling one way makes the box scroll
+ * the other way too, and the tall glyphs of a sum or an integral would then show a vertical scroll bar: hidden.
+ */
+.md .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .md table {
   border-collapse: collapse;
 }

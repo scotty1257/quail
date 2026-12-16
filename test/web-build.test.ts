@@ -4,11 +4,18 @@ import { dirname, join, normalize } from 'node:path';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { SLIDE_RULES_ID, slideRulesCss } from '../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js';
+// @ts-expect-error: the same script; its KaTeX font list and stylesheet rewrite.
+import * as katexBuild from '../scripts/web-build.mjs';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { copyWebStatic, FONT_FILES, FONT_LICENSES, webBuildOptions } from '../scripts/web-build.mjs';
 import { resolveStatic } from '../src/web/static';
 import { VIEWER_FONT_PATHS } from '../src/web/viewerserver';
 
+const { KATEX_FONT_FILES, KATEX_LICENSE_FILE, katexCss } = katexBuild as {
+  KATEX_FONT_FILES: string[];
+  KATEX_LICENSE_FILE: string;
+  katexCss: (css: string) => string;
+};
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
 
@@ -16,7 +23,8 @@ const WEB = join(ROOT, 'web', 'src');
  * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
  * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Iconoir for the app's
  * own icons (web/src/icons.ts); three draws the 3D viewer's part with WebGL;
- * ghostty-web (and its WASM) is the Quail app's terminal emulator, imported by web/src/terminal/emulator.ts alone.
+ * ghostty-web (and its WASM) is the Quail app's terminal emulator, imported by web/src/terminal/emulator.ts alone;
+ * KaTeX (and its stylesheet) typesets math in answers, imported by web/src/math.tsx.
  */
 const PACKAGES = new Set([
   'three',
@@ -29,6 +37,8 @@ const PACKAGES = new Set([
   'iconoir-react',
   'ghostty-web',
   'ghostty-web/ghostty-vt.wasm',
+  'katex',
+  'katex/dist/katex-swap.css',
 ]);
 const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
@@ -111,7 +121,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/util/duration and src/model3d (not its readers), and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/util/duration, src/util/mathsyntax and src/model3d (not its readers), and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -126,6 +136,7 @@ describe('the browser client', () => {
             target.startsWith('src/engine/protocol') ||
             target.startsWith('src/art/') ||
             target === 'src/util/duration' ||
+            target === 'src/util/mathsyntax' ||
             isBrowserModel3d(target);
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);
@@ -175,7 +186,7 @@ describe('the browser client', () => {
     const urls = [...css.matchAll(/url\(["']?([^"')]+)["']?\)/g)]
       .map((m) => m[1])
       .filter((u) => !u.startsWith('data:'));
-    expect(urls.sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
+    expect(urls.sort()).toEqual([...FONT_FILES, ...KATEX_FONT_FILES].map((f) => `/fonts/${f}`).sort());
     // Astryx's Figtree is no longer shipped: every component reads quail's faces through the tokens.
     expect(css).not.toMatch(/@font-face\s*\{[^}]*Figtree/);
     expect(css).toContain('Instrument Sans');
@@ -185,7 +196,21 @@ describe('the browser client', () => {
     const outdir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-web-static-')));
     try {
       await copyWebStatic(outdir);
-      expect(readdirSync(join(outdir, 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
+      expect(readdirSync(join(outdir, 'fonts')).sort()).toEqual(
+        [...FONT_FILES, ...FONT_LICENSES, ...KATEX_FONT_FILES, KATEX_LICENSE_FILE].sort(),
+      );
+      for (const file of KATEX_FONT_FILES as string[]) {
+        expect(
+          readFileSync(join(outdir, 'fonts', file)).equals(
+            readFileSync(join(ROOT, 'node_modules/katex/dist/fonts', file)),
+          ),
+        ).toBe(true);
+        expect(resolveStatic(outdir, `/fonts/${file}`)).toMatchObject({
+          ok: true,
+          contentType: 'font/woff2',
+          cacheControl: 'public, max-age=86400',
+        });
+      }
       for (const file of FONT_FILES as string[]) {
         expect(readFileSync(join(outdir, 'fonts', file)).equals(readFileSync(join(ROOT, 'web', 'fonts', file)))).toBe(
           true,
@@ -223,13 +248,28 @@ describe('the browser client', () => {
       await copyWebStatic(outdir);
       const all = (readdirSync(outdir, { recursive: true, encoding: 'utf8' }) as string[]).sort();
       expect(all.filter((f) => f.endsWith('.woff2') && !f.startsWith('folder')).sort()).toEqual(
-        [...(FONT_FILES as string[]).map((f) => `fonts/${f}`), 'fonts/keep/nested.woff2'].sort(),
+        [...[...FONT_FILES, ...KATEX_FONT_FILES].map((f) => `fonts/${f}`), 'fonts/keep/nested.woff2'].sort(),
       );
       for (const kept of ['app.js.map', 'notes.woff2.txt', 'other.woff', 'fonts/README.txt', 'folder.woff2'])
         expect(all, kept).toContain(kept);
     } finally {
       rmSync(outdir, { recursive: true, force: true });
     }
+  });
+
+  it("ships KaTeX's woff2 fonts, every one its stylesheet names", () => {
+    expect(KATEX_FONT_FILES.length).toBeGreaterThan(10);
+    expect(KATEX_FONT_FILES.every((f) => /^KaTeX_[\w-]+\.woff2$/.test(f))).toBe(true);
+    const css = readFileSync(join(ROOT, 'node_modules/katex/dist/katex-swap.css'), 'utf8');
+    const out = katexCss(css);
+    expect(out).not.toMatch(/\.woff\)|\.ttf\)|url\(fonts\//);
+    expect(out).toContain('src: url("/fonts/KaTeX_Main-Regular.woff2") format("woff2")');
+  });
+
+  it("stops the build when KaTeX's stylesheet no longer names its fonts as expected", () => {
+    const css = readFileSync(join(ROOT, 'node_modules/katex/dist/katex-swap.css'), 'utf8');
+    expect(() => katexCss(css.replaceAll('format("truetype")', 'format("opentype")'))).toThrow(/KATEX_FONT_SOURCE/);
+    expect(() => katexCss('.katex { color: inherit; }')).toThrow(/KaTeX_/);
   });
 
   it('names no loader for font files, since none is bundled', () => {

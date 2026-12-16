@@ -1,13 +1,18 @@
 import { createRequire } from 'node:module';
 import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
-import { marked, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
+import { isMathToken, MATH_EXTENSIONS } from '../util/mathsyntax';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
+import { latexToUnicode } from './latex';
 import { theme } from './theme';
+
+/** The terminal's own marked, with LaTeX math (src/util/mathsyntax.ts), so nothing else that lexes is changed. */
+const LEXER = new Marked({ gfm: true, extensions: MATH_EXTENSIONS });
 
 // cli-highlight registers every highlight.js language when it loads: only pay for that once a code block appears.
 type Highlighter = typeof import('cli-highlight');
@@ -52,10 +57,24 @@ const ENTITIES: Record<string, string> = {
 };
 const decodeEntities = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 
+/** Math drawn in the terminal: its Unicode approximation, in the cream bold text uses, a shade apart from the words. */
+const mathStyle = (s: string) => hex(theme.cream)(s);
+
+/** Inline math on one line: a display that breaks lines (`\\`) is joined with semicolons where it sits. */
+const inlineMath = (tex: string) => mathStyle(latexToUnicode(tex).split('\n').join('; '));
+
+/** A display block: each line on its own, indented under the paragraph before it. */
+const displayMath = (tex: string) =>
+  latexToUnicode(tex)
+    .split('\n')
+    .map((line) => `    ${mathStyle(line)}`)
+    .join('\n');
+
 function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) => s): string {
   if (!tokens) return '';
   return tokens
     .map((t) => {
+      if (isMathToken(t)) return inlineMath(t.text);
       switch (t.type) {
         case 'text':
           return 'tokens' in t && t.tokens ? inline(t.tokens, base) : base(decodeEntities(t.text));
@@ -312,6 +331,10 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
 function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}): string {
   const out: string[] = [];
   for (const t of tokens) {
+    if (isMathToken(t)) {
+      out.push(displayMath(t.text));
+      continue;
+    }
     switch (t.type) {
       case 'heading': {
         const text = inline(t.tokens);
@@ -374,7 +397,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
 export function renderMarkdown(src: string, width = process.stdout.columns || 80, o: RenderOptions = {}): string {
   src = detab(src);
   try {
-    return blocks(marked.lexer(src, { gfm: true }), Math.max(30, width), 0, o);
+    return blocks(LEXER.lexer(src), Math.max(30, width), 0, o);
   } catch {
     return src;
   }

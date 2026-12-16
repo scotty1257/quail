@@ -1,7 +1,12 @@
-import { lexer, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
+import { isMathToken, MATH_EXTENSIONS, type MathToken } from '../../src/util/mathsyntax';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
+import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
+
+/** The client's marked, reading LaTeX math as the terminal does (src/util/mathsyntax.ts). */
+const LEXER = new Marked({ gfm: true, extensions: MATH_EXTENSIONS });
 
 /**
  * The link targets a page that can run commands may open: http, https and mailto. Everything else (javascript:,
@@ -35,10 +40,11 @@ interface Draw {
  * `cuts` (a streaming answer the page watches live, see useArrivals) splits each text leaf where it grew: the new part
  * is a `<span class="arrive">` that fades in from its age, and a code block that starts after a cut rises into place.
  * Splitting only wraps text in spans, so the text is the same with cuts or without, and the one parse stays one.
+ * Math (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is typeset by KaTeX and appears whole; it is never split.
  */
 export function Markdown({ text, cuts }: { text: string; cuts?: readonly Cut[] }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now() };
-  return <div className="md">{blocks(lexer(text), draw)}</div>;
+  return <div className="md">{blocks(LEXER.lexer(text), draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {
@@ -90,6 +96,7 @@ function blocks(tokens: Token[], d: Draw): ReactNode[] {
 }
 
 function block(t: Token, key: number, d: Draw): ReactNode {
+  if (isMathToken(t)) return math(t, key, d);
   switch (t.type) {
     case 'heading': {
       const Tag = `h${Math.min(Math.max(t.depth, 1), 6)}` as 'h1';
@@ -128,6 +135,15 @@ function code(t: Tokens.Code, key: number, d: Draw): ReactNode {
   d.offset += codeBlockText(t.text, lang).length;
   const rise = recentCuts(d.cuts ?? [], d.now).some((c) => c.at <= start);
   return <CodeBlock key={key} text={t.text} lang={lang} rise={rise} />;
+}
+
+/**
+ * A piece of math, counted into the rendered length as one piece (see mathLength) and typeset whole: it appears when it
+ * is complete rather than fading in a character at a time, since an unclosed delimiter is still text.
+ */
+function math(t: MathToken, key: number, d: Draw): ReactNode {
+  d.offset += mathLength(t.text, t.display);
+  return <MathView key={key} tex={t.text} display={t.display} block={t.type === 'mathBlock'} />;
 }
 
 function list(t: Tokens.List, key: number, d: Draw): ReactNode {
@@ -178,6 +194,7 @@ function inline(tokens: Token[] | undefined, d: Draw): ReactNode[] {
 }
 
 function span(t: Token, key: number, d: Draw): ReactNode {
+  if (isMathToken(t)) return math(t, key, d);
   switch (t.type) {
     case 'text':
       return 'tokens' in t && t.tokens ? <Fragment key={key}>{inline(t.tokens, d)}</Fragment> : leaf(t.text, d, key);

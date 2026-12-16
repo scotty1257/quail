@@ -323,6 +323,8 @@ export class FakeDocument extends FakeNode {
    * which watches the last focused field and fails on a key pressed after that field has gone (a form closed by Back).
    */
   oninput = null;
+  /** A page with a doctype renders in standards mode; KaTeX refuses to typeset in any other. */
+  readonly compatMode = 'CSS1Compat';
   readonly documentElement: FakeNode;
   readonly body: FakeNode;
   constructor(readonly defaultView: FakeWindow) {
