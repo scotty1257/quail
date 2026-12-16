@@ -523,7 +523,7 @@ export function Composer({
       <ChatComposer
         value={text}
         onChange={(value) => composer.type(value)}
-        // ChatComposer clears the box right after this call, but send() has already cleared it itself and puts the
+        // ChatComposer clears the box right after this call, but submit() has already cleared it itself and puts the
         // text back only after its request fails, which is later, so the button behaves like Enter.
         onSubmit={() => void composer.submit()}
         onStop={() => {
