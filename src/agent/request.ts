@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { readSources, type Source } from '../interaction/citations';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import { CALL_TOOL } from '../tools/meta';
 import type { MessageKind } from './kind';
@@ -73,8 +74,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 
 /**
  * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970)
- * on the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`). Both are
- * for the transcript a client draws. Neither reaches a model: canonicalMessage copies only the fields below, so the
+ * on the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the
+ * pages a search found (`sources`). They are for the transcript a client draws. Neither reaches a model: canonicalMessage copies only the fields below, so the
  * request and the cached prefix are the same bytes with or without them.
  *
  * `ownWords` is what the owner sent, without anything quail added: the text a retry sends again, and the only text
@@ -93,6 +94,7 @@ export type StoredMessage = Message & {
   /** Who a user-role message is from (src/agent/kind.ts); set by whoever appends it, never sent. */
   kind?: MessageKind;
   map?: MapDisplay;
+  sources?: Source[];
   ownWords?: string;
   unread?: string[];
   label?: string;
@@ -116,6 +118,11 @@ export function saidAt(m: Message): number | undefined {
  */
 export function shownMap(m: Message): MapDisplay | undefined {
   return m.role === 'tool' ? readMapDisplay((m as StoredMessage).map) : undefined;
+}
+
+/** The sources a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
+export function shownSources(m: Message): Source[] | undefined {
+  return m.role === 'tool' ? readSources((m as StoredMessage).sources) : undefined;
 }
 
 /**

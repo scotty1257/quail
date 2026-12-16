@@ -1,5 +1,4 @@
 import type { ToolCall } from 'ollama';
-import type { MapDisplay } from '../interaction/map';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
 import { builtinTool, parseArgs, type Risk, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
@@ -7,6 +6,9 @@ import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import type { RepeatedCalls } from './repeats';
 import { unwrapCall } from './request';
+
+/** What a stored tool result keeps for the transcript only (see StoredMessage): never sent to the model. */
+export type ShownBeside = Pick<ToolResult, 'map' | 'sources'>;
 
 /**
  * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a
@@ -232,16 +234,16 @@ export class CallAnswer {
     readonly id: string,
     /** The tool as the model meant it (unwrapped from call_tool). */
     readonly name: string,
-    private readonly write: (content: string, images?: string[], map?: MapDisplay) => void,
+    private readonly write: (content: string, images?: string[], shown?: ShownBeside) => void,
     private readonly outcomes: ToolOutcome[],
   ) {}
 
   /**
-   * Write the tool result the model reads, with any images it should see alongside (a screenshot). `map` is kept
-   * beside the stored result for a reopened transcript to draw; the model never sees it.
+   * Write the tool result the model reads, with any images it should see alongside (a screenshot). `shown` (a map,
+   * sources) is kept beside the stored result for a reopened transcript to draw; the model never sees it.
    */
-  answer(content: string, images?: string[], map?: MapDisplay) {
-    this.write(content, images, map);
+  answer(content: string, images?: string[], shown?: ShownBeside) {
+    this.write(content, images, shown);
   }
 
   /** How the call ended, for telemetry (classified before checks and hooks add to the text). */

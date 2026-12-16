@@ -111,6 +111,13 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   `distance` (metres) and `duration` (seconds) are the route's own, each from 0 to 100,000,000. Unlike the rest of a
   tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
   sees it. A line replayed from a saved conversation carries the map its result was saved with.
+- A `tool_end` event's `result` carries an optional `sources` when a search found pages: `[{ title, url }]`, 1 to 20
+  of them, numbered by position from 1 as the model was given them, so a client can link an answer's `[1]` to the
+  first. Every `url` is an http or https address of at most 2048 UTF-16 units, with no user name or password, written
+  exactly as the WHATWG URL parser writes it; every `title` is one line of plain text of at most 200 UTF-16 units, held
+  to the same rules as a map label (it may be empty). Like the map it is strict: a frame whose sources break a rule is
+  refused. The automatic web search before an answer carries them on its `web_search` row too. The model never sees
+  them, and a line replayed from a saved conversation carries the sources its result was saved with.
 - `turn.ended` carries an optional `turn`: the number of the message that turn stored, among the ones the owner
   typed, 1 for the first. It comes when the turn ends, live or replayed, because only then is the message known to be
   in the conversation: a turn whose message a `UserPromptSubmit` hook blocked ends with no `turn`, and so does a `!`

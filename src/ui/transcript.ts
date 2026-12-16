@@ -35,7 +35,7 @@ let nextId = 1;
 /**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept (a place
- * result's map is, so its Maps link shows again; a call that was declined or interrupted shows so, as it did live).
+ * result's map is, so its Maps link shows again, and so are a search's sources, so its answer's `[n]` link again; a call that was declined or interrupted shows so, as it did live).
  */
 export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: number): NewItem[] {
   const out: NewItem[] = [];

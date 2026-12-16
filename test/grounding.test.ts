@@ -34,6 +34,20 @@ describe('groundTurn', () => {
     expect(step.value).toContain('https://good.example/page');
     expect(step.value).not.toContain('Broken');
   });
+
+  it('puts the sources on the search row, numbered as the [n] the model is given', async () => {
+    const gen = groundTurn(DEFAULTS, 'what is new?', [], 'always', new AbortController().signal);
+    const ends: Extract<AgentEvent, { type: 'tool_end' }>[] = [];
+    let step = await gen.next();
+    while (!step.done) {
+      if (step.value.type === 'tool_end') ends.push(step.value);
+      step = await gen.next();
+    }
+    const searchEnd = ends.find((e) => e.name === 'web_search');
+    expect(searchEnd?.result.sources).toEqual([{ title: 'Good', url: 'https://good.example/page' }]);
+    expect(step.value).toContain('[1] Good\nURL: https://good.example/page');
+    expect(ends.find((e) => e.name === 'fetch_url')?.result.sources).toBeUndefined();
+  });
 });
 
 /** A chat session with grounding on ('always'), a fake model server, and the search stub above. */

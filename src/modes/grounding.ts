@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/session';
 import type { Config } from '../config';
+import { buildSources } from '../interaction/citations';
 import { truncate } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
 import { completeFast } from '../util/llm';
@@ -98,7 +99,8 @@ export async function* groundTurn(
     name: 'web_search',
     label: plan.query,
     ms: Date.now() - started,
-    result: { output: '', summary: `${hits.length} results` },
+    // The same numbering as the [n] blocks below, so the answer's citations link to these pages.
+    result: { output: '', summary: `${hits.length} results`, sources: buildSources(hits) },
   };
   if (!hits.length) return;
 

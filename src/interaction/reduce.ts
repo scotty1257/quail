@@ -2,6 +2,7 @@ import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
+import { readSources } from './citations';
 import { readMapDisplay } from './map';
 import { stripContext } from './strip';
 
@@ -298,15 +299,23 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
 
 /**
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
- * the tool has finished, because the summary replaces it. A result's map is read here and nowhere later, so a client
- * only ever draws a checked one: a value that is not exactly a map, or one on a failed call, leaves the row without.
+ * the tool has finished, because the summary replaces it. A result's map and sources are read here and nowhere later,
+ * so a client only ever draws checked ones: a value that is not exactly a map (or a source list), or one on a failed
+ * call, leaves the row without.
  * A failure wins over a warning, should a result ever say both.
  */
 function endTool(
   state: TranscriptState,
   callId: string,
   end: {
-    result: { isError?: boolean; warning?: boolean; hidden?: boolean; summary?: string; map?: unknown };
+    result: {
+      isError?: boolean;
+      warning?: boolean;
+      hidden?: boolean;
+      summary?: string;
+      map?: unknown;
+      sources?: unknown;
+    };
     ms: number;
   },
 ): TranscriptState {
@@ -319,6 +328,7 @@ function endTool(
       state.blocks.filter((_, i) => i !== at),
     );
   const map = end.result?.isError ? undefined : readMapDisplay(end.result?.map);
+  const sources = end.result?.isError ? undefined : readSources(end.result?.sources);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -328,6 +338,7 @@ function endTool(
       summary: end.result?.summary,
       progress: undefined,
       ...(map ? { map } : {}),
+      ...(sources ? { sources } : {}),
     }),
   );
 }

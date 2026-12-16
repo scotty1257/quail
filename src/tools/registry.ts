@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { Source } from '../interaction/citations';
 import type { MapDisplay } from '../interaction/map';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
@@ -108,6 +109,11 @@ export interface ToolResult {
    * built with buildMapDisplay. The model never sees it: `output` is all that goes into the conversation.
    */
   map?: MapDisplay;
+  /**
+   * The pages a search found, numbered by position as the model was given them, so the clients can link the answer's
+   * `[1]` to the first (built with buildSources). Like `map`, the model never sees it.
+   */
+  sources?: Source[];
 }
 
 /**

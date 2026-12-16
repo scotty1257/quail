@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
+import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
@@ -87,11 +88,22 @@ const mapDisplaySchema = z
   })
   .refine((map) => map.points.length > 0 || map.origin !== undefined);
 
-/** What a tool returned to the model (tools/registry.ts ToolResult), and the map it found for the clients. */
+/**
+ * The sources a search result carries for the clients (src/interaction/citations.ts Source), numbered by position.
+ * Strict like the map, and by the same predicates readSources uses, so the two never disagree: a client links to
+ * what this lets through.
+ */
+const sourcesSchema = z
+  .array(z.strictObject({ title: z.string().refine(isSourceTitle), url: z.string().refine(isSourceUrl) }))
+  .min(1)
+  .max(SOURCES_MAX);
+
+/** What a tool returned to the model (tools/registry.ts ToolResult), and the map and sources it found for the clients. */
 const toolResultSchema = z.looseObject({
   output: z.string(),
   summary: z.string().optional(),
   map: mapDisplaySchema.optional(),
+  sources: sourcesSchema.optional(),
 });
 
 /**

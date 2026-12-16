@@ -71,8 +71,14 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
  * itself written right to left needs none of them.
  */
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-const isLabel = (v: unknown): v is string =>
-  typeof v === 'string' && v.length <= MAP_MAX_LABEL && !CONTROL.test(v) && !BIDI.test(v);
+
+/**
+ * Whether text is one line of plain text of at most `max` UTF-16 units: no control character, line break or mark
+ * that turns the reading direction round. A map label and a source's title are both held to it.
+ */
+export const isPlainLine = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.length <= max && !CONTROL.test(v) && !BIDI.test(v);
+const isLabel = (v: unknown): v is string => isPlainLine(v, MAP_MAX_LABEL);
 const isMeasure = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAP_MAX_MEASURE;
 
@@ -140,19 +146,19 @@ export function readMapDisplay(value: unknown): MapDisplay | undefined {
 
 /**
  * A name as a label: control characters and line breaks become spaces, the marks that turn the reading direction
- * round are taken out, runs of space collapse, and anything past MAP_MAX_LABEL is cut with an ellipsis. Cut by code
- * point, so an emoji is never left as half a surrogate pair.
+ * round are taken out, runs of space collapse, and anything past `max` (MAP_MAX_LABEL for a map) is cut with an
+ * ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
  */
-export function plainLabel(text: string): string {
+export function plainLabel(text: string, max = MAP_MAX_LABEL): string {
   const flat = text
     .replace(new RegExp(BIDI.source, 'g'), '')
     .replace(new RegExp(CONTROL.source, 'g'), ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (flat.length <= MAP_MAX_LABEL) return flat;
+  if (flat.length <= max) return flat;
   let cut = '';
   for (const char of flat) {
-    if (cut.length + char.length > MAP_MAX_LABEL - 1) break;
+    if (cut.length + char.length > max - 1) break;
     cut += char;
   }
   return `${cut.trimEnd()}…`;

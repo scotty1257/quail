@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
-import type { MapDisplay } from '../interaction/map';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { targetPath } from '../tools/edit';
@@ -34,6 +33,7 @@ import {
   declinedResult,
   INTERRUPTED_BEFORE_RUN,
   runWithProgress,
+  type ShownBeside,
 } from './toolcall';
 import type { TurnState } from './turnstate';
 
@@ -153,7 +153,7 @@ export class ToolRunner {
   async *run(call: ToolCall, state: TurnState, opts: CallOptions): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     const admitted = admitCall(call, state.byName, this.host.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
-    const write = (content: string, images?: string[], map?: MapDisplay) => {
+    const write = (content: string, images?: string[], shown?: ShownBeside) => {
       // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
       const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
       const message: StoredMessage = {
@@ -163,7 +163,8 @@ export class ToolRunner {
       };
       if (images?.length) message.images = images;
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
-      if (map) message.map = map;
+      if (shown?.map) message.map = shown.map;
+      if (shown?.sources) message.sources = shown.sources;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -359,9 +360,9 @@ export class ToolRunner {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    // A failed call has no places to show, whatever it attached.
-    if (result.isError && result.map) result = { ...result, map: undefined };
-    answer.answer(editedNote + result.output, result.images, result.map);
+    // A failed call has no places or sources to show, whatever it attached.
+    if (result.isError && (result.map || result.sources)) result = { ...result, map: undefined, sources: undefined };
+    answer.answer(editedNote + result.output, result.images, { map: result.map, sources: result.sources });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (traits.touchesPlan && !result.isError) yield { type: 'plan', steps: this.host.plan };
