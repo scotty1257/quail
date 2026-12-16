@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react';
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
@@ -15,6 +15,15 @@ const seen = vi.hoisted(() => ({
   composer: undefined as
     | { onSend?: (text: string, images: string[]) => Promise<void>; held?: boolean; footer?: ReactNode }
     | undefined,
+  picker: undefined as { anchorRef?: unknown; onOpen?: () => void; open?: boolean } | undefined,
+}));
+
+vi.mock('../web/src/views/ModelPicker', async (original) => ({
+  ...(await original<typeof import('../web/src/views/ModelPicker')>()),
+  ModelPicker: (props: NonNullable<typeof seen.picker>) => {
+    seen.picker = props;
+    return null;
+  },
 }));
 
 vi.mock('../web/src/views/Brand', async (original) => ({
@@ -94,6 +103,22 @@ describe('the home page', () => {
     expect(footer).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*aria-label="Model"/);
     expect(footer.match(/<div[^>]*class="astryx-selector\b[^"]*\bcomposer-pick\b/g)).toHaveLength(2);
     expect(footer).toContain('Project');
+  });
+
+  it('anchors the model menu to the Model button, which leaves opening it to the menu', () => {
+    home();
+    const button = (Children.toArray(seen.composer?.footer) as ReactElement[])
+      .flatMap((e) => (isValidElement<{ children?: ReactNode }>(e) ? Children.toArray(e.props.children) : []))
+      .find(
+        (e): e is ReactElement<{ className?: string; onClick?: unknown; ref?: unknown }> =>
+          isValidElement<{ className?: string }>(e) && (e.props.className ?? '').includes('home-model'),
+      );
+    expect(button).toBeDefined();
+    expect(button?.props.ref).toBe(seen.picker?.anchorRef);
+    // One press opens and one closes: the Popover toggles on the button, so the button adds no opening of its own.
+    expect(button?.props.onClick).toBeUndefined();
+    expect(seen.picker?.open).toBe(false);
+    expect(typeof seen.picker?.onOpen).toBe('function');
   });
 
   it("orders the footer Mode, Project, Model: the mode picks the model's default, so it comes first", () => {

@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { modelName } from '../modelname';
 import { modelTip, rememberedModels } from '../modelpicker';
 import type { StatusLine } from '../store';
@@ -16,23 +16,27 @@ export function StatusBar({
   status,
   approvalWaiting = false,
   onToggleAuto,
-  onPickModel,
+  modelButton,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
   approvalWaiting?: boolean;
   /** Turns auto mode on or off; without it, auto shows only as a label. */
   onToggleAuto?: () => void;
-  /** Opens the model picker; without it, the model shows only as a label. */
-  onPickModel?: () => void;
+  /**
+   * The model button's ref, for the model menu that opens at it and owns its toggle (ModelPicker); without it, the
+   * model shows only as a label.
+   */
+  modelButton?: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model; the id is in the tooltip.
   const name = modelName(status.model, rememberedModels()?.models);
   return (
     <div className="status">
       <Badge className="mode-badge" variant="neutral" label={status.mode} />
-      {onPickModel ? (
+      {modelButton ? (
         <Button
+          ref={modelButton}
           className="model composer-pick"
           variant="ghost"
           size="sm"
@@ -40,7 +44,6 @@ export function StatusBar({
           // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
           isDisabled={status.busy}
           tooltip={modelTip(status.model, { busy: status.busy })}
-          onClick={onPickModel}
         />
       ) : (
         <Text type="supporting" className="model">

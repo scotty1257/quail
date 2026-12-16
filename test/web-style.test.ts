@@ -349,15 +349,15 @@ describe('the browser stylesheet', () => {
     }
   });
 
-  it('draws nothing as a pill but the avatar', () => {
-    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar is the only thing drawn fully
-    // round, whichever way a rule might write it.
+  it('draws nothing as a pill but the avatar and the circle standing in for a lab with no mark', () => {
+    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar and the model menu's placeholder
+    // mark (a ring where a lab's logo would be) are the only things drawn fully round, whichever way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
     const round = rulesOf(CSS)
       .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
-    expect(round).toEqual(['.shell-avatar']);
+    expect(round).toEqual(['.shell-avatar', '.lab-mark-none']);
   });
 
   it('rounds every control you press or choose: no pixel steps and no square corners', () => {
@@ -444,10 +444,8 @@ describe('the browser stylesheet', () => {
       'utf8',
     );
     expect(item).not.toMatch(/isOpen|:popover-open/);
+    // The model menu is a popover too, so this one rule covers it as it shuts.
     expect(declaredAtTop('[popover]:not(:popover-open) > .astryx-popover', 'pointer-events')).toBe('none');
-    for (const shut of ['.model-dialog-shut', '.model-dialog-shut::backdrop']) {
-      expect(declaredAtTop(shut, 'pointer-events'), shut).toBe('none');
-    }
   });
 
   it.each(THEMES)("tags a model picker's row in the accent on its own ground, readable on any row, in %s", (theme) => {

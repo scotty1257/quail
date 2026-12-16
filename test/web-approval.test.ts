@@ -499,7 +499,7 @@ describe('a long pick list, such as every OpenRouter model', () => {
     const html = renderToStaticMarkup(
       createElement(StatusBar, {
         status: { mode: 'chat', model: 'openrouter/qwen/qwen3-coder', auto: false } as never,
-        onPickModel: () => {},
+        modelButton: { current: null },
       }),
     );
     expect(html).toMatch(/<button[^>]*>.*?>Qwen 3 Coder<\/span>/);

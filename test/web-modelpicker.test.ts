@@ -13,8 +13,12 @@ import {
   forgetModels,
   INCOMPLETE_TEXT,
   isLoaded,
+  labMark,
   labOptions,
   liveLine,
+  MENU_HEIGHT,
+  menuPlacement,
+  menuRoom,
   modelFilter,
   modelLabel,
   modelsToShow,
@@ -144,6 +148,7 @@ describe("the model picker's filters", () => {
       hint: 'anthropic · remote · $3.00/$15.00 per M',
       current: true,
       loaded: false,
+      lab: 'anthropic',
     });
     expect(rows[1]).toEqual({
       id: ORNITH.id,
@@ -151,6 +156,7 @@ describe("the model picker's filters", () => {
       hint: 'local · free · 21 GB',
       current: false,
       loaded: false,
+      lab: 'unknown',
     });
     expect(rows.filter((r) => r.current)).toHaveLength(1);
   });
@@ -374,6 +380,7 @@ describe("the picker's line for a screen reader", () => {
       name: 'Qwen 4 35B-A3B',
       hint: '',
       current: false,
+      lab: 'qwen',
       loaded: false,
       ...over,
     });
@@ -394,7 +401,7 @@ describe("the status line's model button", () => {
     renderToStaticMarkup(
       createElement(StatusBar, {
         status: { mode: 'chat', model, auto: false, planMode: false, busy },
-        onPickModel: () => {},
+        modelButton: { current: null },
       }),
     );
 
@@ -421,6 +428,38 @@ describe("the status line's model button", () => {
 
   it("is a choice under the composer, drawn as home's pickers are", () => {
     expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*>(?:(?!<\/button>).)*>A</);
+  });
+});
+
+describe("a lab's mark on a model's row", () => {
+  it('draws a lab the table knows, and nothing for an unknown lab or one with no mark', () => {
+    expect(labMark('qwen')?.paths.length).toBeGreaterThan(0);
+    expect(labMark('qwen')?.viewBox).toBe('0 0 24 24');
+    expect(labMark('unknown')).toBeUndefined();
+    expect(labMark('some-new-vendor')).toBeUndefined();
+    // A lab named like an object's own property is still a lab with no mark, not the property.
+    expect(labMark('constructor')).toBeUndefined();
+    expect(labMark('toString')).toBeUndefined();
+  });
+});
+
+describe('where the model menu opens and how tall it may be', () => {
+  it('opens below its button when it fits there, else above when it fits there, else on the roomier side', () => {
+    // The composer sits at the window's bottom: no room below, plenty above.
+    expect(menuPlacement({ top: 900, bottom: 930 }, 1000, 420)).toBe('above');
+    // A button near the top (Settings): room below.
+    expect(menuPlacement({ top: 40, bottom: 70 }, 1000, 420)).toBe('below');
+    // A short window: it fits on neither side, and above has more room.
+    expect(menuPlacement({ top: 300, bottom: 330 }, 600, 420)).toBe('above');
+    expect(menuPlacement({ top: 200, bottom: 230 }, 600, 420)).toBe('below');
+  });
+
+  it('is never taller than the room on its side, less a margin, nor than it wants', () => {
+    expect(menuRoom({ top: 900, bottom: 930 }, 1000, 'above', MENU_HEIGHT)).toBe(MENU_HEIGHT);
+    expect(menuRoom({ top: 300, bottom: 330 }, 600, 'above', MENU_HEIGHT)).toBe(300 - 16);
+    expect(menuRoom({ top: 200, bottom: 230 }, 600, 'below', MENU_HEIGHT)).toBe(600 - 230 - 16);
+    // A window too short for anything still leaves the menu a height to draw in.
+    expect(menuRoom({ top: 10, bottom: 40 }, 50, 'below', MENU_HEIGHT)).toBeGreaterThan(0);
   });
 });
 
@@ -473,6 +512,24 @@ describe('the model picker', () => {
       /Ornith 35B<\/span><span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*Loaded(?:<\/[^>]+>)*<span class="astryx-badge[^"]*\bmodel-tag\b[^>]*>(?:<[^>]+>)*In use</,
     );
     expect(html).not.toMatch(/·\s*loaded|loaded\s*·/);
+  });
+
+  it("puts each lab's mark before the model's name, and a plain circle for a lab with no mark", () => {
+    const html = panel({ current: SONNET.id });
+    const rows = html.match(/<li\b.*?<\/li>/g) ?? [];
+    expect(rows).toHaveLength(MIXED.length);
+    for (const row of rows) {
+      const mark = row.search(/class="lab-mark(?:-none)?"/);
+      expect(mark, row).toBeGreaterThanOrEqual(0);
+      expect(mark).toBeLessThan(row.indexOf('model-row-name'));
+    }
+    // Claude's row draws the anthropic mark, 20px, in its own colour; Ornith's lab is unknown, so it gets the circle.
+    const claude = rows.find((r) => r.includes('>Claude Sonnet 4.5<')) ?? '';
+    expect(claude).toMatch(/<svg class="lab-mark"[^>]*width="20" height="20"[^>]*aria-hidden="true"/);
+    expect(claude).toMatch(/<path [^>]*fill="#[0-9A-Fa-f]{3,6}"|fill="currentColor"/);
+    const ornith = rows.find((r) => r.includes('>Ornith 1.5 35B<')) ?? '';
+    expect(ornith).toContain('class="lab-mark-none"');
+    expect(ornith).not.toContain('<svg class="lab-mark"');
   });
 
   it('leaves the location chips out when every model runs in one place', () => {

@@ -8,16 +8,19 @@ import { applyFrame, emptyConversation } from '../web/src/store';
 import { SessionModelPicker } from '../web/src/views/ModelPicker';
 
 /**
- * A static render cannot click, so the dialog is replaced by a stand-in that shows its contents, and each row by one
+ * A static render cannot click, so the popover is replaced by a stand-in that shows its contents, and each row by one
  * that keeps its props: the test presses a row by calling its onClick, as a click or Enter would.
  */
 const seen = vi.hoisted(() => ({
   rows: [] as { label: ReactElement<{ row: PickerRow }>; onClick?: () => void }[],
+  popover: undefined as { isOpen: boolean; isEnabled?: boolean; anchorRef?: unknown } | undefined,
 }));
 
-vi.mock('@astryxdesign/core/Dialog', () => ({
-  Dialog: (props: { isOpen: boolean; children: ReactNode }) => (props.isOpen ? props.children : null),
-  DialogHeader: () => null,
+vi.mock('@astryxdesign/core/Popover', () => ({
+  Popover: (props: { isOpen: boolean; isEnabled?: boolean; anchorRef?: unknown; content: ReactNode }) => {
+    seen.popover = props;
+    return props.isOpen ? props.content : null;
+  },
 }));
 
 vi.mock('@astryxdesign/core/List', () => ({
@@ -42,6 +45,8 @@ const HOSTED = model('openrouter/qwen/qwen3-coder', 'remote');
 function picker(current: string, over: { blocked?: boolean } = {}) {
   const sent: [string, unknown][] = [];
   const closed = vi.fn();
+  const opened = vi.fn();
+  const anchorRef = { current: null };
   seen.rows = [];
   rememberModels({ models: [LOCAL, HOSTED], defaults: {} });
   renderToStaticMarkup(
@@ -57,6 +62,8 @@ function picker(current: string, over: { blocked?: boolean } = {}) {
       open: true,
       blocked: over.blocked ?? false,
       onClose: closed,
+      onOpen: opened,
+      anchorRef,
       onError: () => {},
     }),
   );
@@ -70,7 +77,7 @@ function picker(current: string, over: { blocked?: boolean } = {}) {
     rows()
       .filter((r) => r.current)
       .map((r) => r.id);
-  return { sent, closed, press, marked, rows };
+  return { sent, closed, opened, anchorRef, press, marked, rows };
 }
 
 describe("a conversation's model picker", () => {
@@ -114,8 +121,17 @@ describe("a conversation's model picker", () => {
     expect(sent).toEqual([['command.invoke', { sessionId: 's1', line: '/model local/ornith' }]]);
   });
 
-  it("stays shut while a command's question is showing", () => {
+  it("anchors to the status line's model button, and opens from it", () => {
+    const { anchorRef } = picker(LOCAL.id);
+    expect(seen.popover?.anchorRef).toBe(anchorRef);
+    expect(seen.popover?.isEnabled).not.toBe(false);
+  });
+
+  it("stays shut while a command's question is showing, and its button opens nothing", () => {
     picker(LOCAL.id, { blocked: true });
     expect(seen.rows).toEqual([]);
+    expect(seen.popover?.isOpen).toBe(false);
+    // The engine's question comes first: a press on the model button must not open the menu over it.
+    expect(seen.popover?.isEnabled).toBe(false);
   });
 });

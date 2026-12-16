@@ -11,6 +11,7 @@ import {
   type ModelLocation,
   modelLabs,
 } from '../../src/interaction/models';
+import { LAB_MARKS, type LabMarkDrawing } from './labmarks';
 import { choiceName, modelName } from './modelname';
 
 /** What `models.list` answers with. */
@@ -99,6 +100,8 @@ export interface PickerRow {
   current: boolean;
   /** The model is loaded, so it answers without a load first: a tag says so, and `hint` leaves the word out. */
   loaded: boolean;
+  /** The lab that made it, as `labOf` names it ('unknown' when it can't tell): the row draws its mark (labMark). */
+  lab: string;
 }
 
 /** A model's details as their words: "loaded · vision" is ['loaded', 'vision']. */
@@ -142,8 +145,62 @@ export function pickerRows(
     hint: [factsHint(m), ...details(m).filter((d) => d !== 'loaded')].filter(Boolean).join(' · '),
     current: m.id === current,
     loaded: isLoaded(m),
+    lab: m.lab,
   }));
   return { rows, hidden: matches.length - rows.length };
+}
+
+/**
+ * The mark a row draws for its lab, or nothing for 'unknown' and a lab the table has no mark for, which get a plain
+ * circle instead. Only the table's own keys count: a lab a provider names "constructor" is not Object's.
+ */
+export function labMark(lab: string): LabMarkDrawing | undefined {
+  return Object.hasOwn(LAB_MARKS, lab) ? LAB_MARKS[lab] : undefined;
+}
+
+/** How tall the model menu is when the window has room for it: the filter box, the chips and about nine rows. */
+export const MENU_HEIGHT = 420;
+
+/** How wide the model menu is: a model's name and its id beside the mark, with the tags after the name. */
+export const MENU_WIDTH = 380;
+
+/** The space kept between the menu and the window's edge, and its button, so its shadow is not cut off. */
+const MENU_MARGIN = 16;
+
+/** The least height the menu takes in a window with no room at all: the filter box and a row, scrolled. */
+const MENU_LEAST = 120;
+
+/** A trigger's box, as getBoundingClientRect reports it. */
+export interface TriggerBox {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Which side of its button the model menu opens on: below when `wanted` fits under the button, else above when it
+ * fits over it, else whichever side has more room. The composer sits at the window's bottom, so its menus open
+ * above; Settings' buttons near the top open theirs below.
+ */
+export function menuPlacement(trigger: TriggerBox, viewportHeight: number, wanted: number): 'above' | 'below' {
+  const below = viewportHeight - trigger.bottom;
+  const above = trigger.top;
+  if (below >= wanted) return 'below';
+  if (above >= wanted) return 'above';
+  return above > below ? 'above' : 'below';
+}
+
+/**
+ * How tall the model menu may be on the side it opens: what it wants, or the room on that side less a margin when
+ * that is less, so it is never cut off by the window's edge. Its list scrolls within it.
+ */
+export function menuRoom(
+  trigger: TriggerBox,
+  viewportHeight: number,
+  placement: 'above' | 'below',
+  wanted: number,
+): number {
+  const room = (placement === 'above' ? trigger.top : viewportHeight - trigger.bottom) - MENU_MARGIN;
+  return Math.max(MENU_LEAST, Math.min(wanted, Math.floor(room)));
 }
 
 /** Whether the picker is open, and which opening its contents belong to (none before the first). */

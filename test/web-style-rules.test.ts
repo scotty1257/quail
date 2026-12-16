@@ -659,9 +659,6 @@ describe('colours come from the theme', () => {
 
   it('writes no length of its own: 0 and a 1px hairline aside, sizes, spaces and durations are tokens', () => {
     expect(literalLengths(CSS)).toEqual([
-      // The model picker's gaps follow the window's height down to its smallest, between two spacing tokens.
-      '3dvh',
-      '2dvh',
       // A project row's name keeps two fifths of the row before its path takes the rest.
       '40%',
     ]);

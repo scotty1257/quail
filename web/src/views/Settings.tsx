@@ -481,6 +481,7 @@ function ModelSetting({
 }): ReactNode {
   const [model, setModel] = useState(String(field.value ?? ''));
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   const id = useId();
   const show = (isOpen: boolean) => {
     setOpen(isOpen);
@@ -511,7 +512,8 @@ function ModelSetting({
           tooltip={model || undefined}
           isDisabled={disabled}
           endContent={<Icon icon="chevronDown" size="sm" />}
-          onClick={() => show(true)}
+          // The model menu opens at this button and owns its toggle, so it has no click handler of its own.
+          ref={button}
         >
           <span>{facts.name}</span>
           {facts.lab && <span className="model-setting-fact">{facts.lab}</span>}
@@ -523,7 +525,15 @@ function ModelSetting({
           </Button>
         )}
       </div>
-      <ModelPicker open={open} onClose={() => show(false)} loaded={models.loaded} current={model} onPick={choose} />
+      <ModelPicker
+        open={open}
+        onClose={() => show(false)}
+        onOpen={() => show(true)}
+        anchorRef={button}
+        loaded={models.loaded}
+        current={model}
+        onPick={choose}
+      />
     </FieldFrame>
   );
 }

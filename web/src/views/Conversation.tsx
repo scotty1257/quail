@@ -72,6 +72,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   const [showOutput, setShowOutput] = useState(false);
   const [pickingModel, setPickingModel] = useState(false);
   const closeModelPicker = useCallback(() => setPickingModel(false), []);
+  const openModelPicker = useCallback(() => setPickingModel(true), []);
+  // The status line's model button, where the model menu opens and which toggles it.
+  const modelButton = useRef<HTMLButtonElement>(null);
 
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
   // Frame numbers count per conversation, so what this page has seen is kept for the conversation it is showing.
@@ -262,6 +265,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 open={pickingModel}
                 blocked={state.prompt !== undefined}
                 onClose={closeModelPicker}
+                onOpen={openModelPicker}
+                anchorRef={modelButton}
                 onError={setError}
               />
               {revisions.bar}
@@ -289,8 +294,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   <StatusBar
                     status={state.status}
                     approvalWaiting={approvalWaiting}
-                    // A command's question is in the way: the picker waits until it is answered.
-                    onPickModel={() => setPickingModel(!state.prompt)}
+                    // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
+                    modelButton={modelButton}
                     onToggleAuto={() =>
                       void connection
                         .request('session.setAuto', { sessionId, auto: !state.status.auto })

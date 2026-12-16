@@ -143,6 +143,7 @@ export function HomePage({
   // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
   const [pickedModel, setPickedModel] = useState<string>();
   const [pickingModel, setPickingModel] = useState(false);
+  const modelButton = useRef<HTMLButtonElement>(null);
   const models = useModels(request, { open: pickingModel, eager: true });
   const model = chosenModel(mode, models.data?.defaults, pickedModel);
   const modelName = modelLabel(models.data?.models, model);
@@ -242,7 +243,8 @@ export function HomePage({
         // The button shows the short name; the full id the model is routed on is here.
         tooltip={modelTip(model)}
         endContent={<Icon icon="chevronDown" size="sm" />}
-        onClick={() => setPickingModel(true)}
+        // The model menu opens at this button and owns its toggle, so it has no click handler of its own.
+        ref={modelButton}
       >
         <span className="home-model-name">{modelName}</span>
       </Button>
@@ -263,6 +265,8 @@ export function HomePage({
         <ModelPicker
           open={pickingModel}
           onClose={() => setPickingModel(false)}
+          onOpen={() => setPickingModel(true)}
+          anchorRef={modelButton}
           loaded={models}
           current={model}
           onPick={(id) => {

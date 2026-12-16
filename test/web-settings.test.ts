@@ -35,6 +35,17 @@ import {
   SettingsView,
 } from '../web/src/views/Settings';
 
+/** What each model setting hands its picker: a static render cannot press, so the test calls what a press would. */
+const pickers = vi.hoisted(() => [] as { anchorRef?: unknown; onOpen?: () => void; onClose?: () => void }[]);
+
+vi.mock('../web/src/views/ModelPicker', async (original) => ({
+  ...(await original<typeof import('../web/src/views/ModelPicker')>()),
+  ModelPicker: (props: (typeof pickers)[number]) => {
+    pickers.push(props);
+    return null;
+  },
+}));
+
 const field = (section: string, key: string, label: string, help: string, over: Partial<FieldWithValue> = {}) =>
   ({ section, key, label, help, kind: 'text', applies: 'now', value: '', editable: true, ...over }) as FieldWithValue;
 
@@ -625,6 +636,19 @@ describe('the settings page', () => {
     // An empty subagent model is the conversation's own, and there is nothing to clear.
     expect(agent).toContain(SESSION_MODEL_TEXT.replace("'", '&#x27;'));
     expect(out).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*Clear</s);
+  });
+
+  it("anchors each model setting's menu to its button, and tells the page when it opens and closes", () => {
+    const fields = [field('Models', 'models.code', 'Code model', 'The model that edits and runs code.')];
+    const onOpenChange = vi.fn();
+    pickers.length = 0;
+    view({ fields, models: { loaded: { reload: () => {} }, onOpenChange } });
+    expect(pickers).toHaveLength(1);
+    expect(pickers[0].anchorRef).toEqual({ current: null });
+    pickers[0].onOpen?.();
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    pickers[0].onClose?.();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
   it('offers to clear the subagent model once it names one, and only that model setting', () => {

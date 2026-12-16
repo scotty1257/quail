@@ -4626,82 +4626,26 @@ button.row-title:disabled {
 }
 
 /*
- * Covey draws the picker as a popover (screens.html), so its surface is rounded as a menu's is and casts the menus'
- * drop shadow. Astryx shows it as a modal <dialog>, in the top layer, where nothing around it is drawn with it: the
- * dialog itself is the wrapper, clear and casting the shadow without a box shadow of its own, and the one box in it
- * (Astryx's content box, which fills it) is the surface.
+ * The model picker is a menu at the button that opens it (ModelPicker), on Astryx's popover surface, which brings the
+ * menus' fill, radius, shadow and motion. Its body is as tall as ModelPicker sets, the room on the side it opens less
+ * a margin at most, and the picker fills it.
  */
-.model-dialog {
-  border-radius: var(--radius-container);
-  background-color: transparent;
-  box-shadow: none;
-  filter: var(--quail-popover-shadow);
-  animation-duration: var(--quail-snap);
+.model-menu-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.model-dialog > div {
-  border-radius: var(--radius-container);
-  background-color: var(--color-background-surface);
-}
-
-/*
- * It opens over --quail-snap on Astryx's entrance (a fade in from a step towards its button) and its own curve.
- * Closing, Astryx hides it at once, so the class the picker adds as it closes keeps it shown and on top while it and
- * the shade behind it fade out over --quail-menu-shut. Like the menus it moves smoothly: stepped, it read as dropped
- * frames. Only a browser that can move
- * overlay keeps it; another (Safari) would draw it under the page, so there it closes at once. While it shuts it takes
- * no presses, and lets them through to the page.
- */
-.model-dialog-shut,
-.model-dialog-shut::backdrop {
-  pointer-events: none;
-}
-
-.model-dialog-shut::backdrop {
-  opacity: 0;
-}
-
-@supports (overlay: auto) {
-  .model-dialog-shut {
-    transition:
-      opacity var(--quail-menu-shut) ease-in,
-      display var(--quail-menu-shut) allow-discrete,
-      overlay var(--quail-menu-shut) allow-discrete;
-  }
-
-  .model-dialog-shut::backdrop {
-    transition: opacity var(--quail-menu-shut) ease-in;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .model-dialog {
-    animation: none;
-  }
-
-  .model-dialog-shut,
-  .model-dialog-shut::backdrop {
-    transition: none;
-  }
-}
-
-/* Astryx insets a dialog's header a step further than its body; the title comes back to the filter box's edge. */
-.model-title {
-  margin-inline-start: calc(var(--spacing-4) * -1);
-}
-
-/* The search box, the filter row and the list each stand clear of the next, and the search box of the title. */
-/* The picker fills the height the dialog has, which a short window caps, and gives way only in its list. The room
-   between the title, the filter box, the chips and the list is its full size in a window 600px tall or more, and
-   follows the height down from there: in the app's smallest window it is what leaves the list one whole row. */
+/* The filter box, the chips and the list each stand clear of the next. The picker owns its edges (the popover has no
+   padding), so the rows' highlight reaches the same inset as the filter box. It gives way only in its list. */
 .model-picker {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: clamp(var(--spacing-2), 3dvh, var(--spacing-4));
+  gap: var(--spacing-2);
   min-width: 0;
   min-height: 0;
-  padding-block-start: clamp(var(--spacing-1), 2dvh, var(--spacing-3));
+  padding: var(--spacing-2);
 }
 
 .model-filters,
@@ -4719,15 +4663,33 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The rows scroll inside the dialog, so the filter box and the chips stay in reach above them. The height does not
-   follow the rows: a filter that leaves three must not shrink the dialog and move the chips from under the pointer.
-   It does give way to a short window, so the title, the filter box and the chips stay in it. It has no least
-   height: Astryx's dialog clips what does not fit and cannot be scrolled by hand. */
+/* The rows scroll inside the menu, so the filter box and the chips stay in reach above them. The list fills the
+   menu's height whatever the filter leaves, so a filter that leaves three rows does not shrink the menu and move the
+   chips from under the pointer; a short window gives it less. */
 .model-rows {
-  flex: 0 1 calc(var(--spacing-8) * 11);
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-wrap: anywhere;
+}
+
+/* A lab's mark at the start of a row, 20px (--spacing-5) in the lab's own colours, centred on the row's name and id. */
+.lab-mark {
+  display: block;
+  flex: none;
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+}
+
+/* A lab with no mark: a plain ring the size of a mark, in the border colour, so the names stay in one column. */
+.lab-mark-none {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
 }
 
 /* The row the arrows (or the pointer) are on: Covey's selected fill, as the command menu's rows have, so it reads as
@@ -4758,7 +4720,7 @@ button.row-title:disabled {
 }
 
 /* A tag on a row: the accent, as the mode badge has it, so the model in use and the loaded one stand out. The tint
-   is laid over the dialog's surface in the tag itself, so on the highlighted row it stays as light and as readable. */
+   is laid over the menu's surface in the tag itself, so on the highlighted row it stays as light and as readable. */
 .model-tag {
   flex: none;
   background-color: var(--color-background-surface);

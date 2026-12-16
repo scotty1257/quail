@@ -1,12 +1,21 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { Popover } from '@astryxdesign/core/Popover';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ModelLocation } from '../../../src/interaction/models';
 import type { Connection } from '../connection';
 import {
@@ -19,7 +28,11 @@ import {
   INCOMPLETE_TEXT,
   labOptions,
   liveLine,
+  MENU_HEIGHT,
+  MENU_WIDTH,
   type ModelList,
+  menuPlacement,
+  menuRoom,
   modelsToShow,
   moveCursor,
   NEVER_OPENED,
@@ -35,6 +48,7 @@ import {
   switchLine,
   toggleLocation,
 } from '../modelpicker';
+import { LabMark } from './LabMark';
 import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
 
 /** Asks the engine for the models a conversation can run on, with each mode's default. */
@@ -118,13 +132,16 @@ export function ModelPickerPanel({
   loaded,
   current,
   onPick,
+  onEscape,
 }: {
   loaded: Loaded<ModelList | undefined>;
   /** The model to mark: the conversation's, or the one chosen on home. */
   current?: string;
   onPick: (id: string) => void;
+  /** Escape in the filter box: the menu closes. */
+  onEscape?: () => void;
 }): ReactNode {
-  if (loaded.data) return <ModelRows list={loaded.data} current={current} onPick={onPick} />;
+  if (loaded.data) return <ModelRows list={loaded.data} current={current} onPick={onPick} onEscape={onEscape} />;
   if (loaded.error) return <LoadError what="models" error={loaded.error} onRetry={loaded.reload} />;
   return <Loading text="Loading models…" />;
 }
@@ -133,10 +150,12 @@ function ModelRows({
   list,
   current,
   onPick,
+  onEscape,
 }: {
   list: ModelList;
   current?: string;
   onPick: (id: string) => void;
+  onEscape?: () => void;
 }): ReactNode {
   const [filter, setFilter] = useState(EMPTY_FILTER);
   // Until a key or a filter moves it, the highlight is on the current model.
@@ -156,6 +175,15 @@ function ModelRows({
   }, [cursor, rows.length]);
 
   const onKeyDown = (e: KeyboardEvent) => {
+    // Escape closes the menu and gives the focus back to its button. The press is claimed here, so Astryx's layer
+    // stack (which honours a claimed press) does not close it a second time, and no Escape handler further out (the
+    // dock's, which leaves an edit) acts on it too. An input method's Escape cancels its composition instead.
+    if (e.key === 'Escape' && onEscape && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      onEscape();
+      return;
+    }
     // Enter picks the highlighted row, unless it is confirming an input method's composition (Safari reports that
     // Enter after the composition has ended, with only the key code 229 to tell it apart).
     if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -181,7 +209,7 @@ function ModelRows({
         onChange={(text) => change({ ...filter, text })}
         onKeyDown={onKeyDown}
       />
-      {/* Two groups, so a narrow dialog wraps between them: the chips on one row, both selectors on the next. */}
+      {/* Two groups, so a narrow menu wraps between them: the chips on one row, both selectors on the next. */}
       <div className="model-filters">
         {showsLocation(list.models) && (
           <div className="model-filter-group">
@@ -225,6 +253,7 @@ function ModelRows({
           {rows.map((row, i) => (
             <ListItem
               key={row.id}
+              startContent={<LabMark lab={row.lab} />}
               label={<RowName row={row} />}
               description={
                 <Text type="supporting" className="model-row-id">
@@ -249,51 +278,82 @@ function ModelRows({
   );
 }
 
-/**
- * How tall the picker's dialog may be. Astryx caps a dialog at three quarters of the window, which in a short one
- * (the app's window can be 292px) leaves the list a row or two under the title, the filter box and the chips. So a
- * short window gives the dialog all of itself but a margin, up to the height where the whole picker fits anyway.
- */
-const PICKER_MAX_HEIGHT = 'max(75dvh, min(100dvh - var(--spacing-8), calc(var(--spacing-8) * 17)))';
+/** The props every model menu takes: whether it is open, the button it opens at, and what picking or closing does. */
+interface ModelPickerProps {
+  open: boolean;
+  /** The menu closed without a pick: Escape, a press outside, or a second press on its button. */
+  onClose: () => void;
+  /** A press on its button opened it: Popover owns the toggle, so the button has no click handler of its own. */
+  onOpen: () => void;
+  /** The button the menu opens at, which toggles it and takes the focus back when it closes. */
+  anchorRef: RefObject<HTMLElement | null>;
+  /** False while the button must open nothing (a slash command's question is showing). */
+  enabled?: boolean;
+  loaded: Loaded<ModelList | undefined>;
+  current?: string;
+  onPick: (id: string) => void;
+}
+
+/** Where the menu opens and how tall it may be, read from its button's place in the window as it opens. */
+function placeMenu(anchor: HTMLElement | null): { placement: 'above' | 'below'; height: number } {
+  const viewport = typeof innerHeight === 'number' ? innerHeight : 0;
+  if (!anchor || viewport === 0) return { placement: 'below', height: MENU_HEIGHT };
+  const box = anchor.getBoundingClientRect();
+  const placement = menuPlacement(box, viewport, MENU_HEIGHT);
+  return { placement, height: menuRoom(box, viewport, placement, MENU_HEIGHT) };
+}
 
 /**
- * The model picker as a dialog, the same on home and from a conversation's status line. Escape closes it, and so
- * does a click or tap on the page behind it: `purpose="info"` is the Astryx dialog that takes a press on its
- * backdrop as a dismissal (a press that starts inside and is dragged out does not count). It is Astryx's default,
- * named here so the picker never becomes a `form` or `required` dialog, which ignore that press. Focus then goes
- * back to the button that opened it. Its contents mount afresh at each opening, so each starts with no filter and
- * the highlight on the current model, and stay while it shuts: `model-dialog-shut` keeps it shown while it
- * fades (see app.css).
+ * The model picker as a menu at the button that opens it, the same on home, in a conversation's status line and in
+ * Settings. It opens below the button when there is room, else above (the composer sits at the window's bottom), and
+ * is never taller than the room on that side: its list scrolls. Astryx's Popover owns the toggle on the button, so one
+ * press opens it and the next closes it; the page hears both through `onOpen` and `onClose`. Escape, a press outside
+ * and a pick close it, and the focus goes back to the button. Its contents mount afresh at each opening, so each
+ * starts with no filter and the highlight on the current model, and stay while it shuts (followOpen).
  */
 export function ModelPicker({
   open,
   onClose,
+  onOpen,
+  anchorRef,
+  enabled = true,
   ...panel
-}: {
-  open: boolean;
-  onClose: () => void;
-  loaded: Loaded<ModelList | undefined>;
-  current?: string;
-  onPick: (id: string) => void;
-}): ReactNode {
+}: ModelPickerProps): ReactNode {
   const [shown, setShown] = useState(() => followOpen(NEVER_OPENED, open));
-  // Set while rendering, not in an effect, so a new opening's contents are there when the dialog opens.
+  // Set while rendering, not in an effect, so a new opening's contents are there when the menu opens.
   if (shown.open !== open) setShown(followOpen(shown, open));
-  const onOpenChange = (isOpen: boolean) => {
-    if (!isOpen) onClose();
+  // Read at every render, not only once open: Popover's own toggle shows the layer in the press, before the page hears
+  // of it, so the side it opens on must already be right. One box read per render is cheap.
+  const { placement, height } = placeMenu(anchorRef.current);
+  const onOpenChange = (isOpen: boolean) => (isOpen ? onOpen() : onClose());
+  const onEscape = () => {
+    onClose();
+    anchorRef.current?.focus();
   };
   return (
-    <Dialog
-      className={open ? 'model-dialog' : 'model-dialog model-dialog-shut'}
+    <Popover
+      anchorRef={anchorRef as RefObject<HTMLElement>}
       isOpen={open}
       onOpenChange={onOpenChange}
-      purpose="info"
-      width={560}
-      maxHeight={PICKER_MAX_HEIGHT}
-    >
-      <DialogHeader title={<span className="model-title">Model</span>} onOpenChange={onOpenChange} />
-      {shown.opening > 0 && <ModelPickerPanel key={shown.opening} {...panel} />}
-    </Dialog>
+      isEnabled={enabled}
+      placement={placement}
+      alignment="start"
+      width={MENU_WIDTH}
+      padding={0}
+      role="dialog"
+      isModal={false}
+      label="Choose a model"
+      // The filter box decides: it takes the focus under a mouse, and not on a touch screen, where the keyboard would
+      // cover the list (coarsePointer). Popover's own first-control focus would raise the keyboard there too.
+      hasAutoFocus={false}
+      content={
+        // A set height, not a cap: a filter that leaves three rows must not shrink the menu, which above its button
+        // would move the filter box from under the cursor as the owner types.
+        <div className="model-menu-body" style={{ height: `${height}px` }}>
+          {shown.opening > 0 && <ModelPickerPanel key={shown.opening} {...panel} onEscape={onEscape} />}
+        </div>
+      }
+    />
   );
 }
 
@@ -309,6 +369,8 @@ export function SessionModelPicker({
   open,
   blocked,
   onClose,
+  onOpen,
+  anchorRef,
   onError,
 }: {
   connection: Pick<Connection, 'request'>;
@@ -318,6 +380,9 @@ export function SessionModelPicker({
   /** A slash command's question is showing. */
   blocked: boolean;
   onClose: () => void;
+  onOpen: () => void;
+  /** The status line's model button. */
+  anchorRef: RefObject<HTMLElement | null>;
   onError: (message: string) => void;
 }): ReactNode {
   useEffect(() => {
@@ -331,6 +396,9 @@ export function SessionModelPicker({
     <ModelPicker
       open={shown}
       onClose={onClose}
+      onOpen={onOpen}
+      anchorRef={anchorRef}
+      enabled={!blocked}
       loaded={loaded}
       current={current}
       onPick={(id) => {
