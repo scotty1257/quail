@@ -766,7 +766,7 @@ export function SessionInspect({
         subtitle="Preview"
         onOpenChange={onOpenChange}
       />
-      {session && <SessionGlancePanel request={request} sessionId={session.id} />}
+      {session && <SessionGlancePanel key={session.id} request={request} sessionId={session.id} />}
     </Dialog>
   );
 }
@@ -806,7 +806,7 @@ export function SessionPeek({
         </div>
         <IconButton variant="ghost" size="sm" label="Close Preview" icon={<Icon icon={X} />} onClick={onClose} />
       </header>
-      <SessionGlancePanel request={request} sessionId={session.id} />
+      <SessionGlancePanel key={session.id} request={request} sessionId={session.id} />
       <p className="session-peek-keys">↑ ↓ to move, Esc to close</p>
     </aside>
   );
@@ -825,6 +825,7 @@ function useWidth(ref: { current: HTMLElement | null }): number | undefined {
   return width;
 }
 
+/** Keyed by conversation by its callers: a panel for another one starts empty rather than showing the last one's details. */
 function SessionGlancePanel({ request, sessionId }: { request: Request; sessionId: string }) {
   const glance = useLoad(() => inspectSession(request, sessionId), [sessionId]);
   if (glance.data) return <SessionGlanceView glance={glance.data} now={Date.now()} />;
