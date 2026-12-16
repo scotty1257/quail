@@ -68,7 +68,8 @@ async function layerRulesCss() {
  * are from the Fontsource CDN; Literata is the latin subset Google Fonts serves (v40, one variable file with the opsz
  * and wght axes), taken from the CSS at
  * https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap, with the OFL.txt from
- * ofl/literata in google/fonts (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt).
+ * ofl/literata in google/fonts (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt). Schibsted
+ * Grotesk, the chat's face, is from @fontsource-variable/schibsted-grotesk 5.3.1, with that package's OFL.
  */
 export const FONT_FILES = [
   'instrument-sans-latin-wght-normal.woff2',
@@ -78,10 +79,17 @@ export const FONT_FILES = [
   'literata-latin-wght-normal.woff2',
   'jetbrains-mono-latin-wght-normal.woff2',
   'jetbrains-mono-latin-ext-wght-normal.woff2',
+  'schibsted-grotesk-latin-wght-normal.woff2',
+  'schibsted-grotesk-latin-ext-wght-normal.woff2',
 ];
 
 /** The licence texts that travel with the fonts wherever they are copied, as the Open Font License asks. */
-export const FONT_LICENSES = ['OFL-instrument-sans.txt', 'OFL-literata.txt', 'OFL-jetbrains-mono.txt'];
+export const FONT_LICENSES = [
+  'OFL-instrument-sans.txt',
+  'OFL-literata.txt',
+  'OFL-jetbrains-mono.txt',
+  'OFL-schibsted-grotesk.txt',
+];
 
 /** Copies one vendored font, stopping the build if the file is not a woff2 (a truncated or replaced download). */
 function copyFont(file, outdir) {
