@@ -61,7 +61,7 @@ export function takeDraft(sessionId?: string): Draft | undefined {
  * The images a composer holds once it shows `draft`: the draft's after its own, or in their place. Generic so the
  * composer can pass its attachments, made from the draft's base64.
  */
-export function filledImages<T>(now: T[], draft: Omit<Draft, 'images'> & { images: T[] }): T[] {
+export function filledImages<T>(now: T[], draft: { replace?: boolean; images: T[] }): T[] {
   if (draft.replace) return draft.images;
   return draft.images.length ? [...now, ...draft.images] : now;
 }
@@ -94,20 +94,6 @@ export function blankIn(
 ): { start: number; end: number } | undefined {
   const at = box.indexOf('…', box.length - draft.text.length);
   return at < 0 ? undefined : { start: at, end: at + 1 };
-}
-
-/**
- * Gives the draft waiting for this composer to `send` or to `fill` (shown in the box, unsent). It takes the draft, so
- * a second look (an effect run again, a re-render, a later notice) finds nothing and nothing is sent twice.
- */
-export function receiveDraft(
-  sessionId: string | undefined,
-  to: { fill: (draft: Draft) => void; send: (draft: Draft) => void },
-): void {
-  const draft = takeDraft(sessionId);
-  if (!draft) return;
-  if (draft.send) to.send(draft);
-  else to.fill(draft);
 }
 
 /** Calls `fn` whenever a draft arrives; returns the way to stop. */

@@ -76,28 +76,4 @@ describe('a suggestion filling the composer', () => {
     expect(win.document.activeElement).toBe(p.box);
     expect(p.selected).toEqual({ start: 19, end: 20 });
   });
-
-  it('selects the … again when the same suggestion is picked again, though the box shows the same words', async () => {
-    const p = await page();
-    const text = 'explain how … works in this repo';
-    await p.settle(() => draft.suggest(text));
-    Object.assign(p.selected, { start: 3, end: 3 });
-    await p.settle(() => draft.suggest(text));
-    expect(p.box.value).toBe(text);
-    expect(p.selected).toEqual({ start: 12, end: 13 });
-  });
-
-  it('leaves the caret alone for one with no …', async () => {
-    const p = await page();
-    await p.settle(() => draft.suggest('what did we work on last week?'));
-    expect(p.box.value).toBe('what did we work on last week?');
-    expect(p.selected).toEqual({ start: -1, end: -1 });
-  });
-
-  it('selects nothing in words that are not a suggestion, such as a message put back to edit', async () => {
-    const p = await page();
-    await p.settle(() => draft.setDraft('wait… try the other branch'));
-    expect(p.box.value).toBe('wait… try the other branch');
-    expect(p.selected).toEqual({ start: -1, end: -1 });
-  });
 });

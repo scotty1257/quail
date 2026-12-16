@@ -13,30 +13,15 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
-import { type Attachment, attachmentFrom, dataUrl, imageRoom, type Picture } from '../attachment';
-import {
-  type CommandEntry,
-  type ComposerTarget,
-  completeMention,
-  composerKey,
-  composerPlaceholder,
-  deliverLine,
-  dictationKey,
-  holdFocus,
-  insertSpoken,
-  mentionAt,
-  queuedRecall,
-  recalledFrom,
-} from '../composer';
+import { type Attachment, dataUrl, imageRoom } from '../attachment';
+import { composerKey, composerPlaceholder, dictationKey, holdFocus, insertSpoken } from '../composer';
+import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
-import { blankIn, type Draft, failedText, filledImages, filledText, receiveDraft, subscribeDraft } from '../draft';
-import { recalledSent } from '../sent';
+import { blankIn } from '../draft';
 import {
-  commandMenu,
   type Edges,
   gapBetween,
   type MenuPlacement,
@@ -49,30 +34,6 @@ import {
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
 import { MicButton, VoiceAnnouncer } from './Voice';
-
-/** Commands are the same for every conversation; asked for once per page. */
-let commandList: Promise<CommandEntry[]> | undefined;
-
-function commands(connection: Pick<Connection, 'request'>): Promise<CommandEntry[]> {
-  commandList ??= connection
-    .request('command.list', {})
-    .then((r) => r.commands)
-    .catch(() => {
-      commandList = undefined;
-      return [];
-    });
-  return commandList;
-}
-
-/** An image file as the base64 the model takes (no data: prefix). */
-function readImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
 
 /** What a key does on a focused thumbnail: Delete and Backspace remove the image, as they would a character. */
 export function thumbnailKey(key: string): 'remove' | undefined {
@@ -338,6 +299,7 @@ function clipsOf(el: HTMLElement): Edges[] {
  */
 export function Composer({
   connection,
+  controller,
   sessionId,
   busy = false,
   queue = [],
@@ -352,6 +314,8 @@ export function Composer({
   beforeSend,
 }: {
   connection: Pick<Connection, 'request'>;
+  /** The composer's state, when the page shares it (a conversation's Edit fills it); else the composer makes its own. */
+  controller?: ComposerController;
   /** The conversation it writes to; none on the home page. */
   sessionId?: string;
   busy?: boolean;
@@ -360,7 +324,7 @@ export function Composer({
   onError: (message: string) => void;
   /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
   footer?: ReactNode;
-  onSend?: ComposerTarget['onSend'];
+  onSend?: SendTo;
   /** Home is opening a conversation: the box is read-only and nothing sends or attaches until it opens. */
   held?: boolean;
   /** An approval card waits for an answer: the hint points at it. */
@@ -374,27 +338,13 @@ export function Composer({
   /** What sits just before Send: a conversation's context meter. */
   beforeSend?: ReactNode;
 }): ReactNode {
-  const [text, setText] = useState('');
-  /** The suggestion that last filled the box, whose … the box selects. */
-  const [suggestion, setSuggestion] = useState<Pick<Draft, 'text' | 'append'>>();
-  // What is attached, with each image's name and type; `images` is the same list as the bare base64 the engine takes.
-  const [attached, setAttached] = useState<Attachment[]>([]);
-  const images = useMemo(() => attached.map((a) => a.data), [attached]);
-  /** Adds images that came as bare base64 (a draft from home, a failed send coming back), named by their place. */
-  const addData = (data: string[], where: 'start' | 'end') =>
-    setAttached((now) => {
-      const made = data.map((d, i) => attachmentFrom(d, (where === 'end' ? now.length : 0) + i));
-      return where === 'end' ? [...now, ...made] : [...made, ...now];
-    });
+  const composer = useComposerController({ connection, onError, onDraftChange }, controller);
+  composer.setContext({ sessionId, busy, held, queue, onSend });
+  const { text, attached, menu, rows, sections, selected, sends, suggestion } = useComposerSnapshot(composer);
   /** The attachment open in the viewer, by id. */
   const [viewing, setViewing] = useState<string>();
   const viewed = attached.find((a) => a.id === viewing);
   const drawer = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<'none' | 'commands' | 'files'>('none');
-  const [sections, setSections] = useState<MenuSection[]>([]);
-  /** The menu's rows in order, through every section: what the arrows move through and Enter picks from. */
-  const suggestions = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
-  const [selected, setSelected] = useState(0);
   const menuId = useId();
   /** The composer, which the menu floats from: above it, over the page, or below it. */
   const anchor = useRef<HTMLDivElement>(null);
@@ -404,28 +354,25 @@ export function Composer({
   const menuRef = useRef<HTMLDivElement>(null);
   const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held, approvalWaiting });
   const picker = useRef<HTMLInputElement>(null);
-  /** How many lines this composer has sent: the send button dips on each (see sendDip). */
-  const [sends, setSends] = useState(0);
   const dictation = useDictation({ request: connection.request, onText: insertWords, onError });
 
   /** Dictated words go in at the caret, for editing before they are sent. */
   function insertWords(words: string) {
     const box = area.current;
-    setText((now) => {
-      const start = box?.selectionStart ?? now.length;
-      const end = box?.selectionEnd ?? now.length;
-      const next = insertSpoken(now, { start, end }, words);
-      requestAnimationFrame(() => {
-        box?.focus();
-        box?.setSelectionRange(next.caret, next.caret);
-      });
-      return next.value;
+    const now = composer.getSnapshot().text;
+    const start = box?.selectionStart ?? now.length;
+    const end = box?.selectionEnd ?? now.length;
+    const next = insertSpoken(now, { start, end }, words);
+    composer.type(next.value, next.caret);
+    requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(next.caret, next.caret);
     });
   }
 
   /** A menu row goes in the box, and the caret to where the row says (after a path picked mid-message). */
   function pickRow(row: MenuRow) {
-    setText(row.value);
+    composer.pick(row);
     if (row.caret === undefined) return;
     const box = area.current;
     const caret = row.caret;
@@ -453,38 +400,10 @@ export function Composer({
     if (blank) box?.setSelectionRange(blank.start, blank.end);
   }, [suggestion]);
 
-  // A draft waiting for this composer: a suggested prompt is shown in the box, unsent; the first message home handed
-  // to this conversation is sent at once, by the same path as Enter, so a failure leaves it here with this
-  // conversation's error line. The draft is taken, so it is sent once however often this runs. Either way the box
-  // takes focus, which home's box had until the page moved on.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when one arrives.
-  useEffect(() => {
-    const take = () =>
-      receiveDraft(sessionId, {
-        fill: (draft) => {
-          setText((now) => filledText(now, draft));
-          if (draft.suggested) setSuggestion({ text: draft.text, append: draft.append });
-          setAttached((now) => {
-            const first = draft.replace ? 0 : now.length;
-            return filledImages(now, { ...draft, images: draft.images.map((d, i) => attachmentFrom(d, first + i)) });
-          });
-          area.current?.focus();
-        },
-        send: (draft) => {
-          area.current?.focus();
-          // React runs this effect just before Conversation's, which subscribes to the effects a command asks for
-          // (/settings), in one synchronous flush; a microtask starts the send after that flush, so the reply can
-          // never arrive before the subscription.
-          queueMicrotask(() => void deliver(draft.text, draft.images, busy));
-        },
-      });
-    take();
-    return subscribeDraft(take);
-  }, [sessionId]);
-
-  useEffect(() => {
-    onDraftChange?.(text, images);
-  }, [text, images, onDraftChange]);
+  // Drafts waiting for this composer are taken while it shows, for its conversation, and once home stops holding it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when the hold ends.
+  useEffect(() => composer.connect({ focus: () => area.current?.focus() }), [composer, sessionId, held]);
+  useEffect(() => () => composer.dispose(), [composer]);
 
   // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view, with its group's
   // heading when it is the group's first row. The menu scrolls itself (scrollToShow): scrollIntoView would scroll the
@@ -503,7 +422,7 @@ export function Composer({
     };
     const pad = Number.parseFloat(window.getComputedStyle(list).paddingTop) || 0;
     list.scrollTop = scrollToShow(span, { scrollTop: list.scrollTop, height: list.clientHeight }, pad);
-  }, [selected, suggestions, placement]);
+  }, [selected, rows, placement]);
 
   // The menu floats over the page, so it is placed where it fits in the window before it shows, and again when the
   // composer changes height (a new line, an image attached), the window resizes, the page under it scrolls, or a
@@ -537,107 +456,7 @@ export function Composer({
       view?.removeEventListener('resize', place);
       view?.removeEventListener('scroll', place);
     };
-  }, [menu, suggestions]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the menu follows the text alone.
-  useEffect(() => {
-    void updateMenu(text, area.current?.selectionStart ?? text.length);
-  }, [text]);
-
-  /**
-   * How many times the menu has been looked for. A look that waits on the engine (the first command list, a path
-   * search) is stale once a later one begins, and its answer is dropped: a pick, say, looks again for the line it put
-   * in the box.
-   */
-  const looks = useRef(0);
-
-  /**
-   * Whether the message box has the focus. The menu closes when the box loses it, so a menu that was waiting on the
-   * engine opens only if the box still has it when the answer comes.
-   */
-  const boxFocused = () => area.current !== null && area.current.ownerDocument.activeElement === area.current;
-
-  async function updateMenu(value: string, caret: number) {
-    const look = ++looks.current;
-    if (value.startsWith('/') && !value.includes(' ')) {
-      const all = await commands(connection);
-      if (look !== looks.current) return;
-      if (!boxFocused()) return setMenu('none');
-      const found = commandMenu(all, value, sessionId ? 'conversation' : 'home');
-      setMenu(found.length ? 'commands' : 'none');
-      setSections(found);
-      setSelected(0);
-      return;
-    }
-    const mention = mentionAt(value, caret);
-    if (!mention || !sessionId) return setMenu('none');
-    const r = await connection.request('files.complete', { sessionId, prefix: mention.prefix }).catch(() => undefined);
-    if (look !== looks.current) return;
-    if (!boxFocused()) return setMenu('none');
-    const paths = r?.paths ?? [];
-    setMenu(paths.length ? 'files' : 'none');
-    const rows = paths.slice(0, 12).map((p) => ({ ...completeMention(value, mention, caret, p), label: p }));
-    setSections([{ rows }]);
-    setSelected(0);
-  }
-
-  async function send(queued: boolean) {
-    const line = text.trim();
-    if (!line || held) return;
-    setText('');
-    setAttached([]);
-    setMenu('none');
-    setSends((n) => n + 1);
-    await deliver(line, images, queued);
-  }
-
-  /**
-   * Sends a line and its images; when that fails, both go back in the box ahead of anything added since, and onError
-   * says why.
-   */
-  async function deliver(line: string, sent: string[], queued: boolean) {
-    await deliverLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
-      setText((now) => failedText(back.text, now));
-      addData(back.images, 'start');
-      onError(message);
-    });
-  }
-
-  async function recall() {
-    if (!sessionId) return;
-    const back = recalledFrom(await connection.request('queue.recall', { sessionId }).catch(() => undefined));
-    if (!back) return;
-    // The message will not show now, so its images are not on their way to it; they come back to the box.
-    recalledSent(sessionId, back.text, back.images);
-    setText(back.text);
-    if (back.images.length) addData(back.images, 'start');
-  }
-
-  /**
-   * Takes back the queued message at `index`: to the box after anything already there, to edit and send again, or
-   * (`drop`) away with its images. The keyboard goes on in the box, since the pressed row leaves the page.
-   */
-  async function takeQueued(index: number, o: { drop?: boolean } = {}) {
-    const params = sessionId ? queuedRecall(sessionId, queue, index) : undefined;
-    if (!sessionId || !params) return;
-    const back = recalledFrom(await connection.request('queue.recall', params).catch(() => undefined));
-    area.current?.focus();
-    if (!back) return;
-    recalledSent(sessionId, back.text, back.images);
-    if (o.drop) return;
-    setText((now) => filledText(now, { text: back.text, append: true }));
-    if (back.images.length) addData(back.images, 'end');
-  }
-
-  async function addImages(files: Iterable<File>) {
-    const pictures = [...files].filter((f) => f.type.startsWith('image/'));
-    if (!pictures.length || held) return;
-    const read = await Promise.all(pictures.map(readImage));
-    setAttached((now) => [
-      ...now,
-      ...read.map((data, i) => attachmentFrom(data, now.length + i, pictures[i].name, pictures[i].type)),
-    ]);
-  }
+  }, [menu, rows]);
 
   /** Closes the viewer and gives the keyboard back to the thumbnail it was opened from, when that is still there. */
   function closeViewer(id = viewing) {
@@ -648,24 +467,10 @@ export function Composer({
     });
   }
 
-  function removeAttachment(id: string) {
-    setAttached((now) => now.filter((a) => a.id !== id));
-    // Its buttons are gone with it; the message box is where the owner was.
-    area.current?.focus();
-  }
-
-  /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
-  function replaceAttachment(id: string, edited: Picture) {
-    setAttached((now) => now.map((a) => (a.id === id ? { ...edited, id, edited: true } : a)));
-    closeViewer(id);
-  }
-
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (menu !== 'none' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      setSelected((i) => (i + step + suggestions.length) % suggestions.length);
-      return;
+      return composer.moveSelection(e.key === 'ArrowDown' ? 1 : -1);
     }
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
@@ -675,19 +480,18 @@ export function Composer({
       case 'send':
       case 'queue':
         e.preventDefault();
-        return void send(action.type === 'queue');
+        return void composer.submit();
       case 'recall':
         e.preventDefault();
-        return void recall();
+        return void composer.recall();
       case 'pick': {
         e.preventDefault();
-        const choice = suggestions[selected];
-        if (choice) pickRow(choice);
-        return setMenu('none');
+        const choice = rows[selected];
+        return choice ? pickRow(choice) : composer.closeMenu();
       }
       case 'closeMenu':
         e.preventDefault();
-        return setMenu('none');
+        return composer.closeMenu();
       default:
         return;
     }
@@ -698,8 +502,8 @@ export function Composer({
     <div ref={anchor} className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
       <QueuedMessages
         queue={queue}
-        onEdit={(i) => void takeQueued(i)}
-        onRemove={(i) => void takeQueued(i, { drop: true })}
+        onEdit={(i) => void composer.takeQueued(i)}
+        onRemove={(i) => void composer.takeQueued(i, { drop: true })}
       />
       {menu !== 'none' && (
         <ComposerMenu
@@ -709,20 +513,19 @@ export function Composer({
           selected={selected}
           placement={placement}
           menuRef={menuRef}
-          onHover={setSelected}
+          onHover={composer.select}
           onPick={(row) => {
             pickRow(row);
-            setMenu('none');
             area.current?.focus();
           }}
         />
       )}
       <ChatComposer
         value={text}
-        onChange={setText}
+        onChange={(value) => composer.type(value)}
         // ChatComposer clears the box right after this call, but send() has already cleared it itself and puts the
         // text back only after its request fails, which is later, so the button behaves like Enter.
-        onSubmit={() => void send(false)}
+        onSubmit={() => void composer.submit()}
         onStop={() => {
           if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
         }}
@@ -734,7 +537,7 @@ export function Composer({
         drawer={
           attached.length > 0 && (
             <div ref={drawer} className="attachment-drawer">
-              <Attachments attachments={attached} onOpen={setViewing} onRemove={removeAttachment} />
+              <Attachments attachments={attached} onOpen={setViewing} onRemove={composer.detach} />
             </div>
           )
         }
@@ -753,29 +556,27 @@ export function Composer({
               rows={1}
               readOnly={held}
               placeholder={placeholder}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => composer.type(e.target.value, e.target.selectionStart ?? e.target.value.length)}
               onKeyDown={onKeyDown}
               // The box drives the menu: it says it may offer a list, and which row the arrows are on.
               aria-autocomplete="list"
               aria-controls={menu !== 'none' ? menuId : undefined}
-              aria-activedescendant={menu !== 'none' && suggestions[selected] ? optionId(menuId, selected) : undefined}
+              aria-activedescendant={menu !== 'none' && rows[selected] ? optionId(menuId, selected) : undefined}
               // The menu floats over the page, so it closes when the box loses the focus, and comes back with it. A
               // press on a row keeps the focus in the box (holdFocus); where the focus goes to a row anyway (a screen
               // reader), the menu stays, so the row can still be picked.
-              onBlur={(e) => {
-                if (!menuRef.current?.contains(e.relatedTarget)) setMenu('none');
-              }}
-              onFocus={(e) => void updateMenu(text, e.currentTarget.selectionStart ?? text.length)}
+              onBlur={(e) => composer.blurred(menuRef.current?.contains(e.relatedTarget) ?? false)}
+              onFocus={(e) => composer.focused(e.currentTarget.selectionStart ?? text.length)}
               onDragOver={(e: DragEvent) => e.preventDefault()}
               onDrop={(e: DragEvent) => {
                 e.preventDefault();
-                void addImages(e.dataTransfer.files);
+                void composer.attach(e.dataTransfer.files);
               }}
               onPaste={(e: ClipboardEvent) => {
                 const files = [...e.clipboardData.files];
                 if (files.some((f) => f.type.startsWith('image/'))) {
                   e.preventDefault();
-                  void addImages(files);
+                  void composer.attach(files);
                 }
               }}
             />
@@ -789,7 +590,7 @@ export function Composer({
               accept="image/*"
               multiple
               hidden
-              onChange={(e) => void addImages(takeFiles(e.target))}
+              onChange={(e) => void composer.attach(takeFiles(e.target))}
             />
             <IconButton
               variant="ghost"
@@ -822,7 +623,10 @@ export function Composer({
         <ImageViewer
           image={viewed}
           onClose={() => closeViewer()}
-          onSave={(edited) => replaceAttachment(viewed.id, edited)}
+          onSave={(edited) => {
+            composer.replaceAttachment(viewed.id, edited);
+            closeViewer(viewed.id);
+          }}
           // What the message's frame has left for this image beside the others attached.
           room={imageRoom(attached.filter((a) => a.id !== viewed.id).map((a) => a.data))}
         />

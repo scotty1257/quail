@@ -1,0 +1,521 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type ComposerContext, type ComposerDeps, createComposer, forgetCommands } from '../web/src/composing';
+import { setDraft, suggest, takeDraft } from '../web/src/draft';
+import { rememberSent, sentImages } from '../web/src/sent';
+
+/*
+ * The composer's controller, driven as the page drives it but with no React and no document: a fake connection that
+ * records each request and answers as the test says, and a view that counts the times it was asked for the focus.
+ */
+
+type Answer = (method: string, params: Record<string, unknown>) => unknown;
+
+const COMMANDS = [
+  { name: '/help', aliases: [], help: 'show commands and shortcuts' },
+  { name: '/model', aliases: [], help: 'switch model' },
+];
+
+/** How to disconnect each composer a test made, so none takes the next test's drafts. */
+const connected: (() => void)[] = [];
+
+function composer(
+  o: { answer?: Answer; ctx?: Partial<ComposerContext>; deps?: Partial<ComposerDeps>; connect?: boolean } = {},
+) {
+  const calls: [string, Record<string, unknown>][] = [];
+  const log: string[] = [];
+  const errors: string[] = [];
+  const connection = {
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push([method, params]);
+      log.push(`request ${method}`);
+      if (o.answer) return o.answer(method, params);
+      if (method === 'command.list') return { commands: COMMANDS };
+      return {};
+    },
+  };
+  const c = createComposer({
+    connection: connection as never,
+    onError: (m) => errors.push(m),
+    onDraftChange: (text, images) => log.push(`draft "${text}" ${images.join(',')}`),
+    readFile: async (file) => `read:${file.name}`,
+    ...o.deps,
+  });
+  c.setContext({ sessionId: 's1', busy: false, held: false, queue: [], ...o.ctx });
+  let focused = 0;
+  const disconnect = o.connect === false ? () => {} : c.connect({ focus: () => (focused += 1) });
+  connected.push(disconnect);
+  return {
+    c,
+    calls,
+    log,
+    errors,
+    disconnect,
+    focused: () => focused,
+    snap: () => c.getSnapshot(),
+    sent: (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p),
+  };
+}
+
+/** A request the test answers later: `settle` resolves or rejects the oldest one waiting. */
+function later() {
+  const waiting: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
+  const answer: Answer = () => new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+  return { answer, waiting };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const file = (name: string, type = 'image/png') => ({ name, type }) as File;
+
+beforeEach(() => {
+  forgetCommands();
+  takeDraft();
+  takeDraft('s1');
+});
+
+afterEach(() => {
+  for (const disconnect of connected.splice(0)) disconnect();
+  takeDraft();
+  takeDraft('s1');
+});
+
+describe('sending a line', () => {
+  it('clears the box at once, so a second Enter sends nothing', async () => {
+    const p = composer();
+    p.c.type('hello');
+    const first = p.c.submit();
+    expect(p.snap().text).toBe('');
+    const second = p.c.submit();
+    await Promise.all([first, second]);
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'hello' }]);
+    expect(p.snap().sends).toBe(1);
+  });
+
+  it('sends while idle, queues while busy, and runs a / line as a command', async () => {
+    const p = composer();
+    p.c.type('what changed?');
+    await p.c.submit();
+    p.c.setContext({ sessionId: 's1', busy: true, held: false, queue: [] });
+    p.c.type('and then?');
+    await p.c.submit();
+    p.c.type('/resume');
+    await p.c.submit();
+    expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([
+      ['turn.submit', { sessionId: 's1', text: 'what changed?' }],
+      ['turn.submit', { sessionId: 's1', text: 'and then?', queue: true }],
+      ['command.invoke', { sessionId: 's1', line: '/resume' }],
+    ]);
+  });
+
+  it('sends its images with a message, and none with a command', async () => {
+    const p = composer();
+    p.c.fill({ text: 'look', images: ['aGk='] });
+    await p.c.submit();
+    p.c.fill({ text: '/model', images: ['aGk='] });
+    await p.c.submit();
+    expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([
+      ['turn.submit', { sessionId: 's1', text: 'look', images: ['aGk='] }],
+      ['command.invoke', { sessionId: 's1', line: '/model' }],
+    ]);
+  });
+
+  it("hands the line to the page's own send when it has one, and sends nothing to a conversation", async () => {
+    const taken: [string, string[]][] = [];
+    const p = composer({ ctx: { sessionId: undefined, onSend: async (t, i) => void taken.push([t, i]) } });
+    p.c.fill({ text: 'hello', images: ['aGk='] });
+    await p.c.submit();
+    expect(taken).toEqual([['hello', ['aGk=']]]);
+    expect(p.sent('turn.submit')).toEqual([]);
+  });
+
+  it('gives the text and the images back with the reason when the send is refused', async () => {
+    const p = composer({ answer: () => Promise.reject(new Error('The engine is busy.')) });
+    p.c.fill({ text: 'look at this', images: ['aGk=', 'aGkh'] });
+    await p.c.submit();
+    expect(p.snap().text).toBe('look at this');
+    expect(p.snap().images).toEqual(['aGk=', 'aGkh']);
+    expect(p.errors).toEqual(['The engine is busy.']);
+  });
+
+  it('keeps the text when there is neither a conversation nor a send of the page’s own', async () => {
+    const p = composer({ ctx: { sessionId: undefined } });
+    p.c.type('hello');
+    await p.c.submit();
+    expect(p.snap().text).toBe('hello');
+    expect(p.errors).toEqual(['There is no conversation to send this to. Start one from New.']);
+    expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([]);
+  });
+
+  it('puts a failed message back ahead of what was typed since, and its images ahead of any attached since', async () => {
+    const engine = later();
+    const p = composer({ answer: engine.answer });
+    p.c.fill({ text: 'fix the parser', images: ['OLD'] });
+    const sending = p.c.submit();
+    p.c.type('and the tests');
+    p.c.fill({ text: '', images: ['NEW'] }, { append: true });
+    p.c.type('and the tests');
+    engine.waiting[0].reject(new Error('The engine is busy.'));
+    await sending;
+    expect(p.snap().text).toBe('fix the parser\n\nand the tests');
+    expect(p.snap().images).toEqual(['OLD', 'NEW']);
+  });
+
+  it('starts a divert (Edit’s send) before it says the box is empty, which Edit relies on', async () => {
+    const p = composer();
+    p.c.divert(async (text) => void p.log.push(`divert ${text}`));
+    p.c.type('Fix the lexer');
+    p.log.length = 0;
+    await p.c.submit();
+    expect(p.log).toEqual(['divert Fix the lexer', 'draft "" ']);
+    p.c.divert(undefined);
+    p.c.type('plain');
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'plain' }]);
+  });
+
+  it('tells the page each change of the box once', () => {
+    const p = composer();
+    p.c.type('a');
+    p.c.type('a');
+    p.c.closeMenu();
+    p.c.type('ab');
+    expect(p.log).toEqual(['draft "a" ', 'draft "ab" ']);
+  });
+});
+
+describe("a message's images on their way to the transcript", () => {
+  const user = (id: string, text: string, turnId: string) => ({ id, kind: 'user', text, turnId });
+  const order = () => {
+    const log: string[] = [];
+    const sent = {
+      remember: (_: string, text: string) => {
+        log.push(`remember ${text}`);
+        return { answered: () => log.push('answered'), failed: () => log.push('failed') };
+      },
+      recalled: (_: string, text: string) => void log.push(`recalled ${text}`),
+    };
+    return { log, sent };
+  };
+
+  it('are remembered before the request and bound on the reply', async () => {
+    const { log, sent } = order();
+    const p = composer({
+      deps: { sent },
+      answer: () => {
+        log.push('request');
+        return { turnId: 't7' };
+      },
+    });
+    p.c.fill({ text: 'look', images: ['AAA'] });
+    await p.c.submit();
+    expect(log).toEqual(['remember look', 'request', 'answered']);
+  });
+
+  it('are let go when the send fails, and when a queued message comes back', async () => {
+    const { log, sent } = order();
+    const p = composer({ deps: { sent }, answer: () => Promise.reject(new Error('busy')) });
+    p.c.fill({ text: 'look', images: ['AAA'] });
+    await p.c.submit();
+    expect(log).toEqual(['remember look', 'failed']);
+    const q = composer({ deps: { sent }, answer: () => ({ text: 'queued one', images: ['BBB'] }) });
+    await q.c.recall();
+    expect(log.at(-1)).toBe('recalled queued one');
+  });
+
+  it('are bound to the turn the reply names, so they show under that message', async () => {
+    const p = composer({ ctx: { sessionId: 'c-bind' }, answer: () => ({ turnId: 't7' }) });
+    p.c.fill({ text: 'what is this?', images: ['AAA'] });
+    await p.c.submit();
+    expect(sentImages('c-bind', [user('t7:1', 'what is this?', 't7')]).get('t7:1')).toEqual(['AAA']);
+  });
+
+  it('are let go when the send fails, so a later queued message with the same words does not lend them', async () => {
+    const p = composer({ ctx: { sessionId: 'c-fail' }, answer: () => Promise.reject(new Error('busy')) });
+    p.c.fill({ text: 'look', images: ['OLD'] });
+    await p.c.submit();
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).size).toBe(0);
+    rememberSent('c-fail', 'look', ['QUEUED']).answered({ queued: true });
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).get('a:1')).toBeUndefined();
+  });
+
+  it("are not remembered for a command, or when the page's own send takes the line", async () => {
+    const p = composer({ ctx: { sessionId: 'c-cmd' }, answer: () => ({ turnId: 't1' }) });
+    p.c.fill({ text: '/model', images: ['AAA'] });
+    await p.c.submit();
+    expect(sentImages('c-cmd', [user('t1:1', '/model', 't1')]).size).toBe(0);
+    const home = composer({ ctx: { sessionId: 'c-home', onSend: async () => {} } });
+    home.c.fill({ text: 'hi', images: ['AAA'] });
+    await home.c.submit();
+    expect(sentImages('c-home', [user('t1:1', 'hi', 't1')]).size).toBe(0);
+  });
+});
+
+describe('while home holds the box', () => {
+  it('changes nothing and sends nothing', async () => {
+    const p = composer({ ctx: { held: true, queue: ['first'] }, answer: () => ({ text: 'first' }) });
+    p.c.type('more');
+    p.c.fill({ text: 'filled', images: ['A'] });
+    await p.c.attach([file('a.png')]);
+    await p.c.submit();
+    await p.c.recall();
+    await p.c.takeQueued(0);
+    p.c.pick({ value: '/help ', label: '/help' });
+    expect(p.snap().text).toBe('');
+    expect(p.snap().attached).toEqual([]);
+    expect(p.calls).toEqual([]);
+  });
+
+  it('leaves a waiting draft for when the hold ends', () => {
+    const p = composer({ ctx: { held: true } });
+    suggest('what did we work on last week?');
+    expect(p.snap().text).toBe('');
+    p.c.setContext({ busy: false, held: false, queue: [] });
+    p.disconnect();
+    connected.push(p.c.connect({ focus: () => {} }));
+    expect(p.snap().text).toBe('what did we work on last week?');
+  });
+});
+
+describe('a draft waiting for the composer', () => {
+  it('marked to send is sent once, one microtask after the composer connects, with its images', async () => {
+    setDraft('fix the test', 's1', { send: true, images: ['aGk='] });
+    const p = composer({ connect: false });
+    const disconnect = p.c.connect({ focus: () => {} });
+    connected.push(disconnect);
+    expect(p.sent('turn.submit')).toEqual([]);
+    await Promise.resolve();
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'fix the test', images: ['aGk='] }]);
+    // Connected again (a new draw, React's StrictMode), it finds nothing to send.
+    disconnect();
+    connected.push(p.c.connect({ focus: () => {} }));
+    await tick();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it("is left for its own conversation's composer, and a suggestion fills whichever box takes it", async () => {
+    setDraft('fix the test', 's1', { send: true });
+    const other = composer({ ctx: { sessionId: 's2' } });
+    await tick();
+    expect(other.calls).toEqual([]);
+    expect(takeDraft('s1')?.text).toBe('fix the test');
+    suggest('find the failing test here and fix it');
+    expect(other.snap().text).toBe('find the failing test here and fix it');
+    expect(other.focused()).toBe(1);
+  });
+
+  it('as a suggestion is marked for the view to select its …, afresh each time it is picked', () => {
+    const p = composer();
+    const text = 'explain how … works in this repo';
+    suggest(text);
+    const first = p.snap().suggestion;
+    expect(first).toEqual({ text });
+    suggest(text);
+    expect(p.snap().text).toBe(text);
+    expect(p.snap().suggestion).not.toBe(first);
+  });
+
+  it('that is not a suggestion, such as a message put back to edit, is not marked', () => {
+    const p = composer();
+    setDraft('wait… try the other branch');
+    expect(p.snap().text).toBe('wait… try the other branch');
+    expect(p.snap().suggestion).toBeUndefined();
+  });
+});
+
+describe('the menu', () => {
+  it('opens the commands on / while the box has the focus, and asks for them once a page', async () => {
+    const p = composer();
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().menu).toBe('commands');
+    p.c.type('/m');
+    await tick();
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['/model']);
+    expect(p.sent('command.list')).toHaveLength(1);
+  });
+
+  it('asks for the commands again after the list failed', async () => {
+    let fail = true;
+    const p = composer({
+      answer: (m) => (m === 'command.list' && fail ? Promise.reject(new Error('down')) : { commands: COMMANDS }),
+    });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().menu).toBe('none');
+    fail = false;
+    p.c.type('/h');
+    await tick();
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['/help']);
+  });
+
+  it('moves the highlight round the ends, and closes', async () => {
+    const p = composer();
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    const n = p.snap().rows.length;
+    p.c.moveSelection(-1);
+    expect(p.snap().selected).toBe(n - 1);
+    p.c.moveSelection(1);
+    expect(p.snap().selected).toBe(0);
+    p.c.closeMenu();
+    expect(p.snap().menu).toBe('none');
+  });
+
+  it('drops the paths for what was typed before, when they come back after those for what was typed since', async () => {
+    const engine = later();
+    const p = composer({ answer: engine.answer });
+    p.c.focused(0);
+    p.c.type('look at @s');
+    p.c.type('look at @sr');
+    engine.waiting[1].resolve({ paths: ['src/'] });
+    await tick();
+    engine.waiting[0].resolve({ paths: ['scripts/', 'src/'] });
+    await tick();
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['src/']);
+  });
+
+  it('does not open when the paths come back after the box lost the focus', async () => {
+    const engine = later();
+    const p = composer({ answer: engine.answer });
+    p.c.focused(0);
+    p.c.type('look at @s');
+    p.c.blurred();
+    engine.waiting[0].resolve({ paths: ['src/'] });
+    await tick();
+    expect(p.snap().menu).toBe('none');
+  });
+
+  it('closes on blur, stays when the focus went to one of its rows, and comes back with the focus', async () => {
+    const p = composer({ answer: () => ({ paths: ['src/'] }) });
+    p.c.focused(0);
+    p.c.type('look at @s');
+    await tick();
+    expect(p.snap().menu).toBe('files');
+    p.c.blurred(true);
+    expect(p.snap().menu).toBe('files');
+    p.c.blurred();
+    expect(p.snap().menu).toBe('none');
+    p.c.focused('look at @s'.length);
+    await tick();
+    expect(p.snap().menu).toBe('files');
+  });
+
+  it('completes a path in the middle of a message, keeping the words after the caret', async () => {
+    const p = composer({ answer: () => ({ paths: ['README.md'] }) });
+    p.c.focused(0);
+    p.c.type('compare @REA with the changelog and fix both', 'compare @REA'.length);
+    await tick();
+    const [row] = p.snap().rows;
+    p.c.pick(row);
+    expect(p.snap().text).toBe('compare @README.md with the changelog and fix both');
+    expect(row.caret).toBe('compare @README.md '.length);
+    expect(p.snap().menu).toBe('none');
+  });
+
+  it('completes at the end of a message', async () => {
+    const p = composer({ answer: () => ({ paths: ['README.md'] }) });
+    p.c.focused(0);
+    p.c.type('compare @REA');
+    await tick();
+    p.c.pick(p.snap().rows[0]);
+    expect(p.snap().text).toBe('compare @README.md ');
+  });
+
+  it('offers no paths on home, where there is no folder', async () => {
+    const p = composer({ ctx: { sessionId: undefined } });
+    p.c.focused(0);
+    p.c.type('look at @s');
+    await tick();
+    expect(p.sent('files.complete')).toEqual([]);
+    expect(p.snap().menu).toBe('none');
+  });
+});
+
+/** An engine whose queue is `engine`: a recall takes the message named while it is there, as quail's does. */
+const queueEngine =
+  (engine: string[]): Answer =>
+  (method, params) => {
+    if (method !== 'queue.recall') return {};
+    const at = params.text === undefined ? engine.length - 1 : engine.indexOf(params.text as string);
+    if (at < 0) return { text: null };
+    const [text] = engine.splice(at, 1);
+    return { text };
+  };
+
+describe('a queued message', () => {
+  it('drops on its ✕, telling the engine which one by its place and its words, and leaves the box as it was', async () => {
+    const p = composer({ ctx: { busy: true, queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
+    p.c.type('still writing');
+    await p.c.takeQueued(1, { drop: true });
+    expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1', index: 1, text: 'second' }]);
+    expect(p.snap().text).toBe('still writing');
+    // The ✕ pressed is gone from the page with its message, so the keyboard goes on in the box.
+    expect(p.focused()).toBe(1);
+  });
+
+  it('goes back in the box on a press, to edit and send again', async () => {
+    const p = composer({ ctx: { busy: true, queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
+    await p.c.takeQueued(0);
+    expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1', index: 0, text: 'first' }]);
+    expect(p.snap().text).toBe('first');
+    expect(p.focused()).toBe(1);
+  });
+
+  it('joins what is already in the box rather than replacing it', async () => {
+    const p = composer({ ctx: { busy: true, queue: ['first'] }, answer: queueEngine(['first']) });
+    p.c.type('a note');
+    await p.c.takeQueued(0);
+    expect(p.snap().text).toBe('a note\n\nfirst');
+  });
+
+  it('changes nothing when it went to quail before the press reached the engine', async () => {
+    const p = composer({ ctx: { busy: true, queue: ['first'] }, answer: queueEngine([]) });
+    p.c.type('a note');
+    await p.c.takeQueued(0);
+    expect(p.snap().text).toBe('a note');
+  });
+
+  it('comes back on Up, the newest one, with its images first', async () => {
+    const p = composer({ ctx: { busy: true }, answer: () => ({ text: 'look', images: ['QQQ'] }) });
+    p.c.fill({ text: '', images: ['MINE'] });
+    await p.c.recall();
+    expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1' }]);
+    expect(p.snap().text).toBe('look');
+    expect(p.snap().images).toEqual(['QQQ', 'MINE']);
+  });
+});
+
+describe('images attached to the message', () => {
+  it('come from image files only, read in, after those already there', async () => {
+    const p = composer();
+    await p.c.attach([file('a.png'), file('notes.txt', 'text/plain')]);
+    await p.c.attach([file('b.jpg', 'image/jpeg')]);
+    expect(p.snap().attached.map((a) => a.name)).toEqual(['a.png', 'b.jpg']);
+    expect(p.snap().images).toEqual(['read:a.png', 'read:b.jpg']);
+  });
+
+  it('are removed by id, giving the keyboard back to the box, and replaced by an edit under the same id', async () => {
+    const p = composer();
+    await p.c.attach([file('a.png'), file('b.png')]);
+    const [a, b] = p.snap().attached;
+    p.c.replaceAttachment(b.id, { name: 'b.png', mime: 'image/png', data: 'MARKED' });
+    expect(p.snap().attached[1]).toEqual({ id: b.id, name: 'b.png', mime: 'image/png', data: 'MARKED', edited: true });
+    p.c.detach(a.id);
+    expect(p.snap().attached.map((x) => x.id)).toEqual([b.id]);
+    expect(p.focused()).toBe(1);
+  });
+
+  it('from a fill go after those there, or in their place', () => {
+    const p = composer();
+    p.c.fill({ text: 'one', images: ['A'] });
+    p.c.fill({ text: 'two', images: ['B'] });
+    expect(p.snap().images).toEqual(['A', 'B']);
+    p.c.fill({ text: 'three', images: ['C'] }, { replace: true });
+    expect(p.snap().images).toEqual(['C']);
+    expect(p.snap().text).toBe('three');
+    p.c.fill({ text: 'four', images: [] }, { append: true });
+    expect(p.snap().text).toBe('three\n\nfour');
+  });
+});

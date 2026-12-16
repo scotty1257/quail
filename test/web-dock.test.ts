@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +7,6 @@ import {
   type Draft,
   filledImages,
   filledText,
-  receiveDraft,
   setDraft,
   subscribeDraft,
   suggest,
@@ -38,7 +35,7 @@ describe('the draft store', () => {
     const replacing = takeDraft('s1');
     expect(replacing).toEqual({ text: 'back', images: ['b'], send: false, replace: true });
     expect(filledImages(['a'], replacing as Draft)).toEqual(['b']);
-    expect(filledImages(['a'], { text: 'hi', images: ['b'], send: false })).toEqual(['a', 'b']);
+    expect(filledImages(['a'], { images: ['b'] })).toEqual(['a', 'b']);
   });
 
   it('leaves a suggestion unsent, with its … marked as the words to fill in, selected once it shows', () => {
@@ -85,37 +82,6 @@ describe('the draft store', () => {
     // A draft meant for no conversation in particular goes to whichever composer takes it first.
     setDraft('a suggestion');
     expect(takeDraft('s2')?.text).toBe('a suggestion');
-  });
-
-  /** Receives the waiting draft for `sessionId`, writing down what the composer was asked to do with it. */
-  const receive = (sessionId: string | undefined, log: string[]) =>
-    receiveDraft(sessionId, {
-      fill: (d: Draft) => log.push(`fill ${d.text} ${d.images.join(',')}`),
-      send: (d: Draft) => log.push(`send ${d.text} ${d.images.join(',')}`),
-    });
-
-  it('sends a draft marked to send exactly once, with its images, however often the composer looks', () => {
-    takeDraft('s1');
-    setDraft('fix the test', 's1', { send: true, images: ['aGk='] });
-    const log: string[] = [];
-    // Mounting, an effect run again (React's StrictMode runs each twice), and a later draft arriving all call it.
-    receive('s1', log);
-    receive('s1', log);
-    receive('s1', log);
-    expect(log).toEqual(['send fix the test aGk=']);
-  });
-
-  it("leaves a draft marked to send to its own conversation's composer, and fills the box with one that is not", () => {
-    takeDraft();
-    setDraft('fix the test', 's1', { send: true });
-    const log: string[] = [];
-    receive(undefined, log);
-    receive('s2', log);
-    expect(log).toEqual([]);
-    receive('s1', log);
-    setDraft('find the failing test here and fix it');
-    receive('s2', log);
-    expect(log).toEqual(['send fix the test ', 'fill find the failing test here and fix it ']);
   });
 });
 
@@ -220,15 +186,3 @@ function badNesting(markup: string): string[] {
   }
   return bad;
 }
-
-describe("the composer's drafts", () => {
-  it('takes only the drafts meant for its own conversation, and sends one that is marked to send', () => {
-    // A static render runs no effects, so the wiring is read here; the behaviour is tested on receiveDraft above.
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
-    expect(source).toMatch(/receiveDraft\(sessionId, \{/);
-    expect(source).not.toMatch(/takeDraft\(/);
-    expect(source).toMatch(
-      /send: \(draft\) => \{[^}]*queueMicrotask\(\(\) => void deliver\(draft\.text, draft\.images/,
-    );
-  });
-});

@@ -1,10 +1,10 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Pencil, RotateCcw, Trash2 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
+import type { ComposerController } from '../composing';
 import type { Connection } from '../connection';
-import { setDraft } from '../draft';
 import {
   deleteQuestion,
   editingLine,
@@ -100,11 +100,8 @@ export function EditingBar({ onCancel, images = 0 }: { onCancel: () => void; ima
   );
 }
 
-/** What the composer is told while a message is edited: where Enter sends, and how it hears the box change. */
-export interface EditingComposer {
-  onSend?: (text: string, images: string[]) => Promise<void>;
-  onDraftChange: (text: string, images: string[]) => void;
-}
+/** The part of the composer Edit works through: it fills the box, sends in its place, and hears the box change. */
+export type EditingComposer = Pick<ComposerController, 'fill' | 'divert' | 'subscribe' | 'getSnapshot'>;
 
 /** Whether a step changed anything drawn: the row of buttons, the question, the bar. What the box holds is not. */
 const redrawn = (a: Revising, b: Revising) =>
@@ -117,8 +114,8 @@ const redrawn = (a: Revising, b: Revising) =>
  * sentence, handed to `onError` as it is.
  *
  * The state and its transitions are reviseStep's (web/src/revise.ts); this hook only keeps the state, puts in the
- * composer what a step says to, and talks to the engine. While a message is edited the composer sends through
- * `composer.onSend`: Enter and the composer's own Send both send it in place of the old message.
+ * composer what a step says to, and talks to the engine. While a message is edited the composer's sends are diverted
+ * here: Enter and the composer's own Send both send it in place of the old message.
  */
 export function useRevisions({
   connection,
@@ -126,26 +123,55 @@ export function useRevisions({
   blocks,
   busy,
   onError,
+  composer,
 }: {
   connection: Pick<Connection, 'request'>;
   sessionId: string;
   blocks: Block[];
   busy: boolean;
   onError: (message: string) => void;
+  /** The conversation's composer, which this fills and sends through while a message is edited. */
+  composer: EditingComposer;
 }) {
   const store = useRef<Revising>(revising(sessionId));
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  // The handlers outlive the render that made them (the composer keeps onDraftChange), so they read these.
-  const latest = useRef({ connection, blocks, onError });
-  latest.current = { connection, blocks, onError };
+  // The handlers outlive the render that made them (the composer keeps the divert), so they read these.
+  const latest = useRef({ connection, blocks, onError, composer, sendEdit: async (_t: string, _i: string[]) => {} });
+  latest.current = { ...latest.current, connection, blocks, onError, composer };
+  /** The composer's send while a message is edited; one function for the hook's life, calling the latest render's. */
+  const [divert] = useState(() => (text: string, images: string[]) => latest.current.sendEdit(text, images));
 
-  const step = useCallback((event: RevisingEvent) => {
-    const before = store.current;
-    const { state, fill } = reviseStep(before, event);
-    store.current = state;
-    if (fill) setDraft(fill.text, state.sessionId, { images: fill.images, replace: true });
-    if (redrawn(before, state)) redraw();
-  }, []);
+  const step = useCallback(
+    (event: RevisingEvent) => {
+      const before = store.current;
+      const { state, fill } = reviseStep(before, event);
+      store.current = state;
+      const { composer } = latest.current;
+      composer.divert(state.editing ? divert : undefined);
+      if (fill) composer.fill(fill, { replace: true });
+      if (redrawn(before, state)) redraw();
+    },
+    [divert],
+  );
+
+  /** What the composer holds changed. */
+  const onDraftChange = useCallback(
+    (text: string, images: string[]) => step({ type: 'typed', held: { text, images } }),
+    [step],
+  );
+
+  // The hook hears the box as it changes: its words and images, each change once. What the box holds when the hook
+  // starts listening counts too (a draft can fill it as the page mounts).
+  useEffect(() => {
+    let last = composer.getSnapshot();
+    onDraftChange(last.text, last.images);
+    return composer.subscribe(() => {
+      const now = composer.getSnapshot();
+      if (now.text === last.text && now.images === last.images) return;
+      last = now;
+      onDraftChange(now.text, now.images);
+    });
+  }, [composer, onDraftChange]);
 
   // The page reuses this view for the next conversation it opens: an edit, a question or a draft set aside belongs to
   // the conversation it was made in.
@@ -180,18 +206,13 @@ export function useRevisions({
   };
 
   /** The composer's send while a message is edited: a refusal is thrown, and the composer puts the text back. */
-  const sendEdit = async (text: string, images: string[]) => {
+  latest.current.sendEdit = async (text: string, images: string[]) => {
     step({ type: 'sending' });
     const plan = editPlan(store.current, text, images, latest.current.blocks);
     const refused = 'refused' in plan ? plan.refused : await revise('edit', plan.turn, text);
     if (refused) throw new Error(refused);
     step({ type: 'edited' });
   };
-
-  const onDraftChange = useCallback(
-    (text: string, images: string[]) => step({ type: 'typed', held: { text, images } }),
-    [step],
-  );
 
   const state = store.current;
   const actionsFor = (message: MessageBlock): MessageAction[] => {
@@ -236,12 +257,10 @@ export function useRevisions({
   };
   return {
     actionsFor,
-    /** Read when the page draws the composer; a getter, so a test driving the hook sees the state as it is now. */
-    get composer(): EditingComposer {
-      return { onSend: store.current.editing ? sendEdit : undefined, onDraftChange };
-    },
     onDockKeyDown,
-    /** Read when the page draws the dock; a getter, like `composer`. */
+    /** What the composer holds changed; the hook hears this from the composer itself, and a test calls it directly. */
+    onDraftChange,
+    /** Read when the page draws the dock; a getter, so a test driving the hook sees the state as it is now. */
     get bar() {
       return editingBar();
     },

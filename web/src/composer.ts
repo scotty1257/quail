@@ -1,6 +1,5 @@
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
-import { rememberSent } from './sent';
 
 /** What the composer knows when a key goes down. */
 export interface ComposerState {
@@ -150,59 +149,6 @@ export function sendLine(
     ...(o.images?.length ? { images: o.images } : {}),
     ...(o.queue ? { queue: true } : {}),
   });
-}
-
-/** Where the composer sends: its conversation, or the page's own `onSend` when there is none yet. */
-export interface ComposerTarget {
-  connection: Pick<Connection, 'request'>;
-  sessionId?: string;
-  /** Takes the line in place of the conversation's request: the home page opens a conversation with it. */
-  onSend?: (text: string, images: string[]) => Promise<void>;
-}
-
-/**
- * Sends what the owner typed: to `onSend` when the page gave one, else to the conversation (sendLine). The composer
- * has already cleared its box, so a failure hands the text, the images and the reason to `failed`, which puts them
- * back and shows why; the owner never loses what they wrote or attached. With neither a conversation nor `onSend`
- * that is a failure too. Resolves with the engine's reply to a conversation's request (a `turn.submit` names the
- * turn it started, or says the message was queued), and undefined otherwise.
- */
-export async function submitLine(
-  target: ComposerTarget,
-  line: string,
-  o: { images: string[]; queue: boolean },
-  failed: (back: { text: string; images: string[] }, message: string) => void,
-): Promise<Record<string, unknown> | undefined> {
-  try {
-    if (target.onSend) return void (await target.onSend(line, o.images));
-    if (target.sessionId) return await sendLine(target.connection, target.sessionId, line, o);
-    throw new Error('There is no conversation to send this to. Start one from New.');
-  } catch (e) {
-    failed({ text: line, images: o.images }, (e as Error).message);
-    return undefined;
-  }
-}
-
-/**
- * Sends a line as submitLine does, and keeps a message's images beside its conversation (sent.ts) so the transcript
- * can show them under it: remembered before the request, so they are known when the message shows; bound to the
- * turn the reply names, or noted as queued; and let go when the send fails, since they are back in the box. A
- * command takes no images, and before a conversation exists the page's `onSend` does the sending.
- */
-export async function deliverLine(
-  target: ComposerTarget,
-  line: string,
-  o: { images: string[]; queue: boolean },
-  failed: (back: { text: string; images: string[] }, message: string) => void,
-): Promise<void> {
-  const { sessionId } = target;
-  const remembers = sessionId && !target.onSend && o.images.length > 0 && !line.startsWith('/');
-  const remembered = remembers ? rememberSent(sessionId, line, o.images) : undefined;
-  const reply = await submitLine(target, line, o, (back, message) => {
-    remembered?.failed();
-    failed(back, message);
-  });
-  if (reply) remembered?.answered(reply);
 }
 
 /**

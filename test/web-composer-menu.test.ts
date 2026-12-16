@@ -168,17 +168,6 @@ describe("the composer's menu in the page", () => {
     Reflect.deleteProperty(FakeNode.prototype, 'scrollIntoView');
   });
 
-  it('closes when the box loses the focus, and comes back with it', async () => {
-    const p = await page();
-    await p.focus(p.box);
-    await p.type('/');
-    expect(p.options().length).toBeGreaterThan(0);
-    await p.focus(p.elsewhere);
-    expect(p.listbox()).toBeNull();
-    await p.focus(p.box);
-    expect(p.options().length).toBeGreaterThan(0);
-  });
-
   it('stays open when the focus goes to one of its rows, so the row can still be picked', async () => {
     const p = await page();
     await p.focus(p.box);
@@ -192,33 +181,5 @@ describe("the composer's menu in the page", () => {
     });
     expect(p.box.value).toBe('/model ');
     expect(p.listbox()).toBeNull();
-  });
-
-  it('does not open over the page when the paths come back after the box lost the focus', async () => {
-    let answer: (r: Record<string, unknown>) => void = () => {};
-    const p = await page({ files: () => new Promise((resolve) => (answer = resolve)) });
-    await p.focus(p.box);
-    await p.type('look at @s');
-    await p.focus(p.elsewhere);
-    await act(async () => answer({ paths: ['src/'] }));
-    expect(p.listbox()).toBeNull();
-  });
-
-  it('drops the paths for what was typed before, when they come back after those for what was typed since', async () => {
-    const answers: ((r: Record<string, unknown>) => void)[] = [];
-    const p = await page({ files: () => new Promise((resolve) => answers.push(resolve)) });
-    await p.focus(p.box);
-    await p.type('look at @s');
-    await p.type('look at @sr');
-    await act(async () => answers[1]({ paths: ['src/'] }));
-    await act(async () => answers[0]({ paths: ['scripts/', 'src/'] }));
-    expect(p.options().map((o) => o.textContent)).toEqual(['src/']);
-  });
-
-  it('opens the paths that come back while the box still has the focus', async () => {
-    const p = await page();
-    await p.focus(p.box);
-    await p.type('look at @s');
-    expect(p.options().map((o) => o.textContent)).toEqual(['src/', 'README.md']);
   });
 });

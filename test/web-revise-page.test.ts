@@ -9,12 +9,8 @@ import { Conversation } from '../web/src/views/Conversation';
  * The conversation page hands the revisions hook's pieces to the composer and the dock. The composer is a stand-in
  * that keeps its props, and the hook a stand-in whose pieces the test can recognise.
  */
-const seen = vi.hoisted(() => ({ composer: {} as Record<string, unknown> }));
-const hook = vi.hoisted(() => ({
-  onSend: async () => {},
-  onDraftChange: () => {},
-  onDockKeyDown: () => {},
-}));
+const seen = vi.hoisted(() => ({ composer: {} as Record<string, unknown>, revisions: {} as Record<string, unknown> }));
+const hook = vi.hoisted(() => ({ onDockKeyDown: () => {} }));
 vi.mock('../web/src/views/Composer', () => ({
   Composer: (props: Record<string, unknown>) => {
     seen.composer = props;
@@ -22,13 +18,15 @@ vi.mock('../web/src/views/Composer', () => ({
   },
 }));
 vi.mock('../web/src/views/Revise', () => ({
-  useRevisions: () => ({
-    actionsFor: () => [],
-    composer: { onSend: hook.onSend, onDraftChange: hook.onDraftChange },
-    onDockKeyDown: hook.onDockKeyDown,
-    bar: null,
-    editing: 'u1',
-  }),
+  useRevisions: (args: Record<string, unknown>) => {
+    seen.revisions = args;
+    return {
+      actionsFor: () => [],
+      onDockKeyDown: hook.onDockKeyDown,
+      bar: null,
+      editing: 'u1',
+    };
+  },
 }));
 
 const connection = {
@@ -38,12 +36,13 @@ const connection = {
 } as unknown as Connection;
 
 describe('the conversation page and its revisions', () => {
-  it("sends the composer's lines through the edit while one is open, and lets it hear the box", () => {
+  it('shares one composer between the box and Edit, which fills it and sends in its place', () => {
     const state = emptyConversation();
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
-    expect(seen.composer.onSend).toBe(hook.onSend);
-    expect(seen.composer.onDraftChange).toBe(hook.onDraftChange);
+    expect(seen.composer.controller).toBeDefined();
+    expect(seen.revisions.composer).toBe(seen.composer.controller);
+    expect(seen.composer.onSend).toBeUndefined();
   });
 
   it('marks the message being edited in the transcript', () => {

@@ -1,0 +1,470 @@
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { type Attachment, attachmentFrom, type Picture } from './attachment';
+import { type CommandEntry, completeMention, mentionAt, queuedRecall, recalledFrom, sendLine } from './composer';
+import type { Connection } from './connection';
+import { type Draft, failedText, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
+import { recalledSent, rememberSent, type SentHandle } from './sent';
+import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
+
+/*
+ * The composer's state and everything that changes it, as a plain object the page draws from: what is in the box,
+ * what is attached, the menu, and the sends. It holds no DOM: the view (views/Composer.tsx) tells it what was typed
+ * and where the focus went, and keeps the caret, the menu's placement and the image viewer to itself. Being plain, it
+ * is tested with a fake connection and no React.
+ */
+
+/** Commands are the same for every conversation; asked for once per page, and again after a failure. */
+let commandList: Promise<CommandEntry[]> | undefined;
+
+function commands(connection: Pick<Connection, 'request'>): Promise<CommandEntry[]> {
+  commandList ??= connection
+    .request('command.list', {})
+    .then((r) => r.commands)
+    .catch(() => {
+      commandList = undefined;
+      return [];
+    });
+  return commandList;
+}
+
+/** Lets go of the page's command list, as a reload does; each test starts this way. */
+export function forgetCommands(): void {
+  commandList = undefined;
+}
+
+/** An image file as the base64 the model takes (no data: prefix). */
+function readImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Takes a line in place of the conversation's request: home opens a conversation with it, Edit replaces a message. */
+export type SendTo = (text: string, images: string[]) => Promise<void>;
+
+/** What a composer is built with, for its whole life. Everything after `onError` has a default. */
+export interface ComposerDeps {
+  connection: Pick<Connection, 'request'>;
+  /** Says why a send failed; the text is already back in the box. */
+  onError: (message: string) => void;
+  /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
+  onDraftChange?: (text: string, images: string[]) => void;
+  /** An image file as bare base64; FileReader by default. */
+  readFile?: (file: File) => Promise<string>;
+  /** Runs a draft's send later; one microtask by default (see connect). */
+  defer?: (fn: () => void) => void;
+  /** Where drafts wait for a composer; draft.ts by default. */
+  drafts?: { take: (sessionId?: string) => Draft | undefined; subscribe: (fn: () => void) => () => void };
+  /** Where a message's images wait to show under it; sent.ts by default. */
+  sent?: {
+    remember: (sessionId: string, text: string, images: string[]) => SentHandle;
+    recalled: (sessionId: string, text: string, images: string[]) => void;
+  };
+}
+
+/** What the page says about where the composer is, on every draw. */
+export interface ComposerContext {
+  /** The conversation it writes to; none on the home page. */
+  sessionId?: string;
+  /** A turn runs: a send is queued. */
+  busy: boolean;
+  /** Home is opening a conversation: nothing changes until it opens. */
+  held: boolean;
+  /** The messages queued, as the engine last said. */
+  queue: readonly string[];
+  /** The page's own send in place of a conversation's: home's. */
+  onSend?: SendTo;
+}
+
+/** What the view draws. A new object after every change, so React sees each one. */
+export interface ComposerSnapshot {
+  text: string;
+  attached: Attachment[];
+  /** The same images as `attached`, as the bare base64 the engine takes. */
+  images: string[];
+  menu: 'none' | 'commands' | 'files';
+  sections: MenuSection[];
+  /** The menu's rows in order, through every section: what the arrows move through and Enter picks from. */
+  rows: MenuRow[];
+  /** The highlighted row's place in `rows`. */
+  selected: number;
+  /** How many lines this composer has sent: the send button dips on each. */
+  sends: number;
+  /** The suggestion that last filled the box, whose … the view selects; a new object each time one fills it. */
+  suggestion?: { text: string; append?: boolean };
+}
+
+/** What the composer asks of the view it is drawn in. */
+export interface ComposerView {
+  /** Gives the message box the keyboard. */
+  focus: () => void;
+}
+
+export interface ComposerController {
+  /** The owner typed: the box holds `text` with the caret at `caret` (the end when absent). */
+  type: (text: string, caret?: number) => void;
+  /** Enter or Send: the box empties at once, and the line goes, queued while a turn runs. */
+  submit: () => Promise<void>;
+  /** Up on an empty box while a turn runs: the newest queued message comes back. */
+  recall: () => Promise<void>;
+  /** The queued message at `index` comes back after what the box holds, or (`drop`) goes away with its images. */
+  takeQueued: (index: number, o?: { drop?: boolean }) => Promise<void>;
+  /** Image files pasted, dropped or picked; anything else is ignored. */
+  attach: (files: Iterable<File>) => Promise<void>;
+  detach: (id: string) => void;
+  /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
+  replaceAttachment: (id: string, picture: Picture) => void;
+  /**
+   * Shows `held` in the box, unsent: its text in place of the box's or after it (`append`), its images after the
+   * box's or in their place (`replace`). A suggestion's … is selected.
+   */
+  fill: (
+    held: { text: string; images: string[]; suggested?: boolean },
+    o?: { replace?: boolean; append?: boolean },
+  ) => void;
+  /** Sends through `send` in place of the page's target, or stops when undefined: Edit's send while it is open. */
+  divert: (send?: SendTo) => void;
+  /** A menu row goes in the box and the menu closes; the view puts the caret where the row says. */
+  pick: (row: MenuRow) => void;
+  /** The arrows move the highlight, round the ends. */
+  moveSelection: (step: number) => void;
+  /** The pointer moved the highlight. */
+  select: (index: number) => void;
+  closeMenu: () => void;
+  /** The box took the focus, with the caret at `caret`: the menu comes back. */
+  focused: (caret: number) => void;
+  /** The box lost the focus: the menu closes, unless it went to one of the menu's rows (`keepMenu`). */
+  blurred: (keepMenu?: boolean) => void;
+  /** Called on every draw; it only stores what it is given. */
+  setContext: (ctx: ComposerContext) => void;
+  /**
+   * The view is drawn: drafts waiting for this composer are taken now and as they arrive. Returns the way to stop.
+   * Call it again when the conversation changes or the hold ends.
+   */
+  connect: (view: ComposerView) => () => void;
+  getSnapshot: () => ComposerSnapshot;
+  subscribe: (fn: () => void) => () => void;
+  /** Drops any menu answer still on its way. */
+  dispose: () => void;
+}
+
+const EMPTY: ComposerSnapshot = {
+  text: '',
+  attached: [],
+  images: [],
+  menu: 'none',
+  sections: [],
+  rows: [],
+  selected: 0,
+  sends: 0,
+};
+
+/** Images that came as bare base64 (a draft, a failed send coming back), named by their place among `now`. */
+const made = (data: readonly string[], first: number) => data.map((d, i) => attachmentFrom(d, first + i));
+
+/** A composer with an empty box. */
+export function createComposer(deps: ComposerDeps): ComposerController {
+  const { connection, onError } = deps;
+  const readFile = deps.readFile ?? readImage;
+  const defer = deps.defer ?? queueMicrotask;
+  const drafts = deps.drafts ?? { take: takeDraft, subscribe: subscribeDraft };
+  const sent = deps.sent ?? { remember: rememberSent, recalled: recalledSent };
+
+  let snap = EMPTY;
+  let ctx: ComposerContext = { busy: false, held: false, queue: [] };
+  let diverted: SendTo | undefined;
+  let view: ComposerView | undefined;
+  let focusedNow = false;
+  /** What onDraftChange last heard, so it hears each change once. */
+  let told = { text: EMPTY.text, attached: EMPTY.attached };
+  /**
+   * How many times the menu has been looked for. A look that waits on the engine (the first command list, a path
+   * search) is stale once a later one begins, and its answer is dropped: a pick, say, looks again for the line it put
+   * in the box.
+   */
+  let looks = 0;
+  const listeners = new Set<() => void>();
+
+  /** Tells the page about the change: onDraftChange first, when the box's words or images changed, then the view. */
+  function notify() {
+    if (snap.text !== told.text || snap.attached !== told.attached) {
+      told = { text: snap.text, attached: snap.attached };
+      deps.onDraftChange?.(snap.text, snap.images);
+    }
+    for (const fn of [...listeners]) fn();
+  }
+
+  /** Changes the state without telling anyone yet. */
+  function change(next: Partial<ComposerSnapshot>) {
+    const attached = next.attached ?? snap.attached;
+    const sections = next.sections ?? snap.sections;
+    snap = {
+      ...snap,
+      ...next,
+      images: attached === snap.attached ? snap.images : attached.map((a) => a.data),
+      rows: sections === snap.sections ? snap.rows : sections.flatMap((s) => s.rows),
+    };
+  }
+
+  function set(next: Partial<ComposerSnapshot>) {
+    change(next);
+    notify();
+  }
+
+  /** The box's words changed, by typing or otherwise: the menu follows them. */
+  function setText(text: string, more: Partial<ComposerSnapshot> = {}, caret = text.length) {
+    const was = snap.text;
+    set({ ...more, text });
+    if (text !== was) void lookup(text, caret);
+  }
+
+  async function lookup(value: string, caret: number) {
+    const look = ++looks;
+    if (value.startsWith('/') && !value.includes(' ')) {
+      const all = await commands(connection);
+      if (look !== looks) return;
+      if (!focusedNow) return set({ menu: 'none' });
+      const found = commandMenu(all, value, ctx.sessionId ? 'conversation' : 'home');
+      return set({ menu: found.length ? 'commands' : 'none', sections: found, selected: 0 });
+    }
+    const mention = mentionAt(value, caret);
+    const sessionId = ctx.sessionId;
+    if (!mention || !sessionId) {
+      if (snap.menu !== 'none') set({ menu: 'none' });
+      return;
+    }
+    const r = await connection.request('files.complete', { sessionId, prefix: mention.prefix }).catch(() => undefined);
+    if (look !== looks) return;
+    if (!focusedNow) return set({ menu: 'none' });
+    const paths = r?.paths ?? [];
+    const rows = paths.slice(0, 12).map((p) => ({ ...completeMention(value, mention, caret, p), label: p }));
+    set({ menu: paths.length ? 'files' : 'none', sections: [{ rows }], selected: 0 });
+  }
+
+  /** A failed send comes back: its words ahead of anything typed since, its images ahead of any attached since. */
+  function putBack(text: string, images: readonly string[]) {
+    setText(failedText(text, snap.text), { attached: [...made(images, 0), ...snap.attached] });
+  }
+
+  /**
+   * Sends a line and its images: through a divert or the page's own send when there is one, else to the
+   * conversation (a `/` line as a command). A message's images are remembered beside its conversation (sent.ts) so
+   * the transcript can show them under it: before the request, so they are known when the message shows; bound to
+   * the turn the reply names; and let go when the send fails, since they are back in the box. On a failure the line
+   * and images go back in the box and onError says why. The send starts before this returns its promise, which
+   * submit relies on.
+   */
+  async function deliver(line: string, images: string[], queue: boolean) {
+    const { sessionId } = ctx;
+    const to = diverted ?? ctx.onSend;
+    const remembers = sessionId && !to && images.length > 0 && !line.startsWith('/');
+    const remembered = remembers ? sent.remember(sessionId, line, images) : undefined;
+    let reply: Record<string, unknown>;
+    try {
+      if (to) return await to(line, images);
+      if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
+      reply = await sendLine(connection, sessionId, line, { images, queue });
+    } catch (e) {
+      remembered?.failed();
+      putBack(line, images);
+      onError((e as Error).message);
+      return;
+    }
+    remembered?.answered(reply);
+  }
+
+  /** What a recall brought back, or undefined when nothing was queued or the request failed. */
+  async function recalled(params: { sessionId: string; index?: number; text?: string }) {
+    const back = recalledFrom(await connection.request('queue.recall', params).catch(() => undefined));
+    // The message will not show now, so its images are not on their way to it.
+    if (back) sent.recalled(params.sessionId, back.text, back.images);
+    return back;
+  }
+
+  function fill(
+    held: { text: string; images: string[]; suggested?: boolean },
+    o: { replace?: boolean; append?: boolean } = {},
+  ) {
+    if (ctx.held) return;
+    const draft = { text: held.text, append: o.append };
+    const first = o.replace ? 0 : snap.attached.length;
+    const attached = filledImages(snap.attached, { replace: o.replace, images: made(held.images, first) });
+    setText(filledText(snap.text, draft), {
+      attached,
+      ...(held.suggested ? { suggestion: { text: held.text, append: o.append } } : {}),
+    });
+    view?.focus();
+  }
+
+  return {
+    type(text, caret) {
+      if (ctx.held) return;
+      setText(text, {}, caret ?? text.length);
+    },
+
+    async submit() {
+      const line = snap.text.trim();
+      if (!line || ctx.held) return;
+      const images = snap.images;
+      // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
+      change({ text: '', attached: [], menu: 'none', sends: snap.sends + 1 });
+      looks += 1;
+      // The send starts first: a divert (Edit) hears it before it hears the box empty.
+      const delivering = deliver(line, images, ctx.busy);
+      notify();
+      await delivering;
+    },
+
+    async recall() {
+      const { sessionId } = ctx;
+      if (!sessionId || ctx.held) return;
+      const back = await recalled({ sessionId });
+      if (!back) return;
+      setText(failedText(back.text, snap.text), { attached: [...made(back.images, 0), ...snap.attached] });
+    },
+
+    async takeQueued(index, o = {}) {
+      const { sessionId } = ctx;
+      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index) : undefined;
+      if (!params || ctx.held) return;
+      const back = await recalled(params);
+      // The pressed row leaves the page, so the keyboard goes on in the box.
+      view?.focus();
+      if (!back || o.drop) return;
+      const attached = back.images.length
+        ? [...snap.attached, ...made(back.images, snap.attached.length)]
+        : snap.attached;
+      setText(filledText(snap.text, { text: back.text, append: true }), { attached });
+    },
+
+    async attach(files) {
+      const pictures = [...files].filter((f) => f.type.startsWith('image/'));
+      if (!pictures.length || ctx.held) return;
+      const read = await Promise.all(pictures.map(readFile));
+      const now = snap.attached;
+      set({
+        attached: [
+          ...now,
+          ...read.map((data, i) => attachmentFrom(data, now.length + i, pictures[i].name, pictures[i].type)),
+        ],
+      });
+    },
+
+    detach(id) {
+      if (ctx.held) return;
+      set({ attached: snap.attached.filter((a) => a.id !== id) });
+      // Its buttons are gone with it; the message box is where the owner was.
+      view?.focus();
+    },
+
+    replaceAttachment(id, picture) {
+      if (ctx.held) return;
+      set({ attached: snap.attached.map((a) => (a.id === id ? { ...picture, id, edited: true } : a)) });
+    },
+
+    fill,
+
+    divert(send) {
+      diverted = send;
+    },
+
+    pick(row) {
+      if (ctx.held) return;
+      setText(row.value, { menu: 'none' }, row.caret ?? row.value.length);
+    },
+
+    moveSelection(step) {
+      const n = snap.rows.length;
+      if (!n) return;
+      set({ selected: (snap.selected + step + n) % n });
+    },
+
+    select(index) {
+      set({ selected: index });
+    },
+
+    closeMenu() {
+      if (snap.menu !== 'none') set({ menu: 'none' });
+    },
+
+    focused(caret) {
+      focusedNow = true;
+      void lookup(snap.text, caret);
+    },
+
+    blurred(keepMenu = false) {
+      focusedNow = false;
+      if (!keepMenu && snap.menu !== 'none') set({ menu: 'none' });
+    },
+
+    setContext(next) {
+      ctx = next;
+    },
+
+    connect(shown) {
+      view = shown;
+      // A suggested prompt shows in the box, unsent; the first message home handed this conversation is sent, by the
+      // same path as Enter, so a failure leaves it here with this conversation's error line. The draft is taken, so
+      // it goes once however often this runs. The send waits a microtask: React connects the composer just before
+      // Conversation subscribes to the effects a command asks for (/settings), in one flush, so the reply can never
+      // arrive before the subscription.
+      const take = () => {
+        if (ctx.held) return;
+        const draft = drafts.take(ctx.sessionId);
+        if (!draft) return;
+        if (!draft.send) return fill(draft, draft);
+        shown.focus();
+        defer(() => void deliver(draft.text, draft.images, ctx.busy));
+      };
+      take();
+      const stop = drafts.subscribe(take);
+      return () => {
+        stop();
+        if (view === shown) view = undefined;
+      };
+    },
+
+    getSnapshot: () => snap,
+
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+
+    dispose() {
+      looks += 1;
+      view = undefined;
+    },
+  };
+}
+
+/**
+ * The page's composer: `given` when the page made one (a conversation shares it with Edit), else one of its own,
+ * made once. Its callbacks are the latest render's.
+ */
+export function useComposerController(deps: ComposerDeps, given?: ComposerController): ComposerController {
+  const latest = useRef(deps);
+  latest.current = deps;
+  const [own] = useState(() =>
+    given
+      ? undefined
+      : createComposer({
+          ...deps,
+          connection: {
+            request: ((method: never, params: never) =>
+              latest.current.connection.request(method, params)) as Connection['request'],
+          },
+          onError: (message) => latest.current.onError(message),
+          onDraftChange: (text, images) => latest.current.onDraftChange?.(text, images),
+        }),
+  );
+  return given ?? (own as ComposerController);
+}
+
+/** What `composer` holds now, redrawn on each change. */
+export function useComposerSnapshot(composer: ComposerController): ComposerSnapshot {
+  return useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
+}

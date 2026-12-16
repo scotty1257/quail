@@ -8,6 +8,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { SquareTerminal } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
+import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { suggest } from '../draft';
@@ -94,12 +95,15 @@ export function Conversation({
   );
 
   const blocks = state?.transcript.blocks ?? [];
+  // The composer's state lives here, so Edit can fill the box and send in its place.
+  const composer = useComposerController({ connection, onError: setError });
   const revisions = useRevisions({
     connection,
     sessionId,
     blocks,
     busy: state?.status.busy ?? false,
     onError: setError,
+    composer,
   });
 
   const voice = useVoiceAvailable(connection);
@@ -263,13 +267,12 @@ export function Conversation({
               {voice && <VoiceAnnouncer text={talk.announcement} />}
               <Composer
                 connection={connection}
+                controller={composer}
                 sessionId={sessionId}
                 busy={state.status.busy}
                 approvalWaiting={approvalWaiting}
                 queue={state.queue}
                 onError={setError}
-                onSend={revisions.composer.onSend}
-                onDraftChange={revisions.composer.onDraftChange}
                 voice={voice}
                 talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
                 beforeSend={

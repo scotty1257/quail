@@ -2,12 +2,13 @@ import { createElement, type KeyboardEvent, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { type Draft, subscribeDraft, takeDraft } from '../web/src/draft';
+import type { ComposerSnapshot, SendTo } from '../web/src/composing';
 import {
   EDIT_NO_COMMAND,
   EDIT_NO_IMAGES,
   EDIT_STALE,
   editPlan,
+  type Held,
   leavesEdit,
   REVISE_PENDING,
   type Revising,
@@ -17,7 +18,7 @@ import {
 } from '../web/src/revise';
 import { forgetSentImages, rememberSent, resetSentImages, sentImages } from '../web/src/sent';
 import type { MessageAction } from '../web/src/views/MessageActions';
-import { useRevisions } from '../web/src/views/Revise';
+import { type EditingComposer, useRevisions } from '../web/src/views/Revise';
 
 const user = (id: string, turnId: string, text: string, turn?: number): Block => ({
   id,
@@ -251,13 +252,16 @@ function drive(
 ) {
   const requests: [string, unknown][] = [];
   const errors: string[] = [];
-  const fills: Draft[] = [];
-  stops.push(
-    subscribeDraft(() => {
-      const draft = takeDraft('s1');
-      if (draft) fills.push(draft);
-    }),
-  );
+  const fills: Held[] = [];
+  let diverted: SendTo | undefined;
+  const composer: EditingComposer = {
+    fill: (held) => void fills.push({ text: held.text, images: held.images }),
+    divert: (send) => {
+      diverted = send;
+    },
+    subscribe: () => () => {},
+    getSnapshot: () => ({ text: '', images: [] }) as unknown as ComposerSnapshot,
+  };
   const connection = {
     request: async (method: string, params: unknown) => {
       requests.push([method, params]);
@@ -275,6 +279,7 @@ function drive(
     blocks,
     busy: o.busy ?? false,
     onError: (m: string) => errors.push(m),
+    composer,
   };
   renderToStaticMarkup(
     createElement(Probe, {
@@ -303,12 +308,15 @@ function drive(
     } as unknown as KeyboardEvent);
     return prevented;
   };
-  return { revisions, requests, errors, fills, row, press, key };
+  /** The composer as the hook sees it: where its sends go while an edit is open, and what it says it holds. */
+  const seam = {
+    get onSend() {
+      return diverted;
+    },
+    onDraftChange: (text: string, images: string[]) => revisions.onDraftChange(text, images),
+  };
+  return { revisions, composer: seam, requests, errors, fills, row, press, key };
 }
-const stops: (() => void)[] = [];
-afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
-});
 
 /** The props of the element a `render` action draws: the Delete question's answers. */
 const question = (action: MessageAction | undefined) =>
@@ -321,55 +329,55 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 describe('the revisions hook', () => {
   it('sends through the composer only while a message is edited', async () => {
     const d = drive();
-    expect(d.revisions.composer.onSend).toBeUndefined();
+    expect(d.composer.onSend).toBeUndefined();
     d.press('u1', 'edit');
     expect(d.fills.at(-1)?.text).toBe('Fix the parser');
-    const send = d.revisions.composer.onSend;
+    const send = d.composer.onSend;
     expect(send).toBeTypeOf('function');
     await send?.('Fix the lexer', []);
     expect(d.requests).toEqual([
       ['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }],
     ]);
-    expect(d.revisions.composer.onSend).toBeUndefined();
+    expect(d.composer.onSend).toBeUndefined();
   });
 
   it('refuses a command line before asking the engine, keeping the text for the composer to put back', async () => {
     const d = drive();
     d.press('u1', 'edit');
-    await expect(d.revisions.composer.onSend?.('/clear', [])).rejects.toThrow(EDIT_NO_COMMAND);
+    await expect(d.composer.onSend?.('/clear', [])).rejects.toThrow(EDIT_NO_COMMAND);
     expect(d.requests).toEqual([]);
     // Still editing: the line can be changed and sent.
-    expect(d.revisions.composer.onSend).toBeTypeOf('function');
+    expect(d.composer.onSend).toBeTypeOf('function');
   });
 
   it("hands the engine's refusal of an edit to the composer, which puts the text back and says why", async () => {
     const d = drive(TWO, { refuse: 'quail is still working.' });
     d.press('u2', 'edit');
-    await expect(d.revisions.composer.onSend?.('Add two tests', [])).rejects.toThrow('quail is still working.');
+    await expect(d.composer.onSend?.('Add two tests', [])).rejects.toThrow('quail is still working.');
   });
 
   it("leaves the edit on Escape, giving the composer back what it held, and takes the key from the composer's dock", () => {
     const d = drive();
-    d.revisions.composer.onDraftChange('my unsent note', []);
+    d.composer.onDraftChange('my unsent note', []);
     d.press('u1', 'edit');
     expect(d.key('Escape')).toBe(true);
     expect(d.fills.at(-1)?.text).toBe('my unsent note');
-    expect(d.revisions.composer.onSend).toBeUndefined();
+    expect(d.composer.onSend).toBeUndefined();
     // With nothing being edited, Escape is the composer's.
     expect(d.key('Escape')).toBe(false);
   });
 
   it("puts in place of the box's contents, images too, and gives the draft back after the edit", async () => {
     const d = drive();
-    d.revisions.composer.onDraftChange('my note', ['png1']);
+    d.composer.onDraftChange('my note', ['png1']);
     d.press('u1', 'edit');
-    expect(d.fills.at(-1)).toEqual({ text: 'Fix the parser', images: [], send: false, replace: true });
-    d.revisions.composer.onDraftChange('Fix the parser', []);
+    expect(d.fills.at(-1)).toEqual({ text: 'Fix the parser', images: [] });
+    d.composer.onDraftChange('Fix the parser', []);
     // The composer starts the send, then clears its box.
-    const sent = d.revisions.composer.onSend?.('Fix the lexer', []);
-    d.revisions.composer.onDraftChange('', []);
+    const sent = d.composer.onSend?.('Fix the lexer', []);
+    d.composer.onDraftChange('', []);
     await sent;
-    expect(d.fills.at(-1)).toEqual({ text: 'my note', images: ['png1'], send: false, replace: true });
+    expect(d.fills.at(-1)).toEqual({ text: 'my note', images: ['png1'] });
   });
 
   it('asks before a delete, and deletes only on the answer', async () => {
@@ -408,14 +416,14 @@ describe('the revisions hook', () => {
     d.press('u1', 'edit');
     // Another client sends message 3 while this one edits message 1: the transcript the hook reads grows.
     blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
-    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    await expect(d.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
     expect(d.requests).toEqual([]);
   });
 
   it('sends an edit once: a second send while the first is unanswered is refused and keeps its text', async () => {
     const d = drive(TWO, { hold: true });
     d.press('u2', 'edit');
-    const send = d.revisions.composer.onSend;
+    const send = d.composer.onSend;
     void send?.('Add two tests', []);
     await tick();
     await expect(send?.('Add two tests', [])).rejects.toThrow(REVISE_PENDING);
@@ -427,7 +435,7 @@ describe('the revisions hook', () => {
     d.press('u1', 'edit');
     d.press('a2', 'retry');
     await tick();
-    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(REVISE_PENDING);
+    await expect(d.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(REVISE_PENDING);
     expect(d.requests.map(([, p]) => (p as { action: string }).action)).toEqual(['retry']);
   });
 
@@ -444,13 +452,13 @@ describe('the revisions hook', () => {
     const blocks = [...TWO];
     const d = drive(blocks);
     d.press('u1', 'edit');
-    d.revisions.composer.onDraftChange('Fix the lexer', []);
+    d.composer.onDraftChange('Fix the lexer', []);
     blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
-    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    await expect(d.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
     const filled = d.fills.length;
     d.press('u1', 'edit');
     expect(d.fills).toHaveLength(filled);
-    await d.revisions.composer.onSend?.('Fix the lexer', []);
+    await d.composer.onSend?.('Fix the lexer', []);
     expect(d.requests).toEqual([
       ['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }],
     ]);
@@ -484,7 +492,7 @@ describe('the revisions hook', () => {
       withImage();
       const d = drive(TWO, resetFirst);
       d.press('u1', 'edit');
-      await d.revisions.composer.onSend?.('Fix the lexer', []);
+      await d.composer.onSend?.('Fix the lexer', []);
       expect(sentAgain('Fix the lexer')).toEqual(['PARSER']);
     });
 
@@ -536,7 +544,7 @@ describe('the revisions hook', () => {
       withImage();
       const d = drive(TWO, { ...resetFirst, refuse: 'quail is still working.' });
       d.press('u1', 'edit');
-      await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow();
+      await expect(d.composer.onSend?.('Fix the lexer', [])).rejects.toThrow();
       // The message after the reset is not held for the refused edit: a later send of this page's shows its image.
       rememberSent('s1', 'Next', ['NEXT']).answered({ turnId: 't9' });
       const shown = sentImages('s1', [user('again', 't3', 'Fix the lexer'), user('next', 't9', 'Next')]);
