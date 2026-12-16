@@ -129,7 +129,7 @@ The failed Homebrew attempt printed only the dyld error above.
 package. Its `bin/tsc` is a JavaScript launcher, and the compiler and language server are in the native package
 `@typescript/typescript-darwin-arm64`.
 
-`src/lspfind.ts` expects exactly this. `nativeTsServer` and `quailTsServer` run `tsc --lsp --stdio` for TypeScript 7
+`src/lsp/find.ts` expects exactly this. `nativeTsServer` and `quailTsServer` run `tsc --lsp --stdio` for TypeScript 7
 (`quailTsServer` runs `node <quail's bin/tsc> --lsp --stdio`). `projectHasTsserver` says the older servers
 (typescript-language-server, vtsls) need a tsserver, which TypeScript 7 does not have. So the bundle needs
 `bin/tsc` and the native package, and it does not need `tsserver.js`. The spike did not start the LSP. That is not
