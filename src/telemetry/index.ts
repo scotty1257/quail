@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ToolOutcome } from './agent/failures';
-import type { RequestMetrics, Think } from './llm/backend';
-import { dataDir } from './paths';
-import { appendPrivateFile } from './privatefs';
+import type { ToolOutcome } from '../agent/failures';
+import type { RequestMetrics, Think } from '../llm/backend';
+import { dataDir } from '../paths';
+import { appendPrivateFile } from '../privatefs';
 
 /**
  * One JSON line per model request, in <data>/telemetry/YYYY-MM-DD.jsonl. Local only — nothing leaves the machine.

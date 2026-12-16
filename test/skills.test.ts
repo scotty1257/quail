@@ -3,12 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
+import { loadCommands } from '../src/custom/commands';
+import { loadSkills, parseFrontmatter, scanSkills } from '../src/custom/skills';
 import { skillsCheck } from '../src/doctor/skills';
 import { skillsDir, userSkillDirs } from '../src/paths';
 import { isProjectTrusted, loadSettings, trustedSummary, trustFiles, trustProject } from '../src/settings';
-import { loadSkills, parseFrontmatter, scanSkills } from '../src/skills';
 
 const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 

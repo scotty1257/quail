@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { stripContext } from '../src/attachments';
-import { contextReport } from '../src/perf';
+import { contextReport } from '../src/telemetry/perf';
 
 describe('contextReport', () => {
   const big = 'x'.repeat(4000);

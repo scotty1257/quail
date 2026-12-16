@@ -1,8 +1,8 @@
 import { relative } from 'node:path';
-import { loadCommands } from '../commands';
+import { loadCommands } from '../custom/commands';
+import { hiddenSkills } from '../custom/skillcommand';
+import { scanSkills } from '../custom/skills';
 import { trustChanges } from '../settings';
-import { hiddenSkills } from '../skillcommand';
-import { scanSkills } from '../skills';
 import type { Check } from './check';
 
 /**

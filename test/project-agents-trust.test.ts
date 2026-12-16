@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadAgents } from '../src/agents';
 import { DEFAULTS } from '../src/config';
+import { loadAgents } from '../src/custom/agents';
 import { loadSettings, trustProject } from '../src/settings';
 
 function project(agents: Record<string, string>): string {

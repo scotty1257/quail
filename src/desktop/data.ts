@@ -13,7 +13,6 @@ import { runMemoryCommand } from '../memory/commands';
 import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
 import { configPath } from '../paths';
-import { statsByModel } from '../perf';
 import * as store from '../store/db';
 import {
   activeRecords,
@@ -25,6 +24,7 @@ import {
   restoreRecord,
 } from '../store/memory';
 import { readTelemetry } from '../telemetry';
+import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
 import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';

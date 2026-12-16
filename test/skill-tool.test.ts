@@ -5,9 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { callTaint } from '../src/agent/egress';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { loadSkills, type Skill } from '../src/custom/skills';
 import { agentsDir, skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
-import { loadSkills, type Skill } from '../src/skills';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { skillFilePath, skillTool } from '../src/tools/skill';
 import { FakeOllama } from './fake-ollama';

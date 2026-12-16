@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
-import { loadCommands } from '../src/commands';
+import { loadCommands } from '../src/custom/commands';
+import { hiddenSkills, skillMessage } from '../src/custom/skillcommand';
+import { loadSkills, type Skill } from '../src/custom/skills';
 import { skillsCheck } from '../src/doctor/skills';
 import { commandsDir, skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
-import { hiddenSkills, skillMessage } from '../src/skillcommand';
-import { loadSkills, type Skill } from '../src/skills';
 import { rankCommands } from '../src/ui/complete';
 import { BUILTIN, helpList, runSlash, type SlashHost } from '../src/ui/slash';
 

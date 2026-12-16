@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { configDir as quailConfigDir, dataDir as quailDataDir } from './paths';
-import { tightenPermissions, writePrivateFile } from './privatefs';
+import { configDir as quailConfigDir, dataDir as quailDataDir } from '../paths';
+import { tightenPermissions, writePrivateFile } from '../privatefs';
 
 const run = promisify(execFile);
 const DAY = 86_400_000;

@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { agentsDir } from './paths';
-import { trustedAgentFiles } from './settings';
-import { defineTool, type ToolDef, traitsFor } from './tools/registry';
+import { agentsDir } from '../paths';
+import { trustedAgentFiles } from '../settings';
+import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.

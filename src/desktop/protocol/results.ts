@@ -155,7 +155,7 @@ export type FieldWithValue = {
 /** One doctor check. */
 export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix?: string };
 
-/** One model's requests over the days asked for (src/perf.ts ModelStats). */
+/** One model's requests over the days asked for (src/telemetry/perf.ts ModelStats). */
 export type ModelStatsRow = { model: string; backend: string; requests: number; reuse: number; decodeTps: number };
 
 /** A project folder, as projects.list sends it. */

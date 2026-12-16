@@ -1,8 +1,8 @@
 import { type Dirent, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
+import type { Skill } from '../custom/skills';
 import { realRoot, realTarget, within } from '../pathutil';
-import type { Skill } from '../skills';
 import { readSmallFile } from '../util/smallfile';
 import { defineTool, type ToolDef, traitsFor, truncate } from './registry';
 import { secretReadReason } from './sensitive';

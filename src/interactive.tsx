@@ -61,7 +61,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
   const memorySync = config.memory.remote ? import('./memory/sync').then((m) => m.backgroundSync(config)) : undefined;
   void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
-  void import('./housekeeping')
+  void import('./telemetry/housekeeping')
     .then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays }))
     .catch(() => {});
   let warm: Promise<void> | undefined;

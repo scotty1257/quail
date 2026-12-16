@@ -1,4 +1,4 @@
-import { parseSlash } from '../commands';
+import { parseSlash } from '../custom/commands';
 import type { McpClient, McpPrompt } from './client';
 
 /**

@@ -1,9 +1,9 @@
 import { basename, dirname, relative } from 'node:path';
+import { descriptorFor } from '../interaction/commands';
+import { MAX_TRUST_FILE } from '../settings';
+import { readSmallFile } from '../util/smallfile';
 import type { CustomCommand } from './commands';
-import { descriptorFor } from './interaction/commands';
-import { MAX_TRUST_FILE } from './settings';
 import { parseFrontmatter, type Skill } from './skills';
-import { readSmallFile } from './util/smallfile';
 
 /**
  * Running a skill yourself as `/<skill-name> [request]`. The typed line becomes one user message that carries the

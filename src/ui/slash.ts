@@ -1,11 +1,11 @@
 import { writeFileSync } from 'node:fs';
-import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
+import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../custom/commands';
+import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
+import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand } from '../mcp/prompts';
 import { resolvePath } from '../pathutil';
-import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../skillcommand';
-import { loadSkills, type Skill, scanSkills } from '../skills';
 import { tildify } from '../util/format';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';

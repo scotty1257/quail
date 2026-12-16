@@ -5,8 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { routeThinking } from '../src/agent/think';
 import { type Checks, type Config, DEFAULTS } from '../src/config';
-import { statsByModel } from '../src/perf';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
+import { statsByModel } from '../src/telemetry/perf';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();

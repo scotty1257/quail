@@ -1,12 +1,12 @@
-import { loadAgents } from '../../agents';
 import { stripContext } from '../../attachments';
+import { loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
 import { mcpReport } from '../../mcp';
 import { flushCapture } from '../../memory/capture';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
-import { contextReport, perfReport } from '../../perf';
 import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
 import * as store from '../../store/db';
+import { contextReport, perfReport } from '../../telemetry/perf';
 import { renderPlan } from '../../tools/plan';
 import { jobState, killJob, listJobs } from '../../tools/shell';
 import { searchProvider } from '../../tools/web';

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { housekeeping, sweepCheckpoints, sweepTelemetry } from '../src/housekeeping';
+import { housekeeping, sweepCheckpoints, sweepTelemetry } from '../src/telemetry/housekeeping';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'qhk-'));
 

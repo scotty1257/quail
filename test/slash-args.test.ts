@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSlash } from '../src/commands';
+import { parseSlash } from '../src/custom/commands';
 
 describe('parseSlash', () => {
   it('drops only the one space after the command name', () => {

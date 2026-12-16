@@ -2,9 +2,9 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { commandsDir } from './paths';
-import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from './settings';
-import { readSmallFile } from './util/smallfile';
+import { commandsDir } from '../paths';
+import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
+import { readSmallFile } from '../util/smallfile';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md

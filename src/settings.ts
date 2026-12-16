@@ -98,7 +98,7 @@ const SETTINGS_FILE = '.quail/settings.toml';
  * so they are part of what /trust covers and stay out of the prompt until the project is trusted with them.
  */
 export const PROJECT_INSTRUCTION_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
-/** Where a project keeps its own subagents (see src/agents.ts). */
+/** Where a project keeps its own subagents (see src/custom/agents.ts). */
 export const PROJECT_AGENTS_DIR = '.quail/agents';
 /** Hashes kept per project directory, so switching between a few versions (branches) doesn't ask every time. */
 const MAX_TRUSTED = 20;

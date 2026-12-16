@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { realPath } from './lsp/find';
-import { userSkillDirs } from './paths';
-import { isProjectTrusted, MAX_TRUST_FILE, projectSkillDirs, skillFolders, trustFiles } from './settings';
-import { tildify } from './util/format';
-import { readSmallFile } from './util/smallfile';
+import { realPath } from '../lsp/find';
+import { userSkillDirs } from '../paths';
+import { isProjectTrusted, MAX_TRUST_FILE, projectSkillDirs, skillFolders, trustFiles } from '../settings';
+import { tildify } from '../util/format';
+import { readSmallFile } from '../util/smallfile';
 
 /**
  * Skills in the Agent Skills format Claude Code uses: a folder holding `SKILL.md`, which starts with YAML frontmatter

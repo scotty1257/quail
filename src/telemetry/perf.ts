@@ -1,10 +1,10 @@
-import { renderPinned } from './agent/compaction';
-import type { FailureKind } from './agent/failures';
-import { isHarnessMessage } from './agent/kind';
-import type { Session } from './agent/session';
-import { calibration } from './llm/calibration';
-import type { TelemetryRecord } from './telemetry';
-import { estimateTokens } from './tokens';
+import { renderPinned } from '../agent/compaction';
+import type { FailureKind } from '../agent/failures';
+import { isHarnessMessage } from '../agent/kind';
+import type { Session } from '../agent/session';
+import { calibration } from '../llm/calibration';
+import { estimateTokens } from '../tokens';
+import type { TelemetryRecord } from '.';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;

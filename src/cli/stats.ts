@@ -6,7 +6,7 @@ import type { CliArgs } from './args';
 /** `quail stats [--days 7]`: cache reuse, prefill, reloads and tool-call failures per model, from telemetry. */
 export async function statsCommand(_config: Config, { values }: CliArgs) {
   const { readTelemetry } = await import('../telemetry');
-  const { statsByModel, statsReport } = await import('../perf');
+  const { statsByModel, statsReport } = await import('../telemetry/perf');
   const days = Number(values.days ?? 7) || 7;
   const hex = (h: string) => chalk.hex(h);
   const text = statsReport(statsByModel(readTelemetry({ days })), days, {

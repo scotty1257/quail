@@ -248,7 +248,7 @@ describe('tool-call validation', () => {
 
 describe('statsByModel', () => {
   it('aggregates reuse, failures and trips per model', async () => {
-    const { statsByModel, statsReport } = await import('../src/perf');
+    const { statsByModel, statsReport } = await import('../src/telemetry/perf');
     const base = {
       v: 1,
       ts: '',
@@ -308,7 +308,7 @@ describe('tool failures in quail stats', () => {
     ({ model, backend: 'ollama', session: 's', stepType: 'tool', ...(tools ? { tools } : {}) }) as TelemetryRecord;
 
   it('counts calls, failures and kinds per tool, most failures first', async () => {
-    const { toolFailureStats } = await import('../src/perf');
+    const { toolFailureStats } = await import('../src/telemetry/perf');
     const stats = toolFailureStats([
       rec('m', [
         { tool: 'edit_file', ok: false, kind: 'no_match' },
@@ -341,7 +341,7 @@ describe('tool failures in quail stats', () => {
   });
 
   it('shows a tool failures section per model, and says when there is no tool data yet', async () => {
-    const { statsByModel, statsReport } = await import('../src/perf');
+    const { statsByModel, statsReport } = await import('../src/telemetry/perf');
     const base = { promptTokens: 0, cachedTokens: 0, decodeMs: 0, decodeTokens: 0, parseFailures: 0 };
     const rs = [
       ...Array.from({ length: 5 }, (_, i) => ({
@@ -361,7 +361,7 @@ describe('tool failures in quail stats', () => {
 
 describe('HTTP codes in quail stats', () => {
   it('lists the codes behind http_status failures, most common first', async () => {
-    const { statsByModel, statsReport, toolFailureStats } = await import('../src/perf');
+    const { statsByModel, statsReport, toolFailureStats } = await import('../src/telemetry/perf');
     const base = { promptTokens: 0, cachedTokens: 0, decodeMs: 0, decodeTokens: 0, parseFailures: 0 };
     const rs = [
       {

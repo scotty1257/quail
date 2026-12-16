@@ -10,8 +10,10 @@ import {
   type PromptHook,
   type Session,
 } from '../agent/session';
-import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
+import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
+import { skillMessage, skillSlashName, slashSkills } from '../custom/skillcommand';
+import { loadSkills } from '../custom/skills';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { savedConversation } from '../interaction/lifecycle';
@@ -24,8 +26,6 @@ import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
 import { cancelCapture, captureNotice, flushCapture, liveSource, scheduleCapture } from '../memory/capture';
 import { createSession } from '../modes';
-import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
-import { loadSkills } from '../skills';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { briefingPrompt } from '../today';

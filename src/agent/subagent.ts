@@ -1,4 +1,4 @@
-import { shortModel } from '../agents';
+import { shortModel } from '../custom/agents';
 import { type ToolResult, traitsOf, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';

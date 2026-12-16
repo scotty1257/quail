@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { statsByModel, statsReport } from '../src/perf';
 import type { TelemetryRecord } from '../src/telemetry';
+import { statsByModel, statsReport } from '../src/telemetry/perf';
 
 /** A request record whose step ran the given calls (each one a tool outcome). */
 const rec = (tools?: TelemetryRecord['tools']) =>

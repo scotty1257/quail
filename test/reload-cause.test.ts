@@ -222,7 +222,7 @@ describe('reload cause logic', () => {
 
 describe('reload causes in quail stats', () => {
   it('splits the reloads count by cause when records carry one', async () => {
-    const { statsByModel, statsReport } = await import('../src/perf');
+    const { statsByModel, statsReport } = await import('../src/telemetry/perf');
     const rec = (reloaded: boolean, reloadCause?: TelemetryRecord['reloadCause']) =>
       ({
         model: 'm',

@@ -1,4 +1,4 @@
-import { parseSlash } from '../../commands';
+import { parseSlash } from '../../custom/commands';
 import { COMMAND_DESCRIPTORS, type CommandDescriptor } from '../commands';
 import {
   cmdAgents,
