@@ -126,17 +126,19 @@
   --radius-chat: 1.375rem;
 
   /*
-   * The menus' and popovers' shadow, deeper than Astryx's own: the menu's own surface casts it (a filter on the layer around it would repaint on every frame of the entrance).
-   * The value is the Covey mockup's (screens.html's model picker).
+   * The menus' and popovers' shadow, deeper than Astryx's own: the menu's own surface casts it (a filter on the layer
+   * around it would repaint on every frame of the entrance). The value is the Covey mockup's (screens.html's model
+   * picker).
    */
   --quail-popover-shadow: 0 14px 26px rgb(0 0 0 / 0.28);
 
   /*
-   * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: it is painted at 78%
-   * over the desktop's vibrancy (app.css), so what is behind the window tints it. The chat fill is the main area's
-   * solid paint, and is the page colour itself (an alias), so no surface painted with the body can drift from it. The composer is raised: a fill a step lighter than the chat, a hairline and a layered shadow
-   * (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles on home carry a
-   * smaller lift (--quail-tile-shadow).
+   * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: in the Quail app it
+   * is painted at 78% over the desktop's vibrancy (app.css), so what is behind the window tints it; a browser paints it
+   * solid. The chat fill is the main area's solid paint, and is the page colour itself (an alias), so no surface
+   * painted with the body can drift from it. The composer is raised: a fill a step lighter than the chat, a hairline
+   * and a layered shadow (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles
+   * on home carry a smaller lift (--quail-tile-shadow).
    */
   --quail-sidebar-fill: light-dark(#f8f6f2, #24211d);
   --quail-chat-fill: var(--color-background-body);
@@ -224,10 +226,10 @@
    * A conversation's mode, on its tag in the Conversations list: four of Covey's colours that read apart at a glance.
    * Chat is the accent, code the rust of a command (RISK's exec), work the ok green and ask the amber of a change
    * (RISK's write). Measured as distance in OKLab (ΔE × 100), the closest pair is code and ask, 9.7 apart in the light
-   * theme and 8.2 in the dark; every other pair is 11.6 or more. Left out: the chestnut flank (the keyword colour), 5.9
-   * from the rust and 5.7 from the amber in the light theme, too close to tell apart on a small tag, and the teal of
-   * the network, 2.4 from the green. A tag is filled with its colour at --quail-mode-tint over the surface, and each
-   * colour reads at 4.5:1 or more on that fill in both themes; test/web-sessions.test.ts measures both.
+   * theme and 8.2 in the dark; every other pair is 11.6 or more. Left out: the chestnut flank (the keyword colour),
+   * 5.9 from the rust and 5.7 from the amber in the light theme, too close to tell apart on a small tag, and the teal
+   * of the network, 2.4 from the green. A tag is filled with its colour at --quail-mode-tint over the surface, and
+   * each colour reads at 4.5:1 or more on that fill in both themes; test/web-sessions.test.ts measures both.
    */
   --quail-mode-chat: light-dark(#2f5288, #9ab6e0);
   --quail-mode-code: light-dark(#8f3320, #ec9a83);
@@ -255,7 +257,6 @@
   --font-family-display: "Literata", "Iowan Old Style", Georgia, serif;
   --font-family-chat:
     "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-family-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   /*
    * Nothing in the page is heavier than 500: Astryx's semibold and bold both land on it. The one exception is a

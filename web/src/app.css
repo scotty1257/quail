@@ -233,6 +233,24 @@
   font-weight: var(--quail-tip-weight);
 }
 
+/*
+ * A tooltip has no surface inside its layer: Astryx puts .astryx-tooltip on the [popover] layer itself (useTooltip's
+ * renderTooltip), so the layer is what fades. It fades out over --quail-exit as a menu does, opacity only, its
+ * closed state moving display and overlay so it stays shown until the fade ends.
+ */
+@supports (overlay: auto) {
+  .astryx-tooltip:not(:popover-open) {
+    transition:
+      display var(--quail-exit) allow-discrete,
+      overlay var(--quail-exit) allow-discrete,
+      opacity var(--quail-exit) var(--quail-ease);
+  }
+}
+
+.astryx-tooltip:not(:popover-open) {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .astryx-popover,
   .astryx-tooltip {
@@ -241,6 +259,7 @@
 
   [popover]:not(:popover-open):has(> .astryx-popover),
   [popover]:not(:popover-open) > .astryx-popover,
+  .astryx-tooltip:not(:popover-open),
   .astryx-dropdown-menu,
   .astryx-dropdown-menu-item,
   .astryx-selector-option-row {
@@ -408,19 +427,13 @@
 
 /*
  * The folded rail is narrower than the buttons, so the top row runs across the whole window and the rail starts under
- * it: the rail's header takes the main area's colour, and the line beside the rail starts at the header's foot. The
- * rows under the header draw that line, since the panel's own border (dropped below, with its rule) would run up
- * through the top row. The header stays 64px, as tall as the wide sidebar's, so the rows under it don't move when
- * the sidebar folds.
+ * it. The rail's header takes the fill Astryx gives the wide sidebar's (it inherits the sidebar's), so it reads as
+ * one piece with the rows under it, and no line parts the rail from the main area: the two fills do. The header
+ * stays 64px, as tall as the wide sidebar's, so the rows under it don't move when the sidebar folds.
  */
 :root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :first-child {
   box-sizing: border-box;
   min-block-size: calc(var(--quail-title-line) + var(--spacing-4));
-  background-color: var(--quail-sidebar-fill);
-}
-
-:root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :not(:first-child) {
-  box-shadow: inset -1px 0 var(--color-border);
 }
 
 /*
@@ -776,12 +789,25 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The sidebar is frosted glass: its fill (--quail-sidebar-fill, lighter than the chat) at 78%, over a blur of
- * whatever is behind it. No line parts it from the main area: the two fills do. In the Quail app that is the desktop,
- * through the window's sidebar material (electron/windows.ts), so the window's own layers are clear there and the
- * main area paints the page colour itself; in a browser the sidebar has only the page behind it.
+ * The sidebar is a step lighter than the chat (--quail-sidebar-fill) and the main area is painted with the chat fill,
+ * in a browser and in the Quail app alike: Astryx's elevated shell would paint the main area with its surface colour,
+ * lighter than the sidebar, and the composer would look sunk into it. No line parts the two: the fills do. The rule
+ * on the main area is in :where() so a page's own rule on [role="main"] still wins.
  */
 .astryx-app-shell-sidenav {
+  background-color: var(--quail-sidebar-fill);
+}
+
+:where(.astryx-app-shell) [role="main"] {
+  background-color: var(--quail-chat-fill);
+}
+
+/*
+ * In the Quail app the sidebar is frosted glass: its fill at 78% over a blur of the desktop, which shows through the
+ * window's sidebar material (electron/windows.ts), so the window's own layers are clear there. A browser has only the
+ * page behind the sidebar, so it keeps the fill solid.
+ */
+:root[data-title-bar="hidden"] .astryx-app-shell-sidenav {
   background-color: color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent);
   backdrop-filter: blur(var(--spacing-6)) saturate(1.6);
 }
@@ -790,10 +816,6 @@ button.shell-account:focus-visible {
 :root[data-title-bar="hidden"] body,
 :root[data-title-bar="hidden"] .astryx-app-shell {
   background-color: transparent;
-}
-
-:where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"] {
-  background-color: var(--quail-chat-fill);
 }
 
 /*
@@ -1368,8 +1390,8 @@ button.row-title:disabled {
   margin-block-end: var(--spacing-2);
   padding-block: var(--spacing-2);
   border-block-end: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
-  box-shadow: 0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface);
+  background-color: var(--quail-chat-fill);
+  box-shadow: 0 calc(var(--spacing-4) * -1) 0 var(--quail-chat-fill);
 }
 
 /*
@@ -1720,7 +1742,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
   padding: var(--spacing-2);
   border-block-end: 1px solid var(--color-border);
-  background-color: var(--color-background-surface);
+  background-color: var(--quail-chat-fill);
 }
 
 /*
@@ -4735,14 +4757,17 @@ button.row-title:disabled {
   block-size: var(--spacing-5);
 }
 
-/* A lab with no mark: a plain ring the size of a mark, in the border colour, so the names stay in one column. */
+/*
+ * A lab with no mark: a plain ring the size of a mark, so the names stay in one column. It is in the muted colour,
+ * which stands 3:1 off the menu as a mark should; the border colour was too faint to see in the dark theme.
+ */
 .lab-mark-none {
   display: block;
   flex: none;
   box-sizing: border-box;
   inline-size: var(--spacing-5);
   block-size: var(--spacing-5);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-text-secondary);
   border-radius: 50%;
 }
 
@@ -5601,11 +5626,14 @@ button.talk-speaking:focus-visible {
   gap: var(--spacing-1);
 }
 
-/* The emulator sizes its grid to this box (FitAddon reads its size less its padding). */
+/*
+ * The emulator sizes its grid to this box (FitAddon reads its size less its padding). The pane runs to the window's
+ * edges, so the padding is what keeps the first column and the cursor off the edge.
+ */
 .terminal-screen {
   flex: 1 1 0;
   min-height: 0;
-  padding: 0;
+  padding: var(--spacing-1) var(--spacing-2);
   overflow: hidden;
 }
 
@@ -5636,28 +5664,31 @@ button.talk-speaking:focus-visible {
 
 /*
  * The panes beside the transcript, in one column: the 3D viewer above the terminal when both are open. Its width is
- * the handle's (SideRow sets it on the element); the transcript takes the rest. The column stands in from the
- * window's top, end and bottom edges, and the handle keeps it off the transcript and the egg in its corner.
+ * the handle's (SideRow sets it on the element); the transcript takes the rest. The column reaches into the main
+ * area's 16px padding (Shell's contentPadding), as the transcript's scroller does, so it runs to the window's top,
+ * end and bottom edges; the handle keeps it off the transcript and the egg in its corner.
  */
 .conversation-side {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: var(--spacing-3);
+  gap: 0;
   min-width: 0;
   min-height: 0;
-  padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) 0;
+  margin-block: calc(-1 * var(--spacing-4));
+  margin-inline: 0 calc(-1 * var(--spacing-4));
+  padding: 0;
 }
 
 /*
- * Each pane is a card: round, as Covey rounds what holds words, at a card's radius, with a hairline border. Both
- * panes take the treatment so the two stacked read as a pair. The background is the code colour, as the emulator's
- * and the viewer's canvases are, so the rounding has no second tone at its edge; the canvases are clipped to it.
+ * The panes fill the column edge to edge, as an editor's panel does: no frame, no rounding. Their fill is the code
+ * colour, as the emulator's and the viewer's canvases are, and it is what parts them from the transcript. With both
+ * open a hairline parts the viewer from the terminal under it.
  */
 .conversation-side > .view3d,
 .conversation-side > .terminal-pane {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-container);
+  border: 0;
+  border-radius: 0;
   background-color: var(--color-background-muted);
   overflow: hidden;
 }
@@ -5669,6 +5700,7 @@ button.talk-speaking:focus-visible {
 
 .conversation-side > .view3d + .terminal-pane {
   flex-grow: 2;
+  border-block-start: 1px solid var(--color-border);
 }
 
 /*
@@ -5736,17 +5768,15 @@ button.talk-speaking:focus-visible {
 
 .conversation-row.stacked > .conversation-side {
   flex: 1 1 0;
-  gap: 0;
-  padding: 0;
+  margin-block: 0 calc(-1 * var(--spacing-4));
+  margin-inline: calc(-1 * var(--spacing-4));
 }
 
 /*
- * Under the transcript the panes fill the chat area edge to edge, as an editor's panel does: no inset, no rounding,
- * and only a hairline along the top to part them from the transcript and from each other.
+ * Under the transcript the column reaches the main area's end, start and bottom edges, and each pane draws a hairline
+ * along its top to part it from the transcript and from the pane above.
  */
 .conversation-row.stacked > .conversation-side > .view3d,
 .conversation-row.stacked > .conversation-side > .terminal-pane {
-  border: 0;
   border-block-start: 1px solid var(--color-border);
-  border-radius: 0;
 }

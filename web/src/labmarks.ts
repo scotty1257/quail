@@ -7,10 +7,26 @@
  * Copyright (c) 2023 LobeHub. The marks themselves are the labs' trademarks, shown to say who made a model.
  */
 
-/** One lab's mark: its drawing's frame and its paths, in drawing order. */
+/**
+ * One lab's mark: its drawing's frame and its paths, in drawing order. A path whose brand colour reads under 3:1 on
+ * the dark menu names a lighter shade of it for the dark theme (`dark`), which markFill puts in a light-dark() pair.
+ */
 export interface LabMarkDrawing {
   viewBox: string;
-  paths: { d: string; fill: string; fillRule?: 'evenodd' | 'nonzero' }[];
+  paths: LabMarkPath[];
+}
+
+/** One filled path of a mark. */
+export interface LabMarkPath {
+  d: string;
+  fill: string;
+  dark?: string;
+  fillRule?: 'evenodd' | 'nonzero';
+}
+
+/** The CSS fill a path is drawn in: its brand colour, or light-dark() of it and its dark shade when it names one. */
+export function markFill(path: Pick<LabMarkPath, 'fill' | 'dark'>): string {
+  return path.dark === undefined ? path.fill : `light-dark(${path.fill}, ${path.dark})`;
 }
 
 export const LAB_MARKS: Record<string, LabMarkDrawing> = {
@@ -20,6 +36,8 @@ export const LAB_MARKS: Record<string, LabMarkDrawing> = {
       {
         d: 'M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z',
         fill: '#082dff',
+        // Qwen's blue is 2.2:1 on the dark menu; this lighter shade of it is 4.1:1.
+        dark: '#5b74ff',
       },
     ],
   },

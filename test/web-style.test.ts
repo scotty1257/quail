@@ -10,9 +10,11 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
+import { LAB_MARKS, markFill } from '../web/src/labmarks';
 import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, wordmarkWidth } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
 import { THEME_COLOR } from '../web/src/theme';
+import { LabMark } from '../web/src/views/LabMark';
 import {
   ASTRYX,
   ASTRYX_CORE,
@@ -29,6 +31,7 @@ import {
   lightDark,
   luminance,
   naming,
+  normalized,
   paint,
   paintToken,
   ROOT,
@@ -486,15 +489,15 @@ describe('the browser stylesheet', () => {
   });
 
   describe('popup motion', () => {
-    // The model menu is an Astryx popover, so `.astryx-popover` is its surface; the sidebar fold is Astryx's own Web
-    // Animations clip, so the sidenav may only carry compositor properties if quail ever gives it a transition.
+    // The model menu is an Astryx popover, so `.astryx-popover` is its surface. A tooltip's class is on its
+    // [popover] layer itself (Astryx's useTooltip), so the layer is what plays and fades. The sidebar fold is Astryx's
+    // own Web Animations clip, which quail leaves alone.
     const POPUPS = [
       '.astryx-popover',
       '.astryx-tooltip',
+      '.astryx-tooltip:not(:popover-open)',
       '.astryx-dropdown-menu',
       '[popover]:not(:popover-open) > .astryx-popover',
-      '.astryx-app-shell-sidenav',
-      '.astryx-side-nav',
     ];
     const COMPOSITOR = new Set(['opacity', 'transform', 'translate', 'scale']);
     const motionOf = (selector: string) =>
@@ -534,10 +537,33 @@ describe('the browser stylesheet', () => {
       expect(
         keyframes.match(/[\w-]+(?=\s*:)/g)?.filter((p) => !COMPOSITOR.has(p) && p !== 'from' && p !== 'to'),
       ).toEqual([]);
-      // Exit: a fade at --quail-exit.
+      // Exit: a fade at --quail-exit, for a menu's surface and for a tooltip's layer.
       expect(declaredAtTop('[popover]:not(:popover-open) > .astryx-popover', 'transition')).toBe(
         'opacity var(--quail-exit) var(--quail-ease)',
       );
+      expect(declaredAtTop('.astryx-tooltip:not(:popover-open)', 'opacity')).toBe('0');
+      const tipExit = rulesOf(CSS)
+        .filter(
+          (r) =>
+            r.at.join() === '@supports (overlay: auto)' && r.selectors.includes('.astryx-tooltip:not(:popover-open)'),
+        )
+        .flatMap((r) => decls(r.body))
+        .find(([p]) => p === 'transition')?.[1];
+      expect(normalized(tipExit ?? '')).toBe(
+        'display var(--quail-exit) allow-discrete, overlay var(--quail-exit) allow-discrete, ' +
+          'opacity var(--quail-exit) var(--quail-ease)',
+      );
+    });
+
+    it('leaves the sidebar fold to Astryx: quail moves neither the sidebar nor its nav', () => {
+      for (const selector of ['.astryx-app-shell-sidenav', '.astryx-side-nav'])
+        expect(
+          rulesOf(CSS)
+            .filter((r) => r.selectors.some((s) => naming(selector).test(s)))
+            .flatMap((r) => decls(r.body))
+            .filter(([p]) => /^(transition|animation)/.test(p)),
+          selector,
+        ).toEqual([]);
     });
 
     it('casts a popup’s shadow on the popup itself, since a filter on the layer repaints every frame it moves', () => {
@@ -556,6 +582,7 @@ describe('the browser stylesheet', () => {
         '.astryx-tooltip',
         '.astryx-dropdown-menu',
         '[popover]:not(:popover-open) > .astryx-popover',
+        '.astryx-tooltip:not(:popover-open)',
       ])
         expect(stilled, selector).toContain(selector);
     });
@@ -853,23 +880,24 @@ describe('the surfaces and the one column', () => {
     }
   });
 
-  const declaredToken = (name: string) => tokenValue(name);
-
   it.each(THEMES)('paints the sidebar lighter than the chat, in %s', (theme) => {
     const sidebar = token('quail-sidebar-fill')[theme];
     const chat = token('color-background-body')[theme];
     expect(luminance(sidebar), `${sidebar} over ${chat}`).toBeGreaterThan(luminance(chat));
   });
 
-  it('lets the desktop show through the sidebar at 78%', () => {
-    expect(declared('.astryx-app-shell-sidenav', 'background-color')).toBe(
+  it('lets the desktop show through the sidebar at 78% in the Quail app, and keeps it solid in a browser', () => {
+    // A browser has only the page behind the sidebar: at 78% over it, the sidebar came out darker than the chat.
+    expect(declaredAtTop('.astryx-app-shell-sidenav', 'background-color')).toBe('var(--quail-sidebar-fill)');
+    expect(declaredAtTop('.astryx-app-shell-sidenav', 'backdrop-filter')).toBeUndefined();
+    expect(declared(':root[data-title-bar="hidden"] .astryx-app-shell-sidenav', 'background-color')).toBe(
       'color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)',
     );
   });
 
-  it.each(THEMES)('is the page colour, so no surface on the body drifts from the chat, in %s', (theme) => {
-    expect(declaredToken('quail-chat-fill')).toBe('var(--color-background-body)');
-    expect(token('color-background-body')[theme]).toBe(COVEY[theme].page);
+  it('paints the chat fill as the page colour, so no surface on the body drifts from the chat', () => {
+    expect(tokenValue('quail-chat-fill')).toBe('var(--color-background-body)');
+    for (const theme of THEMES) expect(token('color-background-body')[theme], theme).toBe(COVEY[theme].page);
   });
 
   it.each(THEMES)('reads secondary and primary text on the chat fill at 4.5:1, in %s', (theme) => {
@@ -879,25 +907,62 @@ describe('the surfaces and the one column', () => {
     }
   });
 
-  it('paints the main area with the chat fill', () => {
-    expect(declared(':where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"]', 'background-color')).toBe(
-      'var(--quail-chat-fill)',
+  it('paints the main area with the chat fill in a browser as in the Quail app, at the least specificity', () => {
+    // Astryx's elevated shell paints the main area with the surface colour; only the Quail app sets data-title-bar,
+    // so a rule gated on it left a browser's chat lighter than its sidebar and the composer sunk into it.
+    const painted = rulesOf(CSS).filter(
+      (r) => r.selectors.some((s) => s.includes('[role="main"]')) && declared(r.selectors[0], 'background-color'),
     );
+    expect(painted.map((r) => r.selectors)).toEqual([[':where(.astryx-app-shell) [role="main"]']]);
+    expect(declaredAtTop(':where(.astryx-app-shell) [role="main"]', 'background-color')).toBe('var(--quail-chat-fill)');
+    // What sticks over the main area while it scrolls is painted in the same fill, so it has no second tone.
+    for (const selector of ['.settings-narrow .settings-tools', '.session-select', '.conversation::before']) {
+      const paints = `${declared(selector, 'background-color') ?? ''} ${declared(selector, 'background-image') ?? ''}`;
+      expect(paints, selector).toContain('var(--quail-chat-fill)');
+      expect(paints, selector).not.toContain('--color-background-surface');
+    }
+  });
+
+  it('gives the folded rail one fill from its header down, and no line beside it', () => {
+    const rail = rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes(':has(.shell-heading > :only-child)')));
+    expect(rail.length).toBeGreaterThan(0);
+    for (const r of rail) {
+      for (const [p, v] of decls(r.body)) {
+        expect(p, `${r.selectors.join(',')} ${p}: ${v}`).not.toMatch(/^(background|box-shadow|border)/);
+      }
+    }
   });
 
   it('spaces the corner controls 14px apart', () => {
     expect(lengthPx(declared('.chat-corner', 'gap') ?? '')).toBe(14);
   });
 
-  it('runs the terminal to its pane edges', () => {
-    expect(lengthPx(declared('.terminal-screen', 'padding') ?? '')).toBe(0);
+  it('runs the panes beside the transcript to the window edges, with no frame, and keeps the text off the edge', () => {
+    // The main area pads 16px (Shell's contentPadding); the column reaches through it at the top, end and bottom.
+    const side = (property: string) => declaredAtTop('.conversation-side', property);
+    expect(side('margin-block')).toBe('calc(-1 * var(--spacing-4))');
+    expect(side('margin-inline')).toBe('0 calc(-1 * var(--spacing-4))');
+    expect(lengthPx(side('padding') ?? '')).toBe(0);
+    expect(lengthPx(side('gap') ?? '')).toBe(0);
+    for (const pane of ['.conversation-side > .view3d', '.conversation-side > .terminal-pane']) {
+      expect(declaredAtTop(pane, 'border'), pane).toBe('0');
+      expect(lengthPx(declaredAtTop(pane, 'border-radius') ?? ''), pane).toBe(0);
+    }
+    // Under the transcript it reaches the start, end and bottom edges instead.
+    const stacked = '.conversation-row.stacked > .conversation-side';
+    expect(declaredAtTop(stacked, 'margin-block')).toBe('0 calc(-1 * var(--spacing-4))');
+    expect(declaredAtTop(stacked, 'margin-inline')).toBe('calc(-1 * var(--spacing-4))');
+    // The emulator's first column and its cursor sit a step in from the pane's edge.
+    expect(declared('.terminal-screen', 'padding')).toBe('var(--spacing-1) var(--spacing-2)');
   });
 
   it('lifts the suggestion tiles with a shadow', () => {
     const shadow = declared('.suggestion-chips .astryx-button', 'box-shadow');
     expect(shadow).toBe('var(--quail-tile-shadow)');
-    expect(args(tokenValue('quail-tile-shadow') ?? '').length).toBeGreaterThanOrEqual(1);
-    expect(tokenValue('quail-tile-shadow')).not.toBe('none');
+    // Two layers, as goal 10 asks: a close contact shadow and a wider soft one, each a drop (a y offset under it).
+    const layers = args(`f(${tokenValue('quail-tile-shadow')})`);
+    expect(layers).toHaveLength(2);
+    for (const layer of layers) expect(lengthPx(layer.split(/\s+/)[1]), layer).toBeGreaterThan(0);
   });
 
   it.each(THEMES)('raises the composer above the chat, in %s', (theme) => {
@@ -990,6 +1055,46 @@ describe('the pixel art and the logo', () => {
     const scripts = filesUnder(join(ROOT, 'web', 'src'), (n) => /\.tsx?$/.test(n)).map((f) => readFileSync(f, 'utf8'));
     const sources = [ASTRYX, CSS, ...scripts].join('\n');
     for (const name of names) expect(sources, `${name} is read`).toMatch(new RegExp(`var\\(${name}[,)]`));
+  });
+
+  it('declares no font token that neither Astryx nor quail reads', () => {
+    const fonts = [...new Set([...ASTRYX.matchAll(/(--font-family-[\w-]+):/g)].map((m) => m[1]))];
+    expect(fonts.length).toBeGreaterThan(3);
+    const scripts = filesUnder(join(ROOT, 'web', 'src'), (n) => /\.tsx?$/.test(n)).map((f) => readFileSync(f, 'utf8'));
+    const sources = [ASTRYX_CORE, ASTRYX, CSS, ...scripts].join('\n');
+    for (const name of fonts) expect(sources, `${name} is read`).toMatch(new RegExp(`var\\(${name}[,)]`));
+  });
+});
+
+describe("the model menu's lab marks", () => {
+  // The one named colour among the marks (Mistral's top bar), as hex for the contrast reader.
+  const hex = (colour: string) => (colour === 'gold' ? '#ffd700' : colour);
+  const menu = token('color-background-popover');
+
+  it('reads every brand-coloured mark at 3:1 on the dark menu, by a dark shade where the brand colour is too dark', () => {
+    const paths = Object.entries(LAB_MARKS).flatMap(([lab, mark]) => mark.paths.map((p) => ({ lab, ...p })));
+    expect(paths.length).toBeGreaterThan(20);
+    for (const p of paths.filter((p) => p.fill !== 'currentColor')) {
+      const dark = hex(p.dark ?? p.fill);
+      expect(contrast(dark, menu.dark), `${p.lab} ${dark} on ${menu.dark}`).toBeGreaterThanOrEqual(3);
+    }
+    // Qwen's own blue is the one that needs it.
+    expect(LAB_MARKS.qwen.paths[0].dark).toBeDefined();
+  });
+
+  it('fills a path with a dark shade by light-dark(), and any other by its brand colour alone', () => {
+    expect(markFill({ fill: '#082dff', dark: '#5b74ff' })).toBe('light-dark(#082dff, #5b74ff)');
+    expect(markFill({ fill: '#D97757' })).toBe('#D97757');
+    const qwen = renderToStaticMarkup(createElement(LabMark, { lab: 'qwen' }));
+    expect(qwen).toContain('fill="#082dff"');
+    expect(qwen).toContain('style="fill:light-dark(#082dff, #5b74ff)"');
+    expect(renderToStaticMarkup(createElement(LabMark, { lab: 'anthropic' }))).not.toContain('style=');
+  });
+
+  it('rings a lab with no mark in the muted colour, at 3:1 on the menu in both themes', () => {
+    expect(declared('.lab-mark-none', 'border')).toBe('1px solid var(--color-text-secondary)');
+    const ring = token('color-text-secondary');
+    for (const theme of THEMES) expect(contrast(ring[theme], menu[theme]), theme).toBeGreaterThanOrEqual(3);
   });
 });
 
