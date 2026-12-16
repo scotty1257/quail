@@ -213,7 +213,7 @@ const terminalFolders = new Map<number, Set<string>>();
 const handedFolders: string[] = [];
 let launched = false;
 
-/** The window focused last, which takes a dropped folder when the app itself isn't focused. */
+/** The app window (not a document) focused last, which takes a dropped folder when the app itself isn't focused. */
 let lastFocusedId: number | undefined;
 
 let quitting = false;
@@ -301,7 +301,7 @@ async function launch(): Promise<void> {
   listenToPages();
   updateMenu();
   app.on('browser-window-focus', (_event, win) => {
-    lastFocusedId = win.webContents.id;
+    if (!isDocumentWindow(win)) lastFocusedId = win.webContents.id;
     updateMenu();
   });
   app.on('browser-window-blur', updateMenu);
@@ -394,12 +394,25 @@ function windowWithContents(id: number): BrowserWindow | undefined {
   return BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && win.webContents.id === id);
 }
 
-/** The focused window, else the one focused last, else any: where a dropped folder or Open Recent goes. */
+/**
+ * Whether a window shows a Markdown document. Such a window takes only ⌘S: it has no conversation, composer or
+ * Settings page, so a command or folder sent to it would be delivered and dropped.
+ */
+function isDocumentWindow(win: BrowserWindow): boolean {
+  const path = pagePath(win.webContents.getURL());
+  return path !== undefined && parseRoute(path).page === 'document';
+}
+
+/**
+ * The app window (one that isn't a document) to carry out a command: the focused one, else the one focused last, else
+ * any. A document window in front hands over to the last app window; undefined when only documents are open.
+ */
 function frontWindow(): BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow();
-  if (focused) return focused;
+  if (focused && !isDocumentWindow(focused)) return focused;
   const last = lastFocusedId === undefined ? undefined : windowWithContents(lastFocusedId);
-  return last ?? BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+  if (last && !isDocumentWindow(last)) return last;
+  return BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && !isDocumentWindow(win));
 }
 
 /** What the focused window last said it shows; undefined when the app isn't focused. */
@@ -436,6 +449,9 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
       sandbox: true,
       nodeIntegration: false,
       webviewTag: false,
+      // Without this Electron ignores a file dropped outside the page's own drop targets, and guardNavigation never
+      // hears of a folder dropped on the window (docs/desktop/app.md). Files and images still go nowhere there.
+      navigateOnDragDrop: true,
       additionalArguments: titleBar.args,
     },
   });
@@ -453,8 +469,10 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
     scheduleSaveWindows();
   });
   // A reload or a new page drops the old page's terminals: nobody could see or type into them any more.
+  // A drop navigates to the dropped file's address, and this fires before will-navigate cancels it, so only a page
+  // of the app replaces the page; the terminals of a window whose drop was refused go on.
   contents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) endTerminals(id);
+    if (details.isMainFrame && !details.isSameDocument && linkAction(details.url) === 'internal') endTerminals(id);
   });
   contents.on('render-process-gone', () => endTerminals(id));
   contents.on('did-navigate-in-page', scheduleSaveWindows);
@@ -538,8 +556,11 @@ function guardNavigation(contents: WebContents): void {
     if (linkAction(event.url) === 'internal') return;
     event.preventDefault();
     const folder = droppedFolder(event.url, isFolder);
-    if (folder) inbox.send(contents.id, folderCommand(recentFolders(), folder));
-    else openOutside(event.url);
+    if (!folder) return openOutside(event.url);
+    // A document window can't start a conversation, so a folder dropped on one opens in an app window.
+    const win = BrowserWindow.fromWebContents(contents);
+    if (win && !isDocumentWindow(win)) inbox.send(contents.id, folderCommand(recentFolders(), folder));
+    else openInFrontWindow(folderCommand(recentFolders(), folder));
   });
 }
 
@@ -817,10 +838,22 @@ function runMenuCommand(command: MenuCommand): void {
   else sendToFocusedWindow(command);
 }
 
+/**
+ * A page's command goes to the focused window; only ⌘S is for a document window, so with one in front any other goes
+ * to the app window focused last (brought forward), or opens one when only documents are open.
+ */
 function sendToFocusedWindow(command: DesktopCommand): void {
-  const win = BrowserWindow.getFocusedWindow();
-  if (win) inbox.send(win.webContents.id, command);
-  else if (command.kind === 'newConversation') createWindow('/');
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && (command.kind === 'save' || !isDocumentWindow(focused))) {
+    inbox.send(focused.webContents.id, command);
+    return;
+  }
+  if (command.kind === 'save') return;
+  const win = focused ? frontWindow() : undefined;
+  if (win) {
+    bringToFront(win);
+    inbox.send(win.webContents.id, command);
+  } else if (command.kind === 'newConversation') createWindow('/');
 }
 
 async function openFolderFromDialog(): Promise<void> {
@@ -841,7 +874,10 @@ async function openFileFromDialog(): Promise<void> {
 
 /** The Settings page in the focused window, without reloading its page when it can route there (settingsOpening). */
 function showSettings(): void {
-  const win = BrowserWindow.getFocusedWindow();
+  const focused = BrowserWindow.getFocusedWindow();
+  // A document window has no Settings page to route to; the last app window shows it, or a new one.
+  const win = focused && isDocumentWindow(focused) ? frontWindow() : focused;
+  if (win && win !== focused) bringToFront(win);
   const way = settingsOpening(win?.webContents.id, (id) => inbox.listens(id));
   if (win && way === 'command') inbox.send(win.webContents.id, { kind: 'settings' });
   else if (win && way === 'load') void win.loadURL(`${APP_ORIGIN}/settings`);
