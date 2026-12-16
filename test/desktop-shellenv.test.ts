@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ENV_MARKER, fallbackEnv, loginShellEnv, parseShellEnv, shellEnvScript } from '../electron/shellenv';
 
@@ -84,4 +87,31 @@ describe('loginShellEnv', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect((await pending).source).toBe('fallback');
   });
+});
+
+describe('loginShellEnv with a real shell process', () => {
+  const fakeShell = (body: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'q-shell-'));
+    const shell = join(dir, 'shell');
+    writeFileSync(shell, `#!/bin/sh\n${body}\n`);
+    chmodSync(shell, 0o755);
+    return { shell, dir };
+  };
+
+  it('uses the environment the shell printed even when a background program keeps its stdout open', async () => {
+    const { shell, dir } = fakeShell(`sleep 8 &\nprintf '%s' '${block({ PATH: '/bin', KEY: 'k' })}'`);
+    const started = Date.now();
+    const got = await loginShellEnv({ shell, execPath: process.execPath, home: dir, base: {}, timeoutMs: 2000 });
+    expect(got.source).toBe('shell');
+    expect(got.env.KEY).toBe('k');
+    expect(Date.now() - started).toBeLessThan(1500);
+  }, 15_000);
+
+  it('still falls back after the timeout, and kills a shell that really hangs', async () => {
+    const { shell, dir } = fakeShell('sleep 30');
+    const started = Date.now();
+    const got = await loginShellEnv({ shell, execPath: process.execPath, home: dir, base: {}, timeoutMs: 400 });
+    expect(got.source).toBe('fallback');
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 15_000);
 });

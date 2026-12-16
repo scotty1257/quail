@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 /**
  * The owner's login-shell environment for the desktop app. An app opened from Finder gets a minimal environment, but
@@ -71,15 +71,38 @@ export function fallbackEnv(base: Record<string, string | undefined>, home: stri
   return env;
 }
 
-/** Runs the shell and returns its stdout; kills it when the timeout passes, so a hung rc file leaves nothing behind. */
+/** How long after the shell exits its last output is waited for: the pipe may still hold bytes the exit outran. */
+const DRAIN_MS = 200;
+
+/**
+ * Runs the shell and returns its stdout once the environment block is complete or the shell has exited, whichever
+ * comes first. It does not wait for the pipe to close: an rc file that starts a background program (`agent &`) leaves
+ * that program holding stdout open long after the shell answered. A shell that never answers is killed when the
+ * timeout passes, so a hung rc file leaves nothing behind.
+ */
 function runShell(shell: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
-      shell,
-      args,
-      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
-    );
+    const child = spawn(shell, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let stdout = '';
+    let settled = false;
+    const finish = (done: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killer);
+      child.stdout.destroy();
+      done();
+    };
+    const killer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(() => reject(new Error('the shell timed out')));
+    }, timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (parseShellEnv(stdout)) finish(() => resolve(stdout));
+    });
+    child.on('error', (e) => finish(() => reject(e)));
+    child.on('exit', () => setTimeout(() => finish(() => resolve(stdout)), DRAIN_MS));
   });
 }
 
