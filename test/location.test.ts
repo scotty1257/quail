@@ -13,6 +13,17 @@ describe('location tools', () => {
     expect(placeFilter("Trader Joe's")).toEqual({ name: "Trader Joe's" });
   });
 
+  it('searches fire and bus stations as such, and keeps the other station words', () => {
+    expect(placeFilter('fire station')).toMatchObject({ tag: ['amenity', 'fire_station'] });
+    expect(placeFilter('bus station')).toMatchObject({ tag: ['amenity', 'bus_station'] });
+    expect(placeFilter('train station')).toMatchObject({ tag: ['railway', 'station'] });
+    expect(placeFilter('station')).toMatchObject({ tag: ['railway', 'station'] });
+    expect(placeFilter('gas station')).toMatchObject({ tag: ['amenity', 'fuel'] });
+    expect(placeFilter('police station')).toMatchObject({ tag: ['amenity', 'police'] });
+    expect(placeFilter('charging station')).toMatchObject({ tag: ['amenity', 'charging_station'] });
+    expect(placeFilter('bus stop')).toMatchObject({ tag: ['highway', 'bus_stop'] });
+  });
+
   it('searches a name that holds a category word by that name', () => {
     expect(placeFilter('Bank of America')).toEqual({ name: 'Bank of America' });
     expect(placeFilter('Museum of Modern Art')).toEqual({ name: 'Museum of Modern Art' });

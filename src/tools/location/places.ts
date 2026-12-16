@@ -40,6 +40,8 @@ const CATEGORIES: [RegExp, string][] = [
   [/\b(park|playground)s?\b/, 'leisure=park'],
   [/\b(gym|fitness)s?\b/, 'leisure=fitness_centre'],
   [/\b(trailhead|hiking|hike|trail)s?\b/, 'highway=trailhead'],
+  [/\b(bus station|coach station)s?\b/, 'amenity=bus_station'],
+  [/\b(fire station|fire department|fire house|firehouse)s?\b/, 'amenity=fire_station'],
   [/\b(bus stop|bus)s?\b/, 'highway=bus_stop'],
   [/\b(train station|railway station|station|subway|metro)s?\b/, 'railway=station'],
 ];
