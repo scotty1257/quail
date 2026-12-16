@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
-import { writePrivateFile } from './privatefs';
+import { writePrivateFile } from '../privatefs';
 
 /** A value config.toml can hold: the settings page writes booleans, whole and fractional numbers, and strings. */
 export type TomlScalar = string | number | boolean;

@@ -28,7 +28,7 @@ const fs = await import('../src/privatefs');
 const store = await import('../src/store/db');
 const { appendHistory } = await import('../src/ui/history');
 const { record } = await import('../src/telemetry');
-const { saveKey, credentialsPath } = await import('../src/credentials');
+const { saveKey, credentialsPath } = await import('../src/config/credentials');
 const { openRouterModels } = await import('../src/llm/openrouter');
 const { Checkpoints } = await import('../src/checkpoints');
 

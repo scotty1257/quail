@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { saveModelChoice, setTomlString, setTomlValue } from '../src/configedit';
+import { saveModelChoice, setTomlString, setTomlValue } from '../src/config/edit';
 
 describe('setTomlString', () => {
   it('replaces an existing key and keeps comments around it', () => {

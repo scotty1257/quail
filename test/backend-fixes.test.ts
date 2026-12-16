@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS, requestCtx } from '../src/config';
-import { saveKey } from '../src/credentials';
+import { saveKey } from '../src/config/credentials';
 import type { BackendError } from '../src/llm/backend';
 import { resetCalibrationCache } from '../src/llm/calibration';
 import { chatStream, type StreamEvent, warmup } from '../src/llm/client';

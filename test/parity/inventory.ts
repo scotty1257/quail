@@ -2,7 +2,7 @@ import type { AgentEvent, ApprovalAnswer } from '../../src/agent/events';
 import { OPTIONS } from '../../src/cli/args';
 import { COMMANDS, SESSION_COMMANDS } from '../../src/cli/commands';
 import { DEFAULTS, MODES } from '../../src/config';
-import { CONFIG_FIELDS } from '../../src/configfields';
+import { CONFIG_FIELDS } from '../../src/config/fields';
 import { toolsFor } from '../../src/modes';
 import { SLASH_COMMANDS } from '../../src/ui/slash';
 

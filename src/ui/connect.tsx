@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import { useState } from 'react';
-import { credentialsPath, saveKey } from '../credentials';
+import { credentialsPath, saveKey } from '../config/credentials';
 import { KEY_PAGES } from '../llm/providers';
 import { tildify } from '../util/format';
 import { TextInput } from './input';

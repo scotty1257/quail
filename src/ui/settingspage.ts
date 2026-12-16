@@ -1,6 +1,6 @@
 import { isProjectMode } from '../config';
-import type { TomlScalar } from '../configedit';
-import { type ConfigField, cycleField, parseFieldInput } from '../configfields';
+import type { TomlScalar } from '../config/edit';
+import { type ConfigField, cycleField, parseFieldInput } from '../config/fields';
 
 /** Where the settings page is: the field under the cursor, and the text being typed for a text or number field. */
 export interface PageState {

@@ -14,6 +14,7 @@ measurements are in docs/performance.md.
 | Agent | `src/agent/` | One conversation: `session.ts` runs turns; `request.ts` freezes the prefix; `turn.ts` decides retries; `approval.ts` decides what asks; `egress.ts` / `egresspolicy.ts` guard secrets; `compaction.ts`, `continuation.ts`, `subagent.ts`. |
 | Modes and prompts | `src/modes/` | Which tools each mode gets (`toolsFor`) and the system prompt, as arrays of lines. |
 | Tools | `src/tools/` | Each tool is a `defineTool` (`registry.ts`). `classify.ts` analyses a shell line; `shell.ts` runs it. |
+| Local models | `src/models/` | Find, pull, profile and start local models (`llamastart.ts` runs llama-server, `local.ts` scans the models folder). |
 | Backends | `src/llm/` | `client.ts` picks a backend per model; `ollama.ts`, `openai.ts`, `llamaserver.ts` speak the wire formats; `toolparse.ts` recovers tool calls written as text. |
 | Safety | `src/settings.ts`, `src/sandbox.ts`, `src/tools/netguard.ts`, `src/tools/sensitive.ts`, `src/checkpoints.ts` | Rules and trust, the macOS sandbox, network checks, secret paths, the shadow git repo. |
 | Storage | `src/store/` (`node:sqlite`), `src/paths.ts` | Sessions, history, telemetry. Paths are read when called, never cached. |
@@ -45,8 +46,8 @@ model can follow). Add it to the mode's list in `toolsFor` (`src/modes/index.ts`
 small. Give it a test that runs it through a session against `test/fake-ollama.ts`. Tool schemas are part of the
 frozen prefix, so the change shows in `quail bench verify` once.
 
-**A config key.** Add the field and its default to `Config` and `DEFAULTS` in `src/config.ts`, its entry in
-`CONFIG_FIELDS` (`src/configfields.ts`, which drives `/config` and when a change applies), a commented line in the
+**A config key.** Add the field and its default to `Config` and `DEFAULTS` in `src/config/index.ts`, its entry in
+`CONFIG_FIELDS` (`src/config/fields.ts`, which drives `/config` and when a change applies), a commented line in the
 config template, and the README. Run `npm run parity` to regenerate `docs/parity/`. Read it from the loaded config;
 never copy the default as a fallback.
 

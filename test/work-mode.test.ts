@@ -5,8 +5,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AgentEvent, Session } from '../src/agent/session';
 import { SESSION_COMMANDS } from '../src/cli/commands';
 import { type Config, DEFAULTS, isProjectMode, loadConfig, MODES } from '../src/config';
-import { validateConfig } from '../src/configcheck';
-import { CONFIG_FIELDS } from '../src/configfields';
+import { validateConfig } from '../src/config/check';
+import { CONFIG_FIELDS } from '../src/config/fields';
 import { modeSchema } from '../src/desktop/protocol/intents';
 import { resumeSession, switchMode } from '../src/interaction/lifecycle';
 import { createSession, toolsFor, workPrompt } from '../src/modes';

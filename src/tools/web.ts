@@ -1,7 +1,7 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
-import { storedKey } from '../credentials';
+import { storedKey } from '../config/credentials';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
 import { defineTool, type ToolResult, traitsFor, truncate } from './registry';

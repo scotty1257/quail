@@ -1,5 +1,5 @@
-import type { Config } from './config';
-import { saveConfigValue, type TomlScalar } from './configedit';
+import { saveConfigValue, type TomlScalar } from './edit';
+import type { Config } from './index';
 
 export type FieldKind = 'bool' | 'choice' | 'number' | 'text';
 

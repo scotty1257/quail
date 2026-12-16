@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
-import { type ConfigIssue, validateConfig } from './configcheck';
-import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from './llm/providers';
-import type { McpServerConfig } from './mcp/transport';
-import { loadProfile, profilePath } from './models/profile';
-import { configPath, personaPath } from './paths';
-import { writePrivateFile } from './privatefs';
+import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
+import type { McpServerConfig } from '../mcp/transport';
+import { configPath, personaPath } from '../paths';
+import { writePrivateFile } from '../privatefs';
+import { loadProfile, profilePath } from '../models/profile';
+import { type ConfigIssue, validateConfig } from './check';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 

@@ -1,4 +1,4 @@
-import { saveModelChoice } from '../../configedit';
+import { saveModelChoice } from '../../config/edit';
 import { makeRoomFor } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
 import { managedLocal } from '../../models/llamastart';

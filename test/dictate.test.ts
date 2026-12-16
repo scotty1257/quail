@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { validateConfig } from '../src/configcheck';
+import { validateConfig } from '../src/config/check';
 import { voiceCheck } from '../src/doctor/voice';
 import { Shutdown } from '../src/shutdown';
 import {

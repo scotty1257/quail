@@ -20,7 +20,7 @@ async function run() {
   mkdirSync(outDir, { recursive: true });
   for (const [entry, out] of [
     ['src/desktop/hub.ts', 'hub.js'],
-    ['src/config.ts', 'spike-config.js'],
+    ['src/config/index.ts', 'spike-config.js'],
   ]) {
     await build({
       entryPoints: [join(repo, entry)],

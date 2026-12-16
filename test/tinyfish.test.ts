@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseCliArgs } from '../src/cli/args';
 import { setupCommand } from '../src/cli/setup';
 import { type Config, DEFAULTS } from '../src/config';
-import { saveKey, storedKey } from '../src/credentials';
+import { saveKey, storedKey } from '../src/config/credentials';
 import { checkTinyfishKey, setupTinyfish } from '../src/setuptinyfish';
 import { search, searchProvider, tinyfishHits, tinyfishKey } from '../src/tools/web';
 

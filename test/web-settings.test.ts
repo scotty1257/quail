@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONFIG_FIELDS, parseFieldInput } from '../src/configfields';
+import { CONFIG_FIELDS, parseFieldInput } from '../src/config/fields';
 import type { FieldWithValue } from '../src/desktop/protocol/results';
 import type { ModelChoice } from '../src/interaction/models';
 import {

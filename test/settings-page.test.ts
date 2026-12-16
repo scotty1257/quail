@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { CONFIG_FIELDS, type ConfigField, fieldValue } from '../src/configfields';
+import { CONFIG_FIELDS, type ConfigField, fieldValue } from '../src/config/fields';
 import { applyLive, type PageState, pageKey, pageRows, savedMessage } from '../src/ui/settingspage';
 
 const current = (f: ConfigField) => fieldValue(structuredClone(DEFAULTS), f);

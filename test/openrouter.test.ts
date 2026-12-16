@@ -2,7 +2,7 @@ import { mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { maskKey, saveKey, storedKey } from '../src/credentials';
+import { maskKey, saveKey, storedKey } from '../src/config/credentials';
 import { checkOpenRouterKey, creditNote, modelHint, parseCatalog, sortForPicker } from '../src/llm/openrouter';
 
 const catalog = {

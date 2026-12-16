@@ -1,6 +1,6 @@
 import { chmodSync, readFileSync } from 'node:fs';
-import { credentialsPath } from './paths';
-import { PRIVATE_FILE_MODE, writePrivateFile } from './privatefs';
+import { credentialsPath } from '../paths';
+import { PRIVATE_FILE_MODE, writePrivateFile } from '../privatefs';
 
 /**
  * API keys saved with `quail setup <provider>` or /connect: one JSON file readable only by you (mode 600), so the

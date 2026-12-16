@@ -1,4 +1,4 @@
-import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from './voice/tts';
+import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from '../voice/tts';
 
 /**
  * Config validation: unknown keys (with a "did you mean"), wrong types and bad enum values. Problems are
@@ -71,7 +71,7 @@ function nearest(key: string, keys: string[]): string | undefined {
     .sort((a, b) => a[1] - b[1])[0]?.[0];
 }
 
-/** The keys a `[[hooks]]` table may have (src/config.ts Hook). */
+/** The keys a `[[hooks]]` table may have (src/config/index.ts Hook). */
 const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
 
 /**

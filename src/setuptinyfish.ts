@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Config } from './config';
-import { credentialsPath, maskKey, saveKey, storedKey } from './credentials';
+import { credentialsPath, maskKey, saveKey, storedKey } from './config/credentials';
 import { readSecret } from './setupprovider';
 import { theme } from './style';
 import { searchProvider, tinyfishKeyUsable, tinyfishSearch } from './tools/web';

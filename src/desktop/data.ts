@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { type Config, routeModel } from '../config';
-import type { TomlScalar } from '../configedit';
-import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
+import type { TomlScalar } from '../config/edit';
+import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
 import { inspectConversation } from '../interaction/describe';

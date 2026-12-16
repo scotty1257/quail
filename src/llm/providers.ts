@@ -1,4 +1,4 @@
-import { storedKey } from '../credentials';
+import { storedKey } from '../config/credentials';
 import { isLocalHost } from '../util/http';
 
 /**

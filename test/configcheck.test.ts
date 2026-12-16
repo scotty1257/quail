@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { validateConfig } from '../src/configcheck';
+import { validateConfig } from '../src/config/check';
 
 const check = (raw: Record<string, unknown>) => {
   const copy = structuredClone(raw);

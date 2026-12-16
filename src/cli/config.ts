@@ -1,6 +1,6 @@
 import { type Config, ensureConfigFile } from '../config';
-import type { TomlScalar } from '../configedit';
-import { CONFIG_FIELDS, type ConfigField, fieldValue, parseFieldInput, saveField } from '../configfields';
+import type { TomlScalar } from '../config/edit';
+import { CONFIG_FIELDS, type ConfigField, fieldValue, parseFieldInput, saveField } from '../config/fields';
 import { configPath } from '../paths';
 import type { CliArgs } from './args';
 

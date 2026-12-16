@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { saveKey, storedKey } from '../src/credentials';
+import { saveKey, storedKey } from '../src/config/credentials';
 import { writePrivateFile } from '../src/privatefs';
 
 const mode = (p: string) => statSync(p).mode & 0o777;

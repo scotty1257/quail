@@ -1,8 +1,8 @@
 import { Box, type Key, Text, useInput } from 'ink';
 import { useState } from 'react';
 import type { Config } from '../config';
-import type { TomlScalar } from '../configedit';
-import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
+import type { TomlScalar } from '../config/edit';
+import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
 import { tildify } from '../util/format';
 import { Panel } from './components';
 import { type PageKey, type PageRow, type PageState, pageKey, pageRows, savedMessage } from './settingspage';

@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import type { Config } from '../config';
-import { saveConfigValue } from '../configedit';
-import { saveKey } from '../credentials';
+import { saveKey } from '../config/credentials';
+import { saveConfigValue } from '../config/edit';
 import { forgetRemoteToken, REMOTE_KEY, syncMemory, syncSummary } from '../memory/sync';
 import { configPath } from '../paths';
 import type { CliArgs } from './args';

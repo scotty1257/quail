@@ -91,7 +91,7 @@ export function isModelField(field: { key: string; kind: string }): boolean {
 
 /**
  * Whether a model setting may be emptied. Only the subagent model may (the server refuses an empty one elsewhere,
- * src/configfields.ts): empty, subagents run on the conversation's own model.
+ * src/config/fields.ts): empty, subagents run on the conversation's own model.
  */
 export function clearsModel(key: string): boolean {
   return key === 'models.agent';

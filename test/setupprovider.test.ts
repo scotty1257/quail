@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { credentialsPath } from '../src/credentials';
+import { credentialsPath } from '../src/config/credentials';
 import { setupProvider } from '../src/setupprovider';
 
 afterEach(() => vi.restoreAllMocks());

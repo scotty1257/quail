@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
-import { credentialsPath } from '../credentials';
+import { credentialsPath } from '../config/credentials';
 import { realRoot, realTarget, within } from '../pathutil';
 
 /**

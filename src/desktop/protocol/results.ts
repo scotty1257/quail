@@ -136,7 +136,7 @@ export type MemoryEntity = { id: number; name: string; kind: string; memories: n
 /** A past conversation's summary, as episodes.list sends it. */
 export type Episode = { sessionId: string; title: string; summary: string; at: number };
 
-/** One setting, as config.fields sends it (src/configfields.ts ConfigField, with its value). */
+/** One setting, as config.fields sends it (src/config/fields.ts ConfigField, with its value). */
 export type FieldWithValue = {
   key: string;
   section: string;

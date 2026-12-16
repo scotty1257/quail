@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { credentialsPath, maskKey, saveKey, storedKey } from './credentials';
+import { credentialsPath, maskKey, saveKey, storedKey } from './config/credentials';
 import { KEY_PAGES, listProviders, remoteModel } from './llm/providers';
 import { theme } from './style';
 

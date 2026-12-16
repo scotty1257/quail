@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { remoteLogin, remoteLogout, remoteStatus } from '../src/cli/remote';
 import { type Config, DEFAULTS, loadConfig } from '../src/config';
-import { saveKey, storedKey } from '../src/credentials';
+import { saveKey, storedKey } from '../src/config/credentials';
 import { afterCapture } from '../src/memory/capture';
 import { runMemoryCommand } from '../src/memory/commands';
 import { nextEpisodeTime, recentEpisodes, storeEpisode } from '../src/memory/episodes';

@@ -1,5 +1,5 @@
 import type { Config } from '../config';
-import { saveKey, storedKey } from '../credentials';
+import { saveKey, storedKey } from '../config/credentials';
 import {
   applyEvent,
   type MemoryEvent,

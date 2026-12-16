@@ -10,7 +10,7 @@ import {
   fieldValue,
   parseFieldInput,
   saveField,
-} from '../src/configfields';
+} from '../src/config/fields';
 
 function field(key: string): ConfigField {
   const found = CONFIG_FIELDS.find((f) => f.key === key);

@@ -6,7 +6,7 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { CONFIG_FIELDS } from '../src/configfields';
+import { CONFIG_FIELDS } from '../src/config/fields';
 import { SettingsPanel } from '../src/ui/settings';
 
 /** A terminal Ink can read keys from and draw to. */
