@@ -1152,6 +1152,13 @@ describe("the model menu's lab marks", () => {
     expect(renderToStaticMarkup(createElement(LabMark, { lab: 'anthropic' }))).not.toContain('style=');
   });
 
+  it('draws a picture mark as an image filling the frame, which the page allows as a data: URL', () => {
+    const ornith = renderToStaticMarkup(createElement(LabMark, { lab: 'ornith' }));
+    expect(ornith).toMatch(
+      /<svg class="lab-mark"[^>]*><image href="data:image\/png;base64,[^"]+" width="24" height="24"/,
+    );
+  });
+
   it('rings a lab with no mark in the muted colour, at 3:1 on the menu in both themes', () => {
     expect(declared('.lab-mark-none', 'border')).toBe('1px solid var(--color-text-secondary)');
     const ring = token('color-text-secondary');

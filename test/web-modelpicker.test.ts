@@ -480,6 +480,14 @@ describe("a lab's mark on a model's row", () => {
     expect(labMark('constructor')).toBeUndefined();
     expect(labMark('toString')).toBeUndefined();
   });
+
+  it('draws the labs of the local models quail runs and the newer OpenRouter vendors', () => {
+    for (const lab of ['liquid', 'recursive', 'thinkingmachines', 'nanbeige']) {
+      expect(labMark(lab)?.paths.length, lab).toBeGreaterThan(0);
+    }
+    // Ornith's mark is its mascot, a picture rather than paths.
+    expect(labMark('ornith')?.image).toMatch(/^data:image\/png;base64,/);
+  });
 });
 
 describe('where the model menu opens and how tall it may be', () => {

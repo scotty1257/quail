@@ -115,7 +115,7 @@ describe('the /model list', () => {
       'Connect nvidia…',
       'Find a model on Hugging Face…',
     ]);
-    expect(entries[0].hint).toBe('local · free · Q4_K_M · 22 GB · loaded · vision · (current)');
+    expect(entries[0].hint).toBe('ornith · local · free · Q4_K_M · 22 GB · loaded · vision · (current)');
     expect(entries[1].hint).toBe('local · free · Q8_0 · 40 MB');
     expect(entries.at(-1)?.value).toBe(FIND_VALUE);
   });

@@ -110,7 +110,7 @@ describe('listModelChoices', () => {
         cost: 'free',
         detail: 'loaded',
       },
-      { id: 'local/ornith', label: 'local/ornith', lab: 'unknown', location: 'local', cost: 'free' },
+      { id: 'local/ornith', label: 'local/ornith', lab: 'ornith', location: 'local', cost: 'free' },
     ]);
     const small = models.find((m) => m.id === 'small');
     expect(small).toMatchObject({ lab: 'unknown', location: 'local', cost: 'free' });

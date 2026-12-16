@@ -21,7 +21,7 @@ const model = (id: string, over: Partial<ModelChoice> = {}): ModelChoice => ({
 
 const MODELS: ModelChoice[] = [
   model('local/qwen3-coder-30b-gguf', { location: 'local', cost: 'free', detail: 'loaded' }),
-  model('local/ornith-35b-gguf', { location: 'local', cost: 'free' }),
+  model('local/mystery-35b-gguf', { location: 'local', cost: 'free' }),
   model('openrouter/qwen/qwen3-coder:free', { cost: 'free', detail: '262k ctx' }),
   model('openrouter/anthropic/claude-sonnet-5', { cost: { prompt: 3, completion: 15 }, detail: '200k ctx · vision' }),
   model('openrouter/google/gemini-3-flash', { cost: { prompt: 0.3, completion: 2.5 } }),
@@ -42,6 +42,15 @@ describe('labOf', () => {
     expect(labOf('openrouter/meta-llama/llama-4-70b')).toBe('meta-llama');
     expect(labOf('nvidia/deepseek-ai/deepseek-v4')).toBe('deepseek');
     expect(labOf('nvidia/ibm/granite-4')).toBe('ibm-granite');
+    expect(labOf('hf.co/LiquidAI/LFM2-8B-A1B-GGUF')).toBe('liquid');
+    expect(labOf('hf.co/RecursiveSI/flint')).toBe('recursive');
+    expect(labOf('hf.co/ornith-ai/Ornith-1.5-35B-A3B-GGUF')).toBe('ornith');
+  });
+
+  it("reads the lab of OpenRouter's latest-version aliases, whose vendor starts with a tilde", () => {
+    expect(labOf('openrouter/~anthropic/claude-opus-latest')).toBe('anthropic');
+    expect(labOf('openrouter/~recursive/flint-latest:free')).toBe('recursive');
+    expect(labOf('openrouter/~z-ai/glm-latest')).toBe('z-ai');
   });
 
   it('reads the maker from the name when the id has no vendor prefix', () => {
@@ -49,6 +58,11 @@ describe('labOf', () => {
     expect(labOf('nous/Hermes-4-405B')).toBe('nousresearch');
     expect(labOf('gemma4:12b')).toBe('google');
     expect(labOf('local/model-a', 'Devstral-Small-Q4_K_M.gguf')).toBe('mistralai');
+    expect(labOf('local/ornith-35b-gguf')).toBe('ornith');
+    expect(labOf('local/nanbeige4.3-3b-gguf')).toBe('nanbeige');
+    expect(labOf('local/lfm2-24b-a2b')).toBe('liquid');
+    expect(labOf('local/flint-40b-gguf')).toBe('recursive');
+    expect(labOf('local/inkling-small')).toBe('thinkingmachines');
   });
 
   it('names the lab that made a model, not the one whose model it was built on', () => {
@@ -64,7 +78,7 @@ describe('labOf', () => {
   });
 
   it('says unknown when it cannot tell', () => {
-    expect(labOf('local/ornith-35b-gguf')).toBe('unknown');
+    expect(labOf('local/mystery-35b-gguf')).toBe('unknown');
     expect(labOf('small')).toBe('unknown');
     expect(labOf('')).toBe('unknown');
   });
@@ -130,7 +144,7 @@ describe('filterModels', () => {
   it('narrows by location', () => {
     expect(ids(filterModels(MODELS, { location: 'local' }))).toEqual([
       'local/qwen3-coder-30b-gguf',
-      'local/ornith-35b-gguf',
+      'local/mystery-35b-gguf',
     ]);
     expect(filterModels(MODELS, { location: 'remote' })).toHaveLength(4);
   });
@@ -151,7 +165,7 @@ describe('filterModels', () => {
   it('narrows by the price of a million input tokens: free always passes, an unknown price never does', () => {
     expect(ids(filterModels(MODELS, { maxCost: 0 }))).toEqual([
       'local/qwen3-coder-30b-gguf',
-      'local/ornith-35b-gguf',
+      'local/mystery-35b-gguf',
       'openrouter/qwen/qwen3-coder:free',
     ]);
     expect(ids(filterModels(MODELS, { maxCost: 1 }))).toContain('openrouter/google/gemini-3-flash');

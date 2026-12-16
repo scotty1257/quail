@@ -72,10 +72,31 @@ const FAMILIES: [RegExp, string][] = [
   [/grok/, 'x-ai'],
   [/kimi/, 'moonshotai'],
   [/glm/, 'z-ai'],
+  [/ornith/, 'ornith'],
+  [/nanbeige/, 'nanbeige'],
+  [/lfm/, 'liquid'],
+  [/flint/, 'recursive'],
+  [/inkling/, 'thinkingmachines'],
 ];
 
 /** Vendor prefixes that name a lab another provider spells differently, so a Lab selector lists each lab once. */
-const LAB_ALIASES: Record<string, string> = { meta: 'meta-llama', 'deepseek-ai': 'deepseek', ibm: 'ibm-granite' };
+const LAB_ALIASES: Record<string, string> = {
+  meta: 'meta-llama',
+  'deepseek-ai': 'deepseek',
+  ibm: 'ibm-granite',
+  liquidai: 'liquid',
+  recursivesi: 'recursive',
+  'ornith-ai': 'ornith',
+};
+
+/**
+ * A vendor prefix as a lab. OpenRouter's aliases that follow a family's newest model (`~anthropic/claude-opus-latest`)
+ * mark the vendor with a tilde; the lab is the same one.
+ */
+const vendorLab = (vendor: string) => {
+  const name = vendor.replace(/^~/, '');
+  return LAB_ALIASES[name] ?? name;
+};
 
 const familyLab = (name: string) => FAMILIES.find(([family]) => family.test(name))?.[1];
 
@@ -86,7 +107,7 @@ const familyLab = (name: string) => FAMILIES.find(([family]) => family.test(name
 export function labOf(id: string, fileName?: string): string {
   const parts = id.toLowerCase().split('/').filter(Boolean);
   // <provider>/<vendor>/<model>: the vendor is the lab, unless it only repackaged the model.
-  if (parts.length >= 3 && !REPACKAGERS.has(parts[1])) return LAB_ALIASES[parts[1]] ?? parts[1];
+  if (parts.length >= 3 && !REPACKAGERS.has(parts[1])) return vendorLab(parts[1]);
   const name = parts.at(-1) ?? '';
   return familyLab(name) ?? familyLab((fileName ?? '').toLowerCase()) ?? 'unknown';
 }
