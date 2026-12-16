@@ -40,7 +40,7 @@ behind it is the share of prompt tokens per request that the server serves from 
 | Item | Where |
 |---|---|
 | 0.1 Backend adapter + capability flags; Ollama, llama-server and OpenAI-compatible adapters; contract suite | `src/llm/backend.ts`, `ollama.ts`, `llamaserver.ts`, `openai.ts`; `test/backend-contract.test.ts` |
-| 0.2 Per-request JSONL telemetry (step type, reuse, prefill/decode/load, reloads, parse failures, template and request hashes, exact prefix-break index) | `src/telemetry.ts`; `/perf`, `quail stats` |
+| 0.2 Per-request JSONL telemetry (step type, reuse, prefill/decode/load, reloads, parse failures, template and request hashes, exact prefix-break index) | `src/telemetry/index.ts`; `/perf`, `quail stats` |
 | 0.3 Replay suite: forced (verbatim, 1 token per request) and live (10 checked coding tasks, temperature 0) | `src/bench/`; `quail bench` |
 | 0.4 Baseline | `bench/baseline.json` |
 

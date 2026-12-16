@@ -17,6 +17,9 @@ measurements are in docs/performance.md.
 | Local models | `src/models/` | Find, pull, profile and start local models (`llamastart.ts` runs llama-server, `local.ts` scans the models folder). |
 | Backends | `src/llm/` | `client.ts` picks a backend per model; `ollama.ts`, `openai.ts`, `llamaserver.ts` speak the wire formats; `toolparse.ts` recovers tool calls written as text. |
 | Safety | `src/settings.ts`, `src/sandbox.ts`, `src/tools/netguard.ts`, `src/tools/sensitive.ts`, `src/git/checkpoints.ts` | Rules and trust, the macOS sandbox, network checks, secret paths, the shadow git repo. |
+| Repo context | `src/repo/`, `src/git/` | The code map, repo map and git file list the prompt draws on; worktrees and the conflict-preview reads beside the checkpoints. |
+| Your files | `src/custom/` | Skills, custom slash commands and agent definitions you write as markdown. |
+| Telemetry | `src/telemetry/` | Per-request records, the `/perf` report and the sweep of old records and checkpoints. |
 | Storage | `src/store/` (`node:sqlite`), `src/paths.ts` | Sessions, history, telemetry. Paths are read when called, never cached. |
 
 ## Dependency rules

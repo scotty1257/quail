@@ -309,7 +309,7 @@ items 3–5 come from `quail stats` over the owner's last 7 days. The v0.6 rules
 *Order and how to run it.* Evals use the GPU and their wall-clock is part of the result, so nothing else runs on the
 GPU or runs `npm run check` while an eval arm runs. That sets the order:
 - **Phase A (code only, one parallel wave, disjoint files):** item 3 (`src/agent/failures.ts`, `src/tools/web.ts`)
-  and item 5 (`src/llm/`, `src/telemetry.ts`, a notice in the session). No eval needed.
+  and item 5 (`src/llm/`, `src/telemetry/index.ts`, a notice in the session). No eval needed.
 - **Phase B (GPU, short):** item 4, reproduced and checked with `quail bench`, not the eval.
 - **Phase C (GPU, long, ~8 h):** item 1. Implementers may write code between arms, not during them.
 - **Phase D (GPU, ~4 h):** item 2, on the build that carries item 1's decision.
