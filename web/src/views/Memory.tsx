@@ -148,16 +148,27 @@ export function MemoryView({
   profile,
   actions,
   rebuild,
+  searching = false,
 }: {
   memories: MemoryRecord[];
   profile?: Profile | null;
   actions: MemoryActions;
   rebuild: ProfileRebuild;
+  /** The list is the matches of a search, so an empty one means nothing matched, not that nothing is remembered. */
+  searching?: boolean;
 }): ReactNode {
   return (
     <>
       <ProfileSection profile={profile} rebuild={rebuild} />
-      {memories.length === 0 && <NothingYet text="Nothing remembered yet. Add a fact, or just talk to Quail." />}
+      {memories.length === 0 && (
+        <NothingYet
+          text={
+            searching
+              ? 'Nothing in memory matches that search.'
+              : 'Nothing remembered yet. Add a fact, or just talk to Quail.'
+          }
+        />
+      )}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
         if (!facts.length) return null;
@@ -481,7 +492,13 @@ export function MemoryPage({
       </div>
       <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
-        <MemoryView memories={data.memories} profile={data.profile} actions={actions} rebuild={rebuild} />
+        <MemoryView
+          memories={data.memories}
+          profile={data.profile}
+          actions={actions}
+          rebuild={rebuild}
+          searching={!!query.trim()}
+        />
       ) : (
         !loaded.error && <Loading text="Loading memory…" />
       )}
