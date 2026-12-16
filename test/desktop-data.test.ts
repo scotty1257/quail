@@ -647,6 +647,17 @@ describe('projects', () => {
   });
 });
 
+describe('projects.clone failures', () => {
+  it('says why git failed, not the command line', async () => {
+    vi.stubEnv('QUAIL_PROJECTS_DIR', join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects'));
+    // Nothing listens on port 1: git fails at once.
+    const reply = await call('projects.clone', { url: 'https://127.0.0.1:1/repo.git' });
+    const message = reply.ok ? '' : reply.error.message;
+    expect(message).toMatch(/fatal:/);
+    expect(message).not.toContain('protocol.allow=never');
+  });
+});
+
 describe('through the hub', () => {
   it('serves a data method to a client', async () => {
     const hub = new SessionHub({ config: testConfig(), roots: [project] });

@@ -50,23 +50,59 @@ export async function cloneProject(
   if (exists(path)) throw new Error(`A project called ${folder} already exists. Remove it or choose another name.`);
   mkdirSync(root, { recursive: true });
   const allowed = o.allowFileUrls ? ['-c', 'protocol.file.allow=always'] : [];
-  await run(
-    'git',
-    [
-      '-c',
-      'protocol.allow=never',
-      '-c',
-      'protocol.https.allow=always',
-      ...allowed,
-      'clone',
-      '--quiet',
-      '--',
-      url,
-      path,
-    ],
-    { signal, timeout: CLONE_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-  );
+  try {
+    await run(
+      'git',
+      [
+        '-c',
+        'protocol.allow=never',
+        '-c',
+        'protocol.https.allow=always',
+        ...allowed,
+        'clone',
+        '--quiet',
+        '--',
+        url,
+        path,
+      ],
+      { signal, timeout: CLONE_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+    );
+  } catch (e) {
+    throw new Error(cloneFailure(e, url));
+  }
   return { name: folder, path };
+}
+
+/** Removes `user:password@` (or a bare token) from every URL in git's output: a redirect can put one there. */
+export function stripUrlCredentials(text: string): string {
+  return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1');
+}
+
+/**
+ * The sentence for a failed clone: git's own `fatal:` or `error:` line, without credentials, and what to check.
+ * `execFile` puts the whole command line in the error's message and git's reason in its stderr, so the message alone
+ * says nothing about why. Always one line, because the page shows only that.
+ */
+export function cloneFailure(e: unknown, url: string): string {
+  const err = e as { stderr?: unknown; killed?: boolean; signal?: unknown; code?: unknown };
+  if (err?.killed || err?.signal === 'SIGTERM') {
+    return 'The clone took too long or was stopped. Check the repository address and the network, then try again.';
+  }
+  const stderr = typeof err?.stderr === 'string' ? stripUrlCredentials(err.stderr) : '';
+  const lines = stderr
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const reason = lines.find((l) => /^(fatal|error):/i.test(l)) ?? lines.at(-1);
+  if (err?.code === 'ENOENT') return 'Cloning needs git, and quail could not run it. Install git on this machine.';
+  if (!reason) return `git could not clone ${stripUrlCredentials(url)}. Check the address and try again.`;
+  if (/authentication failed|could not read (username|password)|terminal prompts disabled|\b40[13]\b/i.test(reason)) {
+    return `${reason}. Check that GITHUB_TOKEN is set and may read this repository.`;
+  }
+  if (/not found|does not exist|\b404\b/i.test(reason)) {
+    return `${reason}. Check the repository address, and that GITHUB_TOKEN may see it if it is private.`;
+  }
+  return `${reason}. Check the repository address and that this server can reach it.`;
 }
 
 /** The cloned projects, by name, with their branch, whether they have uncommitted changes, and when they changed. */
@@ -98,7 +134,10 @@ export function listProjects(): { name: string; path: string; branch: string; di
  * directly inside the projects folder, and a project a conversation is using (`inUse`, from the hub, called with the
  * project's real path). False when there was no such project.
  */
-export async function removeProject(name: string, inUse: (path: string) => boolean = () => false): Promise<boolean> {
+export async function removeProject(
+  name: string,
+  inUse: (path: string) => boolean | Promise<boolean> = () => false,
+): Promise<boolean> {
   if (!NAME.test(name)) throw new Error(`${name} is not a project name.`);
   mkdirSync(projectsDir(), { recursive: true });
   const root = realpathSync(projectsDir());
@@ -112,7 +151,7 @@ export async function removeProject(name: string, inUse: (path: string) => boole
   if (link || dirname(realpathSync(path)) !== root) {
     throw new Error(`${name} points outside the projects folder, so quail won't delete it. Remove it by hand.`);
   }
-  if (inUse(path)) throw new Error(`A conversation is open in ${name}. Close it, then remove the project.`);
+  if (await inUse(path)) throw new Error(`A conversation is open in ${name}. Close it, then remove the project.`);
   rmSync(path, { recursive: true, force: true });
   return true;
 }

@@ -92,3 +92,26 @@ describe('removeProject', () => {
     expect(existsSync(path)).toBe(true);
   });
 });
+
+describe('a failed clone', () => {
+  it('says why git failed, with no command line and no credentials', async () => {
+    const { cloneFailure, stripUrlCredentials } = await import('../src/workspace');
+    const e = Object.assign(new Error('Command failed: git -c protocol.allow=never clone -- https://x/y.git /p'), {
+      stderr: "fatal: unable to access 'https://tok123@host.example/y.git/': Failed to connect\n",
+    });
+    const message = cloneFailure(e, 'https://host.example/y.git');
+    expect(message).toContain("fatal: unable to access 'https://host.example/y.git/': Failed to connect");
+    expect(message).not.toContain('tok123');
+    expect(message).not.toContain('protocol.allow');
+    const auth = cloneFailure(
+      Object.assign(new Error('x'), {
+        stderr: "remote: Invalid\nfatal: Authentication failed for 'https://h/r.git/'\n",
+      }),
+      'https://h/r.git',
+    );
+    expect(auth).toMatch(/^fatal: Authentication failed.*GITHUB_TOKEN/);
+    expect(cloneFailure(Object.assign(new Error('x'), { killed: true }), 'https://h/r.git')).toMatch(/too long/);
+    expect(cloneFailure(new Error('Command failed: git clone'), 'https://u:p@h/r.git')).not.toContain('u:p');
+    expect(stripUrlCredentials('see https://u:p@h/r and http://h/s')).toBe('see https://h/r and http://h/s');
+  });
+});
