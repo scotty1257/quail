@@ -219,7 +219,11 @@ const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
 export function captureNotice(saved: Pick<Captured, 'replaces'>[]): string {
   const updated = saved.filter((r) => r.replaces).length;
   const added = saved.length - updated;
-  const undo = `/memory undo takes ${saved.length === 1 ? 'it' : 'them'} back.`;
+  // One undo reverses one change, so a capture of several says how to take them all back.
+  const undo =
+    saved.length === 1
+      ? '/memory undo takes it back.'
+      : `/memory undo takes back the last one; run it ${saved.length} times to take them all back.`;
   if (!updated) return `Remembered ${things(added)} about you. ${undo}`;
   if (!added) return `Updated ${things(updated)} I remember about you. ${undo}`;
   return `Remembered ${things(added)} about you and updated ${updated}. ${undo}`;

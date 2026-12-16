@@ -493,6 +493,12 @@ describe('what a capture reports', () => {
     expect(captureNotice(saved)).toBe('Remembered 1 thing about you. /memory undo takes it back.');
   });
 
+  it('says what one undo does when a capture saved several things', () => {
+    expect(captureNotice([{}, {}])).toBe(
+      'Remembered 2 things about you. /memory undo takes back the last one; run it 2 times to take them all back.',
+    );
+  });
+
   it('counts one new memory when the second fact replaces the first', async () => {
     scripted = ['Uses metric units when cooking.', 'Prefers metric units in recipes and cooking.'];
     judge = { match: 1, relation: 'update' };
@@ -518,12 +524,14 @@ describe('what a capture reports', () => {
   it('words the notice for new memories, updated ones and both', () => {
     const added = {};
     const updated = { replaces: 'uid' };
-    expect(captureNotice([added, added])).toBe('Remembered 2 things about you. /memory undo takes them back.');
+    expect(captureNotice([added, added])).toBe(
+      'Remembered 2 things about you. /memory undo takes back the last one; run it 2 times to take them all back.',
+    );
     expect(captureNotice([updated, updated])).toBe(
-      'Updated 2 things I remember about you. /memory undo takes them back.',
+      'Updated 2 things I remember about you. /memory undo takes back the last one; run it 2 times to take them all back.',
     );
     expect(captureNotice([added, updated])).toBe(
-      'Remembered 1 thing about you and updated 1. /memory undo takes them back.',
+      'Remembered 1 thing about you and updated 1. /memory undo takes back the last one; run it 2 times to take them all back.',
     );
   });
 });

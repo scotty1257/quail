@@ -259,7 +259,9 @@ describe('looksSecret', () => {
 
 describe('the notice and the exit review', () => {
   it('says how many and how to undo', () => {
-    expect(capture.captureNotice([{}, {}])).toBe('Remembered 2 things about you. /memory undo takes them back.');
+    expect(capture.captureNotice([{}, {}])).toBe(
+      'Remembered 2 things about you. /memory undo takes back the last one; run it 2 times to take them all back.',
+    );
     expect(capture.captureNotice([{}])).toBe('Remembered 1 thing about you. /memory undo takes it back.');
   });
 
