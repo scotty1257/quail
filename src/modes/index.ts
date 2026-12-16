@@ -531,13 +531,15 @@ export function createSession(o: {
   // Build the code-mode prompt once per session (repo map + git calls are not free).
   // It's built once per session and never changes afterwards, so model servers can cache its tokens.
   // The other modes' prompts (work's included) are cheap to build, and the session freezes the first one it gets.
-  let cached: string | undefined;
+  // Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt (new date, instructions)
+  // once, but within a conversation the text never changes.
+  let cached: { id: string; text: string } | undefined;
   const systemPrompt =
     o.mode === 'code'
       ? (s: Session) => {
-          if (cached) return cached;
+          if (cached && cached.id === s.id) return cached.text;
           const p = prompt(s);
-          if (repoIndexSettled(s.cwd)) cached = p; // don't freeze the regex fallback while the tree-sitter map is still building
+          if (repoIndexSettled(s.cwd)) cached = { id: s.id, text: p }; // don't freeze the regex fallback while the tree-sitter map is still building
           return p;
         }
       : prompt;

@@ -79,3 +79,29 @@ describe('a tool call written as text in a reply that hit the token limit', () =
     expect(sent.find((m) => m.role === 'tool')?.content).toContain('hello');
   });
 });
+
+describe('/clear in code mode after midnight', () => {
+  it("gives the new conversation today's date", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-03-01T12:00:00'));
+      const s = await session();
+      llama.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+      await run(s, 'hello');
+      const { todayString } = await import('../src/clock');
+      const before = todayString();
+      vi.setSystemTime(new Date('2026-03-05T12:00:00'));
+      // Mid-conversation the prompt stays byte-identical; the new date goes in the reminder.
+      await run(s, 'still here');
+      const system = (r: unknown) => (r as { messages: { role: string; content: string }[] }).messages[0].content;
+      expect(system(llama.requests.at(-1))).toBe(system(llama.requests[0]));
+      s.clear();
+      await run(s, 'hello again');
+      const sent = JSON.stringify((llama.requests.at(-1) as { messages: unknown }).messages);
+      expect(sent).not.toContain(before);
+      expect(sent).toContain(todayString());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
