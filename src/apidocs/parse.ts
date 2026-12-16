@@ -185,10 +185,31 @@ export function parseJsonDocs(text: string, source: string): ApiEntry[] {
     });
 }
 
+/**
+ * The text after each heading (levels 1 to 4) that sits outside a fenced code block: a `# comment` in an example is
+ * code, not a new entry. An unclosed fence runs to the end.
+ */
+function splitOnHeadings(md: string): string[] {
+  const sections: string[] = [];
+  let fence = '';
+  for (const line of md.split('\n')) {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (f) {
+      if (!fence) fence = f;
+      else if (f[0] === fence[0] && f.length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(line)) fence = '';
+    } else if (!fence && /^#{1,4}\s+/.test(line)) {
+      sections.push(line.replace(/^#{1,4}\s+/, ''));
+      continue;
+    }
+    if (sections.length) sections[sections.length - 1] += `\n${line}`;
+  }
+  return sections;
+}
+
 /** Entries from Markdown: one per heading, the heading as the signature and the section as the summary. */
 export function parseMarkdownDocs(md: string, source: string): ApiEntry[] {
   const out: ApiEntry[] = [];
-  const sections = md.split(/^#{1,4}\s+/m).slice(1);
+  const sections = splitOnHeadings(md);
   for (const s of sections) {
     const nl = s.indexOf('\n');
     const heading = (nl < 0 ? s : s.slice(0, nl)).trim().replace(/`/g, '');

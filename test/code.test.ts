@@ -303,3 +303,25 @@ describe('check output', () => {
     expect(c).not.toContain('Compiling crate1 ');
   });
 });
+
+describe('parseMarkdownDocs fences', () => {
+  it('ignores headings inside fenced code and still splits on those outside', () => {
+    const md = [
+      '## IModelDoc2.SaveAs3',
+      'Saves the document.',
+      '```python',
+      '# Save next to the original',
+      'doc.SaveAs3(path, 0, 2)',
+      '```',
+      'Returns 0 on success.',
+      '## Other.Thing',
+      '~~~sh',
+      '## not a heading',
+      '~~~',
+    ].join('\n');
+    const entries = parseMarkdownDocs(md, 'notes.md');
+    expect(entries.map((e) => e.key)).toEqual(['IModelDoc2.SaveAs3', 'Other.Thing']);
+    expect(entries[0].summary).toContain('Returns 0 on success.');
+    expect(entries[0].summary).toContain('# Save next to the original');
+  });
+});

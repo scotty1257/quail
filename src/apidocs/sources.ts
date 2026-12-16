@@ -36,13 +36,16 @@ export function docSources(config: Config, cwd: string): string[] {
 /** Doc files above this are skipped: reading one would stall the turn and hold the whole file in memory. */
 const MAX_DOC_BYTES = 50 * 1024 * 1024;
 
+/** Bump when a parser changes what it returns for the same file, so the cache doesn't keep serving the old entries. */
+const PARSER_VERSION = 2;
+
 /** The entries in one doc file, from the on-disk cache while the file's size and mtime are unchanged. */
 export function parseFile(path: string): ApiEntry[] {
   const st = statSync(path);
   if (!st.isFile() || st.size > MAX_DOC_BYTES) return [];
   const cacheDir = join(dataDir(), 'apidocs-cache');
   const cachePath = join(cacheDir, `${createHash('sha1').update(path).digest('hex')}.json`);
-  const stamp = `${st.size}:${st.mtimeMs}`;
+  const stamp = `${PARSER_VERSION}:${st.size}:${st.mtimeMs}`;
   try {
     const c = JSON.parse(readFileSync(cachePath, 'utf8')) as { stamp: string; entries: ApiEntry[] };
     if (c.stamp === stamp) return c.entries;
