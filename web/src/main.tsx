@@ -33,6 +33,7 @@ import { type Handover, HomePage, type StartOptions, startConversation } from '.
 import { MemoryPage } from './views/Memory';
 import { LocalProjectsPage, ProjectsPage } from './views/Projects';
 import { Page } from './views/page';
+import { useRecentMenu } from './views/RecentMenu';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
@@ -124,6 +125,8 @@ function App() {
     () => (openId ? isWorking(conversations.get(openId)) : false),
   );
   const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
+  // Each Recent row's ⋯ menu, the Conversations page's own, with its Delete question and Preview beside the page.
+  const recentMenu = useRecentMenu({ saved, request, onError: setError });
   // The engine says nothing when the saved list changes elsewhere (another tab or device, a conversation saving or
   // being titled), so the list is read again whenever it may have: on reconnecting, on a new page or conversation,
   // and when the open conversation's title changes. A change made through the store reads it again by itself.
@@ -223,12 +226,14 @@ function App() {
       error={error}
       recent={recentItems(savedRows.slice(0, RECENT_LIMIT), openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
+      recentMenu={recentMenu.menu}
       working={working}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
       <Body route={route} open={open} go={go} search={search} />
+      {recentMenu.dialogs}
     </Shell>
   );
 }

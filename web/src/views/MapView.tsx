@@ -1,7 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react';
 import { type MapDisplay, mapsTarget, shortLabel } from '../../../src/interaction/map';
+import { Minus, Plus, Restart } from '../icons';
 import {
   cachedMeasure,
   EDGE,
@@ -520,7 +521,7 @@ export function MapView({
             label="Reset view"
             tooltip="Reset view"
             isDisabled={!canReset(state)}
-            icon={<Icon icon={RotateCcw} />}
+            icon={<Icon icon={Restart} />}
             onClick={() => send({ kind: 'reset' })}
           />
         </div>

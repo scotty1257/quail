@@ -1,10 +1,11 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Paperclip, RotateCw, SquareTerminal, X } from 'lucide-react';
+
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_PORT_MESSAGE, type TerminalBridge } from '../desktop';
 import { setDraft } from '../draft';
+import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
 import {
@@ -171,7 +172,7 @@ export function TerminalPane({
     <section className="terminal-pane" aria-label="Terminal">
       <div className="terminal-bar">
         <span className="terminal-where">
-          <Icon icon={SquareTerminal} />
+          <Icon icon={TerminalIcon} />
           <bdi>{tildePath(cwd, homeOf(cwd))}</bdi>
         </span>
         <span className="terminal-actions">
@@ -181,7 +182,7 @@ export function TerminalPane({
             label="Attach to message (⌘⇧A)"
             tooltip="Attach to message (⌘⇧A while the terminal has focus)"
             isDisabled={!live}
-            icon={<Icon icon={Paperclip} />}
+            icon={<Icon icon={Attachment} />}
             onClick={attach}
           />
           <IconButton
@@ -189,7 +190,7 @@ export function TerminalPane({
             variant="ghost"
             label="Close the terminal"
             tooltip="Close (⌃`)"
-            icon={<Icon icon={X} />}
+            icon={<Icon icon={Xmark} />}
             onClick={onClose}
           />
         </span>
@@ -206,7 +207,7 @@ export function TerminalPane({
             size="sm"
             variant="secondary"
             label="Restart"
-            icon={<Icon icon={RotateCw} />}
+            icon={<Icon icon={Refresh} />}
             onClick={() => setRun((n) => n + 1)}
           />
         </div>

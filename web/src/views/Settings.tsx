@@ -10,11 +10,12 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/desktop/protocol/results';
 import type { DesktopBridge, EngineInfo } from '../desktop';
+import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
 import {
   changesModelList,
@@ -287,7 +288,7 @@ function Section({
   const fold = searching
     ? { isCollapsed: !isOpen, onCollapsedChange: (collapsed: boolean) => onFoldedAt(collapsed ? query : undefined) }
     : remembered;
-  const Chevron = isOpen ? ChevronDown : ChevronRight;
+  const Chevron = isOpen ? NavArrowDown : NavArrowRight;
   return (
     <section id={id} className="settings-section" hidden={isHidden}>
       <Heading level={2}>

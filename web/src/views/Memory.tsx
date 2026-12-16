@@ -9,9 +9,10 @@ import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Download, Ellipsis, type LucideIcon, RefreshCw, Undo2 } from 'lucide-react';
+
 import { type ReactNode, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/desktop/protocol/results';
+import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { NothingYet } from './Nest';
 import {
@@ -281,7 +282,7 @@ export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): 
 }
 
 /** The icon before each of the menu's items. */
-const MENU_ICON: Record<MemoryMenuItem['id'], LucideIcon> = { undo: Undo2, rebuild: RefreshCw, export: Download };
+const MENU_ICON: Record<MemoryMenuItem['id'], AppIcon> = { undo: UndoIcon, rebuild: RefreshDouble, export: Download };
 
 interface MemoryData {
   memories: MemoryRecord[];
@@ -382,7 +383,7 @@ export function MemoryPage({
               variant="ghost"
               label="Memory actions"
               tooltip="Memory actions"
-              icon={<Icon icon={Ellipsis} />}
+              icon={<Icon icon={MoreHoriz} />}
               {...trigger}
             />
           )}

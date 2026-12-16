@@ -1,13 +1,14 @@
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { ChevronRight } from 'lucide-react';
+
 import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
+import { NavArrowRight } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { FlowSpinner } from '../pixel/FlowSpinner';
@@ -309,7 +310,7 @@ function useStatsDisclosure(view: StatsView | undefined): { toggle?: ReactNode; 
         aria-controls={id}
         onClick={() => setOpen((was) => !was)}
       >
-        <ChevronRight className="turn-stats-chevron" aria-hidden />
+        <NavArrowRight className="turn-stats-chevron" aria-hidden />
         <span className="turn-stats-glance">
           <span className="sr-only">Turn stats: </span>
           <StatsParts parts={view.glance} />

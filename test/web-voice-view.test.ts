@@ -17,7 +17,7 @@ describe('the voice controls in the composer', () => {
     expect(without).not.toContain('Talk: speak');
     const withVoice = composer({ voice: true, talk });
     expect(withVoice).toContain('aria-label="Record a message"');
-    expect(withVoice).toContain('lucide-mic');
+    expect(withVoice).toContain('iconoir-microphone');
     expect(withVoice).toContain('aria-label="Talk: speak and hear the answers"');
     // The mic and Talk sit in the row under the box, just before Send, and the mic's news goes to a polite live
     // region.

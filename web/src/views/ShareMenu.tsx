@@ -1,8 +1,9 @@
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Check, ClipboardCopy, FileCode, FileText, type LucideIcon, Share, Share2 } from 'lucide-react';
+
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type AppIcon, Check, Code, Copy as CopyIcon, Page, ShareAndroid, ShareIos } from '../icons';
 import {
   asFile,
   canShareFiles,
@@ -19,11 +20,11 @@ import {
   shareLabel,
 } from '../share';
 
-const ICON: Record<ShareAction, LucideIcon> = {
-  copyMarkdown: ClipboardCopy,
-  downloadMarkdown: FileText,
-  downloadHtml: FileCode,
-  shareSheet: Share2,
+const ICON: Record<ShareAction, AppIcon> = {
+  copyMarkdown: CopyIcon,
+  downloadMarkdown: Page,
+  downloadHtml: Code,
+  shareSheet: ShareAndroid,
 };
 
 /**
@@ -92,7 +93,7 @@ export function ShareMenu({
             label={shareLabel(what, busy)}
             tooltip={shareLabel(what, busy)}
             isDisabled={busy}
-            icon={<Icon icon={copied ? Check : Share} />}
+            icon={<Icon icon={copied ? Check : ShareIos} />}
             {...trigger}
           />
         )}

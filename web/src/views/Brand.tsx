@@ -2,20 +2,21 @@ import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import {
-  BookOpenText,
-  Bug,
-  FileDiff,
-  FileText,
-  Globe,
-  History,
-  type LucideIcon,
-  MessageSquare,
-  Newspaper,
-  SpellCheck,
-  TextSearch,
-} from 'lucide-react';
+
 import type { ReactNode } from 'react';
+import {
+  type AppIcon,
+  Bug,
+  ChatBubble,
+  ClockRotateRight,
+  GitCompare,
+  Globe,
+  Journal,
+  OpenBook,
+  Page,
+  PageSearch,
+  TextBox,
+} from '../icons';
 import { modelName } from '../modelname';
 import { rememberedModels } from '../modelpicker';
 import { HomeBird } from './HomeBird';
@@ -47,23 +48,23 @@ export const WORK_SUGGESTIONS = [
 ];
 
 /** The icon before each suggested prompt, by its text: what the prompt is about, at a glance. */
-const SUGGESTION_ICON: Record<string, LucideIcon> = {
-  'what did we work on last week?': History,
+const SUGGESTION_ICON: Record<string, AppIcon> = {
+  'what did we work on last week?': ClockRotateRight,
   'find the failing test here and fix it': Bug,
   'search the web for … and cite what you find': Globe,
-  'explain how … works in this repo': TextSearch,
-  'review my uncommitted changes': FileDiff,
-  'summarise the documents in this folder': FileText,
-  'proofread … and keep it in my voice': SpellCheck,
-  'research … and write it up with sources': BookOpenText,
+  'explain how … works in this repo': PageSearch,
+  'review my uncommitted changes': GitCompare,
+  'summarise the documents in this folder': Page,
+  'proofread … and keep it in my voice': TextBox,
+  'research … and write it up with sources': OpenBook,
 };
 
 /**
  * The icon that leads a suggested prompt's row or chip, so the prompts read as a set and not as loose lines: its own
  * from the table, and a speech bubble for a prompt the table does not know yet.
  */
-export function suggestionIcon(text: string): LucideIcon {
-  return SUGGESTION_ICON[text] ?? MessageSquare;
+export function suggestionIcon(text: string): AppIcon {
+  return SUGGESTION_ICON[text] ?? ChatBubble;
 }
 
 /** The prompts a mode suggests: code's and work's own, and the general ones for every other mode or none. */
@@ -172,7 +173,7 @@ export function SuggestionChips({
   mode?: string;
 }): ReactNode {
   const chips = [
-    { text: "Today's briefing", Glyph: Newspaper, press: onBriefing },
+    { text: "Today's briefing", Glyph: Journal, press: onBriefing },
     ...suggestionsFor(mode).map((text) => ({ text, Glyph: suggestionIcon(text), press: () => onPick(text) })),
   ];
   return (

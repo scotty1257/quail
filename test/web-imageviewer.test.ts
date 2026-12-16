@@ -60,7 +60,7 @@ describe("the viewer's tools", () => {
     for (const t of TOOLS) {
       expect(named(out, t.name), t.name).toMatch(/aria-pressed="(true|false)"/);
     }
-    for (const icon of ['lucide-hand', 'lucide-highlighter', 'lucide-type', 'lucide-crop']) {
+    for (const icon of ['iconoir-open-select-hand-gesture', 'iconoir-design-pencil', 'iconoir-text', 'iconoir-crop']) {
       expect(out).toContain(icon);
     }
   });

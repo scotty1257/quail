@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
-import { GripVertical } from 'lucide-react';
+
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -49,6 +49,7 @@ import {
   undo,
 } from '../annotate';
 import { base64Bytes, type Encoding, imageRoom, type Picture, scaledNotice, workingSize } from '../attachment';
+import { MoreVert } from '../icons';
 import {
   type Box,
   closeAction,
@@ -78,7 +79,6 @@ import {
   zoomAt,
   zoomLabel,
 } from '../imageview';
-
 import { AnnotateTools, stageKey, type ToolId, ToolOptions, ZoomControls } from './ImageTools';
 
 /** The image as the viewer works on it: drawn once onto a canvas of the working size. */
@@ -926,7 +926,7 @@ export function ViewerPanel({
               onPointerUp={onOverlayUp}
               onPointerCancel={onOverlayUp}
             >
-              <GripVertical aria-hidden="true" />
+              <MoreVert aria-hidden="true" />
             </button>
             <input
               ref={inputRef}

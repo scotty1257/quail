@@ -11,44 +11,46 @@ import {
   useSideNavCollapse,
   useSideNavRenderMode,
 } from '@astryxdesign/core/SideNav';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { type ReactNode, useId, useState } from 'react';
+import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
 import {
   Activity,
+  type AppIcon,
   Brain,
-  ChevronDown,
-  ChevronRight,
+  ChatPlusIn,
+  ClockRotateRight,
   Folder,
-  History,
   Laptop,
   LogOut,
-  type LucideIcon,
-  MessageSquare,
-  MessagesSquare,
+  MoreHoriz,
+  MultiBubble,
+  NavArrowDown,
+  NavArrowRight,
   Settings,
-  SquarePen,
   User,
-} from 'lucide-react';
-import { type ReactNode, useId } from 'react';
-import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
+} from '../icons';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
+import { renameBlurCancels } from '../sessions';
 import { disclosure, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
-import { RisingBanner } from './page';
+import { RisingBanner, saveAndClose, usePending } from './page';
+import { rowMenu } from './Sessions';
 
 /**
- * The pages, with Lucide icons: the set Astryx's neutral theme draws its own icons from, so the strokes match. Each
- * is passed as a component, not an element, so Astryx sizes and colours it as it does its own (and a selected row's
+ * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an element, so Astryx sizes and colours it as it does its own (and a selected row's
  * icon follows the row). Settings and Health are not here: the gear in the sidebar's foot opens them.
  */
-const NAV: [Route['page'], string, LucideIcon][] = [
-  ['home', 'New', SquarePen],
-  ['sessions', 'Conversations', MessagesSquare],
+const NAV: [Route['page'], string, AppIcon][] = [
+  ['home', 'New', ChatPlusIn],
+  ['sessions', 'Conversations', MultiBubble],
   ['projects', 'Projects', Folder],
   ['memory', 'Memory', Brain],
 ];
 
 /** The icons of the gear's pages, in its menu. */
-const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], LucideIcon> = { settings: Settings, health: Activity };
+const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = { settings: Settings, health: Activity };
 
 /**
  * The heading logo's size: 26px where the sidebar has room (the wide sidebar and the phone's drawer), 32px in the
@@ -80,20 +82,162 @@ export function ShellHeading({ title, working = false }: { title?: string; worki
 }
 
 /**
- * One conversation's row under Recent: a small speech bubble in the pages' icon column, then its title on the pages'
- * text line, one line long. The icon is decoration (Astryx hides it from screen readers), so the row is named by its
- * title alone; without one the titles read as loose text under the pages' icons.
+ * What a Recent row's ⋯ menu does: the Conversations page's row menu (rowMenu), carried out from the sidebar. Rename
+ * and pin go through the saved-conversations store; Delete and Preview open the page's own dialogs, which the app
+ * draws (useRecentMenu).
  */
-function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }): ReactNode {
+export interface RecentMenu {
+  /** Renames the conversation; rejects when the engine refuses, so the field stays open with what was typed. */
+  rename: (id: string, title: string) => Promise<void>;
+  /** Pins (true) or unpins (false) the conversation. */
+  pin: (id: string, pinned: boolean) => void;
+  /** Asks the owner, then deletes the conversation. */
+  remove: (item: RecentItem) => void;
+  /** Opens Preview on the conversation. */
+  preview: (item: RecentItem) => void;
+  /** A delete is running: Delete waits for it. */
+  deleting: boolean;
+}
+
+/** The ⋯ button of a conversation's Recent row, found by comparing ids rather than by a selector made of one. */
+function recentMenuButton(id: string): HTMLElement | undefined {
+  const link = [...document.querySelectorAll<HTMLElement>('a.shell-recent-title')].find(
+    (a) => a.getAttribute('data-recent') === id,
+  );
+  return link?.parentElement?.querySelector<HTMLElement>('.shell-recent-more') ?? undefined;
+}
+
+/**
+ * A Recent row's new title, typed in place of the row: Enter saves, Esc or going elsewhere cancels, as a row's Rename
+ * does on the Conversations page. Closed with Enter or Esc, the focus goes back to the row's ⋯.
+ */
+function RecentRename({
+  item,
+  rename,
+  onClose,
+}: {
+  item: RecentItem;
+  rename: RecentMenu['rename'];
+  onClose: () => void;
+}): ReactNode {
+  const [title, setTitle] = useState(item.title);
+  const [saving, runSave] = usePending();
+  const close = (refocus: boolean) => {
+    onClose();
+    // The row is drawn again after this, with its ⋯; the focus goes there once it is.
+    if (refocus) requestAnimationFrame(() => recentMenuButton(item.id)?.focus());
+  };
+  const save = () => {
+    if (!title.trim() || saving) return;
+    // A failure is on the page's error line already; the field stays open with the title.
+    saveAndClose(
+      runSave,
+      () => rename(item.id, title.trim()),
+      () => close(true),
+    ).catch(() => {});
+  };
+  return (
+    <form
+      className="shell-recent-rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+      onBlur={(e) => {
+        const leftFor = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+        const cancels = renameBlurCancels({
+          saving,
+          stayedInside: leftFor !== null && e.currentTarget.contains(leftFor),
+          pageHasFocus: document.hasFocus(),
+        });
+        if (cancels) close(false);
+      }}
+    >
+      <TextInput
+        label={`New title for ${item.title}`}
+        isLabelHidden
+        size="sm"
+        value={title}
+        onChange={setTitle}
+        isReadOnly={saving}
+        hasAutoFocus
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          // Esc is the field's own here: it closes neither the phone's drawer nor a dialog.
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        }}
+      />
+    </form>
+  );
+}
+
+/**
+ * One conversation's row under Recent: its title, one line long, from where the day labels start, then its ⋯ menu,
+ * the Conversations page's own. A conversation not saved yet (just started) has no menu: there is nothing to rename,
+ * pin or delete until it is.
+ */
+function RecentRow({ item, currentId, menu }: { item: RecentItem; currentId?: string; menu?: RecentMenu }): ReactNode {
+  const [renaming, setRenaming] = useState(false);
+  if (renaming && menu) return <RecentRename item={item} rename={menu.rename} onClose={() => setRenaming(false)} />;
+  const saved = item.updated !== undefined;
   return (
     <SideNavItem
       label={item.title}
-      icon={MessageSquare}
       href={routePath({ page: 'conversation', id: item.id })}
       isSelected={item.id === currentId}
       className="shell-recent-title"
+      data-recent={item.id}
+      actions={menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => setRenaming(true)} /> : undefined}
     />
   );
+}
+
+/**
+ * A Recent row's ⋯: a quiet icon button, shown while the row is pointed at or has the keyboard (app.css), opening the
+ * row menu the Conversations page has.
+ */
+function RecentRowMenu({
+  item,
+  menu,
+  onRename,
+}: {
+  item: RecentItem;
+  menu: RecentMenu;
+  onRename: () => void;
+}): ReactNode {
+  return (
+    <DropdownMenu
+      placement="below"
+      alignment="end"
+      items={rowMenu(item, {
+        pinned: item.pinned === true,
+        deleting: menu.deleting,
+        onRename,
+        onInspect: menu.preview,
+        onDelete: menu.remove,
+        onPin: (c, pinned) => menu.pin(c.id, pinned),
+      })}
+      renderTrigger={(trigger) => (
+        <IconButton
+          className="shell-recent-more"
+          variant="ghost"
+          size="sm"
+          label={`More for ${item.title}`}
+          icon={<Icon icon={MoreHoriz} />}
+          {...trigger}
+        />
+      )}
+    />
+  );
+}
+
+/** Recent's conversations, the id of the open one among them, and what their ⋯ menus do. */
+interface RecentProps {
+  recent: RecentItem[];
+  currentId?: string;
+  menu?: RecentMenu;
 }
 
 /**
@@ -106,13 +250,13 @@ function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }
  * open conversation's own row stays under it, so the page you are on is never out of sight; nothing else stands in.
  * When that conversation is from another day than the label's, its own day label stands over it, as plain text.
  */
-function RecentSection({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
+function RecentSection({ recent, currentId, menu }: RecentProps): ReactNode {
   const list = useCollapsible('recent');
   const listId = useId();
   const groups = recentGroups(recent, Date.now());
   const open = list.isCollapsed ? recent.find((c) => c.id === currentId) : undefined;
   const openDay = open && foldedDayLabel(groups, open.id);
-  const Chevron = list.isCollapsed ? ChevronRight : ChevronDown;
+  const Chevron = list.isCollapsed ? NavArrowRight : NavArrowDown;
   return (
     <div className="shell-recent">
       <button type="button" className="shell-recent-label" {...disclosure(list, listId)}>
@@ -130,13 +274,13 @@ function RecentSection({ recent, currentId }: { recent: RecentItem[]; currentId?
               className="shell-recent-group"
             >
               {group.items.map((c) => (
-                <RecentRow key={c.id} item={c} currentId={currentId} />
+                <RecentRow key={c.id} item={c} currentId={currentId} menu={menu} />
               ))}
             </SideNavSection>
           ))}
       </div>
       {openDay && <p className="shell-recent-day">{openDay}</p>}
-      {open && <RecentRow item={open} currentId={currentId} />}
+      {open && <RecentRow item={open} currentId={currentId} menu={menu} />}
     </div>
   );
 }
@@ -146,12 +290,12 @@ function RecentSection({ recent, currentId }: { recent: RecentItem[]; currentId?
  * open conversation's row is out of sight there, so Recent stands in for it as the current page, to the eye and to a
  * screen reader.
  */
-function RecentRail({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
+function RecentRail({ recent, currentId }: RecentProps): ReactNode {
   const standsIn = recent.some((c) => c.id === currentId);
   return (
     <SideNavItem
       label="Recent"
-      icon={History}
+      icon={ClockRotateRight}
       className="shell-recent"
       isSelected={standsIn}
       // Astryx sets aria-current for a selected row only outside the rail; the rail's flyout button needs it too.
@@ -174,7 +318,7 @@ function RecentRail({ recent, currentId }: { recent: RecentItem[]; currentId?: s
  * the page buttons. The rail state is read from the nav, not storage: the phone's drawer never shows the rail,
  * whatever the wide window chose.
  */
-function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode {
+function Recent(props: RecentProps): ReactNode {
   const isRail = useSideNavCollapse().isCollapsed;
   return (
     <>
@@ -185,7 +329,7 @@ function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode 
 }
 
 /** The icons an avatar shows when the account has no name to take an initial from. */
-const AVATAR_ICON: Record<'user' | 'laptop', LucideIcon> = { user: User, laptop: Laptop };
+const AVATAR_ICON: Record<'user' | 'laptop', AppIcon> = { user: User, laptop: Laptop };
 
 /** The avatar: a circle with the account's initial or its icon. The name beside it, or the row's label, says who. */
 function Avatar({ mark }: { mark: AvatarMark }): ReactNode {
@@ -303,6 +447,7 @@ export function Shell({
   error,
   recent,
   currentId,
+  recentMenu,
   title,
   working = false,
   client = 'browser',
@@ -319,6 +464,8 @@ export function Shell({
   /** The conversations listed under the pages, and the id of the open one among them. */
   recent?: RecentItem[];
   currentId?: string;
+  /** What a Recent row's ⋯ menu does; without it the rows have no menu. */
+  recentMenu?: RecentMenu;
   /** The open conversation's title, shown in the top bar on a phone. */
   title?: string;
   /** The open conversation is busy: the heading logo's topknot nods. */
@@ -343,7 +490,7 @@ export function Shell({
           />
         ))}
       </SideNavSection>
-      {recent && recent.length > 0 && <Recent recent={recent} currentId={currentId} />}
+      {recent && recent.length > 0 && <Recent recent={recent} currentId={currentId} menu={recentMenu} />}
     </SideNav>
   );
   const banners =

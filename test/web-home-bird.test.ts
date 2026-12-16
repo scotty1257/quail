@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MessageSquare } from 'lucide-react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { CHIRPS } from '../web/src/chirp';
+import { ChatBubble } from '../web/src/icons';
 import {
   CODE_SUGGESTIONS,
   SUGGESTIONS,
@@ -109,8 +109,8 @@ describe("the suggested prompts' icons", () => {
     // Different prompts read as different rows: each mode's prompts have an icon each.
     for (const list of lists) expect(new Set(list.map(suggestionIcon)).size).toBe(list.length);
     // A prompt written later still gets one: the plain speech bubble, which none of the built-in prompts falls to.
-    expect(suggestionIcon('something new')).toBe(MessageSquare);
-    for (const text of lists.flat()) expect(suggestionIcon(text), text).not.toBe(MessageSquare);
+    expect(suggestionIcon('something new')).toBe(ChatBubble);
+    for (const text of lists.flat()) expect(suggestionIcon(text), text).not.toBe(ChatBubble);
   });
 
   it('draws one muted icon before each row, hidden from readers, so the row is still named by its words', () => {

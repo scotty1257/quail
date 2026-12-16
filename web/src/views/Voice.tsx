@@ -1,8 +1,9 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { AudioLines, Mic } from 'lucide-react';
+
 import type { ReactNode } from 'react';
+import { Microphone, Voice } from '../icons';
 import type { TalkPhase } from '../voice/talk';
 import type { DictationPhase } from '../voice/useDictation';
 import { Bird } from './Bird';
@@ -85,7 +86,7 @@ export function MicButton({
     <IconButton
       variant="ghost"
       label="Record a message"
-      icon={<Icon icon={Mic} />}
+      icon={<Icon icon={Microphone} />}
       className="mic-button"
       isDisabled={disabled}
       onClick={onToggle}
@@ -99,7 +100,7 @@ export function TalkButton({ on, onToggle }: { on: boolean; onToggle: () => void
     <IconButton
       variant="ghost"
       label={on ? 'Turn Talk off' : 'Talk: speak and hear the answers'}
-      icon={<Icon icon={AudioLines} />}
+      icon={<Icon icon={Voice} />}
       className={on ? 'talk-button talk-on' : 'talk-button'}
       aria-pressed={on}
       onClick={onToggle}

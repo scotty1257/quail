@@ -10,7 +10,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
-import { Ellipsis, Eye, MessageSquare, Pencil, Pin, PinOff, Search, SquarePen, Trash2, X } from 'lucide-react';
+
 import {
   Fragment,
   memo,
@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { ChatBubble, ChatPlusIn, EditPencil, Eye, MoreHoriz, Pin, PinSlash, Search, Trash, Xmark } from '../icons';
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
   allModes,
@@ -293,7 +294,7 @@ export function SelectionBar({
         variant={selected > 0 ? 'destructive' : 'ghost'}
         className="session-delete"
         size="sm"
-        icon={<Icon icon={Trash2} />}
+        icon={<Icon icon={Trash} />}
         label="Delete selected"
         isDisabled={selected === 0 || deleting !== undefined}
         onClick={onDelete}
@@ -308,35 +309,37 @@ export function SelectionBar({
  * A row's ⋯ menu: Rename, Pin to top (Unpin on a pinned one), Continue conversation, Preview, then Delete, last,
  * after a rule and in the error colour, away from the rows pressed every day. Delete asks the page, which asks the
  * owner first; it waits while a delete runs, so its question is never one whose Delete does nothing. A new row action
- * goes in this list.
+ * goes in this list. The sidebar's Recent rows open the same menu, so it takes any row that has an id.
  */
-export function rowMenu(
-  session: ShownSession,
+export function rowMenu<S extends { id: string }>(
+  session: S,
   o: {
+    /** The conversation is pinned: the menu offers Unpin. */
+    pinned: boolean;
     deleting: boolean;
     onRename: () => void;
-    onInspect: (session: ShownSession) => void;
-    onDelete: (session: ShownSession) => void;
+    onInspect: (session: S) => void;
+    onDelete: (session: S) => void;
     /** Pin (true) or unpin (false) the conversation. */
-    onPin: (session: ShownSession, pinned: boolean) => void;
+    onPin: (session: S, pinned: boolean) => void;
   },
 ): DropdownMenuOption[] {
-  const pinned = session.pinnedAt !== undefined;
+  const { pinned } = o;
   return [
-    { id: 'rename', label: 'Rename', icon: Pencil, onClick: o.onRename },
+    { id: 'rename', label: 'Rename', icon: EditPencil, onClick: o.onRename },
     {
       id: 'pin',
       label: pinned ? 'Unpin' : 'Pin to top',
-      icon: pinned ? PinOff : Pin,
+      icon: pinned ? PinSlash : Pin,
       onClick: () => o.onPin(session, !pinned),
     },
-    { id: 'continue', label: 'Continue conversation', icon: MessageSquare, href: `/c/${session.id}` },
+    { id: 'continue', label: 'Continue conversation', icon: ChatBubble, href: `/c/${session.id}` },
     { id: 'inspect', label: 'Preview', icon: Eye, onClick: () => o.onInspect(session) },
     { type: 'divider' },
     {
       id: 'delete',
       label: 'Delete',
-      icon: Trash2,
+      icon: Trash,
       variant: 'destructive',
       isDisabled: o.deleting,
       onClick: () => o.onDelete(session),
@@ -541,6 +544,7 @@ export const SessionItem = memo(function SessionItem({
           placement="below"
           alignment="end"
           items={rowMenu(session, {
+            pinned: session.pinnedAt !== undefined,
             deleting,
             onRename: () => {
               setTitle(session.title ?? '');
@@ -557,7 +561,7 @@ export const SessionItem = memo(function SessionItem({
               variant="ghost"
               size="sm"
               label={`More for ${name}`}
-              icon={<Icon icon={Ellipsis} />}
+              icon={<Icon icon={MoreHoriz} />}
               {...trigger}
             />
           )}
@@ -750,7 +754,8 @@ export function SessionInspect({
   onClose,
 }: {
   request: Request;
-  session: ShownSession | undefined;
+  /** The conversation to show; the sidebar's Recent passes its own row, which has only these. */
+  session: Pick<SessionRow, 'id' | 'title'> | undefined;
   onClose: () => void;
 }) {
   const onOpenChange = (isOpen: boolean) => {
@@ -804,7 +809,7 @@ export function SessionPeek({
           </h2>
           <p className="session-peek-sub">Preview</p>
         </div>
-        <IconButton variant="ghost" size="sm" label="Close Preview" icon={<Icon icon={X} />} onClick={onClose} />
+        <IconButton variant="ghost" size="sm" label="Close Preview" icon={<Icon icon={Xmark} />} onClick={onClose} />
       </header>
       <SessionGlancePanel key={session.id} request={request} sessionId={session.id} />
       <p className="session-peek-keys">↑ ↓ to move, Esc to close</p>
@@ -1115,7 +1120,7 @@ export function SessionsPage({
         title="Conversations"
         count={state === 'list' ? countLine({ shown: shown.length, total: pool.length, newest }) : undefined}
         // The sidebar's New, with its icon: the page about conversations can start one.
-        actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={SquarePen} />} />}
+        actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={ChatPlusIn} />} />}
       >
         {state !== 'empty' && (
           <SessionFilters

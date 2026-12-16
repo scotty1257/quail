@@ -529,7 +529,7 @@ describe('the memory page', () => {
     expect(actions.match(/<button\b/g)).toHaveLength(1);
     expect(actions).toMatch(/<button[^>]*aria-haspopup="menu"/);
     expect(actions).toContain('aria-label="Memory actions"');
-    expect(actions).toContain('lucide-ellipsis');
+    expect(actions).toContain('iconoir-more-horiz');
     for (const gone of ['Undo last change', 'Rebuild profile', 'Export']) expect(page).not.toContain(gone);
   });
 

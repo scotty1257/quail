@@ -14,8 +14,8 @@ const WEB = join(ROOT, 'web', 'src');
 
 /**
  * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
- * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Lucide, the icon set
- * that theme draws its own icons from, for the sidebar's icons; three draws the 3D viewer's part with WebGL;
+ * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Iconoir for the app's
+ * own icons (web/src/icons.ts); three draws the 3D viewer's part with WebGL;
  * ghostty-web (and its WASM) is the Quail app's terminal emulator, imported by web/src/terminal/emulator.ts alone.
  */
 const PACKAGES = new Set([
@@ -26,7 +26,7 @@ const PACKAGES = new Set([
   'react/jsx-runtime',
   'zod',
   'marked',
-  'lucide-react',
+  'iconoir-react',
   'ghostty-web',
   'ghostty-web/ghostty-vt.wasm',
 ]);

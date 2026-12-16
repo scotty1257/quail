@@ -1,0 +1,134 @@
+import {
+  Activity as ActivityGlyph,
+  Attachment as AttachmentGlyph,
+  Brain as BrainGlyph,
+  Bug as BugGlyph,
+  ChatBubble as ChatBubbleGlyph,
+  ChatPlusIn as ChatPlusInGlyph,
+  Check as CheckGlyph,
+  ClockRotateRight as ClockRotateRightGlyph,
+  Code as CodeGlyph,
+  Copy as CopyGlyph,
+  Crop as CropGlyph,
+  DesignPencil as DesignPencilGlyph,
+  Download as DownloadGlyph,
+  EditPencil as EditPencilGlyph,
+  Eye as EyeGlyph,
+  Folder as FolderGlyph,
+  GitCompare as GitCompareGlyph,
+  Globe as GlobeGlyph,
+  Journal as JournalGlyph,
+  Laptop as LaptopGlyph,
+  LogOut as LogOutGlyph,
+  Microphone as MicrophoneGlyph,
+  Minus as MinusGlyph,
+  MoreHoriz as MoreHorizGlyph,
+  MoreVert as MoreVertGlyph,
+  MultiBubble as MultiBubbleGlyph,
+  NavArrowDown as NavArrowDownGlyph,
+  NavArrowRight as NavArrowRightGlyph,
+  OpenBook as OpenBookGlyph,
+  OpenSelectHandGesture as OpenSelectHandGestureGlyph,
+  Page as PageGlyph,
+  PageSearch as PageSearchGlyph,
+  Pin as PinGlyph,
+  PinSlash as PinSlashGlyph,
+  Plus as PlusGlyph,
+  Redo as RedoGlyph,
+  RefreshDouble as RefreshDoubleGlyph,
+  Refresh as RefreshGlyph,
+  Restart as RestartGlyph,
+  Search as SearchGlyph,
+  Settings as SettingsGlyph,
+  ShareAndroid as ShareAndroidGlyph,
+  ShareIos as ShareIosGlyph,
+  Terminal as TerminalGlyph,
+  TextBox as TextBoxGlyph,
+  Text as TextGlyph,
+  Trash as TrashGlyph,
+  Undo as UndoGlyph,
+  User as UserGlyph,
+  Voice as VoiceGlyph,
+  Xmark as XmarkGlyph,
+  ZoomIn as ZoomInGlyph,
+  ZoomOut as ZoomOutGlyph,
+} from 'iconoir-react';
+import { type ComponentType, createElement, type SVGProps } from 'react';
+
+/** An icon as Astryx's Icon, its menus and its SideNav take one: a component drawing an SVG. */
+export type AppIcon = ComponentType<SVGProps<SVGSVGElement>>;
+
+/**
+ * One Iconoir icon as the app draws it. Iconoir's components carry no class, so each gets `iconoir-<name>`, which a
+ * stylesheet rule or a test can find it by. Iconoir sizes itself 1.5em; an icon drawn bare, outside Astryx's Icon
+ * (which sizes it through its own class), is 24px instead, the size the stylesheet was written for.
+ */
+function iconoir(Glyph: AppIcon, name: string): AppIcon {
+  const mark = `iconoir-${name}`;
+  function AppGlyph({ className, ...props }: SVGProps<SVGSVGElement>) {
+    return createElement(Glyph, {
+      width: 24,
+      height: 24,
+      className: className ? `${mark} ${className}` : mark,
+      ...props,
+    });
+  }
+  AppGlyph.displayName = `Iconoir(${name})`;
+  return AppGlyph;
+}
+
+// The app's icons, from Iconoir (https://iconoir.com), named as Iconoir names them. A new icon is added here, not
+// imported from iconoir-react in a view, so every icon carries its class.
+export const Activity = iconoir(ActivityGlyph, 'activity');
+export const Attachment = iconoir(AttachmentGlyph, 'attachment');
+export const Brain = iconoir(BrainGlyph, 'brain');
+export const Bug = iconoir(BugGlyph, 'bug');
+export const ChatBubble = iconoir(ChatBubbleGlyph, 'chat-bubble');
+export const ChatPlusIn = iconoir(ChatPlusInGlyph, 'chat-plus-in');
+export const Check = iconoir(CheckGlyph, 'check');
+export const ClockRotateRight = iconoir(ClockRotateRightGlyph, 'clock-rotate-right');
+export const Code = iconoir(CodeGlyph, 'code');
+export const Copy = iconoir(CopyGlyph, 'copy');
+export const Crop = iconoir(CropGlyph, 'crop');
+export const DesignPencil = iconoir(DesignPencilGlyph, 'design-pencil');
+export const Download = iconoir(DownloadGlyph, 'download');
+export const EditPencil = iconoir(EditPencilGlyph, 'edit-pencil');
+export const Eye = iconoir(EyeGlyph, 'eye');
+export const Folder = iconoir(FolderGlyph, 'folder');
+export const GitCompare = iconoir(GitCompareGlyph, 'git-compare');
+export const Globe = iconoir(GlobeGlyph, 'globe');
+export const Journal = iconoir(JournalGlyph, 'journal');
+export const Laptop = iconoir(LaptopGlyph, 'laptop');
+export const LogOut = iconoir(LogOutGlyph, 'log-out');
+export const Microphone = iconoir(MicrophoneGlyph, 'microphone');
+export const Minus = iconoir(MinusGlyph, 'minus');
+export const MoreHoriz = iconoir(MoreHorizGlyph, 'more-horiz');
+export const MoreVert = iconoir(MoreVertGlyph, 'more-vert');
+export const MultiBubble = iconoir(MultiBubbleGlyph, 'multi-bubble');
+export const NavArrowDown = iconoir(NavArrowDownGlyph, 'nav-arrow-down');
+export const NavArrowRight = iconoir(NavArrowRightGlyph, 'nav-arrow-right');
+export const OpenBook = iconoir(OpenBookGlyph, 'open-book');
+export const OpenSelectHandGesture = iconoir(OpenSelectHandGestureGlyph, 'open-select-hand-gesture');
+export const Page = iconoir(PageGlyph, 'page');
+export const PageSearch = iconoir(PageSearchGlyph, 'page-search');
+export const Pin = iconoir(PinGlyph, 'pin');
+export const PinSlash = iconoir(PinSlashGlyph, 'pin-slash');
+export const Plus = iconoir(PlusGlyph, 'plus');
+export const Redo = iconoir(RedoGlyph, 'redo');
+export const Refresh = iconoir(RefreshGlyph, 'refresh');
+export const RefreshDouble = iconoir(RefreshDoubleGlyph, 'refresh-double');
+export const Restart = iconoir(RestartGlyph, 'restart');
+export const Search = iconoir(SearchGlyph, 'search');
+export const Settings = iconoir(SettingsGlyph, 'settings');
+export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
+export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
+export const Terminal = iconoir(TerminalGlyph, 'terminal');
+export const Text = iconoir(TextGlyph, 'text');
+export const TextBox = iconoir(TextBoxGlyph, 'text-box');
+export const Trash = iconoir(TrashGlyph, 'trash');
+export const Undo = iconoir(UndoGlyph, 'undo');
+export const User = iconoir(UserGlyph, 'user');
+export const Voice = iconoir(VoiceGlyph, 'voice');
+export const Xmark = iconoir(XmarkGlyph, 'xmark');
+export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');
+export const ZoomOut = iconoir(ZoomOutGlyph, 'zoom-out');

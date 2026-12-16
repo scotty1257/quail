@@ -9,7 +9,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
-import { Crop, Hand, Highlighter, Redo2, RotateCcw, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+
 import { type ComponentType, memo, type ReactNode, type SVGProps } from 'react';
 import {
   HIGHLIGHT_INKS,
@@ -20,6 +20,17 @@ import {
   TEXT_INKS,
   TEXT_SIZES,
 } from '../annotate';
+import {
+  Crop,
+  DesignPencil,
+  OpenSelectHandGesture,
+  Redo as RedoIcon,
+  Restart,
+  Text as TextIcon,
+  Undo as UndoIcon,
+  ZoomIn,
+  ZoomOut,
+} from '../icons';
 import { ZOOM_STEP } from '../imageview';
 
 /** What the pointer does on the image: move it, or make one kind of mark. */
@@ -62,20 +73,20 @@ export const TOOLS: {
   {
     id: 'move',
     name: 'Move',
-    icon: Hand as ComponentType<SVGProps<SVGSVGElement>>,
+    icon: OpenSelectHandGesture as ComponentType<SVGProps<SVGSVGElement>>,
     hint: 'Drag to move the image when it is zoomed in. Pinch, or hold Ctrl or ⌘ and scroll, to zoom.',
     touchHint: 'Drag to move the image when it is zoomed in. Pinch to zoom.',
   },
   {
     id: 'highlight',
     name: 'Highlight',
-    icon: Highlighter as ComponentType<SVGProps<SVGSVGElement>>,
+    icon: DesignPencil as ComponentType<SVGProps<SVGSVGElement>>,
     hint: 'Drag over the image to highlight.',
   },
   {
     id: 'text',
     name: 'Text',
-    icon: Type as ComponentType<SVGProps<SVGSVGElement>>,
+    icon: TextIcon as ComponentType<SVGProps<SVGSVGElement>>,
     hint: 'Press where the text goes, type, then press Enter.',
   },
   {
@@ -134,14 +145,14 @@ export const AnnotateTools = memo(function AnnotateTools({
           <IconButton
             variant="ghost"
             label="Undo"
-            icon={<Icon icon={Undo2} />}
+            icon={<Icon icon={UndoIcon} />}
             isDisabled={!undoable}
             onClick={onUndo}
           />
           <IconButton
             variant="ghost"
             label="Redo"
-            icon={<Icon icon={Redo2} />}
+            icon={<Icon icon={RedoIcon} />}
             isDisabled={!redoable}
             onClick={onRedo}
           />
@@ -149,7 +160,7 @@ export const AnnotateTools = memo(function AnnotateTools({
             variant="ghost"
             label="Reset"
             tooltip="Remove every mark"
-            icon={<Icon icon={RotateCcw} />}
+            icon={<Icon icon={Restart} />}
             isDisabled={!canReset}
             onClick={onReset}
           />

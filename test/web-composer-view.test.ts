@@ -25,7 +25,7 @@ describe("the composer's attach button", () => {
     const row = html.match(/<div class="composer-row">[\s\S]*?<\/textarea>/)?.[0] ?? '';
     expect(row).not.toContain('Attach an image');
     const under = html.slice(html.indexOf('</textarea>'));
-    expect(under).toContain('lucide-plus');
+    expect(under).toContain('iconoir-plus');
     expect(under.indexOf('aria-label="Attach an image"')).toBeGreaterThan(-1);
     expect(under.indexOf('aria-label="Attach an image"')).toBeLessThan(under.indexOf('class="test-footer"'));
   });
@@ -67,7 +67,7 @@ describe("the composer's attached images", () => {
     // Removing is its own button after the thumbnail, never a button inside it.
     const first = html.slice(html.indexOf('<li'), html.indexOf('</li>'));
     expect(first.indexOf('</button>')).toBeLessThan(first.indexOf('class="attachment-remove"'));
-    expect(first).toContain('lucide-x');
+    expect(first).toContain('iconoir-xmark');
   });
 
   it('names both buttons after the file, with its name escaped', () => {

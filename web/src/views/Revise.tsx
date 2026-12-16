@@ -1,10 +1,11 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Pencil, RotateCcw, Trash2 } from 'lucide-react';
+
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { ComposerController } from '../composing';
 import type { Connection } from '../connection';
+import { EditPencil, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
   editingLine,
@@ -24,7 +25,7 @@ import { resendingSent, sentImages } from '../sent';
 import { focusOnMount, type MessageAction } from './MessageActions';
 import type { MessageBlock } from './Transcript';
 
-const ICONS: Record<Revision, typeof Pencil> = { edit: Pencil, retry: RotateCcw, delete: Trash2 };
+const ICONS: Record<Revision, typeof EditPencil> = { edit: EditPencil, retry: Restart, delete: Trash };
 
 /**
  * The revision buttons for a message's row, each pressing `act` with its offer. `refocus` names the message whose
@@ -90,7 +91,7 @@ export function EditingBar({ onCancel, images = 0 }: { onCancel: () => void; ima
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
-        <Icon icon={Pencil} />
+        <Icon icon={EditPencil} />
       </span>
       <span className="editing-bar-text">{editingLine(images)}</span>
       <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>

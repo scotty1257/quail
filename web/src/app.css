@@ -507,16 +507,29 @@ button.shell-recent {
 }
 
 /*
- * A conversation's row is one of Astryx's own, like a page's, so its speech bubble stands in the pages' icon column
- * and its title on their text line; without the icon the titles read as loose text under the pages. The bubble is
- * quieter than a page's icon, since eight of them repeat, and the open conversation's follows its row.
+ * A conversation's row is one of Astryx's own, like a page's, with no icon: its title starts where the day labels do.
+ * Its ⋯ (the Conversations page's row menu) shows only while the row is pointed at or has the keyboard, or while its
+ * menu is open, as a row's ⋯ does on that page; a touch screen has no hover to find it with, so there it always shows.
  */
-.shell-recent-title svg {
-  color: var(--color-text-secondary);
+.shell-recent-more {
+  transition: opacity var(--duration-fast);
 }
 
-.shell-recent-title[aria-current="page"] svg {
-  color: inherit;
+@media (hover: hover) {
+  div:has(> a.shell-recent-title):not(:hover, :has(:focus-visible)) .shell-recent-more:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-recent-more {
+    transition: none;
+  }
+}
+
+/* A row being renamed: its field stands where the row was, inside the rows' own inline padding. */
+.shell-recent-rename {
+  padding-inline: var(--spacing-1);
 }
 
 /*
@@ -4916,7 +4929,7 @@ button.row-title:disabled {
   background-color: var(--color-background-gray);
 }
 
-.attachment-remove .lucide {
+.attachment-remove svg {
   inline-size: var(--spacing-3);
   block-size: var(--spacing-3);
 }
@@ -5212,7 +5225,7 @@ button.row-title:disabled {
   touch-action: none;
 }
 
-.viewer-grip .lucide {
+.viewer-grip svg {
   inline-size: var(--spacing-4);
   block-size: var(--spacing-4);
 }

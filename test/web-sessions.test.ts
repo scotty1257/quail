@@ -1184,7 +1184,7 @@ describe('the search box', () => {
     const out = filters();
     // The label is there for a screen reader and hidden from sight: Astryx draws a visible one with a span inside.
     expect(out).toMatch(/<label for="[^"]+"[^>]*>Search conversations<\/label>/);
-    expect(out).toMatch(/<svg[^>]*lucide-search[^>]*>.*?<\/svg><input[^>]*type="search"/s);
+    expect(out).toMatch(/<svg[^>]*iconoir-search[^>]*>.*?<\/svg><input[^>]*type="search"/s);
     expect(out).toMatch(/<input[^>]*placeholder="Search titles and messages"/);
   });
 
@@ -1356,7 +1356,7 @@ describe('a row', () => {
   describe('its ⋯ menu', () => {
     const session = row('s1', { title: 'Fix the parser' });
     const menu = (deleting = false, onDelete = (_: ShownSession) => {}) =>
-      rowMenu(session, { deleting, onRename() {}, onInspect() {}, onDelete, onPin() {} });
+      rowMenu(session, { pinned: false, deleting, onRename() {}, onInspect() {}, onDelete, onPin() {} });
     const shape = (items: ReturnType<typeof menu>) =>
       items.map((i) => ('type' in i ? i.type : `${i.id}:${typeof i.label === 'string' ? i.label : ''}`));
 
@@ -1377,7 +1377,8 @@ describe('a row', () => {
       const asked: [string, boolean][] = [];
       const onPin = (s: ShownSession, pinned: boolean) => asked.push([s.id, pinned]);
       const pin = (s: ShownSession) => {
-        const item = rowMenu(s, { deleting: false, onRename() {}, onInspect() {}, onDelete() {}, onPin }).find(
+        const pinned = s.pinnedAt !== undefined;
+        const item = rowMenu(s, { pinned, deleting: false, onRename() {}, onInspect() {}, onDelete() {}, onPin }).find(
           (i) => !('type' in i) && i.id === 'pin',
         );
         if (!item || 'type' in item) throw new Error('no Pin row');

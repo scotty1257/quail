@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar } from '../web/src/sidebar';
 import { viewportHeight } from '../web/src/viewport';
-import { Shell, ShellFoot, ShellHeading } from '../web/src/views/Shell';
+import { type RecentMenu, Shell, ShellFoot, ShellHeading } from '../web/src/views/Shell';
 
 const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
   renderToStaticMarkup(
@@ -240,7 +240,7 @@ describe('the app shell', () => {
       expect(headers).toEqual([headerClass(true), headerClass(false), headerClass(false)]);
     });
 
-    it('lists the conversations under date labels, each led by one small icon that is not part of its name', () => {
+    it('lists the conversations under date labels, each its title alone, with no icon before it', () => {
       const list = recentList(render(conversation)) ?? '';
       // Each date group is one of Astryx's sections, named by its label, which is plain text, not a link.
       const groups = [...list.matchAll(/role="group" aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
@@ -250,10 +250,7 @@ describe('the app shell', () => {
       const titles = navItems(list);
       expect(titles.map((t) => t.href)).toEqual(['/c/a', '/c/b', '/c/c']);
       for (const title of titles) {
-        // One speech bubble, hidden from readers, before the title: the row is still named by its title alone.
-        expect(title.inner.match(/<svg\b/g)).toHaveLength(1);
-        expect(title.inner).toMatch(/<svg[^>]*\blucide-message-square\b[^>]*aria-hidden="true"/);
-        expect(title.inner.indexOf('<svg')).toBeLessThan(title.inner.search(/>[^<]+</));
+        expect(title.inner).not.toContain('<svg');
         expect(title.tag).not.toContain('aria-label');
         expect(title.tag).toMatch(/class="astryx-side-nav-item[^"]*\bshell-recent-title\b/);
       }
@@ -266,6 +263,39 @@ describe('the app shell', () => {
       // Text order follows the groups: Today's title comes before the next label.
       expect(list.indexOf('Alpha')).toBeLessThan(list.indexOf('Last 7 days'));
       expect(list.indexOf('Beta')).toBeLessThan(list.indexOf('Older'));
+    });
+
+    describe("a row's ⋯ menu", () => {
+      const menu: RecentMenu = { rename: async () => {}, pin() {}, remove() {}, preview() {}, deleting: false };
+      /** The ⋯ buttons in Recent's list, by the name each gives. */
+      const moreButtons = (html: string) =>
+        [...(recentList(html) ?? '').matchAll(/<button\b[^>]*\bshell-recent-more\b[^>]*>/g)].map(
+          (m) => m[0].match(/aria-label="([^"]*)"/)?.[1],
+        );
+
+      it('follows each saved conversation, named for it, as the Conversations page has one', () => {
+        const html = render({ ...conversation, recentMenu: menu });
+        expect(moreButtons(html)).toEqual(['More for Alpha', 'More for Beta', 'More for Gamma']);
+        const list = recentList(html) ?? '';
+        // It comes after its row's link, outside it: the link stays the title alone.
+        expect(list.indexOf('More for Alpha')).toBeGreaterThan(list.indexOf('href="/c/a"'));
+        expect(list.indexOf('More for Alpha')).toBeLessThan(list.indexOf('href="/c/b"'));
+        expect(list).toMatch(/aria-label="More for Alpha"[^>]*>[\s\S]*?iconoir-more-horiz/);
+      });
+
+      it('is left off a conversation not saved yet, which has nothing to rename, pin or delete', () => {
+        const html = render({
+          current: 'conversation',
+          currentId: 'new',
+          recent: [{ id: 'new', title: 'Untitled conversation' }, ...conversation.recent],
+          recentMenu: menu,
+        });
+        expect(moreButtons(html)).toEqual(['More for Alpha', 'More for Beta', 'More for Gamma']);
+      });
+
+      it('is not drawn when the app passes no menu', () => {
+        expect(moreButtons(render(conversation))).toEqual([]);
+      });
     });
 
     it('leaves out a date group with no conversations', () => {
@@ -285,12 +315,10 @@ describe('the app shell', () => {
       expect(recentList(html)).toMatch(/^<div id="[^"]+"[^>]*hidden=""[^>]*><\/div>/);
       const conversations = links(html).filter((l) => l.href.startsWith('/c/'));
       expect(conversations.map((l) => [l.href, l.current])).toEqual([['/c/b', true]]);
-      // It keeps its speech bubble, as every conversation's row has.
-      expect(
-        navItems(html)
-          .find((i) => i.href === '/c/b')
-          ?.inner.match(/<svg\b/g),
-      ).toHaveLength(1);
+      // It is drawn as every conversation's row is: its title alone, with no icon.
+      const row = navItems(html).find((i) => i.href === '/c/b');
+      expect(row?.inner.replace(/<[^>]*>/g, '')).toBe('Beta');
+      expect(row?.inner).not.toContain('<svg');
     });
 
     it('when folded on a conversation from another day, names that day over its row, as plain text', () => {
@@ -334,7 +362,7 @@ describe('the app shell', () => {
       const html = render(conversation);
       const button = railRecent(html);
       expect(button).toContain('aria-haspopup="dialog"');
-      expect(button).toContain('lucide-history');
+      expect(button).toContain('iconoir-clock-rotate-right');
       expect(recentLabel(html)).toBeUndefined();
     });
 
@@ -423,7 +451,7 @@ describe("the sidebar's foot", () => {
     expect(row).toContain('aria-label="Account: Owner"');
     // A person in the circle: the initial of "Owner" would read as an empty ring.
     expect(row).toMatch(
-      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-user\b[^>]*\bshell-avatar-icon\b/,
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\biconoir-user\b[^>]*\bshell-avatar-icon\b/,
     );
     expect(row).not.toContain('>O<');
     expect(row).toMatch(/<span class="shell-account-name">Owner<\/span>/);
@@ -433,7 +461,7 @@ describe("the sidebar's foot", () => {
     const cog = gear(foot(render({ current: 'home' })));
     expect(cog).toBeDefined();
     expect(cog).toContain('aria-haspopup="menu"');
-    expect(cog).toContain('lucide-settings');
+    expect(cog).toContain('iconoir-settings');
     expect(cog).not.toContain('aria-current');
   });
 
@@ -451,7 +479,7 @@ describe("the sidebar's foot", () => {
     expect(account(html)).toBeUndefined();
     expect(html).toMatch(/<div class="shell-account"[^>]*>/);
     expect(html).toMatch(
-      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-laptop\b[^>]*\bshell-avatar-icon\b/,
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\biconoir-laptop\b[^>]*\bshell-avatar-icon\b/,
     );
     expect(html).toMatch(/<span class="shell-account-name">This Mac<\/span>/);
     expect(html).not.toContain('Sign out');
@@ -465,7 +493,7 @@ describe("the sidebar's foot", () => {
     expect(html).toMatch(/^<div class="shell-foot shell-foot-rail"/);
     const row = account(html);
     expect(row).toContain('aria-label="Account: Owner"');
-    expect(row).toContain('lucide-user');
+    expect(row).toContain('iconoir-user');
     expect(row).not.toContain('shell-account-name');
     expect(gear(html)).toContain('aria-current="page"');
     // The app's row is not a button, so the name is kept for a screen reader.

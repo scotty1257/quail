@@ -3,7 +3,7 @@ import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Plus, X } from 'lucide-react';
+
 import {
   type ClipboardEvent,
   type CSSProperties,
@@ -21,6 +21,7 @@ import { composerKey, composerPlaceholder, dictationKey, holdFocus, insertSpoken
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
 import { blankIn } from '../draft';
+import { Plus, Xmark } from '../icons';
 import {
   type Edges,
   gapBetween,
@@ -119,7 +120,7 @@ export function Attachments({
             aria-label={`Remove ${a.name}`}
             onClick={() => onRemove(a.id)}
           >
-            <X aria-hidden="true" />
+            <Xmark aria-hidden="true" />
           </button>
           {a.edited && (
             <span id={`${a.id}-edited`} className="attachment-edited">
@@ -166,7 +167,7 @@ export function QueuedMessages({
               variant="ghost"
               size="sm"
               label="Remove from the queue"
-              icon={<Icon icon={X} />}
+              icon={<Icon icon={Xmark} />}
               onClick={() => onRemove(i)}
             />
           </li>

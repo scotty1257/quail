@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RotateCcw } from 'lucide-react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +7,7 @@ import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { toolRowVerb } from '../web/src/activity';
+import { Restart } from '../web/src/icons';
 import { forgetModels, rememberModels } from '../web/src/modelpicker';
 import { transcriptRows } from '../web/src/rows';
 import { declinedTurns, statsAnswers, statsView } from '../web/src/turnfoot';
@@ -142,7 +142,7 @@ describe('the row under a message', () => {
   });
 
   it('draws a plain action as a small ghost icon button with its name', () => {
-    const retry: MessageAction = { id: 'retry', label: 'Try again', icon: RotateCcw, onAct: () => {} };
+    const retry: MessageAction = { id: 'retry', label: 'Try again', icon: Restart, onAct: () => {} };
     const out = renderToStaticMarkup(
       createElement(MessageActions, { side: 'assistant', copy: 'x', actions: [retry], now, locale: 'en-GB' }),
     );

@@ -5,13 +5,14 @@ import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
-import { SquareTerminal } from 'lucide-react';
+
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { sendWaitingFor, suggest } from '../draft';
+import { Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import type { Route } from '../router';
@@ -234,7 +235,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             variant="ghost"
             label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
             tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
-            icon={<Icon icon={SquareTerminal} />}
+            icon={<Icon icon={TerminalIcon} />}
             onClick={() => toggleTerminal(sessionId)}
           />
         )}
