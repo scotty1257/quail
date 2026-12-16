@@ -534,6 +534,43 @@ describe('the session hub', () => {
     expect(hub.live().filter((x) => x.sessionId === 'saved-one')).toEqual([expect.objectContaining({ clients: 2 })]);
   });
 
+  it('a page that drops while its conversation is opening does not keep it open for ever', async () => {
+    await hub.closeAll();
+    hub = new SessionHub({
+      config: testConfig(),
+      roots: [root],
+      idleCloseMs: 20,
+      offeredModels: async () => {
+        await new Promise((r) => setTimeout(r, 50));
+        return { ids: ['big'] };
+      },
+    });
+    const a = client();
+    const opening = a.call('session.open', { cwd: projectDir(), mode: 'chat', model: 'big' });
+    a.conn.detach();
+    await opening.catch(() => {});
+    await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the conversation to idle-close');
+  });
+
+  it('a page that drops while it reopens a saved conversation does not keep it open, and one another page follows stays', async () => {
+    const cwd = projectDir();
+    store.saveSession({ id: 'saved-two', mode: 'chat', model: 'small', title: 'Saved', cwd }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 20 });
+    const gone = client();
+    const staying = client();
+    const attaching = gone.call('session.attach', { sessionId: 'saved-two', afterSeq: 0 });
+    const joined = staying.call('session.attach', { sessionId: 'saved-two', afterSeq: 0 });
+    gone.conn.detach();
+    await Promise.all([attaching.catch(() => {}), joined]);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(hub.live()).toEqual([expect.objectContaining({ sessionId: 'saved-two', clients: 1 })]);
+    staying.conn.detach();
+    await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the conversation to idle-close');
+  });
+
   it("continue joins the folder's running conversation instead of opening a second engine", async () => {
     fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
     const a = client();

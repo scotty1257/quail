@@ -106,6 +106,8 @@ interface Client {
   operator: boolean;
   /** The conversations this client follows: it opened or attached to them. */
   following: Set<string>;
+  /** Set when the transport detached it: a request still waiting on a host must not add it to a conversation. */
+  detached: boolean;
 }
 
 /**
@@ -165,7 +167,13 @@ export class SessionHub {
   /** Connects a client. It is an operator only when the transport says so (`o.operator === true`). */
   attach(out: HubClient, o: HubClientOptions = {}): HubConnection {
     this.clientCount += 1;
-    const client: Client = { id: this.clientCount, out, operator: o.operator === true, following: new Set() };
+    const client: Client = {
+      id: this.clientCount,
+      out,
+      operator: o.operator === true,
+      following: new Set(),
+      detached: false,
+    };
     // A client that may talk is likely to soon: load the speech model now, so the first sentence isn't slow.
     this.voice()?.warm();
     return {
@@ -411,13 +419,14 @@ export class SessionHub {
             const sessionId = frame.result.sessionId;
             conversation = {
               host,
-              clients: new Set([opener]),
+              clients: new Set(opener.detached ? [] : [opener]),
               buffer: [],
               keptFrom: host.currentSeq() + 1,
               generation: randomUUID(),
             };
             this.conversations.set(sessionId, conversation);
-            opener.following.add(sessionId);
+            if (opener.detached) this.scheduleIdleClose(sessionId, conversation);
+            else opener.following.add(sessionId);
           }
           return this.routeReply(frame);
         }
@@ -473,6 +482,12 @@ export class SessionHub {
       if ('refusal' in outcome) return reply(client, frame.requestId, outcome.refusal.code, outcome.refusal.message);
       conversation = outcome.conversation;
     }
+    // The client dropped while this waited: adding it would count a viewer that is not there and keep the conversation
+    // open for ever. One nobody else follows closes when idle, as after any last detach.
+    if (client.detached) {
+      if (conversation.clients.size === 0) this.scheduleIdleClose(sessionId, conversation);
+      return;
+    }
     const snapshot = conversation.host.snapshotResult() ?? {};
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
     const oldest = conversation.keptFrom;
@@ -520,7 +535,13 @@ export class SessionHub {
     const keepRefusal = (frame: Frame) => {
       if (frame.kind === 'reply' && !frame.ok) refusal = frame.error;
     };
-    const nobody: Client = { id: 0, out: { send: keepRefusal }, operator: false, following: new Set() };
+    const nobody: Client = {
+      id: 0,
+      out: { send: keepRefusal },
+      operator: false,
+      following: new Set(),
+      detached: false,
+    };
     const host = this.newHost(nobody);
     await host.handle(
       this.renamed(nobody, {
@@ -572,6 +593,7 @@ export class SessionHub {
   }
 
   private detach(client: Client): void {
+    client.detached = true;
     // Its clips' audio is removed and its pending speech stopped; nobody else may finish them.
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.dropClient(client.id);
     for (const sessionId of client.following) {
