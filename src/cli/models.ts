@@ -1,9 +1,9 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { managedLocal } from '../llamastart';
 import { listModels } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
-import { listLocalModels } from '../localmodels';
+import { managedLocal } from '../models/llamastart';
+import { listLocalModels } from '../models/local';
 import { configPath } from '../paths';
 import { theme } from '../style';
 import type { CliArgs } from './args';

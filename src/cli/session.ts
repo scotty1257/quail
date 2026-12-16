@@ -4,11 +4,11 @@ import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { savedConversation } from '../interaction/lifecycle';
 import { offerTrust, runInteractive } from '../interactive';
-import { managedLocal } from '../llamastart';
 import { listModels, OllamaUnavailable } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { killAllLsp } from '../lsp';
 import { stopMcp } from '../mcp';
+import { managedLocal } from '../models/llamastart';
 import { createSession } from '../modes';
 import { insideGitWorkTree } from '../project';
 import { sandboxRootProblem } from '../sandbox';
@@ -134,7 +134,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   }
 
   const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);
-  if (config.profile) await (await import('../profile-cli')).enforceProfile(config);
+  if (config.profile) await (await import('./profilerun')).enforceProfile(config);
   await checkModel(config, model);
   await startMcpServers(config, !headlessRun && mode !== 'ask' && !today);
   // Before the session is built, so trusting here loads project instructions and agents in this session.
@@ -194,10 +194,10 @@ async function readStdin(): Promise<string> {
 async function checkModel(config: Config, model: string) {
   const local = managedLocal(config, model);
   if (local?.start) {
-    const { ensureLlamaServer } = await import('../llamastart');
+    const { ensureLlamaServer } = await import('../models/llamastart');
     const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
     await ensureLlamaServer(local, { log }).catch((e: Error) => fail(e.message));
-    const { listLocalModels, missingLocalModel } = await import('../localmodels');
+    const { listLocalModels, missingLocalModel } = await import('../models/local');
     const missing = missingLocalModel(model.slice('local/'.length), await listLocalModels(config), local.models);
     if (missing) fail(missing);
     return;
@@ -212,7 +212,7 @@ async function checkModel(config: Config, model: string) {
     models = await listModels(config.host);
   } catch (e) {
     // Not running: start it, as you would have (local servers only; config startOllama = false turns this off).
-    const { startOllama } = await import('../ollamastart');
+    const { startOllama } = await import('../models/ollamastart');
     const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
     if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log })))
       models = await listModels(config.host);
@@ -222,7 +222,7 @@ async function checkModel(config: Config, model: string) {
   if (!names.has(model) && !names.has(`${model}:latest`)) {
     // At a terminal, offer to pull it rather than stopping.
     if (process.stdin.isTTY && process.stderr.isTTY) {
-      const { confirm, pullModel } = await import('../ollamastart');
+      const { confirm, pullModel } = await import('../models/ollamastart');
       if (await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`)) {
         try {
           await pullModel(config.host, model, (line) =>

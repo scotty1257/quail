@@ -1,5 +1,5 @@
-import { USER_AGENT } from './util/http';
-import { displayText } from './util/text';
+import { USER_AGENT } from '../util/http';
+import { displayText } from '../util/text';
 
 /**
  * Looking up GGUF models on Hugging Face: search for repos, then read one repo's files grouped by quantisation with

@@ -12,7 +12,7 @@ import {
 } from '../attachments';
 import { type Config, routeModel } from '../config';
 import { modelCapabilities } from '../llm/client';
-import { hasLocalProjector } from '../localmodels';
+import { hasLocalProjector } from '../models/local';
 import type { Rules } from '../settings';
 
 /**

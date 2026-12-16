@@ -1,4 +1,4 @@
-import type { Sampling } from './llm/backend';
+import type { Sampling } from '../llm/backend';
 
 /** A model's recommended sampling for one request: the temperature and the rest of the sampler settings. */
 export type RecommendedSampling = Sampling & { temperature: number };
@@ -18,10 +18,10 @@ export const QWEN4_SAMPLING: { thinking: RecommendedSampling; direct: Recommende
 export const isQwen4Arch = (arch: string | undefined): boolean => !!arch?.startsWith('qwen4');
 
 /**
- * The keys a Qwen4 model gets in the models preset (src/llamastart.ts). The first three read its per-layer token
+ * The keys a Qwen4 model gets in the models preset (src/models/llamastart.ts). The first three read its per-layer token
  * embeddings (the "engram") from the SSD on demand instead of keeping them in memory, as the model card's command
  * does. The sampling keys are the thinking-mode recommendation, as the server's defaults for requests that carry
- * none of their own; quail's requests send theirs each time (localSampling, src/localmodels.ts).
+ * none of their own; quail's requests send theirs each time (localSampling, src/models/local.ts).
  */
 export const QWEN4_PRESET_LINES: readonly string[] = [
   'load-mode = mmap',

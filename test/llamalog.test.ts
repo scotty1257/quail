@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { explainRouterError, llamaLogPath, loadFailureCause, loadFailureHint } from '../src/llamalog';
+import { explainRouterError, llamaLogPath, loadFailureCause, loadFailureHint } from '../src/llm/llamalog';
 
 /** A router log with one model's failed load, as llama.cpp b12977 writes it. */
 function failedLoad(id: string, port: number, errors: string[]): string {

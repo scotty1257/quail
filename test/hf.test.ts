@@ -11,7 +11,7 @@ import {
   modelDetails,
   parseQuantName,
   searchModels,
-} from '../src/hf';
+} from '../src/models/hf';
 import { displayText } from '../src/util/text';
 
 /** A repo whose strings carry terminal escapes and whose file list tries to climb out of the download folder. */

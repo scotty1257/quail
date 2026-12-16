@@ -1,7 +1,7 @@
 import type { Config } from '../config';
-import { managedLocal } from '../llamastart';
 import { BackendError } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
+import { managedLocal } from '../models/llamastart';
 
 /** A local server quail may start again when it stops in the middle of a turn. */
 export interface RestartableServer {
@@ -23,7 +23,7 @@ export function restartableServer(config: Config, model: string): RestartableSer
       ? {
           name: 'llama-server',
           async restart() {
-            const { ensureLlamaServer } = await import('../llamastart');
+            const { ensureLlamaServer } = await import('../models/llamastart');
             try {
               await ensureLlamaServer(local);
             } catch (e) {
@@ -36,7 +36,7 @@ export function restartableServer(config: Config, model: string): RestartableSer
   return {
     name: 'Ollama',
     async restart(failed) {
-      const { startOllama } = await import('../ollamastart');
+      const { startOllama } = await import('../models/ollamastart');
       if (!(await startOllama(config.host))) throw failed;
     },
   };

@@ -66,7 +66,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     .catch(() => {});
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {
-    const { warmLocalModel } = await import('./localmodels');
+    const { warmLocalModel } = await import('./models/local');
     warm =
       warmLocalModel(config, session.model) ??
       loadedModels(config.host).then((loaded) =>

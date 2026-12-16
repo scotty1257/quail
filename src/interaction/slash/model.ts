@@ -1,7 +1,7 @@
 import { saveModelChoice } from '../../configedit';
-import { managedLocal } from '../../llamastart';
 import { makeRoomFor } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
+import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
 import { listModelChoices } from '../modellist';

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS, loadConfig } from '../src/config';
 import { CONFIG_FIELDS, parseFieldInput, saveField } from '../src/configfields';
-import { managedLocal } from '../src/llamastart';
 import { DEFAULT_PROVIDERS, missingKey, remoteModel, setProviders } from '../src/llm/providers';
+import { managedLocal } from '../src/models/llamastart';
 import { loadSettings, trustProject } from '../src/settings';
 
 afterEach(() => {

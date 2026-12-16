@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { HfModel, HfModelDetails, HfQuant } from '../src/hf';
-import type { LocalModel } from '../src/localmodels';
+import type { HfModel, HfModelDetails, HfQuant } from '../src/models/hf';
+import type { LocalModel } from '../src/models/local';
 import {
   count,
   type Effect,

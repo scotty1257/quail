@@ -9,8 +9,8 @@ vi.mock('../src/privatefs', async (orig) => {
 });
 
 const { writePrivateFile } = await import('../src/privatefs');
-const { profileCommand } = await import('../src/profile-cli');
-const { PROFILE_TIMEOUTS } = await import('../src/profile');
+const { profileCommand } = await import('../src/cli/profilerun');
+const { PROFILE_TIMEOUTS } = await import('../src/models/profile');
 const { DEFAULTS } = await import('../src/config');
 const { configPath } = await import('../src/paths');
 

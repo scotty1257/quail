@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { startOllama } from '../src/ollamastart';
+import { startOllama } from '../src/models/ollamastart';
 import { isLocalHost } from '../src/util/http';
 
 describe('startOllama', () => {
@@ -13,7 +13,7 @@ describe('startOllama', () => {
 
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { pullLine, pullModel } from '../src/ollamastart';
+import { pullLine, pullModel } from '../src/models/ollamastart';
 
 describe('pull', () => {
   it('formats progress', () => {

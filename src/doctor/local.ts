@@ -7,8 +7,8 @@ import {
   modelsFolderPath,
   readModelList,
   singleModelMessage,
-} from '../llamastart';
-import { type LocalModel, listLocalModels, missingLocalModel } from '../localmodels';
+} from '../models/llamastart';
+import { type LocalModel, listLocalModels, missingLocalModel } from '../models/local';
 import type { Check } from './check';
 
 /**

@@ -15,7 +15,7 @@ import {
   type OllamaProfile,
   pinnedTag,
   saveProfile,
-} from '../src/profile';
+} from '../src/models/profile';
 import { FakeOpenAI } from './fake-openai';
 
 let server: Server;

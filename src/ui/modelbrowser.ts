@@ -1,9 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import type { Config } from '../config';
-import { type HfModel, type HfModelDetails, searchModels } from '../hf';
-import { cachedModelDetails } from '../hfcache';
-import { managedLocal, modelsFolderPath, readModelList } from '../llamastart';
-import { type LocalModel, loadLocalModel } from '../localmodels';
+import { type HfModel, type HfModelDetails, searchModels } from '../models/hf';
+import { cachedModelDetails } from '../models/hfcache';
+import { managedLocal, modelsFolderPath, readModelList } from '../models/llamastart';
+import { type LocalModel, loadLocalModel } from '../models/local';
 import {
   type PullProgress,
   type PullResult,
@@ -13,7 +13,7 @@ import {
   readPullSource,
   routerAfterPull,
   routerNote,
-} from '../pull';
+} from '../models/pull';
 import {
   type Effect,
   initialState,

@@ -5,12 +5,12 @@ import { lstat, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/p
 import { get as httpGet, type IncomingMessage } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { join } from 'node:path';
-import type { LocalServer } from './config';
+import type { LocalServer } from '../config';
+import { writePrivateFile } from '../privatefs';
+import { gb } from '../util/bytes';
+import { USER_AGENT } from '../util/http';
 import { type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
 import { ensureLlamaServer, llamaHealth, modelsFolderPath, readModelList } from './llamastart';
-import { writePrivateFile } from './privatefs';
-import { gb } from './util/bytes';
-import { USER_AGENT } from './util/http';
 
 /**
  * `quail pull`: download one quant of a GGUF repo from Hugging Face into the models folder, one folder per repo, so
@@ -74,7 +74,7 @@ export interface PullResult {
 
 /**
  * The folder a pulled quant goes in, which is also its id under the router (`local/<id>`): llama-server names a model
- * in a subfolder of `--models-dir` after the folder (src/localmodels.ts), and runs the first GGUF in it, so each
+ * in a subfolder of `--models-dir` after the folder (src/models/local.ts), and runs the first GGUF in it, so each
  * quant needs a folder of its own. The repo name lowercased without its `-gguf`, then the quant:
  * `ornith-ai/Ornith-1.5-35B-A3B-GGUF` Q4_K_M is `ornith-1.5-35b-a3b-q4_k_m`. Anything but lowercase letters, digits,
  * '.', '_' and '-' becomes '-', so the id is safe in a path and a URL and easy to type.

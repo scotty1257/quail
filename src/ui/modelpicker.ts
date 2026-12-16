@@ -1,9 +1,9 @@
 import { basename } from 'node:path';
-import type { HfModel, HfModelDetails, HfQuant } from '../hf';
-import { parseQuantName } from '../hf';
 import { factsHint, localChoice } from '../interaction/models';
-import type { LocalModel } from '../localmodels';
-import type { PullSource } from '../pull';
+import type { HfModel, HfModelDetails, HfQuant } from '../models/hf';
+import { parseQuantName } from '../models/hf';
+import type { LocalModel } from '../models/local';
+import type { PullSource } from '../models/pull';
 import { gb } from '../util/bytes';
 import { ago, tildify } from '../util/format';
 import { displayText } from '../util/text';

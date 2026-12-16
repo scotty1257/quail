@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CliArgs } from '../src/cli/args';
 import { pullCommand } from '../src/cli/pull';
 import { DEFAULTS } from '../src/config';
-import type { pullModel, routerAfterPull } from '../src/pull';
+import type { pullModel, routerAfterPull } from '../src/models/pull';
 
 afterEach(() => {
   vi.restoreAllMocks();

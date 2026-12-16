@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { dataDir } from '../paths';
+import { writePrivateFile } from '../privatefs';
+import { displayText } from '../util/text';
 import {
   type HfFile,
   type HfModelDetails,
@@ -9,9 +12,6 @@ import {
   isSafeRepoPath,
   modelDetails,
 } from './hf';
-import { dataDir } from './paths';
-import { writePrivateFile } from './privatefs';
-import { displayText } from './util/text';
 
 /**
  * A day's cache of Hugging Face repo details for /model, so opening the same model's details again (an installed

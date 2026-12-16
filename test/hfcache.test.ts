@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HfModelDetails } from '../src/hf';
-import { cachedModelDetails, HF_CACHE_TTL_MS, HF_CACHE_VERSION, hfCachePath } from '../src/hfcache';
+import type { HfModelDetails } from '../src/models/hf';
+import { cachedModelDetails, HF_CACHE_TTL_MS, HF_CACHE_VERSION, hfCachePath } from '../src/models/hfcache';
 import { dataDir } from '../src/paths';
 
 const details = (id: string, summary = 'A model.'): HfModelDetails => ({

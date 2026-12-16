@@ -2,20 +2,20 @@ import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:c
 import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import type { Config, LocalServer } from './config';
-import { llamaLogPath } from './llamalog';
-import { isRouterList } from './llm/llamaserver';
-import { localBaseUrl } from './llm/providers';
-import { mtpModelIds, noFlashAttnModelIds, qwen4ModelIds } from './localmodels';
-import { configPath, dataDir } from './paths';
-import { ensurePrivateDir, writePrivateFile } from './privatefs';
+import type { Config, LocalServer } from '../config';
+import { llamaLogPath } from '../llm/llamalog';
+import { isRouterList } from '../llm/llamaserver';
+import { localBaseUrl } from '../llm/providers';
+import { configPath, dataDir } from '../paths';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { mtpModelIds, noFlashAttnModelIds, qwen4ModelIds } from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
 
 /**
  * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the models folder, the port
  * and the arguments, and quail starts the server in the background when a `local/…` model needs it, as it does
  * `ollama serve` for Ollama names. It runs in router mode: one server for every GGUF in the folder, loading the one a
- * request names (`local/<id>`, see src/localmodels.ts) in a child server of its own, one at a time. The server
+ * request names (`local/<id>`, see src/models/local.ts) in a child server of its own, one at a time. The server
  * outlives quail, so the loaded model's KV cache stays warm for the next session.
  */
 
@@ -84,7 +84,7 @@ export function managedLocal(config: Config, model: string): LocalServer | undef
 }
 
 /** Where a started llama-server writes its output, appended run after run. */
-export { llamaLogPath } from './llamalog';
+export { llamaLogPath } from '../llm/llamalog';
 
 /** Folders searched after PATH: Homebrew's, for a quail started by an app with a short PATH. */
 const BREW_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
@@ -105,7 +105,7 @@ export function findLlamaServer(extraDirs: string[] = BREW_DIRS): string | undef
 /**
  * What `GET /health` says: ready, still loading the model (503), or nothing answering as llama-server would. A
  * router answers 200 as soon as it listens (about 3 s after start, having read the folder), whatever its models are
- * doing: a model's load shows in `/v1/models` instead (src/localmodels.ts). 'loading' is a single-model server.
+ * doing: a model's load shows in `/v1/models` instead (src/models/local.ts). 'loading' is a single-model server.
  */
 export type LlamaHealth = 'ok' | 'loading' | 'down';
 
@@ -127,7 +127,7 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
  * `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
  * `--ctx-size 131072 --parallel 1 --jinja --n-gpu-layers 99`, plus `--flash-attn` from the preset; `--host` and
  * `--port` stay its own (each model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model
- * the vision projector in its folder by itself (src/localmodels.ts). `preset` is the `--models-preset` file from
+ * the vision projector in its folder by itself (src/models/local.ts). `preset` is the `--models-preset` file from
  * writeModelsPreset, when there is one.
  */
 export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
@@ -159,7 +159,7 @@ export interface ModelsPreset {
   flashAttn: boolean;
   /** Models with MTP layers, which get `spec-type = draft-mtp`. */
   mtpIds: string[];
-  /** Models whose architecture Metal has no flash-attention kernel for (NO_FLASH_ATTN_ARCHS, src/localmodels.ts). */
+  /** Models whose architecture Metal has no flash-attention kernel for (NO_FLASH_ATTN_ARCHS, src/models/local.ts). */
   noFlashAttnIds: string[];
   /** Qwen4 models, which get QWEN4_PRESET_LINES: on-demand embeddings and the recommended sampling defaults. */
   qwen4Ids: string[];

@@ -2,10 +2,8 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import chalk from 'chalk';
 import { diffLines } from 'diff';
-import { type Config, numCtx as configuredCtx, ensureConfigFile } from './config';
-import { ollamaClient } from './llm/ollama';
-import { configPath } from './paths';
-import { writePrivateFile } from './privatefs';
+import { type Config, numCtx as configuredCtx, ensureConfigFile } from '../config';
+import { ollamaClient } from '../llm/ollama';
 import {
   type Check,
   checkProfile,
@@ -23,8 +21,10 @@ import {
   pinnedTag,
   profilePath,
   saveProfile,
-} from './profile';
-import { theme } from './style';
+} from '../models/profile';
+import { configPath } from '../paths';
+import { writePrivateFile } from '../privatefs';
+import { theme } from '../style';
 
 const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
 

@@ -3,9 +3,9 @@ import { parse } from 'smol-toml';
 import { type ConfigIssue, validateConfig } from './configcheck';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from './llm/providers';
 import type { McpServerConfig } from './mcp/transport';
+import { loadProfile, profilePath } from './models/profile';
 import { configPath, personaPath } from './paths';
 import { writePrivateFile } from './privatefs';
-import { loadProfile, profilePath } from './profile';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 
@@ -63,9 +63,9 @@ export interface Config {
   startOllama: boolean;
   /**
    * quail's own llama-server, behind the built-in `local` provider. It serves every GGUF in a folder (router mode) and
-   * `local/<id>` picks one by the id the server gives it (src/localmodels.ts). models: the folder (`~` is the home
+   * `local/<id>` picks one by the id the server gives it (src/models/local.ts). models: the folder (`~` is the home
    * folder); port: where it listens on 127.0.0.1; args: extra llama-server arguments, passed on to each model's
-   * server; start: start it in the background when it isn't running (src/llamastart.ts).
+   * server; start: start it in the background when it isn't running (src/models/llamastart.ts).
    * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
    */
   local: LocalServer;
@@ -289,7 +289,7 @@ export const DEFAULTS: Config = {
     port: DEFAULT_LOCAL_PORT,
     // The setup measured on the 48 GB Mac (docs/performance.md): a 128k window, one slot so the whole cache serves
     // the one conversation, the model's own chat template (tool calls need it), all layers on the GPU. Flash attention
-    // isn't here: the models preset turns it on per model, and off where Metal can't run it (src/llamastart.ts).
+    // isn't here: the models preset turns it on per model, and off where Metal can't run it (src/models/llamastart.ts).
     args: ['-c', '131072', '-np', '1', '--jinja', '-ngl', '99'],
     start: true,
   },

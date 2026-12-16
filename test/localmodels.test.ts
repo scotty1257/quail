@@ -3,11 +3,11 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { ensureLlamaServer, llamaLogPath, llamaServerArgv, modelsFolderPath } from '../src/llamastart';
 import { modelCapabilities } from '../src/llm/client';
 import { isRouterList } from '../src/llm/llamaserver';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
-import { hasLocalProjector, listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/localmodels';
+import { ensureLlamaServer, llamaLogPath, llamaServerArgv, modelsFolderPath } from '../src/models/llamastart';
+import { hasLocalProjector, listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/models/local';
 import { FakeOpenAI } from './fake-openai';
 
 const fakes: FakeOpenAI[] = [];

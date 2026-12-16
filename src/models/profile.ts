@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { profilesDir } from './paths';
-import { writePrivateFile } from './privatefs';
+import { profilesDir } from '../paths';
+import { writePrivateFile } from '../privatefs';
 
 /**
  * A profile pins everything about one model on one machine that decides whether its KV cache survives: the exact

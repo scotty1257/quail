@@ -3,8 +3,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { llamaLogPath } from '../src/llamalog';
 import type { BackendError } from '../src/llm/backend';
+import { llamaLogPath } from '../src/llm/llamalog';
 import { OpenAIBackend } from '../src/llm/openai';
 import type { RemoteModel } from '../src/llm/providers';
 

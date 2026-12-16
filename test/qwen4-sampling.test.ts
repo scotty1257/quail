@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { modelsPresetIni } from '../src/llamastart';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
-import { localSampling, qwen4ModelIds } from '../src/localmodels';
+import { modelsPresetIni } from '../src/models/llamastart';
+import { localSampling, qwen4ModelIds } from '../src/models/local';
 import { FakeOpenAI } from './fake-openai';
 import { gguf } from './gguf-builder';
 

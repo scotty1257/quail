@@ -14,8 +14,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HfQuant } from '../src/hf';
-import { scanModelsDir } from '../src/localmodels';
+import type { HfQuant } from '../src/models/hf';
+import { scanModelsDir } from '../src/models/local';
 import {
   localModelId,
   type PullProgress,
@@ -25,7 +25,7 @@ import {
   type RouterDeps,
   readPullSource,
   routerAfterPull,
-} from '../src/pull';
+} from '../src/models/pull';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 

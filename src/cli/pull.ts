@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { managedLocal, modelsFolderPath } from '../llamastart';
-import { pullLine, pullModel, routerAfterPull, routerNote } from '../pull';
+import { managedLocal, modelsFolderPath } from '../models/llamastart';
+import { pullLine, pullModel, routerAfterPull, routerNote } from '../models/pull';
 import { signalExitCode } from '../shutdown';
 import { theme } from '../style';
 import type { CliArgs } from './args';

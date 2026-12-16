@@ -20,8 +20,8 @@ export interface PickItem {
 
 /** A local model the /model list offers, for a front end that has a richer model browser than a plain pick. */
 export interface ModelChoices {
-  /** Installed models in quail's llama-server folder (src/localmodels.ts), first in the list. */
-  local: import('../../localmodels').LocalModel[];
+  /** Installed models in quail's llama-server folder (src/models/local.ts), first in the list. */
+  local: import('../../models/local').LocalModel[];
   /** Everything else: Ollama models, configured hosted models, catalogues and "Connect …" rows. */
   others: PickItem[];
   /** Apply a chosen value (a model name, or `__connect:<provider>`). */

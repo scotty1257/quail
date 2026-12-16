@@ -4,7 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkProfile, hash12, type LlamaServerProfile, type OllamaProfile, PROFILE_TIMEOUTS } from '../src/profile';
+import {
+  checkProfile,
+  hash12,
+  type LlamaServerProfile,
+  type OllamaProfile,
+  PROFILE_TIMEOUTS,
+} from '../src/models/profile';
 
 describe('profile checks time out', () => {
   let server: Server;

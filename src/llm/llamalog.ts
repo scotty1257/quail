@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataDir } from './paths';
+import { dataDir } from '../paths';
 
 /**
  * Why llama-server couldn't load a model, read from its log. The router only says "model name=<id> failed to load"

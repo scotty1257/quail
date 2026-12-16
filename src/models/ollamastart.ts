@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { listModels } from './llm/client';
-import { isLocalHost } from './util/http';
+import { listModels } from '../llm/client';
+import { isLocalHost } from '../util/http';
 
 /** The `ollama` binary: on PATH, or inside the macOS app. */
 function findOllama(): string | undefined {
@@ -64,7 +64,7 @@ export function pullLine(
 
 /** Pull a model, reporting progress; resolves when it's ready. */
 export async function pullModel(host: string, model: string, onProgress: (line: string) => void): Promise<void> {
-  const { ollamaClient } = await import('./llm/ollama');
+  const { ollamaClient } = await import('../llm/ollama');
   const stream = await ollamaClient(host).pull({ model, stream: true });
   let last = '';
   for await (const ev of stream) {

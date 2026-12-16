@@ -1,9 +1,9 @@
 import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
-import { managedLocal } from '../llamastart';
 import { allCalibrations } from '../llm/calibration';
 import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
+import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
 import type { Check } from './check';
 

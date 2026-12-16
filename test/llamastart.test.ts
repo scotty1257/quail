@@ -7,6 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULTS, type LocalServer } from '../src/config';
+import { localProvider } from '../src/llm/providers';
 import {
   ensureLlamaServer,
   expandHome,
@@ -15,8 +16,7 @@ import {
   llamaServerArgv,
   managedLocal,
   modelsPresetIni,
-} from '../src/llamastart';
-import { localProvider } from '../src/llm/providers';
+} from '../src/models/llamastart';
 import { gguf } from './gguf-builder';
 
 const servers: Server[] = [];

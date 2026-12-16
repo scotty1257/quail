@@ -30,7 +30,7 @@ export const DEFAULT_LOCAL_PORT = 8080;
 export const localBaseUrl = (port: number) => `http://127.0.0.1:${port}/v1`;
 
 /**
- * The built-in `local` provider: the llama-server quail starts from the `[local]` table (src/llamastart.ts). A user's
+ * The built-in `local` provider: the llama-server quail starts from the `[local]` table (src/models/llamastart.ts). A user's
  * own `[providers.local]` replaces it whole (loadConfig).
  */
 export const localProvider = (port: number): Provider => ({ kind: 'llama-server', baseUrl: localBaseUrl(port) });

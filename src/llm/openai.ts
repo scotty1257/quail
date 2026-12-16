@@ -1,5 +1,4 @@
 import type { Message, ToolCall } from 'ollama';
-import { explainRouterError } from '../llamalog';
 import {
   abortError,
   type Backend,
@@ -15,6 +14,7 @@ import {
   timeoutPhase,
   truncatedError,
 } from './backend';
+import { explainRouterError } from './llamalog';
 import { missingKey, type RemoteModel } from './providers';
 import { parseNearJson } from './toolparse';
 

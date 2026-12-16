@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Config, LocalServer } from './config';
+import type { Config, LocalServer } from '../config';
+import { loadFailureMessage } from '../llm/llamalog';
 import { ggufArchitecture, hasMtpLayers } from './gguf';
-import { loadFailureMessage } from './llamalog';
 import {
   LlamaStartError,
   llamaLogPath,
@@ -26,7 +26,7 @@ import { isQwen4Arch, QWEN4_SAMPLING, type RecommendedSampling } from './samplin
  * `--mmproj <folder>/mmproj-….gguf`, and lists the model in /v1/models with `architecture.input_modalities`
  * ["text", "image"]), so quail passes no `--mmproj`. It reads the folder once, when it starts: a projector added
  * later needs a restart of the router. quail's one `--models-preset` turns on MTP drafting for the models that can
- * (mtpModelIds) and flash attention for the models Metal can run it for (noFlashAttnModelIds, src/llamastart.ts).
+ * (mtpModelIds) and flash attention for the models Metal can run it for (noFlashAttnModelIds, src/models/llamastart.ts).
  */
 
 /** Whether the router has the model in memory, is loading it, or has it on disk only. */

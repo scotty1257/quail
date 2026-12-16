@@ -10,8 +10,8 @@ import { FakeOpenAI } from './fake-openai';
 /** quail's own llama-server, stopped mid-turn: started again from [local] (here: the fake, brought back up). */
 const llama = new FakeOpenAI('llama');
 const start = vi.hoisted(() => ({ ensure: vi.fn() }));
-vi.mock('../src/llamastart', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/llamastart')>()),
+vi.mock('../src/models/llamastart', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/models/llamastart')>()),
   ensureLlamaServer: start.ensure,
 }));
 

@@ -1,8 +1,8 @@
 import type { Config } from '../config';
-import { managedLocal } from '../llamastart';
 import { listModels, type ModelInfo, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
-import { type LocalModel, listLocalModels } from '../localmodels';
+import { managedLocal } from '../models/llamastart';
+import { type LocalModel, listLocalModels } from '../models/local';
 import { isLocalHost } from '../util/http';
 import { costOf, labOf, localChoice, type ModelChoice } from './models';
 
