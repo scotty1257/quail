@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BANG_REFUSAL,
   type ComposerState,
   commandMatches,
   composerKey,
@@ -9,6 +10,7 @@ import {
   mentionText,
   queuedRecall,
   recalledFrom,
+  sendLine,
 } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
@@ -120,5 +122,53 @@ describe('the placeholder', () => {
 
   it('says the conversation is opening while home holds the box', () => {
     expect(composerPlaceholder({ busy: false, files: false, held: true })).toBe('Opening the conversation…');
+  });
+});
+
+describe('sendLine routes as the terminal does', () => {
+  const run = async (line: string) => {
+    const sent: Array<[string, unknown]> = [];
+    const connection = { request: (async (m: string, p: unknown) => (sent.push([m, p]), {})) as never };
+    const result = await sendLine(connection, 's1', line).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    return { sent, result };
+  };
+
+  it('sends a path or a // comment as a message', async () => {
+    for (const line of [
+      '/usr/local/bin/node: bad interpreter, what does this mean?',
+      '//TODO what is this',
+      '/etc/hosts',
+    ]) {
+      const { sent } = await run(line);
+      expect(
+        sent.map(([m]) => m),
+        line,
+      ).toEqual(['turn.submit']);
+    }
+  });
+
+  it('still runs real commands, custom ones included', async () => {
+    for (const line of ['/model', '/model save', '/my-custom arg', '/help']) {
+      const { sent } = await run(line);
+      expect(
+        sent.map(([m]) => m),
+        line,
+      ).toEqual(['command.invoke']);
+    }
+  });
+
+  it('refuses !cmd without sending anything, and says why', async () => {
+    const { sent, result } = await run('!git status');
+    expect(sent).toEqual([]);
+    expect(result?.message).toBe(BANG_REFUSAL);
+    expect(BANG_REFUSAL).toMatch(/terminal/);
+  });
+
+  it('sends a message that merely contains !', async () => {
+    const { sent } = await run('what does ! mean in bash?');
+    expect(sent.map(([m]) => m)).toEqual(['turn.submit']);
   });
 });

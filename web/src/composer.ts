@@ -1,3 +1,4 @@
+import { routeInput } from '../../src/interaction/input';
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
 
@@ -127,10 +128,16 @@ export function composerPlaceholder(o: {
   return o.files ? 'Message Quail, / for commands, @ for files' : 'Message Quail, / for commands';
 }
 
+/** Why `!cmd` doesn't run in the page; the composer shows it and keeps the line (docs/web/browser-contract.md). */
+export const BANG_REFUSAL =
+  'Running a shell command with ! works in the terminal and the Mac app, not in the browser. Your text is still in the box. Ask Quail to run it instead, and you will get to approve it.';
+
 /**
- * Sends a line to a conversation as the terminal reads it: a line that starts with `/` runs as a command, anything
- * else is a message for the model, with its images and, while a turn runs, the flag that queues it. The home page's
- * first line goes through here too, so both split a line the same way.
+ * Sends a line to a conversation as the terminal reads it (routeInput): a command runs as a command, a path or `//`
+ * line is a message like any other, and a message goes to the model with its images and, while a turn runs, the flag
+ * that queues it. `!cmd` is refused: the engine has no way to run an owner's shell line, and sending it to the model
+ * as text would pass it off as a message; the error keeps the text in the box. The home page's first line goes through
+ * here too, so both split a line the same way.
  */
 export function sendLine(
   connection: Pick<Connection, 'request'>,
@@ -138,7 +145,9 @@ export function sendLine(
   line: string,
   o: { images?: string[]; queue?: boolean } = {},
 ): Promise<Record<string, unknown>> {
-  if (line.startsWith('/')) {
+  const route = routeInput(line);
+  if (route.kind === 'shell') return Promise.reject(new Error(BANG_REFUSAL));
+  if (route.kind === 'slash') {
     // /model save moves a mode's default, so the list home remembers (with each mode's default) is read again.
     if (changesDefaults(line)) forgetModels();
     return connection.request('command.invoke', { sessionId, line });

@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
+import { routeInput } from '../../src/interaction/input';
 import { type Attachment, attachmentFrom, type Picture } from './attachment';
 import { type CommandEntry, completeMention, mentionAt, queuedRecall, recalledFrom, sendLine } from './composer';
 import type { Connection } from './connection';
@@ -260,7 +261,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   async function deliver(line: string, images: string[], queue: boolean) {
     const { sessionId } = ctx;
     const to = diverted ?? ctx.onSend;
-    const remembers = sessionId && !to && images.length > 0 && !line.startsWith('/');
+    const remembers = sessionId && !to && images.length > 0 && routeInput(line).kind === 'message';
     const remembered = remembers ? sent.remember(sessionId, line, images) : undefined;
     let reply: Record<string, unknown>;
     try {

@@ -25,6 +25,7 @@ slash command typed in the composer, every page and every approval, is in the br
 | The shell widget | `cli:shell-init` `cli:cmd` `flag:--raw` | They put a `??` widget in your shell's prompt and print a bare command for it. A page does not own your shell. | Set it up with `eval "$(quail shell-init zsh)"` on the Mac. |
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
+| `!cmd` in the message box | (none: an input rule, not an inventory id) | The terminal and the Mac app run it in your shell. The cloud engine has no way to run a shell line you typed, and sending it to the model as a message would pass it off as one. The page keeps your text and says so. | Ask Quail to run the command: it asks before it does. Or run it in the terminal. |
 
 ## The model list
 
