@@ -216,7 +216,8 @@ export function takeJobNotices(cwd: string): string[] {
   return out;
 }
 
-const jobState = (j: Job) => (isRunning(j) ? 'running' : `exited ${j.exitCode}`);
+/** "running" or "exited <code>", by the process group, so `/jobs` and the `jobs` tool agree. */
+export const jobState = (j: Job) => (isRunning(j) ? 'running' : `exited ${j.exitCode}`);
 
 const jobLine = (j: Job) => `#${j.id} ${jobState(j)} · ${Math.round((Date.now() - j.started) / 1000)}s · ${j.command}`;
 

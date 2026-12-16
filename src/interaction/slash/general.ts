@@ -8,7 +8,7 @@ import { contextReport, perfReport } from '../../perf';
 import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
 import * as store from '../../store/db';
 import { renderPlan } from '../../tools/plan';
-import { killJob, listJobs } from '../../tools/shell';
+import { jobState, killJob, listJobs } from '../../tools/shell';
 import { searchProvider } from '../../tools/web';
 import { tildify } from '../../util/format';
 import { prepareSpeech, stopSpeaking } from '../../voice';
@@ -161,13 +161,13 @@ export function cmdJobs(ctx: CommandContext) {
     const j = all.find((x) => x.id === Number(sub.replace('#', '')));
     if (!j) return notice(`No job ${sub}`, 'error');
     md(
-      `**#${j.id}** \`${j.command}\` — ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``,
+      `**#${j.id}** \`${j.command}\` — ${jobState(j)}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``,
     );
     return;
   }
   md(
     all.length
-      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${j.exitCode === undefined ? '● running' : `exited ${j.exitCode}`} · \`${j.command}\``).join('\n')}`
+      ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · \`${j.command}\``).join('\n')}`
       : '_No background jobs. The model starts them with `run_command background=true`._',
   );
 }
