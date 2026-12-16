@@ -193,11 +193,19 @@
 }
 
 /*
- * Hover popups (every Tooltip) are set in the system's own interface face, SF Pro on a Mac, as the system's own
- * tooltips are, so they read apart from the page's Instrument Sans.
+ * Hover popups (every Tooltip): the interface face in semibold (the one thing on the page heavier than 500), 12px, with
+ * 6px corners. The tip is dark in dark mode and light in light mode, where a hairline and a soft shadow lift it off
+ * the pale page.
  */
 .astryx-tooltip {
-  font-family: var(--font-family-system);
+  border: 1px solid var(--quail-tip-line);
+  border-radius: var(--radius-inner);
+  background-color: var(--quail-tip-fill);
+  box-shadow: var(--quail-tip-shadow);
+  color: var(--quail-tip-ink);
+  font-family: var(--font-family-interface);
+  font-size: var(--font-size-sm);
+  font-weight: var(--quail-tip-weight);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -229,8 +237,9 @@
 }
 
 /*
- * The logo (web/src/logo.ts) by its height: 48px in the sidebar heading and 32px in the collapsed rail and the phone
- * bar. Its width follows from its 859 by 963 frame, or the 1878 by 963 one when it spells the name. It is a drawing,
+ * The logo (web/src/logo.ts) by its height: 26px in the sidebar heading and 32px in the collapsed rail and the phone
+ * bar. Its width follows from its 859 by 963 frame, or the 1749.15 by 963 one when it spells the name (its Q is
+ * smaller there, so the frame is narrower than the letter's and the word's sum). It is a drawing,
  * not pixel art, so any size stays sharp.
  */
 .logo {
@@ -244,11 +253,11 @@
 }
 
 .logo-md {
-  --logo-size: var(--spacing-12);
+  --logo-size: var(--quail-logo-md);
 }
 
 .logo-word {
-  inline-size: calc(var(--logo-size) * 1878 / 963);
+  inline-size: calc(var(--logo-size) * 1749.15 / 963);
 }
 
 /*
@@ -287,17 +296,30 @@
 
 /*
  * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above). The
- * 48px logo of the wide sidebar and the drawer starts on the header's own 8px padding, so the letter's baseline, 40px
- * down it, is the title line every page's title stands on. The collapsed rail's heading is the letter alone.
+ * 26px logo of the wide sidebar stands 18px under the window's top (the header's 8px padding and the heading's own
+ * margin) and the margin under it keeps the header 64px tall, as the folded rail's is, so the icons under it do not
+ * jump when the sidebar folds. The collapsed rail's heading is the letter alone.
  */
 .shell-heading {
   align-items: flex-end;
 }
 
+.shell-heading:has(.logo-md) {
+  margin-block-start: calc(var(--quail-logo-clear) - var(--spacing-2));
+  margin-block-end: calc(var(--quail-title-line) - var(--quail-logo-clear) + var(--spacing-2) - var(--quail-logo-md));
+}
+
 /*
- * The phone drawer's header is 48px tall with no padding of its own, so the 48px logo would touch its top edge and
- * the line under it. This gives it the 8px the wide sidebar leaves above the heading.
+ * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
+ * under it. This gives it the 8px the wide sidebar leaves above the heading, and none of the wide sidebar's extra
+ * margin: the drawer's header is a bar, and the logo stands centred in it.
  */
+.astryx-mobile-nav-drawer .shell-heading:has(.logo-md) {
+  align-items: center;
+  margin-block: 0;
+  padding-block: var(--spacing-2);
+}
+
 .astryx-mobile-nav-drawer .shell-heading {
   padding-block: var(--spacing-2);
 }
@@ -471,7 +493,7 @@ button.shell-recent {
   padding-block: var(--spacing-1);
   padding-inline-end: var(--spacing-2);
   border-radius: var(--radius-element);
-  font-size: var(--text-supporting-size);
+  font-size: var(--quail-secondary-size);
   font-weight: var(--font-weight-semibold);
   line-height: var(--text-supporting-leading);
   color: var(--color-text-secondary);
@@ -489,7 +511,7 @@ button.shell-recent {
 .shell-recent-day {
   margin: var(--spacing-1) 0 0;
   padding-block: var(--spacing-1);
-  font-size: var(--text-supporting-size);
+  font-size: var(--quail-secondary-size);
   font-weight: var(--font-weight-semibold);
   line-height: var(--text-supporting-leading);
   color: var(--color-text-secondary);
@@ -724,7 +746,7 @@ button.shell-account:focus-visible {
   flex: none;
   max-width: 50%;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+  font-size: var(--quail-secondary-size);
 }
 
 /*
@@ -962,6 +984,7 @@ button.shell-account:focus-visible {
   margin-inline-end: var(--spacing-2);
   overflow: hidden;
   /* Figures of one width, so a digit that changes does not change the count's width; a digit more still does. */
+  font-size: var(--quail-secondary-size);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2635,6 +2658,8 @@ button.row-title:disabled {
  * question and answer match.
  */
 .user-bubble {
+  --font-family-body: var(--font-family-chat);
+  font-family: var(--font-family-chat);
   --text-body-size: var(--quail-reading-size);
   --text-body-leading: var(--quail-reading-leading);
   font-size: var(--quail-reading-size);
@@ -2651,21 +2676,23 @@ button.row-title:disabled {
  * words start on the column's edge, where the rows of the turn start, and the row under them tucks under their last
  * line. They never run wider than the column.
  *
- * They are set in the reading serif at its own size and line (--quail-answer-*), through the Markdown's hooks, so
- * question and answer read as two voices. Code keeps its face (.md code, .code) and headings the interface's.
+ * They are set in the chat face, Schibsted Grotesk, at the reading size and the answer's line (--quail-answer-*),
+ * through the Markdown's hooks; the owner's bubble is in the same face, so both sides of the chat read as one voice
+ * and the bubble tells them apart. Code keeps its face (.md code, .code); headings inside an answer take the chat face.
  */
 .assistant {
   --quail-md-size: var(--quail-answer-size);
   --quail-md-leading: var(--quail-answer-leading);
   /*
    * The theme's reset sets every <p> (and Astryx's own text) in --font-family-body, so the font-family below never
-   * reached an answer's words. Inside an answer the body face is the serif; code keeps --font-family-code, headings
-   * --font-family-heading and a code block's label --font-family-interface, all resolved before the answer.
+   * reached an answer's words. Inside an answer the body and heading faces are the chat's; code keeps
+   * --font-family-code and a code block's label --font-family-interface, both resolved before the answer.
    */
-  --font-family-body: var(--font-family-display);
+  --font-family-body: var(--font-family-chat);
+  --font-family-heading: var(--font-family-chat);
   max-width: 100%;
   min-width: 0;
-  font-family: var(--font-family-display);
+  font-family: var(--font-family-chat);
   overflow-wrap: anywhere;
 }
 
@@ -2832,7 +2859,7 @@ button.row-title:disabled {
 .message-time {
   flex: none;
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  font-size: var(--quail-secondary-size);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2911,7 +2938,7 @@ button.row-title:disabled {
   min-width: 0;
   max-width: 100%;
   min-block-size: var(--size-element-sm);
-  font-size: var(--font-size-sm);
+  font-size: var(--quail-activity-size);
   font-weight: var(--font-weight-medium);
 }
 

@@ -51,7 +51,7 @@ const NAV: [Route['page'], string, LucideIcon][] = [
 const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], LucideIcon> = { settings: Settings, health: Activity };
 
 /**
- * The heading logo's size: 48px where the sidebar has room (the wide sidebar and the phone's drawer), 32px in the
+ * The heading logo's size: 26px where the sidebar has room (the wide sidebar and the phone's drawer), 32px in the
  * 48px rail and on the phone's top bar, which stays one slim row.
  */
 const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize =>

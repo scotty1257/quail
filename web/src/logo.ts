@@ -40,6 +40,17 @@ export const LOGO_WORD =
 export const WORDMARK_WIDTH = 1878;
 
 /**
+ * How much the Q shrinks in the word form, so it stands a little above "uail" and not twice its height. It is scaled
+ * about its left edge on its baseline (the baseline of "uail" does not move), and "uail" moves left by what the Q gave
+ * up. The letter alone (favicon, rail, Mac icon) is drawn at full size.
+ */
+export const WORDMARK_Q_SCALE = 0.85;
+
+/** The word form's frame width: WORDMARK_WIDTH less what the smaller Q gave up. */
+export const wordmarkWidth = (): number =>
+  Math.round((WORDMARK_WIDTH - LOGO_WIDTH * (1 - WORDMARK_Q_SCALE)) * 1000) / 1000;
+
+/**
  * The letter's baseline, from the top of the frame: the tail hangs below it. At 48px tall the logo's baseline is
  * 40px down, so in the sidebar heading (8px under the window's top) the letter stands on the title line, beside the
  * name.

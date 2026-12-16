@@ -231,11 +231,11 @@
   --quail-mode-tint: 12%;
 
   /*
-   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, and Literata, a serif with
-   * an optical-size axis, as the display face for the home greeting and page titles and the reading face of quail's
-   * answers. Every Astryx component
-   * reads the body, heading and code tokens, so these are the whole change; each stack falls back to the system's
-   * faces while a file loads. --font-family-display is quail's own token, read by app.css.
+   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, Literata, a serif with
+   * an optical-size axis, as the display face for the home greeting and page titles, and Schibsted Grotesk as the
+   * chat's face, for the messages on both sides. Every Astryx component reads the body, heading and code tokens, so
+   * these are the whole change; each stack falls back to the system's faces while a file loads. --font-family-display
+   * and --font-family-chat are quail's own tokens, read by app.css.
    */
   --font-family-body:
     "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -248,13 +248,14 @@
   --font-family-interface: var(--font-family-body);
   --font-family-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --font-family-display: "Literata", "Iowan Old Style", Georgia, serif;
-  /*
-   * The system's own interface face (SF Pro on a Mac), for hover popups, so a tooltip reads apart from the page as
-   * the system's own tooltips do. It is installed, so it costs no request and the page's font policy allows it.
-   */
+  --font-family-chat:
+    "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-family-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  /* Nothing in the page is heavier than 500: Astryx's semibold and bold both land on it. */
+  /*
+   * Nothing in the page is heavier than 500: Astryx's semibold and bold both land on it. The one exception is a
+   * tooltip (--quail-tip-weight), whose small white-on-dark words want the extra weight to hold up at 12px.
+   */
   --font-weight-semibold: 500;
   --font-weight-bold: 500;
   /* The greeting and page titles, then the conversation title, section headings, day groups and memory kinds. */
@@ -269,11 +270,30 @@
   --quail-reading-size: 0.9375rem;
   --quail-reading-leading: 1.6;
   /*
-   * quail's answers are set apart from the owner's words in the reading serif, Literata (--font-family-display), at
-   * 16px on a 1.65 line: a serif's smaller eye reads at a step up from the sans, and long answers want the looser line.
+   * The chat is set in Schibsted Grotesk (--font-family-chat), answers and the owner's words alike, so both read at
+   * the reading size: a sans does not need the step up the serif it replaced did. The line is a touch looser for
+   * long answers.
    */
-  --quail-answer-size: 1rem;
+  --quail-answer-size: var(--quail-reading-size);
   --quail-answer-leading: 1.65;
+  /*
+   * Secondary text: the conversation's facts, the sidebar's day labels, the time and the context count under a
+   * message are 11px; the activity line, which reads as a sentence, 12px.
+   */
+  --quail-secondary-size: 0.6875rem;
+  --quail-activity-size: 0.75rem;
+  /*
+   * Tooltips: dark in dark mode, light in light mode with a hairline and a soft shadow so a pale tip stands off the
+   * pale page. Semibold at 12px, Instrument Sans, 6px corners.
+   */
+  --quail-tip-weight: 600;
+  --quail-tip-fill: light-dark(#f6f4f0, #3a352e);
+  --quail-tip-ink: light-dark(#26221e, #ece7df);
+  --quail-tip-line: light-dark(#d3cdc4, #4a443b);
+  --quail-tip-shadow: light-dark(0 4px 14px rgb(38 34 30 / 14%), 0 4px 14px rgb(0 0 0 / 35%));
+  /* The wide sidebar's logo: 26px tall, with 18px clear above it (the header's own 8px padding is part of that). */
+  --quail-logo-md: 1.625rem;
+  --quail-logo-clear: 1.125rem;
   /*
    * The longest line an answer's prose runs to: 70 widths of a zero, a little over 70 characters of running text,
    * where the eye still finds the start of the next line easily. The column is wider (832px, so 93 to 110 characters

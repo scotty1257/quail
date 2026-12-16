@@ -14,7 +14,9 @@ import {
   LOGO_WORD,
   logoIconSvg,
   logoPaths,
+  WORDMARK_Q_SCALE,
   WORDMARK_WIDTH,
+  wordmarkWidth,
 } from '../web/src/logo';
 import { Logo } from '../web/src/views/Logo';
 
@@ -59,7 +61,7 @@ describe('the logo', () => {
     const html = renderToStaticMarkup(createElement(Logo, { size: 'md', word: true }));
     expect(html).toMatch(
       new RegExp(
-        `^<svg class="logo logo-md logo-word" viewBox="0 0 ${WORDMARK_WIDTH} ${LOGO_HEIGHT}" fill="currentColor"`,
+        `^<svg class="logo logo-md logo-word" viewBox="0 0 ${wordmarkWidth()} ${LOGO_HEIGHT}" fill="currentColor"`,
       ),
     );
     expect([...html.matchAll(/ d="([^"]+)"/g)].map((m) => m[1])).toEqual([...logoPaths(), LOGO_WORD]);
@@ -75,6 +77,23 @@ describe('the logo', () => {
     // It has no descenders, so it ends above the letter's tail.
     expect(Math.min(...ys)).toBeGreaterThan(0);
     expect(Math.max(...ys)).toBeLessThan(LOGO_BASELINE);
+  });
+
+  it("shrinks the Q in the word form, standing on the word's baseline, and closes the gap it leaves", () => {
+    expect(WORDMARK_Q_SCALE).toBeGreaterThan(0.5);
+    expect(WORDMARK_Q_SCALE).toBeLessThan(1);
+    const word = renderToStaticMarkup(createElement(Logo, { size: 'md', word: true }));
+    // Scaled about the letter's left edge on its baseline, so the baseline the word stands on does not move.
+    const letter = word.match(/<g transform="translate\(0 ([\d.]+)\) scale\(([\d.]+)\)">/);
+    expect(Number(letter?.[2])).toBeCloseTo(WORDMARK_Q_SCALE, 6);
+    expect(Number(letter?.[1])).toBeCloseTo(LOGO_BASELINE * (1 - WORDMARK_Q_SCALE), 2);
+    // The word moves left by what the Q gave up, and the frame is that much narrower.
+    const shift = LOGO_WIDTH * (1 - WORDMARK_Q_SCALE);
+    expect(Number(word.match(/<g transform="translate\(-([\d.]+) 0\)">/)?.[1])).toBeCloseTo(shift, 2);
+    expect(wordmarkWidth()).toBeCloseTo(WORDMARK_WIDTH - shift, 6);
+    expect(word).toContain(`viewBox="0 0 ${wordmarkWidth()} ${LOGO_HEIGHT}"`);
+    // The letter alone is not scaled.
+    expect(renderToStaticMarkup(createElement(Logo, { size: 'sm' }))).not.toContain('transform=');
   });
 
   it('draws the letter alone without the word', () => {

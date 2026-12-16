@@ -116,7 +116,7 @@ describe('the app shell', () => {
     const inMode = (mode: 'topbar' | 'drawer') =>
       renderToStaticMarkup(createElement(SideNavRenderContext, { value: mode }, createElement(ShellHeading, {})));
 
-    it('is 48px where the sidebar has room: the wide sidebar and the phone drawer', () => {
+    it('is the md logo (26px) where the sidebar has room: the wide sidebar and the phone drawer', () => {
       expect(headingLogo(render({ current: 'home' }))).toBe('logo-md');
       expect(headingLogo(inMode('drawer'))).toBe('logo-md');
     });

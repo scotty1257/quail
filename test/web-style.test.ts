@@ -10,7 +10,7 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
-import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, WORDMARK_WIDTH } from '../web/src/logo';
+import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, wordmarkWidth } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
 import { THEME_COLOR } from '../web/src/theme';
 import {
@@ -617,12 +617,13 @@ describe('the browser stylesheet', () => {
       expect(readdirSync(join(ROOT, 'web', 'fonts')).filter((f) => gone.test(f))).toEqual([]);
     });
 
-    it("preloads the body face and the greeting's serif from their stable paths, as fonts the stylesheet can reuse", () => {
+    it("preloads the body face, the greeting's serif and the chat's face from their stable paths, as fonts the stylesheet can reuse", () => {
       const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
       // The greeting is the first thing on the home page, so its face is fetched with the body's.
       expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
         '/fonts/instrument-sans-latin-wght-normal.woff2',
         '/fonts/literata-latin-wght-normal.woff2',
+        '/fonts/schibsted-grotesk-latin-wght-normal.woff2',
       ]);
       for (const link of links) {
         expect(link).toContain('as="font"');
@@ -871,16 +872,25 @@ describe('the pixel art and the logo', () => {
   it("keeps the logo's frame from web/src/logo.ts: its width follows its height by the drawing's own ratio", () => {
     expect(declared('.logo', 'block-size')).toBe('var(--logo-size)');
     expect(declared('.logo', 'inline-size')).toBe(`calc(var(--logo-size) * ${LOGO_WIDTH} / ${LOGO_HEIGHT})`);
-    expect(declared('.logo-word', 'inline-size')).toBe(`calc(var(--logo-size) * ${WORDMARK_WIDTH} / ${LOGO_HEIGHT})`);
+    expect(declared('.logo-word', 'inline-size')).toBe(`calc(var(--logo-size) * ${wordmarkWidth()} / ${LOGO_HEIGHT})`);
     expect(declared(':root', '--logo-sm-descent')).toBe(
       `calc(var(--spacing-8) * ${LOGO_HEIGHT - LOGO_BASELINE} / ${LOGO_HEIGHT})`,
     );
   });
 
-  it("stands the 48px logo's letter on the title line: the logo starts on the header's 8px padding", () => {
+  it("draws the wide sidebar's logo 26px tall with 18px clear above it, and keeps the rail at 32px", () => {
+    expect(lengthPx(declared('.logo-md', '--logo-size') ?? '')).toBe(26);
+    expect(lengthPx(declared('.logo-sm', '--logo-size') ?? '')).toBe(32);
+    const clear = lengthPx('var(--quail-logo-clear)');
+    expect(clear).toBe(18);
+    // The header's own 8px padding is part of the clear space; the heading's margins make up the rest.
     const line = lengthPx(declared(':root', '--quail-title-line') ?? '');
-    const logo = lengthPx(declared('.logo-md', '--logo-size') ?? '');
-    expect(lengthPx('var(--spacing-2)') + (logo * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(line, 1);
+    const vars = { 'quail-title-line': `${line}px` };
+    const above = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-start') ?? '', vars);
+    expect(lengthPx('var(--spacing-2)') + above).toBe(clear);
+    // The header stays as tall as the folded rail's, 64px, so the icons under it do not jump when the sidebar folds.
+    const below = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-end') ?? '', vars);
+    expect(2 * lengthPx('var(--spacing-2)') + above + 26 + below).toBe(line + lengthPx('var(--spacing-4)'));
   });
 
   it("hides the sidebar's name from sight, as screen-reader text, since the logo spells it", () => {
@@ -1084,5 +1094,55 @@ describe('the stylesheet’s named decisions', () => {
 
   it("lets a press on an edited thumbnail's mark reach the thumbnail under it", () => {
     expect(declared('.attachment-edited', 'pointer-events')).toBe('none');
+  });
+});
+
+describe('the type: the chat face, tooltips and secondary text', () => {
+  it("sets answers and the owner's words in Schibsted Grotesk", () => {
+    expect(tokenValue('font-family-chat')).toMatch(/^"Schibsted Grotesk", .*sans-serif$/);
+    expect(declared('.assistant', 'font-family')).toBe('var(--font-family-chat)');
+    expect(declared('.assistant', '--font-family-body')).toBe('var(--font-family-chat)');
+    expect(declared('.user-bubble', 'font-family')).toBe('var(--font-family-chat)');
+    expect(declared('.user-bubble', '--font-family-body')).toBe('var(--font-family-chat)');
+    expect(FONTS).toMatch(/font-family:\s*"Schibsted Grotesk";/);
+    expect(FONTS).toContain('url("/fonts/schibsted-grotesk-');
+    expect(HTML).toContain('/fonts/schibsted-grotesk-');
+    // Answers read at the reading size now that a sans carries them, not a step up as the serif did.
+    expect(lengthPx(declared('.assistant', '--quail-md-size') ?? '')).toBe(15);
+  });
+
+  it('draws tooltips in the interface face, semibold, at a 6px corner', () => {
+    expect(declared('.astryx-tooltip', 'font-family')).toBe('var(--font-family-interface)');
+    expect(declared('.astryx-tooltip', 'font-weight')).toBe('var(--quail-tip-weight)');
+    expect(tokenValue('quail-tip-weight')).toBe('600');
+    expect(lengthPx(declared('.astryx-tooltip', 'font-size') ?? '')).toBe(12);
+    expect(lengthPx(declared('.astryx-tooltip', 'border-radius') ?? '')).toBe(6);
+  });
+
+  it('themes tooltips: dark tip in dark mode, light tip in light mode, words readable on each', () => {
+    expect(declared('.astryx-tooltip', 'background-color')).toBe('var(--quail-tip-fill)');
+    expect(declared('.astryx-tooltip', 'color')).toBe('var(--quail-tip-ink)');
+    const fill = token('quail-tip-fill');
+    const ink = token('quail-tip-ink');
+    expect(luminance(fill.light)).toBeGreaterThan(luminance(fill.dark));
+    for (const theme of THEMES) expect(contrast(ink[theme], fill[theme]), theme).toBeGreaterThanOrEqual(4.5);
+    // Light mode has the tip stand off the page with a hairline and a soft shadow; dark mode needs neither.
+    expect(declared('.astryx-tooltip', 'border')).toBe('1px solid var(--quail-tip-line)');
+    expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
+    expect(tokenValue('quail-tip-shadow')).toMatch(/^light-dark\(0 \d+px \d+px/);
+  });
+
+  it('keeps secondary text at 11px, and the activity line at 12px', () => {
+    const size = (selector: string) => lengthPx(declared(selector, 'font-size') ?? '');
+    for (const selector of [
+      '.chat-facts',
+      '.shell-recent-label',
+      '.shell-recent-day',
+      '.message-time',
+      '.context-meter',
+    ]) {
+      expect(size(selector), selector).toBe(11);
+    }
+    expect(size('.activity > .astryx-collapsible-trigger')).toBe(12);
   });
 });
