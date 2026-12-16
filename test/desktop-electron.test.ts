@@ -1055,8 +1055,8 @@ describe('titleBarFor', () => {
         window: {
           titleBarStyle: 'hidden',
           trafficLightPosition: WINDOW_BUTTONS,
-          vibrancy: 'sidebar',
-          visualEffectState: 'followWindow',
+          vibrancy: 'hud',
+          visualEffectState: 'active',
           backgroundColor: '#00000000',
         },
         args: [HIDDEN_TITLE_BAR_ARG],

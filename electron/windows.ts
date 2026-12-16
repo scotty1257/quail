@@ -27,9 +27,11 @@ export interface TitleBar {
  * keeps the standard bar, which carries the file's icon (⌘-click it for the folders above). A window keeps the bar it
  * opened with whatever page it later shows, since macOS can't change it.
  *
- * An app window is also frosted glass under the page (macOS's sidebar material, kept on when the window is in the
- * background), with a clear background so the material shows: app.css paints the main area solid and the sidebar at
- * 78%, so what is behind the window tints the sidebar and nothing else.
+ * An app window is also frosted glass under the page, with a clear background so the material shows: app.css paints
+ * the main area solid and the sidebar with --quail-sidebar-glass, so what is behind the window tints the sidebar and
+ * nothing else. The material is the HUD's, the clearest macOS offers (56% of the desktop through it in dark mode,
+ * 48% in light); the sidebar material let only 18% through, so the sidebar read as solid. It stays on while the
+ * window is in the background ('active'): with 'followWindow' it went flat whenever another app was in front.
  */
 export function titleBarFor(route: Route): TitleBar {
   if (route.page === 'document') return { window: {}, args: [] };
@@ -37,8 +39,8 @@ export function titleBarFor(route: Route): TitleBar {
     window: {
       titleBarStyle: 'hidden',
       trafficLightPosition: WINDOW_BUTTONS,
-      vibrancy: 'sidebar',
-      visualEffectState: 'followWindow',
+      vibrancy: 'hud',
+      visualEffectState: 'active',
       backgroundColor: '#00000000',
     },
     args: [HIDDEN_TITLE_BAR_ARG],

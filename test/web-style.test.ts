@@ -886,13 +886,37 @@ describe('the surfaces and the one column', () => {
     expect(luminance(sidebar), `${sidebar} over ${chat}`).toBeGreaterThan(luminance(chat));
   });
 
-  it('lets the desktop show through the sidebar at 78% in the Quail app, and keeps it solid in a browser', () => {
-    // A browser has only the page behind the sidebar: at 78% over it, the sidebar came out darker than the chat.
+  it('keeps the sidebar solid in a browser, which has only the page behind it', () => {
+    // At 78% over the page, the sidebar came out darker than the chat.
     expect(declaredAtTop('.astryx-app-shell-sidenav', 'background-color')).toBe('var(--quail-sidebar-fill)');
     expect(declaredAtTop('.astryx-app-shell-sidenav', 'backdrop-filter')).toBeUndefined();
-    expect(declared(':root[data-title-bar="hidden"] .astryx-app-shell-sidenav', 'background-color')).toBe(
-      'color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)',
-    );
+  });
+
+  /**
+   * The window's HUD material (electron/windows.ts), as measured on the development Mac over a white and a black
+   * window: it shows `base + through × behind`. The sidebar material it replaced let only 18% through in dark mode, so
+   * the sidebar fill at 78% over it left about 4% of the desktop showing, which read as a solid sidebar.
+   */
+  const HUD: Record<Theme, { base: number; through: number }> = {
+    dark: { base: 20, through: 0.557 },
+    light: { base: 113, through: 0.478 },
+  };
+
+  it.each(THEMES)('frosts the sidebar in the Quail app as its fill at 78% over the desktop, in %s', (theme) => {
+    const glass = declared(':root[data-title-bar="hidden"] .astryx-app-shell-sidenav', 'background-color');
+    expect(glass).toBe('var(--quail-sidebar-glass)');
+    const grey = (v: number) => `#${Math.round(v).toString(16).padStart(2, '0').repeat(3)}`;
+    const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    for (const behind of [0, 128, 255]) {
+      const material = grey(HUD[theme].base + HUD[theme].through * behind);
+      const shown = channels(paint(glass as string, theme, material));
+      const spec = channels(
+        paint('color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)', theme, grey(behind)),
+      );
+      for (const [i, value] of shown.entries()) {
+        expect(Math.abs(value - spec[i]), `${theme} over ${grey(behind)}: ${shown} vs ${spec}`).toBeLessThanOrEqual(5);
+      }
+    }
   });
 
   it('paints the chat fill as the page colour, so no surface on the body drifts from the chat', () => {

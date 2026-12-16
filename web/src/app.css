@@ -803,13 +803,12 @@ button.shell-account:focus-visible {
 }
 
 /*
- * In the Quail app the sidebar is frosted glass: its fill at 78% over a blur of the desktop, which shows through the
- * window's sidebar material (electron/windows.ts), so the window's own layers are clear there. A browser has only the
+ * In the Quail app the sidebar is frosted glass: --quail-sidebar-glass over the window's HUD material
+ * (electron/windows.ts), which blurs the desktop, so the window's own layers are clear there. A browser has only the
  * page behind the sidebar, so it keeps the fill solid.
  */
 :root[data-title-bar="hidden"] .astryx-app-shell-sidenav {
-  background-color: color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent);
-  backdrop-filter: blur(var(--spacing-6)) saturate(1.6);
+  background-color: var(--quail-sidebar-glass);
 }
 
 :root[data-title-bar="hidden"],

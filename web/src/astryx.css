@@ -134,13 +134,19 @@
 
   /*
    * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: in the Quail app it
-   * is painted at 78% over the desktop's vibrancy (app.css), so what is behind the window tints it; a browser paints it
-   * solid. The chat fill is the main area's solid paint, and is the page colour itself (an alias), so no surface
+   * is frosted glass (app.css), so what is behind the window tints it; a browser paints it solid. The chat fill is the main area's solid paint, and is the page colour itself (an alias), so no surface
    * painted with the body can drift from it. The composer is raised: a fill a step lighter than the chat, a hairline
    * and a layered shadow (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles
    * on home carry a smaller lift (--quail-tile-shadow).
    */
   --quail-sidebar-fill: light-dark(#f8f6f2, #24211d);
+  /*
+   * The sidebar in the Quail app: laid over the window's HUD material, it shows as the sidebar fill at 78% over a blur
+   * of the desktop. The HUD material is itself a tinted layer (measured: 20 + 56% of what is behind in dark mode,
+   * 113 + 48% in light), so this colour and alpha are solved to make the sum come out at the fill's 78%. Light mode
+   * needs a little more than white could give, so it comes within 2% of it.
+   */
+  --quail-sidebar-glass: light-dark(#ffffff8a, #221d179a);
   --quail-chat-fill: var(--color-background-body);
   --quail-composer-fill: light-dark(#fbfaf8, #201d19);
   --quail-composer-border: light-dark(#d9d3ca, #2a2621);
