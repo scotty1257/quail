@@ -728,10 +728,10 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The sidebar is frosted glass: its fill (--quail-sidebar-fill, lighter than the chat) at 78%, over a blur of whatever is
- * behind it. No line parts it from the main area: the two fills do. In the Quail app that
- * is the desktop, through the window's sidebar material (electron/windows.ts), so the window's own layers are clear
- * there and the main area paints the page colour itself; in a browser the sidebar has only the page behind it.
+ * The sidebar is frosted glass: its fill (--quail-sidebar-fill, lighter than the chat) at 78%, over a blur of
+ * whatever is behind it. No line parts it from the main area: the two fills do. In the Quail app that is the desktop,
+ * through the window's sidebar material (electron/windows.ts), so the window's own layers are clear there and the
+ * main area paints the page colour itself; in a browser the sidebar has only the page behind it.
  */
 .astryx-app-shell-sidenav {
   background-color: color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent);

@@ -34,11 +34,11 @@ describe('palette', () => {
   });
 
   it('builds Covey from the spec values', () => {
-    expect(COVEY.light.page).toBe('#e8e5e0');
+    expect(COVEY.light.page).toBe('#e5e1db');
     expect(COVEY.light.you).toBe('#f0dccd');
     expect(COVEY.light.onDanger).toBe('#ffffff');
     expect(COVEY.light.toast).toBe('#26221e');
-    expect(COVEY.dark.page).toBe('#1a1815');
+    expect(COVEY.dark.page).toBe('#161411');
     expect(COVEY.dark.you).toBe('#4a3128');
     expect(COVEY.dark.onDanger).toBe('#1a1815');
     expect(COVEY.dark.onToast).toBe('#1a1815');

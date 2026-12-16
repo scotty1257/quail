@@ -770,8 +770,6 @@ describe('the browser stylesheet', () => {
 });
 
 describe('the surfaces and the one column', () => {
-  const fill = (name: string, theme: Theme) => paintToken(name, theme, '#000000');
-
   it('draws no line between the sidebar and the main area', () => {
     for (const r of rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes('.astryx-app-shell-sidenav')))) {
       for (const [p, value] of decls(r.body)) {
@@ -780,9 +778,11 @@ describe('the surfaces and the one column', () => {
     }
   });
 
+  const declaredToken = (name: string) => tokenValue(name);
+
   it.each(THEMES)('paints the sidebar lighter than the chat, in %s', (theme) => {
     const sidebar = token('quail-sidebar-fill')[theme];
-    const chat = token('quail-chat-fill')[theme];
+    const chat = token('color-background-body')[theme];
     expect(luminance(sidebar), `${sidebar} over ${chat}`).toBeGreaterThan(luminance(chat));
   });
 
@@ -790,6 +790,18 @@ describe('the surfaces and the one column', () => {
     expect(declared('.astryx-app-shell-sidenav', 'background-color')).toBe(
       'color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)',
     );
+  });
+
+  it.each(THEMES)('is the page colour, so no surface on the body drifts from the chat, in %s', (theme) => {
+    expect(declaredToken('quail-chat-fill')).toBe('var(--color-background-body)');
+    expect(token('color-background-body')[theme]).toBe(COVEY[theme].page);
+  });
+
+  it.each(THEMES)('reads secondary and primary text on the chat fill at 4.5:1, in %s', (theme) => {
+    const chat = token('color-background-body')[theme];
+    for (const name of ['color-text-secondary', 'color-text-primary']) {
+      expect(contrast(token(name)[theme], chat), `${name} on ${chat}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('paints the main area with the chat fill', () => {
@@ -815,11 +827,14 @@ describe('the surfaces and the one column', () => {
 
   it.each(THEMES)('raises the composer above the chat, in %s', (theme) => {
     const composer = token('quail-composer-fill')[theme];
-    const chat = token('quail-chat-fill')[theme];
+    const chat = token('color-background-body')[theme];
     expect(luminance(composer), `${composer} over ${chat}`).toBeGreaterThan(luminance(chat));
     expect(args(`f(${tokenValue('quail-composer-raise')})`).length).toBeGreaterThanOrEqual(2);
     expect(declared('.astryx-chat-composer > :has(.composer-text)', 'box-shadow')).toBe('var(--quail-composer-raise)');
-    expect(fill('quail-composer-fill', theme)).toBe(composer);
+    const border = token('quail-composer-border')[theme];
+    expect(composer).not.toBe(chat);
+    expect(border, 'the hairline is not the fill').not.toBe(composer);
+    expect(contrast(border, composer), `${border} on ${composer}`).toBeGreaterThan(1.05);
   });
 
   it("sets the messages in the composer's column", () => {

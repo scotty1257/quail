@@ -26,5 +26,5 @@
   if (chosen) document.documentElement.dataset.theme = chosen;
   else delete document.documentElement.dataset.theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#1a1815' : '#e8e5e0');
+  if (meta) meta.setAttribute('content', dark ? '#161411' : '#e5e1db');
 })();

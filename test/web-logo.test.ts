@@ -26,7 +26,7 @@ const ASTRYX = readFileSync(join(ROOT, 'web', 'src', 'astryx.css'), 'utf8');
 const darkValue = (token: string) => ASTRYX.match(new RegExp(`--${token}:\\s*light-dark\\(#\\w+,\\s*(#\\w+)\\)`))?.[1];
 
 /** The favicon's tile and ink: the dark page's background and text. */
-const ICON_TILE = '#1a1815';
+const ICON_TILE = '#161411';
 const ICON_INK = '#ece7df';
 
 /** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from logo.ts before the comparison. */

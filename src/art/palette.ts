@@ -30,7 +30,7 @@ export interface CoveyRoles {
 /** Covey's colours, from the California quail: slate-blue plumage, warm brown-grey, a chestnut flank. */
 export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
   light: {
-    page: '#e8e5e0',
+    page: '#e5e1db',
     side: '#dedad3',
     surface: '#f6f4f0',
     code: '#ebe7e1',
@@ -50,7 +50,7 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     onToast: '#f4f1ec',
   },
   dark: {
-    page: '#1a1815',
+    page: '#161411',
     side: '#141210',
     surface: '#24211d',
     code: '#1f1c18',

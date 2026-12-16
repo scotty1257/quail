@@ -16,7 +16,7 @@
  * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {
-  --color-background-body: light-dark(#e8e5e0, #1a1815);
+  --color-background-body: light-dark(#e5e1db, #161411);
   --color-background-surface: light-dark(#f6f4f0, #24211d);
   --color-background-card: light-dark(#f6f4f0, #24211d);
   --color-background-popover: light-dark(#f6f4f0, #24211d);
@@ -134,12 +134,12 @@
   /*
    * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: it is painted at 78%
    * over the desktop's vibrancy (app.css), so what is behind the window tints it. The chat fill is the main area's
-   * solid paint. The composer is raised: a fill a step lighter than the chat, a hairline and a layered shadow
+   * solid paint, and is the page colour itself (an alias), so no surface painted with the body can drift from it. The composer is raised: a fill a step lighter than the chat, a hairline and a layered shadow
    * (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles on home carry a
    * smaller lift (--quail-tile-shadow).
    */
   --quail-sidebar-fill: light-dark(#f8f6f2, #24211d);
-  --quail-chat-fill: light-dark(#e3dfd8, #161411);
+  --quail-chat-fill: var(--color-background-body);
   --quail-composer-fill: light-dark(#fbfaf8, #201d19);
   --quail-composer-border: light-dark(#d9d3ca, #2a2621);
   --quail-composer-raise:
@@ -148,12 +148,12 @@
   --quail-tile-shadow:
     0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.35)),
     0 4px 12px light-dark(rgb(60 48 32 / 0.08), rgb(0 0 0 / 0.3));
+  /* The gap between the controls in the chat's top-right corner (Share, the terminal, the egg). */
+  --quail-corner-gap: 0.875rem;
   /*
    * The conversation's column: the messages and the docked composer are this wide (their content), centred, each
    * inset by --quail-column-inset on both sides.
    */
-  /* The gap between the controls in the chat's top-right corner (Share, the terminal, the egg). */
-  --quail-corner-gap: 0.875rem;
   --quail-column: calc(var(--spacing-8) * 26);
   --quail-column-inset: var(--spacing-4);
   /* On home the box is less round than a conversation's. */
@@ -337,7 +337,7 @@
  */
 :root {
   color-scheme: light dark;
-  background-color: light-dark(#e8e5e0, #1a1815);
+  background-color: light-dark(#e5e1db, #161411);
 }
 
 :root[data-theme="light"] {
