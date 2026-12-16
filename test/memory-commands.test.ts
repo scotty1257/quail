@@ -125,6 +125,8 @@ describe('/memory', () => {
         ? JSON.stringify({ identity: 'A nurse in Leeds.' })
         : '',
     );
+    // A rebuild reads the facts: with none it stores an empty profile without asking the model.
+    journal.addRecord({ text: 'Is a nurse in Leeds.', kind: 'identity', source: 'user' });
     expect((await run('profile rebuild')).markdown).toContain('**Identity**: A nurse in Leeds.');
   });
 

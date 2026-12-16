@@ -69,6 +69,76 @@ export interface MemoryActions {
   history: (uid: string) => Promise<MemoryEvent[]>;
 }
 
+/** The profile's one button: whether a rebuild is running now, and what a press does. */
+export interface ProfileRebuild {
+  pending: boolean;
+  onPress: () => void;
+}
+
+/** The profile's sections that say something, in the profile's order; none before the first build. */
+function filledSections(profile?: Profile | null): [string, string][] {
+  return profile ? Object.entries(profile.sections).filter(([, text]) => text?.trim()) : [];
+}
+
+/**
+ * The words on the Profile section's button: Rebuild over a profile, Build profile before there is one (or while it
+ * is empty), and Rebuilding… while either runs.
+ */
+export function profileButtonLabel(state: { built: boolean; rebuilding: boolean }): string {
+  if (state.rebuilding) return 'Rebuilding…';
+  return state.built ? 'Rebuild' : 'Build profile';
+}
+
+/**
+ * Rebuild the profile with the fast model. Resolves to a notice when the new profile says nothing, so a build from no
+ * facts is never a silent no-op, and to undefined otherwise; a failure rejects with the engine's sentence, which names
+ * the fast model and what to check.
+ */
+export async function rebuildProfile(request: Request): Promise<string | undefined> {
+  const { profile } = await request('memory.profile', { rebuild: true });
+  if (filledSections(profile).length) return undefined;
+  return 'The profile is empty: Quail found nothing about you in what it remembers. Add a few facts, or just talk to Quail, then build it again.';
+}
+
+/**
+ * The Profile section: its heading with the one button that builds or rebuilds it, then the profile's parts, or a line
+ * that says there is none yet. It shows even before the first build, so the button is always where the profile goes.
+ */
+function ProfileSection({ profile, rebuild }: { profile?: Profile | null; rebuild: ProfileRebuild }): ReactNode {
+  const sections = filledSections(profile);
+  const built = sections.length > 0;
+  return (
+    <Section variant="muted">
+      <div className="profile-head">
+        <Heading level={2}>Profile</Heading>
+        <Button
+          variant="ghost"
+          size="sm"
+          label={profileButtonLabel({ built, rebuilding: rebuild.pending })}
+          tooltip="Build the profile from what Quail remembers"
+          icon={<Icon icon={RefreshDouble} />}
+          isDisabled={rebuild.pending}
+          onClick={rebuild.onPress}
+        />
+      </div>
+      {built ? (
+        <dl className="profile">
+          {sections.map(([key, text]) => (
+            <div key={key}>
+              <dt>
+                <Text type="supporting">{SECTION_TEXT[key] ?? key}</Text>
+              </dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <Text type="supporting">No profile yet. Quail builds one from what it remembers about you.</Text>
+      )}
+    </Section>
+  );
+}
+
 /**
  * What quail remembers, as the owner reads it: the profile first, then the facts grouped by kind, each with where it
  * came from, when, the conversation it came from and a badge when it is sensitive. Pure: the page passes the data in.
@@ -77,29 +147,16 @@ export function MemoryView({
   memories,
   profile,
   actions,
+  rebuild,
 }: {
   memories: MemoryRecord[];
   profile?: Profile | null;
   actions: MemoryActions;
+  rebuild: ProfileRebuild;
 }): ReactNode {
-  const sections = profile ? Object.entries(profile.sections).filter(([, text]) => text?.trim()) : [];
   return (
     <>
-      {sections.length > 0 && (
-        <Section variant="muted">
-          <Heading level={2}>Profile</Heading>
-          <dl className="profile">
-            {sections.map(([key, text]) => (
-              <div key={key}>
-                <dt>
-                  <Text type="supporting">{SECTION_TEXT[key] ?? key}</Text>
-                </dt>
-                <dd>{text}</dd>
-              </div>
-            ))}
-          </dl>
-        </Section>
-      )}
+      <ProfileSection profile={profile} rebuild={rebuild} />
       {memories.length === 0 && <NothingYet text="Nothing remembered yet. Add a fact, or just talk to Quail." />}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
@@ -252,28 +309,27 @@ export function memoryActions(request: Request, reload: () => void): MemoryActio
 
 /** One item of the Memory page's menu: what it says, and whether it takes a press now. */
 export interface MemoryMenuItem {
-  id: 'undo' | 'rebuild' | 'export';
+  id: 'undo' | 'export';
   label: string;
   isDisabled: boolean;
 }
 
 /**
- * The Memory page's menu, at the end of the title's line: Undo last change, Rebuild profile and Export, which were
- * three buttons there. While Undo or Rebuild runs it says so and takes no second press, as the buttons did; Export
- * waits until there is something loaded to export.
+ * The Memory page's menu, at the end of the title's line: Undo last change and Export. While Undo runs it says so and
+ * takes no second press; Export waits until there is something loaded to export. Rebuilding the profile is the Profile
+ * section's own button, not an item here.
  */
-export function memoryMenuItems(state: { undoing: boolean; rebuilding: boolean; loaded: boolean }): MemoryMenuItem[] {
+export function memoryMenuItems(state: { undoing: boolean; loaded: boolean }): MemoryMenuItem[] {
   return [
     { id: 'undo', label: state.undoing ? 'Undoing…' : 'Undo last change', isDisabled: state.undoing },
-    { id: 'rebuild', label: state.rebuilding ? 'Rebuilding…' : 'Rebuild profile', isDisabled: state.rebuilding },
     { id: 'export', label: 'Export', isDisabled: !state.loaded },
   ];
 }
 
 /**
- * The line under the Memory page's title while a menu action runs: the menu closes on a press, so without it a
- * rebuild, which runs the fast model over up to 300 facts and can take many seconds, would show nothing. Empty when
- * nothing runs.
+ * The line under the Memory page's title while an undo or a profile rebuild runs: the menu closes on a press, and a
+ * rebuild, which runs the fast model over up to 300 facts, can take many seconds, so a screen reader hears what is
+ * happening. Empty when nothing runs.
  */
 export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): string {
   return [state.undoing && 'Undoing the last change…', state.rebuilding && 'Rebuilding profile…']
@@ -282,7 +338,7 @@ export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): 
 }
 
 /** The icon before each of the menu's items. */
-const MENU_ICON: Record<MemoryMenuItem['id'], AppIcon> = { undo: UndoIcon, rebuild: RefreshDouble, export: Download };
+const MENU_ICON: Record<MemoryMenuItem['id'], AppIcon> = { undo: UndoIcon, export: Download };
 
 interface MemoryData {
   memories: MemoryRecord[];
@@ -360,8 +416,15 @@ export function MemoryPage({
   const press: Record<MemoryMenuItem['id'], () => void> = {
     undo: () =>
       void runUndo(() => act(request('memory.undo', {}).then((r) => setNotice(r.notice || 'Nothing to undo.')))),
-    rebuild: () => void runRebuild(() => act(request('memory.profile', { rebuild: true }))),
     export: exportAll,
+  };
+  // act reloads the page's data after the rebuild, so the new profile shows; a failure lands on the error line.
+  const rebuild: ProfileRebuild = {
+    pending: rebuildPending,
+    onPress: () => {
+      setError(undefined);
+      void runRebuild(() => act(rebuildProfile(request).then(setNotice)));
+    },
   };
 
   return (
@@ -373,7 +436,7 @@ export function MemoryPage({
         <DropdownMenu
           placement="below"
           alignment="end"
-          items={memoryMenuItems({ undoing: undoPending, rebuilding: rebuildPending, loaded: !!data }).map((item) => ({
+          items={memoryMenuItems({ undoing: undoPending, loaded: !!data }).map((item) => ({
             ...item,
             icon: MENU_ICON[item.id],
             onClick: press[item.id],
@@ -418,7 +481,7 @@ export function MemoryPage({
       </div>
       <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
-        <MemoryView memories={data.memories} profile={data.profile} actions={actions} />
+        <MemoryView memories={data.memories} profile={data.profile} actions={actions} rebuild={rebuild} />
       ) : (
         !loaded.error && <Loading text="Loading memory…" />
       )}

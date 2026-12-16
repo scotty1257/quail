@@ -68,6 +68,32 @@ describe('the profile', () => {
     await expect(profile.rebuildProfile(config())).rejects.toThrow(/profile/);
   });
 
+  it('with nothing remembered builds an empty profile without asking the model', async () => {
+    const p = await profile.rebuildProfile(config());
+    expect(Object.values(p.sections).every((text) => text === '')).toBe(true);
+    expect(profile.storedProfile()).toEqual(p);
+    expect(client.complete).not.toHaveBeenCalled();
+  });
+
+  it('clears an old profile once every fact is forgotten', async () => {
+    const r = journal.addRecord({ text: 'Is a nurse in Leeds.', source: 'user' });
+    replies();
+    await profile.rebuildProfile(config());
+    journal.forgetRecord(r.uid);
+    expect((await profile.rebuildProfile(config())).sections.identity).toBe('');
+  });
+
+  it('says which fast model failed and what to check when it cannot be reached', async () => {
+    journal.addRecord({ text: 'Is a nurse.', source: 'user' });
+    client.complete.mockRejectedValue(new Error("Can't reach Ollama at http://127.0.0.1:11434."));
+    const c = config();
+    c.models.fast = 'tiny-model';
+    const failure = profile.rebuildProfile(c);
+    await expect(failure).rejects.toThrow(/fast model \(tiny-model\)/);
+    await expect(failure).rejects.toThrow(/Can't reach Ollama/);
+    await expect(failure).rejects.toThrow(/models\.fast/);
+  });
+
   it('is stale after five memory events', async () => {
     replies();
     expect(profile.profileIsStale()).toBe(false);

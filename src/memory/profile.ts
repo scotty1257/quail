@@ -41,29 +41,50 @@ const profilePrompt = [
 const newestEvent = () =>
   (getDb().prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM memory_events').get() as { n: number }).n;
 
-/** Rebuild the profile from the active memories with one fast-model call, and store it. Throws when the reply isn't one. */
+/** A profile with every section empty: what there is to say about the owner when nothing is remembered. */
+const emptySections = () => Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, ''])) as Profile['sections'];
+
+/**
+ * Rebuild the profile from the active memories with one fast-model call, and store it. With nothing remembered the
+ * profile is stored empty without a call: a model asked to describe no facts makes one up, and an owner who forgot
+ * everything should not keep the old profile. Throws a sentence that names the fast model and what to check when the
+ * call fails or the reply isn't a profile.
+ */
 export async function rebuildProfile(c: Config): Promise<Profile> {
   const upto = newestEvent();
   const facts = activeRecords(300)
     .map((r) => `- (${r.kind}) ${r.text}`)
     .join('\n');
-  const raw = await completeFast(c, {
-    temperature: 0.1,
-    format: {
-      type: 'object',
-      properties: Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, { type: 'string' }])),
-      required: [...PROFILE_SECTIONS],
-    },
-    messages: [
-      { role: 'system', content: profilePrompt },
-      { role: 'user', content: facts || '(no facts yet)' },
-    ],
-  });
-  const sections = parseSections(raw);
-  if (!sections) throw new Error("The fast model didn't return a profile. Try /memory profile rebuild again.");
+  const sections = facts ? await askForSections(c, facts) : emptySections();
   const profile: Profile = { sections, builtAt: Date.now(), fromEvents: upto };
   storeProfile(profile);
   return profile;
+}
+
+async function askForSections(c: Config, facts: string): Promise<Profile['sections']> {
+  const model = `The fast model (${c.models.fast})`;
+  let raw: string;
+  try {
+    raw = await completeFast(c, {
+      temperature: 0.1,
+      format: {
+        type: 'object',
+        properties: Object.fromEntries(PROFILE_SECTIONS.map((k) => [k, { type: 'string' }])),
+        required: [...PROFILE_SECTIONS],
+      },
+      messages: [
+        { role: 'system', content: profilePrompt },
+        { role: 'user', content: facts },
+      ],
+    });
+  } catch (e) {
+    const reason = (e as Error).message.trim().replace(/([^.!?])$/, '$1.');
+    throw new Error(`${model} couldn't build the profile. ${reason} Check models.fast in config.toml, then try again.`);
+  }
+  const sections = parseSections(raw);
+  if (!sections)
+    throw new Error(`${model} didn't return a profile. Try the rebuild again, or pick another models.fast.`);
+  return sections;
 }
 
 function parseSections(raw: unknown): Profile['sections'] | undefined {

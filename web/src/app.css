@@ -1669,8 +1669,8 @@ button.row-title:disabled {
 }
 
 /*
- * Memory's status line, under the title: what a menu action is doing while it runs. It stays in the page so a screen
- * reader hears its words when they come; while empty it is taken out of the column, so it adds no gap.
+ * Memory's status line, under the title: what an undo or a profile rebuild is doing while it runs. It stays in the page
+ * so a screen reader hears its words when they come; while empty it is taken out of the column, so it adds no gap.
  */
 .memory-status {
   margin: 0;
@@ -1679,6 +1679,15 @@ button.row-title:disabled {
 
 .memory-status:empty {
   position: absolute;
+}
+
+/* The memory profile's heading, with its Rebuild button at the end of the line. */
+.profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin-block-end: var(--spacing-2);
 }
 
 /* The memory profile: each part's name over its text. */

@@ -21,7 +21,16 @@ import {
   startConversation,
   startFolder,
 } from '../web/src/views/Home';
-import { Fact, MemoryPage, MemoryView, memoryActions, memoryMenuItems } from '../web/src/views/Memory';
+import {
+  Fact,
+  MemoryPage,
+  MemoryView,
+  memoryActions,
+  memoryMenuItems,
+  memoryStatus,
+  profileButtonLabel,
+  rebuildProfile,
+} from '../web/src/views/Memory';
 import { NothingYet } from '../web/src/views/Nest';
 import {
   cloneParams,
@@ -520,7 +529,7 @@ const memory = (over: Record<string, unknown>) => ({
 });
 
 describe('the memory page', () => {
-  it("keeps Undo last change, Rebuild profile and Export in one menu at the end of the title's line", () => {
+  it("keeps Undo last change and Export in one menu at the end of the title's line", () => {
     const page = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
     const head = page.match(/<header class="([^"]+)">.*?<\/header>/)?.[0] ?? '';
     // The head is as wide as the fields under it, so the menu at its end lines up with their end.
@@ -536,17 +545,83 @@ describe('the memory page', () => {
   it("names the menu's items as the buttons were, each pending and disabled as it was", () => {
     const items = (state: Parameters<typeof memoryMenuItems>[0]) =>
       memoryMenuItems(state).map(({ id, label, isDisabled }) => [id, label, isDisabled]);
-    expect(items({ undoing: false, rebuilding: false, loaded: true })).toEqual([
+    // Rebuilding the profile is the Profile section's own button, so the menu has no second way to it.
+    expect(items({ undoing: false, loaded: true })).toEqual([
       ['undo', 'Undo last change', false],
-      ['rebuild', 'Rebuild profile', false],
       ['export', 'Export', false],
     ]);
-    // While one runs it says so and takes no second press; Export waits for what it exports.
-    expect(items({ undoing: true, rebuilding: true, loaded: false })).toEqual([
+    // While Undo runs it says so and takes no second press; Export waits for what it exports.
+    expect(items({ undoing: true, loaded: false })).toEqual([
       ['undo', 'Undoing…', true],
-      ['rebuild', 'Rebuilding…', true],
       ['export', 'Export', true],
     ]);
+  });
+
+  it("announces a rebuild on the page's status line while it runs", () => {
+    expect(memoryStatus({ undoing: false, rebuilding: false })).toBe('');
+    expect(memoryStatus({ undoing: false, rebuilding: true })).toBe('Rebuilding profile…');
+  });
+
+  const built = { sections: { identity: 'A developer in Leeds.' }, builtAt: 1, fromEvents: 1 } as never;
+  const memoryWith = (profile: unknown, pending = false) =>
+    html(
+      createElement(MemoryView, {
+        memories: [],
+        profile: profile as never,
+        actions: {} as never,
+        rebuild: { pending, onPress: () => {} },
+      }),
+    );
+
+  it('puts a Rebuild button on the Profile heading, busy and disabled while it runs', () => {
+    const out = memoryWith(built);
+    expect(out).toMatch(/<div class="profile-head"><h2[^>]*>Profile<\/h2><button/);
+    const button = out.match(/<button[^>]*>.*?<\/button>/)?.[0] ?? '';
+    expect(button).toContain('Rebuild');
+    expect(button).toContain('iconoir-refresh-double');
+    expect(button).not.toMatch(/disabled/);
+    expect(out).toContain('A developer in Leeds.');
+    const busy = memoryWith(built, true).match(/<button[^>]*>.*?<\/button>/)?.[0] ?? '';
+    expect(busy).toContain('Rebuilding…');
+    expect(busy).toContain('aria-disabled="true"');
+  });
+
+  it('shows the Profile section with a Build profile button before there is a profile, or when it is empty', () => {
+    for (const profile of [null, { sections: { identity: ' ', work: '' }, builtAt: 1, fromEvents: 0 }]) {
+      const out = memoryWith(profile);
+      expect(out).toMatch(/<h2[^>]*>Profile<\/h2>/);
+      expect(out).toContain('Build profile');
+      expect(out).toContain('No profile yet. Quail builds one from what it remembers about you.');
+      expect(out).not.toContain('<dl');
+    }
+  });
+
+  it('labels the profile button by whether there is a profile and whether it is rebuilding', () => {
+    expect(profileButtonLabel({ built: true, rebuilding: false })).toBe('Rebuild');
+    expect(profileButtonLabel({ built: false, rebuilding: false })).toBe('Build profile');
+    expect(profileButtonLabel({ built: true, rebuilding: true })).toBe('Rebuilding…');
+  });
+
+  it('a rebuild asks the engine, and says so when the new profile is empty', async () => {
+    const calls: unknown[] = [];
+    const answering = (profile: unknown) =>
+      (async (method: string, params: unknown) => {
+        calls.push([method, params]);
+        return { profile };
+      }) as never;
+    expect(await rebuildProfile(answering(built))).toBeUndefined();
+    expect(calls).toEqual([['memory.profile', { rebuild: true }]]);
+    const empty = { sections: { identity: '', work: '' }, builtAt: 1, fromEvents: 0 };
+    expect(await rebuildProfile(answering(empty))).toBe(
+      'The profile is empty: Quail found nothing about you in what it remembers. Add a few facts, or just talk to Quail, then build it again.',
+    );
+  });
+
+  it("a rebuild that fails rejects with the engine's sentence, for the page's error line", async () => {
+    const failing = (async () => {
+      throw new Error("The fast model (small) couldn't build the profile. Check models.fast in config.toml.");
+    }) as never;
+    await expect(rebuildProfile(failing)).rejects.toThrow(/Check models\.fast/);
   });
 
   it('the memory page groups by kind and shows the source conversation', () => {
@@ -559,6 +634,7 @@ describe('the memory page', () => {
         ] as never,
         profile: { sections: { identity: 'A developer in Leeds.' }, builtAt: 1, fromEvents: 1 } as never,
         actions: {} as never,
+        rebuild: { pending: false, onPress: () => {} },
       }),
     );
     const headings = [...out.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);

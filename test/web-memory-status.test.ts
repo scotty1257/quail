@@ -2,12 +2,13 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Request } from '../web/src/views/page';
-import { type FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
- * Memory's status line in a running page: React's client renderer on a fake document. The menu closes when an item is
- * pressed, so while a rebuild or an undo runs the page itself has to say so, under the title, where a screen reader
- * hears it. The menu is a stand-in that keeps its items, and the test presses one by calling its onClick.
+ * Memory's status line and Profile button in a running page: React's client renderer on a fake document. The menu
+ * closes when an item is pressed, and a rebuild can take many seconds, so while a rebuild or an undo runs the page
+ * itself has to say so, under the title, where a screen reader hears it. The menu is a stand-in that keeps its items,
+ * and the test presses one by calling its onClick; the Profile button is pressed with a click event.
  */
 
 interface Item {
@@ -48,24 +49,37 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-/** A request the test settles: the page's loads answer at once, and the pressed action waits for `finish`. */
+/**
+ * A request the test settles: the page's loads answer at once, and the pressed action waits for `finish` (or `fail`).
+ * A finished rebuild's profile is what the next load reads, as the engine stores it.
+ */
 function engine(slow: string) {
   let finish: (r: Record<string, unknown>) => void = () => {};
+  let fail: (e: Error) => void = () => {};
+  let stored: unknown = null;
   const request = ((method: string, params: Record<string, unknown>) => {
     if (method === slow && (method !== 'memory.profile' || params.rebuild)) {
-      return new Promise<Record<string, unknown>>((resolve) => {
-        finish = resolve;
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        finish = (r) => {
+          if (method === 'memory.profile') stored = r.profile;
+          resolve(r);
+        };
+        fail = reject;
       });
     }
     if (method === 'memory.list') return Promise.resolve({ memories: [] });
-    if (method === 'memory.profile') return Promise.resolve({ profile: null });
+    if (method === 'memory.profile') return Promise.resolve({ profile: stored });
     if (method === 'memory.people') return Promise.resolve({ people: [] });
     return Promise.resolve({ episodes: [] });
   }) as Request;
-  return { request, finish: (r: Record<string, unknown> = {}) => act(async () => finish(r)) };
+  return {
+    request,
+    finish: (r: Record<string, unknown> = {}) => act(async () => finish(r)),
+    fail: (message: string) => act(async () => fail(new Error(message))),
+  };
 }
 
-/** The Memory page, loaded, with its status line. */
+/** The Memory page, loaded, with its status line, its menu and its Profile button. */
 async function page(request: Request) {
   const node = win.document.createElement('div');
   win.document.body.appendChild(node);
@@ -83,7 +97,13 @@ async function page(request: Request) {
       if (!item) throw new Error(`no menu item ${id}`);
       item.onClick();
     });
-  return { status, press };
+  const profileButton = () => {
+    const found = node.querySelector('.profile-head')?.querySelector('button');
+    if (!found) throw new Error('the Profile heading has no button');
+    return found;
+  };
+  const rebuild = () => act(async () => void profileButton().dispatchEvent(new FakeEvent('click', { bubbles: true })));
+  return { node, status, press, rebuild, profileButton };
 }
 
 describe("Memory's status line", () => {
@@ -96,10 +116,39 @@ describe("Memory's status line", () => {
 
   it('says the profile is rebuilding while Rebuild runs, and goes quiet when it is done', async () => {
     const slow = engine('memory.profile');
-    const { status, press } = await page(slow.request);
-    await press('rebuild');
+    const { status, rebuild, profileButton } = await page(slow.request);
+    expect(profileButton().textContent).toBe('Build profile');
+    await rebuild();
     expect(status().textContent).toBe('Rebuilding profile…');
-    await slow.finish({ profile: null });
+    expect(profileButton().textContent).toBe('Rebuilding…');
+    expect(profileButton().getAttribute('aria-disabled')).toBe('true');
+    await slow.finish({ profile: { sections: { identity: 'A nurse in Leeds.' }, builtAt: 1, fromEvents: 1 } });
+    expect(status().textContent).toBe('');
+  });
+
+  it('shows the new profile once a rebuild is done', async () => {
+    const slow = engine('memory.profile');
+    const { node, rebuild, profileButton } = await page(slow.request);
+    await rebuild();
+    await slow.finish({ profile: { sections: { identity: 'A nurse in Leeds.' }, builtAt: 1, fromEvents: 1 } });
+    expect(node.querySelector('.profile')?.textContent).toContain('A nurse in Leeds.');
+    expect(profileButton().textContent).toBe('Rebuild');
+  });
+
+  it('says so when a rebuild from nothing gives an empty profile', async () => {
+    const slow = engine('memory.profile');
+    const { node, rebuild } = await page(slow.request);
+    await rebuild();
+    await slow.finish({ profile: { sections: { identity: '' }, builtAt: 1, fromEvents: 0 } });
+    expect(node.textContent).toContain('The profile is empty: Quail found nothing about you in what it remembers.');
+  });
+
+  it("shows a failed rebuild's reason on the error line", async () => {
+    const slow = engine('memory.profile');
+    const { node, status, rebuild } = await page(slow.request);
+    await rebuild();
+    await slow.fail("The fast model (small) couldn't build the profile. Check models.fast in config.toml.");
+    expect(node.querySelector('[role="alert"]')?.textContent).toContain('Check models.fast in config.toml.');
     expect(status().textContent).toBe('');
   });
 

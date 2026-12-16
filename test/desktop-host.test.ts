@@ -16,6 +16,7 @@ import { replay } from '../src/interaction/reduce';
 import { stripContext } from '../src/interaction/strip';
 import { startMcp, stopMcp } from '../src/mcp';
 import * as store from '../src/store/db';
+import { addRecord } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -669,6 +670,18 @@ describe('session host', () => {
     const unknown = request('command.invoke', { sessionId, line: '/no-such-thing' });
     await host.handle(unknown);
     expect(replyFor(unknown.requestId)).toMatchObject({ ok: false, error: { code: 'invalid' } });
+  });
+
+  it('runs /memory profile rebuild typed in a client, and shows the new profile as command.output', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    addRecord({ text: 'Is a nurse in Leeds.', kind: 'identity', source: 'user' });
+    fake.script = [{ content: JSON.stringify({ identity: 'A nurse in Leeds.' }) }];
+    const inv = request('command.invoke', { sessionId, line: '/memory profile rebuild' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true } });
+    expect(String((controllers('command.output').at(-1) as { markdown: string }).markdown)).toContain(
+      '**Identity**: A nurse in Leeds.',
+    );
   });
 
   it('tells the app whether edits run without asking (auto mode) when it opens and in a snapshot', async () => {

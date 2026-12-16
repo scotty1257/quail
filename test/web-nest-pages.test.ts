@@ -259,11 +259,12 @@ describe('an empty page', () => {
   });
 
   it('Memory with nothing remembered shows the nest and says what to do; with a fact it does not', () => {
-    const empty = html(createElement(MemoryView, { memories: [], actions: {} as never }));
+    const rebuild = { pending: false, onPress: () => {} };
+    const empty = html(createElement(MemoryView, { memories: [], actions: {} as never, rebuild }));
     expect(empty).toContain('<div class="empty-state">');
     expect(empty).toContain('Nothing remembered yet. Add a fact, or just talk to Quail.');
     const fact = { uid: 'a', text: 'Prefers tea', kind: 'preference', source: 'user', createdAt: 1, uses: 0 };
-    const some = html(createElement(MemoryView, { memories: [fact] as never, actions: {} as never }));
+    const some = html(createElement(MemoryView, { memories: [fact] as never, actions: {} as never, rebuild }));
     expect(some).not.toContain('empty-state');
   });
 });
