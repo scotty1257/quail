@@ -106,6 +106,29 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- Editing a remembered fact now opens with its current text, so saving no longer brings back an older version.
+- Exporting Memory while a search is typed now saves every fact, not only the matches.
+- Inline code in replies now shows its characters exactly as written, so `&lt;` stays `&lt;` on the web and in the terminal.
+- The Conversations preview no longer shows the previous conversation's messages under the new title; it shows a loading line or the error instead.
+- `/jobs` no longer shows a background server as exited when its output is redirected; it agrees with the jobs tool and the status bar.
+- `quail sessions search 404` now searches for 404 instead of listing every session.
+- `/say on` and `/say off` now set reading aloud instead of toggling, and `/web` accepts only off, auto or always; other words print the usage.
+- Text you typed but didn't send in one web conversation no longer shows up in another when you switch.
+- Pressing Escape to close a menu or dialog in the web app no longer declines a command that is waiting for approval.
+- Messages that start with a file path, like `/usr/local/bin/node: bad interpreter`, are now sent in the web app instead of being rejected as unknown commands; `!command` says it only works in the terminal instead of going to the model.
+- A page opened or reloaded during a long answer now shows quail as still working, with its Stop button and queued messages.
+- A message, Stop or approval sent while the web page is reconnecting now goes through once it reconnects, instead of failing with "No open conversation has that session id".
+- `/copy`, `/export`, `/settings` and `/exit` in quail web and the desktop app now act only on the device you typed them on, and reloading a conversation no longer repeats them.
+- Renaming a conversation you still have open now sticks: it keeps the new name after your next message, and every open page shows it straight away.
+- You can now delete a conversation you just used, or remove a project it was in, on quail web and in the desktop app. An idle conversation is closed for you and your other tabs are told; one still answering or waiting for your approval stays protected.
+- A failed project clone now shows git's own reason (for example "Authentication failed" or "Repository not found") with what to check, instead of the git command line. Passwords, query strings and server paths are left out of the message.
+- A folder dropped on a desktop app window now starts a conversation there, as the docs say.
+- With a Markdown document in front in the desktop app, New Conversation, Settings, Open Folder, Open Recent and a folder dropped on the Dock now work.
+- The desktop app refuses a Markdown file that is not UTF-8 with an explanation, instead of destroying its accented characters when you save.
+- ⌘K in the desktop app's terminal now clears the scrollback and keeps the line you were typing.
+- Attaching or copying terminal output in the desktop app now keeps a long URL or path on one line instead of breaking it at the pane's width.
+- Non-ASCII file names now display correctly in the desktop app's terminal, and commands quail runs there use a UTF-8 locale when your login shell sets none (sorting becomes locale-aware).
+- Quit in the desktop app now asks while a shell script is running in the terminal, instead of killing it silently.
 - When a message fails to send in the web app, it comes back to the box ahead of anything you typed while it was on its way, instead of replacing it. Taking back a queued message with ↑ works the same way.
 - Auto mode now asks before `find … -exec rm` and `find … | xargs rm`, as it already did for `find -delete`.
 - A glob such as `cat ../other/.env*` now asks before reading another project's `.env` file.
