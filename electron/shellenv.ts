@@ -88,10 +88,10 @@ function runShell(shell: string, args: string[], timeoutMs: number): Promise<str
     const finish = (done: () => void) => {
       if (settled) return;
       settled = true;
-      clearTimeout(killer);
       child.stdout.destroy();
       done();
     };
+    // Not cleared by an early answer: a shell that printed its block and then hangs (zshexit) is still killed.
     const killer = setTimeout(() => {
       child.kill('SIGKILL');
       finish(() => reject(new Error('the shell timed out')));
@@ -102,7 +102,11 @@ function runShell(shell: string, args: string[], timeoutMs: number): Promise<str
       if (parseShellEnv(stdout)) finish(() => resolve(stdout));
     });
     child.on('error', (e) => finish(() => reject(e)));
-    child.on('exit', () => setTimeout(() => finish(() => resolve(stdout)), DRAIN_MS));
+    killer.unref();
+    child.on('exit', () => {
+      clearTimeout(killer);
+      setTimeout(() => finish(() => resolve(stdout)), DRAIN_MS);
+    });
   });
 }
 

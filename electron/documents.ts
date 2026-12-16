@@ -105,13 +105,15 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
   let mode: number | undefined;
   let crlf = false;
   let copied = false;
+  let big = false;
   try {
     target = realpathSync(path);
     const stat = statSync(target);
     mode = stat.mode & 0o7777;
     if (!force && mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
       return { ok: false, changed: true, error: `${basename(path)} changed on disk since you opened it.` };
-    crlf = stat.size <= MAX_DOCUMENT_BYTES && usesCrlf(readFileSync(target, 'utf8'));
+    big = stat.size > MAX_DOCUMENT_BYTES;
+    crlf = !big && usesCrlf(readFileSync(target, 'utf8'));
   } catch {
     // A file deleted since it was read is written afresh.
   }
@@ -119,7 +121,10 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
   try {
     // Copying the old file first carries its extended attributes (Finder tags and comments) to the new one; if the
     // copy fails the save goes on without them rather than not at all.
-    if (mode !== undefined) copied = copyWithAttributes(target, temp);
+    // A file too big to open is not copied: it takes the fresh-temp path below, without its attributes.
+    if (mode !== undefined && !big) copied = copyWithAttributes(target, temp);
+    // The copy has the original's mode, and a read-only file's copy could not be written to.
+    if (copied && mode !== undefined) chmodSync(temp, mode | 0o200);
     const body = crlf ? text.replace(/\r?\n/g, '\r\n') : text;
     writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode });
     if (mode !== undefined) chmodSync(temp, mode);

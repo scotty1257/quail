@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -171,6 +172,17 @@ describe('readDocument and saveDocument', () => {
     expect(execFileSync('xattr', [real], { encoding: 'utf8' })).toContain('com.apple.metadata:_kMDItemUserTags');
     expect(statSync(real).mode & 0o777).toBe(0o640);
     expect(realpathSync(link)).toBe(real);
+  });
+
+  it('saves a read-only file, keeping it read-only, and leaves no temporary file behind', () => {
+    const file = join(dir, 'ro.md');
+    writeFileSync(file, 'old');
+    chmodSync(file, 0o444);
+    const { mtimeMs } = readDocument(file) as { mtimeMs: number };
+    expect(saveDocument(file, 'new', mtimeMs, false)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('new');
+    expect(statSync(file).mode & 0o777).toBe(0o444);
+    expect(readdirSync(dir).filter((n) => n.includes('.tmp'))).toEqual([]);
   });
 
   it('writes through a symlink to the real file, leaving the link in place', () => {

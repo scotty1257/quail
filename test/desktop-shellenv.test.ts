@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -113,5 +113,16 @@ describe('loginShellEnv with a real shell process', () => {
     const got = await loginShellEnv({ shell, execPath: process.execPath, home: dir, base: {}, timeoutMs: 400 });
     expect(got.source).toBe('fallback');
     expect(Date.now() - started).toBeLessThan(3000);
+  }, 15_000);
+
+  it('kills a shell that printed its environment and then hangs', async () => {
+    const { shell, dir } = fakeShell(
+      `echo $$ > "$0.pid"\nprintf '%s' '${block({ PATH: '/bin', KEY: 'k' })}'\nsleep 30`,
+    );
+    const got = await loginShellEnv({ shell, execPath: process.execPath, home: dir, base: {}, timeoutMs: 400 });
+    expect(got.source).toBe('shell');
+    await new Promise((r) => setTimeout(r, 900));
+    const pid = Number(readFileSync(`${shell}.pid`, 'utf8'));
+    expect(() => process.kill(pid, 0)).toThrow();
   }, 15_000);
 });
