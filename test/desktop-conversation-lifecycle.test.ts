@@ -54,6 +54,7 @@ function client() {
   async function result(method: string, params: Record<string, unknown>) {
     const reply = await call(method, params);
     if (!reply.ok) throw new Error(`${method}: ${reply.error.code} ${reply.error.message}`);
+    // biome-ignore lint/suspicious/noExplicitAny: a test reads whatever the method returns
     return reply.result as Record<string, any>;
   }
   return { frames, conn, events, call, result };
