@@ -69,16 +69,26 @@ function callCandidates(obj: unknown): unknown[] {
 }
 
 /**
+ * Drop code blocks with nothing in them (what is left when a call's fence lost its call). Blocks are paired from the
+ * top, so the closing fence of one block and the opening fence of the next are never taken for an empty block.
+ */
+function dropEmptyFences(text: string): string {
+  return text.replace(/^[ \t]*```[\w-]*[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, (block, body: string) =>
+    body.trim() ? block : '',
+  );
+}
+
+/**
  * The text around a recovered call, without the markers that wrapped it: `<tool_call>`, Phi and Granite's
  * `<|tool_call|>…<|/tool_call|>`, LFM's `<|tool_call_start|>…<|tool_call_end|>`, Mistral's `[TOOL_CALLS]`,
  * `<function_call>`, and the code fence the JSON sat in (any language tag), once it is empty.
  */
 function stripWrappers(text: string): string {
-  return text
+  const bare = text
     .replace(/<\|?\/?tool_calls?(?:_start|_end|_begin)?\|?>/gi, '')
     .replace(/\[\/?TOOL_CALLS\]/g, '')
-    .replace(/<\/?function_calls?>/g, '')
-    .replace(/```[\w-]*\s*```/g, '')
+    .replace(/<\/?function_calls?>/g, '');
+  return dropEmptyFences(bare)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -394,6 +404,6 @@ export function extractEditBlocks(text: string): { calls: ToolCall[]; rest: stri
     calls.push({ function: { name: 'edit_file', arguments: { path, old_string: m[1], new_string: m[2] } } });
     rest = rest.replace(m[0], '');
   }
-  if (calls.length) rest = rest.replace(/```[\w-]*\s*```/g, '').trim();
+  if (calls.length) rest = dropEmptyFences(rest).trim();
   return { calls, rest };
 }

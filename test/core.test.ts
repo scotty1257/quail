@@ -328,3 +328,20 @@ describe('a flat tool call written as text', () => {
     expect(w.calls[0]?.function.arguments).toEqual({ action: 'list' });
   });
 });
+
+describe('the text around a recovered call', () => {
+  const known = new Set(['read_file']);
+  const callText = '<tool_call>{"name":"read_file","arguments":{"path":"a"}}</tool_call>';
+  it('leaves two neighbouring code blocks apart', () => {
+    const blocks = '```sh\nnpm test\n```\n\n```sh\nnpm run build\n```';
+    expect(extractToolCalls(`${blocks}\n${callText}`, known).rest).toBe(blocks);
+  });
+  it('keeps untagged neighbouring blocks apart', () => {
+    const blocks = '```\nls\n```\n\n```\npwd\n```';
+    expect(extractToolCalls(`${blocks}\n${callText}`, known).rest).toBe(blocks);
+  });
+  it('still drops the fence that wrapped the call', () => {
+    const r = extractToolCalls(`Reading it.\n\n\`\`\`json\n${callText}\n\`\`\``, known);
+    expect(r.rest).toBe('Reading it.');
+  });
+});
