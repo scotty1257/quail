@@ -37,6 +37,21 @@ function defaultWorktreeName(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/**
+ * Where a session started in `sub` runs inside the worktree. A folder git has no committed file in (new, or all
+ * ignored) isn't in the fresh checkout, so it is created there: the session then starts in the same relative place and
+ * nothing of the owner's is touched. If it can't be made, the worktree root is used.
+ */
+function existingFolder(path: string, sub: string): string {
+  const dir = join(path, sub);
+  try {
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return path;
+  }
+}
+
 export function createWorktree(cwd: string, name = defaultWorktreeName()): Worktree {
   let root: string;
   try {
@@ -65,7 +80,13 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   }
   if (existsSync(path)) {
     // Re-entering an existing worktree by name.
-    return { cwd: join(path, sub), path, branch, base: git(path, ['merge-base', 'HEAD', base]) || base, root };
+    return {
+      cwd: existingFolder(path, sub),
+      path,
+      branch,
+      base: git(path, ['merge-base', 'HEAD', base]) || base,
+      root,
+    };
   }
   mkdirSync(join(root, '.quail', 'worktrees'), { recursive: true });
   const branchExists = (() => {
@@ -77,7 +98,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
     }
   })();
   git(root, branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD']);
-  return { cwd: join(path, sub), path, branch, base, root };
+  return { cwd: existingFolder(path, sub), path, branch, base, root };
 }
 
 /** How many names `finishWorktree` lists before saying "and N more". */

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/worktree';
@@ -66,5 +66,13 @@ describe('--worktree on exit', () => {
     const done = finishWorktree(w);
     expect(done.removed).toBe(true);
     expect(git(repo, 'for-each-ref', '--contains', 'HEAD', '--format=%(refname)')).toContain('master');
+  });
+
+  it('started in a folder git has nothing in yet, runs in that folder inside the worktree', () => {
+    const { repo } = setup();
+    mkdirSync(join(repo, 'newpkg'));
+    const w = createWorktree(join(repo, 'newpkg'), 'x');
+    expect(existsSync(w.cwd)).toBe(true);
+    expect(w.cwd).toBe(join(w.path, 'newpkg'));
   });
 });
