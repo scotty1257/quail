@@ -68,7 +68,7 @@ function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) =
         case 'del':
           return chalk.strikethrough(inline(t.tokens, base));
         case 'codespan':
-          return hex(theme.code)(decodeEntities(t.text));
+          return hex(theme.code)(t.text);
         case 'link': {
           const label = inline(t.tokens, (s) => hex(theme.link).underline(s));
           return t.text === t.href || t.href.startsWith('mailto:')

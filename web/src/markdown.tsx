@@ -190,7 +190,7 @@ function span(t: Token, key: number, d: Draw): ReactNode {
     case 'del':
       return <del key={key}>{inline(t.tokens, d)}</del>;
     case 'codespan':
-      return <code key={key}>{leaf(decodeEntities(t.text), d)}</code>;
+      return <code key={key}>{leaf(t.text, d)}</code>;
     case 'br':
       return <br key={key} />;
     case 'link': {
@@ -211,14 +211,4 @@ function span(t: Token, key: number, d: Draw): ReactNode {
     default:
       return 'raw' in t ? leaf(String(t.raw), d, key) : null;
   }
-}
-
-/** marked escapes `<`, `>` and `&` in code spans for HTML output; React escapes again, so undo marked's. */
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&');
 }
