@@ -1,4 +1,4 @@
-/// A small schema language, one for one with the zod schemas in src/desktop/protocol. Each object is a list of fields,
+/// A small schema language, one for one with the zod schemas in src/engine/protocol. Each object is a list of fields,
 /// and a field is a name, the rule its value must meet, and whether it may be absent. Keeping the rules this close to
 /// zod is what lets the app refuse exactly what the helper refuses; a change to one side should be made to both.
 struct Field: Sendable {

@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type WebSocket from 'ws';
 import { type Config, DEFAULTS } from '../src/config';
-import { type FramePort, serveChannel } from '../src/desktop/channel';
-import { SessionHub } from '../src/desktop/hub';
-import { MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import { type FramePort, serveChannel } from '../src/engine/channel';
+import { SessionHub } from '../src/engine/hub';
+import { MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { decodePart } from '../src/model3d/wire';
 import { MAX_INVALID_FRAMES, serveSocket } from '../src/web/wschannel';
 

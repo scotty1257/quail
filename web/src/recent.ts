@@ -1,4 +1,4 @@
-import type { SessionRow } from '../../src/desktop/protocol/results';
+import type { SessionRow } from '../../src/engine/protocol/results';
 
 /**
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date

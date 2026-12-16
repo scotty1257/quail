@@ -17,9 +17,9 @@ await build({
   logLevel: 'warning',
 });
 
-// The desktop helper the Mac app spawns: protocol frames on stdout only (see src/desktop/main.ts).
+// The desktop helper the Mac app spawns: protocol frames on stdout only (see src/engine/main.ts).
 await build({
-  entryPoints: ['src/desktop/main.ts'],
+  entryPoints: ['src/engine/main.ts'],
   outfile: 'dist/desktop-helper.js',
   bundle: true,
   platform: 'node',

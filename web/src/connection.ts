@@ -1,9 +1,9 @@
 import type { z } from 'zod';
-import type { ErrorCode } from '../../src/desktop/protocol/errors';
-import type { Frame } from '../../src/desktop/protocol/frames';
-import type { Method, methodSchemas } from '../../src/desktop/protocol/intents';
-import type { MethodResult } from '../../src/desktop/protocol/results';
-import { PROTOCOL } from '../../src/desktop/protocol/version';
+import type { ErrorCode } from '../../src/engine/protocol/errors';
+import type { Frame } from '../../src/engine/protocol/frames';
+import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
+import type { MethodResult } from '../../src/engine/protocol/results';
+import { PROTOCOL } from '../../src/engine/protocol/version';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;

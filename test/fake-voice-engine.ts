@@ -1,4 +1,4 @@
-import { decodeFrame, VOICE_LIMITS } from '../src/desktop/protocol';
+import { decodeFrame, VOICE_LIMITS } from '../src/engine/protocol';
 import { RequestError } from '../web/src/connection';
 import { base64ToBytes, bytesToBase64, encodeWav, readWav } from '../web/src/voice/wav';
 

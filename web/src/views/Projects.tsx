@@ -4,7 +4,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type Ref, useRef, useState } from 'react';
-import type { ProjectRow } from '../../../src/desktop/protocol/results';
+import type { ProjectRow } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { folderName } from './Home';
 import { NestAction } from './Nest';

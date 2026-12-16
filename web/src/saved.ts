@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import type { SessionRow } from '../../src/desktop/protocol/results';
+import type { SessionRow } from '../../src/engine/protocol/results';
 import type { Connection } from './connection';
 import { type DeleteOutcome, deleteEach, SESSIONS_LIMIT } from './sessions';
 

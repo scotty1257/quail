@@ -20,8 +20,8 @@ import {
   type MainToEngine,
 } from '../electron/messages';
 import { type Config, DEFAULTS } from '../src/config';
-import type { FramePort } from '../src/desktop/channel';
-import { PROTOCOL } from '../src/desktop/protocol';
+import type { FramePort } from '../src/engine/channel';
+import { PROTOCOL } from '../src/engine/protocol';
 import * as store from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
 import { FakeOllama } from './fake-ollama';

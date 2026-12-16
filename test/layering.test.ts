@@ -38,17 +38,17 @@ describe('module layering', () => {
   it('builds every conversation opened from its saved copy with savedConversation', () => {
     for (const [file, from] of [
       ['cli/session.ts', 'resumed'],
-      ['desktop/host.ts', 'resumed'],
+      ['engine/host.ts', 'resumed'],
       ['interaction/lifecycle.ts', 'saved'],
     ]) {
       expect(readFileSync(join(SRC, file), 'utf8'), file).toContain(`...savedConversation(${from}),`);
     }
   });
 
-  it('keeps the front-end-neutral layers (src/interaction, src/desktop) free of Ink, React and src/ui', () => {
+  it('keeps the front-end-neutral layers (src/interaction, src/engine) free of Ink, React and src/ui', () => {
     // These are the seam a second front end (the Mac app today, a web page later) is built on: see docs/web-seam.md.
     const layers = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
-      (f) => /\.tsx?$/.test(f) && (f.startsWith('interaction/') || f.startsWith('desktop/')),
+      (f) => /\.tsx?$/.test(f) && (f.startsWith('interaction/') || f.startsWith('engine/')),
     );
     expect(layers.length).toBeGreaterThan(0);
     for (const file of layers) {
@@ -186,7 +186,7 @@ describe('module layering', () => {
     const resolveLocal = (file: string, spec: string) =>
       spec.startsWith('.') ? normalize(join(dirname(file), spec)).replace(/\\/g, '/') : null;
 
-    /** Whether a file under src/interaction or src/desktop loads the Ink UI, directly or through a bare package. */
+    /** Whether a file under src/interaction or src/engine loads the Ink UI, directly or through a bare package. */
     const loadsUi = (file: string, spec: string) => {
       const target = resolveLocal(file, spec);
       if (target !== null) return target.startsWith('ui/') || /^cli\/interactive(\.tsx?)?$/.test(target);
@@ -209,12 +209,12 @@ describe('module layering', () => {
         ),
       );
 
-    it('keeps src/interaction and src/desktop off the Ink UI: no src/ui, cli/interactive.tsx, ink or react', () => {
-      expect(offendersIn(['interaction', 'desktop'], loadsUi)).toEqual([]);
+    it('keeps src/interaction and src/engine off the Ink UI: no src/ui, cli/interactive.tsx, ink or react', () => {
+      expect(offendersIn(['interaction', 'engine'], loadsUi)).toEqual([]);
     });
 
-    it('keeps src/desktop off the terminal CLI: nothing under src/desktop imports src/cli', () => {
-      expect(offendersIn(['desktop'], loadsCli)).toEqual([]);
+    it('keeps src/engine off the terminal CLI: nothing under src/engine imports src/cli', () => {
+      expect(offendersIn(['engine'], loadsCli)).toEqual([]);
     });
   });
 });

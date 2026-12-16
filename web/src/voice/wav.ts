@@ -1,7 +1,7 @@
 /**
  * The RIFF and data sizes in the header of a clip sent while it is recorded: 0xFFFFFFFF, "unknown", as streaming
  * writers mark it. The engine takes the length from the bytes it got (see voiceMethodSchemas in
- * src/desktop/protocol/intents.ts).
+ * src/engine/protocol/intents.ts).
  */
 export const STREAMED_SIZE = 0xffff_ffff;
 

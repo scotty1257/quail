@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerName, DecisionBroker } from '../src/desktop/broker';
+import { answerName, DecisionBroker } from '../src/engine/broker';
 
 const DEADLINE = 1000;
 

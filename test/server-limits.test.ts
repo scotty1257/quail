@@ -13,7 +13,7 @@ const TOKEN = 'limits-token';
 const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
 const fake = new FakeOllama();
 let config: Config;
-let server: typeof import('../src/server');
+let server: typeof import('../src/serve');
 const started: Server[] = [];
 
 const baseOf = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
@@ -58,7 +58,7 @@ beforeAll(async () => {
   vi.stubEnv('QUAIL_DATA_DIR', dataDir);
   vi.stubEnv('QUAIL_DB', join(dataDir, 't.db'));
   await fake.start();
-  server = await import('../src/server');
+  server = await import('../src/serve');
   config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,

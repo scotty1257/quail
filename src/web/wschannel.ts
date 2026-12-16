@@ -1,6 +1,6 @@
 import type WebSocket from 'ws';
-import { type FramePort, MAX_INVALID_FRAMES, serveChannel } from '../desktop/channel';
-import type { SessionHub } from '../desktop/hub';
+import { type FramePort, MAX_INVALID_FRAMES, serveChannel } from '../engine/channel';
+import type { SessionHub } from '../engine/hub';
 
 export { MAX_INVALID_FRAMES };
 

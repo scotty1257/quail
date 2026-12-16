@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { validateConfig } from '../src/config/check';
-import { VOICE_LIMITS } from '../src/desktop/protocol';
 import { voiceOutputCheck } from '../src/doctor/voice';
+import { VOICE_LIMITS } from '../src/engine/protocol';
 import {
   DEFAULT_KOKORO_VOICE,
   defaultTtsModel,

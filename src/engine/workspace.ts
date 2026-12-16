@@ -2,7 +2,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { projectsDir } from './paths';
+import { projectsDir } from '../paths';
 
 const run = promisify(execFile);
 

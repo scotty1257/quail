@@ -6,9 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
-import { projectEvent, queuedAt, SessionHost } from '../src/desktop/host';
-import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
-import { FrameTransport } from '../src/desktop/transport';
+import { projectEvent, queuedAt, SessionHost } from '../src/engine/host';
+import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import { FrameTransport } from '../src/engine/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';

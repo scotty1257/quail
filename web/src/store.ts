@@ -1,4 +1,4 @@
-import type { ViewerState } from '../../src/desktop/protocol/results';
+import type { ViewerState } from '../../src/engine/protocol/results';
 import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';

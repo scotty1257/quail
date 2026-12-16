@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from 'node:stream';
 import type WebSocket from 'ws';
 import { WebSocketServer } from 'ws';
-import { MAX_FRAME_BYTES } from '../desktop/protocol';
+import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { resolveStatic, SECURITY_HEADERS } from './static';
 
 /** How long the URL's token may wait to be traded: long enough for a browser to start, short enough to go stale. */

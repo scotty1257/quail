@@ -1,4 +1,4 @@
-/// Decodes one line of the stdio protocol exactly as the helper's `decodeFrame` does (src/desktop/protocol/frames.ts).
+/// Decodes one line of the stdio protocol exactly as the helper's `decodeFrame` does (src/engine/protocol/frames.ts).
 /// The checks run in the same order and give the same codes, so a line the helper refuses is refused here too.
 public enum FrameDecoder {
     /// Never throws and never traps: the app calls this on bytes from a child process, and a malformed line is an

@@ -22,7 +22,7 @@ npx electron scripts/desktop-spike/main.mjs
 | --- | --- | --- |
 | `sqlite` | pass | WAL database opened in a temp folder, a row written and read back (`journal_mode wal`) |
 | `wasm` | pass | `@vscode/tree-sitter-wasm` initialised; `const x = 1;` parsed with the TypeScript grammar, root node `program` |
-| `hub` | pass | `SessionHub` from `src/desktop/hub.ts` (esbuild, `packages: 'external'`) constructed with the default config and a temp root |
+| `hub` | pass | `SessionHub` from `src/engine/hub.ts` (esbuild, `packages: 'external'`) constructed with the default config and a temp root |
 
 ## Notes for the later tasks
 

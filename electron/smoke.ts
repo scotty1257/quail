@@ -1,5 +1,5 @@
-import type { FramePort } from '../src/desktop/channel';
-import { PROTOCOL } from '../src/desktop/protocol/version';
+import type { FramePort } from '../src/engine/channel';
+import { PROTOCOL } from '../src/engine/protocol/version';
 import type { MainPortLike } from './engine-core';
 import type { TerminalManager, TerminalPort } from './terminal';
 

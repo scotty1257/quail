@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cloneProject, listProjects, projectName, removeProject } from '../src/engine/workspace';
 import { projectsDir } from '../src/paths';
-import { cloneProject, listProjects, projectName, removeProject } from '../src/workspace';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, stdio: 'pipe' });
@@ -95,7 +95,7 @@ describe('removeProject', () => {
 
 describe('a failed clone', () => {
   it('says why git failed, with no command line and no credentials', async () => {
-    const { cloneFailure, stripUrlCredentials } = await import('../src/workspace');
+    const { cloneFailure, stripUrlCredentials } = await import('../src/engine/workspace');
     const e = Object.assign(new Error('Command failed: git -c protocol.allow=never clone -- https://x/y.git /p'), {
       stderr: "fatal: unable to access 'https://tok123@host.example/y.git/': Failed to connect\n",
     });
@@ -116,7 +116,7 @@ describe('a failed clone', () => {
   });
 
   it('strips up to the last @ of the authority, the query and fragment, and absolute paths', async () => {
-    const { stripUrlCredentials } = await import('../src/workspace');
+    const { stripUrlCredentials } = await import('../src/engine/workspace');
     expect(stripUrlCredentials('at https://user:p@ss@host.example/r.git')).toBe('at https://host.example/r.git');
     expect(stripUrlCredentials('at https://user:p%2Fss@host.example/r.git')).toBe('at https://host.example/r.git');
     expect(stripUrlCredentials('see https://h/r.git?token=abc#frag now')).toBe('see https://h/r.git now');

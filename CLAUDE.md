@@ -54,7 +54,7 @@ quail is built **lead-led and subagent-produced**:
 - **Dependencies.** Prefer Node built-ins (`node:sqlite`, `node:http`, `fetch`). A new dependency needs its reason in
   the commit body.
 - **Security-sensitive code** (`src/tools/shell.ts`, `src/tools/classify.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
-  `src/server.ts`, `src/web/**`, `src/desktop/hub.ts`, `src/desktop/data.ts`, `src/desktop/viewerlink.ts`, `src/workspace.ts`) fails closed: when a
+  `src/serve.ts`, `src/web/**`, `src/engine/hub.ts`, `src/engine/data.ts`, `src/engine/viewerlink.ts`, `src/engine/workspace.ts`) fails closed: when a
   command, path or request can't be analysed, it asks the human; an unreadable cookie, origin, path or frame is a
   refusal, never a default.
 

@@ -13,7 +13,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { FieldWithValue } from '../../../src/desktop/protocol/results';
+import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, EngineInfo } from '../desktop';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';

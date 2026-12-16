@@ -51,7 +51,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
   can do them. `/retry`, `/delete` and `/rewind` send `transcript.reset` before the rewritten conversation.
-- The capability `hub` belongs to the session hub behind `quail web` (`src/desktop/hub.ts`), not to this helper. The hub
+- The capability `hub` belongs to the session hub behind `quail web` (`src/engine/hub.ts`), not to this helper. The hub
   runs many conversations in one process and keeps the last 5000 event frames of each. `session.attach` follows a
   conversation from a given seq: the reply is a snapshot, and the missed frames follow it. When the hub no longer holds
   them, the reply says `reset: true` and the saved conversation follows instead. `session.live` lists the running
@@ -177,7 +177,7 @@ this helper does not, and answers its methods `unavailable`.
 ## Protocol 1.5
 
 1.5 adds to 1.4 without changing any earlier shape. Its voice methods and the capability `voice` belong to the hub
-(see `src/desktop/voice.ts`); this helper does not offer them. These reach every client:
+(see `src/engine/voice.ts`); this helper does not offer them. These reach every client:
 
 - The hub's `session.attach` takes an optional `generation`, a non-empty string. Every hub reply to `session.open` and
   `session.attach` carries one for the engine running the conversation, which changes when the conversation is closed

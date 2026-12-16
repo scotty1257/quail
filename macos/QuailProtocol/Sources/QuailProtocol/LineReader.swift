@@ -6,7 +6,7 @@ public enum LineResult: Equatable, Sendable {
     case tooLarge
 }
 
-/// Turns byte chunks from the helper's stdout into whole lines, mirroring `LineSplitter` in src/desktop/protocol/split.ts.
+/// Turns byte chunks from the helper's stdout into whole lines, mirroring `LineSplitter` in src/engine/protocol/split.ts.
 ///
 /// Splitting happens on bytes and a line is decoded only once it is complete, so a UTF-8 character cut by a chunk
 /// boundary is put back together rather than turned into U+FFFD. A line over `maxFrameBytes` yields one `.tooLarge`

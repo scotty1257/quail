@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { type Duplex, pipeline } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { Config } from '../config';
-import type { SessionHub } from '../desktop/hub';
-import { MAX_FRAME_BYTES } from '../desktop/protocol';
+import type { SessionHub } from '../engine/hub';
+import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { handleApi } from './api';
 import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
 import { resolveStatic, SECURITY_HEADERS } from './static';

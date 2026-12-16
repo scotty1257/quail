@@ -1,4 +1,4 @@
-import { MAX_FRAME_BYTES } from '../../src/desktop/protocol/version';
+import { MAX_FRAME_BYTES } from '../../src/engine/protocol/version';
 import { JPEG_BLOCK, type Size } from './annotate';
 
 /**

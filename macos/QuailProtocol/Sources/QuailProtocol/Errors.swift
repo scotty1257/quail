@@ -18,7 +18,7 @@ public struct DecodeError: Error, Equatable, Sendable {
 }
 
 /// The codes a failed request or a refused hello can carry. The helper and the app switch on these raw values, so
-/// they are part of the wire contract: adding one is a protocol change (see src/desktop/protocol/errors.ts).
+/// they are part of the wire contract: adding one is a protocol change (see src/engine/protocol/errors.ts).
 public enum ProtocolErrorCode: String, CaseIterable, Sendable {
     case busy
     case notFound

@@ -9,7 +9,7 @@ import { startMcpServers } from './mcp';
 /** `quail serve [port]`: the local HTTP API, with its token and auto-mode policy printed once at start. */
 export async function serveCommand(config: Config, { rest, values }: CliArgs) {
   const cwd = process.cwd();
-  const { startServer, serverAddress, serveToken } = await import('../server');
+  const { startServer, serverAddress, serveToken } = await import('../serve');
   const port = Number(rest[0] ?? 4317);
   if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`Not a port: ${rest[0]}`);
   const { token, source } = serveToken(values.token);

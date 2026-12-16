@@ -1,4 +1,4 @@
-import { VOICE_LIMITS } from '../../../src/desktop/protocol/version';
+import { VOICE_LIMITS } from '../../../src/engine/protocol/version';
 import type { Connection } from '../connection';
 import { bytesToBase64, floatToInt16, pcmBytes, wavHeader } from './wav';
 

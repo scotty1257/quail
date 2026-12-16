@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { SessionHub } from '../src/desktop/hub';
-import type { Frame } from '../src/desktop/protocol/frames';
+import { SessionHub } from '../src/engine/hub';
+import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -56,7 +56,7 @@ function project() {
   return dir;
 }
 
-import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
 

@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import type { Frame } from '../src/desktop/protocol';
-import { FrameTransport, type TransportError } from '../src/desktop/transport';
+import type { Frame } from '../src/engine/protocol';
+import { FrameTransport, type TransportError } from '../src/engine/transport';
 
 const LOG: Frame = { kind: 'log', level: 'info', text: 'hi' };
 const REPLY: Frame = { kind: 'reply', requestId: 'r1', ok: true, result: {} };

@@ -1,4 +1,4 @@
-import type { ViewerState } from '../../../src/desktop/protocol/results';
+import type { ViewerState } from '../../../src/engine/protocol/results';
 import type { Camera } from '../../../src/model3d/camera';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
@@ -137,7 +137,7 @@ export function sessionViewerSource(
 
 /**
  * How long a snapshot request is worth asking again: the engine waits 15 s (SNAPSHOT_TIMEOUT_MS in
- * src/desktop/viewerlink.ts) and then calls a late answer stale.
+ * src/engine/viewerlink.ts) and then calls a late answer stale.
  */
 const HELD_SNAPSHOT_MS = 15_000;
 

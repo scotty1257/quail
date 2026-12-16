@@ -19,7 +19,7 @@ async function run() {
   // Bundled as scripts/build.mjs bundles the helper: dependencies stay external (node_modules).
   mkdirSync(outDir, { recursive: true });
   for (const [entry, out] of [
-    ['src/desktop/hub.ts', 'hub.js'],
+    ['src/engine/hub.ts', 'hub.js'],
     ['src/config/index.ts', 'spike-config.js'],
   ]) {
     await build({

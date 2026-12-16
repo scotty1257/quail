@@ -4,7 +4,7 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { Table, type TableColumn } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
-import type { ModelStatsRow as ModelRow } from '../../../src/desktop/protocol/results';
+import type { ModelStatsRow as ModelRow } from '../../../src/engine/protocol/results';
 import { Markdown } from '../markdown';
 import { LoadError, Loading, Page, type Request, useLoad } from './page';
 

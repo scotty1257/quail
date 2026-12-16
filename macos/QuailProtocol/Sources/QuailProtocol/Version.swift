@@ -1,4 +1,4 @@
-/// The protocol version this build speaks. Mirrors src/desktop/protocol/version.ts: a hello with another major is
+/// The protocol version this build speaks. Mirrors src/engine/protocol/version.ts: a hello with another major is
 /// refused, and the frame limit is the same number the helper reports in its ready frame.
 public enum ProtocolVersion {
     public static let major = 1

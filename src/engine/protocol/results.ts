@@ -9,7 +9,7 @@ import type { Method, modeSchema } from './intents';
  * data.ts, voice.ts, viewerlink.ts) build replies against these types and the web client's request() returns them, so
  * one definition serves both ends and tsc catches a reply that drifts from what a page reads.
  *
- * Each restates only the fields a client reads: web/ may import only src/interaction and src/desktop/protocol, not
+ * Each restates only the fields a client reads: web/ may import only src/interaction and src/engine/protocol, not
  * src/store or src/memory, so a row type here is a structural subset of the server's own, and the server may send
  * more. They are type aliases, not interfaces, so a reply still passes as the `Record<string, unknown>` of a reply
  * frame. A client that must not trust a field (a file it saves, a scene it draws) still checks it at run time.

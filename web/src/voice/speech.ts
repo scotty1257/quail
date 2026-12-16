@@ -1,4 +1,4 @@
-import { VOICE_LIMITS } from '../../../src/desktop/protocol/version';
+import { VOICE_LIMITS } from '../../../src/engine/protocol/version';
 
 /**
  * The browser's copy of the engine's speechChunks rules (src/voice/tts.ts): an answer's Markdown as plain sentences

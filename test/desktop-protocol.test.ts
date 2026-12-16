@@ -10,7 +10,7 @@ import {
   methodSchemas,
   PROTOCOL,
   VOICE_LIMITS,
-} from '../src/desktop/protocol';
+} from '../src/engine/protocol';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
 const FRAMES = join(ROOT, 'frames');

@@ -2,7 +2,7 @@ import Testing
 @testable import QuailProtocol
 
 /// The strictness rules the shared fixtures don't reach. Each line is one that the zod schemas in
-/// src/desktop/protocol refuse, or accept, for the reason in the test name.
+/// src/engine/protocol refuse, or accept, for the reason in the test name.
 private func code(_ line: String) -> DecodeErrorCode? {
     if case .failure(let error) = FrameDecoder.decode(line) { return error.code }
     return nil

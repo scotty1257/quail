@@ -11,7 +11,7 @@ import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 
 import { type ReactNode, useState } from 'react';
-import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/desktop/protocol/results';
+import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { NothingYet } from './Nest';

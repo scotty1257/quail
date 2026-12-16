@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FRAME_BYTES } from '../src/desktop/protocol/version';
+import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import {
   attachmentFrom,
   base64Bytes,

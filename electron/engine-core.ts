@@ -1,6 +1,6 @@
 import type { Config } from '../src/config';
-import { type FramePort, serveChannel } from '../src/desktop/channel';
-import { SessionHub } from '../src/desktop/hub';
+import { type FramePort, serveChannel } from '../src/engine/channel';
+import { SessionHub } from '../src/engine/hub';
 import { closeDb as closeStore } from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
 import { ENGINE_SHUTDOWN_GUARD_MS, type EngineToMain, isAttentionKind, type MainToEngine } from './messages';

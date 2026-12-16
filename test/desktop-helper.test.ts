@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { closeDb, loadSession } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -104,7 +104,7 @@ const activeHelpers: Helper[] = [];
 
 beforeAll(async () => {
   await build({
-    entryPoints: [join(repo, 'src', 'desktop', 'main.ts')],
+    entryPoints: [join(repo, 'src', 'engine', 'main.ts')],
     outfile: bundle,
     bundle: true,
     platform: 'node',

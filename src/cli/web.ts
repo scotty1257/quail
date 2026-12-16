@@ -76,7 +76,7 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   const options = webServeOptions(config, values);
   if (typeof options === 'string') fail(options);
   const [{ SessionHub }, { startWebServer }, { closeDb }] = await Promise.all([
-    import('../desktop/hub'),
+    import('../engine/hub'),
     import('../web/server'),
     import('../store/db'),
   ]);

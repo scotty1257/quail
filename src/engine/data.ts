@@ -26,11 +26,11 @@ import {
 import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
-import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
 import type { MethodResult } from './protocol/results';
+import { cloneProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 

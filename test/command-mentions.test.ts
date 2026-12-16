@@ -13,8 +13,8 @@ describe('a dangerous name given to a program that only reads or prints does not
     'grep kill log.txt',
     'grep KILL log.txt',
     'grep -rn Kill src',
-    'grep -i shutdown src/server.ts',
-    'grep SHUTDOWN src/server.ts',
+    'grep -i shutdown src/serve.ts',
+    'grep SHUTDOWN src/serve.ts',
     'grep -rn "dd if=" docs',
     'cat src/shutdown.ts',
     'cat macos/Shutdown.swift',
@@ -373,7 +373,7 @@ describe('deny and ask rules still see every word (#207)', () => {
   const run = (r: Rules, command: string) => decide(r, 'run_command', { command }, '/proj');
 
   it('a rule about a read-only command matches its arguments as typed', () => {
-    expect(run(rules(['run_command(grep SHUTDOWN*)']), 'grep SHUTDOWN src/server.ts')).toBe('deny');
+    expect(run(rules(['run_command(grep SHUTDOWN*)']), 'grep SHUTDOWN src/serve.ts')).toBe('deny');
     expect(run(rules([], ['run_command(git commit*)']), 'git commit -m "kill the old parser"')).toBe('ask');
     expect(run(rules(['run_command(cat *shutdown*)']), 'cat src/shutdown.ts')).toBe('deny');
   });

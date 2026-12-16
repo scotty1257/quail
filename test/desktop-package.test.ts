@@ -14,7 +14,7 @@ import { appPackageJson, LOCAL_IDENTITY, packagerOptions, signingIdentity } from
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { runApp, smokeConfig, smokeEnv } from '../scripts/desktop-smoke.mjs';
 import { loadConfig } from '../src/config';
-import type { FramePort } from '../src/desktop/channel';
+import type { FramePort } from '../src/engine/channel';
 import { FakeOpenAI } from './fake-openai';
 
 const ROOT = join(__dirname, '..');

@@ -11,23 +11,23 @@ records where each attaches and which layers they share.
 |---|---|---|
 | Engine | `src/agent`, `src/modes`, `src/tools`, `src/store` | sessions, tools, models; no front end |
 | Interaction | `src/interaction` | what a front end shows and accepts: transcript blocks (`blocks.ts`, `reduce.ts`), approval answers (`approvals.ts`), slash commands (`commands.ts`), input rules, replay of a saved session |
-| Desktop protocol | `src/desktop` | the protocol every front end but the terminal speaks (`protocol/`), the frame loop any transport serves (`channel.ts`), the session host, the approval broker, the session hub that runs many conversations (`hub.ts`) and the pages' data methods (`data.ts`) |
+| Desktop protocol | `src/engine` | the protocol every front end but the terminal speaks (`protocol/`), the frame loop any transport serves (`channel.ts`), the session host, the approval broker, the session hub that runs many conversations (`hub.ts`) and the pages' data methods (`data.ts`) |
 | Terminal UI | `src/ui` | Ink and React |
 | Mac app | `macos/` | SwiftUI; talks only to the desktop helper. Replaced by the desktop app |
 | Desktop app | `electron/` | Electron's main process (windows, menus, the Dock, notifications, the `quail://` scheme) and the engine it runs in a utility process (`engine.ts`, one hub for every window). Nothing in `src/` imports it |
 | Web server | `src/web` | passkeys, sessions and device tokens (`auth.ts`, `passkeys.ts`), the socket (`wschannel.ts`), memory sync and device links (`api.ts`) |
-| Browser client | `web/` | React; imports only `src/interaction` and `src/desktop/protocol` (`test/web-build.test.ts`) |
+| Browser client | `web/` | React; imports only `src/interaction` and `src/engine/protocol` (`test/web-build.test.ts`) |
 
-`src/interaction` and `src/desktop` must not import Ink, React or anything in `src/ui`, and hold no `.tsx` files.
+`src/interaction` and `src/engine` must not import Ink, React or anything in `src/ui`, and hold no `.tsx` files.
 `test/layering.test.ts` fails if they do.
 
 ## How the web front end attaches
 
 The desktop protocol is transport-neutral: frames are JSON objects with a size limit
-(`src/desktop/protocol/frames.ts`), and neither the session host (`src/desktop/host.ts`) nor the hub
-(`src/desktop/hub.ts`) cares where they come from. The Mac helper carries them over stdin and stdout; `quail web`
+(`src/engine/protocol/frames.ts`), and neither the session host (`src/engine/host.ts`) nor the hub
+(`src/engine/hub.ts`) cares where they come from. The Mac helper carries them over stdin and stdout; `quail web`
 carries the same frames over a WebSocket, with the hub behind it so a tab can leave and come back to a running turn.
-The socket and the desktop app's ports are both served by `serveChannel` (`src/desktop/channel.ts`), so the hello,
+The socket and the desktop app's ports are both served by `serveChannel` (`src/engine/channel.ts`), so the hello,
 the size limit and the invalid-frame cut-off are one piece of code for both. The browser renders `src/interaction`'s blocks with the same reducer the terminal and
 the Mac app use.
 

@@ -4,7 +4,7 @@
  * sees, so the request and the cached prefix are the same bytes with or without it (src/agent/request.ts).
  *
  * Front-end-neutral and dependency-free, because the page imports it: the hub frame's zod schema
- * (src/desktop/protocol/events.ts) restates these rules and test/map-display.test.ts holds the two to the same cases.
+ * (src/engine/protocol/events.ts) restates these rules and test/map-display.test.ts holds the two to the same cases.
  *
  * The street map under the page's map is OpenStreetMap's tiles, which the engine fetches and serves at /tiles/
  * (src/web/tiles.ts); nothing here names a tile server, and no client asks one directly.

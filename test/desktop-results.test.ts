@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { serveData } from '../src/desktop/data';
-import { decodeFrame } from '../src/desktop/protocol/frames';
-import type { Method } from '../src/desktop/protocol/intents';
+import { serveData } from '../src/engine/data';
+import { decodeFrame } from '../src/engine/protocol/frames';
+import type { Method } from '../src/engine/protocol/intents';
 import type {
   Episode,
   MemoryEvent,
@@ -13,14 +13,14 @@ import type {
   MethodResult,
   MethodResults,
   SessionRow,
-} from '../src/desktop/protocol/results';
+} from '../src/engine/protocol/results';
 import { storeEpisode } from '../src/memory/episodes';
 import * as store from '../src/store/db';
 import { addRecord, editRecord } from '../src/store/memory';
 import type { Connection } from '../web/src/connection';
 
 /*
- * The reply types the engine builds against and the web client reads (src/desktop/protocol/results.ts). tsc checks
+ * The reply types the engine builds against and the web client reads (src/engine/protocol/results.ts). tsc checks
  * the handlers that build them; these check what tsc can't: that every method has one, and that rows read from SQLite
  * (cast there, not checked) really carry the fields the pages read.
  */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionRow } from '../src/desktop/protocol/results';
+import type { SessionRow } from '../src/engine/protocol/results';
 import { RequestError } from '../web/src/connection';
 import { RECENT_LIMIT } from '../web/src/recent';
 import { type SavedStore, type SavedView, savedRows, savedStore } from '../web/src/saved';
@@ -7,7 +7,7 @@ import { SESSIONS_LIMIT } from '../web/src/sessions';
 
 /*
  * The saved-conversations store over a fake engine: an in-memory list that answers the sessions.* methods the store
- * sends, as src/desktop/data.ts does (pinned first, newest first; a refusal is a RequestError with the engine's code).
+ * sends, as src/engine/data.ts does (pinned first, newest first; a refusal is a RequestError with the engine's code).
  */
 
 const row = (id: string, updated: number, over: Partial<SessionRow> = {}): SessionRow => ({

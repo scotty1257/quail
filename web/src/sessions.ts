@@ -2,7 +2,7 @@
  * The Conversations page's own logic, kept out of React so tests can call it: what the list shows under a filter,
  * the day each row sits under, which rows are selected, and deleting several in turn.
  */
-import type { SessionGlance, SessionRow } from '../../src/desktop/protocol/results';
+import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
 import type { Connection } from './connection';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';

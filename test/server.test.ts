@@ -15,7 +15,7 @@ beforeAll(async () => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-srv-'));
   process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
   await fake.start();
-  const { startServer, serverAddress } = await import('../src/server');
+  const { startServer, serverAddress } = await import('../src/serve');
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,

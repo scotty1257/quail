@@ -1,4 +1,4 @@
-/// The params of each client → helper method, mirroring src/desktop/protocol/intents.ts. Every object is strict, so a
+/// The params of each client → helper method, mirroring src/engine/protocol/intents.ts. Every object is strict, so a
 /// client can't put a shell command or a path into a method that has no such field.
 enum Methods {
     /// The four verbs, or a note the model should read instead, or the command with the user's edits.

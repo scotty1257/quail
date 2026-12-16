@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentEventSchema } from '../src/desktop/protocol/events';
+import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildMapDisplay,
   MAP_MAX_LABEL,

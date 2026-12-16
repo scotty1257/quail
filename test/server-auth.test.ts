@@ -13,7 +13,7 @@ const fake = new FakeOllama();
 let root = '';
 let plain: Server; // started without --auto
 let auto: Server; // started with --auto
-let server: typeof import('../src/server');
+let server: typeof import('../src/serve');
 
 const baseOf = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 const auth = { Authorization: `Bearer ${TOKEN}` };
@@ -45,7 +45,7 @@ beforeAll(async () => {
   vi.stubEnv('QUAIL_DB', join(dataDir, 't.db'));
   root = mkdtempSync(join(tmpdir(), 'quail-srv-root-'));
   await fake.start();
-  server = await import('../src/server');
+  server = await import('../src/serve');
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,

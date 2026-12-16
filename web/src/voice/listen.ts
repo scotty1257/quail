@@ -1,4 +1,4 @@
-import { VOICE_LIMITS } from '../../../src/desktop/protocol/version';
+import { VOICE_LIMITS } from '../../../src/engine/protocol/version';
 import { type OpenMic, openMic } from './capture';
 import { ClipUploader, type VoiceRequest } from './clip';
 import { type DetectorOptions, SpeechDetector, type SpeechEvent } from './endpoint';

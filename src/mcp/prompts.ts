@@ -4,7 +4,7 @@ import type { McpClient, McpPrompt } from './client';
 /**
  * MCP prompts as slash commands: each running server's prompts become /<server>:<prompt>, and typing one fetches the
  * prompt (prompts/get) and sends its text as a turn, as a custom command does. Pure apart from that fetch, so the
- * terminal (src/ui/slash.ts) and the app host (src/desktop/host.ts) share it. ':' appears in no built-in, custom
+ * terminal (src/ui/slash.ts) and the app host (src/engine/host.ts) share it. ':' appears in no built-in, custom
  * command or skill name, so these never shadow one.
  */
 

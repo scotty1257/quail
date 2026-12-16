@@ -1,4 +1,4 @@
-/// The shapes of the `event` frame bodies, mirroring src/desktop/protocol/events.ts: one per engine event type, and one
+/// The shapes of the `event` frame bodies, mirroring src/engine/protocol/events.ts: one per engine event type, and one
 /// per controller kind. The top level of each is strict. Engine-shaped payloads (a chat message, the request stats, a
 /// tool result) are loose and checked only for the fields the app reads, so an engine that adds a field keeps working.
 

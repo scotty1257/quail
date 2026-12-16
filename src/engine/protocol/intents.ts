@@ -111,7 +111,7 @@ export const methodSchemas = {
 
 /**
  * The data methods behind the web pages (1.1, hub only): sessions, memory, settings and diagnostics. Each is a thin
- * call into a function the terminal already uses (src/desktop/data.ts). Destructive ones (sessions.delete,
+ * call into a function the terminal already uses (src/engine/data.ts). Destructive ones (sessions.delete,
  * memory.forget) are plain requests: the client asks the owner first.
  */
 function dataMethodSchemas() {

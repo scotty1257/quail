@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { type FramePort, serveChannel } from '../src/desktop/channel';
-import { SessionHub } from '../src/desktop/hub';
-import type { Frame } from '../src/desktop/protocol/frames';
-import { PROTOCOL, VOICE_LIMITS } from '../src/desktop/protocol/version';
-import { CLIP_IDLE_MS, checkClipWav, MAX_CLIP_BYTES, type VoiceEngine } from '../src/desktop/voice';
+import { type FramePort, serveChannel } from '../src/engine/channel';
+import { SessionHub } from '../src/engine/hub';
+import type { Frame } from '../src/engine/protocol/frames';
+import { PROTOCOL, VOICE_LIMITS } from '../src/engine/protocol/version';
+import { CLIP_IDLE_MS, checkClipWav, MAX_CLIP_BYTES, type VoiceEngine } from '../src/engine/voice';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;

@@ -1,5 +1,5 @@
 /// One decoded line of the stdio protocol, in either direction. Mirrors the `Frame` union in
-/// src/desktop/protocol/frames.ts; a field here is a field the TypeScript schema accepts.
+/// src/engine/protocol/frames.ts; a field here is a field the TypeScript schema accepts.
 public enum Frame: Equatable, Sendable {
     case hello(major: Int, minor: Int, clientName: String, clientVersion: String, requires: [String])
     case request(requestId: String, method: String, params: [String: JSONValue])

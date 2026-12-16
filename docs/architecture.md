@@ -8,9 +8,9 @@ measurements are in docs/performance.md.
 
 | Layer | Where | What it does |
 |---|---|---|
-| Entry points | `src/cli.tsx`, `src/cli/`, `src/cli/interactive.tsx`, `src/cli/headless.ts`, `src/server.ts`, `src/desktop/main.ts`, `electron/main.ts` | Parse flags, load config, pick a front end. |
+| Entry points | `src/cli.tsx`, `src/cli/`, `src/cli/interactive.tsx`, `src/cli/headless.ts`, `src/serve.ts`, `src/engine/main.ts`, `electron/main.ts` | Parse flags, load config, pick a front end. |
 | Front ends | `src/ui/` (Ink TUI), `web/` (the browser client, served by `quail web` and shown by the desktop app), `electron/` (the desktop app: windows, menus, the Dock and its engine process; docs/desktop/app.md), `macos/` (SwiftUI, through the desktop helper; replaced by the desktop app) | Show the conversation and ask the human. |
-| Front-end-neutral | `src/interaction/`, `src/desktop/` | Transcript blocks, approval answers, slash command catalogue, the desktop protocol. No Ink, React or `src/ui`. |
+| Front-end-neutral | `src/interaction/`, `src/engine/` | Transcript blocks, approval answers, slash command catalogue, the desktop protocol. No Ink, React or `src/ui`. |
 | Agent | `src/agent/` | One conversation: `session.ts` runs turns; `request.ts` freezes the prefix; `turn.ts` decides retries; `approval.ts` decides what asks; `egress.ts` / `egresspolicy.ts` guard secrets; `compaction.ts`, `continuation.ts`, `subagent.ts`. |
 | Modes and prompts | `src/modes/` | Which tools each mode gets (`toolsFor`) and the system prompt, as arrays of lines. |
 | Tools | `src/tools/` | Each tool is a `defineTool` (`registry.ts`). `classify.ts` analyses a shell line; `shell.ts` runs it. |
@@ -28,7 +28,7 @@ measurements are in docs/performance.md.
 
 - Only `src/cli/interactive.tsx`, `src/cli/settings.tsx`, `src/cli/setup.ts` and `src/cli/memory.ts` import `src/ui`.
   Everything else uses `src/style.ts` for colours.
-- `src/interaction/` and `src/desktop/` import no Ink, React or `src/ui`, and hold no `.tsx` (docs/web-seam.md).
+- `src/interaction/` and `src/engine/` import no Ink, React or `src/ui`, and hold no `.tsx` (docs/web-seam.md).
 - `src/tools/classify.ts` imports no process handling, tool registry or UI.
 - `src/settings.ts` uses only `src/tools/shellwords.ts` and `src/tools/traits.ts` from the tools; hooks run through `src/sandbox.ts`.
 - The agent gets paths and the date from `src/pathutil.ts` and `src/clock.ts`, not from tool modules.
@@ -58,7 +58,7 @@ never copy the default as a fallback.
 `src/interaction/commands.ts`, and its handler to the matching file in `src/interaction/slash/` and to `HANDLERS`
 in `src/interaction/slash/index.ts`. A missing handler fails at load. Run `npm run parity`.
 
-**A desktop frame.** Add the zod schema in `src/desktop/protocol/` (events, requests or replies), a fixture under
+**A desktop frame.** Add the zod schema in `src/engine/protocol/` (events, requests or replies), a fixture under
 `test/fixtures/desktop/v1/frames/`, and the matching shape in `macos/QuailProtocol/Sources/QuailProtocol/`
 (`EventShapes.swift`). Both sides test the same fixtures; bump the protocol minor version for an addition.
 

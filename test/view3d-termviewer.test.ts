@@ -7,10 +7,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import WebSocket from 'ws';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { MAX_INVALID_FRAMES } from '../src/desktop/channel';
-import { PROTOCOL } from '../src/desktop/protocol';
-import type { Frame } from '../src/desktop/protocol/frames';
-import { NO_ANSWER } from '../src/desktop/viewerlink';
+import { MAX_INVALID_FRAMES } from '../src/engine/channel';
+import { PROTOCOL } from '../src/engine/protocol';
+import type { Frame } from '../src/engine/protocol/frames';
+import { NO_ANSWER } from '../src/engine/viewerlink';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
 import type { Viewer3d } from '../src/model3d/viewer';
 import { decodePart } from '../src/model3d/wire';

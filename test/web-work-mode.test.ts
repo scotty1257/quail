@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MODES as ENGINE_MODES } from '../src/config';
-import { modeSchema } from '../src/desktop/protocol/intents';
+import { modeSchema } from '../src/engine/protocol/intents';
 import type { Connection, EventFrame } from '../web/src/connection';
 import { commandAction } from '../web/src/desktop';
 import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';

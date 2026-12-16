@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib';
-import type { HubConnection, SessionHub } from '../src/desktop/hub';
-import type { Frame } from '../src/desktop/protocol/frames';
+import type { HubConnection, SessionHub } from '../src/engine/hub';
+import type { Frame } from '../src/engine/protocol/frames';
 
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
 type RequestFrame = Extract<Frame, { kind: 'request' }>;

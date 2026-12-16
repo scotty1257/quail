@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { Connection, type MethodParams, type WebSocketLike } from '../web/src/connection';
 import type { OpenMic } from '../web/src/voice/capture';
 import { APPEND_BYTES, ClipUploader, type VoiceRequest } from '../web/src/voice/clip';
