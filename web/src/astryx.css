@@ -132,18 +132,32 @@
   --quail-popover-shadow: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28));
 
   /*
-   * The composer's box: a step darker than the page (the body colour) in both themes, and a small shadow under it,
-   * deeper in dark, where a light one disappears.
+   * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: it is painted at 78%
+   * over the desktop's vibrancy (app.css), so what is behind the window tints it. The chat fill is the main area's
+   * solid paint. The composer is raised: a fill a step lighter than the chat, a hairline and a layered shadow
+   * (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles on home carry a
+   * smaller lift (--quail-tile-shadow).
    */
-  --quail-composer-fill: light-dark(#dcd8d1, #12100e);
-  --quail-composer-shadow:
-    0 1px 2px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.3)),
-    0 2px 8px light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.35));
-  /* On home the box stands further off the page: less round, and a wider, softer shadow under it. */
+  --quail-sidebar-fill: light-dark(#f8f6f2, #24211d);
+  --quail-chat-fill: light-dark(#e3dfd8, #161411);
+  --quail-composer-fill: light-dark(#fbfaf8, #201d19);
+  --quail-composer-border: light-dark(#d9d3ca, #2a2621);
+  --quail-composer-raise:
+    0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.4)),
+    0 8px 24px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.45));
+  --quail-tile-shadow:
+    0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.35)),
+    0 4px 12px light-dark(rgb(60 48 32 / 0.08), rgb(0 0 0 / 0.3));
+  /*
+   * The conversation's column: the messages and the docked composer are this wide (their content), centred, each
+   * inset by --quail-column-inset on both sides.
+   */
+  /* The gap between the controls in the chat's top-right corner (Share, the terminal, the egg). */
+  --quail-corner-gap: 0.875rem;
+  --quail-column: calc(var(--spacing-8) * 26);
+  --quail-column-inset: var(--spacing-4);
+  /* On home the box is less round than a conversation's. */
   --quail-composer-radius: 0.875rem;
-  --quail-composer-lift:
-    0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.3)),
-    0 12px 32px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.45));
 
   /*
    * Covey's motion: controls move smoothly on the soft ease or Astryx's own curves (stepped, they read as dropped

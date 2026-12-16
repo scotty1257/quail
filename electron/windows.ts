@@ -29,7 +29,7 @@ export interface TitleBar {
  *
  * An app window is also frosted glass under the page (macOS's sidebar material, kept on when the window is in the
  * background), with a clear background so the material shows: app.css paints the main area solid and the sidebar at
- * 98%, so what is behind the window tints the sidebar and nothing else.
+ * 78%, so what is behind the window tints the sidebar and nothing else.
  */
 export function titleBarFor(route: Route): TitleBar {
   if (route.page === 'document') return { window: {}, args: [] };

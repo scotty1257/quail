@@ -27,6 +27,7 @@ import {
   filesUnder,
   lengthPx,
   lightDark,
+  luminance,
   naming,
   paint,
   paintToken,
@@ -37,6 +38,7 @@ import {
   type Theme,
   themeValue,
   token,
+  tokenValue,
 } from './css';
 
 /*
@@ -764,6 +766,72 @@ describe('the browser stylesheet', () => {
       // "Run this:" with its code block, "Then read…", the item holding a table, the quote holding code.
       expect(holders.map(holdsWide)).toEqual([true, false, true, true]);
     });
+  });
+});
+
+describe('the surfaces and the one column', () => {
+  const fill = (name: string, theme: Theme) => paintToken(name, theme, '#000000');
+
+  it('draws no line between the sidebar and the main area', () => {
+    for (const r of rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes('.astryx-app-shell-sidenav')))) {
+      for (const [p, value] of decls(r.body)) {
+        if (p === 'border-inline-end') expect(value, r.selectors.join(',')).toBe('none');
+      }
+    }
+  });
+
+  it.each(THEMES)('paints the sidebar lighter than the chat, in %s', (theme) => {
+    const sidebar = token('quail-sidebar-fill')[theme];
+    const chat = token('quail-chat-fill')[theme];
+    expect(luminance(sidebar), `${sidebar} over ${chat}`).toBeGreaterThan(luminance(chat));
+  });
+
+  it('lets the desktop show through the sidebar at 78%', () => {
+    expect(declared('.astryx-app-shell-sidenav', 'background-color')).toBe(
+      'color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)',
+    );
+  });
+
+  it('paints the main area with the chat fill', () => {
+    expect(declared(':where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"]', 'background-color')).toBe(
+      'var(--quail-chat-fill)',
+    );
+  });
+
+  it('spaces the corner controls 14px apart', () => {
+    expect(lengthPx(declared('.chat-corner', 'gap') ?? '')).toBe(14);
+  });
+
+  it('runs the terminal to its pane edges', () => {
+    expect(lengthPx(declared('.terminal-screen', 'padding') ?? '')).toBe(0);
+  });
+
+  it('lifts the suggestion tiles with a shadow', () => {
+    const shadow = declared('.suggestion-chips .astryx-button', 'box-shadow');
+    expect(shadow).toBe('var(--quail-tile-shadow)');
+    expect(args(tokenValue('quail-tile-shadow') ?? '').length).toBeGreaterThanOrEqual(1);
+    expect(tokenValue('quail-tile-shadow')).not.toBe('none');
+  });
+
+  it.each(THEMES)('raises the composer above the chat, in %s', (theme) => {
+    const composer = token('quail-composer-fill')[theme];
+    const chat = token('quail-chat-fill')[theme];
+    expect(luminance(composer), `${composer} over ${chat}`).toBeGreaterThan(luminance(chat));
+    expect(args(`f(${tokenValue('quail-composer-raise')})`).length).toBeGreaterThanOrEqual(2);
+    expect(declared('.astryx-chat-composer > :has(.composer-text)', 'box-shadow')).toBe('var(--quail-composer-raise)');
+    expect(fill('quail-composer-fill', theme)).toBe(composer);
+  });
+
+  it("sets the messages in the composer's column", () => {
+    const column = lengthPx('var(--quail-column)');
+    expect(column).toBeGreaterThan(600);
+    const parts = '.conversation > .astryx-chat-layout > *';
+    const width = declared(parts, 'max-width') ?? '';
+    expect(width).toContain('var(--quail-column)');
+    // The messages and the docked composer are the layout's two children, and one rule sets both.
+    expect(lengthPx(width)).toBe(column + 2 * lengthPx(declared(parts, 'padding-inline') ?? ''));
+    // Astryx pads the dock's own box 12px a side: that padding is taken off, so the composer is no narrower.
+    expect(lengthPx(declared('.conversation > .astryx-chat-layout > * > :has(.dock)', 'padding-inline') ?? '')).toBe(0);
   });
 });
 

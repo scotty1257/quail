@@ -368,7 +368,7 @@
 :root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :first-child {
   box-sizing: border-box;
   min-block-size: calc(var(--quail-title-line) + var(--spacing-4));
-  background-color: var(--color-background-surface);
+  background-color: var(--quail-sidebar-fill);
 }
 
 :root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :not(:first-child) {
@@ -679,7 +679,7 @@ button.shell-account:focus-visible {
  */
 .chat-corner {
   align-items: center;
-  gap: var(--spacing-1);
+  gap: var(--quail-corner-gap);
   min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
 }
 
@@ -728,20 +728,13 @@ button.shell-account:focus-visible {
 }
 
 /*
- * A 1px line parts the sidebar from the main area, in the border colour, as Astryx's `section` shell draws it. That
- * variant would also take away the sidebar's own background, so the line is drawn here instead.
- */
-.astryx-app-shell-sidenav {
-  border-inline-end: 1px solid var(--color-border);
-}
-
-/*
- * The sidebar is frosted glass: the page's colour at 98%, over a blur of whatever is behind it. In the Quail app that
+ * The sidebar is frosted glass: its fill (--quail-sidebar-fill, lighter than the chat) at 78%, over a blur of whatever is
+ * behind it. No line parts it from the main area: the two fills do. In the Quail app that
  * is the desktop, through the window's sidebar material (electron/windows.ts), so the window's own layers are clear
  * there and the main area paints the page colour itself; in a browser the sidebar has only the page behind it.
  */
 .astryx-app-shell-sidenav {
-  background-color: color-mix(in srgb, var(--color-background-body) 98%, transparent);
+  background-color: color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent);
   backdrop-filter: blur(var(--spacing-6)) saturate(1.6);
 }
 
@@ -752,12 +745,7 @@ button.shell-account:focus-visible {
 }
 
 :where(:root[data-title-bar="hidden"] .astryx-app-shell) [role="main"] {
-  background-color: var(--color-background-body);
-}
-
-/* Beside the folded rail, in the Quail app, the rows under the rail's header draw the line instead (above). */
-:root[data-title-bar="hidden"] .astryx-app-shell-sidenav:has(.shell-heading > :only-child) {
-  border-inline-end: none;
+  background-color: var(--quail-chat-fill);
 }
 
 /*
@@ -2471,6 +2459,7 @@ button.row-title:disabled {
 
 .suggestion-chips .astryx-button {
   max-width: 100%;
+  box-shadow: var(--quail-tile-shadow);
 }
 
 /* == Conversation == */
@@ -2513,7 +2502,7 @@ button.row-title:disabled {
   inset-inline: 0;
   z-index: 1;
   block-size: var(--spacing-12);
-  background-image: linear-gradient(var(--color-background-surface), transparent);
+  background-image: linear-gradient(var(--quail-chat-fill), transparent);
   pointer-events: none;
   visibility: hidden;
 }
@@ -2530,9 +2519,18 @@ button.row-title:disabled {
 .conversation > .astryx-chat-layout > * {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(var(--spacing-8) * 26 + var(--spacing-4) * 2);
+  max-width: calc(var(--quail-column) + var(--quail-column-inset) * 2);
   margin-inline: auto;
-  padding-inline: var(--spacing-4);
+  padding-inline: var(--quail-column-inset);
+}
+
+/*
+ * Astryx pads the dock's own box 12px a side, inside the column the rule above already insets, so the composer stood
+ * 12px narrower on each side than the messages. This takes that padding off: the messages and the composer share one
+ * left and right edge.
+ */
+.conversation > .astryx-chat-layout > * > :has(.dock) {
+  padding-inline: 0;
 }
 
 /* The mode badge is one of the few places quail's slate-blue accent shows. */
@@ -2775,7 +2773,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3);
   border-radius: var(--spacing-2);
-  background-color: var(--color-background-body);
+  background-color: var(--quail-chat-fill);
   background-image: linear-gradient(var(--color-accent-muted), var(--color-accent-muted));
   color: var(--color-text-primary);
   font-size: var(--font-size-sm);
@@ -4348,10 +4346,10 @@ button.row-title:disabled {
  * themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
-  border-color: var(--color-border);
+  border-color: var(--quail-composer-border);
   outline: none;
   background-color: var(--quail-composer-fill);
-  box-shadow: var(--quail-composer-shadow);
+  box-shadow: var(--quail-composer-raise);
 }
 
 /* Send is a rounded square, at a field's radius, rather than Astryx's circle. */
@@ -4499,12 +4497,12 @@ button.row-title:disabled {
 
 /*
  * On home the box is the page's one thing to do, so it stands further off the page, as a start screen's box does:
- * less round, a wider and softer shadow, more room inside and its words a size up. Its choices (Mode, Project, Model)
+ * less round, more room inside and its words a size up. Its choices (Mode, Project, Model)
  * are bare words with a chevron rather than filled chips, and take a fill only under the pointer.
  */
 .home .astryx-chat-composer > :has(.composer-text) {
   border-radius: var(--quail-composer-radius);
-  box-shadow: var(--quail-composer-lift);
+  box-shadow: var(--quail-composer-raise);
 }
 
 .home .composer-text {
@@ -5591,7 +5589,7 @@ button.talk-speaking:focus-visible {
 .terminal-screen {
   flex: 1 1 0;
   min-height: 0;
-  padding: var(--spacing-2) var(--spacing-3);
+  padding: 0;
   overflow: hidden;
 }
 
