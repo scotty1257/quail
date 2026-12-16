@@ -124,6 +124,10 @@ describe('pinned facts', () => {
     );
     expect(r.decisions).toEqual(['Write the new module in C', 'Write the new module in C++']);
   });
+  it('keeps facts that differ only by a combining vowel sign', () => {
+    const r = mergePinned({ ...none, constraints: ['कि'] }, { ...none, constraints: ['की', 'ไม้', 'ไม่'] });
+    expect(r.constraints).toEqual(['कि', 'की', 'ไม้', 'ไม่']);
+  });
   it('still merges case and punctuation-only duplicates', () => {
     const r = mergePinned({ ...none, constraints: ['Use tabs.'] }, { ...none, constraints: ['use TABS!'] });
     expect(r.constraints).toEqual(['Use tabs.']);

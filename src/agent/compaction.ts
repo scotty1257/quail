@@ -93,7 +93,7 @@ const dedupe = (xs: string[], cap: number) => {
   for (const x of xs) {
     const k = x
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}+#]+/gu, ' ')
+      .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ')
       .trim();
     if (!k || seen.has(k)) continue;
     seen.add(k);
