@@ -26,10 +26,11 @@ import {
   modelToOpen,
   moveCursor,
   NEVER_OPENED,
+  offeredPick,
   type PickerFilter,
   type PickerRow,
   pickerRows,
-  pickFor,
+  readPickedModel,
   readsList,
   rememberedModels,
   rememberModels,
@@ -39,6 +40,7 @@ import {
   startCursor,
   switchLine,
   toggleLocation,
+  writePickedModel,
 } from '../web/src/modelpicker';
 import { EmptyRows, ModelPickerPanel } from '../web/src/views/ModelPicker';
 import { StatusBar } from '../web/src/views/StatusBar';
@@ -300,16 +302,53 @@ describe("home's model", () => {
 
 describe("home's pick", () => {
   const defaults = { chat: ORNITH.id, code: QWEN.id };
+  const memory = () => {
+    const items = new Map<string, string>();
+    return {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => void items.set(k, v),
+      removeItem: (k: string) => void items.delete(k),
+    };
+  };
 
-  it("is not kept when it is the mode's default, so the button still follows the Mode picker", () => {
-    expect(pickFor('chat', defaults, ORNITH.id)).toBeUndefined();
-    expect(chosenModel('code', defaults, pickFor('chat', defaults, ORNITH.id))).toBe(QWEN.id);
+  it("sticks, even when it is the mode's default, and whatever the mode becomes", () => {
+    const storage = memory();
+    writePickedModel(storage, ORNITH.id);
+    const picked = readPickedModel(storage);
+    expect(picked).toBe(ORNITH.id);
+    expect(chosenModel('code', defaults, picked)).toBe(ORNITH.id);
+    expect(modelToOpen('code', defaults, picked)).toBe(ORNITH.id);
   });
 
-  it('is kept for any other model, and when the defaults are not known yet', () => {
-    expect(pickFor('chat', defaults, OPUS.id)).toBe(OPUS.id);
-    expect(pickFor('code', defaults, ORNITH.id)).toBe(ORNITH.id);
-    expect(pickFor('chat', undefined, ORNITH.id)).toBe(ORNITH.id);
+  it('is remembered across visits until another is picked', () => {
+    const storage = memory();
+    expect(readPickedModel(storage)).toBeUndefined();
+    writePickedModel(storage, OPUS.id);
+    expect(readPickedModel(storage)).toBe(OPUS.id);
+    writePickedModel(storage, QWEN.id);
+    expect(readPickedModel(storage)).toBe(QWEN.id);
+  });
+
+  it('survives a storage the browser blocks, for this visit only', () => {
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      removeItem: () => {},
+    };
+    expect(readPickedModel(blocked)).toBeUndefined();
+    expect(() => writePickedModel(blocked, OPUS.id)).not.toThrow();
+    expect(readPickedModel(undefined)).toBeUndefined();
+  });
+
+  it('is set aside once the model list no longer offers it, so a start does not fail on a removed model', () => {
+    expect(offeredPick(OPUS.id, undefined)).toBe(OPUS.id);
+    expect(offeredPick(OPUS.id, MIXED)).toBe(OPUS.id);
+    expect(offeredPick('local/gone', MIXED)).toBeUndefined();
+    expect(offeredPick(undefined, MIXED)).toBeUndefined();
   });
 });
 

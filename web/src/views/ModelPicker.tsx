@@ -47,7 +47,9 @@ import {
   startCursor,
   switchLine,
   toggleLocation,
+  writePickedModel,
 } from '../modelpicker';
+import { browserStorage } from '../theme';
 import { LabMark } from './LabMark';
 import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
 
@@ -403,6 +405,8 @@ export function SessionModelPicker({
       current={current}
       onPick={(id) => {
         onClose();
+        // A model picked in a conversation is the one new conversations open on too, until another is picked.
+        writePickedModel(browserStorage(), id);
         if (id === current) return;
         void connection
           .request('command.invoke', { sessionId, line: switchLine(id) })

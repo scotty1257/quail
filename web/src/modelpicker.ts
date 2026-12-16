@@ -237,8 +237,8 @@ export function moveCursor(cursor: number, key: 'ArrowDown' | 'ArrowUp', count: 
 }
 
 /**
- * The model home's picker shows for a mode: the one the owner picked for this start, else the mode's default, so
- * changing the mode moves it. Unknown until the list loads, and for a mode the engine names no default for.
+ * The model home's picker shows for a mode: the one the owner picked last (readPickedModel), else the mode's default,
+ * which changing the mode moves. Unknown until the list loads, and for a mode the engine names no default for.
  */
 export function chosenModel(
   mode: string,
@@ -289,12 +289,42 @@ export function switchLine(id: string): string {
   return `/model ${id}`;
 }
 
+/** The localStorage key for the model the owner picked last, which every new conversation opens on. */
+export const PICKED_MODEL_KEY = 'quail.model';
+
 /**
- * Home's pick after the owner chooses a row: the model, or nothing when it is the mode's default. Pressing Enter on
- * the highlighted default is not a choice to hold on to; kept, it would stop the button following the Mode picker.
+ * The model the owner picked last, in Home's picker or a conversation's, or undefined when none was picked or the
+ * browser blocks storage. It holds whatever the mode, and through restarts, until another is picked: a pick that
+ * went back to the mode's default with each new conversation was a pick lost.
  */
-export function pickFor(mode: string, defaults: Record<string, string> | undefined, id: string): string | undefined {
-  return id === defaults?.[mode] ? undefined : id;
+export function readPickedModel(storage: Pick<Storage, 'getItem'> | undefined): string | undefined {
+  try {
+    const id = storage?.getItem(PICKED_MODEL_KEY)?.trim();
+    return id ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Remembers the model the owner picked. A full or blocked storage keeps it for this visit only. */
+export function writePickedModel(storage: Pick<Storage, 'setItem'> | undefined, id: string): void {
+  try {
+    storage?.setItem(PICKED_MODEL_KEY, id);
+  } catch {
+    // Kept in the page's state for this visit only.
+  }
+}
+
+/**
+ * The remembered pick while the model list still offers it (or has not loaded yet), else undefined, so Home falls
+ * back to the mode's default: a model removed since would refuse every new conversation.
+ */
+export function offeredPick(
+  picked: string | undefined,
+  models: readonly Pick<ModelChoice, 'id'>[] | undefined,
+): string | undefined {
+  if (picked === undefined || models === undefined) return picked;
+  return models.some((m) => m.id === picked) ? picked : undefined;
 }
 
 /**

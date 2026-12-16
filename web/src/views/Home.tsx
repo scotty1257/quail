@@ -5,8 +5,17 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
-import { chosenModel, modelLabel, modelTip, modelToOpen, pickFor } from '../modelpicker';
+import {
+  chosenModel,
+  modelLabel,
+  modelTip,
+  modelToOpen,
+  offeredPick,
+  readPickedModel,
+  writePickedModel,
+} from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
+import { browserStorage } from '../theme';
 import { useGreeting } from '../useGreeting';
 import { SuggestionChips } from './Brand';
 import { Composer } from './Composer';
@@ -117,7 +126,7 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
  * centred in the main area with its contents on the column's left edge. The top right corner is empty: the egg that
  * stands there in a conversation, beside the context meter and Share, would be alone here. The greeting is another
  * line each visit and holds while the page is open (useGreeting); the bird chirps when it is pointed at (HomeBird).
- * The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and for
+ * The first line sent opens a conversation (on the model picked last, and in the mode picked in the composer's footer, and for
  * Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and the
  * prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
@@ -140,11 +149,13 @@ export function HomePage({
   const [mode, setMode] = useState<Mode>(startMode);
   const opening = useGreeting();
   const [project, setProject] = useState('');
-  // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
-  const [pickedModel, setPickedModel] = useState<string>();
+  // The model: the one the owner picked last (here or in a conversation), whatever the mode, until they pick
+  // another; the mode's default, which follows the Mode picker, only before any pick or once the pick is gone.
+  const [remembered, setRemembered] = useState(() => readPickedModel(browserStorage()));
   const [pickingModel, setPickingModel] = useState(false);
   const modelButton = useRef<HTMLButtonElement>(null);
   const models = useModels(request, { open: pickingModel, eager: true });
+  const pickedModel = offeredPick(remembered, models.data?.models);
   const model = chosenModel(mode, models.data?.defaults, pickedModel);
   const modelName = modelLabel(models.data?.models, model);
   const [error, setError] = useState<string>();
@@ -191,13 +202,15 @@ export function HomePage({
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
   };
-  // Today's briefing is the first chip, with its own settings: a chat in the first folder on Chat's default model,
-  // as `quail today` runs it. The pickers, the Model picker included, belong to the line typed in the box.
+  // Today's briefing is the first chip: a chat in the first folder, as `quail today` runs it, on the picked model
+  // like every other start. The Mode and Project pickers belong to the line typed in the box.
   const briefing = () => {
     const where = folder('');
     if ('error' in where) return setError(where.error);
     const carried = leftover(box.current.text, box.current.images);
-    run(() => onStart({ cwd: where.cwd, mode: 'chat', today: true, fromRoot: true }, carried)).catch((e: Error) =>
+    const opensOn = modelToOpen('chat', models.data?.defaults, pickedModel);
+    const options = { cwd: where.cwd, mode: 'chat' as const, today: true, fromRoot: true };
+    run(() => onStart({ ...options, ...(opensOn ? { model: opensOn } : {}) }, carried)).catch((e: Error) =>
       setError(e.message),
     );
   };
@@ -270,7 +283,8 @@ export function HomePage({
           loaded={models}
           current={model}
           onPick={(id) => {
-            setPickedModel(pickFor(mode, models.data?.defaults, id));
+            writePickedModel(browserStorage(), id);
+            setRemembered(id);
             setPickingModel(false);
           }}
         />
