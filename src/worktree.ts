@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 
 /**
  * `quail code --worktree[=name]`: work in an isolated git worktree on its own branch
@@ -43,6 +43,9 @@ function defaultWorktreeName(): string {
  * nothing of the owner's is touched. If it can't be made, the worktree root is used.
  */
 function existingFolder(path: string, sub: string): string {
+  // A cwd reached through a symlink can sit "outside" git's toplevel; joining that would make a folder in the
+  // owner's repo, so the worktree root is used and nothing is created.
+  if (sub === '..' || sub.startsWith('../') || isAbsolute(sub)) return path;
   const dir = join(path, sub);
   try {
     mkdirSync(dir, { recursive: true });

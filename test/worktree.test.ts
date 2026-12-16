@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/worktree';
@@ -74,5 +74,15 @@ describe('--worktree on exit', () => {
     const w = createWorktree(join(repo, 'newpkg'), 'x');
     expect(existsSync(w.cwd)).toBe(true);
     expect(w.cwd).toBe(join(w.path, 'newpkg'));
+  });
+
+  it('started through a symlink that git resolves elsewhere, uses the worktree root and creates nothing', () => {
+    const { repo } = setup();
+    const outside = realTempDir('outside');
+    const link = join(outside, 'link');
+    symlinkSync(repo, link);
+    const w = createWorktree(link, 'sl');
+    expect(w.cwd).toBe(w.path);
+    expect(readdirSync(repo).sort()).toEqual(['.git', '.quail', 'a.txt']);
   });
 });
