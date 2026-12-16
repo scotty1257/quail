@@ -114,4 +114,14 @@ describe('a failed clone', () => {
     expect(cloneFailure(new Error('Command failed: git clone'), 'https://u:p@h/r.git')).not.toContain('u:p');
     expect(stripUrlCredentials('see https://u:p@h/r and http://h/s')).toBe('see https://h/r and http://h/s');
   });
+
+  it('strips up to the last @ of the authority, the query and fragment, and absolute paths', async () => {
+    const { stripUrlCredentials } = await import('../src/workspace');
+    expect(stripUrlCredentials('at https://user:p@ss@host.example/r.git')).toBe('at https://host.example/r.git');
+    expect(stripUrlCredentials('at https://user:p%2Fss@host.example/r.git')).toBe('at https://host.example/r.git');
+    expect(stripUrlCredentials('see https://h/r.git?token=abc#frag now')).toBe('see https://h/r.git now');
+    expect(stripUrlCredentials("fatal: could not create work tree dir '/data/projects/site': Permission denied")).toBe(
+      "fatal: could not create work tree dir 'site': Permission denied",
+    );
+  });
 });

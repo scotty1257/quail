@@ -73,9 +73,21 @@ export async function cloneProject(
   return { name: folder, path };
 }
 
-/** Removes `user:password@` (or a bare token) from every URL in git's output: a redirect can put one there. */
+/**
+ * Makes git's output safe to show: credentials, query strings and fragments are removed from every URL in it, and
+ * absolute paths (the server's folders) shrink to their last name. The credentials end at the LAST `@` before the
+ * first `/` after the scheme, because a password may itself hold an `@` (not a `/`, which would end the authority).
+ */
 export function stripUrlCredentials(text: string): string {
-  return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1');
+  return text
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/]*@)?([^\s'"<>]*)/gi, (_all, scheme: string, _creds, rest: string) => {
+      const noQuery = rest.replace(/[?#].*$/, '');
+      return `${scheme}${noQuery}`;
+    })
+    .replace(
+      /(^|[\s'"(])(\/(?:[\w.@+-]+\/)+)([\w.@+-]+)/g,
+      (_all, lead: string, _dir, name: string) => `${lead}${name}`,
+    );
 }
 
 /**
