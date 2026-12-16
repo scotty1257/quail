@@ -601,11 +601,16 @@ const SET_BY_SCRIPT = new Set(
   ),
 );
 
+/** Custom properties Astryx's layer runtime writes on a popup as it opens, which quail's entrance reads. */
+const SET_BY_ASTRYX_RUNTIME = new Set(['_astryx-layer-enter-y']);
+
 /** The tokens `css` reads that nothing declares: not the sheet, the theme, Astryx or a script. */
 function undeclaredTokens(css: string): string[] {
   const local = new Set(rulesOf(css).flatMap((r) => Object.keys(ownVars(r))));
   const read = new Set([...css.matchAll(/var\(--([\w-]+)/g)].map((m) => m[1]));
-  return [...read].filter((n) => !local.has(n) && !SET_BY_SCRIPT.has(n) && tokenValue(n) === undefined);
+  return [...read].filter(
+    (n) => !local.has(n) && !SET_BY_SCRIPT.has(n) && !SET_BY_ASTRYX_RUNTIME.has(n) && tokenValue(n) === undefined,
+  );
 }
 
 describe('colours come from the theme', () => {

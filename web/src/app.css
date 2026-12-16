@@ -148,38 +148,63 @@
 
 /*
  * Menus and popovers (every Selector's list, every DropdownMenu, the collapsed rail's Recent) cast Covey's deeper
- * shadow in place of Astryx's light one. The [popover] layer the browser shows the surface in casts it as a drop
- * shadow, which follows the surface's rounded corners.
+ * shadow in place of Astryx's light one, as a box-shadow on the surface itself: a filter on the [popover] layer around
+ * it was rasterised again on every frame of the entrance, which read as choppy.
  *
- * A menu opens and shuts smoothly: stepped, it read as dropped frames. Astryx plays its entrance on the surface (a
- * fade in from a small step away) on its own curve, here over --quail-snap. Closing, the browser would drop the
+ * A menu opens and shuts smoothly: stepped, it read as dropped frames. The surface plays one entrance (a fade, a 4px
+ * step and a scale from 0.98) over --quail-enter on --quail-ease. Closing, the browser would drop the
  * layer at once, so its closed state moves display and overlay, which keeps it shown and on top while the surface
- * fades out over the shorter --quail-menu-shut; Astryx keeps it placed by its button until then. A
+ * fades out over the shorter --quail-exit; Astryx keeps it placed by its button until then. A
  * browser that can't move overlay (Safari) would draw the shutting menu under the page, so there it closes at once.
  * A shutting menu takes no presses: a quick second tap would run an item again (Astryx's items don't check that their
  * menu is still open), and Sign out is one.
  */
-[popover]:has(> .astryx-popover) {
-  filter: var(--quail-popover-shadow);
+.astryx-popover {
+  box-shadow: var(--quail-popover-shadow);
 }
 
-.astryx-popover {
-  box-shadow: none;
-  animation-duration: var(--quail-snap);
+.astryx-popover,
+.astryx-tooltip {
+  animation-name: quail-pop;
+  animation-duration: var(--quail-enter);
+  animation-timing-function: var(--quail-ease);
+}
+
+/*
+ * The entrance plays on the compositor: a fade, a 4px step toward the trigger (Astryx writes the side as
+ * --_astryx-layer-enter-y, -1 below the trigger, 1 above it) and a scale up from 0.98. Astryx's own entrance steps
+ * the same way from 0.95 over a longer, different curve.
+ */
+@keyframes quail-pop {
+  from {
+    opacity: 0;
+    transform: translate(0, calc(var(--_astryx-layer-enter-y, -1) * var(--spacing-1))) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
 }
 
 @supports (overlay: auto) {
   [popover]:not(:popover-open):has(> .astryx-popover) {
     transition:
-      display var(--quail-menu-shut) allow-discrete,
-      overlay var(--quail-menu-shut) allow-discrete;
+      display var(--quail-exit) allow-discrete,
+      overlay var(--quail-exit) allow-discrete;
   }
 }
 
 [popover]:not(:popover-open) > .astryx-popover {
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--quail-menu-shut) ease-in;
+  transition: opacity var(--quail-exit) var(--quail-ease);
+}
+
+/* A menu's own fade (Astryx fades the whole menu as its items change) keeps the same short beat and curve. */
+.astryx-dropdown-menu {
+  transition-duration: var(--quail-exit);
+  transition-timing-function: var(--quail-ease);
 }
 
 /*
@@ -209,12 +234,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .astryx-popover {
+  .astryx-popover,
+  .astryx-tooltip {
     animation: none;
   }
 
   [popover]:not(:popover-open):has(> .astryx-popover),
   [popover]:not(:popover-open) > .astryx-popover,
+  .astryx-dropdown-menu,
   .astryx-dropdown-menu-item,
   .astryx-selector-option-row {
     transition: none;
@@ -4400,7 +4427,8 @@ button.row-title:disabled {
   display: flex;
   flex-direction: column;
   max-height: var(--menu-room);
-  filter: var(--quail-popover-shadow);
+  border-radius: var(--radius-container);
+  box-shadow: var(--quail-popover-shadow);
 }
 
 .menu-lift[data-side="below"] {

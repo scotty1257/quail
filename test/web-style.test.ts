@@ -485,6 +485,82 @@ describe('the browser stylesheet', () => {
       ).toBe(true);
   });
 
+  describe('popup motion', () => {
+    // The model menu is an Astryx popover, so `.astryx-popover` is its surface; the sidebar fold is Astryx's own Web
+    // Animations clip, so the sidenav may only carry compositor properties if quail ever gives it a transition.
+    const POPUPS = [
+      '.astryx-popover',
+      '.astryx-tooltip',
+      '.astryx-dropdown-menu',
+      '[popover]:not(:popover-open) > .astryx-popover',
+      '.astryx-app-shell-sidenav',
+      '.astryx-side-nav',
+    ];
+    const COMPOSITOR = new Set(['opacity', 'transform', 'translate', 'scale']);
+    const motionOf = (selector: string) =>
+      rulesOf(CSS)
+        .filter((r) => r.selectors.includes(selector) && !r.at.some((a) => a.includes('prefers-reduced-motion')))
+        .flatMap((r) => decls(r.body))
+        .filter(([p]) => /^(transition|animation)/.test(p));
+
+    it('animates popups with transform and opacity only, on the quail curve', () => {
+      expect(themeValue('quail-ease')).toBe('cubic-bezier(0.2, 0, 0, 1)');
+      expect(themeValue('quail-enter')).toBe('140ms');
+      expect(themeValue('quail-exit')).toBe('100ms');
+      for (const selector of POPUPS) {
+        for (const [property, value] of motionOf(selector)) {
+          if (property === 'transition-property' || property === 'transition') {
+            const named = value
+              .split(',')
+              .map((part) => part.trim().split(/\s+/)[0])
+              .filter((name) => name !== 'display' && name !== 'overlay');
+            for (const name of named) expect(COMPOSITOR.has(name), `${selector} transitions ${name}`).toBe(true);
+          }
+          if (property === 'transition' || property === 'animation')
+            expect(value, `${selector} ${property}`).toContain('var(--quail-ease)');
+          if (property === 'transition-timing-function' || property === 'animation-timing-function')
+            expect(value, selector).toBe('var(--quail-ease)');
+        }
+      }
+      // Enter: a fade, a 4px step toward the trigger and a scale from 0.98, at --quail-enter on the quail curve.
+      expect(declaredAtTop('.astryx-tooltip', 'animation-name')).toBe('quail-pop');
+      expect(declaredAtTop('.astryx-tooltip', 'animation-duration')).toBe('var(--quail-enter)');
+      expect(declaredAtTop('.astryx-tooltip', 'animation-timing-function')).toBe('var(--quail-ease)');
+      const keyframes = CSS.match(/@keyframes quail-pop\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+      expect(keyframes).toMatch(/opacity:\s*0/);
+      expect(tokenValue('spacing-1')).toBe('0.25rem');
+      expect(keyframes).toMatch(/translate\(0, calc\(var\(--_astryx-layer-enter-y, -1\) \* var\(--spacing-1\)\)\)/);
+      expect(keyframes).toMatch(/scale\(0\.98\)/);
+      expect(
+        keyframes.match(/[\w-]+(?=\s*:)/g)?.filter((p) => !COMPOSITOR.has(p) && p !== 'from' && p !== 'to'),
+      ).toEqual([]);
+      // Exit: a fade at --quail-exit.
+      expect(declaredAtTop('[popover]:not(:popover-open) > .astryx-popover', 'transition')).toBe(
+        'opacity var(--quail-exit) var(--quail-ease)',
+      );
+    });
+
+    it('casts a popup’s shadow on the popup itself, since a filter on the layer repaints every frame it moves', () => {
+      // `filter: drop-shadow` on the [popover] layer around an animating surface is rasterised again on every frame of
+      // the entrance; a box-shadow on the surface moves with it on the compositor.
+      expect(declaredAtTop('[popover]:has(> .astryx-popover)', 'filter')).toBeUndefined();
+      expect(declaredAtTop('.astryx-popover', 'box-shadow')).toBe('var(--quail-popover-shadow)');
+    });
+
+    it('stills them for reduced motion', () => {
+      const stilled = rulesOf(CSS)
+        .filter((r) => r.at.some((a) => /^@media\s*\(prefers-reduced-motion:\s*reduce\)$/.test(a)))
+        .flatMap((r) => r.selectors);
+      for (const selector of [
+        '.astryx-popover',
+        '.astryx-tooltip',
+        '.astryx-dropdown-menu',
+        '[popover]:not(:popover-open) > .astryx-popover',
+      ])
+        expect(stilled, selector).toContain(selector);
+    });
+  });
+
   it('draws the whole of the tick in a tick box: the dash covers both strokes of Astryx’s path', () => {
     // A dash as long as the path hides or shows all of it: Astryx's tick is two strokes, 6.7 and 3.5 units long.
     const indicator = readFileSync(

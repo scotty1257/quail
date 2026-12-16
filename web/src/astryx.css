@@ -126,10 +126,10 @@
   --radius-chat: 1.375rem;
 
   /*
-   * The menus' and popovers' shadow, deeper than Astryx's own: the element around a menu casts it as a drop shadow.
+   * The menus' and popovers' shadow, deeper than Astryx's own: the menu's own surface casts it (a filter on the layer around it would repaint on every frame of the entrance).
    * The value is the Covey mockup's (screens.html's model picker).
    */
-  --quail-popover-shadow: drop-shadow(0 14px 26px rgb(0 0 0 / 0.28));
+  --quail-popover-shadow: 0 14px 26px rgb(0 0 0 / 0.28);
 
   /*
    * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: it is painted at 78%
@@ -173,8 +173,13 @@
   --quail-hatch-wobble: 700ms;
   --quail-hatch-cap: 480ms;
   --quail-hatch-chick: 260ms;
-  /* A menu or popover opens over --quail-snap and fades shut over this. */
-  --quail-menu-shut: 120ms;
+  /*
+   * Popups (menus, the model menu, tooltips) enter over --quail-enter and leave over --quail-exit, both on
+   * --quail-ease, and move only opacity and transform, which the compositor plays without layout or paint.
+   */
+  --quail-ease: cubic-bezier(0.2, 0, 0, 1);
+  --quail-enter: 140ms;
+  --quail-exit: 100ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
   /* Home's bird hops in five whole steps. The working bird pecks every 1.6s, dropping its head two art pixels; an
