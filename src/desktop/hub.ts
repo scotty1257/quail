@@ -616,7 +616,7 @@ export class SessionHub {
     const closed = conversation.host.closeIfIdle().then(() => undefined);
     this.closing.set(
       sessionId,
-      closed.finally(() => this.closing.delete(sessionId)),
+      closed.catch(() => {}).finally(() => this.closing.delete(sessionId)),
     );
     await closed;
     for (const client of conversation.clients) client.following.delete(sessionId);

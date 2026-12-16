@@ -48,7 +48,7 @@ function client() {
     const requestId = `r${++n}`;
     await conn.handle({ kind: 'request', requestId, method, params } as never);
     const reply = frames.find((f) => f.kind === 'reply' && f.requestId === requestId);
-    if (!reply || reply.kind !== 'reply') throw new Error(`no reply for ${method}`);
+    if (reply?.kind !== 'reply') throw new Error(`no reply for ${method}`);
     return reply;
   }
   async function result(method: string, params: Record<string, unknown>) {
@@ -100,6 +100,10 @@ describe('renaming an open conversation', () => {
     expect(store.loadSession('s-t')?.title).toBe('Trip plan');
     const empty = await a.call('sessions.rename', { sessionId: 's-t', title: ' \n ' });
     expect(empty.ok).toBe(false);
+    await a.result('sessions.rename', { sessionId: 's-t', title: 'Plan\u202Egnp.txt\u200Bx' });
+    expect(store.loadSession('s-t')?.title).toBe('Plan gnp.txt x');
+    const invisible = await a.call('sessions.rename', { sessionId: 's-t', title: '\u200B\u202E\u00AD' });
+    expect(invisible.ok).toBe(false);
   });
 
   it('still renames a conversation that is not open', async () => {
