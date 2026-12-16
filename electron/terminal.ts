@@ -2,6 +2,7 @@ import { accessSync, chmodSync, constants, realpathSync, statSync } from 'node:f
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import type { TerminalOpened } from '../web/src/desktop';
+import { withUtf8Locale } from './shellenv';
 
 /**
  * The built-in terminal's main-process half (docs/superpowers/specs/2026-12-14-desktop-terminal-design.md): login
@@ -132,7 +133,7 @@ export function terminalEnv(base: Record<string, string | undefined>): Record<st
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   env.TERM_PROGRAM = 'quail';
-  return env;
+  return withUtf8Locale(env);
 }
 
 /**

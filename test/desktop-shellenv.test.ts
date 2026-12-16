@@ -64,7 +64,7 @@ describe('loginShellEnv', () => {
   it('uses the shell environment and runs zsh -ilc by default', async () => {
     const run = vi.fn(async () => `banner\n${block({ PATH: '/x', KEY: 'secret' })}`);
     const r = await loginShellEnv({ ...base, run });
-    expect(r).toEqual({ env: { PATH: '/x', KEY: 'secret' }, source: 'shell' });
+    expect(r).toEqual({ env: { PATH: '/x', KEY: 'secret', LANG: 'en_US.UTF-8' }, source: 'shell' });
     expect(run).toHaveBeenCalledWith('/bin/zsh', ['-ilc', shellEnvScript('/q')], 5000);
   });
 

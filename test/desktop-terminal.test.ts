@@ -114,6 +114,14 @@ describe('terminalShell', () => {
 });
 
 describe('terminalEnv', () => {
+  it('gives the shell a UTF-8 locale when it has none, and leaves the owner\'s alone', () => {
+    const none = terminalEnv({ HOME: '/Users/me', PATH: '/usr/bin:/bin', SHELL: '/bin/zsh' });
+    expect(none.LANG).toMatch(/UTF-8$/);
+    expect(terminalEnv({ LANG: 'fr_FR.ISO8859-1' }).LANG).toBe('fr_FR.ISO8859-1');
+    expect(terminalEnv({ LC_ALL: 'C' }).LANG).toBeUndefined();
+    expect(terminalEnv({ LC_CTYPE: 'de_DE.UTF-8' }).LANG).toBeUndefined();
+  });
+
   it("keeps the shell's environment, drops the app's own markers and another terminal's, and says what it draws", () => {
     const env = terminalEnv({
       PATH: '/usr/bin',
@@ -133,6 +141,7 @@ describe('terminalEnv', () => {
       HOME: '/Users/me',
       OPENAI_API_KEY: 'k',
       QUAIL_CONFIG_DIR: '/c',
+      LANG: 'en_US.UTF-8',
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
       TERM_PROGRAM: 'quail',

@@ -47,6 +47,16 @@ export function parseShellEnv(stdout: string): Record<string, string> | undefine
 }
 
 /**
+ * Gives `env` a UTF-8 LANG when it names no locale at all (no LC_ALL, LC_CTYPE or LANG), as Terminal.app does. An app
+ * opened from Finder has none, and the login shell adds one only if the owner's rc files do; without it commands run
+ * in the C locale and show non-ASCII names as "??". A locale the owner set is left alone.
+ */
+export function withUtf8Locale(env: Record<string, string>): Record<string, string> {
+  if (env.LC_ALL || env.LC_CTYPE || env.LANG) return env;
+  return { ...env, LANG: 'en_US.UTF-8' };
+}
+
+/**
  * What the app uses when the login shell can't be read: `base` with the usual tool folders on PATH and a UTF-8
  * LANG. QUAIL_DESKTOP_ENV=fallback is how the Health page learns about it.
  */
@@ -98,7 +108,7 @@ export async function loginShellEnv(o: {
       timedOut,
     ]);
     const env = stdout === undefined ? undefined : parseShellEnv(stdout);
-    return env ? { env, source: 'shell' } : fallback;
+    return env ? { env: withUtf8Locale(env), source: 'shell' } : fallback;
   } catch {
     return fallback;
   } finally {
