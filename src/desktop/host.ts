@@ -815,8 +815,16 @@ export class SessionHost {
     const live = this.live;
     if (!live) return [];
     const { session } = live;
-    // The replay ends with the last turn's turn.ended: a command still holding the conversation says so after it.
-    const holding = live.working.size ? [{ body: { controller: statusFrame(session, true) } }] : [];
+    // The replay ends with the last turn's turn.ended, which a turn still streaming has not had: a running turn or a
+    // command holding the conversation says so after it, or the page would show it idle (no Stop) and offer Edit and
+    // Retry on a turn that is still going. Messages waiting in the queue are shown again for the same reason.
+    const busy = live.turn !== undefined || live.working.size > 0;
+    const holding = [
+      ...(busy ? [{ body: { controller: statusFrame(session, true) } }] : []),
+      ...(live.queue.length
+        ? [{ body: { controller: { kind: 'queue.updated', items: live.queue.map(queueLabel) } } }]
+        : []),
+    ];
     // Decisions still waiting come last: a page that starts over from this replay has nothing else to draw their
     // cards from, and the turn would wait on the owner for ever. Answered ones are gone from both maps.
     const waiting = [
