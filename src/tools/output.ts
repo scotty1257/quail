@@ -68,8 +68,6 @@ function lineCut(s: string, at: number, towardStart: boolean, slack: number): nu
   return nl >= 0 && nl - at <= slack ? nl + 1 : safeCut(s, at, false);
 }
 
-let seq = 0;
-
 export function capOutput(raw: string, o: CapOptions): Capped {
   const bytes = Buffer.byteLength(raw);
   if (looksBinary(raw)) {
@@ -108,10 +106,21 @@ export function capOutput(raw: string, o: CapOptions): Capped {
   return { text: `${head}${head.endsWith('\n') ? '' : '\n'}${marker}${tail}`, capped: true, file, lines, bytes };
 }
 
+/**
+ * The next free number in `dir`: one past the highest NNN- prefix there. A counter held in memory restarted at 1 in
+ * every process, so after a resume a new output replaced the file an earlier one pointed to (#301).
+ */
+function nextNumber(dir: string): number {
+  let highest = 0;
+  for (const name of readdirSync(dir)) highest = Math.max(highest, Number(/^(\d+)-/.exec(name)?.[1] ?? 0));
+  return highest + 1;
+}
+
 function save(text: string, o: CapOptions): string | undefined {
   try {
     ensurePrivateDir(o.scratchDir);
-    const file = join(o.scratchDir, `${String(++seq).padStart(3, '0')}-${o.tool.replace(/[^\w.-]+/g, '_')}.txt`);
+    const tool = o.tool.replace(/[^\w.-]+/g, '_');
+    const file = join(o.scratchDir, `${String(nextNumber(o.scratchDir)).padStart(3, '0')}-${tool}.txt`);
     writePrivateFile(file, text);
     return file;
   } catch {
