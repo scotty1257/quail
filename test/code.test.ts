@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { condenseOutput } from '../src/agent/checks';
 import { ApiIndex } from '../src/apidocs/apiindex';
 import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
 import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
-import { condenseOutput } from '../src/checks';
 import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import type { LspClient } from '../src/lsp/client';

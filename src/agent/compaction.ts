@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
-import { estimateTokens } from '../tokens';
+import { estimateTokens } from '../llm/tokens';
 import { isHarnessMessage } from './kind';
 import type { ReasoningReplay } from './request';
 

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { autoVerify } from '../checks';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -20,6 +19,7 @@ import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
+import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Viewer3d } from '../model3d/viewer';
 import { localSampling } from '../models/local';
@@ -27,7 +27,6 @@ import { canSandbox } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule } from '../settings';
 import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
-import { estimateTokens } from '../tokens';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { exitPlanTool, numberedSteps, renderPlan, stepsFromText } from '../tools/plan';
@@ -46,6 +45,7 @@ import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
+import { autoVerify } from './checks';
 import {
   type CompactOutcome,
   compactionNeed,

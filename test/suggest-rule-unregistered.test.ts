@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { suggestRule } from '../src/settings';
-import { traitsByName, UNKNOWN_TRAITS } from '../src/tooltraits';
+import { traitsByName, UNKNOWN_TRAITS } from '../src/tools/traits';
 
 // Only settings is loaded here, so no built-in tool has registered its traits: every name reads as unknown.
 describe('suggestRule with the built-in tools not loaded', () => {

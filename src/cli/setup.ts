@@ -15,12 +15,12 @@ export async function setupCommand(config: Config, { rest, values }: CliArgs) {
   const what = rest[0];
   // Before the model providers: setupProvider rejects any name that isn't one.
   if (what === 'tinyfish') {
-    const { setupTinyfish } = await import('../setuptinyfish');
+    const { setupTinyfish } = await import('./setuptinyfish');
     process.exitCode = await setupTinyfish(config, !!values.remove);
     return;
   }
   if (what && what !== 'search') {
-    const { setupProvider } = await import('../setupprovider');
+    const { setupProvider } = await import('./setupprovider');
     process.exitCode = await setupProvider(what, !!values.remove);
     return;
   }

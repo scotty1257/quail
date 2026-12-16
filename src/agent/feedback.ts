@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { apiIndex } from '../apidocs';
 import { missingMemberHints } from '../apidocs/lookup';
-import { condenseOutput } from '../checks';
 import type { Config } from '../config';
 import { LspStartError, lspFor } from '../lsp';
 import { QUIET_MS } from '../lsp/client';
@@ -11,6 +10,7 @@ import { resolvePath } from '../pathutil';
 import type { Offline } from '../sandbox';
 import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
+import { condenseOutput } from './checks';
 import type { AgentEvent } from './events';
 
 /**

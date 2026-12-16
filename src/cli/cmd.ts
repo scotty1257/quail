@@ -1,9 +1,9 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { suggestCommand } from '../shellcmd';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { suggestCommand } from './shellcmd';
 
 /** `quail cmd <what you want>`: suggest one shell command; `--raw` prints only the command (for the shell widget). */
 export async function cmdCommand(config: Config, { rest, values }: CliArgs) {

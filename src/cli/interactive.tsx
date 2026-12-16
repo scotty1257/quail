@@ -1,22 +1,22 @@
 import chalk from 'chalk';
 import { render } from 'ink';
-import pkg from '../package.json';
-import type { Draft } from './agent/ready';
-import type { Session } from './agent/session';
-import { fail } from './cli/fail';
-import { type Config, keepAlive, type Mode, requestCtx } from './config';
-import { loadedModels, warmup } from './llm/client';
-import { backfillEmbeddings } from './memory';
-import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from './settings';
-import { shutdown } from './shutdown';
-import type { FrontEnd } from './startup';
-import { App } from './ui/app';
-import { inkOptions } from './ui/inkoptions';
-import { captureMouse, setMouseReporting } from './ui/mouse';
-import { applyLightPalette, theme } from './ui/theme';
-import { shouldOfferTrust } from './ui/trustpicker';
-import { openInBrowser, TermViewer } from './web/termviewer';
-import type { Worktree } from './worktree';
+import pkg from '../../package.json';
+import type { Draft } from '../agent/ready';
+import type { Session } from '../agent/session';
+import { type Config, keepAlive, type Mode, requestCtx } from '../config';
+import { loadedModels, warmup } from '../llm/client';
+import { backfillEmbeddings } from '../memory';
+import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from '../settings';
+import { shutdown } from '../shutdown';
+import type { FrontEnd } from '../startup';
+import { App } from '../ui/app';
+import { inkOptions } from '../ui/inkoptions';
+import { captureMouse, setMouseReporting } from '../ui/mouse';
+import { applyLightPalette, theme } from '../ui/theme';
+import { shouldOfferTrust } from '../ui/trustpicker';
+import { openInBrowser, TermViewer } from '../web/termviewer';
+import type { Worktree } from '../worktree';
+import { fail } from './fail';
 
 /** What the Ink front end needs besides the session. */
 export interface InteractiveOptions {
@@ -59,14 +59,14 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   if (viewerWindow) shutdown.onShutdown(() => viewerWindow.close());
   void backfillEmbeddings(config).catch(() => {});
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
-  const memorySync = config.memory.remote ? import('./memory/sync').then((m) => m.backgroundSync(config)) : undefined;
-  void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
-  void import('./telemetry/housekeeping')
+  const memorySync = config.memory.remote ? import('../memory/sync').then((m) => m.backgroundSync(config)) : undefined;
+  void import('../tools/output').then((m) => m.sweepScratch()).catch(() => {});
+  void import('../telemetry/housekeeping')
     .then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays }))
     .catch(() => {});
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {
-    const { warmLocalModel } = await import('./models/local');
+    const { warmLocalModel } = await import('../models/local');
     warm =
       warmLocalModel(config, session.model) ??
       loadedModels(config.host).then((loaded) =>
@@ -82,7 +82,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   // A light terminal gets the light palette (asked of the terminal only when it isn't configured or in COLORFGBG).
   if (interactive && process.stdin.isTTY && process.stdout.isTTY && config.ui.background !== 'dark') {
-    const { fromColorFgBg, queryBackground } = await import('./ui/background');
+    const { fromColorFgBg, queryBackground } = await import('../ui/background');
     const bg =
       config.ui.background === 'light'
         ? 'light'
@@ -179,7 +179,7 @@ export async function offerTrust(
     },
   });
   if (!offer || !needs) return undefined;
-  const { askTrust } = await import('./ui/trustdialog');
+  const { askTrust } = await import('../ui/trustdialog');
   const choice = await askTrust(needs);
   if (choice === 'quit') {
     shutdown.run();

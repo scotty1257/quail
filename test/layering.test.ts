@@ -17,12 +17,12 @@ const localImportsOf = (file: string) =>
   );
 
 /**
- * The modules outside src/ui allowed to load the UI. interactive.tsx starts Ink, and cli/settings.tsx mounts the
+ * The modules outside src/ui allowed to load the UI. cli/interactive.tsx starts Ink, and cli/settings.tsx mounts the
  * settings page on its own. cli/setup.ts and cli/memory.ts print Markdown through the UI's terminal renderer, which
  * also needs the UI's gradient and grapheme helpers. cli/sessions.ts cuts a description to the terminal's width with
  * the grapheme helpers, so a CJK or emoji sentence is measured in columns as the interface measures it.
  */
-const UI_IMPORTERS = ['cli/memory.ts', 'cli/sessions.ts', 'cli/settings.tsx', 'cli/setup.ts', 'interactive.tsx'];
+const UI_IMPORTERS = ['cli/interactive.tsx', 'cli/memory.ts', 'cli/sessions.ts', 'cli/settings.tsx', 'cli/setup.ts'];
 
 describe('module layering', () => {
   it('keeps src/ui to itself: code outside it uses src/style.ts for colours', () => {
@@ -102,9 +102,9 @@ describe('module layering', () => {
     expect(imports).not.toContain('./tools/shell');
   });
 
-  it('keeps settings.ts off the tools: only the shell-word parser it shares with them', () => {
+  it('keeps settings.ts off the tools: only the shell-word parser and the tool traits it shares with them', () => {
     const tools = importsOf('settings.ts').filter((m) => m.startsWith('./tools/'));
-    expect(tools.sort()).toEqual(['./tools/shellwords']);
+    expect(tools.sort()).toEqual(['./tools/shellwords', './tools/traits']);
   });
 
   it('keeps src/sandbox.ts free of tool modules', () => {
@@ -189,7 +189,7 @@ describe('module layering', () => {
     /** Whether a file under src/interaction or src/desktop loads the Ink UI, directly or through a bare package. */
     const loadsUi = (file: string, spec: string) => {
       const target = resolveLocal(file, spec);
-      if (target !== null) return target.startsWith('ui/') || /^interactive(\.tsx?)?$/.test(target);
+      if (target !== null) return target.startsWith('ui/') || /^cli\/interactive(\.tsx?)?$/.test(target);
       return UI_PACKAGES.some((pkg) => spec === pkg || spec.startsWith(`${pkg}/`));
     };
 
@@ -209,7 +209,7 @@ describe('module layering', () => {
         ),
       );
 
-    it('keeps src/interaction and src/desktop off the Ink UI: no src/ui, interactive.tsx, ink or react', () => {
+    it('keeps src/interaction and src/desktop off the Ink UI: no src/ui, cli/interactive.tsx, ink or react', () => {
       expect(offendersIn(['interaction', 'desktop'], loadsUi)).toEqual([]);
     });
 

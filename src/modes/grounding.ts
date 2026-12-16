@@ -1,9 +1,9 @@
 import type { Message } from 'ollama';
-import type { AgentEvent } from './agent/session';
-import type { Config } from './config';
-import { truncate } from './tools/registry';
-import { fetchReadable, search, searchProvider, webHits } from './tools/web';
-import { completeFast } from './util/llm';
+import type { AgentEvent } from '../agent/session';
+import type { Config } from '../config';
+import { truncate } from '../tools/registry';
+import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
+import { completeFast } from '../util/llm';
 
 export interface SearchPlan {
   search: boolean;

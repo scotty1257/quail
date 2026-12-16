@@ -18,7 +18,7 @@ vi.mock('../src/tools/web', async (orig) => ({
   fetchReadable: async () => ({ title: 'Good', text: 'page text' }),
 }));
 
-const { groundTurn } = await import('../src/grounding');
+const { groundTurn } = await import('../src/modes/grounding');
 const { DEFAULTS } = await import('../src/config');
 
 describe('groundTurn', () => {

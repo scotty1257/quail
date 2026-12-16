@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseCliArgs } from '../src/cli/args';
 import { setupCommand } from '../src/cli/setup';
+import { checkTinyfishKey, setupTinyfish } from '../src/cli/setuptinyfish';
 import { type Config, DEFAULTS } from '../src/config';
 import { saveKey, storedKey } from '../src/config/credentials';
-import { checkTinyfishKey, setupTinyfish } from '../src/setuptinyfish';
 import { search, searchProvider, tinyfishHits, tinyfishKey } from '../src/tools/web';
 
 /** Every key the search provider chain reads, so a key exported in the developer's shell can't change a result. */

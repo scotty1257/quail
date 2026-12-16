@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { condenseOutput } from '../checks';
+import { condenseOutput } from '../agent/checks';
 import type { TaskQuality } from './quality';
 
 /**

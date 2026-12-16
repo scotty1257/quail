@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/events';
-import { eventJson, noticeLine, toolCallJson } from '../src/headless';
+import { eventJson, noticeLine, toolCallJson } from '../src/cli/headless';
 
 describe('a notice in --output-format stream-json', () => {
   it('carries the info tone of a routine step, so a script can tell it from a problem', () => {

@@ -1,6 +1,6 @@
 import type { Config } from '../config';
-import { shellInit } from '../shellcmd';
 import type { CliArgs } from './args';
+import { shellInit } from './shellcmd';
 
 /** `quail shell-init [zsh|bash]`: print the `?? <request>` widget; the shell defaults to $SHELL's. */
 export function shellInitCommand(_config: Config, { rest }: CliArgs) {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { estimateTokens } from '../src/tokens';
+import { estimateTokens } from '../src/llm/tokens';
 import { capOutput, looksBinary } from '../src/tools/output';
 import { tempDir } from './helpers';
 

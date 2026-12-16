@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Config } from '../config';
 import { updateCalibration } from '../llm/calibration';
 import { chatStream } from '../llm/client';
-import { charsPerToken } from '../tokens';
+import { charsPerToken } from '../llm/tokens';
 import { loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
 
 /**

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Message } from 'ollama';
+import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
 import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
@@ -9,7 +10,6 @@ import { Session } from '../agent/session';
 import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { remindersTool } from '../apple';
-import { detectBuild, detectTest } from '../checks';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
@@ -38,11 +38,11 @@ import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
 
 export { projectFiles };
 
-import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { CompactedCount, Memory } from '../store/db';
+import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
 

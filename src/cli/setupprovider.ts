@@ -1,7 +1,7 @@
 import chalk from 'chalk';
-import { credentialsPath, maskKey, saveKey, storedKey } from './config/credentials';
-import { KEY_PAGES, listProviders, remoteModel } from './llm/providers';
-import { theme } from './style';
+import { credentialsPath, maskKey, saveKey, storedKey } from '../config/credentials';
+import { KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
+import { theme } from '../style';
 
 /** Read a secret from the terminal without echoing it (• per character), or from a pipe. */
 export async function readSecret(prompt: string): Promise<string> {
@@ -48,12 +48,12 @@ export async function readSecret(prompt: string): Promise<string> {
 /** Check a key with the provider before saving it. OpenRouter and NVIDIA are checked; others are saved as given. */
 export async function verifyKey(provider: string, key: string): Promise<{ ok: boolean; detail: string }> {
   if (provider === 'nvidia') {
-    const { checkNvidiaKey } = await import('./llm/nvidia');
+    const { checkNvidiaKey } = await import('../llm/nvidia');
     const r = await checkNvidiaKey(key);
     return r.ok ? { ok: true, detail: 'key accepted' } : { ok: false, detail: r.error };
   }
   if (provider !== 'openrouter') return { ok: true, detail: 'saved (not checked: no key endpoint for this provider)' };
-  const { checkOpenRouterKey, creditNote } = await import('./llm/openrouter');
+  const { checkOpenRouterKey, creditNote } = await import('../llm/openrouter');
   const r = await checkOpenRouterKey(key);
   if (!r.ok) return { ok: false, detail: r.error };
   return { ok: true, detail: `key accepted${r.label ? ` (${r.label})` : ''}${creditNote(r.remaining)}` };

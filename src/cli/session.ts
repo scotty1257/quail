@@ -1,9 +1,7 @@
 import chalk from 'chalk';
 import type { Session } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
-import { type OutputFormat, runHeadless } from '../headless';
 import { savedConversation } from '../interaction/lifecycle';
-import { offerTrust, runInteractive } from '../interactive';
 import { listModels, OllamaUnavailable } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { killAllLsp } from '../lsp';
@@ -22,6 +20,8 @@ import { createWorktree, finishWorktree, type Worktree } from '../worktree';
 import type { CliArgs } from './args';
 import { commandLineDraft } from './draft';
 import { fail } from './fail';
+import { type OutputFormat, runHeadless } from './headless';
+import { offerTrust, runInteractive } from './interactive';
 import { startMcpServers } from './mcp';
 
 /**

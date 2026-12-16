@@ -11,7 +11,7 @@ import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
-import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tooltraits';
+import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { readSmallFile } from './util/smallfile';
 import { tailText } from './util/text';
 

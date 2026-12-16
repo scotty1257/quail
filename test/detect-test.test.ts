@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectTest } from '../src/checks';
+import { detectTest } from '../src/agent/checks';
 import { tempDir } from './helpers';
 
 /** A project folder holding `files` (paths may include a folder, such as `tests/test_a.py`). */

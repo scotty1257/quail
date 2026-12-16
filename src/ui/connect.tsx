@@ -16,7 +16,7 @@ export interface KeyStore {
 }
 
 const realStore: KeyStore = {
-  verify: async (provider, key) => (await import('../setupprovider')).verifyKey(provider, key),
+  verify: async (provider, key) => (await import('../cli/setupprovider')).verifyKey(provider, key),
   save: (provider, key) => saveKey(provider, key),
 };
 

@@ -1,13 +1,13 @@
 import chalk from 'chalk';
-import { type Draft, readyMessage } from './agent/ready';
-import type { AgentEvent, Session } from './agent/session';
-import { fail } from './cli/fail';
-import { tightenPermissions } from './privatefs';
-import { shutdown, signalExitCode } from './shutdown';
-import { autoModeWarning } from './startup';
-import { takeDbRecovery } from './store/db';
-import { theme } from './style';
-import type { ToolResult } from './tools/registry';
+import { type Draft, readyMessage } from '../agent/ready';
+import type { AgentEvent, Session } from '../agent/session';
+import { tightenPermissions } from '../privatefs';
+import { shutdown, signalExitCode } from '../shutdown';
+import { autoModeWarning } from '../startup';
+import { takeDbRecovery } from '../store/db';
+import { theme } from '../style';
+import type { ToolResult } from '../tools/registry';
+import { fail } from './fail';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';

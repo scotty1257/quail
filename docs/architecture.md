@@ -8,7 +8,7 @@ measurements are in docs/performance.md.
 
 | Layer | Where | What it does |
 |---|---|---|
-| Entry points | `src/cli.tsx`, `src/cli/`, `src/interactive.tsx`, `src/headless.ts`, `src/server.ts`, `src/desktop/main.ts`, `electron/main.ts` | Parse flags, load config, pick a front end. |
+| Entry points | `src/cli.tsx`, `src/cli/`, `src/cli/interactive.tsx`, `src/cli/headless.ts`, `src/server.ts`, `src/desktop/main.ts`, `electron/main.ts` | Parse flags, load config, pick a front end. |
 | Front ends | `src/ui/` (Ink TUI), `web/` (the browser client, served by `quail web` and shown by the desktop app), `electron/` (the desktop app: windows, menus, the Dock and its engine process; docs/desktop/app.md), `macos/` (SwiftUI, through the desktop helper; replaced by the desktop app) | Show the conversation and ask the human. |
 | Front-end-neutral | `src/interaction/`, `src/desktop/` | Transcript blocks, approval answers, slash command catalogue, the desktop protocol. No Ink, React or `src/ui`. |
 | Agent | `src/agent/` | One conversation: `session.ts` runs turns; `request.ts` freezes the prefix; `turn.ts` decides retries; `approval.ts` decides what asks; `egress.ts` / `egresspolicy.ts` guard secrets; `compaction.ts`, `continuation.ts`, `subagent.ts`. |
@@ -23,11 +23,11 @@ measurements are in docs/performance.md.
 
 `test/layering.test.ts` enforces these; add a rule there when you add one here.
 
-- Only `src/interactive.tsx`, `src/cli/settings.tsx`, `src/cli/setup.ts` and `src/cli/memory.ts` import `src/ui`.
+- Only `src/cli/interactive.tsx`, `src/cli/settings.tsx`, `src/cli/setup.ts` and `src/cli/memory.ts` import `src/ui`.
   Everything else uses `src/style.ts` for colours.
 - `src/interaction/` and `src/desktop/` import no Ink, React or `src/ui`, and hold no `.tsx` (docs/web-seam.md).
 - `src/tools/classify.ts` imports no process handling, tool registry or UI.
-- `src/settings.ts` uses only `src/tools/shellwords.ts` from the tools; hooks run through `src/sandbox.ts`.
+- `src/settings.ts` uses only `src/tools/shellwords.ts` and `src/tools/traits.ts` from the tools; hooks run through `src/sandbox.ts`.
 - The agent gets paths and the date from `src/pathutil.ts` and `src/clock.ts`, not from tool modules.
 
 ## The prefix freeze

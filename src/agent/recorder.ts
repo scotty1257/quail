@@ -1,8 +1,8 @@
 import type { Message, Tool } from 'ollama';
 import type { Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
+import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { fromMetrics, record, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
-import { calibrateTokens, estimateTokens } from '../tokens';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
 import { requestHash } from '../util/hash';

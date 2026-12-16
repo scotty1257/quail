@@ -1,8 +1,8 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { charsPerToken, classify, estimateTokens } from '../llm/tokens';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
-import { charsPerToken, classify, estimateTokens } from '../tokens';
 import { normalizeText, splitsPair } from '../util/text';
 
 /**

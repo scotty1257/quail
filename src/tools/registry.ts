@@ -4,8 +4,8 @@ import type { Config } from '../config';
 import type { MapDisplay } from '../interaction/map';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
-import { registerBuiltin, registeredTool, type ToolTraits } from '../tooltraits';
 import { headText, tailText } from '../util/text';
+import { registerBuiltin, registeredTool, type ToolTraits } from './traits';
 
 export {
   type ToolTraits,
@@ -13,7 +13,7 @@ export {
   traitsFor,
   traitsOf,
   UNKNOWN_TRAITS,
-} from '../tooltraits';
+} from './traits';
 
 /**
  * safe    — read-only, local: always runs

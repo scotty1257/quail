@@ -1,9 +1,9 @@
 import chalk from 'chalk';
-import type { Config } from './config';
-import { credentialsPath, maskKey, saveKey, storedKey } from './config/credentials';
+import type { Config } from '../config';
+import { credentialsPath, maskKey, saveKey, storedKey } from '../config/credentials';
+import { theme } from '../style';
+import { searchProvider, tinyfishKeyUsable, tinyfishSearch } from '../tools/web';
 import { readSecret } from './setupprovider';
-import { theme } from './style';
-import { searchProvider, tinyfishKeyUsable, tinyfishSearch } from './tools/web';
 
 /** Where a TinyFish key is made (the dashboard's API keys page). */
 const KEY_PAGE = 'https://agent.tinyfish.ai';

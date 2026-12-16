@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { detectBuild, detectTest } from '../checks';
 import type { Config } from '../config';
 import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { scratchRoot } from '../tools/output';
 import type { ToolDef } from '../tools/registry';
+import { detectBuild, detectTest } from './checks';
 import { callTaint, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */

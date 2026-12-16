@@ -20,11 +20,11 @@ const fakeHome = await vi.hoisted(async () => {
   return home;
 });
 
+import { shellInit } from '../src/cli/shellcmd';
 import { DEFAULTS } from '../src/config';
 import { type CustomCommand, expandCommand, loadCommands } from '../src/custom/commands';
 import { installHint, serverFor } from '../src/lsp/servers';
 import { loadSettings, runShell, trustedSummary, trustProject } from '../src/settings';
-import { shellInit } from '../src/shellcmd';
 
 beforeEach(() => {
   // A fresh trusted.json for every test.

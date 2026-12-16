@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { blend, type ContentKind, calibration, updateCalibration } from './llm/calibration';
+import { blend, type ContentKind, calibration, updateCalibration } from './calibration';
 
 /**
  * Token accounting. Exact where the server can tokenize (llama-server /tokenize, cached by content hash);

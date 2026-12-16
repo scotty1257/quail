@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
-import { calibrateTokens, charsPerToken, classify, estimateTokens } from '../src/tokens';
+import { calibrateTokens, charsPerToken, classify, estimateTokens } from '../src/llm/tokens';
 
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-tok-'));
