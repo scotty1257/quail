@@ -114,7 +114,7 @@ describe('terminalShell', () => {
 });
 
 describe('terminalEnv', () => {
-  it('gives the shell a UTF-8 locale when it has none, and leaves the owner\'s alone', () => {
+  it("gives the shell a UTF-8 locale when it has none, and leaves the owner's alone", () => {
     const none = terminalEnv({ HOME: '/Users/me', PATH: '/usr/bin:/bin', SHELL: '/bin/zsh' });
     expect(none.LANG).toMatch(/UTF-8$/);
     expect(terminalEnv({ LANG: 'fr_FR.ISO8859-1' }).LANG).toBe('fr_FR.ISO8859-1');
@@ -251,6 +251,9 @@ class FakePty implements PtyProcess {
   }
 }
 
+/** What the fake manager's process-group lookup answers; undefined means `ps` could not say. */
+let groups: { foreground: number; shell: number } | undefined;
+
 function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/usr/bin' }, killAfterMs = 20) {
   const ptys: FakePty[] = [];
   const spawned: Parameters<SpawnPty>[] = [];
@@ -260,7 +263,8 @@ function fakeManager(env: Record<string, string> = { SHELL: '/bin/zsh', PATH: '/
     ptys.push(pty);
     return pty;
   };
-  const manager = new TerminalManager({ spawn: () => spawn, env: () => env, killAfterMs });
+  groups = undefined;
+  const manager = new TerminalManager({ spawn: () => spawn, env: () => env, killAfterMs, processGroups: () => groups });
   const pages = new Map<string, TerminalPort>();
   const connect = (id: string) => {
     const pair = portPair();
@@ -430,6 +434,17 @@ describe('TerminalManager', () => {
     pages.get('t1')?.close();
     expect(ptys[0].killed).toEqual(['SIGHUP']);
     expect(manager.running(1)).toBe(0);
+  });
+
+  it('is busy when a script run by the shell is in the foreground, whatever the process is named', () => {
+    const root = temp();
+    const { manager, connect } = fakeManager();
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    expect(manager.hasBusyTerminal()).toBe(false);
+    groups = { foreground: 900, shell: 100 };
+    expect(manager.hasBusyTerminal()).toBe(true);
+    groups = { foreground: 100, shell: 100 };
+    expect(manager.hasBusyTerminal()).toBe(false);
   });
 
   it('is busy only while a shell runs something in its foreground', () => {

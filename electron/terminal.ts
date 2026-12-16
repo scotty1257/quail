@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { accessSync, chmodSync, constants, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
@@ -144,6 +145,27 @@ export function terminalEnv(base: Record<string, string | undefined>): Record<st
 export function foregroundIsBusy(foreground: string, shell: string): boolean {
   if (foreground === '' || foreground === shell) return false;
   return basename(foreground).replace(/^-/, '') !== basename(shell);
+}
+
+/**
+ * The foreground process group of the tty a shell runs on, and the shell's own group, read with `ps`; undefined when
+ * either can't be read (a process that is gone, a fake pty in a test). A script run by the shell's own interpreter
+ * has the shell's name, so the name alone can't tell it from an idle prompt; only the groups can.
+ */
+export function readProcessGroups(shellPid: number): { foreground: number; shell: number } | undefined {
+  try {
+    const out = execFileSync('ps', ['-o', 'tpgid=,pgid=', '-p', String(shellPid)], {
+      encoding: 'utf8',
+      timeout: 1000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const [foreground, shell] = out.trim().split(/\s+/).map(Number);
+    return Number.isInteger(foreground) && Number.isInteger(shell) && foreground > 0 && shell > 0
+      ? { foreground, shell }
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -294,6 +316,8 @@ export class TerminalManager {
       spawn: () => SpawnPty | string;
       /** The login shell's environment, read at launch. */
       env: () => Record<string, string>;
+      /** The shell's and the tty's foreground process groups (readProcessGroups); a test may fake it. */
+      processGroups?: (shellPid: number) => { foreground: number; shell: number } | undefined;
       /** KILL_AFTER_MS, shorter in tests. */
       killAfterMs?: number;
     },
@@ -400,7 +424,7 @@ export class TerminalManager {
     for (const [id, terminal] of this.terminals) this.close(terminal.windowId, id);
   }
 
-  /** Whether any terminal's shell is running a command (its foreground process isn't the shell), for Quit's question. */
+  /** Whether any terminal's shell is running a command (its foreground process or process group isn't the shell's), for Quit's question. */
   hasBusyTerminal(): boolean {
     for (const terminal of this.terminals.values()) {
       if (terminal.exited) continue;
@@ -411,6 +435,10 @@ export class TerminalManager {
         continue;
       }
       if (foregroundIsBusy(foreground, terminal.shell)) return true;
+      // The name says idle, but a script run by the shell's own interpreter has that name too: a foreground group
+      // other than the shell's own is a running job.
+      const groups = (this.o.processGroups ?? readProcessGroups)(terminal.pty.pid);
+      if (groups && groups.foreground !== groups.shell) return true;
     }
     return false;
   }
