@@ -310,21 +310,6 @@
 }
 
 /*
- * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
- * under it. This gives it the 8px the wide sidebar leaves above the heading, and none of the wide sidebar's extra
- * margin: the drawer's header is a bar, and the logo stands centred in it.
- */
-.astryx-mobile-nav-drawer .shell-heading:has(.logo-md) {
-  align-items: center;
-  margin-block: 0;
-  padding-block: var(--spacing-2);
-}
-
-.astryx-mobile-nav-drawer .shell-heading {
-  padding-block: var(--spacing-2);
-}
-
-/*
  * The rail itself is 8px wider than Astryx draws it (56px for 48px), so the logo has room at its sides, and the icons
  * under it a little more air too.
  */
@@ -341,6 +326,20 @@
 .shell-heading:has(> :only-child) {
   margin-block: calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8) + var(--logo-sm-descent))
     calc(var(--spacing-2) - var(--logo-sm-descent));
+}
+
+/*
+ * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
+ * under it. This gives it the 8px the wide sidebar leaves above the heading, and none of the wide sidebar's extra
+ * margin: the drawer's header is a bar, and the logo stands centred in it.
+ */
+.astryx-mobile-nav-drawer .shell-heading {
+  padding-block: var(--spacing-2);
+}
+
+.astryx-mobile-nav-drawer .shell-heading:has(.logo-md) {
+  align-items: center;
+  margin-block: 0;
 }
 
 /*

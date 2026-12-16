@@ -102,7 +102,7 @@ describe('the logo', () => {
     expect(html).not.toContain(LOGO_WORD);
   });
 
-  it("stands the letter's baseline 40px down a 48px logo, so in the heading it is on the title line", () => {
+  it("puts the letter's baseline 40px down a 48px logo (the ratio the heading's margins are worked from)", () => {
     expect((48 * LOGO_BASELINE) / LOGO_HEIGHT).toBeCloseTo(40, 1);
     // The letter's tail hangs below the baseline; the topknot and the letter's top are above it.
     expect(LOGO_BASELINE).toBeLessThan(LOGO_HEIGHT);
