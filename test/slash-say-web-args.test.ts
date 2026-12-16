@@ -14,6 +14,9 @@ async function typed(line: string, session: Record<string, unknown>) {
   return notices;
 }
 
+// /say reports a missing speech engine and stops on anything but macOS, so its cases run only on the Mac.
+const onMac = process.platform === 'darwin';
+
 describe('on/off arguments of /say and /web', () => {
   const config = (speak: boolean) => {
     const c = structuredClone(DEFAULTS);
@@ -22,7 +25,7 @@ describe('on/off arguments of /say and /web', () => {
     return c;
   };
 
-  it('/say off leaves reading aloud off, and /say on leaves it on', async () => {
+  it.skipIf(!onMac)('/say off leaves reading aloud off, and /say on leaves it on', async () => {
     const off = config(false);
     await typed('/say off', { config: off });
     expect(off.voice.speak).toBe(false);
@@ -31,7 +34,7 @@ describe('on/off arguments of /say and /web', () => {
     expect(on.voice.speak).toBe(true);
   });
 
-  it('/say on and /say off set the state, bare /say toggles, other words change nothing', async () => {
+  it.skipIf(!onMac)('/say on and /say off set the state, bare /say toggles, other words change nothing', async () => {
     const c = config(false);
     await typed('/say on', { config: c });
     expect(c.voice.speak).toBe(true);
