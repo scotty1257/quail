@@ -64,7 +64,10 @@ export function cmdSay(ctx: CommandContext) {
   }
   const speech = resolveSpeech(s.config.voice);
   if (!speech.ok && process.platform !== 'darwin') return notice(speech.message, 'warn');
-  s.config.voice.speak = !s.config.voice.speak;
+  if (arg && arg !== 'on' && arg !== 'off') return notice('Usage: /say [on|off|stop]', 'warn');
+  const want = arg === 'on' ? true : arg === 'off' ? false : !s.config.voice.speak;
+  if (want === s.config.voice.speak && arg) return notice(`Reading answers aloud is already ${arg}`, 'info');
+  s.config.voice.speak = want;
   if (!s.config.voice.speak) {
     stopSpeaking();
     return notice('Stopped reading answers aloud', 'ok');
@@ -210,10 +213,8 @@ export function cmdWeb(ctx: CommandContext) {
   const s = host.session();
   const notice = host.notice;
   const order = ['off', 'auto', 'always'] as const;
-  s.grounding =
-    (arg as (typeof order)[number]) && order.includes(arg as never)
-      ? (arg as (typeof order)[number])
-      : order[(order.indexOf(s.grounding) + 1) % 3];
+  if (arg && !order.includes(arg as never)) return notice('Usage: /web [off|auto|always]', 'warn');
+  s.grounding = arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
   const provider = searchProvider(s.config);
   notice(
     `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
