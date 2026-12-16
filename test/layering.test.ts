@@ -134,8 +134,21 @@ describe('module layering', () => {
 
   it('has the agent import diagnostics formatting and API hints from the lsp and apidocs submodules', () => {
     expect(importsOf('agent/feedback.ts')).toEqual(expect.arrayContaining(['../lsp/diagnostics', '../apidocs/lookup']));
-    expect(importsOf('lsp.ts')).not.toContain('./lsp/diagnostics');
-    expect(importsOf('apidocs.ts')).not.toContain('./apidocs/lookup');
+    expect(importsOf('lsp/index.ts')).not.toContain('./diagnostics');
+    expect(importsOf('apidocs/index.ts')).not.toContain('./lookup');
+  });
+
+  /** The CLI entry point: package.json's bin and the build name cli.tsx, so it stays beside the cli/ folder. */
+  const ENTRY_POINT = 'cli.tsx';
+
+  it('has no root file in src/ that shares its name with a src/ folder', () => {
+    const entries = readdirSync(SRC, { withFileTypes: true });
+    const folders = new Set(entries.filter((e) => e.isDirectory()).map((e) => e.name));
+    const shadowing = entries
+      .filter((e) => e.isFile() && /\.tsx?$/.test(e.name) && e.name !== ENTRY_POINT)
+      .filter((e) => folders.has(e.name.replace(/\.tsx?$/, '')))
+      .map((e) => e.name);
+    expect(shadowing).toEqual([]);
   });
 
   it('keeps src/pathutil.ts below the tools', () => {

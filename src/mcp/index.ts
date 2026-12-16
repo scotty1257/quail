@@ -1,9 +1,9 @@
-import type { Config } from './config';
-import { McpClient } from './mcp/client';
-import { type PromptCommand, promptCommands } from './mcp/prompts';
-import { resourceTools } from './mcp/resources';
-import { collectMcpTools, mcpToolName } from './mcp/tools';
-import type { ToolDef } from './tools/registry';
+import type { Config } from '../config';
+import type { ToolDef } from '../tools/registry';
+import { McpClient } from './client';
+import { type PromptCommand, promptCommands } from './prompts';
+import { resourceTools } from './resources';
+import { collectMcpTools, mcpToolName } from './tools';
 
 /**
  * The session's MCP servers. Servers come from [mcp.servers] in the config; their tools join the long tail

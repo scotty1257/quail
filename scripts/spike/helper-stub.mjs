@@ -55,7 +55,7 @@ const wasm = () =>
     return { ok: type === 'program', detail: `root node ${type}` };
   });
 
-// quail resolves its own TypeScript from the install (src/lspfind.ts), so the copy must resolve it inside itself.
+// quail resolves its own TypeScript from the install (src/lsp/find.ts), so the copy must resolve it inside itself.
 const typescript = () =>
   check('typescript', async () => {
     const resolved = realpathSync(require.resolve('typescript/package.json'));

@@ -1,15 +1,15 @@
-import type { Config } from './config';
-import type { Check, CheckStatus } from './doctor/check';
-import { desktopEnvCheck } from './doctor/desktop';
-import { localChecks } from './doctor/local';
-import { mcpChecks } from './doctor/mcp';
-import { modelChecks, thinkingCheck } from './doctor/models';
-import { nvidiaCheck, openRouterCheck } from './doctor/providers';
-import { screenCheck } from './doctor/screen';
-import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
-import { skillsCheck } from './doctor/skills';
-import { cloudChecks, gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
-import { voiceCheck, voiceOutputCheck } from './doctor/voice';
+import type { Config } from '../config';
+import type { Check, CheckStatus } from './check';
+import { desktopEnvCheck } from './desktop';
+import { localChecks } from './local';
+import { mcpChecks } from './mcp';
+import { modelChecks, thinkingCheck } from './models';
+import { nvidiaCheck, openRouterCheck } from './providers';
+import { screenCheck } from './screen';
+import { configChecks, dataDirCheck, nodeCheck } from './setup';
+import { skillsCheck } from './skills';
+import { cloudChecks, gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './system';
+import { voiceCheck, voiceOutputCheck } from './voice';
 
 /**
  * `quail doctor` and /doctor: everything quail depends on, one check per line. Each group of checks is a module under

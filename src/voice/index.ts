@@ -2,10 +2,10 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Config } from './config';
-import { shutdown as quailShutdown, type Shutdown } from './shutdown';
-import { findExecutable } from './voice/dictate';
-import { speakable } from './voice/speakable';
+import type { Config } from '../config';
+import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
+import { findExecutable } from './dictate';
+import { speakable } from './speakable';
 import {
   KOKORO_VOICES,
   kokoroSpeed,
@@ -16,7 +16,7 @@ import {
   synthesize,
   warmSpeech,
   wavBytes,
-} from './voice/tts';
+} from './tts';
 
 export { speakable };
 

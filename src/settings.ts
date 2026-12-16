@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
-import { allProjectServerBinaries, realPath } from './lspfind';
+import { allProjectServerBinaries, realPath } from './lsp/find';
 import { dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';

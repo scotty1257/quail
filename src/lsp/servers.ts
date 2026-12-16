@@ -1,11 +1,11 @@
 import { extname, relative } from 'node:path';
-import { findServer, projectServerBinaries, type Runtime, runtimeEnv, SERVERS } from '../lspfind';
 import { isProjectTrusted, isServerTrusted } from '../settings';
+import { findServer, projectServerBinaries, type Runtime, runtimeEnv, SERVERS } from './find';
 
 /**
- * Which language server handles a file: the registry in lspfind.ts, the user's [lsp] overrides and the project trust
- * that decides whether a project's own binary may run. Kept out of lspfind.ts because it reads settings.ts, which
- * imports lspfind.ts.
+ * Which language server handles a file: the registry in find.ts, the user's [lsp] overrides and the project trust
+ * that decides whether a project's own binary may run. Kept out of find.ts because it reads settings.ts, which
+ * imports find.ts.
  */
 
 /** The LSP languageId for each file extension quail opens documents for. */

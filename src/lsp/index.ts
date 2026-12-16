@@ -1,5 +1,5 @@
-import { LspClient } from './lsp/client';
-import { installHint, serverFor } from './lsp/servers';
+import { LspClient } from './client';
+import { installHint, serverFor } from './servers';
 
 /**
  * A small Language Server Protocol client. One server per language per project, started on first
@@ -8,7 +8,7 @@ import { installHint, serverFor } from './lsp/servers';
  *
  * This module is the process manager: which servers run, remembering the ones that failed, and killing them all at
  * exit. The wire format is in src/lsp/protocol.ts, the session with one server in src/lsp/client.ts, choosing a
- * server in src/lsp/servers.ts (over the registry in src/lspfind.ts) and formatting in src/lsp/diagnostics.ts.
+ * server in src/lsp/servers.ts (over the registry in src/lsp/find.ts) and formatting in src/lsp/diagnostics.ts.
  */
 
 const clients = new Map<string, Promise<LspClient>>();

@@ -3,23 +3,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import chalk from 'chalk';
 import type { Message } from 'ollama';
-import type { Config, Mode } from './config';
-import { lintCount } from './eval/lint';
-import {
-  CHECKS,
-  type CheckName,
-  type CheckResult,
-  diffSnapshots,
-  isClean,
-  referenceDiff,
-  scoreDiff,
-} from './eval/quality';
-import { type HiddenCheck, nodeTest, PKG, runCheck, type Task } from './eval/task';
-import { createSession } from './modes';
-import { dataDir, dbPath } from './paths';
-import { ensurePrivateDir, writePrivateFile } from './privatefs';
-import * as store from './store/db';
-import { theme } from './style';
+import type { Config, Mode } from '../config';
+import { createSession } from '../modes';
+import { dataDir, dbPath } from '../paths';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import * as store from '../store/db';
+import { theme } from '../style';
+import { lintCount } from './lint';
+import { CHECKS, type CheckName, type CheckResult, diffSnapshots, isClean, referenceDiff, scoreDiff } from './quality';
+import { type HiddenCheck, nodeTest, PKG, runCheck, type Task } from './task';
 
 /**
  * `quail eval`: a small, fast benchmark of the things quail actually asks models to do —
@@ -27,8 +19,8 @@ import { theme } from './style';
  * Every task is checked mechanically (tests pass, DB rows exist, regex matches). The task type, the scoring of a
  * run's diff and the larger code suites live under src/eval/.
  */
-export { diffSnapshots } from './eval/quality';
-export { nodeTest, PKG, pythonTest, type Task } from './eval/task';
+export { diffSnapshots } from './quality';
+export { nodeTest, PKG, pythonTest, type Task } from './task';
 
 /** The test files of the small single-folder code tasks. */
 const FLAT_TESTS = ['*.test.js'];

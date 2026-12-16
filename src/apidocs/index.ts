@@ -1,7 +1,7 @@
-import { ApiIndex } from './apidocs/apiindex';
-import type { ApiEntry } from './apidocs/parse';
-import { docSources, parseFile } from './apidocs/sources';
-import type { Config } from './config';
+import type { Config } from '../config';
+import { ApiIndex } from './apiindex';
+import type { ApiEntry } from './parse';
+import { docSources, parseFile } from './sources';
 
 /**
  * Exact API retrieval for libraries a small model can't know by heart (the SolidWorks API's

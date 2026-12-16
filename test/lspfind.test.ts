@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LspClient } from '../src/lsp/client';
+import { findServer, quailTypeScript, runtimeEnv, SERVERS } from '../src/lsp/find';
 import { serverFor } from '../src/lsp/servers';
-import { findServer, quailTypeScript, runtimeEnv, SERVERS } from '../src/lspfind';
 
 const ts = SERVERS.find((s) => s.id === 'typescript');
 if (!ts) throw new Error('no typescript server spec');
