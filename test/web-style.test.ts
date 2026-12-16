@@ -527,9 +527,12 @@ describe('the browser stylesheet', () => {
         }
       }
       // Enter: a fade, a 4px step toward the trigger and a scale from 0.98, at --quail-enter on the quail curve.
-      expect(declaredAtTop('.astryx-tooltip', 'animation-name')).toBe('quail-pop');
-      expect(declaredAtTop('.astryx-tooltip', 'animation-duration')).toBe('var(--quail-enter)');
-      expect(declaredAtTop('.astryx-tooltip', 'animation-timing-function')).toBe('var(--quail-ease)');
+      expect(declaredAtTop('.astryx-popover', 'animation-name')).toBe('quail-pop');
+      expect(declaredAtTop('.astryx-popover', 'animation-duration')).toBe('var(--quail-enter)');
+      expect(declaredAtTop('.astryx-popover', 'animation-timing-function')).toBe('var(--quail-ease)');
+      expect(normalized(declaredAtTop('.astryx-tooltip', 'animation') ?? '')).toBe(
+        'quail-tip-wait var(--quail-tip-wait), quail-pop var(--quail-enter) var(--quail-ease) var(--quail-tip-wait) backwards',
+      );
       const keyframes = CSS.match(/@keyframes quail-pop\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
       expect(keyframes).toMatch(/opacity:\s*0/);
       expect(tokenValue('spacing-1')).toBe('0.25rem');
@@ -554,6 +557,39 @@ describe('the browser stylesheet', () => {
         'display var(--quail-exit) allow-discrete, overlay var(--quail-exit) allow-discrete, ' +
           'opacity var(--quail-exit) var(--quail-ease)',
       );
+    });
+
+    it('holds a tooltip back until the pointer has rested, so one never flashes up on the way to a click', () => {
+      // Astryx opens a tooltip 200ms after the pointer arrives, which a move-and-click outlasts; nothing in quail can
+      // pass its hook a longer delay for a Button's `tooltip`. The open layer stays hidden (unseen and unhoverable)
+      // for --quail-tip-wait more, so a press in that time closes a tip that never showed.
+      const hook = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/Tooltip/useTooltip.js'), 'utf8');
+      const astryxDelay = Number(hook.match(/\bdelay = (\d+),/)?.[1]);
+      expect(astryxDelay).toBe(200);
+      const tipWait = themeValue('quail-tip-wait') ?? '';
+      expect(tipWait).toMatch(/^\d+ms$/);
+      expect(astryxDelay + Number.parseInt(tipWait, 10)).toBeGreaterThanOrEqual(600);
+      const wait = CSS.match(/@keyframes quail-tip-wait\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+      expect(wait.match(/[\w-]+(?=\s*:)/g)).toEqual(['visibility']);
+      expect(wait).toMatch(/^\s*from,\s*to\s*\{\s*visibility:\s*hidden;?\s*\}\s*$/);
+    });
+
+    it('changes a control’s hover fill at once, so a pointer at its edge does not flicker it', () => {
+      // Astryx fades a button's or a selector's fill over --duration-fast. A pointer resting near the edge crossed in
+      // and out, starting and reversing the fade, which read as choppy. The press scale keeps its motion, and still
+      // goes at once while the control's popup is open, as Astryx has it.
+      expect(ASTRYX_CORE).toContain('transition-property:background-image,background-color,color,opacity,transform');
+      const opens = '[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"])';
+      const expected: [string, string][] = [
+        ['.astryx-button', 'opacity, transform'],
+        [`.astryx-button${opens}`, 'opacity'],
+        ['.astryx-selector', 'opacity, transform'],
+        ['.astryx-selector:has([aria-expanded="true"])', 'opacity'],
+        ['.astryx-segmented-control-item', 'none'],
+      ];
+      for (const [selector, properties] of expected)
+        expect(normalized(declaredAtTop(selector, 'transition-property') ?? ''), selector).toBe(properties);
+      expect(declared('.attachment-remove::before', 'transition')).toBeUndefined();
     });
 
     it('leaves the sidebar fold to Astryx: quail moves neither the sidebar nor its nav', () => {

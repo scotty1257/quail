@@ -188,6 +188,11 @@
   --quail-ease: cubic-bezier(0.2, 0, 0, 1);
   --quail-enter: 140ms;
   --quail-exit: 100ms;
+  /*
+   * How much longer than Astryx's 200ms a tooltip waits, open but hidden, before it shows: about 700ms of rest in
+   * all, longer than a move to a button and a click, so a tip never flashes up just before the press closes it.
+   */
+  --quail-tip-wait: 500ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
   /* Home's bird hops in five whole steps. The working bird pecks every 1.6s, dropping its head two art pixels; an

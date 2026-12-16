@@ -163,11 +163,29 @@
   box-shadow: var(--quail-popover-shadow);
 }
 
-.astryx-popover,
-.astryx-tooltip {
+.astryx-popover {
   animation-name: quail-pop;
   animation-duration: var(--quail-enter);
   animation-timing-function: var(--quail-ease);
+}
+
+/*
+ * A tooltip plays the same entrance, after a wait. Astryx opens it 200ms after the pointer arrives, and no prop
+ * reaches the hook behind a Button's `tooltip`, so a move-and-click saw the tip flash up just before the press closed
+ * it. The open layer stays hidden for --quail-tip-wait more (visibility, so it takes no hover or press either), and a
+ * press in that time closes a tip that never showed.
+ */
+.astryx-tooltip {
+  animation:
+    quail-tip-wait var(--quail-tip-wait),
+    quail-pop var(--quail-enter) var(--quail-ease) var(--quail-tip-wait) backwards;
+}
+
+@keyframes quail-tip-wait {
+  from,
+  to {
+    visibility: hidden;
+  }
 }
 
 /*
@@ -205,6 +223,34 @@
 .astryx-dropdown-menu {
   transition-duration: var(--quail-exit);
   transition-timing-function: var(--quail-ease);
+}
+
+/*
+ * A control's hover fill comes and goes at once, as a menu row's does. Astryx fades a button's, a selector's and a
+ * segment's fill over --duration-fast; a pointer resting near the edge crossed in and out, starting and reversing the
+ * fade, which read as choppy. A button keeps its press scale, which still goes at once while its popup is open.
+ */
+.astryx-button,
+.astryx-selector {
+  transition-property: opacity, transform;
+}
+
+.astryx-button[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"]),
+.astryx-selector:has([aria-expanded="true"]) {
+  transition-property: opacity;
+}
+
+.astryx-segmented-control-item {
+  transition-property: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-button,
+  .astryx-selector,
+  .astryx-button[aria-expanded="true"][aria-haspopup]:not([aria-haspopup="false"]),
+  .astryx-selector:has([aria-expanded="true"]) {
+    transition: none;
+  }
 }
 
 /*
@@ -5099,7 +5145,6 @@ button.row-title:disabled {
   content: "";
   border-radius: var(--radius-inner);
   background-color: var(--color-background-surface);
-  transition: background-color var(--duration-fast);
 }
 
 .attachment-remove:hover::before {
@@ -5542,8 +5587,7 @@ button.row-title:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .attachment-open img,
-  .sent-image img,
-  .attachment-remove::before {
+  .sent-image img {
     transition: none;
   }
 }
