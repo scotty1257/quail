@@ -94,8 +94,8 @@ export class Connection {
     string,
     { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }
   >();
-  /** Requests made before the socket was ready, sent once it is. */
-  private readonly queued: string[] = [];
+  /** Requests made before the socket was ready, sent once it is. `sessionId` is the conversation one is for, if any. */
+  private readonly queued: { text: string; sessionId?: string }[] = [];
   /**
    * requestBinary calls whose reply came and whose binary message is next, oldest first. The engine sends the reply
    * and its binary back to back on one ordered channel, so each binary message belongs to the oldest one waiting.
@@ -168,7 +168,7 @@ export class Connection {
       // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
       this.pending.set(requestId, { resolve: (r) => resolve(r as MethodResult<M>), reject });
       if (this.state === 'ready') this.socket?.send(text);
-      else this.queued.push(text);
+      else this.queued.push({ text, ...sessionOf(params) });
     });
   }
 
@@ -193,7 +193,7 @@ export class Connection {
       });
       const text = JSON.stringify({ kind: 'request', requestId, method, params });
       if (this.state === 'ready') this.socket?.send(text);
-      else this.queued.push(text);
+      else this.queued.push({ text, ...sessionOf(params) });
     });
   }
 
@@ -297,8 +297,16 @@ export class Connection {
   private ready(): void {
     this.retryMs = FIRST_RETRY_MS;
     this.setState('ready');
-    for (const text of this.queued.splice(0)) this.socket?.send(text);
-    for (const [sessionId, follower] of this.followers) {
+    const socket = this.socket;
+    // The new socket follows nothing yet, and the hub refuses a request for a conversation its client has not
+    // attached to. So what was asked of a followed conversation while offline waits for that conversation's attach
+    // to answer; the rest (an open, a list) goes now.
+    const waiting: string[] = [];
+    for (const { text, sessionId } of this.queued.splice(0)) {
+      if (sessionId !== undefined && this.followers.has(sessionId)) waiting.push(text);
+      else socket?.send(text);
+    }
+    const attaches = [...this.followers].map(([sessionId, follower]) =>
       this.request('session.attach', {
         sessionId,
         afterSeq: follower.lastSeq(),
@@ -306,8 +314,14 @@ export class Connection {
       }).then(
         (result) => follower.attached(result),
         () => this.followers.delete(sessionId),
-      );
-    }
+      ),
+    );
+    if (waiting.length === 0) return;
+    // A socket that dropped meanwhile failed these with the rest (failWaiting), so only the same, open socket sends.
+    void Promise.allSettled(attaches).then(() => {
+      if (this.socket !== socket || this.state !== 'ready') return;
+      for (const text of waiting) if (this.pending.has(requestIdOf(text))) socket?.send(text);
+    });
   }
 
   /**
@@ -385,4 +399,14 @@ function browserSocket(url: string): WebSocketLike {
   ).WebSocket(url);
   socket.binaryType = 'arraybuffer';
   return socket;
+}
+
+/** The conversation a request's params name, for holding it back until that conversation is attached again. */
+function sessionOf(params: unknown): { sessionId?: string } {
+  const id = (params as { sessionId?: unknown } | null)?.sessionId;
+  return typeof id === 'string' ? { sessionId: id } : {};
+}
+
+function requestIdOf(text: string): string {
+  return (JSON.parse(text) as { requestId: string }).requestId;
 }
