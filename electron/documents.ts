@@ -58,14 +58,28 @@ export class DocumentGrants {
   }
 }
 
-/** Reads a document as UTF-8. */
+/**
+ * Reads a document as UTF-8, and refuses a file that is not valid UTF-8 (Latin-1, Windows-1252, UTF-16): decoding it
+ * would replace every byte it can't read with U+FFFD, and saving would write that over the owner's file, accents in
+ * lines they never touched included. A BOM is kept in the text, so a save writes it back.
+ */
 export function readDocument(path: string): DocumentRead {
   try {
     const stat = statSync(path);
     if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
     if (stat.size > MAX_DOCUMENT_BYTES)
       return { ok: false, error: `${basename(path)} is too big to open (over ${MAX_DOCUMENT_BYTES >> 20} MB).` };
-    return { ok: true, text: readFileSync(path, 'utf8'), mtimeMs: stat.mtimeMs };
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+      return { ok: true, text, mtimeMs: stat.mtimeMs };
+    } catch (e) {
+      if (e instanceof TypeError)
+        return {
+          ok: false,
+          error: `${basename(path)} is not UTF-8 text, and saving it here would damage its accented characters. Open it in another editor, or convert it to UTF-8 first.`,
+        };
+      throw e;
+    }
   } catch (e) {
     return { ok: false, error: `Quail could not read ${path}: ${reason(e)}` };
   }

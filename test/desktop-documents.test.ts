@@ -81,6 +81,30 @@ describe('readDocument and saveDocument', () => {
     expect(read).toEqual({ ok: true, text: '# Hi\n', mtimeMs: statSync(file).mtimeMs });
   });
 
+  it('refuses a file that is not UTF-8 instead of turning its accents into U+FFFD, and leaves it untouched', () => {
+    const file = join(dir, 'old.md');
+    const original = Buffer.from('café, déjà vu\n', 'latin1');
+    writeFileSync(file, original);
+    expect(readDocument(file)).toMatchObject({ ok: false, error: expect.stringContaining('not UTF-8') });
+    writeFileSync(file, Buffer.from('\ufffea\u0000b', 'utf16le'));
+    expect(readDocument(file)).toMatchObject({ ok: false });
+    expect(readFileSync(file)).toEqual(Buffer.from('\ufffea\u0000b', 'utf16le'));
+  });
+
+  it('opens UTF-8 with and without a BOM and saves it back byte for byte', () => {
+    for (const bytes of [
+      Buffer.from('café ✓\n'),
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('café\n')]),
+    ]) {
+      const file = join(dir, 'u.md');
+      writeFileSync(file, bytes);
+      const read = readDocument(file);
+      if (!read.ok) throw new Error(read.error);
+      expect(saveDocument(file, read.text, read.mtimeMs, false).ok).toBe(true);
+      expect(readFileSync(file)).toEqual(bytes);
+    }
+  });
+
   it('says plainly when the file is missing, a folder or too big', () => {
     expect(readDocument(join(dir, 'gone.md'))).toMatchObject({ ok: false, error: expect.stringContaining('gone.md') });
     writeFileSync(join(dir, 'big.md'), 'x'.repeat(MAX_DOCUMENT_BYTES + 1));
