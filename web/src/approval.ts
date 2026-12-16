@@ -76,15 +76,22 @@ export function listKey(key: string, index: number, count: number): number | 'an
 }
 
 /**
+ * What sits over the page and closes on Escape: a dialog (the model picker, the image viewer), a menu (Share,
+ * Settings) or anything marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The
+ * card's own answer list is a listbox and is not here, so Escape on it still declines.
+ */
+const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
+
+/**
  * Whether Escape pressed on `target` is someone else's: a text field the owner is typing in, or anything inside an
- * element marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The card's listener
- * runs first, in the capture phase, so without this it would decline the approval before the map ever saw the key.
+ * open dialog, menu or marked element (ESCAPE_OWNERS). The card's listener runs first, in the capture phase, so
+ * without this it would decline the approval before the dialog ever saw the key.
  */
 function escapeIsTaken(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false;
   const el = target as { tagName?: string; value?: unknown; closest?: (selector: string) => unknown };
   if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && el.value) return true;
-  return typeof el.closest === 'function' && el.closest('[data-keeps-escape]') != null;
+  return typeof el.closest === 'function' && el.closest(ESCAPE_OWNERS) != null;
 }
 
 /**

@@ -209,7 +209,7 @@ describe('the approval card', () => {
     const element = (tagName: string, inside: string[] = [], value = '') => ({
       tagName,
       value,
-      closest: (selector: string) => (inside.includes(selector) ? {} : null),
+      closest: (selector: string) => (inside.some((i) => selector.includes(i)) ? {} : null),
     });
     const pressEscape = (target: unknown) =>
       approvalKey({ key: 'Escape', ctrlKey: false, metaKey: false, target }, block);
@@ -217,6 +217,13 @@ describe('the approval card', () => {
     expect(pressEscape(element('svg', ['[data-keeps-escape]']))).toBeUndefined();
     expect(pressEscape(element('path', ['[data-keeps-escape]']))).toBeUndefined();
     expect(pressEscape(element('TEXTAREA', [], 'stop'))).toBeUndefined();
+    // What is open over the page closes on Escape first: the model picker, the image viewer, the Share menu.
+    expect(pressEscape(element('INPUT', ['[role="dialog"]']))).toBeUndefined();
+    expect(pressEscape(element('BUTTON', ['dialog']))).toBeUndefined();
+    expect(pressEscape(element('DIV', ['[role="menu"]']))).toBeUndefined();
+    expect(pressEscape(element('DIV', ['[aria-modal="true"]']))).toBeUndefined();
+    // The card's own answer list is a listbox, not an owner of Escape.
+    expect(pressEscape(element('LI', ['[role="listbox"]']))).toBe('no');
     // Anywhere else, Escape declines, an empty field and the page itself included.
     expect(pressEscape(element('TEXTAREA'))).toBe('no');
     expect(pressEscape(element('BUTTON'))).toBe('no');
