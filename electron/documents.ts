@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { DocumentRead, DocumentSaved } from '../web/src/desktop';
@@ -59,6 +60,14 @@ export class DocumentGrants {
 }
 
 /**
+ * Whether every line ending in `text` is CRLF. Such a file is shown with LF (what a textarea holds anyway, so opening
+ * it is not an edit) and saved back as CRLF. A file mixing both is left as it is rather than guessed at.
+ */
+function usesCrlf(text: string): boolean {
+  return text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
+}
+
+/**
  * Reads a document as UTF-8, and refuses a file that is not valid UTF-8 (Latin-1, Windows-1252, UTF-16): decoding it
  * would replace every byte it can't read with U+FFFD, and saving would write that over the owner's file, accents in
  * lines they never touched included. A BOM is kept in the text, so a save writes it back.
@@ -71,7 +80,7 @@ export function readDocument(path: string): DocumentRead {
       return { ok: false, error: `${basename(path)} is too big to open (over ${MAX_DOCUMENT_BYTES >> 20} MB).` };
     try {
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-      return { ok: true, text, mtimeMs: stat.mtimeMs };
+      return { ok: true, text: usesCrlf(text) ? text.replaceAll('\r\n', '\n') : text, mtimeMs: stat.mtimeMs };
     } catch (e) {
       if (e instanceof TypeError)
         return {
@@ -94,18 +103,25 @@ export function readDocument(path: string): DocumentRead {
 export function saveDocument(path: string, text: string, mtimeMs: number | undefined, force: boolean): DocumentSaved {
   let target = path;
   let mode: number | undefined;
+  let crlf = false;
+  let copied = false;
   try {
     target = realpathSync(path);
     const stat = statSync(target);
     mode = stat.mode & 0o7777;
     if (!force && mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
       return { ok: false, changed: true, error: `${basename(path)} changed on disk since you opened it.` };
+    crlf = stat.size <= MAX_DOCUMENT_BYTES && usesCrlf(readFileSync(target, 'utf8'));
   } catch {
     // A file deleted since it was read is written afresh.
   }
   const temp = join(dirname(target), `.${basename(target)}.quail-${process.pid}.tmp`);
   try {
-    writeFileSync(temp, text, mode === undefined ? undefined : { mode });
+    // Copying the old file first carries its extended attributes (Finder tags and comments) to the new one; if the
+    // copy fails the save goes on without them rather than not at all.
+    if (mode !== undefined) copied = copyWithAttributes(target, temp);
+    const body = crlf ? text.replace(/\r?\n/g, '\r\n') : text;
+    writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode });
     if (mode !== undefined) chmodSync(temp, mode);
     renameSync(temp, target);
     return { ok: true, mtimeMs: statSync(target).mtimeMs };
@@ -114,6 +130,16 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
       unlinkSync(temp);
     } catch {}
     return { ok: false, error: `Quail could not save ${path}: ${reason(e)}` };
+  }
+}
+
+/** Copies `from` to `to` with its mode, times and extended attributes (`cp -p` on macOS); false when it could not. */
+function copyWithAttributes(from: string, to: string): boolean {
+  try {
+    execFileSync('/bin/cp', ['-p', from, to], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
   }
 }
 

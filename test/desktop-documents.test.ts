@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   mkdtempSync,
@@ -132,6 +133,44 @@ describe('readDocument and saveDocument', () => {
     expect(readFileSync(file, 'utf8')).toBe('two');
     expect(saveDocument(file, 'mine', mtimeMs, true)).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('mine');
+  });
+
+  it('saves a CRLF file with CRLF, and opening one shows LF so it is not marked edited', () => {
+    const file = join(dir, 'win.md');
+    writeFileSync(file, '# Title\r\n\r\nOne.\r\n');
+    const read = readDocument(file);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.text).toBe('# Title\n\nOne.\n');
+    expect(saveDocument(file, `${read.text}Two.\n`, read.mtimeMs, false).ok).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('# Title\r\n\r\nOne.\r\nTwo.\r\n');
+  });
+
+  it('keeps LF files LF and leaves a file that mixes both endings as the page sent it', () => {
+    const lf = join(dir, 'lf.md');
+    writeFileSync(lf, 'a\nb\n');
+    saveDocument(lf, 'a\nb\nc\n', undefined, true);
+    expect(readFileSync(lf, 'utf8')).toBe('a\nb\nc\n');
+    const mixed = join(dir, 'mixed.md');
+    writeFileSync(mixed, 'a\r\nb\n');
+    expect(readDocument(mixed)).toMatchObject({ text: 'a\r\nb\n' });
+    saveDocument(mixed, 'a\nb\nc\n', undefined, true);
+    expect(readFileSync(mixed, 'utf8')).toBe('a\nb\nc\n');
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps extended attributes, the mode, and goes through a symlink', () => {
+    const real = join(dir, 'tagged.md');
+    const link = join(dir, 'tagged-link.md');
+    writeFileSync(real, 'one\n');
+    chmodSync(real, 0o640);
+    symlinkSync(real, link);
+    execFileSync('xattr', ['-w', 'com.apple.metadata:_kMDItemUserTags', 'Important', real]);
+    const read = readDocument(link);
+    if (!read.ok) throw new Error(read.error);
+    expect(saveDocument(link, 'two\n', read.mtimeMs, false).ok).toBe(true);
+    expect(readFileSync(real, 'utf8')).toBe('two\n');
+    expect(execFileSync('xattr', [real], { encoding: 'utf8' })).toContain('com.apple.metadata:_kMDItemUserTags');
+    expect(statSync(real).mode & 0o777).toBe(0o640);
+    expect(realpathSync(link)).toBe(real);
   });
 
   it('writes through a symlink to the real file, leaving the link in place', () => {
