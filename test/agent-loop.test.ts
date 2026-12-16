@@ -564,3 +564,19 @@ describe('checkpoints', () => {
     expect((await cps.snapshot('before', 1))?.sha).toMatch(/^[0-9a-f]{40}$/);
   });
 });
+
+describe('saving during a long turn', () => {
+  it('saves after every tool step, so a turn cut off later keeps the work before it', async () => {
+    const { loadSessionById } = await import('../src/store/db');
+    const s = await session('code', { escalateAfter: 0 });
+    s.auto = true;
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done', delayMs: 400 }];
+    const running = collect(s.run('read a.txt', { signal: sig(), approve: yes }));
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(2));
+    // The second request is still being answered: the first step's tool result is already on disk.
+    const saved = loadSessionById(s.id);
+    expect(saved?.messages.some((m) => m.role === 'tool' && m.content.includes('hello'))).toBe(true);
+    await running;
+  });
+});

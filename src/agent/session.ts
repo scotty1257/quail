@@ -408,7 +408,10 @@ export class Session {
     this.store();
   }
 
-  /** Write the conversation to the database as it is now. Best-effort: persistence never breaks the conversation. */
+  /**
+   * Write the conversation to the database as it is now. Persistence never breaks the conversation, but a failure is
+   * kept in `saveFailure` so the agent loop can tell the user: a silent failure once lost a 95-step turn whole.
+   */
   private store() {
     try {
       const { messages, pinned, summary, compacted } = this.conversation.view.saved;
@@ -418,7 +421,25 @@ export class Session {
         this.egress.taint ?? '',
         { pinned, summary, checkpoints: this.history.saved, compacted, view3d: this.viewer3d?.saved },
       );
-    } catch {}
+      this.saveFailure = undefined;
+      this.saveFailureTold = false;
+    } catch (e) {
+      this.saveFailure = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /**
+   * Saves, and returns a notice when the save failed and the user hasn't been told since the last good save. Called
+   * after every step of a turn, so a turn cut off by a crash, a close or a stop loses at most the step it was on.
+   */
+  private saveAndReport(): AgentEvent | undefined {
+    this.save();
+    if (!this.saveFailure || this.saveFailureTold) return;
+    this.saveFailureTold = true;
+    return {
+      type: 'notice',
+      text: `quail couldn't save this conversation (${this.saveFailure}). Files it changed are on disk; it tries again after the next step.`,
+    };
   }
 
   /**
@@ -450,6 +471,10 @@ export class Session {
 
   /** Requests since the last compaction (hysteresis: it never fires again right away). */
   private sinceCompaction = Number.POSITIVE_INFINITY;
+  /** Why the last save failed, until one succeeds (see store). */
+  private saveFailure: string | undefined;
+  /** Whether the user has been told about the current save failure, so a turn says it once. */
+  private saveFailureTold = false;
 
   /**
    * Tokens of context the model can actually use: the measured effective context (`quail bench context`) or
@@ -952,6 +977,8 @@ export class Session {
         const ranTask = callsRunAgent(calls, callable);
         if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt)) === 'stop') return;
         state.endStep();
+        const unsaved = this.saveAndReport();
+        if (unsaved) yield unsaved;
         // A subagent's requests have since displaced this conversation from the server's cache.
         if (ranTask) state.lastThink = undefined;
         this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
@@ -974,7 +1001,9 @@ export class Session {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
         this.model = startModel;
       }
-      this.save();
+      // Last, so a consumer that stops reading here skips nothing else.
+      const unsaved = this.saveAndReport();
+      if (unsaved) yield unsaved;
     }
   }
 
