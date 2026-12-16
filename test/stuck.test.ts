@@ -2,6 +2,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { projectPath, StuckWatch, stuckNote } from '../src/agent/stuck';
+// The built-in tools register their traits as their modules load; these tests name them only.
+import '../src/modes';
 
 const edit = (path: string) => ({ tool: 'edit_file', ok: true, path });
 const fail = { tool: 'run_command', ok: false, kind: 'command_failed' as const, command: 'pytest' };

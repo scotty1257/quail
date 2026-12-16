@@ -12,7 +12,7 @@ import {
 } from '../sandbox';
 import { tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
-import { defineTool, truncate } from './registry';
+import { defineTool, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
@@ -229,6 +229,7 @@ export const jobsTool = defineTool({
     id: z.number().optional().describe('Job number (for output and kill)'),
   }),
   risk: 'safe',
+  traits: traitsFor({}),
   label: (a) => `${a.action}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, id }, ctx) {
     // Only this folder's jobs: another conversation's job is not this model's to read or stop (see listJobs).
@@ -289,6 +290,7 @@ export const runCommandTool = defineTool({
   }),
   // A replay has no tool context (src/ui/transcript.ts), so fall back to judging the words alone.
   risk: (a, ctx) => (classifyCommand(a.command, ctx?.cwd).safe ? 'safe' : 'exec'),
+  traits: traitsFor({ runsCommand: true }),
   alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd, { deleteRecoverable: ctx.deleteRecoverable }).danger,
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec = 120, background }, ctx) {

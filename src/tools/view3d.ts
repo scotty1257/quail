@@ -24,7 +24,7 @@ import {
 } from '../model3d/scene';
 import type { ReadPartFile, Viewer3d } from '../model3d/viewer';
 import { resolvePath } from '../pathutil';
-import { defineTool, type ToolContext, type ToolResult } from './registry';
+import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 import { displayPath, readTaintReason, secretPathReason } from './sensitive';
 
 /** The tool's name. */
@@ -436,6 +436,7 @@ export const view3dTool = defineTool({
     numbers: z.enum(['faces', 'edges', 'vertices', 'none']).optional().describe('snapshot: piece numbers to draw'),
   }),
   risk: 'safe',
+  traits: traitsFor({ underReadRules: true }),
   fixArgs: (a) => fixView3dArgs(a as Args),
   label: (a) => {
     const args = a as Args;
@@ -443,7 +444,7 @@ export const view3dTool = defineTool({
     return detail ? `${args.action} ${detail}` : args.action;
   },
   // Every action reads a file, as read_file does: open its path, the rest the part the viewer has open. Deny and ask
-  // rules match that file through READ_TOOLS (settings.ts) and ruleTarget; a secret location asks.
+  // rules match that file through its traits (underReadRules) and ruleTarget; a secret location asks.
   ruleTarget: (a, ctx) => (a.action === 'open' ? undefined : ctx.viewer3d?.path),
   alwaysAsk: (a, ctx) => {
     const path = a.action === 'open' ? (a.path ? resolvePath(ctx.cwd, a.path) : undefined) : ctx.viewer3d?.path;

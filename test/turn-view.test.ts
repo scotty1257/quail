@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { traitsFor } from '../src/tools/registry';
 import { busyDetail, clock, lastLine, noticeTone, spinnerLabel, thinkingTail, toolRisk } from '../src/ui/turn';
+// The built-in tools register their traits as their modules load; these tests name them only.
+import '../src/modes';
 
 describe('spinnerLabel', () => {
   it('names the phase', () => {
@@ -39,7 +42,7 @@ describe('thinkingTail', () => {
 describe('toolRisk', () => {
   const tools = [
     { name: 'read_file', risk: 'safe' },
-    { name: 'edit_file', risk: () => 'write' },
+    { name: 'edit_file', risk: () => 'write', traits: traitsFor({}) },
   ] as unknown as Session['tools'];
   it('uses a fixed risk as declared', () => {
     expect(toolRisk(tools, 'read_file', false)).toBe('safe');

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { buildMapDisplay } from '../../interaction/map';
-import { defineTool } from '../registry';
+import { defineTool, traitsFor } from '../registry';
 import { type Nominatim, type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
 import { fmtDistance, haversine } from './units';
@@ -231,6 +231,7 @@ export const placesTool = defineTool({
     limit: z.number().int().min(1).max(20).optional().describe('Max results (default 8)'),
   }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => `${a.what}${a.near ? ` near ${a.near}` : ''}`,
   async run({ what, near, radius_km, limit = 8 }, ctx) {
     const center = await resolvePlace(ctx.config, near, ctx.signal);

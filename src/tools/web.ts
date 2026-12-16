@@ -4,7 +4,7 @@ import type { Config } from '../config';
 import { storedKey } from '../credentials';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
-import { defineTool, type ToolResult, truncate } from './registry';
+import { defineTool, type ToolResult, traitsFor, truncate } from './registry';
 
 const UA = USER_AGENT;
 
@@ -247,6 +247,7 @@ export const webSearchTool = defineTool({
     max_results: z.number().optional().describe('Default 5'),
   }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => a.query,
   async run({ query, max_results = 5 }, ctx) {
     const hits = await search(ctx.config, query, Math.min(max_results, 10), ctx.signal);
@@ -629,6 +630,7 @@ export const fetchUrlTool = defineTool({
   description: 'Fetch a web page and return its readable text.',
   schema: z.object({ url: z.string().describe('Full http(s) URL') }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => a.url,
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {

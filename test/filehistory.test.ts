@@ -156,7 +156,7 @@ describe('a subagent’s forwarded history', () => {
     const { cwd, history } = project('fh-forward');
     const child = forwardFileHistory(history);
     await history.startTurn('delegate', 0);
-    await inBracket(history, { name: 'task', risk: 'safe' }, async () => {
+    await inBracket(history, { name: 'task', risk: 'safe', always: true }, async () => {
       // A command, then a write: the write's bracket must not take the command's change for the owner's.
       await inBracket(child, { name: 'run_command', risk: 'exec' }, () => writeFileSync(join(cwd, 'made.txt'), 'm\n'));
       await inBracket(child, { name: 'write_file', risk: 'write', path: join(cwd, 'a.txt') }, () =>
@@ -178,7 +178,7 @@ describe('a subagent’s forwarded history', () => {
     const { cwd, history } = project('fh-forward-owner');
     const child = forwardFileHistory(history);
     await history.startTurn('delegate', 0);
-    await inBracket(history, { name: 'task', risk: 'safe' }, async () => {
+    await inBracket(history, { name: 'task', risk: 'safe', always: true }, async () => {
       await inBracket(child, { name: 'run_command', risk: 'exec' }, () => writeFileSync(join(cwd, 'made.txt'), 'm\n'));
       writeFileSync(join(cwd, 'a.txt'), 'mine\n'); // the owner's editor, between two of the subagent's calls
       await inBracket(child, { name: 'read_file', risk: 'safe' }, () => {});
@@ -195,7 +195,7 @@ describe('a subagent’s forwarded history', () => {
     writeFileSync(join(cwd, 'local.cfg'), 'v1\n');
     const child = forwardFileHistory(history);
     await history.startTurn('delegate', 0);
-    await inBracket(history, { name: 'task', risk: 'safe' }, () =>
+    await inBracket(history, { name: 'task', risk: 'safe', always: true }, () =>
       inBracket(child, { name: 'write_file', risk: 'write', path: join(cwd, 'local.cfg') }, () =>
         writeFileTool.run({ path: 'local.cfg', content: 'v2\n' } as never, toolCtx(cwd) as never),
       ),

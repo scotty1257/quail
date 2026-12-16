@@ -20,7 +20,7 @@ import {
   toScreenPoint,
   typeText,
 } from '../screen';
-import { defineTool, type Risk, type ToolDef, type ToolResult } from './registry';
+import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from './registry';
 
 /** The tool's name. */
 export const SCREEN_TOOL = 'screen';
@@ -479,7 +479,7 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
       dy: z.number().int().optional().describe('Lines to scroll, positive is down'),
     }),
     risk: screenRisk,
-    desktopInput: true,
+    traits: traitsFor({ desktopInput: true, planMode: 'hidden' }),
     readTaint: screenReadTaint,
     alwaysAsk: (a) => commandAppReason(a as Args, state),
     // A look after an action is how the model checks it: what it reads changes whenever an action succeeds.

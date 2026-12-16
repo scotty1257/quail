@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { defineTool } from './tools/registry';
+import { defineTool, traitsFor } from './tools/registry';
 
 const run = promisify(execFile);
 
@@ -138,6 +138,7 @@ export const remindersTool = defineTool({
     when: z.string().optional().describe('YYYY-MM-DD HH:MM, local time'),
   }),
   risk: (a) => (a.action === 'list' ? 'safe' : 'write'),
+  traits: traitsFor({ planMode: 'hidden' }),
   label: (a) => (a.action === 'add' ? `${a.title ?? ''}${a.when ? ` @ ${a.when}` : ''}` : 'list'),
   async run({ action, title, when }) {
     if (process.platform !== 'darwin') return { output: 'Reminders are only available on macOS.', isError: true };

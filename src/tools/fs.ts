@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { notFoundHint } from './nearfiles';
-import { defineTool, truncate } from './registry';
+import { defineTool, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -115,6 +115,7 @@ export const readFileTool = defineTool({
     limit: z.number().optional().describe('Max lines to read (default 400)'),
   }),
   risk: 'safe',
+  traits: traitsFor({ showsPath: 'read', underReadRules: true, labelPath: true }),
   outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
   fixArgs: splitLineSuffix,
   label: (a) => rel(a.path),
@@ -177,6 +178,7 @@ export const listDirTool = defineTool({
     depth: z.number().optional().describe('Recursion depth (default 2)'),
   }),
   risk: 'safe',
+  traits: traitsFor({ showsPath: 'listed', pathIs: 'folder', underReadRules: true }),
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
   alwaysAsk: (a, ctx) => {
     const root = resolvePath(ctx.cwd, a.path ?? '.');
@@ -252,6 +254,7 @@ export const grepTool = defineTool({
   }),
   outputHint: 'narrow the pattern, or restrict it with path or glob — or read the saved file.',
   risk: 'safe',
+  traits: traitsFor({ showsPath: 'searched', pathIs: 'folder', underReadRules: true, listsMatches: true }),
   label: (a) => `"${a.pattern}"${a.path ? ` in ${rel(a.path)}` : ''}`,
   // A glob like "**" reaches hidden folders, so searching a folder that holds ~/.ssh asks too.
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),

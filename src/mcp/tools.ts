@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CALL_TOOL, TOOL_SEARCH } from '../tools/meta';
-import { defineTool, type Risk, type ToolDef } from '../tools/registry';
+import { defineExternalTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../tools/registry';
 import type { McpClient } from './client';
 
 /** The resource tools (src/mcp/resources.ts), named here so the collector below can keep their names free. */
@@ -85,20 +85,20 @@ function parametersUnreadable(input: unknown): boolean {
 /**
  * A server's tools as quail tools in the long tail (`tier: 'extra'`). They ask before running unless the server is
  * trusted or marks the tool read-only (and not also destructive: contradicting hints from an untrusted server fail
- * closed), and every one counts as sending data out (`sendsOut`) for the egress guard.
+ * closed), and every one counts as sending data out (ToolTraits.sendsOut) for the egress guard.
  */
 export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
   return client.tools.map((t) => {
     const readOnly = t.annotations?.readOnlyHint && !t.annotations.destructiveHint;
     const risk: Risk = trust || readOnly ? 'safe' : 'exec';
-    return defineTool({
+    return defineExternalTool({
       name: mcpToolName(client.name, t.name),
       description: `${(t.description ?? t.annotations?.title ?? t.name).split('\n')[0].slice(0, 300)} (MCP: ${client.name})`,
       schema: schemaFor(t.inputSchema),
       risk,
-      // Even a read-only or trusted MCP tool sends its arguments to the server, which may be remote or go online.
-      sendsOut: true,
-      readsFiles: readsFiles(client.name, t.name),
+      // The strictest traits: quail can't see what an MCP tool does. Even a read-only or trusted one sends its
+      // arguments to the server, which may be remote or go online; one that looks like a file server taints every call.
+      traits: { ...UNKNOWN_TRAITS, readsUnchecked: readsFiles(client.name, t.name) },
       tier: 'extra',
       label: (a) => {
         const first = Object.values(a as Record<string, unknown>).find(

@@ -33,7 +33,7 @@ import { realTempDir, stubHome, toolCtx } from './helpers';
  * egress guard, permission rules, plan mode, the transcript's risk colour, the plan and edit checks). The answers were
  * captured on main before the facts moved from name-keyed tables onto ToolDef.traits
  * (test/fixtures/tool-treatment.json); the refactor must give the same answers for every built-in tool, except where
- * two tables disagreed and the stricter answer was kept (INTENDED below). Set WRITE_TOOL_FIXTURES=1 to regenerate.
+ * two tables disagreed and the stricter answer was kept (`intended` below). Set WRITE_TOOL_FIXTURES=1 to regenerate.
  */
 
 const FIXTURES = join(__dirname, 'fixtures');
@@ -119,7 +119,8 @@ const rules = (r: Partial<Rules>): Rules => ({ allow: [], deny: [], ask: [], ...
 
 /**
  * The approval for one call across every combination of risk, arguments, rules, auto mode, taint, offline sandbox and
- * recovery, as one line: `r` runs, `a<n>` asks with reason n, `d<n>` is denied with reason n (n indexes `reasons`).
+ * recovery, as one line: the risk's first letter, then `r` runs, `a<n>` asks with reason n, `d<n>` is denied with
+ * reason n (n indexes `reasons`), `x` throws.
  */
 function approvals(t: ToolDef, reasons: string[]): string {
   const out: string[] = [];
@@ -164,8 +165,8 @@ function approvals(t: ToolDef, reasons: string[]): string {
                     recovered,
                   });
                   out.push(`${risk[0]}${code(a)}`);
-                } catch (e) {
-                  out.push(`throws ${(e as Error).message}`);
+                } catch {
+                  out.push(`${risk[0]}x`);
                 }
               }
   return out.join(' ');
@@ -213,11 +214,39 @@ function treatment(t: ToolDef, reasons: string[]) {
   };
 }
 
+const RULE_SETS = ['none', 'denyTool', 'allowTool', 'askTool', 'denyReadAll', 'denySecrets'];
+const ARG_SETS = ['none', 'path', 'secretsDir', 'command'];
+/** Approval answers per rule set and argument set: auto × taint × offline × recovered. */
+const PER_BLOCK = 16;
+
 /**
- * Answers that changed on purpose: two tables disagreed, and the refactor kept the stricter one. Each entry names the
- * tool, the fact, and the new answer.
+ * Answers that changed on purpose: two tables disagreed, and the refactor kept the stricter one.
+ *
+ * - code_nav without a path searches the whole project. The permission rules treated it so (a rule covering the
+ *   project covers it), but the egress guard read nothing into it; now the guard judges the project as grep's does.
+ * - edit_file shows the model what was in the file (its egress verb is "edited"), but read_file's deny and ask rules
+ *   didn't cover it as they cover every other tool that shows a file; now they do, so `read_file(**)` denies it.
+ * - The transcript coloured a line of a tool the session lacks as network only for web_search and fetch_url; it now
+ *   reads the built-in tool's own risk, so the location tools (network too) are coloured network as well.
  */
-const INTENDED: Record<string, Record<string, unknown>> = {};
+function intended(expected: { reasons: string[]; builtins: Record<string, Record<string, unknown>> }) {
+  const searched = 'read . (a folder that holds secrets)';
+  Object.assign(expected.builtins.code_nav, { taintNoPath: searched, absentNoPath: searched });
+  for (const name of ['location', 'places', 'route', 'weather'])
+    Object.assign(expected.builtins[name], { riskShownAbsentRunning: 'network', riskShownAbsentDone: 'network' });
+  const edit = expected.builtins.edit_file;
+  edit.readRuleFile = true;
+  const codes = String(edit.approvals).split(' ');
+  const denied = expected.reasons.indexOf('a deny rule in your permissions');
+  const risks = codes.length / (ARG_SETS.length * RULE_SETS.length * PER_BLOCK);
+  for (let r = 0; r < risks; r++)
+    for (const args of ['path', 'secretsDir']) {
+      const block =
+        (r * ARG_SETS.length + ARG_SETS.indexOf(args)) * RULE_SETS.length + RULE_SETS.indexOf('denyReadAll');
+      for (let i = block * PER_BLOCK; i < (block + 1) * PER_BLOCK; i++) codes[i] = `${codes[i][0]}d${denied}`;
+    }
+  edit.approvals = codes.join(' ');
+}
 
 describe('tool treatment', () => {
   it('is the same for every built-in tool as on main', () => {
@@ -237,19 +266,21 @@ describe('tool treatment', () => {
       return;
     }
     const expected = JSON.parse(readFileSync(TREATMENT, 'utf8'));
-    for (const [name, facts] of Object.entries(INTENDED)) Object.assign(expected.builtins[name], facts);
+    intended(expected);
     expect(Object.keys(actual.builtins)).toEqual(Object.keys(expected.builtins));
     for (const name of Object.keys(expected.builtins))
       expect(actual.builtins[name], name).toEqual(expected.builtins[name]);
-  });
+    // About 40,000 approval decisions, each resolving real paths: slow when the whole suite runs at once.
+  }, 120_000);
 
   it('sends the model the same tool schemas, byte for byte, as main', () => {
-    const json = JSON.stringify(builtinTools().map(toOllamaTool), null, 1);
+    // Each tool's JSON as the exact string the model is sent; kept as strings so formatting the fixture can't touch it.
+    const sent = builtinTools().map((t) => JSON.stringify(toOllamaTool(t)));
     if (writing) {
-      writeFileSync(SCHEMAS, `${json}\n`);
+      writeFileSync(SCHEMAS, `${JSON.stringify(sent, null, 1)}\n`);
       return;
     }
     expect(existsSync(SCHEMAS)).toBe(true);
-    expect(`${json}\n`).toBe(readFileSync(SCHEMAS, 'utf8'));
+    expect(sent).toEqual(JSON.parse(readFileSync(SCHEMAS, 'utf8')));
   });
 });

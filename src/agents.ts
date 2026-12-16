@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { agentsDir } from './paths';
 import { trustedAgentFiles } from './settings';
-import { defineTool, type ToolDef } from './tools/registry';
+import { defineTool, type ToolDef, traitsFor } from './tools/registry';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -153,6 +153,7 @@ export function taskTool(agents: AgentDef[], worker?: { model: string; main: str
         .describe(`Which agent (default explore): ${names.join(', ')}`),
     }),
     risk: 'safe',
+    traits: traitsFor({ measured: 'always', runsAgent: true }),
     label: (a) => `${a.agent ?? 'explore'}: ${a.task.replace(/\s+/g, ' ').slice(0, 80)}`,
     async run({ task, agent = 'explore' }, ctx) {
       if (!ctx.spawnAgent) return { output: 'Subagents are not available here.', isError: true };

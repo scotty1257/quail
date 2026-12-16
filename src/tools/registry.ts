@@ -4,7 +4,16 @@ import type { Config } from '../config';
 import type { MapDisplay } from '../interaction/map';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
+import { registerBuiltin, registeredTool, type ToolTraits } from '../tooltraits';
 import { headText, tailText } from '../util/text';
+
+export {
+  type ToolTraits,
+  traitsByName,
+  traitsFor,
+  traitsOf,
+  UNKNOWN_TRAITS,
+} from '../tooltraits';
 
 /**
  * safe    — read-only, local: always runs
@@ -101,11 +110,21 @@ export interface ToolResult {
   map?: MapDisplay;
 }
 
+/**
+ * The built-in tool of this name, when one has been defined; undefined for an MCP tool or an unknown name. Code that
+ * has only a name to go on (permission rules, a stored transcript, the transcript's colours) reads traits through it.
+ */
+export function builtinTool(name: string): ToolDef | undefined {
+  return registeredTool(name) as ToolDef | undefined;
+}
+
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   name: string;
   description: string;
   schema: S;
   risk: Risk | ((args: z.infer<S>, ctx: ToolContext) => Risk);
+  /** What kind of tool it is (see ToolTraits). Undefined means UNKNOWN_TRAITS: an MCP tool's or a test's. */
+  traits?: ToolTraits;
   /**
    * Repairs arguments a model commonly gets wrong in a known way, before any permission check sees them. Pure: no I/O.
    */
@@ -114,18 +133,6 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   label?: (args: z.infer<S>) => string;
   /** Something to show before asking for approval (a diff, the command…). */
   preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
-  /**
-   * The tool can send data off this machine although its risk isn't 'network' (an MCP tool: a remote server, or a
-   * local one quail can't see into). The egress guard (src/agent/egress.ts) asks about it once a secret was read.
-   */
-  sendsOut?: boolean;
-  /**
-   * The tool's exec calls act on the desktop (clicks, keys) rather than run code, so the sandbox's limits don't apply:
-   * an unsandboxable project folder and a missing offline sandbox after a taint don't make them ask in auto mode.
-   */
-  desktopInput?: boolean;
-  /** The tool reads files quail can't check (an MCP file server): the egress guard counts every call as a taint. */
-  readsFiles?: boolean;
   /**
    * What this call reads that must not leave the machine, for the egress guard (a phrase after "this conversation",
    * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill). The arguments
@@ -153,7 +160,18 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   tier?: 'core' | 'extra';
 }
 
+/**
+ * A tool quail defines itself. One that declares traits is registered by name (see builtinTool), so code holding only
+ * a name reads the same traits; the first definition of a name keeps it.
+ */
 export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
+  const tool = def as unknown as ToolDef;
+  registerBuiltin(tool);
+  return tool;
+}
+
+/** A tool from outside quail (an MCP server's): never registered, so its name can't borrow a built-in's traits. */
+export function defineExternalTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
   return def as unknown as ToolDef;
 }
 

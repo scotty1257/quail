@@ -43,6 +43,7 @@ import {
   type ToolDef,
   type ToolResult,
   toOllamaTool,
+  traitsOf,
 } from '../tools/registry';
 import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
@@ -103,7 +104,6 @@ import {
   declinedResult,
   INTERRUPTED_BEFORE_RUN,
   runWithProgress,
-  WRITE_TOOLS,
 } from './toolcall';
 import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
@@ -727,17 +727,13 @@ export class Session {
     };
   }
 
-  /** Tools the model may call right now (plan mode hides the ones that change things). */
+  /**
+   * Tools the model may call right now: plan mode hides the ones that change things, and shows exit_plan, which is
+   * hidden everywhere else (ToolTraits.planMode; a tool without traits is hidden there).
+   */
   visibleTools(): ToolDef[] {
-    if (this.planMode)
-      return this.tools.filter(
-        (t) =>
-          t.name === 'exit_plan' ||
-          t.name === 'run_command' ||
-          t.name === 'task' ||
-          (typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network') && t.name !== 'plan'),
-      );
-    return this.tools.filter((t) => t.name !== 'exit_plan');
+    if (this.planMode) return this.tools.filter((t) => traitsOf(t).planMode !== 'hidden');
+    return this.tools.filter((t) => traitsOf(t).planMode !== 'only');
   }
 
   /** Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. */
@@ -968,7 +964,8 @@ export class Session {
           continue;
         }
 
-        const ranTask = calls.some((c) => c.function.name === 'task');
+        const callable = this.callable();
+        const ranTask = calls.some((c) => traitsOf(callable.get(c.function.name)).runsAgent);
         if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt)) === 'stop') return;
         state.endStep();
         // A subagent's requests have since displaced this conversation from the server's cache.
@@ -1694,8 +1691,9 @@ export class Session {
 
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
-    const path = WRITE_TOOLS.has(name) && typeof args.path === 'string' ? targetPath(this.cwd, args.path) : undefined;
-    const endCall = await this.history.begin({ name, risk, path });
+    const traits = traitsOf(tool);
+    const path = traits.writesPath && typeof args.path === 'string' ? targetPath(this.cwd, args.path) : undefined;
+    const endCall = await this.history.begin({ name, risk, path, always: traits.measured === 'always' });
     let started = 0;
     let result: ToolResult;
     let outcome: ReturnType<typeof answer.outcome>;
@@ -1704,7 +1702,7 @@ export class Session {
       yield answer.start();
       started = Date.now();
       const ctx: ToolContext = {
-        ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
+        ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask, tool)),
         // Commands that ran without a human looking at them are sandboxed.
         sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
         // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
@@ -1723,8 +1721,8 @@ export class Session {
         stopAfter = r.stop;
       }
       this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
-      if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
-      if (!result.isError) this.egress.wrote(name, args, this.cwd);
+      if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd, tool));
+      if (!result.isError) this.egress.wrote(name, args, this.cwd, tool);
       state.repeats.ran(
         name,
         admitted.args,
@@ -1735,7 +1733,7 @@ export class Session {
       );
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
-      if (WRITE_TOOLS.has(name) && !result.isError) {
+      if (traits.writesPath && !result.isError) {
         this.turn.edited = true;
         state.edited = true;
         // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
@@ -1802,7 +1800,7 @@ export class Session {
     answer.answer(editedNote + result.output, result.images, result.map);
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
-    if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
+    if (traits.touchesPlan && !result.isError) yield { type: 'plan', steps: this.plan };
     if (opts.signal.aborted || stopAfter) return 'stop';
     if (result.isError) this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
   }

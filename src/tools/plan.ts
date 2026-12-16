@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, type PlanStep } from './registry';
+import { defineTool, type PlanStep, traitsFor } from './registry';
 
 const mark: Record<PlanStep['status'], string> = { pending: '[ ]', in_progress: '[>]', done: '[x]' };
 
@@ -73,6 +73,7 @@ export const planTool = defineTool({
     done: z.number().optional().describe('Step number you just finished'),
   }),
   risk: 'safe',
+  traits: traitsFor({ touchesPlan: true, planMode: 'hidden' }),
   label: (a) =>
     a.steps
       ? `${a.steps.length} steps`
@@ -125,6 +126,7 @@ export const exitPlanTool = defineTool({
     plan: z.string().describe('The plan as Markdown: a one-line goal, then numbered steps naming the files to change'),
   }),
   risk: 'safe',
+  traits: traitsFor({ touchesPlan: true, planMode: 'only' }),
   label: () => 'present plan',
   async run({ plan }) {
     return { output: plan, summary: 'plan' };

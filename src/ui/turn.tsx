@@ -5,7 +5,7 @@ import { shellRunMessages } from '../attachments';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
-import type { PlanStep, Risk } from '../tools/registry';
+import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { truncateEnd } from './graphemes';
@@ -46,14 +46,16 @@ export interface PendingApproval {
 
 /**
  * A tool's risk colour for a transcript line whose event carries no risk (a call stopped before its risk was known, a
- * check, web grounding). A tool whose risk depends on its arguments (a function) is shown as exec while it runs and as
- * safe once done, except run_command, which stays exec; the web tools are network.
+ * check, web grounding). The session's tool, or else the built-in of that name (the web tools are network even where
+ * the session lacks them). A tool whose risk depends on its arguments (a function) is shown as exec while it runs and
+ * as safe once done, except a tool that runs commands, which stays exec.
  */
 export function toolRisk(tools: Session['tools'], name: string, finished: boolean): Risk {
   const tool = tools.find((t) => t.name === name);
   if (typeof tool?.risk === 'string') return tool.risk as Risk;
-  if (name === 'web_search' || name === 'fetch_url') return 'network';
-  return finished && name !== 'run_command' ? 'safe' : 'exec';
+  const builtin = builtinTool(name);
+  if (!tool && typeof builtin?.risk === 'string' && builtin.risk === 'network') return 'network';
+  return finished && !traitsOf(tool ?? builtin).runsCommand ? 'safe' : 'exec';
 }
 
 /** The last non-empty line of a command's output so far, without colour codes: its live progress line. */

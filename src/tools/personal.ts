@@ -6,7 +6,7 @@ import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
-import { defineTool } from './registry';
+import { defineTool, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -28,6 +28,7 @@ export const nowTool = defineTool({
   description: 'Get the current local date and time.',
   schema: z.object({}),
   risk: 'safe',
+  traits: traitsFor({}),
   async run() {
     return nowString();
   },
@@ -44,6 +45,7 @@ export const memoryTool = defineTool({
     id: z.number().optional().describe('Memory id for delete'),
   }),
   risk: 'safe',
+  traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('memory', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, id }, ctx) {
@@ -89,6 +91,7 @@ export const notesTool = defineTool({
     id: z.number().optional(),
   }),
   risk: 'safe',
+  traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
   async run({ action, text, id }) {
@@ -121,6 +124,7 @@ export const todosTool = defineTool({
     id: z.number().optional(),
   }),
   risk: 'safe',
+  traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, due, id }) {

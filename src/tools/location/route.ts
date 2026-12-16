@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { buildMapDisplay } from '../../interaction/map';
-import { defineTool } from '../registry';
+import { defineTool, traitsFor } from '../registry';
 import { resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
 import { fmtDistance, fmtDuration } from './units';
@@ -89,6 +89,7 @@ export const routeTool = defineTool({
     steps: z.boolean().optional().describe('Include turn-by-turn directions (default true)'),
   }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => `${a.from || 'here'} → ${a.to}${a.mode && a.mode !== 'car' ? ` (${a.mode})` : ''}`,
   async run({ to, from, mode = 'car', steps = true }, ctx) {
     const [a, b] = await Promise.all([

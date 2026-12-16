@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EgressGuard } from '../src/agent/egress';
 import { realTempDir } from './helpers';
+// The built-in tools register their traits as their modules load; these tests name them only.
+import '../src/modes';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();

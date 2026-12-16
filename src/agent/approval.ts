@@ -1,6 +1,6 @@
 import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { decide, type Rules } from '../settings';
-import type { Risk, ToolContext, ToolDef } from '../tools/registry';
+import { type Risk, type ToolContext, type ToolDef, traitsOf } from '../tools/registry';
 import { displayPath } from '../tools/sensitive';
 import { egressReason, sendsOut } from './egress';
 
@@ -61,7 +61,7 @@ export function approvalFor(
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.
-  const runsCode = risk === 'exec' && !t.desktopInput;
+  const runsCode = risk === 'exec' && !traitsOf(t).desktopInput;
   if (s.egress && (sendsOut(t, args, risk, s.egressExempt) || (runsCode && s.egressOffline === false)))
     return { ask: true, reason: egressReason(s.egress) };
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };

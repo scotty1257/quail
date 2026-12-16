@@ -1,9 +1,8 @@
 import { shortModel } from '../agents';
-import { type ToolResult, truncate } from '../tools/registry';
+import { type ToolResult, traitsOf, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';
 import type { Session } from './session';
-import { WRITE_TOOLS } from './toolcall';
 
 /**
  * Run a subagent to completion and turn what it found into the task tool's result. The child's progress is shown as
@@ -41,7 +40,7 @@ export async function runSubagent(
     if (ev.type === 'tool_end') {
       calls++;
       if (ev.result.isError) errors++;
-      if (WRITE_TOOLS.has(ev.name) && !ev.result.isError) edited = true;
+      if (writesFile(child, ev.name) && !ev.result.isError) edited = true;
     }
   }
   const last = [...child.conversation.view.messages]
@@ -60,4 +59,9 @@ export async function runSubagent(
     display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
     ...(edited && { edited: true }),
   };
+}
+
+/** Whether the subagent's tool of this name writes the file at its path (ToolTraits.writesPath). */
+function writesFile(child: Session, name: string): boolean {
+  return !!traitsOf(child.tools.find((t) => t.name === name)).writesPath;
 }

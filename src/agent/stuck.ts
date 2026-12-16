@@ -1,7 +1,7 @@
 import { isAbsolute, relative } from 'node:path';
 import { resolvePath } from '../pathutil';
+import { traitsByName } from '../tools/registry';
 import type { FailureKind } from './failures';
-import { WRITE_TOOLS } from './toolcall';
 
 /**
  * The stuck nudge (checks.stuckNudge, off by default): notice a model that keeps editing one file and rerunning tests
@@ -44,7 +44,7 @@ export class StuckWatch {
 
   /** Observe a finished call. Returns the files to name when this call is the one the nudge goes on. */
   observe(call: WatchedCall): string[] | undefined {
-    if (WRITE_TOOLS.has(call.tool)) {
+    if (traitsByName(call.tool).writesPath) {
       if (call.ok && call.path) this.sinceRun.add(call.path);
       return;
     }

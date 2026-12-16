@@ -10,7 +10,7 @@ import { resolvePath } from '../pathutil';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
 import { blockedFiles, rel, secretPathReason } from './fs';
-import { defineTool, type ToolContext, truncate } from './registry';
+import { defineTool, type ToolContext, traitsFor, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {
   try {
@@ -181,6 +181,7 @@ export const codeNavTool = defineTool({
     line: z.number().int().optional().describe('1-based line where the symbol appears, if known'),
   }),
   risk: 'safe',
+  traits: traitsFor({ showsPath: 'read', pathIs: 'file-or-project', underReadRules: true, listsMatches: true }),
   label: (a) => `${a.action} ${a.symbol ?? ''}${a.path ? ` in ${rel(a.path)}` : ''}`.trim(),
   // outline and the symbol lookups read the file itself, so a secret one asks as read_file does.
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
@@ -332,6 +333,7 @@ export const apiDocsTool = defineTool({
     limit: z.number().int().optional().describe('Max results (default 5)'),
   }),
   risk: 'safe',
+  traits: traitsFor({}),
   label: (a) => a.query,
   async run(a, ctx) {
     const idx = apiIndex(ctx.config, ctx.cwd);

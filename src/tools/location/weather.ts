@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool } from '../registry';
+import { defineTool, traitsFor } from '../registry';
 import { type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
 import { imperial } from './units';
@@ -95,6 +95,7 @@ export const weatherTool = defineTool({
     days: z.number().int().min(1).max(7).optional().describe('Days of forecast (default 3)'),
   }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => `${a.place || 'here'}${a.days ? ` · ${a.days} days` : ''}`,
   async run({ place, days = 3 }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);

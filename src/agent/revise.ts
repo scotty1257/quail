@@ -1,8 +1,9 @@
 import type { Message } from 'ollama';
 import { namedPaths, splitInput, stripContext } from '../attachments';
+import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
 import { type StoredMessage, unwrapCall } from './request';
-import { WRITE_TOOLS, wasDeclined } from './toolcall';
+import { wasDeclined } from './toolcall';
 
 /**
  * Changing a conversation after the fact: running the last message again (/retry), sending an earlier message with new
@@ -226,12 +227,12 @@ export function cutIsClean(messages: readonly Message[], index: number): boolean
   return owed === 0;
 }
 
-/** Whether any of these messages called a tool `names` holds; `call_tool(name, …)` counts as the tool it stands for. */
-function called(messages: readonly Message[], names: Set<string>): boolean {
+/** Whether any of these messages called a tool `matches` accepts; `call_tool(name, …)` counts as the tool it stands for. */
+function called(messages: readonly Message[], matches: (name: string) => boolean): boolean {
   return messages.some(
     (m) =>
       m.role === 'assistant' &&
-      (m.tool_calls ?? []).some((c) => names.has(unwrapCall(c.function.name, c.function.arguments).name)),
+      (m.tool_calls ?? []).some((c) => matches(unwrapCall(c.function.name, c.function.arguments).name)),
   );
 }
 
@@ -245,18 +246,19 @@ export function calledWriteTool(messages: readonly Message[]): boolean {
   return messages.some((m, at) => {
     if (m.role !== 'assistant') return false;
     return (m.tool_calls ?? []).some((call, k) => {
-      if (!WRITE_TOOLS.has(unwrapCall(call.function.name, call.function.arguments).name)) return false;
+      if (!traitsByName(unwrapCall(call.function.name, call.function.arguments).name).writesPath) return false;
       const result = messages[at + 1 + k];
       return result?.role !== 'tool' || !wasDeclined(result.content);
     });
   });
 }
 
-const PLAN_TOOLS = new Set(['plan', 'exit_plan']);
-
-/** Whether any of these messages wrote or ticked the plan (the plan tool, or a plan approved out of plan mode). */
+/**
+ * Whether any of these messages wrote or ticked the plan (the plan tool, or a plan approved out of plan mode): a call
+ * of a tool whose traits say it touches the plan.
+ */
 export function touchedPlan(messages: readonly Message[]): boolean {
-  return called(messages, PLAN_TOOLS);
+  return called(messages, (name) => traitsByName(name).touchesPlan);
 }
 
 /** The title a conversation gets from its first message: what the owner typed, on one line, cut to 70 characters. */

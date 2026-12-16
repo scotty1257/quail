@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, type ToolDef, toOllamaTool } from './registry';
+import { defineTool, type ToolDef, toOllamaTool, traitsFor } from './registry';
 
 /**
  * The long tail of tools, reached without changing the declared tool list (which is part of the cached prefix):
@@ -22,6 +22,7 @@ function toolSearchTool(extras: ToolDef[]): ToolDef {
     description: `Show the parameters of extra tools you can run with call_tool. Extra tools: ${extras.map((t) => t.name).join(', ')}. Empty query = all of them.`,
     schema: z.object({ query: z.string().default('').describe('Words describing what you need, or a tool name') }),
     risk: 'safe',
+    traits: traitsFor({}),
     label: (a) => a.query || 'all',
     run: async ({ query }) => {
       const words = query.toLowerCase().split(/\W+/).filter(Boolean);
@@ -55,6 +56,7 @@ function callToolTool(extras: ToolDef[]): ToolDef {
       arguments: z.record(z.string(), z.unknown()).default({}).describe('Its arguments, as an object'),
     }),
     risk: 'safe', // never runs itself: the session unwraps it into the real tool's call
+    traits: traitsFor({}),
     run: async () => ({ output: 'call_tool must be unwrapped by the session', isError: true }),
   });
 }

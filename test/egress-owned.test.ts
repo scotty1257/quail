@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callTaint, EgressGuard, type TaintContext } from '../src/agent/egress';
 import { realTempDir, stubHome } from './helpers';
+// The built-in tools register their traits as their modules load; these tests name them only.
+import '../src/modes';
 
 /**
  * Files the conversation wrote itself (`cat > /tmp/debug.mjs <<EOF` on the same line, or write_file) don't count as

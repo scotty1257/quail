@@ -6,9 +6,11 @@ import { approvalFor } from '../src/agent/approval';
 import { callTaint, EgressGuard, sendsOut, type TaintContext, userTaint } from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
 import { mcpToolDefs, readsFiles } from '../src/mcp/tools';
+// The built-in tools register their traits as their modules load; these tests call them by name only.
+import '../src/modes';
 import { commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
-import { defineTool, type ToolDef } from '../src/tools/registry';
+import { builtinTool, defineTool, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
 let home: string;
@@ -85,7 +87,7 @@ describe('callTaint: what a call read that should not leave the machine', () => 
     expect(taintOf('read_file', { path: 'src/a.ts' })).toBeUndefined();
     expect(taintOf('grep', { pattern: 'a' })).toBeUndefined();
     expect(taintOf('list_dir', {})).toBeUndefined();
-    expect(taintOf('write_file', { path: '../x', content: '' }, { tool: {} })).toBeUndefined();
+    expect(taintOf('write_file', { path: '../x', content: '' }, { tool: builtinTool('write_file') })).toBeUndefined();
   });
 
   it("only this session's scratch folder is exempt, not another session's", () => {
@@ -144,7 +146,7 @@ describe('callTaint: what a call read that should not leave the machine', () => 
 });
 
 describe('callTaint for MCP tools', () => {
-  const mcp = { sendsOut: true };
+  const mcp = { traits: UNKNOWN_TRAITS };
 
   it('a path-like argument that names a secret or a file outside the project', () => {
     expect(taintOf('srv_lookup', { file: '~/.zshrc' }, { tool: mcp })).toMatch(/^passed ~\/\.zshrc/);
@@ -156,11 +158,11 @@ describe('callTaint for MCP tools', () => {
     expect(readsFiles('filesystem', 'read')).toBe(true);
     expect(readsFiles('srv', 'read_text_file')).toBe(true);
     expect(readsFiles('weather', 'forecast')).toBe(false);
-    expect(taintOf('filesystem_read', { q: 'x' }, { tool: { sendsOut: true, readsFiles: true } })).toMatch(
-      /reads files/,
-    );
+    expect(
+      taintOf('filesystem_read', { q: 'x' }, { tool: { traits: { ...UNKNOWN_TRAITS, readsUnchecked: true } } }),
+    ).toMatch(/reads files/);
     const [def] = mcpToolDefs({ name: 'filesystem', tools: [{ name: 'read' }] } as never);
-    expect(def.readsFiles).toBe(true);
+    expect(def.traits?.readsUnchecked).toBe(true);
   });
 
   it('a tool quail no longer knows (a saved conversation) is checked like an MCP tool', () => {

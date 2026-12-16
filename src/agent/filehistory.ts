@@ -10,6 +10,8 @@ export interface FileCall {
   risk: Risk;
   /** The file one of quail's file tools is about to write, absolute. Unset for every other call. */
   path?: string;
+  /** Measure it whatever its risk (ToolTraits.measured 'always': a subagent's run, a tool quail can't see into). */
+  always?: boolean;
 }
 
 /** What starting a turn did: whether a checkpoint was taken, and what the owner should hear about checkpoints. */
@@ -91,8 +93,11 @@ export interface FileHistory {
   newConversation(id: string): void;
 }
 
-/** Tool calls that can change files: the bracket measures what they changed. A subagent's run is one of them. */
-const changesFiles = (call: FileCall) => call.risk === 'write' || call.risk === 'exec' || call.name === 'task';
+/**
+ * Tool calls that can change files: the bracket measures what they changed. A write or exec call, and one whose tool
+ * says to measure it always (a subagent's run, an MCP tool).
+ */
+const changesFiles = (call: FileCall) => call.risk === 'write' || call.risk === 'exec' || !!call.always;
 
 /** The checkpoint's label: the first line's worth of what the owner typed. */
 const labelOf = (input: string) => input.replace(/\s+/g, ' ').slice(0, 120);

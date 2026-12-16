@@ -9,7 +9,7 @@ import { type Conflict, type FileSide, readSide, sameSide } from '../fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
-import { defineTool, type ToolContext } from './registry';
+import { defineTool, type ToolContext, traitsFor } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -755,6 +755,13 @@ export const editFileTool = defineTool({
     replace_all: z.boolean().optional().describe('Replace every occurrence'),
   }),
   risk: 'write',
+  traits: traitsFor({
+    showsPath: 'edited',
+    underReadRules: true,
+    writesPath: 'part',
+    planMode: 'hidden',
+    labelPath: true,
+  }),
   label: (a) => rel(a.path) + (Array.isArray(a.edits) && a.edits.length ? ` (${a.edits.length} edits)` : ''),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
@@ -807,6 +814,7 @@ export const writeFileTool = defineTool({
     content: z.string().describe('Full file content'),
   }),
   risk: 'write',
+  traits: traitsFor({ writesPath: 'whole', planMode: 'hidden', labelPath: true }),
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {

@@ -6,7 +6,7 @@ import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import type { Viewer3d } from '../model3d/viewer';
 import { realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
-import type { Risk, ToolDef } from '../tools/registry';
+import { builtinTool, type Risk, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
 import { SKILL_TOOL } from '../tools/skill';
@@ -135,15 +135,6 @@ export function localServicePorts(config: Config): number[] {
   return [...ports].sort((a, b) => a - b);
 }
 
-/** Tools whose result shows the model what is in a path, and whether they read a folder (grep, list_dir). */
-const PATH_READERS = new Map<string, { verb: string; search: boolean }>([
-  ['read_file', { verb: 'read', search: false }],
-  ['code_nav', { verb: 'read', search: false }],
-  ['edit_file', { verb: 'edited', search: false }],
-  ['list_dir', { verb: 'listed', search: true }],
-  ['grep', { verb: 'searched', search: true }],
-]);
-
 /** A string argument that names a path rather than plain text: absolute, from home, or climbing out with `..`. */
 const PATH_LIKE = /^(\/|~(\/|$)|\.\.(\/|$))/;
 
@@ -153,10 +144,11 @@ export interface TaintContext {
   /** This session's scratch folder (long tool output, paged through with read_file): reading it never taints. */
   scratch?: string;
   /**
-   * The tool, when quail knows it. A tool it doesn't know (an MCP tool in a saved conversation whose server isn't
-   * connected now) is treated like an MCP tool: its path-like arguments are checked.
+   * The tool, when this session has it. Without it (a saved conversation scanned on resume, whose tool this session
+   * doesn't declare), the call is judged by the built-in tool of that name and its path-like arguments are checked
+   * too; a name quail doesn't define gets UNKNOWN_TRAITS, as an MCP tool does.
    */
-  tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles' | 'readTaint'>;
+  tool?: Pick<ToolDef, 'traits' | 'readTaint'>;
   /** Whether this conversation wrote the file at a real path itself and nothing changed it since (EgressGuard.owns). */
   owns?: (real: string) => boolean;
   /** The conversation's 3D viewer: which part a view3d call other than open looked at (see view3dReadTaint). */
@@ -167,25 +159,26 @@ export interface TaintContext {
  * What one tool call put in front of the model that it should not send out, as a phrase that follows "this
  * conversation" (`read ~/.zshrc (a secret file)`), or undefined when it read only ordinary project files. Pure
  * apart from looking at the disk, and fed by the same classifiers the read approvals use (sensitive.ts, shell.ts).
- * An MCP tool taints when its server looks like a file server (`readsFiles`), or when a path-like string argument
- * names a secret, an environment file or a path outside the project.
+ * The call is judged by its tool's traits (ToolTraits). An MCP tool taints when its server looks like a file server
+ * (`readsUnchecked`), or when its `command`, its `path` or any path-like string argument names a secret, an
+ * environment file or a path outside the project.
  */
 export function callTaint(name: string, args: Record<string, unknown>, c: TaintContext): string | undefined {
   const { cwd, scratch, owns } = c;
-  if (name === 'run_command')
-    return typeof args.command === 'string' ? commandReadTaint(args.command, cwd, scratch, owns) : undefined;
-  const reader = PATH_READERS.get(name);
-  if (reader) {
-    const path = typeof args.path === 'string' ? args.path : reader.search ? '.' : undefined;
-    if (path === undefined) return;
-    // edit_file shows what was in the file before, so only a plain read can rely on the file being the conversation's.
-    const own = name === 'edit_file' ? undefined : owns;
-    const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch, owns: own });
-    return read && `${reader.verb} ${read}`;
-  }
   // view3d's reads depend on the part open in the conversation's viewer, which only the context knows; without it
   // (a saved conversation scanned on resume) a call on the open part taints (fails closed).
   if (name === VIEW3D_TOOL) return view3dReadTaint(args, cwd, c.viewer3d);
+  const traits = traitsOf(c.tool ?? builtinTool(name));
+  // A tool quail can't see into (UNKNOWN_TRAITS, an MCP tool's) is judged every way below; any other by its own way.
+  const opaque = traits.pathIs === 'file-or-folder';
+  if (traits.runsCommand) {
+    const read = typeof args.command === 'string' ? commandReadTaint(args.command, cwd, scratch, owns) : undefined;
+    if (read || !opaque) return read;
+  }
+  if (traits.showsPath) {
+    const read = pathTaint(name, args, traits, c);
+    if (read || !opaque) return read;
+  }
   if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
   // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was
   // (fails closed).
@@ -195,8 +188,8 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   if (name === SCREEN_TOOL && !c.tool) return screenReadTaint(args);
   // Likewise an MCP resource read whose server isn't connected now.
   if (name === READ_RESOURCE && !c.tool) return resourceReadTaint(args);
-  if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
-  if (c.tool && !c.tool.sendsOut) return;
+  if (traits.readsUnchecked) return `used ${name}, a tool that reads files quail can't check`;
+  if (c.tool && !traits.sendsOut) return;
   for (const value of Object.values(args)) {
     if (typeof value !== 'string' || !PATH_LIKE.test(value)) continue;
     const read = readTaintReason(resolvePath(cwd, value), cwd, { search: true, scratch });
@@ -204,8 +197,24 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   }
 }
 
-/** Tools whose output lists matches as `path:line:text`, so a match can show a file's contents. */
-const MATCH_LISTERS = new Set(['grep', 'code_nav']);
+/**
+ * What a call of a tool that shows the model what is at its `path` argument (ToolTraits.showsPath) read there. A
+ * folder tool, and code_nav without a path, read the project. A tool quail can't see into has any path judged as a
+ * folder, since it may be either.
+ */
+function pathTaint(name: string, args: Record<string, unknown>, t: ToolTraits, c: TaintContext): string | undefined {
+  const given = typeof args.path === 'string';
+  const project = t.pathIs === 'folder' || t.pathIs === 'file-or-project';
+  const path = given ? (args.path as string) : project ? '.' : undefined;
+  if (path === undefined) return;
+  const search = t.pathIs === 'folder' || t.pathIs === 'file-or-folder' || !given;
+  // A tool that also writes the file (edit_file) shows what was in it before, so only a plain read can rely on the
+  // file being the conversation's.
+  const owns = t.writesPath ? undefined : c.owns;
+  const read = readTaintReason(resolvePath(c.cwd, path), c.cwd, { search, scratch: c.scratch, owns });
+  if (!read) return;
+  return t.pathIs === 'file-or-folder' ? `passed ${read} to ${name}` : `${t.showsPath} ${read}`;
+}
 
 /** The path at the start of a `path:line:` match line. */
 const MATCH_PATH = /^([^:\n]+):\d+[:-]/gm;
@@ -223,11 +232,18 @@ const MAX_MATCH_FILES = 500;
 /**
  * What a search's own output showed, beyond the folder it was asked to search: a match from a secret file or an
  * environment file (`.env:API_KEY=…`) puts that secret in front of the model as surely as reading the file would.
- * callTaint judges the call's path argument; this reads the files the matches came from. For run_command it reads
- * the output's `path:` lines, so `grep -r KEY .` over a project with a `.env` counts as reading it.
+ * callTaint judges the call's path argument; this reads the files the matches came from (ToolTraits.listsMatches).
+ * For a tool that runs commands it reads the output's `path:` lines, so `grep -r KEY .` over a project with a `.env`
+ * counts as reading it. `tool` is the call's tool; by default the built-in of that name.
  */
-export function outputTaint(name: string, output: string, cwd: string): string | undefined {
-  const pattern = MATCH_LISTERS.has(name) ? MATCH_PATH : name === 'run_command' ? COMMAND_MATCH_PATH : undefined;
+export function outputTaint(
+  name: string,
+  output: string,
+  cwd: string,
+  tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+): string | undefined {
+  const traits = traitsOf(tool);
+  const pattern = traits.runsCommand ? COMMAND_MATCH_PATH : traits.listsMatches ? MATCH_PATH : undefined;
   if (!pattern) return;
   const seen = new Set<string>();
   for (const m of output.matchAll(pattern)) {
@@ -274,8 +290,9 @@ export function userTaint(content: string, cwd: string): string | undefined {
  * commands, given only when the sandbox can cut their network off (fails closed where it can't).
  */
 export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk, exempt: string[] = []): boolean {
-  if (risk === 'network' || t.sendsOut) return true;
-  if (t.name !== 'run_command' || typeof args.command !== 'string') return false;
+  const traits = traitsOf(t);
+  if (risk === 'network' || traits.sendsOut) return true;
+  if (!traits.runsCommand || typeof args.command !== 'string') return false;
   const command = args.command;
   if (commandNetworkReason(command)) return true;
   return !!commandRunsCode(command) && !exempt.includes(command.trim());
@@ -339,11 +356,18 @@ export class EgressGuard {
 
   /**
    * Remember the file a successful write_file call wrote, when the file now holds exactly `content` (it is checked
-   * against the disk, so a tool that changed the text, or anything that wrote in between, leaves it unowned). Other
-   * tools are ignored.
+   * against the disk, so a tool that changed the text, or anything that wrote in between, leaves it unowned). Only a
+   * tool that writes a whole file (ToolTraits.writesPath) counts; `tool` is the call's, by default the built-in of
+   * that name.
    */
-  wrote(name: string, args: Record<string, unknown>, cwd: string) {
-    if (name !== 'write_file' || typeof args.path !== 'string' || typeof args.content !== 'string') return;
+  wrote(
+    name: string,
+    args: Record<string, unknown>,
+    cwd: string,
+    tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+  ) {
+    if (traitsOf(tool).writesPath !== 'whole') return;
+    if (typeof args.path !== 'string' || typeof args.content !== 'string') return;
     const real = realTarget(resolvePath(cwd, args.path));
     const now = real && writtenFileNow(real);
     if (!real || !now || now.sha256 !== sha256(args.content)) return;

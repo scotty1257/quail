@@ -11,6 +11,7 @@ import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
+import { traitsByName } from './tooltraits';
 import { readSmallFile } from './util/smallfile';
 import { tailText } from './util/text';
 
@@ -633,10 +634,6 @@ function untrustedNotice(needs: string[], again: boolean, caveat?: string, note?
 
 // ── permission rules ────────────────────────────────────────────────────────
 
-/** Tools that read files: read_file's deny and ask rules cover their path too, so a grep can't read what they block. */
-const READ_TOOLS = new Set(['read_file', 'grep', 'list_dir', 'code_nav', 'view3d']);
-/** Tools that read a whole folder at `path` (default `.`): a rule covering everything below that folder covers them. */
-const FOLDER_TOOLS = new Set(['grep', 'list_dir']);
 /** A name below a folder, to ask whether a rule covers the folder's whole contents (`secrets/**` covers `secrets`). */
 const PROBE = 'quail-probe';
 
@@ -649,13 +646,17 @@ interface PathTarget {
 }
 
 /**
- * A folder tool without a path reads `.`; so does code_nav without one, since it then looks the symbol up across the
- * whole project.
+ * How a tool reads its `path` is its ToolTraits.pathIs, looked up by name (a name quail doesn't define gets
+ * UNKNOWN_TRAITS). A folder tool reads a whole folder, so a rule covering everything below that folder covers it.
+ * Without a path, a folder tool reads `.`; so does code_nav, since it then looks the symbol up across the whole
+ * project. A tool quail can't see into has its path judged as a folder, and none means no target.
  */
 function pathTarget(tool: string, args: Record<string, unknown>, cwd: string): PathTarget | undefined {
   const given = typeof args.path === 'string';
-  const folder = FOLDER_TOOLS.has(tool) || (tool === 'code_nav' && !given);
-  const p = given ? (args.path as string) : folder ? '.' : undefined;
+  const { pathIs } = traitsByName(tool);
+  const project = pathIs === 'folder' || pathIs === 'file-or-project';
+  const folder = pathIs === 'folder' || pathIs === 'file-or-folder' || (pathIs === 'file-or-project' && !given);
+  const p = given ? (args.path as string) : project ? '.' : undefined;
   if (p === undefined) return undefined;
   const lexical = resolvePath(cwd, p);
   return { lexical, real: realTarget(lexical), folder };
@@ -772,9 +773,12 @@ function pathMatches(pattern: string, t: PathTarget, cwd: string, careful: boole
   });
 }
 
-/** Whether a rule names this tool: itself, `*`, or (deny and ask rules) read_file, for any tool that reads files. */
+/**
+ * Whether a rule names this tool: itself, `*`, or (deny and ask rules) read_file, for any tool that reads files
+ * (ToolTraits.underReadRules), so a grep can't read what they block.
+ */
 const namesTool = (ruleTool: string, tool: string, careful: boolean) =>
-  ruleTool === '*' || ruleTool === tool || (careful && ruleTool === 'read_file' && READ_TOOLS.has(tool));
+  ruleTool === '*' || ruleTool === tool || (careful && ruleTool === 'read_file' && traitsByName(tool).underReadRules);
 
 /** matchOne for a call with a path argument, matched on where the path really leads (see pathMatches). */
 function matchPath(rule: string, tool: string, t: PathTarget, cwd: string, careful: boolean): boolean {
@@ -908,7 +912,7 @@ function suggestCommandRule(command: string): string | undefined {
 export function suggestRule(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
   const subject = ruleSubject(tool, args, cwd);
   if (tool === 'run_command') return suggestCommandRule(subject ?? '');
-  if ((tool === 'edit_file' || tool === 'write_file') && subject) {
+  if (traitsByName(tool).writesPath && subject) {
     if (subject.startsWith('..')) return undefined;
     const dir = dirname(subject);
     return `${tool}(${dir === '.' ? '**' : `${dir}/**`})`;

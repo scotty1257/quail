@@ -10,6 +10,8 @@ import { decide, hookMatches, loadSettings, suggestRule, trustProject } from '..
 import { numberedSteps, planTool, stepsFromText } from '../src/tools/plan';
 import { complete, fuzzyScore } from '../src/ui/complete';
 import { createWorktree, finishWorktree } from '../src/worktree';
+// The built-in tools register their traits as their modules load; these tests name them only.
+import '../src/modes';
 
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-settings-'));

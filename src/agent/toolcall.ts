@@ -2,7 +2,7 @@ import type { ToolCall } from 'ollama';
 import type { MapDisplay } from '../interaction/map';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
-import { parseArgs, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
+import { builtinTool, parseArgs, type Risk, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import type { RepeatedCalls } from './repeats';
@@ -13,9 +13,6 @@ import { unwrapCall } from './request';
  * running tool's progress into events, and writing its answer. Session.runToolCall strings them together with the
  * approval, hooks and checks.
  */
-
-/** Tools that change files: a successful one marks the turn as edited, which the automatic checks look for. */
-export const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
 
 /** What the model is told when the owner said no to a call; `feedback` is their note, when they left one. */
 export function declinedResult(name: string, feedback?: string): string {
@@ -318,9 +315,16 @@ export async function* runWithProgress(
 
 /**
  * The path a call's approval covers, when the user approved it after it asked: ask rules then no longer hide what is
- * inside it (see readBlocked). grep and list_dir without a path cover the project folder.
+ * inside it (see readBlocked). A folder tool (grep, list_dir) without a path covers the project folder. `tool` is the
+ * call's, by default the built-in of that name.
  */
-export function approvedPathFor(name: string, args: Record<string, unknown>, cwd: string, asked: boolean) {
-  if (!asked || (typeof args.path !== 'string' && name !== 'grep' && name !== 'list_dir')) return undefined;
+export function approvedPathFor(
+  name: string,
+  args: Record<string, unknown>,
+  cwd: string,
+  asked: boolean,
+  tool: Pick<ToolDef, 'traits'> | undefined = builtinTool(name),
+) {
+  if (!asked || (typeof args.path !== 'string' && traitsOf(tool).pathIs !== 'folder')) return undefined;
   return resolvePath(cwd, typeof args.path === 'string' ? args.path : '.');
 }

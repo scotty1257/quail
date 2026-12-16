@@ -178,7 +178,7 @@ describe('resource tools for the model', () => {
     expect(tools.map((t) => t.name)).toEqual([LIST_RESOURCES, READ_RESOURCE]);
     for (const t of tools) {
       expect(t.tier).toBe('extra');
-      expect(t.sendsOut).toBe(true);
+      expect(t.traits?.sendsOut).toBe(true);
     }
     expect(tools[0].risk).toBe('safe');
   });

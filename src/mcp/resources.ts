@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
+import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from '../tools/registry';
 import type { McpClient, McpResource, McpResourceTemplate } from './client';
 import { LIST_RESOURCES, READ_RESOURCE, readsFiles } from './tools';
 
@@ -79,7 +79,7 @@ function pick(servers: ResourceServer[], name: string | undefined): ResourceServ
 
 /**
  * The resource tools for these servers, or none when no server declared resources. Both send their arguments to the
- * server (`sendsOut`), and a read counts as a taint for the egress guard when it names a file (resourceReadTaint).
+ * server (ToolTraits.sendsOut), and a read counts as a taint for the egress guard when it names a file (resourceReadTaint).
  * Listing is 'safe'. Reading is 'safe' too (it is what resources are for) unless it reaches a file through a server
  * that isn't trusted: a file URI, or any URI of a server that looks like a file server, asks first, so an injected
  * instruction can't have the model read ~/.ssh unasked. `trusted` is [mcp.servers.<name>] trust.
@@ -100,7 +100,7 @@ export function resourceTools(
     description: 'List the resources (files, records, documents) MCP servers offer. Read one with read_resource.',
     schema: z.object({ server: z.string().optional().describe('Only this MCP server') }),
     risk: 'safe',
-    sendsOut: true,
+    traits: traitsFor({ sendsOut: true }),
     tier: 'extra',
     // A file server's list shows its file names, as list_dir outside the project would.
     readTaint: (args) => {
@@ -134,7 +134,7 @@ export function resourceTools(
       if (trusted(name)) return 'safe';
       return fileUri(uri) || readsFiles(name, '') ? 'exec' : 'safe';
     },
-    sendsOut: true,
+    traits: traitsFor({ sendsOut: true, planMode: 'hidden' }),
     tier: 'extra',
     readTaint: (args) => resourceReadTaint(args),
     label: (a) => a.uri,

@@ -5,7 +5,7 @@ import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { fileLink, webLink } from '../links';
-import type { Risk, ToolResult } from '../tools/registry';
+import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
@@ -222,10 +222,9 @@ export function ThinkingLive({ frame, tail }: { frame: number; tail: string }) {
   );
 }
 
-/** Tools whose label starts with the file they touch: make that path clickable. */
-const PATH_TOOLS = new Set(['read_file', 'edit_file', 'write_file']);
+/** A tool whose label starts with the file it touches (ToolTraits.labelPath): make that path clickable. */
 function linkLabel(tool: string, label: string): string {
-  if (!PATH_TOOLS.has(tool)) return label;
+  if (!traitsByName(tool).labelPath) return label;
   const m = /^(\S+)(.*)$/s.exec(label);
   return m ? fileLink(m[1], m[1]) + m[2] : label;
 }

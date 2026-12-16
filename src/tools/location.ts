@@ -5,7 +5,7 @@ import { placesTool } from './location/places';
 import { routeTool } from './location/route';
 import { fmtDistance, haversine } from './location/units';
 import { localTime, meteo, weatherTool } from './location/weather';
-import { defineTool } from './registry';
+import { defineTool, traitsFor } from './registry';
 
 /**
  * Location tools: where the user is, what's nearby, how to get somewhere, and the weather there. All keyless:
@@ -23,6 +23,7 @@ const locationTool = defineTool({
     place: z.string().optional().describe("A place, address or city; leave out for the user's own location"),
   }),
   risk: 'network',
+  traits: traitsFor({}),
   label: (a) => a.place || 'current location',
   async run({ place }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);
