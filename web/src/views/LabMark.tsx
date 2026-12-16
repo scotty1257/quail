@@ -8,7 +8,8 @@ const SIZE = 20;
 /**
  * A lab's mark at the start of a model's row, in the lab's own colours, so a long list reads by maker at a glance.
  * A lab with no mark (an unknown one, or a vendor the table lacks) gets a plain ring in the muted colour, never a
- * broken image. A path with a dark shade is filled by style, since a fill attribute can't hold light-dark(). Both are decoration: the row's facts already name the lab, so a screen reader skips them.
+ * broken image. A path with a dark shade is filled by style, since a fill attribute can't hold light-dark(). Both are
+ * decoration: the row's facts already name the lab, so a screen reader skips them.
  */
 export function LabMark({ lab }: { lab: string }): ReactNode {
   const mark = labMark(lab);
