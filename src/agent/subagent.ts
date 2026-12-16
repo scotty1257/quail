@@ -62,6 +62,6 @@ export async function runSubagent(
 }
 
 /** Whether the subagent's tool of this name writes the file at its path (ToolTraits.writesPath). */
-function writesFile(child: Session, name: string): boolean {
+export function writesFile(child: Pick<Session, 'tools'>, name: string): boolean {
   return !!traitsOf(child.tools.find((t) => t.name === name)).writesPath;
 }

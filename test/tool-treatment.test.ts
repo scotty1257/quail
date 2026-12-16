@@ -137,6 +137,7 @@ function approvals(t: ToolDef, reasons: string[]): string {
     askTool: rules({ ask: [t.name] }),
     denyReadAll: rules({ deny: ['read_file(**)'] }),
     denySecrets: rules({ deny: ['read_file(secrets/**)'] }),
+    allowReadAll: rules({ allow: ['read_file(**)'] }),
   };
   const argSets: Record<string, Record<string, unknown>> = {
     none: {},
@@ -200,6 +201,7 @@ function treatment(t: ToolDef, reasons: string[]) {
     readRuleFile: deny('read_file(.env)', { path: '.env' }),
     readRuleFolder: deny('read_file(secrets/**)', { path: 'secrets' }),
     readRuleNoPath: deny('read_file(**)', {}),
+    allowReadAll: decide(rules({ allow: ['read_file(**)'] }), t.name, { path: 'a.txt' }, project) ?? null,
     approvedNoPath: approvedPathFor(t.name, {}, project, true) ?? null,
     approvedPath: approvedPathFor(t.name, { path: 'a.txt' }, project, true) ?? null,
     sendsOutStatic: sendsOut(t, {}, staticRisk(t)),
@@ -214,7 +216,7 @@ function treatment(t: ToolDef, reasons: string[]) {
   };
 }
 
-const RULE_SETS = ['none', 'denyTool', 'allowTool', 'askTool', 'denyReadAll', 'denySecrets'];
+const RULE_SETS = ['none', 'denyTool', 'allowTool', 'askTool', 'denyReadAll', 'denySecrets', 'allowReadAll'];
 const ARG_SETS = ['none', 'path', 'secretsDir', 'command'];
 /** Approval answers per rule set and argument set: auto × taint × offline × recovered. */
 const PER_BLOCK = 16;
@@ -236,16 +238,78 @@ function intended(expected: { reasons: string[]; builtins: Record<string, Record
     Object.assign(expected.builtins[name], { riskShownAbsentRunning: 'network', riskShownAbsentDone: 'network' });
   const edit = expected.builtins.edit_file;
   edit.readRuleFile = true;
-  const codes = String(edit.approvals).split(' ');
-  const denied = expected.reasons.indexOf('a deny rule in your permissions');
+  edit.approvals = deniedIn(expected.reasons, edit.approvals, [
+    ['path', 'denyReadAll'],
+    ['secretsDir', 'denyReadAll'],
+  ]);
+}
+
+/** Approval codes with every answer in the given argument × rule blocks turned into "denied by a rule". */
+function deniedIn(reasons: string[], approvals: unknown, blocks: [args: string, rule: string][]): string {
+  const codes = String(approvals).split(' ');
+  const denied = reasons.indexOf('a deny rule in your permissions');
   const risks = codes.length / (ARG_SETS.length * RULE_SETS.length * PER_BLOCK);
   for (let r = 0; r < risks; r++)
-    for (const args of ['path', 'secretsDir']) {
-      const block =
-        (r * ARG_SETS.length + ARG_SETS.indexOf(args)) * RULE_SETS.length + RULE_SETS.indexOf('denyReadAll');
+    for (const [args, rule] of blocks) {
+      const block = (r * ARG_SETS.length + ARG_SETS.indexOf(args)) * RULE_SETS.length + RULE_SETS.indexOf(rule);
       for (let i = block * PER_BLOCK; i < (block + 1) * PER_BLOCK; i++) codes[i] = `${codes[i][0]}d${denied}`;
     }
-  edit.approvals = codes.join(' ');
+  return codes.join(' ');
+}
+
+/**
+ * Approval codes where, once the conversation has read a secret, every call that ran or asked for no reason (or for
+ * an ask rule) now asks because of the secret. Bit 4 of a block position is "read a secret" (see `approvals`).
+ */
+function taintAsks(reasons: string[], approvals: unknown): string {
+  const secret = reasons.indexOf('this conversation read a secret, so network calls ask first');
+  const askRule = reasons.indexOf('an "ask" rule in your permissions');
+  return String(approvals)
+    .split(' ')
+    .map((c, i) => ((i % PER_BLOCK) & 4 && ['r', 'a', `a${askRule}`].includes(c.slice(1)) ? `${c[0]}a${secret}` : c))
+    .join(' ');
+}
+
+/**
+ * Answers for MCP and unknown tools that changed on purpose: each takes the strictest traits now, where the name
+ * tables used to give them the loosest answer by leaving them out. A later change back to a looser answer fails here.
+ *
+ * - Egress: an MCP or unknown tool's arguments and output are judged every way (as a path, a command and a list of
+ *   matches), since quail can't see which it is. Before, an MCP tool passed `.env` or a command reading `~/.ssh`
+ *   without tainting, and an unknown tool tainted nothing at all.
+ * - Read rules: `read_file(**)` and `read_file(secrets/**)` cover them, as they cover every built-in that shows a file.
+ * - An unknown tool counts as sending data out, so it asks once the conversation has read a secret.
+ * - The transcript colours a finished line of an absent MCP or unknown tool exec, not safe.
+ */
+function intendedOthers(expected: { reasons: string[]; others: Record<string, Record<string, unknown>> }) {
+  const env = (name: string) => `passed .env (an environment file) to ${name}`;
+  const ssh = 'ran a command that reads secrets (~/.ssh/id_rsa is in ~/.ssh, which holds your SSH keys)';
+  const match = 'saw a match from .env (an environment file)';
+  const names = { mcp: 'srv_lookup', mcpTrusted: 'srv_lookup', mcpFiles: 'filesystem_lookup', unknown: 'mystery' };
+  for (const [key, name] of Object.entries(names)) {
+    const t = expected.others[key];
+    Object.assign(t, {
+      taintEnv: env(name),
+      taintCommand: ssh,
+      absentEnv: env(name),
+      absentCommand: ssh,
+      outputMatch: match,
+      outputCommandLine: match,
+      readRuleFile: true,
+      readRuleFolder: true,
+      riskShownAbsentDone: 'exec',
+    });
+    t.approvals = deniedIn(expected.reasons, t.approvals, [
+      ['path', 'denyReadAll'],
+      ['secretsDir', 'denyReadAll'],
+      ['secretsDir', 'denySecrets'],
+    ]);
+  }
+  const outside = (name: string) => `passed /etc/hosts (a folder outside the project) to ${name}`;
+  expected.others.mcpFiles.taintOutside = outside('filesystem_lookup');
+  const unknown = expected.others.unknown;
+  Object.assign(unknown, { taintOutside: outside('mystery'), sendsOutStatic: true, sendsOutSafe: true });
+  unknown.approvals = taintAsks(expected.reasons, unknown.approvals);
 }
 
 describe('tool treatment', () => {
@@ -270,6 +334,14 @@ describe('tool treatment', () => {
     expect(Object.keys(actual.builtins)).toEqual(Object.keys(expected.builtins));
     for (const name of Object.keys(expected.builtins))
       expect(actual.builtins[name], name).toEqual(expected.builtins[name]);
+    intendedOthers(expected);
+    expect(Object.keys(actual.others)).toEqual(Object.keys(expected.others));
+    for (const name of Object.keys(expected.others)) expect(actual.others[name], name).toEqual(expected.others[name]);
+    // An allow rule for read_file allows read_file and nothing else: not edit_file, not an MCP or unknown tool.
+    const allowed = [...Object.entries(actual.builtins), ...Object.entries(actual.others)]
+      .filter(([, t]) => (t as { allowReadAll: unknown }).allowReadAll !== null)
+      .map(([name, t]) => [name, (t as { allowReadAll: unknown }).allowReadAll]);
+    expect(allowed).toEqual([['read_file', 'allow']]);
     // About 40,000 approval decisions, each resolving real paths: slow when the whole suite runs at once.
   }, 120_000);
 

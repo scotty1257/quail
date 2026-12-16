@@ -83,7 +83,7 @@ import { titleFrom, touchedPlan } from './revise';
 import { withSpokenContext } from './spoken';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
-import { ToolRunner, type ToolRunnerHost } from './toolrunner';
+import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
@@ -946,7 +946,7 @@ export class Session {
         }
 
         const callable = this.callable();
-        const ranTask = calls.some((c) => traitsOf(callable.get(c.function.name)).runsAgent);
+        const ranTask = callsRunAgent(calls, callable);
         if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt)) === 'stop') return;
         state.endStep();
         // A subagent's requests have since displaced this conversation from the server's cache.

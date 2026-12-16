@@ -223,7 +223,7 @@ export function ThinkingLive({ frame, tail }: { frame: number; tail: string }) {
 }
 
 /** A tool whose label starts with the file it touches (ToolTraits.labelPath): make that path clickable. */
-function linkLabel(tool: string, label: string): string {
+export function linkLabel(tool: string, label: string): string {
   if (!traitsByName(tool).labelPath) return label;
   const m = /^(\S+)(.*)$/s.exec(label);
   return m ? fileLink(m[1], m[1]) + m[2] : label;

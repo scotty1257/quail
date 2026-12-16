@@ -12,6 +12,7 @@ import type { StoredMessage } from '../src/agent/request';
 import { type CallOptions, ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
 import { TurnState } from '../src/agent/turnstate';
 import { DEFAULTS } from '../src/config';
+import { mcpToolDefs } from '../src/mcp/tools';
 import { loadSettings } from '../src/settings';
 import { defineTool, type Risk, type ToolDef, type ToolTraits, traitsFor, traitsOf } from '../src/tools/registry';
 import { realTempDir } from './helpers';
@@ -150,6 +151,24 @@ describe('ToolRunner', () => {
     expect((await h.run('mystery', {})).result).toMatch(/Plan mode is read-only/);
     expect(write.ran).toHaveLength(0);
     expect(opaque.ran).toHaveLength(0);
+  });
+
+  it('runs a trusted MCP tool in plan mode, and refuses an untrusted one there', async () => {
+    const ran: string[] = [];
+    const server = (name: string) => ({
+      name,
+      tools: [{ name: 'lookup', inputSchema: { type: 'object', properties: {} } }],
+      callTool: async () => {
+        ran.push(name);
+        return 'found';
+      },
+    });
+    const [trusted] = mcpToolDefs(server('kb') as never, true);
+    const [untrusted] = mcpToolDefs(server('web') as never);
+    const h = harness([trusted, untrusted], { planMode: true, auto: true });
+    expect((await h.run('kb_lookup', {})).result).toMatch(/found/);
+    expect((await h.run('web_lookup', {})).result).toMatch(/Plan mode is read-only/);
+    expect(ran).toEqual(['kb']);
   });
 
   it('asks before a call that can send data out once the conversation read a secret', async () => {

@@ -98,7 +98,12 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
       risk,
       // The strictest traits: quail can't see what an MCP tool does. Even a read-only or trusted one sends its
       // arguments to the server, which may be remote or go online; one that looks like a file server taints every call.
-      traits: { ...UNKNOWN_TRAITS, readsUnchecked: readsFiles(client.name, t.name) },
+      // A safe one (a trusted server, or a read-only hint) stays shown in plan mode, where it can only look.
+      traits: {
+        ...UNKNOWN_TRAITS,
+        readsUnchecked: readsFiles(client.name, t.name),
+        planMode: risk === 'safe' ? 'shown' : 'hidden',
+      },
       tier: 'extra',
       label: (a) => {
         const first = Object.values(a as Record<string, unknown>).find(
