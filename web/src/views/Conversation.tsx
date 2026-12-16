@@ -48,18 +48,21 @@ import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
  * composer, whose footer holds the status line and, before Send, the context meter. ChatLayout follows
  * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
-export function Conversation({
-  connection,
-  conversations,
-  sessionId,
-  onGo,
-}: {
+export function Conversation(props: ConversationProps): ReactNode {
+  // Keyed by conversation, so what belongs to one (the composer's unsent text and images, the error line, the output
+  // view, an open model picker) is dropped on a switch rather than carried into the next.
+  return <ConversationView key={props.sessionId} {...props} />;
+}
+
+interface ConversationProps {
   connection: Connection;
   conversations: Conversations;
   sessionId: string;
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
-}): ReactNode {
+}
+
+function ConversationView({ connection, conversations, sessionId, onGo }: ConversationProps): ReactNode {
   const state = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
     () => conversations.get(sessionId),
