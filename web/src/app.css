@@ -3243,27 +3243,28 @@ button.row-title:disabled {
 }
 
 /*
- * A finished turn's stats, as the terminal's faint line under a turn: in the row under its answer, just before the
- * time, the model, the speed and the cache share at --quail-stats-size in the supporting colour, in figures of one
- * width. Only the cache share has a colour: ok, warning or error by how much of the prompt the server reused. The
- * chevron before them says they open, to the whole turn line and a row per model request; it turns down when open.
- * A turn with no answer row has them on a line of their own, nearer that turn than the gap between rows.
+ * A finished turn's stats: a pill in the row under its answer, just before the time, with the speed, the turn's time
+ * and the cache share (a dot in its tone after the first turn) at --quail-stats-size in figures of one width. It opens
+ * to a card under the row that says where the time went. A turn with no answer row has the pill on a line of its own,
+ * nearer that turn than the gap between rows.
  */
 .row-turn-stats {
   min-width: 0;
   margin-block-start: calc(var(--spacing-2) * -1);
 }
 
-/* A button you press: rounded as a tag is, with its focus ring inside its box. */
-.turn-stats-toggle {
+/*
+ * The button is the press area and the face inside it is the pill you see, so under a finger the area can grow to the
+ * row's button size while the pill stays small. Its focus ring sits inside its box.
+ */
+.turn-stats-pill {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: var(--spacing-1);
   min-width: 0;
   min-block-size: var(--spacing-5);
   margin: 0;
-  padding: 0 var(--spacing-1);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-inner);
   background: none;
@@ -3276,24 +3277,61 @@ button.row-title:disabled {
 }
 
 /* Under an answer the stats take the free room, so they sit at the end of the row, just before the time. */
-.message-meta-assistant > .turn-stats-toggle {
+.message-meta-assistant > .turn-stats-pill {
   margin-inline-start: auto;
 }
 
 /* Under a finger the stats are a press area as tall as the row's buttons there (see .message-actions). */
 @media (pointer: coarse) {
-  .turn-stats-toggle {
+  .turn-stats-pill {
     min-block-size: var(--spacing-10);
   }
 }
 
-.turn-stats-toggle:hover {
+/* The pill itself: cut, never wrapped, when the row leaves it no room. */
+.turn-stats-pill-text {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  block-size: var(--spacing-5);
+  padding: 0 var(--spacing-2);
+  border: calc(var(--border-width) / 2) solid var(--color-border);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-surface);
+  line-height: calc(var(--spacing-5) - 1px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    border-color var(--quail-snap) var(--quail-ease-soft),
+    color var(--quail-snap) var(--quail-ease-soft);
+}
+
+.turn-stats-speed {
   color: var(--color-text-primary);
 }
 
-.turn-stats-toggle:focus-visible {
+/* Pointed at, or open: the border a step stronger and the words in ink. */
+.turn-stats-pill:hover .turn-stats-pill-text,
+.turn-stats-pill[aria-expanded="true"] .turn-stats-pill-text {
+  border-color: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
+  color: var(--color-text-primary);
+}
+
+.turn-stats-pill:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+/* The cache share's tone, before its words: a small round dot. */
+.turn-stats-dot {
+  display: inline-block;
+  width: var(--spacing-1-5);
+  height: var(--spacing-1-5);
+  margin-inline-end: var(--spacing-1);
+  border-radius: 50%;
+  background-color: currentColor;
+  vertical-align: middle;
 }
 
 /*
@@ -3302,51 +3340,195 @@ button.row-title:disabled {
  * they always show.
  */
 @media (hover: hover) {
-  .row-assistant:not(:hover, :focus-within) .turn-stats-toggle[aria-expanded="false"] {
+  .row-assistant:not(:hover, :focus-within) .turn-stats-pill[aria-expanded="false"] {
     opacity: 0;
   }
 }
 
-/* The glance is cut, never wrapped, when a long model name leaves it no room. */
-.turn-stats-glance {
+/* The card the pill opens, under the row: a quiet panel in the body font, its figures of one width. */
+.turn-stats-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin-block-start: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+  border: calc(var(--border-width) / 2) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-stats-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-stats-card[hidden] {
+  display: none;
+}
+
+/* The heading: where the time went on the left, the model's full id on the right, cut when it runs long. */
+.turn-stats-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.turn-stats-title {
+  flex: none;
+}
+
+.turn-stats-model {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* The reset makes an svg a block, which put the chevron on a line of its own; it leads the stats on their line. */
-.turn-stats-chevron {
-  display: inline-block;
+/* A request's stretches, each as wide as its share of the time, with a hairline of room between them. */
+.turn-stats-bar {
+  display: flex;
+  gap: var(--spacing-0-5);
+  block-size: var(--spacing-2);
+  border-radius: calc(var(--spacing-2) / 2);
+  overflow: hidden;
+}
+
+.turn-stats-seg {
+  flex: 1 1 0;
+  min-width: var(--spacing-0-5);
+}
+
+.turn-stats-seg-load {
+  background-color: var(--color-text-warning);
+}
+
+/*
+ * Waiting is dead time, so it is hatched rather than filled. The stripes are the supporting text colour, thinned: in
+ * border tones they all but vanished on the card, and the wait is often the longest stretch in the bar.
+ */
+.turn-stats-seg-wait {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--color-text-secondary) 55%, transparent) 0 var(--spacing-0-5),
+    color-mix(in oklab, var(--color-text-secondary) 15%, transparent) var(--spacing-0-5) var(--spacing-1)
+  );
+}
+
+.turn-stats-seg-prefill {
+  background-color: var(--color-accent);
+}
+
+.turn-stats-seg-write {
+  background-color: var(--color-text-success);
+}
+
+/* Tool and approval time between requests: an outline with nothing in it, as the model was idle. */
+.turn-stats-seg-gap {
+  box-sizing: border-box;
+  border: var(--border-width) dashed color-mix(in oklab, var(--color-text-secondary) 60%, transparent);
+  border-radius: calc(var(--spacing-2) / 2);
+}
+
+/*
+ * Several requests: a row each, its label, a track as long as the turn with the request at its place, its time. The
+ * rows share the list's columns, so every label and time lines up however long it is.
+ */
+.turn-stats-waterfall {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-stats-request {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.turn-stats-track {
+  position: relative;
+  block-size: var(--spacing-2);
+}
+
+.turn-stats-track > .turn-stats-bar,
+.turn-stats-track > .turn-stats-seg-gap {
+  position: absolute;
+  inset-block: 0;
+}
+
+.turn-stats-request-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-stats-request-time {
+  text-align: end;
+}
+
+/* The key to the colours, each with its time across the turn. */
+.turn-stats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-stats-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.turn-stats-swatch {
   flex: none;
-  width: var(--spacing-3);
-  height: var(--spacing-3);
-  transition: rotate var(--duration-fast) var(--quail-ease-soft);
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border-radius: var(--spacing-0-5);
 }
 
-.turn-stats-toggle[aria-expanded="true"] .turn-stats-chevron {
-  rotate: 90deg;
+/* The numbers under the bar, in cells that wrap as the card narrows, set off by a hairline. */
+.turn-stats-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--spacing-7) * 4), 1fr));
+  gap: var(--spacing-2) var(--spacing-3);
+  margin: var(--spacing-1) 0 0;
+  padding-block-start: var(--spacing-3);
+  border-block-start: calc(var(--border-width) / 2) solid var(--color-border);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .turn-stats-toggle,
-  .turn-stats-chevron {
-    transition: none;
-  }
+.turn-stats-metric {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-/* What the stats open to, under the row: the whole turn line, then a row per model request. */
-.turn-stats-details {
-  margin-block-start: var(--spacing-1);
-  color: var(--color-text-secondary);
-  font-size: var(--quail-stats-size);
-  font-variant-numeric: tabular-nums;
-}
-
-.turn-stats-line {
+.turn-stats-metric > dt,
+.turn-stats-metric > dd {
   margin: 0;
 }
 
+.turn-stats-value {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+}
+
+.turn-stats-sub {
+  color: var(--color-text-secondary);
+}
+
+/* A cache share with nothing to judge it by (the first turn's) stays in the supporting colour. */
+.turn-stats-value.turn-stats-muted {
+  color: var(--color-text-secondary);
+}
+
+/* The cache share's tone, on the pill's dot and the card's cell: after the rules above, so it wins over their ink. */
 .turn-stats-good {
   color: var(--color-text-success);
 }
@@ -3359,16 +3541,11 @@ button.row-title:disabled {
   color: var(--color-text-error);
 }
 
-.turn-stats-request {
-  overflow-wrap: anywhere;
-}
-
-.turn-stats-requests {
-  margin: 0;
-  padding: 0 0 0 var(--spacing-4);
-  list-style: none;
-  font-family: var(--font-family-code);
-  white-space: pre-wrap;
+@media (prefers-reduced-motion: reduce) {
+  .turn-stats-pill,
+  .turn-stats-pill-text {
+    transition: none;
+  }
 }
 
 /*

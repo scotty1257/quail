@@ -237,6 +237,12 @@ describe('foldTurnStats', () => {
     expect(s.current).toBeNull();
   });
 
+  it('records when each request ended, from its assistant frame, so the web can place it in the turn', () => {
+    const s = fold([started(1, 't1', 1000), assistant(2, metrics(), 5000), assistant(3, metrics())]);
+    expect(s.turns.t1.requests.map((r) => r.endedAt)).toEqual([5000, undefined]);
+    expect('endedAt' in s.turns.t1.requests[1]).toBe(false);
+  });
+
   it('ignores an end for a turn that is not the open one', () => {
     const s = fold([started(1, 't1'), ended(2, 't1', 'done', 10), started(3, 't2', 20), assistant(4, metrics())]);
     expect(

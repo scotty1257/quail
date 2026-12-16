@@ -1,14 +1,21 @@
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-
-import { Fragment, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  Fragment,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
-import { NavArrowRight } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { FlowSpinner } from '../pixel/FlowSpinner';
@@ -29,7 +36,15 @@ import {
   transcriptRows,
   type UserRow,
 } from '../rows';
-import type { StatsPart, StatsView } from '../turnfoot';
+import {
+  type Metric,
+  type PillPart,
+  type Placed,
+  placeRow,
+  type Segment,
+  type StatsView,
+  type Timeline,
+} from '../turnfoot';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
@@ -281,21 +296,116 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
   );
 }
 
-/** Stats parts joined by the terminal's dots, the cache share coloured by how good it is. */
-function StatsParts({ parts }: { parts: readonly StatsPart[] }): ReactNode {
-  return parts.map((p, i) => (
-    <Fragment key={p.kind}>
-      {i > 0 && ' · '}
-      <span className={p.tone ? `turn-stats-cache turn-stats-${p.tone}` : undefined}>{p.text}</span>
-    </Fragment>
-  ));
+/**
+ * The pill's words: the speed in the primary colour, the time, then the cache share after a dot in its tone. Inline
+ * text in one span, so the dots between parts keep their spaces.
+ */
+function PillParts({ parts }: { parts: readonly PillPart[] }): ReactNode {
+  return (
+    <span className="turn-stats-pill-text">
+      {parts.map((p, i) => (
+        <Fragment key={p.kind}>
+          {i > 0 && ' · '}
+          {p.tone && <span className={`turn-stats-dot turn-stats-${p.tone}`} aria-hidden />}
+          <span className={p.kind === 'speed' ? 'turn-stats-speed' : undefined}>{p.text}</span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** A request's stretches side by side, each as wide as its share of its time. Decoration: the legend says it. */
+function SegmentBar({ segments, style }: { segments: readonly Segment[]; style?: CSSProperties }): ReactNode {
+  return (
+    <span className="turn-stats-bar" style={style} aria-hidden>
+      {segments.map((g) => (
+        <span key={g.kind} className={`turn-stats-seg turn-stats-seg-${g.kind}`} style={{ flexGrow: g.ms }} />
+      ))}
+    </span>
+  );
+}
+
+/** A box placed on a waterfall track, in percent of its width. */
+const placed = (p: Placed): CSSProperties => ({ left: `${p.left}%`, width: `${p.width}%` });
+
+/**
+ * A turn of several requests: a row each, its bar at its real place on the turn's clock, and the tool and approval
+ * time before it drawn as a dashed box from the previous request's end. The label and time are text; the track is not.
+ */
+function Waterfall({ timeline }: { timeline: Timeline }): ReactNode {
+  return (
+    <ol className="turn-stats-waterfall">
+      {timeline.rows.map((row) => {
+        const { bar, gap } = placeRow(row, timeline.spanMs);
+        return (
+          <li key={row.label} className="turn-stats-request">
+            <span className="turn-stats-request-label">{row.label}</span>
+            <span className="turn-stats-track" aria-hidden>
+              {gap && <span className="turn-stats-seg-gap" style={placed(gap)} />}
+              <SegmentBar segments={row.segments} style={placed(bar)} />
+            </span>
+            <span className="turn-stats-request-time">{row.duration}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** A metric value's colour: the cache share's tone, or muted for a share with nothing to judge it by. */
+const valueTone = (m: Metric): string =>
+  m.tone ? `turn-stats-${m.tone}` : m.key === 'cache' ? 'turn-stats-muted' : '';
+
+/**
+ * The card a turn's pill opens, under the answer's row: where the time went (a bar for one request, a waterfall for
+ * several), the key to its colours, then the metric cells. Every number is text, so a screen reader hears all of it.
+ */
+function StatsCard({ view, id, open }: { view: StatsView; id: string; open: boolean }): ReactNode {
+  const { timeline } = view;
+  return (
+    <div className="turn-stats-card" id={id} hidden={!open}>
+      <div className="turn-stats-head">
+        <span className="turn-stats-title">{view.title}</span>
+        {view.model && (
+          <span className="turn-stats-model" title={view.model.id}>
+            {view.model.id}
+          </span>
+        )}
+      </div>
+      {timeline.rows.length > 1 ? (
+        <Waterfall timeline={timeline} />
+      ) : (
+        <SegmentBar segments={timeline.rows[0]?.segments ?? []} />
+      )}
+      {view.legend.length > 0 && (
+        <ul className="turn-stats-legend">
+          {view.legend.map((l) => (
+            <li key={l.kind}>
+              <span className={`turn-stats-swatch turn-stats-seg-${l.kind}`} aria-hidden />
+              {l.time ? `${l.label} ${l.time}` : l.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <dl className="turn-stats-metrics">
+        {view.metrics.map((m) => (
+          <div key={m.key} className="turn-stats-metric">
+            <dt>{m.label}</dt>
+            <dd className={`turn-stats-value ${valueTone(m)}`.trim()}>{m.value}</dd>
+            {m.sub && <dd className="turn-stats-sub">{m.sub}</dd>}
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
 }
 
 /**
- * A finished turn's stats as a disclosure, in two parts the caller places: the toggle, a chevron then the glance
- * (model, speed, cache), which goes in the answer's row; and the details it opens, the whole turn line and a row per
- * model request, which go under the row. The toggle is a button the keyboard reaches; the stylesheet hides it until
- * the answer is pointed at or holds the focus, where the pointer can hover. Nothing for a turn with no stats.
+ * A finished turn's stats as a disclosure, in two parts the caller places: the pill (speed, time, cache share), which
+ * goes in the answer's row, and the card it opens, which goes under the row. The model's short name left the pill's
+ * words for the card's full id; a screen reader still hears it first. The pill is a button the keyboard
+ * reaches; the stylesheet hides it until the answer is pointed at or holds the focus, where the pointer can hover.
+ * Nothing for a turn with no stats.
  */
 function useStatsDisclosure(view: StatsView | undefined): { toggle?: ReactNode; details?: ReactNode } {
   const [open, setOpen] = useState(false);
@@ -305,32 +415,16 @@ function useStatsDisclosure(view: StatsView | undefined): { toggle?: ReactNode; 
     toggle: (
       <button
         type="button"
-        className="turn-stats-toggle"
+        className="turn-stats-pill"
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((was) => !was)}
       >
-        <NavArrowRight className="turn-stats-chevron" aria-hidden />
-        <span className="turn-stats-glance">
-          <span className="sr-only">Turn stats: </span>
-          <StatsParts parts={view.glance} />
-        </span>
+        <span className="sr-only">{view.model ? `Turn stats for ${view.model.name}: ` : 'Turn stats: '}</span>
+        <PillParts parts={view.pill} />
       </button>
     ),
-    details: (
-      <div className="turn-stats-details" id={id} hidden={!open}>
-        <p className="turn-stats-line">
-          <StatsParts parts={view.line} />
-        </p>
-        <ol className="turn-stats-requests">
-          {view.requests.map((row) => (
-            <li key={row} className="turn-stats-request">
-              {row}
-            </li>
-          ))}
-        </ol>
-      </div>
-    ),
+    details: <StatsCard view={view} id={id} open={open} />,
   };
 }
 
@@ -531,7 +625,7 @@ function Thinking({ row }: { row: ThinkingRow }): ReactNode {
 
 /**
  * The row under one message: Copy, what the conversation adds for it, the turn's stats under its answer, and its
- * time; the stats' details open under the row. An aside before a tool call gets Copy alone, so each step of a turn
+ * time; the stats' card opens under the row. An aside before a tool call gets Copy alone, so each step of a turn
  * does not grow a full row; the turn's answer keeps everything.
  */
 function MessageRowView({

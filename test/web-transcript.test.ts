@@ -10,7 +10,7 @@ import { toolRowVerb } from '../web/src/activity';
 import { Restart } from '../web/src/icons';
 import { forgetModels, rememberModels } from '../web/src/modelpicker';
 import { transcriptRows } from '../web/src/rows';
-import { declinedTurns, statsAnswers, statsView } from '../web/src/turnfoot';
+import { declinedTurns, statsAnswers } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
 import { clickOffersCopy, markAfterClick, rowClass, Transcript } from '../web/src/views/Transcript';
@@ -631,10 +631,10 @@ describe('the transcript stylesheet', () => {
     // Only where the pointer can hover; the answer's focus (Tab to Copy, or to the stats) shows them, and so does open.
     const hover = [...css.matchAll(/@media \(hover: hover\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
     expect(hover).toMatch(
-      /\.row-assistant:not\(:hover, :focus-within\) \.turn-stats-toggle\[aria-expanded="false"\]\s*\{\s*opacity:\s*0;/,
+      /\.row-assistant:not\(:hover, :focus-within\) \.turn-stats-pill\[aria-expanded="false"\]\s*\{\s*opacity:\s*0;/,
     );
     const elsewhere = css.replace(/@media \(hover: hover\)\s*\{[\s\S]*?\n\}/g, '');
-    expect(elsewhere).not.toMatch(/turn-stats-toggle[^{]*\{[^}]*(opacity:\s*0|visibility:\s*hidden|display:\s*none)/);
+    expect(elsewhere).not.toMatch(/turn-stats-pill[^{]*\{[^}]*(opacity:\s*0|visibility:\s*hidden|display:\s*none)/);
   });
 });
 
@@ -805,102 +805,116 @@ describe("a finished turn's stats", () => {
         locale: 'en-GB',
       }),
     );
-  const GLANCE = '87 tok/s · ⚡92% cached';
-  // With a space before each unit, as the tool rows write a time; the terminal's own line packs them on.
-  const LINE = '340 tokens · 87 tok/s · 4.3 s · first token 0.4 s · prefill 0.2 s · ⚡92% cached';
   const text = (html: string) => html.replace(/<[^>]+>/g, '');
-  /** The toggle in a row, from its button to its end. */
-  const toggle = (html: string) =>
-    html.match(/<button type="button" class="turn-stats-toggle".*?<\/button>/)?.[0] ?? '';
+  /** The pill in a row, from its button to its end. */
+  const pill = (html: string) => html.match(/<button type="button" class="turn-stats-pill".*?<\/button>/)?.[0] ?? '';
+  /** The card a pill opens, from its start to the end of the page: the nth turn's, counting from 0. */
+  const card = (html: string, n = 0) =>
+    html
+      .split('<div class="turn-stats-card"')
+      .slice(1)
+      .map((c) => `<div class="turn-stats-card"${c}`)[n] ?? '';
   /** The answer's row, cut out of the markup: its words, the row under them and what the stats open to. */
   const answerRow = (html: string, id = 'b') =>
     html.match(new RegExp(`<li[^>]*data-message="${id}".*?</li>`))?.[0] ?? '';
+  const one = { turns: { t1: finished(metrics()) }, current: null };
 
-  it('puts the model, the speed and the cache share in the answer’s row, just before its time', () => {
-    const stats = { turns: { t1: finished(metrics()) }, current: null };
-    const out = draw([FIXTURES.user, FIXTURES.tool, answer], stats, { models: { t1: 'ornith-35b' } });
+  it('puts the speed and the turn’s time in a pill in the answer’s row, just before its time', () => {
+    const out = draw([FIXTURES.user, FIXTURES.tool, answer], one, { models: { t1: 'ornith-35b' } });
     const row = answerRow(out);
-    expect(text(toggle(row))).toBe(`Turn stats: Ornith 35B · ${GLANCE}`);
-    // In the row under the answer: after the actions, before the time.
+    // The first turn: no cache share, as there was nothing before it to reuse. The model's name is said, not shown.
+    expect(text(pill(row))).toBe('Turn stats for Ornith 35B: 87 tok/s · 5.0 s');
     const meta = row.slice(row.indexOf('<div class="message-meta message-meta-assistant">'));
-    expect(meta.indexOf('message-actions')).toBeLessThan(meta.indexOf('turn-stats-toggle'));
-    expect(meta.indexOf('turn-stats-toggle')).toBeLessThan(meta.indexOf('<time'));
-    // No line of its own any more.
+    expect(meta.indexOf('message-actions')).toBeLessThan(meta.indexOf('turn-stats-pill'));
+    expect(meta.indexOf('turn-stats-pill')).toBeLessThan(meta.indexOf('<time'));
     expect(out).not.toContain('data-kind="turn-stats"');
   });
 
-  it('leads with the chevron, on the stats’ own line, before the model', () => {
-    const out = draw([answer], { turns: { t1: finished(metrics()) }, current: null }, { models: { t1: 'ornith-35b' } });
-    expect(toggle(out)).toMatch(
-      /^<button[^>]*><svg[^>]*turn-stats-chevron[^>]*>.*?<\/svg><span class="turn-stats-glance"><span class="sr-only">Turn stats: <\/span><span>Ornith 35B<\/span>/,
+  it('makes the pill a button the keyboard reaches, the speed in ink, with no chevron or flash', () => {
+    const button = pill(draw([FIXTURES.user, answer], one));
+    expect(button).toMatch(
+      /^<button type="button" class="turn-stats-pill" aria-expanded="false" aria-controls="[^"]+"><span class="sr-only">Turn stats: <\/span><span class="turn-stats-pill-text"><span class="turn-stats-speed">87 tok\/s<\/span>/,
     );
+    expect(button).not.toContain('<svg');
+    expect(button).not.toContain('⚡');
   });
 
-  it('names the model by its short name, not the id it is routed on, which the details keep', () => {
-    const view = statsView(finished(metrics()), 'smoke/Ornith-1.5-35B-A3B');
-    expect(view?.glance[0]).toEqual({ kind: 'model', text: 'Ornith 1.5 35B-A3B' });
-    expect(view?.line[0]).toEqual({ kind: 'model', text: 'smoke/Ornith-1.5-35B-A3B' });
-    const out = draw(
-      [answer],
-      { turns: { t1: finished(metrics()) }, current: null },
-      { models: { t1: 'smoke/Ornith-1.5-35B-A3B' } },
+  it('opens to a card under the row, hidden until then, that names the model by its full id', () => {
+    const out = draw([answer], one, { models: { t1: 'smoke/Ornith-1.5-35B-A3B' } });
+    const id = pill(out).match(/aria-controls="([^"]+)"/)?.[1];
+    expect(card(out)).toMatch(
+      new RegExp(`^<div class="turn-stats-card" id="${id}" hidden=""><div class="turn-stats-head">`),
     );
-    expect(text(toggle(out))).toBe(`Turn stats: Ornith 1.5 35B-A3B · ${GLANCE}`);
-    expect(toggle(out)).not.toContain('smoke/');
-    const details = /<p class="turn-stats-line">(.*?)<\/p>/.exec(out)?.[1] ?? '';
-    expect(text(details)).toBe(`smoke/Ornith-1.5-35B-A3B · ${LINE}`);
+    expect(out.indexOf('<div class="turn-stats-card"')).toBeGreaterThan(out.indexOf('<time'));
+    expect(card(out)).toContain(
+      '<span class="turn-stats-title">Where the 5.0 s went</span><span class="turn-stats-model" title="smoke/Ornith-1.5-35B-A3B">smoke/Ornith-1.5-35B-A3B</span>',
+    );
+    expect(pill(out)).not.toContain('smoke/');
+    expect(text(pill(out))).toMatch(/^Turn stats for Ornith 1.5 35B-A3B: 87 tok\/s · 5.0 s/);
   });
 
   it('names the model as the model buttons do: by its catalogue name when the page has the catalogue', () => {
     const id = 'openrouter/qwen/qwen3-coder';
-    const models = [{ id, name: 'Qwen: Qwen3 Coder 480B A35B' }];
-    expect(statsView(finished(metrics()), id)?.glance[0].text).toBe('Qwen 3 Coder');
-    expect(statsView(finished(metrics()), id, { models })?.glance[0].text).toBe('Qwen3 Coder 480B A35B');
     rememberModels({
-      models: [{ id, name: models[0].name, label: id, lab: 'unknown', location: 'local', cost: 'free' }],
+      models: [{ id, name: 'Qwen: Qwen3 Coder 480B A35B', label: id, lab: 'unknown', location: 'local', cost: 'free' }],
       defaults: { chat: id },
     });
     try {
-      const out = draw([answer], { turns: { t1: finished(metrics()) }, current: null }, { models: { t1: id } });
-      expect(text(toggle(out))).toBe(`Turn stats: Qwen3 Coder 480B A35B · ${GLANCE}`);
+      expect(text(pill(draw([answer], one, { models: { t1: id } })))).toMatch(
+        /^Turn stats for Qwen3 Coder 480B A35B: /,
+      );
     } finally {
       forgetModels();
     }
   });
 
-  it('opens, as a button the keyboard reaches, to the whole turn line and one row per request', () => {
-    const stats = { turns: { t1: finished(metrics(), metrics({ ttftMs: 300 })) }, current: null };
-    const out = draw([FIXTURES.user, answer], stats);
-    const button = toggle(out);
-    expect(button).toMatch(
-      /^<button type="button" class="turn-stats-toggle" aria-expanded="false" aria-controls="([^"]+)"/,
-    );
-    const id = button.match(/aria-controls="([^"]+)"/)?.[1];
-    const details = out.slice(out.indexOf('<div class="turn-stats-details"'));
-    // Closed, the details are in the page but hidden, under the row and named by the button.
-    expect(details).toMatch(new RegExp(`^<div class="turn-stats-details" id="${id}" hidden="">`));
-    expect(out.indexOf('<div class="turn-stats-details"')).toBeGreaterThan(out.indexOf('<time'));
-    expect(text(details)).toContain(
-      '680 tokens · 87 tok/s · 8.6 s · first token 0.4 s · prefill 0.4 s · ⚡92% cached · 2 requests',
-    );
-    const rows = [...details.matchAll(/<li class="turn-stats-request">([^<]*)<\/li>/g)].map((m) => m[1]);
-    expect(rows).toEqual([
-      '#1  first token 0.40 s · prefill 1,200 tok in 0.21 s (5,714 tok/s) · 340 tok in 3.9 s (87 tok/s)',
-      '#2  first token 0.30 s · prefill 1,200 tok in 0.21 s (5,714 tok/s) · 340 tok in 3.9 s (87 tok/s)',
+  it('draws one request as a bar of where its time went, with the key and the numbers as text', () => {
+    const shown = card(draw([FIXTURES.user, answer], one));
+    const bar = shown.match(/<span class="turn-stats-bar" aria-hidden="true">.*?<\/span><\/span>/)?.[0] ?? '';
+    expect([...bar.matchAll(/turn-stats-seg-(\w+)" style="flex-grow:(\d+)"/g)].map((m) => [m[1], m[2]])).toEqual([
+      ['wait', '190'],
+      ['prefill', '210'],
+      ['write', '3900'],
     ]);
+    const legend = [
+      ...shown.matchAll(/<li><span class="turn-stats-swatch [^"]+" aria-hidden="true"><\/span>(.*?)<\/li>/g),
+    ];
+    expect(legend.map((m) => text(m[1]))).toEqual(['Waiting 0.2 s', 'Prefill 0.2 s', 'Writing 3.9 s']);
+    expect(shown).toContain('<dt>First token</dt><dd class="turn-stats-value">0.4 s</dd>');
+    expect(shown).toContain(
+      '<dt>Output</dt><dd class="turn-stats-value">340 tok</dd><dd class="turn-stats-sub">87 tok/s</dd>',
+    );
+    expect(shown).not.toContain('turn-stats-waterfall');
+    expect(badNesting(shown)).toEqual([]);
+  });
+
+  it('draws several requests as a waterfall, a row each with its time', () => {
+    const two = finished(metrics({ endedAt: 5300 }), metrics({ ttftMs: 300, endedAt: 9800 }));
+    const out = draw([FIXTURES.user, answer], { turns: { t1: { ...two, endedAt: 10_000 } }, current: null });
+    const shown = card(out);
+    expect(shown).toContain('Where the 9.0 s went · 2 requests');
+    const rows = [...shown.matchAll(/<li class="turn-stats-request">(.*?)<\/li>/g)].map((m) => m[1]);
+    expect(rows.map((r) => text(r))).toEqual(['Request 14.3 s', 'Request 24.3 s']);
+    expect(rows[1]).toContain('<span class="turn-stats-track" aria-hidden="true"><span class="turn-stats-seg-gap"');
+    expect(shown).toContain('Tools and approvals</li>');
+    expect(shown).toContain('<dt>Total</dt><dd class="turn-stats-value">9.0 s</dd>');
     expect(badNesting(out)).toEqual([]);
   });
 
-  it('colours the cache share by how good it is, in the glance and the whole line, after the first turn', () => {
+  it('colours the cache share by how good it is, on the pill’s dot and the card’s cell, after the first turn', () => {
     const later = (m: RequestStat) =>
       draw([FIXTURES.user, answer, user2, { ...answer2, streaming: false } as Block], {
         turns: { t1: finished(metrics()), t2: finished(m) },
         current: null,
       });
     const good = answerRow(later(metrics()), 'b2');
-    expect(count(good, '<span class="turn-stats-cache turn-stats-good">⚡92% cached</span>')).toBe(2);
-    expect(answerRow(later(metrics({ cachedTokens: 9000 })), 'b2')).toContain('turn-stats-cache turn-stats-fair');
-    expect(answerRow(later(metrics({ cachedTokens: 1500 })), 'b2')).toContain('turn-stats-cache turn-stats-poor');
+    const goodCard = card(later(metrics()), 1);
+    expect(pill(good)).toContain(
+      '<span class="turn-stats-dot turn-stats-good" aria-hidden="true"></span><span>92% cached</span>',
+    );
+    expect(goodCard).toContain('<dt>Cache</dt><dd class="turn-stats-value turn-stats-good">92%</dd>');
+    expect(pill(answerRow(later(metrics({ cachedTokens: 9000 })), 'b2'))).toContain('turn-stats-dot turn-stats-fair');
+    expect(pill(answerRow(later(metrics({ cachedTokens: 1500 })), 'b2'))).toContain('turn-stats-dot turn-stats-poor');
   });
 
   it("leaves the cache share muted on the conversation's first turn, where there was nothing to reuse", () => {
@@ -910,22 +924,20 @@ describe("a finished turn's stats", () => {
       current: null,
     });
     const [first, second] = [answerRow(out), answerRow(out, 'b2')];
-    expect(first).toContain('<span>⚡0% cached</span>');
-    expect(first).not.toContain('turn-stats-cache');
-    // A later turn is coloured by how good its share is.
-    expect(second).toContain('<span class="turn-stats-cache turn-stats-poor">⚡0% cached</span>');
-    expect(statsView(finished(cold), undefined, { first: true })?.line.find((p) => p.kind === 'cache')?.tone).toBe(
-      undefined,
+    expect(pill(first)).not.toContain('cached');
+    expect(card(out, 0)).toContain(
+      '<dt>Cache</dt><dd class="turn-stats-value turn-stats-muted">0%</dd><dd class="turn-stats-sub">first turn</dd>',
     );
+    // A later turn is coloured by how good its share is.
+    expect(pill(second)).toContain('turn-stats-dot turn-stats-poor');
   });
 
-  it('draws a line of its own as a list item holding the toggle', () => {
+  it('draws a line of its own as a list item holding the pill', () => {
     const notice = { ...FIXTURES.notice, id: 'n1', turnId: 't1' } as Block;
-    const stats = { turns: { t1: finished(metrics()) }, current: null };
-    const out = draw([FIXTURES.user, FIXTURES.tool, notice], stats);
+    const out = draw([FIXTURES.user, FIXTURES.tool, notice], one);
     expect(count(out, 'data-kind="turn-stats"')).toBe(1);
     expect(out).toMatch(
-      /<li class="row-turn-stats" data-kind="turn-stats"><button type="button" class="turn-stats-toggle"/,
+      /<li class="row-turn-stats" data-kind="turn-stats"><button type="button" class="turn-stats-pill"/,
     );
   });
 
@@ -943,19 +955,6 @@ describe("a finished turn's stats", () => {
     const blocks = [FIXTURES.user, answer, aside, user2, streaming];
     expect([...statsAnswers(blocks, new Set(['n1']))]).toEqual([['t1', 'b']]);
     expect([...statsAnswers(blocks, new Set())]).toEqual([['t1', 'n1']]);
-  });
-
-  it('tells the glance from the whole line, and has nothing for a turn with no output', () => {
-    const view = statsView(finished(metrics()), 'ornith-35b');
-    expect(view?.glance.map((p) => p.text)).toEqual(['Ornith 35B', '87 tok/s', '⚡92% cached']);
-    expect(view?.glance.at(-1)?.tone).toBe('good');
-    expect(view?.line.map((p) => p.text).join(' · ')).toBe(`ornith-35b · ${LINE}`);
-    expect(
-      statsView(finished(metrics()))
-        ?.line.map((p) => p.text)
-        .join(' · '),
-    ).toBe(LINE);
-    expect(statsView(finished(metrics({ decodeTokens: 0 })))).toBeUndefined();
   });
 });
 

@@ -25,6 +25,11 @@ export interface RequestStat {
   wallMs: number;
   draftAccepted?: number;
   draftProposed?: number;
+  /**
+   * When the request finished (ms since 1970): the `at` of its assistant frame, which the engine sends once the
+   * request is done. Only the web page's fold sets it; with wallMs it places the request in the turn's timeline.
+   */
+  endedAt?: number;
 }
 
 /** A turn's requests, oldest first, and when it started and ended (ms since 1970, from frame `at`) and how. */
@@ -69,17 +74,18 @@ export function requestStat(stats: { metrics: RequestMetrics }): RequestStat {
   return r;
 }
 
-/** The turn with one more finished request. */
-export const addRequest = (t: TurnStats, stats: { metrics: RequestMetrics }): TurnStats => ({
+/** The turn with one more finished request, which ended at `endedAt` when the caller knows it. */
+export const addRequest = (t: TurnStats, stats: { metrics: RequestMetrics }, endedAt?: number): TurnStats => ({
   ...t,
-  requests: [...t.requests, requestStat(stats)],
+  requests: [...t.requests, endedAt === undefined ? requestStat(stats) : { ...requestStat(stats), endedAt }],
 });
 
 /**
  * A hosted API reports no prefill of its own: the backend fills prefillMs with time to first token (llm/openai.ts),
  * which would show the same wait twice and a made-up prefill speed. Only a request whose two differ has measured it.
+ * Exported for the web page's timeline, which counts an unmeasured prefill as waiting.
  */
-const measuredPrefill = (r: RequestStat) => r.prefillMs > 0 && r.prefillMs !== r.ttftMs;
+export const measuredPrefill = (r: RequestStat) => r.prefillMs > 0 && r.prefillMs !== r.ttftMs;
 
 /**
  * Nothing in the turn reported its cache: every request's cached count is an estimate of zero, which is what a hosted
@@ -249,9 +255,9 @@ const isOutcome = (o: unknown): o is NonNullable<TurnStats['outcome']> =>
 
 /**
  * Folds one frame into the stats, for a client that sees only frames (the web page's store): turn.started opens a
- * turn (startedAt from the frame's time), each assistant event adds a request to the open turn, turn.ended closes the open turn,
- * and transcript.reset starts over, as the transcript does. Immutable; a frame that changes nothing returns `s`
- * itself, so a store can skip a re-render.
+ * turn (startedAt from the frame's time), each assistant event adds a request to the open turn (endedAt from its
+ * time), turn.ended closes the open turn, and transcript.reset starts over, as the transcript does. Immutable; a frame
+ * that changes nothing returns `s` itself, so a store can skip a re-render.
  */
 export function foldTurnStats(s: TurnStatsState, f: TurnStatsFrame): TurnStatsState {
   const c = f.controller;
@@ -275,5 +281,5 @@ export function foldTurnStats(s: TurnStatsState, f: TurnStatsFrame): TurnStatsSt
   const ev = f.event as { type: string; stats?: { metrics?: RequestMetrics } } | undefined;
   if (ev?.type !== 'assistant' || !ev.stats?.metrics || s.current === null) return s;
   const t = s.turns[s.current] ?? EMPTY_TURN_STATS;
-  return { ...s, turns: { ...s.turns, [s.current]: addRequest(t, { metrics: ev.stats.metrics }) } };
+  return { ...s, turns: { ...s.turns, [s.current]: addRequest(t, { metrics: ev.stats.metrics }, f.at) } };
 }

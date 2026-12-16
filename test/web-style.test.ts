@@ -352,15 +352,16 @@ describe('the browser stylesheet', () => {
     }
   });
 
-  it('draws nothing as a pill but the avatar and the circle standing in for a lab with no mark', () => {
-    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar and the model menu's placeholder
-    // mark (a ring where a lab's logo would be) are the only things drawn fully round, whichever way a rule writes it.
+  it('draws nothing as a pill but the avatar, the cache dot and the circle standing in for a lab with no mark', () => {
+    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar, the turn stats' cache dot and the
+    // model menu's placeholder mark (a ring where a lab's logo would be) are the only things drawn fully round,
+    // whichever way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
     const round = rulesOf(CSS)
       .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
-    expect(round).toEqual(['.shell-avatar', '.lab-mark-none']);
+    expect(round).toEqual(['.shell-avatar', '.turn-stats-dot', '.lab-mark-none']);
   });
 
   it('rounds every control you press or choose: no pixel steps and no square corners', () => {
@@ -1243,7 +1244,7 @@ describe('the stylesheet’s named decisions', () => {
       // Every button in a message's row and the edit bar's Cancel take the row's element size.
       ['.message-actions', lengthPx(coarse('.message-actions', '--size-element-sm') ?? ''), 40],
       ['.editing-bar', lengthPx(coarse('.editing-bar', '--size-element-sm') ?? ''), 40],
-      ['.turn-stats-toggle', lengthPx(coarse('.turn-stats-toggle', 'min-block-size') ?? ''), 40],
+      ['.turn-stats-pill', lengthPx(coarse('.turn-stats-pill', 'min-block-size') ?? ''), 40],
       // A menu row is its line and its padding above and below: 44px.
       ['.menu-option', 2 * lengthPx(coarse('.menu-option', 'padding-block') ?? '') + MENU_LINE, 44],
     ];
@@ -1267,7 +1268,7 @@ describe('the stylesheet’s named decisions', () => {
     for (const selector of [
       '.approval-answers [role="option"]:focus-visible',
       '.queued-edit:focus-visible',
-      '.turn-stats-toggle:focus-visible',
+      '.turn-stats-pill:focus-visible',
       '.composer-pick:focus-visible',
       '.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible)',
       '.attachment-remove:focus-visible::before',

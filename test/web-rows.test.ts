@@ -560,12 +560,13 @@ describe("a finished turn's stats", () => {
   const DONE: TurnStatsState['turns'] = { t1: finished(metrics()) };
   const user2 = { ...user, id: 'u2', turnId: 't2', text: 'And the lexer?' } as Block;
   const answer2 = { ...answer, id: 'b2', turnId: 't2', text: 'Looking.' } as Block;
-  const glance = (row: AnswerRow | undefined) => row?.stats?.glance.map((p) => p.text).join(' · ');
+  const pill = (row: AnswerRow | undefined) => row?.stats?.pill.map((p) => p.text).join(' · ');
   const statsLines = (list: readonly TranscriptRow[]) => ofKind(list, 'turn-stats');
 
-  it("goes in the answer's row, led by the model's short name, with no line of its own", () => {
+  it("goes in the answer's row, with the model's short name in its card, with no line of its own", () => {
     const list = rows([user, read, answer], { stats: DONE, turnModels: { t1: 'ornith-35b' } });
-    expect(glance(answerRow(list))).toBe('Ornith 35B · 87 tok/s · ⚡92% cached');
+    expect(pill(answerRow(list))).toBe('87 tok/s · 5.0 s');
+    expect(answerRow(list)?.stats?.model).toEqual({ id: 'ornith-35b', name: 'Ornith 35B' });
     expect(statsLines(list)).toEqual([]);
   });
 
@@ -573,14 +574,14 @@ describe("a finished turn's stats", () => {
     const id = 'openrouter/qwen/qwen3-coder';
     const models = [{ id, name: 'Qwen: Qwen3 Coder 480B A35B' }];
     const named = rows([answer], { stats: DONE, turnModels: { t1: id }, models });
-    expect(answerRow(named)?.stats?.glance[0].text).toBe('Qwen3 Coder 480B A35B');
-    expect(glance(answerRow(rows([user, answer], { stats: DONE })))).toBe('87 tok/s · ⚡92% cached');
+    expect(answerRow(named)?.stats?.model?.name).toBe('Qwen3 Coder 480B A35B');
+    expect(answerRow(rows([user, answer], { stats: DONE }))?.stats?.model).toBeUndefined();
   });
 
   it("leaves the cache share muted on the conversation's first turn, coloured after it", () => {
     const cold = { t1: finished(metrics({ cachedTokens: 0 })), t2: finished(metrics({ cachedTokens: 0 })) };
     const list = rows([user, answer, user2, answer2], { stats: cold });
-    const tone = (row?: AnswerRow) => row?.stats?.glance.find((p) => p.kind === 'cache')?.tone;
+    const tone = (row?: AnswerRow) => row?.stats?.pill.find((p) => p.kind === 'cache')?.tone;
     expect(tone(answerRow(list))).toBeUndefined();
     expect(tone(answerRow(list, 'b2'))).toBe('poor');
     // The first turn is the first message's, past a notice that came before it on a turn of its own.
