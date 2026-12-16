@@ -1,5 +1,6 @@
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { allowHeld, subscribeAllowHeld } from './approval';
 import './astryx.css';
@@ -16,6 +17,7 @@ import {
   windowView,
 } from './desktop';
 import { leave } from './foot';
+import { morphPage } from './morph';
 import { portSocket } from './portsocket';
 import { RECENT_LIMIT, recentItems } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
@@ -187,7 +189,9 @@ function App() {
             }
             return id;
           },
-          show: (id) => go({ page: 'conversation', id }),
+          // Home glides into the conversation rather than cutting to it; flushSync draws the new page inside the
+          // transition's update, where the browser looks for it.
+          show: (id) => morphPage('start', () => flushSync(() => go({ page: 'conversation', id }))),
         },
         o,
         handover,

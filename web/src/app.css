@@ -5779,3 +5779,67 @@ button.talk-speaking:focus-visible {
 .conversation-row.stacked > .conversation-side > .terminal-pane {
   border-block-start: 1px solid var(--color-border);
 }
+
+/* == Page morph == */
+
+/*
+ * Home becoming the conversation it started (web/src/morph.ts sets data-morph="start" for the length of the view
+ * transition). The composer is one element across the two pages: it glides from home's column down to its dock. The
+ * main area is a layer of its own so that home fades out quickly and the conversation fades in a beat later under the
+ * moving composer; the sidebar, outside it, stays still. Nothing here applies under Reduce Motion: morph.ts does not
+ * start the transition then.
+ */
+:root[data-morph="start"] [role="main"] {
+  view-transition-name: quail-page;
+}
+
+:root[data-morph="start"] .home-compose .composer,
+:root[data-morph="start"] .dock .composer {
+  view-transition-name: quail-composer;
+}
+
+:root[data-morph="start"]::view-transition-group(quail-composer) {
+  animation-duration: var(--quail-morph);
+  animation-timing-function: var(--quail-ease);
+}
+
+/* The two composers' pictures cross-fade while the box moves, each pinned to the box's top, where the words are. */
+:root[data-morph="start"]::view-transition-old(quail-composer),
+:root[data-morph="start"]::view-transition-new(quail-composer) {
+  block-size: 100%;
+  object-fit: cover;
+  object-position: top;
+  animation-duration: var(--quail-morph);
+  animation-timing-function: var(--quail-ease);
+}
+
+:root[data-morph="start"]::view-transition-old(quail-page) {
+  animation: quail-morph-out var(--quail-fade-out) var(--quail-ease) both;
+}
+
+:root[data-morph="start"]::view-transition-new(quail-page) {
+  animation: quail-morph-in var(--quail-morph) var(--quail-ease) var(--quail-morph-lag) both;
+}
+
+@keyframes quail-morph-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes quail-morph-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* morph.ts starts no transition under Reduce Motion; should one run anyway, nothing in it moves. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-morph="start"]::view-transition-group(quail-composer),
+  :root[data-morph="start"]::view-transition-old(quail-composer),
+  :root[data-morph="start"]::view-transition-new(quail-composer),
+  :root[data-morph="start"]::view-transition-old(quail-page),
+  :root[data-morph="start"]::view-transition-new(quail-page) {
+    animation: none;
+  }
+}

@@ -11,7 +11,7 @@ import { answerError } from '../approval';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
-import { suggest } from '../draft';
+import { sendWaitingFor, suggest } from '../draft';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import type { Route } from '../router';
@@ -101,6 +101,12 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   );
 
   const blocks = state?.transcript.blocks ?? [];
+  // Opened from home with its first message on the way: the welcome card would show for a moment and be replaced, so
+  // the conversation waits quietly for that message instead, unless the send fails.
+  const [firstOnItsWay, setFirstOnItsWay] = useState(() => sendWaitingFor(sessionId));
+  useEffect(() => {
+    if (blocks.length > 0 || error) setFirstOnItsWay(false);
+  }, [blocks.length, error]);
   // The composer's state lives here, so Edit can fill the box and send in its place.
   const composer = useComposerController({ connection, onError: setError });
   const revisions = useRevisions({
@@ -308,13 +314,15 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           }
           emptyState={
             <>
-              <EmptyConversation
-                version={connection.engineVersion}
-                mode={state.status.mode}
-                model={state.status.model || undefined}
-                cwd={state.status.cwd}
-                onPick={suggest}
-              />
+              {!firstOnItsWay && (
+                <EmptyConversation
+                  version={connection.engineVersion}
+                  mode={state.status.mode}
+                  model={state.status.model || undefined}
+                  cwd={state.status.cwd}
+                  onPick={suggest}
+                />
+              )}
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
               {tail}
             </>

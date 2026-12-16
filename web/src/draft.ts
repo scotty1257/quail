@@ -47,6 +47,14 @@ export function suggest(text: string): void {
 }
 
 /**
+ * Whether a message is waiting to be sent as `sessionId`'s first, left by home as it opened that conversation. Read
+ * without taking it, so the conversation can hold its welcome back for a message that is about to replace it.
+ */
+export function sendWaitingFor(sessionId: string): boolean {
+  return waiting?.send === true && waiting.sessionId === sessionId;
+}
+
+/**
  * The waiting draft, once: a second call finds nothing until another is set. `sessionId` is the asking composer's
  * conversation (none on home); a draft meant for another conversation stays for that one.
  */
