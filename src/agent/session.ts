@@ -1085,7 +1085,8 @@ export class Session {
           // A reply that hit the decode cap while writing tool calls: only its last call can be cut off (see
           // ToolRunner.cutOff). The cap is the number the model is told about, so it is only known when one is set.
           const hitCap = ev.stats.metrics.doneReason === 'length' && limits.maxTokens > 0;
-          cutOffAt = hitCap && m.tool_calls?.length ? limits.maxTokens : undefined;
+          // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
+          cutOffAt = hitCap && m.tool_calls?.length && !ev.stats.recoveredCalls ? limits.maxTokens : undefined;
           hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');

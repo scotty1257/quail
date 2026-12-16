@@ -1,7 +1,7 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
@@ -59,5 +59,23 @@ describe('an answer cut off at the decode limit', () => {
     llama.script = [{ content: 'The three steps are: first, open the', doneReason: 'length' }];
     await run(s, 'explain');
     expect(s.conversation.view.messages.at(-1)?.content).toBe('The three steps are: first, open the');
+  });
+});
+
+describe('a tool call written as text in a reply that hit the token limit', () => {
+  it('runs a call whose JSON was complete', async () => {
+    const s = await session();
+    s.auto = true;
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    llama.script = [
+      {
+        content: '<tool_call>{"name":"read_file","arguments":{"path":"a.txt"}}</tool_call> and then I keep on writing',
+        doneReason: 'length',
+      },
+      { content: 'ok' },
+    ];
+    await run(s, 'read a.txt');
+    const sent = (llama.requests.at(-1) as { messages: { role: string; content: string }[] }).messages;
+    expect(sent.find((m) => m.role === 'tool')?.content).toContain('hello');
   });
 });
