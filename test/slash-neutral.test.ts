@@ -115,7 +115,9 @@ describe('commands without the terminal UI', () => {
   });
 
   it('/model <id> for a model on this machine names no provider', async () => {
-    const { host, calls } = recordingHost({ mode: 'code', model: 'small' } as never);
+    const { host, calls } = recordingHost({ mode: 'code', model: 'small' } as never, {
+      offeredModels: async () => ({ ids: ['qwen3.5:4b'] }),
+    });
     await runCommand(host, '/model qwen3.5:4b');
     expect(host.refresh).toHaveBeenCalledTimes(1);
     expect(calls.notices.at(-1)).toEqual(['Model → qwen3.5:4b · /model save keeps it for code mode', 'ok']);

@@ -1,4 +1,5 @@
 import type { Session } from '../../agent/session';
+import type { OfferedModels } from '../modellist';
 
 /** How a notice reads: the terminal colours it, the browser styles it. */
 export type Tone = 'info' | 'warn' | 'error' | 'ok';
@@ -62,6 +63,8 @@ export interface CommandHost {
    * Without it /model falls back to `pick`.
    */
   browseModels?(choices: ModelChoices): void;
+  /** The models this engine offers, for checking a typed `/model <name>`. Defaults to the real list; the engine's tests replace it. */
+  offeredModels?(wanted: string[]): Promise<OfferedModels>;
   /** Make another session the current one (/resume, /code, /chat). */
   replaceSession(next: Session): void;
   /**

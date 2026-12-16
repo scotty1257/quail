@@ -1,3 +1,4 @@
+import { routeModel } from '../../config';
 import { saveModelChoice } from '../../config/edit';
 import { makeRoomFor } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
@@ -5,7 +6,7 @@ import { startingLevel, thinkOf } from '../../llm/thinklevels';
 import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
-import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
+import { listModelChoices, type OfferedModels, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
 import { type CommandContext, type PickItem, wantedOn } from './host';
 
@@ -51,6 +52,40 @@ function switchModel(host: CommandContext['host'], model: string): void {
   );
 }
 
+/** How many model names a refusal lists before it points to `/model` for the rest. */
+const NAMES_IN_REFUSAL = 12;
+
+/**
+ * Why `/model <name>` cannot move to a typed name, or undefined when it can. A name is fine when it is one the
+ * session already uses (the current model, a mode's default, the heavy model) or one the engine offers: an installed
+ * or Ollama model, a configured one or a catalogue entry. The refusal lists what exists. When a hosted catalogue could
+ * not be read the name may still be real, so it goes through, and `unchecked` says so for a warning.
+ */
+async function refusalFor(
+  host: CommandContext['host'],
+  s: ReturnType<CommandContext['host']['session']>,
+  name: string,
+): Promise<{ refusal?: string; unchecked?: boolean }> {
+  const known = [s.model, s.config.models.heavy, ...Object.values(s.config.models)];
+  if (known.some((m) => m === name || routeModel(s.config, m) === name)) return {};
+  // A hosted model with no key can't be listed: the switch says to connect it first.
+  const r = remoteModel(name);
+  if (r && missingKey(r)) return {};
+  const routed = routeModel(s.config, name);
+  let offered: OfferedModels;
+  try {
+    offered = await (host.offeredModels?.([name, routed]) ?? offeredModels(s.config, [name, routed]));
+  } catch {
+    return { unchecked: true };
+  }
+  if (offered.ids.includes(name) || offered.ids.includes(routed)) return {};
+  if (offered.incomplete) return { unchecked: true };
+  const names = offered.ids.slice(0, NAMES_IN_REFUSAL);
+  const more = offered.ids.length > names.length ? `, … (/model lists them all)` : '';
+  const list = names.length ? `Available: ${names.join(', ')}${more}` : 'No models are installed or configured';
+  return { refusal: `No model called "${name}" — the model stays ${s.model}. ${list}` };
+}
+
 export async function cmdModel(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
@@ -70,6 +105,9 @@ export async function cmdModel(ctx: CommandContext) {
     return;
   }
   if (arg) {
+    const { refusal, unchecked } = await refusalFor(host, s, arg);
+    if (refusal) return notice(refusal, 'warn');
+    if (unchecked) notice(`Couldn't check that "${arg}" exists: a model list could not be read`, 'warn');
     switchModel(host, arg);
   } else {
     try {

@@ -704,6 +704,7 @@ export class SessionHost {
     return {
       session: () => live.session,
       busy: () => held(live),
+      offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),

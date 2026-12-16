@@ -693,12 +693,12 @@ describe('session host', () => {
   it('tells the client the status changed when command.invoke runs /model <id>, so its model button follows', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const before = controllers('status.changed').length;
-    const inv = request('command.invoke', { sessionId, line: '/model some-other-model' });
+    const inv = request('command.invoke', { sessionId, line: '/model big' });
     await host.handle(inv);
     expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true } });
     const changes = controllers('status.changed');
     expect(changes).toHaveLength(before + 1);
-    expect(changes.at(-1)).toMatchObject({ mode: 'chat', model: 'some-other-model' });
+    expect(changes.at(-1)).toMatchObject({ mode: 'chat', model: 'big' });
   });
 
   it('runs a slash command from command.invoke and sends its output as command.output', async () => {
