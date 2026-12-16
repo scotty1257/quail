@@ -47,6 +47,9 @@ export const OPTIONS = {
   version: { type: 'boolean', short: 'v' },
 } as const;
 
+/** A command line that quail cannot read (an unknown flag, a flag missing its value): reported in a sentence, not a stack. */
+export class UsageError extends Error {}
+
 const parseFlags = (args: string[]) => parseArgs({ args, allowPositionals: true, options: OPTIONS });
 
 /** The parsed flags, typed from OPTIONS (booleans as boolean, strings as string, repeatable ones as arrays). */
@@ -65,7 +68,19 @@ export interface CliArgs {
   worktreeName: string | undefined;
 }
 
-/** Parse quail's arguments (without node and the script path). Throws on an unknown flag, as parseArgs does. */
+/** The sentence for a parseArgs failure, naming the flag it was about. */
+function usageMessage(e: { code: string; message: string }): string {
+  const flag = e.message.match(/'(-[^']*)'/)?.[1];
+  const hint = 'Run quail --help for the options.';
+  if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `Unknown option ${flag ?? ''}. ${hint}`.replace('  ', ' ');
+  if (flag && /missing/.test(e.message)) return `The option ${flag} needs a value. ${hint}`;
+  return `${e.message.split('.')[0]}. ${hint}`;
+}
+
+/**
+ * Parse quail's arguments (without node and the script path). Throws UsageError on an unknown flag or a flag
+ * missing its value; anything else parseArgs throws is a bug and is left as it is.
+ */
 export function parseCliArgs(argv: string[]): CliArgs {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
   let worktreeName: string | undefined;
@@ -75,6 +90,14 @@ export function parseCliArgs(argv: string[]): CliArgs {
     worktreeName = m[1];
     return '--worktree';
   });
-  const { values, positionals } = parseFlags(args);
+  let parsed: ReturnType<typeof parseFlags>;
+  try {
+    parsed = parseFlags(args);
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_')) throw new UsageError(usageMessage(e as never));
+    throw e;
+  }
+  const { values, positionals } = parsed;
   return { sub: positionals[0], positionals, rest: positionals.slice(1), values, worktreeName };
 }

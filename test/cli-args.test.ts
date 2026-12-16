@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCliArgs } from '../src/cli/args';
+import { parseCliArgs, UsageError } from '../src/cli/args';
 
 describe('parseCliArgs', () => {
   it('splits the subcommand from its words and types the flags', () => {
@@ -24,7 +24,13 @@ describe('parseCliArgs', () => {
     expect(a.sub).toBe('what');
   });
 
-  it('rejects an unknown flag', () => {
-    expect(() => parseCliArgs(['--nope'])).toThrow();
+  it('rejects an unknown flag with a sentence that names it and points to --help', () => {
+    expect(() => parseCliArgs(['--nope'])).toThrow(UsageError);
+    expect(() => parseCliArgs(['sessions', '--limit', '5'])).toThrow('Unknown option --limit. Run quail --help');
+  });
+
+  it('rejects a flag missing its value, naming the flag', () => {
+    expect(() => parseCliArgs(['-m'])).toThrow(UsageError);
+    expect(() => parseCliArgs(['-m'])).toThrow(/needs a value.*--help/);
   });
 });

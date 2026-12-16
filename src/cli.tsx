@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import pkg from '../package.json';
-import { type CliArgs, parseCliArgs } from './cli/args';
+import { type CliArgs, parseCliArgs, UsageError } from './cli/args';
 import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
 import { HELP } from './cli/help';
@@ -53,4 +53,5 @@ function startupConfig({ sub, values }: CliArgs): Config {
   return config;
 }
 
-main().catch((e) => fail((e as Error)?.stack ?? String(e)));
+// A command line that could not be read is the user's to fix, so one sentence and exit 2; a real crash keeps its stack.
+main().catch((e) => (e instanceof UsageError ? fail(e.message, 2) : fail((e as Error)?.stack ?? String(e))));
