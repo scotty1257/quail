@@ -7,8 +7,8 @@ import type { LspClient } from '../lsp/client';
 import { formatDiagnostics, uriToRel } from '../lsp/diagnostics';
 import type { Location, Position } from '../lsp/protocol';
 import { resolvePath } from '../pathutil';
-import { projectFiles } from '../project';
-import { prepareRepoIndex, tagFile } from '../repomap';
+import { projectFiles } from '../repo/project';
+import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { blockedFiles, rel, secretPathReason } from './fs';
 import { defineTool, type ToolContext, traitsFor, truncate } from './registry';
 

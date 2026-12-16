@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
-import { type Conflict, type FileSide, readSide, sameSide } from '../fileside';
+import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';

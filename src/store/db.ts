@@ -253,7 +253,7 @@ export function saveSession(
     );
 }
 
-/** A /rewind checkpoint as saved with its session (src/checkpoints.ts has the meaning of each field). */
+/** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */
 export interface SavedCheckpoint {
   sha: string;
   label: string;

@@ -1,5 +1,5 @@
 import { createTwoFilesPatch } from 'diff';
-import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES } from '../fileside';
+import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES } from '../git/fileside';
 
 /** A side as diffable text: '' for a missing file, undefined when it isn't text. */
 function textOf(side: FileSide): string | undefined {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
 import { openFileHistory } from '../src/agent/filehistory';
 import type { Session } from '../src/agent/session';
-import type { Untouched } from '../src/checkpoints';
+import type { Untouched } from '../src/git/checkpoints';
 import { editFileTool, undoLast } from '../src/tools/edit';
 import type { ConflictPrompt } from '../src/ui/conflict';
 import { helpList, type Picker, runSlash, type SlashHost } from '../src/ui/slash';

@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkpoints, RestoreError } from '../src/checkpoints';
-import { MAX_DIFF_BYTES } from '../src/fileside';
+import { Checkpoints, RestoreError } from '../src/git/checkpoints';
+import { MAX_DIFF_BYTES } from '../src/git/fileside';
 import { conflictPatch } from '../src/ui/conflict';
 import { tempDir } from './helpers';
 

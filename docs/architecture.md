@@ -16,7 +16,7 @@ measurements are in docs/performance.md.
 | Tools | `src/tools/` | Each tool is a `defineTool` (`registry.ts`). `classify.ts` analyses a shell line; `shell.ts` runs it. |
 | Local models | `src/models/` | Find, pull, profile and start local models (`llamastart.ts` runs llama-server, `local.ts` scans the models folder). |
 | Backends | `src/llm/` | `client.ts` picks a backend per model; `ollama.ts`, `openai.ts`, `llamaserver.ts` speak the wire formats; `toolparse.ts` recovers tool calls written as text. |
-| Safety | `src/settings.ts`, `src/sandbox.ts`, `src/tools/netguard.ts`, `src/tools/sensitive.ts`, `src/checkpoints.ts` | Rules and trust, the macOS sandbox, network checks, secret paths, the shadow git repo. |
+| Safety | `src/settings.ts`, `src/sandbox.ts`, `src/tools/netguard.ts`, `src/tools/sensitive.ts`, `src/git/checkpoints.ts` | Rules and trust, the macOS sandbox, network checks, secret paths, the shadow git repo. |
 | Storage | `src/store/` (`node:sqlite`), `src/paths.ts` | Sessions, history, telemetry. Paths are read when called, never cached. |
 
 ## Dependency rules

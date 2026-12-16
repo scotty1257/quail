@@ -16,7 +16,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints } from '../src/git/checkpoints';
 
 /** A file of `bytes` zeros, sparse so the test writes almost nothing to disk. */
 function sparseFile(path: string, bytes: number) {

@@ -1,4 +1,4 @@
-import type { Conflict } from '../fileside';
+import type { Conflict } from '../git/fileside';
 import { conflictPatch } from '../interaction/conflictpatch';
 import { renderDiff } from './diffview';
 import { canAnswerApproval } from './typeahead';

@@ -30,7 +30,7 @@ const { appendHistory } = await import('../src/ui/history');
 const { record } = await import('../src/telemetry');
 const { saveKey, credentialsPath } = await import('../src/config/credentials');
 const { openRouterModels } = await import('../src/llm/openrouter');
-const { Checkpoints } = await import('../src/checkpoints');
+const { Checkpoints } = await import('../src/git/checkpoints');
 
 const mode = (p: string) => lstatSync(p).mode & 0o777;
 

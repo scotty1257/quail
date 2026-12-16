@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
 
 afterEach(() => vi.unstubAllEnvs());

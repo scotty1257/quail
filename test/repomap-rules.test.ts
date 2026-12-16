@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { codePrompt, createSession } from '../src/modes';
-import { prepareRepoIndex } from '../src/repomap';
+import { prepareRepoIndex } from '../src/repo/repomap';
 
 /** A code-mode project with one ordinary file and one under secrets/, and its system prompt once the map is built. */
 async function promptWith(rules: { deny?: string[]; ask?: string[] }, treeSitter: boolean) {

@@ -65,7 +65,7 @@ async function read(format: 'step' | 'iges' | 'brep', bytes: Uint8Array, maxTria
 }
 
 /**
- * Loads the WebAssembly module, its .wasm resolved as src/repomap.ts resolves tree-sitter's. Its own messages ("Total
+ * Loads the WebAssembly module, its .wasm resolved as src/repo/repomap.ts resolves tree-sitter's. Its own messages ("Total
  * number of loaded entities") would land on the terminal, so they are dropped.
  */
 async function loadOcct(): Promise<Occt> {

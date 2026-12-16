@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints } from '../src/git/checkpoints';
 import { editFileTool } from '../src/tools/edit';
 import { tempDir, toolCtx } from './helpers';
 

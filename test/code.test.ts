@@ -8,7 +8,7 @@ import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src
 import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import type { LspClient } from '../src/lsp/client';
-import { buildRepoIndex, tagFile } from '../src/repomap';
+import { buildRepoIndex, tagFile } from '../src/repo/repomap';
 import { codeNavTool, locate, withWarmup } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
 import { tempDir, toolCtx } from './helpers';

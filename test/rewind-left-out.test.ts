@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/checkpoints';
+import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
 
 /**

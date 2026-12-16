@@ -4,6 +4,7 @@ import pkg from '../../package.json';
 import type { Draft } from '../agent/ready';
 import type { Session } from '../agent/session';
 import { type Config, keepAlive, type Mode, requestCtx } from '../config';
+import type { Worktree } from '../git/worktree';
 import { loadedModels, warmup } from '../llm/client';
 import { backfillEmbeddings } from '../memory';
 import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from '../settings';
@@ -15,7 +16,6 @@ import { captureMouse, setMouseReporting } from '../ui/mouse';
 import { applyLightPalette, theme } from '../ui/theme';
 import { shouldOfferTrust } from '../ui/trustpicker';
 import { openInBrowser, TermViewer } from '../web/termviewer';
-import type { Worktree } from '../worktree';
 import { fail } from './fail';
 
 /** What the Ink front end needs besides the session. */

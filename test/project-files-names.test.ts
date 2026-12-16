@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { listMentionPaths } from '../src/interaction/mentionpaths';
-import { projectFiles } from '../src/project';
+import { projectFiles } from '../src/repo/project';
 import { readFileTool } from '../src/tools/fs';
 import { tempDir, toolCtx } from './helpers';
 

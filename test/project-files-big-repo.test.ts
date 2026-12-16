@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { projectFiles } from '../src/project';
+import { projectFiles } from '../src/repo/project';
 import { tempDir } from './helpers';
 
 describe('project files in a big repository', () => {

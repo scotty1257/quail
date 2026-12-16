@@ -4,8 +4,8 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { Shutdown, signalExitCode, terminalRestoreSequence } from '../src/shutdown';
-import { createWorktree, finishWorktree } from '../src/worktree';
 
 function fakeTerminal() {
   const written: string[] = [];

@@ -1,6 +1,6 @@
 import { join, relative, sep } from 'node:path';
 import { resolvePath } from '../pathutil';
-import { projectFiles } from '../project';
+import { projectFiles } from '../repo/project';
 
 /**
  * Project files a missing path probably meant. Small models guess paths by convention (`src/utils.ts` when the file is

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { appleDate, parseWhen } from '../src/apple';
 import { extractImages, stripContext, toMarkdown } from '../src/attachments';
-import { codeMap, symbolsOf } from '../src/codemap';
 import { expandCommand, loadCommands } from '../src/custom/commands';
+import { codeMap, symbolsOf } from '../src/repo/codemap';
 import { sandboxProfile } from '../src/sandbox';
 import { trustProject } from '../src/settings';
 

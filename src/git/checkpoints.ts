@@ -5,10 +5,10 @@ import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { dataDir } from '../paths';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { displayText } from '../util/text';
 import { type Conflict, type FileSide, MAX_DIFF_BYTES, readSide } from './fileside';
-import { dataDir } from './paths';
-import { ensurePrivateDir, writePrivateFile } from './privatefs';
-import { displayText } from './util/text';
 
 const run = promisify(execFile);
 

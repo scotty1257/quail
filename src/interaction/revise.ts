@@ -8,7 +8,7 @@ import {
   STILL_WORKING,
 } from '../agent/revise';
 import type { Session } from '../agent/session';
-import { untouchedLines } from '../checkpoints';
+import { untouchedLines } from '../git/checkpoints';
 import { trimCapture } from '../memory/capture';
 import { displayText } from '../util/text';
 import type { CommandHost } from './slash/host';

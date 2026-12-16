@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/checkpoints';
+import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
 
 /** git in `cwd` with no user or system config, so the developer's settings (signing, hooks) can't change a result. */

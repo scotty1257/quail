@@ -6,10 +6,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { expandMentions, shellContext, stripContext } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { BUILTIN_AGENTS, loadAgents } from '../src/custom/agents';
+import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { decide, hookMatches, loadSettings, suggestRule, trustProject } from '../src/settings';
 import { numberedSteps, planTool, stepsFromText } from '../src/tools/plan';
 import { complete, fuzzyScore } from '../src/ui/complete';
-import { createWorktree, finishWorktree } from '../src/worktree';
 // The built-in tools register their traits as their modules load; these tests name them only.
 import '../src/modes';
 

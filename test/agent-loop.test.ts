@@ -523,7 +523,7 @@ describe('checkpoints', () => {
 
   it('snapshots even when the user signs every commit', async () => {
     gitConfig('[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/gpg\n');
-    const { Checkpoints } = await import('../src/checkpoints');
+    const { Checkpoints } = await import('../src/git/checkpoints');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-loop-proj-'));
     writeFileSync(join(cwd, 'a.txt'), 'v1');
     const cps = new Checkpoints(cwd);
@@ -554,7 +554,7 @@ describe('checkpoints', () => {
   });
 
   it('starts snapshotting once the git problem is fixed, without a restart', async () => {
-    const { Checkpoints } = await import('../src/checkpoints');
+    const { Checkpoints } = await import('../src/git/checkpoints');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-loop-proj-'));
     writeFileSync(join(cwd, 'a.txt'), 'v1');
     const unblock = blockCheckpoints(cwd);

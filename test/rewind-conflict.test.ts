@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Checkpoints, rewindConflicts } from '../src/checkpoints';
+import { Checkpoints, rewindConflicts } from '../src/git/checkpoints';
 import { dataDir } from '../src/paths';
 import { tempDir } from './helpers';
 

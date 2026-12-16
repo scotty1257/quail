@@ -1,6 +1,6 @@
 import { lexer, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { RestoreError, rewindReport, type Untouched, untouchedLines } from '../src/checkpoints';
+import { RestoreError, rewindReport, type Untouched, untouchedLines } from '../src/git/checkpoints';
 
 const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
 

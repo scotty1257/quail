@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createWorktree, finishWorktree } from '../src/worktree';
+import { createWorktree, finishWorktree } from '../src/git/worktree';
 import { realTempDir } from './helpers';
 
 const setup = () => {

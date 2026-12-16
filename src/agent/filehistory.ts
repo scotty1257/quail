@@ -1,5 +1,5 @@
-import { type Checkpoint, Checkpoints, type Restored, type Untouched } from '../checkpoints';
-import type { Conflict } from '../fileside';
+import { type Checkpoint, Checkpoints, type Restored, type Untouched } from '../git/checkpoints';
+import type { Conflict } from '../git/fileside';
 import { loadCheckpoints } from '../store/db';
 import { type UndoConflict, type UndoResult, undoLast, undoOverwrite } from '../tools/edit';
 import type { Risk } from '../tools/registry';
@@ -109,7 +109,7 @@ function newest(list: Checkpoint[]): Checkpoint | undefined {
 
 /**
  * The file history of a project's own conversation. With `checkpoints` it takes them in `cwd`'s shadow repository
- * (src/checkpoints.ts), and a `resume`d conversation reads back the ones saved with it (#42); without, it still keeps
+ * (src/git/checkpoints.ts), and a `resume`d conversation reads back the ones saved with it (#42); without, it still keeps
  * /undo.
  */
 export function openFileHistory(o: {

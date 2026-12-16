@@ -1,9 +1,9 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
 import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, userTurns } from '../../agent/revise';
-import { type Checkpoint, RestoreError, rewindReport } from '../../checkpoints';
 import { isProjectMode } from '../../config';
-import { type Conflict, sameConflicts } from '../../fileside';
+import { type Checkpoint, RestoreError, rewindReport } from '../../git/checkpoints';
+import { type Conflict, sameConflicts } from '../../git/fileside';
 import { runShell } from '../../settings';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
