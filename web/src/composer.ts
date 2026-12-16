@@ -130,7 +130,7 @@ export function composerPlaceholder(o: {
 
 /** Why `!cmd` doesn't run in the page; the composer shows it and keeps the line (docs/web/browser-contract.md). */
 export const BANG_REFUSAL =
-  'Running a shell command with ! works in the terminal and the Mac app, not in the browser. Your text is still in the box. Ask Quail to run it instead, and you will get to approve it.';
+  'Running a shell command with ! works in the terminal, not in the browser. Your text is still in the box. Ask Quail to run it instead, and you will get to approve it.';
 
 /**
  * Sends a line to a conversation as the terminal reads it (routeInput): a command runs as a command, a path or `//`

@@ -128,7 +128,12 @@ describe('the placeholder', () => {
 describe('sendLine routes as the terminal does', () => {
   const run = async (line: string) => {
     const sent: Array<[string, unknown]> = [];
-    const connection = { request: (async (m: string, p: unknown) => (sent.push([m, p]), {})) as never };
+    const connection = {
+      request: (async (m: string, p: unknown) => {
+        sent.push([m, p]);
+        return {};
+      }) as never,
+    };
     const result = await sendLine(connection, 's1', line).then(
       () => undefined,
       (e: Error) => e,

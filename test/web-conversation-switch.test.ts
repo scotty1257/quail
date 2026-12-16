@@ -1,10 +1,11 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FakeEvent, installFakeWindow } from './fake-dom';
+import { installFakeWindow } from './fake-dom';
 
 /*
- * What is written in one conversation's box, when switching. Switching from one open conversation to another (a row under Recent) renders the same <Conversation> with a new
- * sessionId, as web/src/main.tsx does: no key.
+ * What is written in one conversation's box, when switching. Switching from one open conversation to another (a row
+ * under Recent) renders the same <Conversation> with a new sessionId, as web/src/main.tsx does; Conversation keys its
+ * view by sessionId, so nothing typed in one carries into the next.
  */
 const win = installFakeWindow();
 vi.stubGlobal('CSS', { supports: () => false, escape: (s: string) => s });
@@ -49,10 +50,16 @@ describe('after switching conversations', () => {
     const sent: unknown[] = [];
     const connection = {
       onEvent: () => () => {},
-      onState: (fn: (s: string) => void) => (fn('ready'), () => {}),
+      onState: (fn: (s: string) => void) => {
+        fn('ready');
+        return () => {};
+      },
       offers: () => false,
       capabilities: [],
-      request: async (method: string, params: unknown) => (method === 'turn.submit' ? (sent.push(params), {}) : {}),
+      request: async (method: string, params: unknown) => {
+        if (method === 'turn.submit') sent.push(params);
+        return {};
+      },
     } as never;
     const states: Record<string, ReturnType<typeof emptyConversation>> = {
       a: emptyConversation(),
