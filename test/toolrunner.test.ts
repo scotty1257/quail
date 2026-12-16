@@ -1,0 +1,163 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ToolCall } from 'ollama';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { approvalFor } from '../src/agent/approval';
+import { EgressGuard } from '../src/agent/egress';
+import { EgressPolicy } from '../src/agent/egresspolicy';
+import type { AgentEvent, ApprovalRequest } from '../src/agent/events';
+import { openFileHistory } from '../src/agent/filehistory';
+import type { StoredMessage } from '../src/agent/request';
+import { type CallOptions, ToolRunner, type ToolRunnerHost } from '../src/agent/toolrunner';
+import { TurnState } from '../src/agent/turnstate';
+import { DEFAULTS } from '../src/config';
+import { loadSettings } from '../src/settings';
+import { defineTool, type Risk, type ToolDef, type ToolTraits, traitsFor, traitsOf } from '../src/tools/registry';
+import { realTempDir } from './helpers';
+
+/** A tool that records whether it ran; `traits` null makes it a tool quail can't see into. */
+function probe(name: string, risk: Risk, traits: ToolTraits | null = traitsFor({})) {
+  const ran: unknown[] = [];
+  const tool = defineTool({
+    name,
+    description: 'probe',
+    schema: z.object({ path: z.string().optional() }),
+    risk,
+    traits: traits ?? undefined,
+    run: async (args) => {
+      ran.push(args);
+      return 'done';
+    },
+  });
+  return { tool, ran };
+}
+
+/** A runner over a fake session holding `tools`, with plan mode, auto mode and rules as given. */
+function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny?: string[] } = {}) {
+  const cwd = realTempDir('runner');
+  writeFileSync(join(cwd, 'a.txt'), 'a');
+  const config = structuredClone(DEFAULTS);
+  const settings = loadSettings(config, cwd, { deny: o.deny ?? [] });
+  const messages: StoredMessage[] = [];
+  const host: ToolRunnerHost = {
+    id: 'runner-test',
+    cwd,
+    config,
+    mode: 'code',
+    model: 'm',
+    settings,
+    auto: o.auto ?? false,
+    planMode: o.planMode ?? false,
+    plan: [],
+    allowed: new Set(),
+    unsandboxed: [],
+    egress: new EgressGuard(),
+    get policy() {
+      return policy;
+    },
+    history: openFileHistory({ cwd, conversation: 'runner-test' }),
+    visibleTools: () => tools.filter((t) => traitsOf(t).planMode !== (o.planMode ? 'hidden' : 'only')),
+    approval: (tool, args, risk, taint, recovered) =>
+      approvalFor(tool, args, risk, {
+        rules: settings.rules,
+        cwd,
+        ctx: host.ctx(new AbortController().signal),
+        auto: host.auto,
+        allowed: host.allowed,
+        egress: taint,
+        recovered,
+      }),
+    recovered: () => false,
+    ctx: (signal) => ({ cwd, config, signal }),
+    runHook: async () => undefined,
+    sandboxesProjectCommands: () => false,
+    add: (m) => messages.push(m),
+    pruneImages: () => {},
+    strike: () => {},
+    markEdited: () => {},
+    runAgent: async () => ({ output: 'no agents here', isError: true }),
+    // biome-ignore lint/correctness/useYield: the plan dialog is never shown here.
+    approvePlan: async function* () {
+      return { outcome: 'rejected' as const };
+    },
+    allowForProject: () => {},
+  };
+  const policy = new EgressPolicy({
+    id: host.id,
+    config,
+    cwd,
+    settings,
+    conversation: { view: { messages } },
+    egress: host.egress,
+  });
+  const runner = new ToolRunner(host);
+  const asked: ApprovalRequest[] = [];
+  const run = async (name: string, args: Record<string, unknown>, answer: 'yes' | 'no' = 'yes') => {
+    const opts: CallOptions = {
+      signal: new AbortController().signal,
+      approve: async (r) => {
+        asked.push(r);
+        return answer;
+      },
+    };
+    const call: ToolCall = { function: { name, arguments: args } };
+    const state = new TurnState(new Map(tools.map((t) => [t.name, t])));
+    const events: AgentEvent[] = [];
+    const gen = runner.run(call, state, opts);
+    let next = await gen.next();
+    while (!next.done) {
+      events.push(next.value);
+      next = await gen.next();
+    }
+    return { stopped: next.value === 'stop', events, result: messages.at(-1)?.content };
+  };
+  return { run, asked, messages };
+}
+
+describe('ToolRunner', () => {
+  it('runs a safe call without asking', async () => {
+    const { tool, ran } = probe('look', 'safe');
+    const h = harness([tool]);
+    expect((await h.run('look', {})).result).toBe('done');
+    expect(ran).toHaveLength(1);
+    expect(h.asked).toHaveLength(0);
+  });
+
+  it('asks before a write call outside auto mode, and a no stops the turn without running it', async () => {
+    const { tool, ran } = probe('change', 'write');
+    const h = harness([tool]);
+    const r = await h.run('change', { path: 'a.txt' }, 'no');
+    expect(h.asked).toHaveLength(1);
+    expect(r.stopped).toBe(true);
+    expect(ran).toHaveLength(0);
+    expect(r.result).toMatch(/declined/);
+  });
+
+  it('refuses a call a deny rule covers, in auto mode too, without asking or running it', async () => {
+    const { tool, ran } = probe('change', 'write');
+    const h = harness([tool], { auto: true, deny: ['change'] });
+    expect((await h.run('change', { path: 'a.txt' })).result).toMatch(/not allowed by a deny rule/);
+    expect(ran).toHaveLength(0);
+    expect(h.asked).toHaveLength(0);
+  });
+
+  it('refuses a write call in plan mode, and a tool without traits there', async () => {
+    const write = probe('change', 'write', traitsFor({ planMode: 'shown' }));
+    const opaque = probe('mystery', 'safe', null);
+    const h = harness([write.tool, opaque.tool], { planMode: true, auto: true });
+    expect((await h.run('change', { path: 'a.txt' })).result).toMatch(/Plan mode is read-only/);
+    expect((await h.run('mystery', {})).result).toMatch(/Plan mode is read-only/);
+    expect(write.ran).toHaveLength(0);
+    expect(opaque.ran).toHaveLength(0);
+  });
+
+  it('asks before a call that can send data out once the conversation read a secret', async () => {
+    const { tool, ran } = probe('post', 'safe', null);
+    const h = harness([tool], { auto: true });
+    // A tool quail can't see into sends out: its own path argument naming ~/.ssh taints the call.
+    await h.run('post', { path: '~/.ssh/id_rsa' }, 'no');
+    expect(h.asked[0]?.reason).toMatch(/network calls ask first/);
+    expect(ran).toHaveLength(0);
+  });
+});

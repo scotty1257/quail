@@ -57,7 +57,7 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
 
 /**
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call
- * that never ran ends as it did live (Session.runToolCall's refusals: a failed call that says "declined" or
+ * that never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or
  * "interrupted"), since its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the
  * session gave a result when it was repaired, reads as interrupted too. Every other call ends as "earlier", with no
  * output, because what a tool printed is not kept, and with the map a place result found. A call whose result is

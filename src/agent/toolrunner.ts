@@ -1,0 +1,502 @@
+import { randomUUID } from 'node:crypto';
+import { join, relative, resolve } from 'node:path';
+import type { ToolCall } from 'ollama';
+import type { Config, HookEvent, Mode } from '../config';
+import type { MapDisplay } from '../interaction/map';
+import { pathRunsFromWritable } from '../sandbox';
+import { type runHooks, type Settings, suggestRule } from '../settings';
+import { targetPath } from '../tools/edit';
+import { capOutput, scratchRoot } from '../tools/output';
+import {
+  type PlanStep,
+  parseArgs,
+  type Risk,
+  type ToolContext,
+  type ToolDef,
+  type ToolResult,
+  traitsOf,
+} from '../tools/registry';
+import { normalizeText } from '../util/text';
+import type { Approval } from './approval';
+import { callTaint, type EgressGuard, egressReason, outputTaint } from './egress';
+import type { EgressPolicy } from './egresspolicy';
+import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
+import { editFeedback } from './feedback';
+import type { FileHistory } from './filehistory';
+import { isUiPath } from './finishnudges';
+import type { StoredMessage } from './request';
+import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
+import { projectPath, stuckNote } from './stuck';
+import {
+  admitCall,
+  approvedPathFor,
+  CallAnswer,
+  declinedResult,
+  INTERRUPTED_BEFORE_RUN,
+  runWithProgress,
+} from './toolcall';
+import type { TurnState } from './turnstate';
+
+/**
+ * The tool-call runner: one call, from the model's request to its result in history. Session hands it each call of a
+ * step (`run`), and the last call of a reply cut off at its token limit (`cutOff`). Everything it decides with comes
+ * from its host, the Session, through ToolRunnerHost: the tool registry (what the session declares and allows), the
+ * approval decision and the human's answer, the egress guard and its policy, file history's bracket, hooks and the
+ * checks after an edit. What a tool is (its ToolTraits) it reads from the tool itself.
+ */
+
+/** What a call needs from the turn it runs in: a way to cancel it, and a human to approve it. */
+export interface CallOptions {
+  signal: AbortSignal;
+  approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** A person answers `approve` as the turn runs; only then is a command the sandbox blocked offered a rerun. */
+  interactive?: boolean;
+}
+
+/** What the runner reads from and does through its Session. Values are read live: settings and modes change. */
+export interface ToolRunnerHost {
+  readonly id: string;
+  readonly cwd: string;
+  readonly config: Config;
+  readonly mode: Mode;
+  readonly model: string;
+  readonly settings: Settings;
+  readonly auto: boolean;
+  readonly planMode: boolean;
+  readonly plan: PlanStep[];
+  /** A subagent's allowed tools; calls of any other tool are refused (see admitCall). */
+  readonly allowedTools?: Set<string>;
+  /** What the session's "don't ask again" answers cover: tools by name, and command rules. */
+  readonly allowed: Set<string>;
+  /** Command prefixes the user said to run outside the sandbox this session. */
+  readonly unsandboxed: string[][];
+  readonly egress: EgressGuard;
+  readonly policy: EgressPolicy;
+  readonly history: FileHistory;
+  /** The tools the model may call right now (plan mode hides some). */
+  visibleTools(): ToolDef[];
+  /** The approval decision for a call (approvalFor with the session's rules, auto mode and taint). */
+  approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, taint?: string, recovered?: boolean): Approval;
+  /** The model wrote this call as text and the parser recovered it. */
+  recovered(call: ToolCall): boolean;
+  /** The context tools run with; `approved` is a path the user just approved this call to read. */
+  ctx(signal: AbortSignal, approved?: string): ToolContext;
+  /** Run the project's hooks for one event; undefined when it has none. */
+  runHook(
+    event: HookEvent,
+    signal: AbortSignal,
+    payload: Omit<Parameters<typeof runHooks>[2], 'cwd' | 'sessionId' | 'signal' | 'sandbox'>,
+  ): Promise<Awaited<ReturnType<typeof runHooks>> | undefined>;
+  /** Whether hooks and configured checks run in the sandbox. */
+  sandboxesProjectCommands(): boolean;
+  /** Add a message to the conversation. */
+  add(message: StoredMessage): void;
+  /** Drop old pictures once a few have collected (a rewrite, not a prefix break). */
+  pruneImages(): void;
+  /** Count a failure towards escalation. */
+  strike(state: TurnState, reason: string): void;
+  /** This turn changed files: the automatic check runs at its end. */
+  markEdited(): void;
+  /** Run a subagent (the task tool) to completion and return its report. */
+  runAgent(
+    name: string,
+    task: string,
+    signal: AbortSignal,
+    progress: (t: string) => void,
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+    interactive?: boolean,
+  ): Promise<ToolResult>;
+  /** Show a plan for approval (exit_plan). */
+  approvePlan(
+    plan: string,
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+  ): AsyncGenerator<AgentEvent, { outcome: 'approved' | 'rejected' | 'feedback'; feedback?: string }>;
+  /** Save an "always allow" rule for this project, and apply it to this session right away. */
+  allowForProject(rule: string): void;
+}
+
+export class ToolRunner {
+  constructor(private host: ToolRunnerHost) {}
+
+  /**
+   * The last call of a reply that hit its token limit mid-arguments. Its arguments never finished, so they are not
+   * parsed (the backend hands over `{}`), and running it would fail with "path is required", which is wrong and sends
+   * the model back to the same long call. Instead it gets a result that says it was cut off, so the model writes the
+   * content in parts, and the human is told which setting raises the limit.
+   */
+  *cutOff(call: ToolCall, limit: number, state: TurnState): Generator<AgentEvent> {
+    const name = call.function.name;
+    const answer = new CallAnswer(
+      randomUUID(),
+      name,
+      (content) => {
+        this.host.add({ role: 'tool', content: normalizeText(content), tool_name: name });
+      },
+      state.outcomes,
+    );
+    const text = `This call was cut off: your reply reached its ${limit}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with edit_file.`;
+    state.stepFailed = true;
+    answer.outcome({ ok: false });
+    answer.answer(text);
+    yield answer.end({ output: text, isError: true, summary: 'cut off at the token limit' });
+    yield {
+      type: 'notice',
+      text: `The model's reply hit the ${limit}-token limit in the middle of a ${name} call, so it wasn't run. Raise watchdog.maxTokens if this keeps happening.`,
+    };
+  }
+
+  /**
+   * One tool call, from the model's request to the result in history: admission (exists, parses, allowed, not a
+   * repeat), exit_plan, plan mode, permissions, the PreToolUse hook, the user's approval, the run itself, checks
+   * after an edit, the PostToolUse hook and the output cap.
+   */
+  async *run(call: ToolCall, state: TurnState, opts: CallOptions): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    const admitted = admitCall(call, state.byName, this.host.allowedTools, state.repeats);
+    // The result answers the call as the model made it (call_tool stays call_tool in history).
+    const write = (content: string, images?: string[], map?: MapDisplay) => {
+      // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
+      const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
+      const message: StoredMessage = {
+        role: 'tool',
+        content: normalizeText(ran + content),
+        tool_name: call.function.name,
+      };
+      if (images?.length) message.images = images;
+      // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
+      if (map) message.map = map;
+      this.host.add(message);
+      // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
+      // rewrite, so not a prefix break.
+      if (images?.length) this.host.pruneImages();
+    };
+    const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
+    if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
+    if ('refusal' in admitted) {
+      const { refusal } = admitted;
+      answer.label = 'label' in refusal.shown ? refusal.shown.label : '';
+      if ('notice' in refusal.shown) {
+        answer.answer(refusal.history);
+        yield { type: 'notice', text: refusal.shown.notice };
+        answer.outcome({ ok: false, refused: refusal.refused });
+      } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
+      if (refusal.strike) this.host.strike(state, refusal.strike);
+      else state.stepFailed = true;
+      return;
+    }
+    const { name, tool } = admitted;
+    let args = admitted.args;
+    answer.label = admitted.label;
+    const refuse = (output: string, summary: string) => {
+      state.stepFailed = true;
+      return answer.refuse(output, summary);
+    };
+    if (name === 'exit_plan') return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
+
+    const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
+    answer.risk = risk;
+    const label = answer.label;
+    if (
+      this.host.planMode &&
+      (!this.host.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec')
+    ) {
+      yield refuse(
+        `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
+        'plan mode: read-only',
+      );
+      return;
+    }
+    const taint = this.host.policy.callEgress(tool, args);
+    let need = this.host.approval(tool, args, risk, taint, this.host.recovered(call));
+    const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
+    // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
+    if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
+    if (need.deny) {
+      yield refuse(
+        `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
+        'blocked by permissions',
+      );
+      return;
+    }
+    const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: name, args });
+    if (pre) {
+      for (const w of pre.warnings) yield { type: 'notice', text: w };
+      if (pre.block) {
+        yield refuse(`A hook blocked this ${name} call: ${pre.block}`, 'blocked by hook');
+        return;
+      }
+    }
+    // Esc while the hook ran: the hook was killed, so it couldn't block, and the call must not go ahead.
+    if (opts.signal.aborted) {
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      return 'stop';
+    }
+    let editedNote = '';
+    if (need.ask) {
+      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
+      if ('declined' in asked) {
+        const feedback =
+          typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
+        state.stepFailed = true;
+        yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
+        if (asked.declined === 'no') return 'stop'; // hand control back to the user
+        return;
+      }
+      if (asked.edit) {
+        args = asked.edit.args;
+        answer.label = tool.label?.(args as never) ?? answer.label;
+        editedNote = asked.edit.note;
+      }
+    }
+    // Esc while the approval was open: the call must not run after the user asked to stop.
+    if (opts.signal.aborted) {
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      return 'stop';
+    }
+
+    // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
+    // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
+    const traits = traitsOf(tool);
+    const path = traits.writesPath && typeof args.path === 'string' ? targetPath(this.host.cwd, args.path) : undefined;
+    const endCall = await this.host.history.begin({ name, risk, path, always: traits.measured === 'always' });
+    let started = 0;
+    let result: ToolResult;
+    let outcome: ReturnType<typeof answer.outcome>;
+    let stopAfter = false;
+    try {
+      yield answer.start();
+      started = Date.now();
+      const ctx: ToolContext = {
+        ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),
+        // Commands that ran without a human looking at them are sandboxed.
+        sandbox: risk === 'exec' && !need.ask && this.host.config.sandbox && !outside,
+        // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
+        offline: this.host.policy.offline(taint),
+        spawnAgent: (agent, task, signal, progress) =>
+          this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
+      };
+      result = yield* runWithProgress(
+        (progress) => tool.run(args as never, { ...ctx, progress }),
+        answer.id,
+        opts.signal,
+      );
+      if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+        result = r.result;
+        stopAfter = r.stop;
+      }
+      this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
+      if (!result.isError) this.host.egress.note(outputTaint(name, result.output, this.host.cwd, tool));
+      if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
+      state.repeats.ran(
+        name,
+        admitted.args,
+        !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
+        tool.rereads?.(args) ?? false,
+        !result.isError && !!result.progressed,
+        !!result.idle,
+      );
+      // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
+      outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
+      if (traits.writesPath && !result.isError) {
+        this.host.markEdited();
+        state.edited = true;
+        // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
+        if (typeof args.path === 'string' && isUiPath(relative(this.host.cwd, resolve(this.host.cwd, args.path))))
+          state.uiEdited = true;
+        const fed = await editFeedback(result, {
+          config: this.host.config,
+          cwd: this.host.cwd,
+          mode: this.host.mode,
+          checks: this.host.settings.checks,
+          path: args.path,
+          signal: opts.signal,
+          ...this.host.policy.checkRun(this.host.settings.checks.afterEdit ?? '', this.host.sandboxesProjectCommands()),
+        });
+        if (fed.notice) yield { type: 'notice', text: fed.notice };
+        result = fed.result;
+      }
+      // A subagent's edits get the same automatic check as the parent's own.
+      if (result.edited) {
+        this.host.markEdited();
+        state.edited = true;
+      }
+      const post =
+        !opts.signal.aborted &&
+        (await this.host.runHook('PostToolUse', opts.signal, {
+          tool: name,
+          args,
+          result: result.output,
+          isError: result.isError,
+        }));
+      if (post) {
+        for (const w of post.warnings) yield { type: 'notice', text: w };
+        if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
+      }
+    } finally {
+      // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
+      // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
+      await endCall();
+    }
+    // Every tool result has a token cap; the full output goes to a scratch file the model can read.
+    const capped = capOutput(result.output, {
+      tool: name,
+      maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
+      model: this.host.model,
+      scratchDir: join(scratchRoot(), this.host.id),
+      hint: tool.outputHint,
+    });
+    if (capped.capped)
+      result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+    const stuck =
+      this.host.settings.checks.stuckNudge &&
+      state.stuck.observe({
+        ...outcome,
+        path: projectPath(this.host.cwd, args.path),
+        command: typeof args.command === 'string' ? args.command : undefined,
+        background: !!args.background,
+      });
+    if (stuck) {
+      outcome.stuckNudge = true;
+      result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
+    }
+    // A failed call has no places to show, whatever it attached.
+    if (result.isError && result.map) result = { ...result, map: undefined };
+    answer.answer(editedNote + result.output, result.images, result.map);
+    // The transcript shows the text; the image went to the model only.
+    yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
+    if (traits.touchesPlan && !result.isError) yield { type: 'plan', steps: this.host.plan };
+    if (opts.signal.aborted || stopAfter) return 'stop';
+    if (result.isError)
+      this.host.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */
+  private runsOutsideSandbox(name: string, args: Record<string, unknown>): boolean {
+    if (name !== 'run_command' || typeof args.command !== 'string' || args.background) return false;
+    const command = args.command;
+    if (!this.host.unsandboxed.length || pathRunsFromWritable(this.host.cwd)) return false;
+    return this.host.unsandboxed.some((prefix) => matchesRerunPrefix(command, prefix));
+  }
+
+  /**
+   * The sandbox blocked an auto-run command: ask the user (not the model) whether to run it again outside the sandbox,
+   * as Claude Code does. Yes reruns the same call unsandboxed and the model gets only the rerun's result; "don't ask
+   * again" also remembers the command's prefix. No keeps the first result and its hint. The call already passed the
+   * deny rules and the PreToolUse hooks; after a taint this dialog is the network guard's ask too (it names the
+   * reason, and offers no "don't ask again"). Without a person to ask, the hint stands (fail closed).
+   *
+   * A command with side effects was blocked partway: whatever it did before the denied write stays done, and the rerun
+   * starts it from the beginning. That is inherent in rerunning, and the same in Claude Code.
+   */
+  private async *offerUnsandboxed(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+    first: ToolResult,
+    o: { ctx: ToolContext; taint?: string; answerId: string; opts: CallOptions },
+  ): AsyncGenerator<AgentEvent, { result: ToolResult; stop: boolean }> {
+    if (!o.opts.interactive) return { result: first, stop: false };
+    const command = String(args.command ?? '');
+    const network = o.taint ? egressReason(o.taint) : undefined;
+    // No "don't ask again" after a taint, or while a bare program name could resolve to a file the model wrote.
+    const prefix = network || pathRunsFromWritable(this.host.cwd) ? undefined : rerunPrefix(command);
+    const answer = await o.opts.approve({
+      tool,
+      label: tool.label?.(args as never) ?? command,
+      args,
+      risk,
+      // A reason makes any approver that can't show this dialog say no.
+      reason: network ?? 'it would run outside the sandbox',
+      sandboxBlocked: { ...first.sandboxBlocked, prefix: prefix?.join(' '), network },
+    });
+    if (answer === 'always' && prefix) this.host.unsandboxed.push(prefix);
+    if (answer !== 'yes' && answer !== 'always') {
+      const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
+      const output = `${first.output}${RERUN_DECLINED}${fb}`;
+      const result = { ...first, output, isError: true, summary: 'blocked by the sandbox · declined' };
+      return { result, stop: answer === 'no' };
+    }
+    const again = yield* runWithProgress(
+      (progress) => tool.run(args as never, { ...o.ctx, sandbox: false, offline: undefined, progress }),
+      o.answerId,
+      o.opts.signal,
+    );
+    const summary = `${again.summary ?? 'done'} · outside the sandbox`;
+    return { result: { ...again, output: `${RERUN_NOTE}\n${again.output}`, summary }, stop: false };
+  }
+
+  /**
+   * Ask the user about a call. 'always' and 'project' also remember the answer; an edited call comes back with its
+   * new arguments and a note telling the model what actually ran.
+   */
+  private async askToRun(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+    need: Approval,
+    label: string,
+    opts: CallOptions,
+  ): Promise<{ declined: ApprovalAnswer } | { edit?: { args: Record<string, unknown>; note: string } }> {
+    const preview = await tool.preview?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
+    const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd);
+    const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
+    if (answer === 'always') this.allowForSession(tool.name, rule);
+    if (answer === 'project' && rule) this.host.allowForProject(rule);
+    if (typeof answer === 'object' && 'edit' in answer) {
+      // The user changed the call before approving it: run theirs.
+      const edited = parseArgs(tool, { ...args, ...answer.edit });
+      if (!edited.ok) return {};
+      return {
+        edit: {
+          args: edited.args,
+          note: `[The user edited this call before running it: ${JSON.stringify(answer.edit)}]\n`,
+        },
+      };
+    }
+    if (answer === 'no' || typeof answer === 'object') return { declined: answer };
+    return {};
+  }
+
+  /** exit_plan: show the plan for approval, and tell the model what the user decided. */
+  private async *exitPlanCall(
+    plan: string,
+    answer: CallAnswer,
+    refuse: (output: string, summary: string) => AgentEvent,
+    opts: CallOptions,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    if (!this.host.planMode) {
+      const out = 'The plan is already approved — go ahead and do the work.';
+      answer.answer(out);
+      yield answer.end({ output: out, hidden: true });
+      answer.outcome({ ok: true });
+      return;
+    }
+    const r = yield* this.host.approvePlan(plan, opts.approve);
+    if (r.outcome === 'rejected') {
+      yield refuse('The user rejected the plan. Wait for their instructions.', 'plan rejected');
+      return 'stop';
+    }
+    if (r.outcome === 'feedback') {
+      yield refuse(
+        `The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`,
+        'changes requested',
+      );
+      return;
+    }
+    const out = `The user approved the plan${this.host.auto ? ' and turned on auto mode' : ''}. Implement it now, step by step${this.host.plan.length ? ', marking progress with the plan tool' : ''}. Verify the result when done.`;
+    answer.answer(out);
+    answer.label = 'plan';
+    yield answer.end({ output: out, summary: 'approved', display: plan });
+    answer.outcome({ ok: true });
+  }
+
+  /**
+   * Remember a "don't ask again this session" answer. For run_command that is the command pattern its label named,
+   * the rule the project answer offers (`run_command(npm test*)`), so a later `rm -rf x` still asks; a command with
+   * no rule offers no such answer, and one that arrives anyway remembers nothing. Any other tool's covers the tool.
+   */
+  private allowForSession(tool: string, rule: string | undefined) {
+    if (tool !== 'run_command') this.host.allowed.add(tool);
+    else if (rule) this.host.allowed.add(rule);
+  }
+}

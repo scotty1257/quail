@@ -10,8 +10,8 @@ import { unwrapCall } from './request';
 
 /**
  * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a
- * running tool's progress into events, and writing its answer. Session.runToolCall strings them together with the
- * approval, hooks and checks.
+ * running tool's progress into events, and writing its answer. ToolRunner.run (toolrunner.ts) strings them together
+ * with the approval, hooks and checks.
  */
 
 /** What the model is told when the owner said no to a call; `feedback` is their note, when they left one. */
