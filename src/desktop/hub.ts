@@ -410,8 +410,19 @@ export class SessionHub {
         }
         if (conversation) this.fanOut(conversation, frame);
       },
+      sendEffect: (frame, requestId) => this.sendToRequester(requestId, frame),
     });
     return host;
+  }
+
+  /**
+   * Sends an effect (clipboard, saved file, page change) to the one client whose request ran the command, and keeps
+   * it nowhere: not in the replay buffer, so a reload, a reconnect or a second device never carries it out again, and
+   * not to the observers. A request nobody is waiting on any more (its client left) drops it: fails closed.
+   */
+  private sendToRequester(requestId: string, frame: Frame): void {
+    const target = this.inFlight.get(requestId);
+    if (target) send(target.client, frame);
   }
 
   private routeReply(frame: Extract<Frame, { kind: 'reply' }>): void {

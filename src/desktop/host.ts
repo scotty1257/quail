@@ -53,6 +53,13 @@ export interface HostOptions {
   config: Config;
   /** Every frame the host emits (replies and events). The caller hands them to the transport. */
   send: (frame: Frame) => void;
+  /**
+   * Where a client.effect frame goes: only to the client whose request ran the command that caused it, named by that
+   * request's id. The hub supplies it, because a conversation can be followed by several devices and a copy to the
+   * clipboard, a saved file or a page change belongs to the one the owner typed on. Absent (one client, the terminal
+   * and the desktop app's own pipe): the effect goes through `send` like any frame.
+   */
+  sendEffect?: (frame: Frame, requestId: string) => void;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
@@ -210,6 +217,7 @@ export interface HostInfo {
 export class SessionHost {
   private readonly config: Config;
   private readonly send: (frame: Frame) => void;
+  private readonly sendEffect?: (frame: Frame, requestId: string) => void;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
@@ -223,6 +231,7 @@ export class SessionHost {
   constructor(o: HostOptions) {
     this.config = o.config;
     this.send = o.send;
+    if (o.sendEffect) this.sendEffect = o.sendEffect;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
     if (viewers)
@@ -310,7 +319,7 @@ export class SessionHost {
       case 'session.close':
         return this.close(live);
       case 'session.revise':
-        return this.revise(live, frame.params, sender);
+        return this.revise(live, frame.params, sender, frame.requestId);
       case 'turn.submit':
         return this.submit(
           live,
@@ -326,7 +335,7 @@ export class SessionHost {
       case 'queue.recall':
         return this.recall(live, 'index' in frame.params ? frame.params : undefined);
       case 'command.invoke':
-        return this.invoke(live, frame.params.line, sender);
+        return this.invoke(live, frame.params.line, sender, frame.requestId);
       case 'prompt.answer':
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
       case 'viewer.snapshot':
@@ -555,12 +564,12 @@ export class SessionHost {
    * command, a skill or an MCP prompt becomes a turn, as in the terminal. The reply comes when the command is done, so
    * a command that asks (prompt.requested) replies after the owner answers.
    */
-  private async invoke(live: Live, line: string, sender: Sender): Promise<Served> {
+  private async invoke(live: Live, line: string, sender: Sender, requestId: string): Promise<Served> {
     const { cmd, args } = parseSlash(line);
     // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
     if (cmd === '/resume' || cmd === '/sessions')
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
-    const outcome = await runCommand(this.commandHost(live, sender), line);
+    const outcome = await runCommand(this.commandHost(live, sender, requestId), line);
     this.contextChanged(live);
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
@@ -633,9 +642,9 @@ export class SessionHost {
   }
 
   /** The front end a slash command sees in a client: everything goes out as frames to whoever is watching. */
-  private commandHost(live: Live, sender: Sender): CommandHost {
+  private commandHost(live: Live, sender: Sender, requestId: string): CommandHost {
     const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
-      this.emitController(live, live.turn?.turnId, { kind: 'client.effect', ...e });
+      this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
     return {
@@ -749,8 +758,9 @@ export class SessionHost {
     live: Live,
     params: Extract<RequestFrame, { method: 'session.revise' }>['params'],
     sender: Sender,
+    requestId: string,
   ): Promise<Served> {
-    const outcome = await reviseConversation(this.commandHost(live, sender), {
+    const outcome = await reviseConversation(this.commandHost(live, sender, requestId), {
       action: params.action,
       ...optional({ turn: params.turn, text: params.text }),
     });
@@ -1038,13 +1048,15 @@ export class SessionHost {
 
   /**
    * Sends one event frame. A live frame is stamped with the time now; a replayed line passes `replayed` with the time
-   * its saved message has, which may be none.
+   * its saved message has, which may be none. `onlyFor` names the request whose client alone should get the frame (see
+   * HostOptions.sendEffect).
    */
   private sendEvent(
     live: Live,
     body: { event: AgentEvent } | { controller: Controller },
     turnId?: string,
     replayed?: { at: number | undefined },
+    onlyFor?: string,
   ): void {
     live.seq += 1;
     const at = replayed ? replayed.at : Date.now();
@@ -1056,7 +1068,10 @@ export class SessionHost {
       ...(at === undefined ? {} : { at }),
       ...body,
     };
-    this.send(frame as EventFrame);
+    // The frame still takes its seq, so the stream stays in order; a client that never receives it sees a gap, which
+    // the page already tolerates (it only skips what it has folded).
+    if (onlyFor !== undefined && this.sendEffect) this.sendEffect(frame as EventFrame, onlyFor);
+    else this.send(frame as EventFrame);
   }
 
   private reply(requestId: string, served: Served): void {
