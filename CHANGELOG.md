@@ -109,6 +109,23 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- A tool call written as plain text now runs even when the reply later hits the token limit, instead of being refused as cut off.
+- `/clear` in code mode now starts the new conversation with today's date and the current project instructions.
+- Compaction no longer drops pinned constraints written in non-Latin scripts, and keeps facts that differ only by a symbol or a vowel sign, such as "in C" and "in C++".
+- A tool call written flat as text keeps its numeric `id`, so "kill job 3" kills job 3.
+- When quail recovers a tool call written as text, neighbouring code blocks in the reply are no longer merged.
+- Saving a Markdown document in the desktop app keeps Windows line endings and Finder tags, and a read-only file still saves.
+- A background program started by your shell's rc file no longer leaves the desktop app without your keys and PATH.
+- quail web: a page that drops while its conversation is opening no longer leaves the conversation running for ever.
+- In a large repository the file list (repo map, `@` completion, hints) no longer drops to 2000 files with ignored ones included.
+- `edit_file` with `replace_all` now replaces every copy of a multi-line text in a CRLF file and keeps its line endings.
+- After resuming a conversation, a new long output no longer overwrites the saved file an earlier output points to.
+- `list_dir` with a pattern now reports a missing folder, and says when a pattern points into a folder it skips, instead of "No matches."
+- `quail code --worktree` started in a new or fully ignored subfolder now starts in that folder inside the worktree instead of failing, and never creates a folder in your repo.
+- When quail remembers several things at once, the notice now says `/memory undo` takes back one at a time.
+- Searching for a fire station or a bus station now finds those, not train stations or bus stops.
+- Read aloud now says `read_file` as written and keeps the multiplication signs in sums like `2 * 3 * 4`.
+- A `#` comment inside a code block no longer splits a Markdown API doc into a bogus entry and cuts off the real one.
 - Editing a remembered fact now opens with its current text, so saving no longer brings back an older version.
 - Exporting Memory while a search is typed now saves every fact, not only the matches.
 - Inline code in replies now shows its characters exactly as written, so `&lt;` stays `&lt;` on the web and in the terminal.
