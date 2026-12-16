@@ -193,6 +193,8 @@ interface Input {
   unread?: string[];
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
+  /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
+  label?: string;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -474,7 +476,8 @@ export class SessionHost {
   /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
   private async startBriefing(live: Live): Promise<void> {
     try {
-      this.startTurn(live, { text: await this.briefing(this.config), line: "Today's briefing" });
+      const name = "Today's briefing";
+      this.startTurn(live, { text: await this.briefing(this.config), line: name, label: name });
     } catch (e) {
       this.emitEvent(live, undefined, {
         type: 'notice',
@@ -946,12 +949,12 @@ export class SessionHost {
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
   private async runTurn(live: Live, turn: RunningTurn, input: Input): Promise<void> {
-    const { text, hooked, spoken } = input;
+    const { text, hooked, spoken, label } = input;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
+    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: label ?? text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
       const ready = await readied(session, input);
@@ -967,6 +970,7 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
+          ...(label ? { label } : {}),
         });
         for await (const event of events) {
           this.emitEvent(live, turnId, projectEvent(event));

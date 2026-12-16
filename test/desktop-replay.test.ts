@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
+import { titleFrom } from '../src/agent/revise';
 import { declinedResult } from '../src/agent/toolcall';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { reduce, replay } from '../src/interaction/reduce';
@@ -54,6 +55,18 @@ describe('replayFrames', () => {
     expect(blocks[1]).toMatchObject({ kind: 'assistant', text: 'Looking.' });
     expect(blocks[2]).toMatchObject({ kind: 'tool', name: 'edit_file', state: 'done' });
     expect(blocks[4]).toMatchObject({ kind: 'user', text: 'thanks' });
+  });
+
+  it("shows a labelled message by its label, so a briefing's prompt never reads as the owner's words", () => {
+    const saved = [
+      { role: 'user', content: 'Give me my briefing…\n<today>data</today>', label: "Today's briefing" },
+      { role: 'assistant', content: 'Morning.' },
+    ] as Message[];
+    expect(replay(framesOf(replayFrames(saved, []))).blocks[0]).toMatchObject({
+      kind: 'user',
+      text: "Today's briefing",
+    });
+    expect(titleFrom(saved)).toBe("Today's briefing");
   });
 
   it('gives no items for an empty conversation', () => {

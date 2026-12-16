@@ -158,6 +158,8 @@ type MessageOptions = TurnOptions & {
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** What the transcript and title show in place of a prompt quail wrote (StoredMessage.label). */
+  label?: string;
 };
 
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
@@ -899,6 +901,7 @@ export class Session {
     };
     if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
     if (opts.unread?.length) userMsg.unread = opts.unread;
+    if (opts.label) userMsg.label = opts.label;
     if (opts.images?.length) userMsg.images = opts.images;
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.

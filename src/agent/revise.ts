@@ -2,7 +2,7 @@ import type { Message } from 'ollama';
 import { namedPaths, splitInput, stripContext } from '../attachments';
 import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
-import { type StoredMessage, unwrapCall } from './request';
+import { type StoredMessage, shownText, unwrapCall } from './request';
 import { wasDeclined } from './toolcall';
 
 /**
@@ -261,8 +261,12 @@ export function touchedPlan(messages: readonly Message[]): boolean {
   return called(messages, (name) => traitsByName(name).touchesPlan);
 }
 
-/** The title a conversation gets from its first message: what the owner typed, on one line, cut to 70 characters. */
+/**
+ * The title a conversation gets from its first message: what the owner typed (or its label, for a prompt quail
+ * wrote), on one line, cut to 70 characters.
+ */
 export function titleFrom(messages: readonly Message[]): string | null {
-  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m))?.content ?? '';
-  return stripContext(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
+  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m));
+  const text = first ? shownText(first) : '';
+  return stripContext(text).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
 }

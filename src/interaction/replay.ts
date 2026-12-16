@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
-import { saidAt, shownMap } from '../agent/request';
+import { saidAt, shownMap, shownText } from '../agent/request';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
@@ -117,7 +117,7 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       turns += 1;
       turnId = replayedTurnId(turns);
       if (isOwnerMessage(m)) number = ++typed;
-      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
+      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: shownText(m) } } });
     } else if (m.role === 'assistant') {
       if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
       const results = replayedResults(messages, index);

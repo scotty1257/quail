@@ -84,6 +84,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * are paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread.
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
+ *
+ * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
+ * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -92,7 +95,14 @@ export type StoredMessage = Message & {
   map?: MapDisplay;
   ownWords?: string;
   unread?: string[];
+  label?: string;
 };
+
+/** What a transcript shows for a user-role message: its label (StoredMessage) when it has one, else its text. */
+export function shownText(m: Message): string {
+  const label = (m as StoredMessage).label;
+  return typeof label === 'string' && label.trim() ? label : m.content;
+}
 
 /** When a stored message was said, or undefined for one saved before messages carried a time. */
 export function saidAt(m: Message): number | undefined {
