@@ -77,6 +77,12 @@ export interface DataContext {
   cwdOf(sessionId: string): string | undefined;
   /** Whether a conversation is running now: a running one can't be deleted from under its clients. */
   isLive(sessionId: string): boolean;
+  /** Gives a running conversation its new title, so its next save keeps it; false when it is not running. */
+  renameLive?(sessionId: string, title: string): boolean;
+  /** Closes a running conversation that is not working (saved, its pages told); false when a turn or approval holds it. */
+  closeIdle?(sessionId: string): Promise<boolean>;
+  /** Closes the idle running conversations in a folder, so a project they use can be removed. */
+  closeIdleIn?(folder: string): Promise<void>;
   /** The real folders of the running conversations: a project one of them uses can't be removed. */
   liveCwds?: () => string[];
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
@@ -121,9 +127,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'sessions.inspect':
       return sessionsInspect(frame.params.sessionId);
     case 'sessions.rename':
-      return store.renameSession(frame.params.sessionId, frame.params.title)
-        ? ok<'sessions.rename'>({ renamed: true })
-        : failure('notFound', 'No saved conversation has that id.');
+      return sessionsRename(ctx, frame.params.sessionId, frame.params.title);
     case 'sessions.pin':
       return sessionsPin(frame.params.sessionId, frame.params.pinned);
     case 'sessions.delete':
@@ -259,14 +263,36 @@ function sessionsInspect(id: string): DataResult {
 }
 
 /**
+ * Renames a saved conversation. One that is open is renamed in memory too: its next save writes its own title back
+ * over the row, so renaming the row alone would be undone by the next message. A conversation with no saved row yet
+ * (nothing said) is renamed in memory only.
+ */
+function sessionsRename(ctx: DataContext, id: string, title: string): DataResult {
+  const live = ctx.renameLive?.(id, title) === true;
+  const saved = store.renameSession(id, title);
+  return live || saved
+    ? ok<'sessions.rename'>({ renamed: true })
+    : failure('notFound', 'No saved conversation has that id.');
+}
+
+/**
  * Deletes saved conversations by their whole ids. Every id must be saved exactly as written before anything is
  * deleted: a prefix from a page must never delete a conversation it didn't name. Neither the check nor the delete
  * reads the messages, so a conversation whose saved messages are damaged, the one that most needs deleting, goes
  * like any other (loadSession would throw on it, and matches a prefix besides).
  */
-function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
-  const running = ids.find((id) => ctx.isLive(id));
-  if (running) return failure('busy', 'That conversation is open. Close it, then delete it.');
+async function sessionsDelete(ctx: DataContext, ids: string[]): Promise<DataResult> {
+  for (const id of ids.filter((i) => ctx.isLive(i))) {
+    // A conversation nobody is working in is closed (saved, its pages told) as part of the delete. One with a turn,
+    // a command or an approval running stays, and without a way to close one, every open one stays.
+    if (!ctx.closeIdle) return failure('busy', 'That conversation is open. Close it, then delete it.');
+    if (!(await ctx.closeIdle(id))) {
+      return failure(
+        'busy',
+        'That conversation is working or waiting for an answer. Stop it or answer it, then delete it.',
+      );
+    }
+  }
   const missing = ids.find((id) => !store.hasSession(id));
   if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
   return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids) });
@@ -276,14 +302,19 @@ async function projectsClone(url: string, name: string | undefined): Promise<Dat
   try {
     return ok<'projects.clone'>({ project: await cloneProject(url, name) });
   } catch (e) {
+    // cloneProject's messages are one sentence each: git's reason, or quail's own refusal.
     return failure('invalid', firstLine(e));
   }
 }
 
 async function projectsRemove(ctx: DataContext, name: string): Promise<DataResult> {
-  const live = new Set((ctx.liveCwds?.() ?? []).map(realOrSelf));
   try {
-    const removed = await removeProject(name, (path) => [...live].some((cwd) => isInside(path, cwd)));
+    const removed = await removeProject(name, async (path) => {
+      // Conversations nobody is working in are closed first; one that is working keeps the project.
+      await ctx.closeIdleIn?.(path);
+      const open = (ctx.liveCwds?.() ?? []).map(realOrSelf);
+      return open.some((cwd) => isInside(path, cwd));
+    });
     return removed
       ? ok<'projects.remove'>({ removed: true })
       : failure('notFound', `There is no project called ${name}.`);

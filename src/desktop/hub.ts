@@ -325,6 +325,9 @@ export class SessionHub {
       cwdOf: (sessionId) =>
         client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
       isLive: (sessionId) => this.conversations.has(sessionId),
+      renameLive: (sessionId, title) => this.conversations.get(sessionId)?.host.rename(sessionId, title) ?? false,
+      closeIdle: (sessionId) => this.closeIdle(sessionId),
+      closeIdleIn: (folder) => this.closeIdleIn(folder),
       liveCwds: () => this.live().map((c) => c.cwd),
       operator: client.operator,
     };
@@ -580,6 +583,26 @@ export class SessionHub {
       this.closing.set(sessionId, closed);
     }, this.idleCloseMs);
     conversation.idleTimer.unref();
+  }
+
+  /**
+   * Closes a conversation nobody is working in, as the page's Close would: saved, its clients told, forgotten.
+   * False when it is running a turn or waiting for an approval, which stays open.
+   */
+  private async closeIdle(sessionId: string): Promise<boolean> {
+    // One the idle timer is already closing saves itself; wait, or its save would bring back a deleted row.
+    await this.closing.get(sessionId);
+    const conversation = this.conversations.get(sessionId);
+    if (!conversation) return true;
+    if (!(await conversation.host.closeIfIdle())) return false;
+    this.dropClosed(sessionId);
+    return true;
+  }
+
+  /** Closes every idle conversation whose folder is inside `folder`, so the folder can be removed. */
+  private async closeIdleIn(folder: string): Promise<void> {
+    const inside = this.live().filter((c) => isInside(folder, c.cwd));
+    await Promise.all(inside.map((c) => this.closeIdle(c.sessionId)));
   }
 
   private dropClosed(sessionId: string): void {

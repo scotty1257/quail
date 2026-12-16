@@ -904,6 +904,31 @@ export class SessionHost {
     return failure(result.code, result.message);
   }
 
+  /**
+   * Gives the open conversation a new title, as the owner's rename from a page. Setting it on the session is what
+   * keeps it: the session's next save writes its own title back over the row, so a rename of the row alone is undone
+   * by the next message. False when this host is not serving that conversation.
+   */
+  rename(sessionId: string, title: string): boolean {
+    const live = this.liveFor(sessionId);
+    if (!live) return false;
+    live.session.title = title;
+    this.statusChanged(live);
+    return true;
+  }
+
+  /**
+   * Closes the conversation as session.close does, unless it is working: a turn, a command or a waiting approval
+   * keeps it open. Returns whether it is closed (true also when this host serves nothing).
+   */
+  async closeIfIdle(): Promise<boolean> {
+    const live = this.live;
+    if (!live) return true;
+    if (held(live) || this.broker.pending(live.session.id).length > 0) return false;
+    await this.close(live);
+    return true;
+  }
+
   private async close(live: Live): Promise<Served> {
     await this.retire(live);
     await flushCapture(live.session.id);
@@ -1152,6 +1177,7 @@ function statusFrame(session: Session, busy?: boolean): Extract<Controller, { ki
     planMode: session.planMode,
     model: session.model,
     think: session.think,
+    title: session.title,
     ...contextFigures(session),
     ...optional({ busy }),
   };
