@@ -12,7 +12,10 @@ export function speakable(md: string, max = 2000): string {
     .replace(/^\s*>\s?/gm, '')
     .replace(/^\s*\|?[-:| ]+\|[-:| ]*$/gm, '')
     .replace(/\|/g, ', ')
-    .replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, '$2')
+    // Markers unwrap only at word boundaries, as the browser's copy does: read_file and 2 * 3 * 4 are not emphasis.
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_](?=\S)(.+?)(?<=\S)[*_](?![\w*])/g, '$1$2')
+    .replace(/~~(.+?)~~/g, '$1')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{2,}/g, '\n')
     .trim();

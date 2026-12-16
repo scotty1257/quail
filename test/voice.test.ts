@@ -14,6 +14,11 @@ describe('speakable', () => {
     expect(t).toContain('See a link');
     expect(t).not.toMatch(/[*#`]/);
   });
+  it('keeps underscores inside words and spaced asterisks, and still unwraps emphasis', () => {
+    expect(speakable('Use `read_file` then `write_file`.')).toContain('read_file then write_file');
+    expect(speakable('That is 2 * 3 * 4.')).toContain('2 * 3 * 4');
+    expect(speakable('**bold** *italic* _italic_ ~~struck~~ __strong__')).toBe('bold italic italic struck strong');
+  });
   it('cuts long answers at a sentence', () => {
     const t = speakable('Sentence one is here. '.repeat(200), 300);
     expect(t.length).toBeLessThan(340);
