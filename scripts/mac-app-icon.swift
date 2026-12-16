@@ -92,10 +92,10 @@ func drawIcon(_ logo: [NSBezierPath]) {
     shadow.shadowBlurRadius = 24
     shadow.shadowOffset = NSSize(width: 0, height: -10)
     shadow.set()
-    color(0x1a1815).setFill()
+    color(0x161411).setFill()
     tilePath.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(starting: color(0x2c2823), ending: color(0x1a1815))?.draw(in: tilePath, angle: -90)
+    NSGradient(starting: color(0x2c2823), ending: color(0x161411))?.draw(in: tilePath, angle: -90)
 
     // The logo, centred on the tile at 560 points tall, flipped from the SVG's y-down frame into AppKit's y-up one.
     let bounds = logo.reduce(NSRect.null) { $0.union($1.bounds) }
