@@ -201,7 +201,10 @@ function math(t: MathToken, key: number, d: Draw): ReactNode {
 function list(t: Tokens.List, key: number, d: Draw): ReactNode {
   const items = t.items.map((item, i) => (
     // A tight list's items are bare text tokens: draw them inline so each item is one line, not a paragraph.
-    <li key={i}>{item.tokens.map((c, j) => (c.type === 'text' ? inlineText(c, j, d) : block(c, j, d)))}</li>
+    // A task item's checkbox token is drawn inline too, so the box and its words share a line.
+    <li key={i} className={item.task ? 'task' : undefined}>
+      {item.tokens.map((c, j) => (c.type === 'text' || c.type === 'checkbox' ? inlineText(c, j, d) : block(c, j, d)))}
+    </li>
   ));
   return t.ordered ? (
     <ol key={key} start={t.start === '' || t.start === 1 ? undefined : Number(t.start)}>
@@ -238,6 +241,7 @@ function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
 }
 
 function inlineText(t: Token, key: number, d: Draw): ReactNode {
+  if (t.type === 'checkbox') return span(t, key, d);
   return <Fragment key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.raw, d)}</Fragment>;
 }
 
@@ -280,6 +284,18 @@ function span(t: Token, key: number, d: Draw): ReactNode {
       return <span key={key}>{leaf(t.text || t.href, d)}</span>;
     case 'html':
       return leaf(t.text, d, key);
+    case 'checkbox':
+      // A task-list marker: a box that shows the state and cannot be changed, since the answer is not a form.
+      return (
+        <input
+          key={key}
+          type="checkbox"
+          checked={!!(t as Tokens.Checkbox).checked}
+          disabled
+          readOnly
+          aria-label={(t as Tokens.Checkbox).checked ? 'Done' : 'Not done'}
+        />
+      );
     default:
       return 'raw' in t ? leaf(String(t.raw), d, key) : null;
   }

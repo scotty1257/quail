@@ -98,3 +98,21 @@ describe('renderMarkdown', () => {
     ]);
   });
 });
+
+describe('a task list', () => {
+  it.each([
+    ['tight', '- [x] Write the test\n- [ ] Fix the bug'],
+    ['loose', '- [x] Write the test\n\n- [ ] Fix the bug'],
+  ])('keeps the marker on its item’s line in a %s list', (_, text) => {
+    const out = html(text);
+    expect(out).not.toMatch(/<li[^>]*><p>\s*<\/p>/);
+    expect(out).not.toMatch(/<\/p>Write|<p>\[x\]/);
+    expect(out).toMatch(/<li class="task">(<p>)?<input[^>]*checked=""[^>]*\/>\s*Write the test/);
+    expect(out).toMatch(/<li class="task">(<p>)?<input(?![^>]*checked)[^>]*\/>\s*Fix the bug/);
+    expect(out).not.toContain('[x]');
+  });
+
+  it('leaves an ordinary bullet list alone', () => {
+    expect(html('- one\n- two')).toBe('<div class="md"><ul><li>one</li><li>two</li></ul></div>');
+  });
+});

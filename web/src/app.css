@@ -4040,6 +4040,15 @@ button.row-title:disabled {
   list-style: decimal;
 }
 
+.md li.task {
+  list-style: none;
+}
+
+.md li.task input {
+  margin-inline: calc(-1 * var(--spacing-5)) var(--spacing-2);
+  vertical-align: middle;
+}
+
 .md li + li {
   margin-block-start: var(--spacing-1);
 }
