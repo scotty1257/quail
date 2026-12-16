@@ -168,6 +168,16 @@ export const readFileTool = defineTool({
   },
 });
 
+/**
+ * A note for an empty pattern result when the pattern names a folder list_dir leaves out (build/*, dist/**): the files
+ * may be there, and saying "No matches." alone made the model conclude they were not (#302).
+ */
+function skippedFolderNote(pattern: string): string {
+  const named = pattern.split('/').find((seg) => IGNORED.has(seg));
+  if (!named) return '';
+  return ` list_dir skips ${named} folders when it searches, so files inside one are not listed. Pass path to list its contents.`;
+}
+
 export const listDirTool = defineTool({
   name: 'list_dir',
   description:
@@ -188,6 +198,11 @@ export const listDirTool = defineTool({
     const root = resolvePath(ctx.cwd, path);
     const blocked = blockedFiles(ctx, 'list_dir');
     if (pattern) {
+      const info = await stat(root).catch(() => undefined);
+      if (!info)
+        return { output: `Folder not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
+      if (!info.isDirectory())
+        return { output: `${path} is a file — use read_file.`, isError: true, summary: 'is a file' };
       const { glob } = await import('node:fs/promises');
       const out: string[] = [];
       // Node's glob follows a symlink that a segment names literally (`{docs,x}/*`, `doc[s]/*`), so a link inside
@@ -216,7 +231,8 @@ export const listDirTool = defineTool({
           : '') +
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();
-      return { output: (out.sort().join('\n') || 'No matches.') + note, summary: `${out.length} matches` };
+      const skipped = out.length ? '' : skippedFolderNote(pattern);
+      return { output: (out.sort().join('\n') || `No matches.${skipped}`) + note, summary: `${out.length} matches` };
     }
     const lines: string[] = [];
     let count = 0;
