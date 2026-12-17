@@ -426,6 +426,31 @@ describe('a run of tool calls (code and work)', () => {
     const warned = render([grep, read, run(), tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' })]);
     expect(warned.slice(warned.indexOf('tool tool-warning'))).toContain('<span aria-hidden="true">▲</span>');
   });
+
+  it('folds the asides between the calls into the line, drawn as asides with no row of buttons when opened', () => {
+    const aside = (id: string, text: string) =>
+      ({ ...FIXTURES.assistant, id, text, toolCalls: ['read_file', 'read_file'] }) as Block;
+    const out = render([
+      FIXTURES.user,
+      aside('n1', 'Let me read the parser first.'),
+      grep,
+      read,
+      aside('n2', 'Now the tests.'),
+      run(),
+      FIXTURES.assistant,
+    ]);
+    expect(count(out, 'data-kind="tool-run"')).toBe(1);
+    const from = out.indexOf('<div class="tool-run-calls">');
+    const opened = out.slice(from, out.indexOf('</li>', from));
+    expect(opened).toContain('Let me read the parser first.');
+    expect(opened.indexOf('Let me read the parser first.')).toBeLessThan(opened.indexOf('notes.md'));
+    expect(opened.indexOf('notes.md')).toBeLessThan(opened.indexOf('Now the tests.'));
+    expect(opened).not.toContain('copy-button');
+    // Only the owner's message and the answer have their rows: the asides are drawn once, inside the line.
+    expect(count(out, 'copy-button')).toBe(2);
+    expect(count(out, 'Now the tests.')).toBe(1);
+    expect(badNesting(out)).toEqual([]);
+  });
 });
 
 describe('tool rows, plan steps and thinking', () => {

@@ -284,25 +284,38 @@ export function deedsSentence(tools: ToolStep[]): string {
 /** The least run of tool calls that folds into one line (see foldRun). */
 export const RUN_FOLDS = 3;
 
-/** A piece of a run of tool calls as code and work draw it: calls folded into one line, or a call on its own row. */
-export type RunPiece<T> = { kind: 'calls'; calls: T[] } | { kind: 'call'; call: T };
+/**
+ * A step of a run as code and work draw it: a tool call, or an aside said before one ("Let me look at the views.").
+ * The local model narrates before nearly every pair of calls, so a run that only counted calls would be cut into
+ * pieces too short to fold by its own asides.
+ */
+export type RunStep = ToolStep | Reply;
+
+/** A piece of a run as code and work draw it: steps folded into one line, or a step on its own row. */
+export type RunPiece = { kind: 'fold'; steps: RunStep[] } | { kind: 'step'; step: RunStep };
 
 /**
- * A run of tool calls where every step is a row (code and work), folded so ten reads in a row do not push the answer
- * off the screen. In a run of RUN_FOLDS calls or more, those that finished cleanly become one line that says what
- * they did (deedsSentence) and opens to their rows, in the place of the first of them. A call that failed (✗), left a
- * failed check (▲) or is still running keeps a row of its own, in its order, so it stands out. A shorter run, or one
- * with fewer than two clean calls to fold (a line for one call would only be another row), is all rows.
+ * A run of tool calls and the asides between them where every step is a row (code and work), folded so ten reads in
+ * a row do not push the answer off the screen. Only the calls count toward a fold: in a run of RUN_FOLDS calls or
+ * more, those that finished cleanly become one line that says what they did (deedsSentence) and opens to their rows,
+ * with the asides among them in their order, in the place of the first step that folds. A call that failed (✗), left
+ * a failed check (▲) or is still running keeps a row of its own, in its order, so it stands out. A run with fewer
+ * calls, or fewer than two clean calls to fold (a line for one call would only be another row), is all rows.
+ *
+ * `holdNewestAside` keeps the run's last aside out of the line, on its row after it: while a turn runs, that aside
+ * says what quail is doing now.
  */
-export function foldRun<T extends ToolStep>(run: readonly T[]): RunPiece<T>[] {
-  const clean = run.filter((t) => t.state === 'done');
-  const rows = run.map((call): RunPiece<T> => ({ kind: 'call', call }));
-  if (run.length < RUN_FOLDS || clean.length < 2) return rows;
-  const first = run.indexOf(clean[0]);
+export function foldRun(run: readonly RunStep[], holdNewestAside = false): RunPiece[] {
+  const calls = run.filter((s) => s.kind === 'tool');
+  const rows = run.map((step): RunPiece => ({ kind: 'step', step }));
+  if (calls.length < RUN_FOLDS || calls.filter((c) => c.state === 'done').length < 2) return rows;
+  const held = holdNewestAside ? run.findLast(isReply) : undefined;
+  const folds = (s: RunStep) => s !== held && (s.kind === 'assistant' || s.state === 'done');
+  const first = run.findIndex(folds);
   return [
     ...rows.slice(0, first),
-    { kind: 'calls', calls: clean },
-    ...rows.slice(first).filter((p) => p.kind === 'call' && p.call.state !== 'done'),
+    { kind: 'fold', steps: run.filter(folds) },
+    ...rows.slice(first).filter((p) => p.kind === 'step' && !folds(p.step)),
   ];
 }
 

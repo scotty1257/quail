@@ -10,6 +10,7 @@ import {
   LABEL_FITS,
   type RowsInput,
   type ToolCallRow,
+  type ToolPiece,
   type ToolsRow,
   type TranscriptRow,
   toolHasMore,
@@ -85,7 +86,13 @@ const activity = (list: readonly TranscriptRow[]): ActivityRow => {
 const answerRow = (list: readonly TranscriptRow[], id = 'b'): AnswerRow | undefined =>
   ofKind(list, 'assistant').find((r) => r.id === id);
 /** Every tool call's row in a tools row, those folded into a run included. */
-const calls = (row: ToolsRow): ToolCallRow[] => row.pieces.flatMap((p) => (p.kind === 'run' ? p.calls : [p.call]));
+const calls = (row: ToolsRow): ToolCallRow[] =>
+  row.pieces.flatMap((p) =>
+    p.kind === 'run' ? p.steps.flatMap((s) => (s.kind === 'call' ? [s.call] : [])) : [p.call],
+  );
+/** What a run's line opens to: a call by its id, an aside by its id in quotes. */
+const opened = (piece: ToolPiece) =>
+  piece.kind === 'run' ? piece.steps.map((s) => (s.kind === 'call' ? s.call.id : `"${s.answer.id}"`)) : [];
 const onlyCall = (list: readonly TranscriptRow[]): ToolCallRow => {
   const [group] = ofKind(list, 'tools');
   return calls(group)[0];
@@ -233,12 +240,12 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
   it('folds in ask as in chat, and in neither code nor work', () => {
     expect(kinds(rows(TURN, { mode: 'ask' }))).toEqual(['user', 'activity', 'assistant']);
     for (const mode of ['code', 'work']) {
+      // There the aside before the four calls folds into their line, and the answer keeps its row.
       expect(kinds(rows(TURN, { mode })), mode).toEqual([
         'user',
         'thinking',
         'tools',
         'thinking',
-        'assistant',
         'tools',
         'thinking',
         'assistant',
@@ -351,13 +358,13 @@ describe('a run of tool calls (code and work)', () => {
     if (only.kind !== 'run') throw new Error('not a run');
     expect(only.words).toBe('Searched once, read 1 file, ran 1 command');
     expect(only.time).toBe('4.2 s');
-    expect(only.calls.map((c) => c.id)).toEqual(['g1', 'r1', 'c1']);
+    expect(opened(only)).toEqual(['g1', 'r1', 'c1']);
   });
 
   it('keeps a failed call on its own row after the line, and one that left a failed check', () => {
     const failed = run({ state: 'error', summary: 'exit 1: 1 failed, 11 passed' });
     const shape = (list: readonly TranscriptRow[]) =>
-      pieces(list).map((p) => (p.kind === 'run' ? p.calls.map((c) => c.id) : `${p.call.id}:${p.call.state}`));
+      pieces(list).map((p) => (p.kind === 'run' ? opened(p) : `${p.call.id}:${p.call.state}`));
     expect(shape(rows([user, grep, file, failed]))).toEqual([['g1', 'r1'], 'c1:error']);
     const warned = tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' });
     expect(shape(rows([grep, file, run(), warned]))).toEqual([['g1', 'r1', 'c1'], 'e1:warning']);
@@ -370,12 +377,109 @@ describe('a run of tool calls (code and work)', () => {
   it("leaves the newest call's full output reachable inside the line", () => {
     const lastOutput = { name: 'run_command', label: 'npm test', text: 'TEST OUTPUT' };
     const [line] = pieces(rows([grep, file, run()], { lastOutput }));
-    expect(line.kind === 'run' && line.calls.at(-1)?.more).toContain('TEST OUTPUT');
+    expect(calls(ofKind(rows([grep, file, run()], { lastOutput }), 'tools')[0]).at(-1)?.more).toContain('TEST OUTPUT');
+    expect(line.kind).toBe('run');
   });
 
   it("folds nothing inside a chat turn's activity line, which has folded the turn already", () => {
     const steps = activity(chat([user, grep, file, run(), answer])).steps;
     expect(ofKind(steps, 'tools')[0].pieces.map((p) => p.kind)).toEqual(['call', 'call', 'call']);
+  });
+});
+
+describe('the asides between tool calls (code and work)', () => {
+  const reading = (n: number) => tool({ id: `r${n}`, callId: `r${n}`, label: `src/views/v${n}.tsx`, ms: 10 });
+  const aside = (n: number) => words(`n${n}`, `Let me look at view ${n}.`, ['read_file']);
+  /** The owner's message, then `rounds` rounds of an aside and two reads: how the local model works through files. */
+  const narrated = (rounds: number): Block[] => [
+    user,
+    ...Array.from({ length: rounds }, (_, i) => [aside(i + 1), reading(2 * i + 1), reading(2 * i + 2)]).flat(),
+  ];
+  const shape = (list: readonly TranscriptRow[]) =>
+    list.map((r) =>
+      r.kind === 'tools' ? r.pieces.map((p) => (p.kind === 'run' ? opened(p) : `${p.call.id}:${p.call.state}`)) : r.id,
+    );
+
+  it('folds a turn that narrates before every two reads into one line, its asides inside in order', () => {
+    const list = rows([...narrated(6), answer]);
+    expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
+    const [line] = ofKind(list, 'tools')[0].pieces;
+    if (line.kind !== 'run') throw new Error('not a run');
+    expect(line.words).toBe('Read 12 files');
+    expect(line.time).toBe('120 ms');
+    expect(opened(line)).toEqual([1, 2, 3, 4, 5, 6].flatMap((i) => [`"n${i}"`, `r${2 * i - 1}`, `r${2 * i}`]));
+    // Inside the line an aside is drawn as an aside, with no row of buttons under it.
+    const asides = line.steps.flatMap((s) => (s.kind === 'aside' ? [s.answer] : []));
+    expect(asides.map((a) => [a.aside, a.actions])).toEqual(Array(6).fill([true, false]));
+  });
+
+  it('keeps a failed call among them on its own row after the line', () => {
+    const blocks = narrated(3);
+    blocks[3] = { ...(blocks[3] as Extract<Block, { kind: 'tool' }>), state: 'error', summary: 'no such file' };
+    expect(shape(rows([...blocks, answer]))).toEqual([
+      'a',
+      [['"n1"', 'r1', '"n2"', 'r3', 'r4', '"n3"', 'r5', 'r6'], 'r2:error'],
+      'b',
+    ]);
+  });
+
+  it('keeps the newest aside out of the line while the turn runs, and folds it in once the turn is done', () => {
+    const running = [...narrated(3), reading(7)].map((b) =>
+      b.id === 'r7' ? ({ ...b, state: 'running', summary: undefined } as Block) : b,
+    );
+    expect(shape(rows(running, { live: true }))).toEqual([
+      'a',
+      [['"n1"', 'r1', 'r2', '"n2"', 'r3', 'r4', 'r5', 'r6']],
+      'n3',
+      ['r7:running'],
+    ]);
+    expect(shape(rows([...narrated(3), answer]))).toEqual([
+      'a',
+      [['"n1"', 'r1', 'r2', '"n2"', 'r3', 'r4', '"n3"', 'r5', 'r6']],
+      'b',
+    ]);
+  });
+
+  it('keeps the same line as its only leading aside stops being held, so an opened line stays open', () => {
+    const runId = (list: readonly TranscriptRow[]) =>
+      ofKind(list, 'tools').flatMap((r) => r.pieces.flatMap((p) => (p.kind === 'run' ? [p.id] : [])));
+    const blocks = [user, aside(1), reading(1), reading(2), reading(3)];
+    const live = runId(rows(blocks, { live: true }));
+    expect(live).toHaveLength(1);
+    expect(runId(rows([...blocks, answer]))).toEqual(live);
+    expect(runId(rows([...blocks, aside(2), reading(4)], { live: true }))).toEqual(live);
+  });
+
+  it('draws a run too short to fold as before: each aside its own row, Copy under it', () => {
+    const list = rows([...narrated(1), answer]);
+    expect(shape(list)).toEqual(['a', 'n1', ['r1:done', 'r2:done'], 'b']);
+    expect(answerRow(list, 'n1')).toMatchObject({ aside: true, actions: true });
+  });
+
+  it('is split by a real answer between two runs, which keeps its own row', () => {
+    const found = words('found', 'Found it.\n\n- the loop\n- the guard', ['read_file']);
+    const later = [aside(7), reading(7), reading(8), reading(9)];
+    expect(shape(rows([...narrated(2), found, ...later, answer]))).toEqual([
+      'a',
+      [['"n1"', 'r1', 'r2', '"n2"', 'r3', 'r4']],
+      'found',
+      [['"n7"', 'r7', 'r8', 'r9']],
+      'b',
+    ]);
+  });
+
+  it('pulls in no aside that no call follows', () => {
+    const left = words('left', 'Let me check one more thing.', ['read_file']);
+    expect(shape(rows([...narrated(2), left, answer]))).toEqual([
+      'a',
+      [['"n1"', 'r1', 'r2', '"n2"', 'r3', 'r4']],
+      'left',
+      'b',
+    ]);
+  });
+
+  it("leaves a chat turn's asides to its activity line", () => {
+    expect(kinds(chat([...narrated(3), answer]))).toEqual(['user', 'activity', 'assistant']);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   foldRun,
   foldsActivity,
   isNarration,
+  type RunStep,
   thoughtWords,
 } from '../web/src/activity';
 
@@ -556,8 +557,11 @@ describe('which replies are asides (code and work draw them with Copy only)', ()
 });
 
 describe('a run of tool calls in code and work', () => {
-  const pieces = (run: Tool[]) =>
-    foldRun(run).map((p) => (p.kind === 'calls' ? p.calls.map((c) => c.label) : p.call.label));
+  /** A call by its label, an aside by its words in quotes. */
+  const named = (s: RunStep) => (s.kind === 'tool' ? s.label : `"${s.text}"`);
+  const pieces = (run: RunStep[], holdNewestAside = false) =>
+    foldRun(run, holdNewestAside).map((p) => (p.kind === 'fold' ? p.steps.map(named) : named(p.step)));
+  const aside = (text: string) => said(text, { toolCalls: ['read_file'] });
 
   it('folds three or more that finished into one line, in the place of the first', () => {
     const run = [tool('grep', 'g'), tool('read_file', 'r'), tool('run_command', 'c')];
@@ -588,5 +592,45 @@ describe('a run of tool calls in code and work', () => {
   it('folds nothing when fewer than two calls of the run finished cleanly: a line for one call is just a row', () => {
     const run = [tool('grep', 'g'), tool('grep', 'x', { state: 'error' }), tool('grep', 'y', { state: 'error' })];
     expect(pieces(run)).toEqual(['g', 'x', 'y']);
+  });
+
+  it('folds the asides said between the calls into the line with them, in their order', () => {
+    const run = [
+      aside('Let me look.'),
+      tool('read_file', 'a'),
+      tool('read_file', 'b'),
+      aside('Now the views.'),
+      tool('read_file', 'c'),
+    ];
+    expect(pieces(run)).toEqual([['"Let me look."', 'a', 'b', '"Now the views."', 'c']]);
+  });
+
+  it('counts only the calls toward a fold: two calls and their asides stay rows', () => {
+    const run = [aside('Let me look.'), tool('read_file', 'a'), aside('And the other.'), tool('read_file', 'b')];
+    expect(pieces(run)).toEqual(['"Let me look."', 'a', '"And the other."', 'b']);
+  });
+
+  it('keeps a failed call out of the line while the asides around it fold', () => {
+    const run = [
+      aside('First the tests.'),
+      tool('run_command', 'npm test', { state: 'error', summary: 'exit 1' }),
+      aside('Then the parser.'),
+      tool('read_file', 'a'),
+      tool('read_file', 'b'),
+    ];
+    expect(pieces(run)).toEqual([['"First the tests."', '"Then the parser."', 'a', 'b'], 'npm test']);
+  });
+
+  it('holds the newest aside out of the line when asked, after the line and before its calls that do not fold', () => {
+    const run = [
+      aside('Let me look.'),
+      tool('read_file', 'a'),
+      tool('read_file', 'b'),
+      aside('Now the views.'),
+      tool('read_file', 'c'),
+      tool('read_file', 'd', { state: 'running', summary: undefined }),
+    ];
+    expect(pieces(run, true)).toEqual([['"Let me look."', 'a', 'b', 'c'], '"Now the views."', 'd']);
+    expect(pieces(run)).toEqual([['"Let me look."', 'a', 'b', '"Now the views."', 'c'], 'd']);
   });
 });

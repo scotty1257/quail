@@ -3279,7 +3279,8 @@ button.row-title:disabled {
 
 /*
  * A run of three or more calls folded into one line (code and work): what they did, in the verbs' face and weight, then
- * their time at the far edge. Opened, the calls' rows stand in under the words, as an activity line's steps do.
+ * their time at the far edge. Opened, the calls' rows and the asides said between them stand in under the words, as an
+ * activity line's steps do.
  */
 .tool-run-words {
   flex: 0 1 auto;
@@ -3290,6 +3291,11 @@ button.row-title:disabled {
   display: flex;
   flex-direction: column;
   padding-inline-start: var(--spacing-6);
+}
+
+/* An aside inside an opened run is set off from the tool rows around it, as it is between rows of the transcript. */
+.tool-run-aside {
+  margin-block: var(--spacing-1);
 }
 
 .tool-more {

@@ -16,6 +16,7 @@ import {
   foldActivity,
   foldRun,
   foldsActivity,
+  type RunStep,
   type TurnMap,
   thoughtWords,
   toolRowVerb,
@@ -60,8 +61,9 @@ export interface UserRow {
 }
 
 /**
- * One of quail's replies. `actions` says it has the row under it (finished, with words: see hasActions); `aside` that
- * it is an aside before a tool call, whose row has Copy alone; `stats` the turn's stats when this answer carries them.
+ * One of quail's replies. `actions` says it has the row under it (finished, with words: see hasActions; an aside
+ * inside a folded run has none); `aside` that it is an aside before a tool call, whose row has Copy alone; `stats`
+ * the turn's stats when this answer carries them.
  */
 export interface AnswerRow {
   kind: 'assistant';
@@ -129,15 +131,22 @@ export interface ToolCallRow {
   more?: string;
 }
 
+/** A step inside a folded run, in its order: a tool call's row, or an aside drawn as one (with no row under it). */
+export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; answer: AnswerRow };
+
 /**
- * A piece of a run of tool calls: one call, or (code and work) a run folded into one line (foldRun). Each carries the
- * maps of its calls, drawn after it.
+ * A piece of a run of tool calls: one call, or (code and work) a run folded into one line (foldRun), whose words and
+ * time are its calls' and which opens to its steps, the asides among them included. Each carries the maps of its
+ * calls, drawn after it.
  */
 export type ToolPiece =
   | { kind: 'call'; call: ToolCallRow; maps: TurnMap[] }
-  | { kind: 'run'; id: string; words: string; time: string; calls: ToolCallRow[]; maps: TurnMap[] };
+  | { kind: 'run'; id: string; words: string; time: string; steps: RunStepRow[]; maps: TurnMap[] };
 
-/** A run of tool calls, drawn as one group. Its id is its first call's. */
+/**
+ * Tool calls drawn as one group: a run of calls, or the calls of a run between the asides it keeps on their own
+ * rows. Its id is its first call's.
+ */
 export interface ToolsRow {
   kind: 'tools';
   id: string;
@@ -227,8 +236,9 @@ interface Context {
 
 /**
  * The transcript's rows, in order. In chat and ask each turn's steps fold into an activity line, with the maps the
- * turn found as rows after it; in code and work every step is a row, and a long run of tool calls folds into one line.
- * A finished turn's stats go in its answer's row, or on a line of their own when it has none.
+ * turn found as rows after it; in code and work every step is a row, and a long run of tool calls, with the asides
+ * said between them, folds into one line. A finished turn's stats go in its answer's row, or on a line of their own
+ * when it has none.
  */
 export function transcriptRows(input: RowsInput): TranscriptRow[] {
   const { blocks, live } = input;
@@ -260,6 +270,9 @@ function answerSources(blocks: readonly Block[]): Map<string, Source[]> {
   return out;
 }
 
+/** A run of tool calls, and in code and work the asides said between them (see groupBlocks). */
+type Run = (ToolBlock | Reply)[];
+
 /**
  * The transcript's blocks with each run of tool calls gathered into one group, as the Mac app draws them: a turn that
  * reads six files is one card of six lines, not six cards. Two blocks have nothing to draw and are left out, so they
@@ -268,27 +281,50 @@ function answerSources(blocks: readonly Block[]): Map<string, Source[]> {
  * - a reply with no words (a step that only called tools), whose row would leave a gap under the message before it;
  * - a call of the plan tool that only echoes the plan list drawn for its turn (see echoesPlan). A folded transcript
  *   has left these out already, so here `blocks` is the whole transcript, which holds the turn's list.
+ *
+ * The replies in `asides` (code and work's own rows) do not part a run either: the local model narrates before
+ * nearly every pair of calls, and a run cut at each aside would never be long enough to fold. An aside joins a run
+ * only when a call follows it there; one that ends a run is a row of its own after it, and an answer always is.
  */
-export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
-  const out: (Block | ToolBlock[])[] = [];
+export function groupBlocks(blocks: Block[], asides: ReadonlySet<string> = new Set()): (Block | Run)[] {
+  const out: (Block | Run)[] = [];
+  /** Ends the open run: the asides at its end, which no call followed, go back to being rows. */
+  const close = () => {
+    const last = out.at(-1);
+    if (!Array.isArray(last)) return;
+    const end = last.findLastIndex((b) => b.kind === 'tool') + 1;
+    const loose = last.splice(end);
+    if (last.length === 0) out.pop();
+    out.push(...loose);
+  };
   for (const block of blocks) {
     if (block.kind === 'assistant' && block.text.trim() === '') continue;
     if (echoesPlan(block, blocks)) continue;
+    const joins = block.kind === 'tool' || (block.kind === 'assistant' && asides.has(block.id));
+    if (!joins) {
+      close();
+      out.push(block);
+      continue;
+    }
     const last = out.at(-1);
-    if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
-    else out.push(block.kind === 'tool' ? [block] : block);
+    if (Array.isArray(last)) last.push(block);
+    else out.push([block]);
   }
+  close();
   return out;
 }
 
-type Group = Block | ToolBlock[] | Activity;
+type Group = Block | Run | Activity;
 
-/** groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped. */
-function groupRows(rows: (Block | Activity)[]): Group[] {
+/**
+ * groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped, the
+ * asides in `asides` with the calls they come before.
+ */
+function groupRows(rows: (Block | Activity)[], asides: ReadonlySet<string>): Group[] {
   const out: Group[] = [];
   let run: Block[] = [];
   const flush = () => {
-    out.push(...groupBlocks(run));
+    out.push(...groupBlocks(run, asides));
     run = [];
   };
   for (const row of rows) {
@@ -323,12 +359,14 @@ function lineAnchors(groups: readonly Group[]): Set<number> {
 
 /**
  * The rows for a run of blocks and activity lines. `top` is the transcript's own rows, not the steps inside an
- * activity line: only there does a long run of tool calls fold into one line, do maps get drawn (the steps inside an
- * opened line would draw them a second time) and does a finished turn with no answer get its stats line.
+ * activity line: only there does a long run of tool calls fold into one line with its asides, do maps get drawn (the
+ * steps inside an opened line would draw them a second time) and does a finished turn with no answer get its stats
+ * line.
  */
 function rowsOf(rows: (Block | Activity)[], ctx: Context, top: boolean): TranscriptRow[] {
-  const groups = groupRows(rows);
+  const groups = groupRows(rows, top ? ctx.asides : new Set());
   const anchors = top ? lineAnchors(groups) : new Set<number>();
+  const held = top ? heldRun(groups, ctx) : -1;
   return groups.flatMap((g, i) => {
     const turnId = turnOf(g);
     // A turn that ended on a decline has no line of its own: the card's "Declined" is its last word. One that
@@ -338,40 +376,95 @@ function rowsOf(rows: (Block | Activity)[], ctx: Context, top: boolean): Transcr
         ? finishedStats(ctx, turnId)
         : undefined;
     const line: TranscriptRow[] = own ? [{ kind: 'turn-stats', id: `turn-stats:${turnId}`, turnId, stats: own }] : [];
-    return [...groupRowsFor(g, ctx, top), ...line];
+    return [...groupRowsFor(g, ctx, top, i === held), ...line];
   });
 }
 
-/** The rows one group becomes: a tool group, an activity line and its maps, or a block. */
-function groupRowsFor(g: Group, ctx: Context, top: boolean): TranscriptRow[] {
-  if (Array.isArray(g)) return [toolsRow(g, ctx, top)];
+/**
+ * The index of the run whose newest aside stays out of its fold (see foldRun), or -1: while a turn runs, the newest
+ * run of the transcript when it is that turn's, so the owner still reads what quail is doing now. Not when an aside
+ * follows the run on its own row (one whose call has yet to arrive): that one already says it.
+ */
+function heldRun(groups: readonly Group[], ctx: Context): number {
+  const i = groups.findLastIndex((g) => Array.isArray(g));
+  if (!ctx.live || i < 0) return -1;
+  const turnNow = turnOf(groups[groups.length - 1]);
+  const asideAfter = groups.slice(i + 1).some((g) => !Array.isArray(g) && ctx.asides.has(g.id));
+  return turnOf(groups[i]) === turnNow && !asideAfter ? i : -1;
+}
+
+/** The rows one group becomes: a run's rows, an activity line and its maps, or a block. */
+function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
+  if (Array.isArray(g)) return runRows(g, ctx, top, held);
   if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g)];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
-  if (g.kind === 'tool') return [toolsRow([g], ctx, top)];
+  if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
 }
 
 /**
- * A group of tool calls. At the top, a long run folds into one line (foldRun), and each piece carries the maps of its
- * calls; turnMaps chooses, so a map whose places are all on another map beside it is drawn once.
+ * The rows of a run of tool calls and the asides between them. At the top, a long run folds into one line
+ * (foldRun), and each piece carries the maps of its calls; turnMaps chooses, so a map whose places are all on another
+ * map beside it is drawn once. The calls and the line are drawn as groups of tools, and an aside left on its own row
+ * (in a run too short to fold, or held out while the turn runs) is the row it would be with no run around it, so a
+ * run that does not fold draws exactly as its blocks would one by one.
  */
-function toolsRow(calls: ToolBlock[], ctx: Context, top: boolean): ToolsRow {
+function runRows(run: Run, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
+  const calls = run.filter((b) => b.kind === 'tool');
   const shown = new Map(top ? turnMaps(calls).map((m) => [m.id, m]) : []);
-  const mapsOf = (of: ToolBlock[]) => of.flatMap((b) => shown.get(b.id) ?? []);
-  const pieces = (top ? foldRun(calls) : calls.map((call) => ({ kind: 'call' as const, call }))).map(
-    (p): ToolPiece =>
-      p.kind === 'calls'
-        ? {
-            kind: 'run',
-            id: `run-${p.calls[0].id}`,
-            words: deedsSentence(p.calls),
-            time: runTime(p.calls),
-            calls: p.calls.map((c) => toolCallRow(c, ctx)),
-            maps: mapsOf(p.calls),
-          }
-        : { kind: 'call', call: toolCallRow(p.call, ctx), maps: mapsOf([p.call]) },
-  );
-  return { kind: 'tools', id: calls[0].id, turnId: turnOf(calls), pieces };
+  const mapsOf = (of: readonly RunStep[]) => of.flatMap((b) => shown.get(b.id) ?? []);
+  const out: TranscriptRow[] = [];
+  let pieces: ToolPiece[] = [];
+  const flush = () => {
+    if (pieces.length > 0) out.push(toolsRow(pieces, turnOf(run)));
+    pieces = [];
+  };
+  const all = top ? foldRun(run, held) : run.map((step) => ({ kind: 'step' as const, step }));
+  const callPiece = (call: ToolBlock): ToolPiece => ({
+    kind: 'call',
+    call: toolCallRow(call, ctx),
+    maps: mapsOf([call]),
+  });
+  for (const p of all) {
+    if (p.kind === 'fold') pieces.push(foldPiece(p.steps, ctx, mapsOf(p.steps)));
+    else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
+    else {
+      flush();
+      out.push(blockRow(p.step, ctx));
+    }
+  }
+  flush();
+  return out;
+}
+
+/** A group of tool pieces, keyed by its first call (a run's line folds two at least), as one row of its turn. */
+function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
+  const [first] = pieces;
+  const id = first.kind === 'call' ? first.call.id : (first.steps.find((s) => s.kind === 'call')?.call.id ?? first.id);
+  return { kind: 'tools', id, turnId, pieces };
+}
+
+/**
+ * A run folded into one line: what its calls did and how long they took together, opening to its steps. An aside in
+ * it has no row of buttons under it: one under every aside would stand between the tool rows it explains. Its id is
+ * its first call's, never an aside's: a leading aside joins the line only once it is no longer held out (see
+ * foldRun), and a line keyed by it would be remounted then, closing it under the owner.
+ */
+function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[]): ToolPiece {
+  const calls = steps.filter((s) => s.kind === 'tool');
+  return {
+    kind: 'run',
+    id: `run-${calls[0].id}`,
+    words: deedsSentence(calls),
+    time: runTime(calls),
+    steps: steps.map(
+      (s): RunStepRow =>
+        s.kind === 'tool'
+          ? { kind: 'call', call: toolCallRow(s, ctx) }
+          : { kind: 'aside', answer: { ...answerRow(s, ctx), actions: false } },
+    ),
+    maps,
+  };
 }
 
 /** The time of a run of calls together, from those whose time is known; '' when none is. */
@@ -441,20 +534,8 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
   switch (block.kind) {
     case 'user':
       return { kind: 'user', id, turnId, block, ...sentWith(ctx, id) };
-    case 'assistant': {
-      const stats = ctx.statsAnswers.get(turnId) === id ? finishedStats(ctx, turnId) : undefined;
-      const sources = ctx.sources.get(id);
-      return {
-        kind: 'assistant',
-        id,
-        turnId,
-        block,
-        aside: ctx.asides.has(id),
-        actions: hasActions(block),
-        ...(stats ? { stats } : {}),
-        ...(sources ? { sources } : {}),
-      };
-    }
+    case 'assistant':
+      return answerRow(block, ctx);
     case 'thinking':
       return {
         kind: 'thinking',
@@ -481,6 +562,23 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
     case 'approval':
       return { kind: 'approval', id, turnId, block, focused: id === ctx.waiting };
   }
+}
+
+/** One of quail's replies: an aside or the answer, with the turn's stats when it carries them and its sources. */
+function answerRow(block: Reply, ctx: Context): AnswerRow {
+  const { id, turnId } = block;
+  const stats = ctx.statsAnswers.get(turnId) === id ? finishedStats(ctx, turnId) : undefined;
+  const sources = ctx.sources.get(id);
+  return {
+    kind: 'assistant',
+    id,
+    turnId,
+    block,
+    aside: ctx.asides.has(id),
+    actions: hasActions(block),
+    ...(stats ? { stats } : {}),
+    ...(sources ? { sources } : {}),
+  };
 }
 
 function sentWith(ctx: Context, id: string): { sent?: string[] } {

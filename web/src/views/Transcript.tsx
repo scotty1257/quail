@@ -738,7 +738,8 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
  * ran 1 command") on the rows' grid after an empty mark slot, and their time together at the far edge. It is a
- * disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows.
+ * disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows with the asides
+ * said between them, each drawn as an aside is (its row of buttons left off, see foldPiece).
  */
 function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }>; drawing: Drawing }): ReactNode {
   return (
@@ -755,9 +756,15 @@ function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }
         }
       >
         <div className="tool-run-calls">
-          {piece.calls.map((c) => (
-            <ToolCall key={c.id} call={c} drawing={drawing} />
-          ))}
+          {piece.steps.map((s) =>
+            s.kind === 'call' ? (
+              <ToolCall key={s.call.id} call={s.call} drawing={drawing} />
+            ) : (
+              <div key={s.answer.id} className="tool-run-aside">
+                <AnswerMessage row={s.answer} drawing={drawing} />
+              </div>
+            ),
+          )}
         </div>
       </Collapsible>
     </div>
