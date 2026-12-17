@@ -998,6 +998,14 @@ describe('the surfaces and the one column', () => {
     expect(lengthPx(declared('.chat-corner', 'gap') ?? '')).toBe(14);
   });
 
+  it('starts the conversation title as far off the sidebar as a page title', () => {
+    const besideSidebar = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
+    const page = declared(`${besideSidebar} .page-frame`, 'margin-inline-start') ?? '';
+    const corner = declared(`${besideSidebar} .chat-corner`, 'padding-inline-start') ?? '';
+    expect(lengthPx(corner)).toBe(16);
+    expect(lengthPx(corner)).toBe(lengthPx(page));
+  });
+
   it('runs the panes beside the transcript to the window edges, with no frame, and keeps the text off the edge', () => {
     // The main area pads 16px (Shell's contentPadding); the column reaches through it at the top, end and bottom.
     const side = (property: string) => declaredAtTop('.conversation-side', property);

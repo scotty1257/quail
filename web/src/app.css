@@ -804,6 +804,14 @@ button.shell-account:focus-visible {
 }
 
 /*
+ * Beside the sidebar, the conversation's title stands 32px off its edge, as a page's title does (.page-frame, below):
+ * at the main area's 16px alone it hugged the line.
+ */
+.astryx-app-shell:has(.astryx-app-shell-sidenav) .chat-corner {
+  padding-inline-start: var(--spacing-4);
+}
+
+/*
  * Beside the folded rail, in the Quail app, the window's buttons and the logo stand at the left of the top row, and a
  * conversation's title starts after them, at --quail-rail-row-start: past the rail's 56px and the main area's 16px.
  */
