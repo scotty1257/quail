@@ -8,7 +8,6 @@ import {
   digestedNote,
   digestItems,
   digestRequest,
-  dropOldToolOutput,
   droppedTurnsRequest,
   fitText,
   isCompacted,
@@ -92,11 +91,20 @@ describe('keepFrom', () => {
   });
 });
 
-describe('dropOldToolOutput', () => {
+describe('removing old tool output', () => {
+  const removeOld = (msgs: Message[], keep: number, tokens: (t: string) => number) =>
+    withDigests(
+      msgs,
+      oldToolOutput(msgs, { keep, big: (m) => tokens(m.content) >= 200 }),
+      new Map(),
+      'to free context',
+      tokens,
+    );
+
   it('replaces older large results with a note and counts what it freed', () => {
     const big = 'x\n'.repeat(150);
     const msgs = [user('go'), tool(big), tool('small'), tool(big)];
-    const { messages, freed } = dropOldToolOutput(msgs, 1, (t) => t.length);
+    const { messages, freed } = removeOld(msgs, 1, (t) => t.length);
     const note = '[output removed to free context (151 lines) — call read_file again if you still need it]';
     expect(messages[1].content).toBe(note);
     // What went, less the note that took its place.
@@ -107,7 +115,7 @@ describe('dropOldToolOutput', () => {
 
   it('leaves results that were already removed alone', () => {
     const note = `[output removed to free context (1 lines)${'.'.repeat(300)}`;
-    const { freed } = dropOldToolOutput([tool(note), tool('last')], 1, (t) => t.length);
+    const { freed } = removeOld([tool(note), tool('last')], 1, (t) => t.length);
     expect(freed).toBe(0);
   });
 });
@@ -120,7 +128,7 @@ describe('digests of old tool output', () => {
     tool_calls: args.map((a) => ({ function: { name, arguments: a } })),
   });
 
-  it('picks the results dropOldToolOutput and keptTurns would remove, skipping ones already compacted', () => {
+  it('picks the results the trim and keptTurns would remove, skipping ones already compacted', () => {
     const digested = digestedNote(tool(big), 'short');
     const msgs = [
       user('go'),
@@ -229,7 +237,7 @@ describe('digests of old tool output', () => {
     const digest = digestedNote(tool(big), 'd'.repeat(DIGEST_MAX_CHARS));
     const tail = [user('task'), tool(digest), tool('a'), tool('b'), tool('c')];
     expect(keptTurns(tail, 'new', () => 10_000)[1].content).toBe(digest);
-    expect(dropOldToolOutput([tool(digest), tool('last')], 1, () => 10_000).freed).toBe(0);
+    expect(oldToolOutput([tool(digest), tool('last')], { keep: 1, big: () => true })).toEqual([]);
   });
 });
 

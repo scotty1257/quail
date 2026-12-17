@@ -610,6 +610,7 @@ export class Session {
     previous: PinnedFacts,
     signal?: AbortSignal,
   ): Promise<PinnedFacts | undefined> {
+    if (this.sideRequestHold > 0) return undefined;
     const tokens = (t: string) => estimateTokens(t, { model: this.model });
     const turns = renderTurns(gone, Math.floor(this.contextBudget * 0.5), tokens);
     const raw = await this.standaloneJson(droppedTurnsRequest(turns, previous), {
@@ -643,13 +644,15 @@ export class Session {
    * Digests of the tool results at `indexes`, by index, from standalone requests on this session's own model (it is
    * loaded; the fast model may swap models on local hardware). Batched so each request fits in under half the
    * budget. The first batch that fails, stalls or is cut off ends the run: the server that failed it would likely
-   * fail the rest, and each costs up to the stall limit. Its outputs and the rest get no digest. An abort throws.
+   * fail the rest, and each costs up to the stall limit. Its outputs and the rest get no digest, and none is asked
+   * for while the hold that failure starts lasts (sideRequestHold). An abort throws.
    */
   private async digestOutputs(
     messages: readonly Message[],
     indexes: readonly number[],
     signal?: AbortSignal,
   ): Promise<Map<number, string>> {
+    if (this.sideRequestHold > 0) return new Map();
     const tokens = (t: string) => estimateTokens(t, { model: this.model });
     const batches = digestBatches(digestItems(messages, indexes), Math.floor(this.contextBudget * 0.4), tokens);
     const digests = new Map<number, string>();
@@ -681,15 +684,24 @@ export class Session {
     };
     const prevStep = this.nextStep;
     this.nextStep = 'compaction';
+    let raw: string | undefined;
     try {
-      return await standalone(source, messages, o);
+      raw = await standalone(source, messages, o);
     } catch (e) {
       if (o.signal?.aborted) throw e;
-      return undefined;
     } finally {
       this.nextStep = prevStep;
     }
+    if (raw === undefined) this.sideRequestHold = this.config.compaction.cooldownSteps;
+    return raw;
   }
+
+  /**
+   * Turn-loop steps left before digests and dropped-turn summaries are asked for again, after one failed or stalled.
+   * Near full, the trim runs at every step that has new old output, and a server that stalls would cost the stall
+   * limit each time; meanwhile old output gets the removal note and old turns are dropped as they are.
+   */
+  private sideRequestHold = 0;
 
   /**
    * Compact the conversation down to about `compaction.target` of the budget. The summary is requested as a
@@ -748,13 +760,18 @@ export class Session {
     const applied = this.conversation.apply({ kind: 'compact', basis, cut, pinned, tokensOf });
     if (!applied.ok) return 'changed';
     const kept = (v: { messages: readonly Message[] }) => v.messages.reduce((a, m) => a + tokensOf(m), 0);
-    // Still over the target (one huge turn)? Keep only the newest tool result in full.
-    if (kept(applied.view) > allowance) await this.trimToolOutput(1, signal);
-    this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
-    this.lastPromptTokens = systemTokens + kept(this.conversation.view);
+    // Compacted from here on, whatever happens to the trim below (it asks the model for digests, and can be stopped):
+    // the cooldown and the new size must hold, or the next step would summarise again at once.
+    this.sinceCompaction = 0;
+    this.lastPromptTokens = systemTokens + kept(applied.view);
+    // Still over the target (one huge turn)? Keep only the newest tool result in full.
+    if (kept(applied.view) > allowance) {
+      await this.trimToolOutput(1, signal);
+      this.lastPromptTokens = systemTokens + kept(this.conversation.view);
+    }
     return 'compacted';
   }
 
@@ -1090,6 +1107,7 @@ export class Session {
           }
         }
         this.sinceCompaction++;
+        if (this.sideRequestHold > 0) this.sideRequestHold--;
 
         state.partial = '';
         this.writeReminder();

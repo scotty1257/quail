@@ -258,7 +258,7 @@ const toolResultsAt = (messages: readonly Message[]) => messages.flatMap((m, i) 
 
 /**
  * The tool results to compact: from index `from` on, all but the newest `keep` of them, skipping ones already
- * compacted and ones `big` says are too small to be worth it. The selection dropOldToolOutput and keptTurns make,
+ * compacted and ones `big` says are too small to be worth it. The selection the trim (200 tokens) and keptTurns make,
  * so a digest replaces exactly what would otherwise be removed.
  */
 export function oldToolOutput(
@@ -272,20 +272,7 @@ export function oldToolOutput(
 }
 
 /**
- * Tool output older than the last `keep` results, replaced with a one-line note (results under 200 tokens and ones
- * already compacted stay). Returns the new history and the tokens freed. The fallback when no digest came back.
- */
-export function dropOldToolOutput(
-  messages: readonly Message[],
-  keep: number,
-  tokens: (text: string) => number,
-): { messages: Message[]; freed: number } {
-  const at = oldToolOutput(messages, { keep, big: (m) => tokens(m.content) >= 200 });
-  return withDigests(messages, at, new Map(), 'to free context', tokens);
-}
-
-/**
- * The longest digest kept, in characters. Well under both size tests (dropOldToolOutput's 200 tokens, keptTurns'
+ * The longest digest kept, in characters. Well under both size tests (the trim's 200 tokens, keptTurns'
  * 300), so a digested result stays as it is at the next trim or compaction even without its marker.
  */
 export const DIGEST_MAX_CHARS = 800;

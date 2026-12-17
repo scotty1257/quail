@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
+import { isCompacted, mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { shellContext } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
@@ -190,6 +190,30 @@ describe('compaction in the loop', () => {
     expect(tools.at(-1)!.content).toMatch(/d d d/);
   });
 
+  it('starts the cooldown as soon as the history is compacted, even if the trim after it is stopped', async () => {
+    const s = await session({ context: { default: 12000 } });
+    for (const f of ['a', 'b', 'c']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
+    const readF = (f: string) => ({
+      tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }],
+    });
+    s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 };
+    fake.script = [readF('a'), readF('b'), readF('c'), { content: 'done' }];
+    await go(s, 'read them all');
+    s.config.compaction = { trigger: 0.05, target: 0.3, cooldownSteps: 3 };
+    expect(s.shouldCompact()).toBe('summarize');
+    // The summary comes back; the digests of the trim that follows (the one turn is over the target) never do.
+    fake.responder = (r) =>
+      isCompaction(r) ? facts('read files', 'none') : isDigestRequest(r) ? { hang: true } : undefined;
+    const stop = new AbortController();
+    const compacting = s.compact(stop.signal).catch(() => 'threw');
+    await vi.waitFor(() => expect(fake.requests.some(isDigestRequest)).toBe(true));
+    stop.abort();
+    expect(await compacting).toBe('threw');
+    expect(s.conversation.view.summary).toMatch(/Task: read files/);
+    // Compacted, so the next step does not summarise again at once.
+    expect(s.shouldCompact()).toBe(false);
+  });
+
   it('removes the kept turns’ older tool output when its digest does not come back', async () => {
     const s = await session();
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
@@ -221,18 +245,18 @@ describe('compaction in the loop', () => {
     fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];
     await go(s, 'read them all');
     fake.responder = (r) =>
-      isCompaction(r)
-        ? facts('read files', 'none')
-        : isDigestRequest(r)
-          ? { ...digestReply(r), delayMs: 20 }
-          : undefined;
-    const compacting = s.compact();
-    await vi.waitFor(() => expect(fake.requests.some(isDigestRequest)).toBe(true));
+      isCompaction(r) ? facts('read files', 'none') : isDigestRequest(r) ? cutThen(digestReply(r)) : undefined;
     // A client deletes the last reply while the digests are out.
-    s.conversation.apply({ kind: 'cut', count: s.conversation.view.messages.length - 1 });
-    const before = s.conversation.view.messages;
-    expect(await compacting).toBe('changed');
-    expect(s.conversation.view.messages).toBe(before);
+    const cutThen = <T>(reply: T) => {
+      s.conversation.apply({ kind: 'cut', count: s.conversation.view.messages.length - 1 });
+      return reply;
+    };
+    const cutTo = s.conversation.view.messages.length - 1;
+    expect(await s.compact()).toBe('changed');
+    expect(fake.requests.some(isDigestRequest)).toBe(true);
+    // Only the client's cut: no digests, no summary.
+    expect(s.conversation.view.messages).toHaveLength(cutTo);
+    expect(s.conversation.view.messages.every((m) => !isCompacted(m.content))).toBe(true);
     expect(s.conversation.view.summary).toBe('');
   });
 
@@ -512,13 +536,17 @@ describe('compaction in the loop', () => {
 
     it('leaves the conversation as it is when it changes while the digests are written', async () => {
       const s = await threeReads();
-      fake.responder = (r) => (isDigestRequest(r) ? { ...digestReply(r), delayMs: 20 } : undefined);
-      const trimming = s.trimToolOutput(1);
-      await vi.waitFor(() => expect(fake.requests.some(isDigestRequest)).toBe(true));
-      s.conversation.apply({ kind: 'cut', count: s.conversation.view.messages.length - 1 });
-      const before = s.conversation.view.messages;
-      expect(await trimming).toBe(0);
-      expect(s.conversation.view.messages).toBe(before);
+      // A client deletes the last reply while the digests are out.
+      fake.responder = (r) => {
+        if (!isDigestRequest(r)) return undefined;
+        s.conversation.apply({ kind: 'cut', count: s.conversation.view.messages.length - 1 });
+        return digestReply(r);
+      };
+      const cutTo = s.conversation.view.messages.length - 1;
+      expect(await s.trimToolOutput(1)).toBe(0);
+      // Only the client's cut: no digests, no removal notes.
+      expect(s.conversation.view.messages).toHaveLength(cutTo);
+      expect(s.conversation.view.messages.every((m) => !isCompacted(m.content))).toBe(true);
     });
 
     it('stops on an abort while the digests are written', async () => {
@@ -543,6 +571,57 @@ describe('compaction in the loop', () => {
       expect(evs).toContainEqual({ type: 'notice', text: 'Context nearly full — compacted older tool output' });
       expect(fake.requests.some(isCompaction)).toBe(false);
       expect(tools(s)[0]).toMatch(/digest of/);
+    });
+
+    it('falls back to removal notes for every batch once the first batch fails', async () => {
+      const s = await session();
+      for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
+      s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 };
+      fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];
+      await go(s, 'read them all');
+      fake.responder = (r) =>
+        isDigestRequest(r) ? { error: { status: 500, message: 'the model gave up' } } : undefined;
+      const sent = fake.requests.length;
+      expect(await s.trimToolOutput(1)).toBeGreaterThan(0);
+      const asked = fake.requests.slice(sent);
+      expect(asked).toHaveLength(1);
+      // The three older outputs needed more than one batch, and the batches after the failed one were never sent.
+      expect(digestIds(asked[0]).length).toBeLessThan(3);
+      expect(
+        tools(s)
+          .slice(0, 3)
+          .every((t) => t.startsWith('[output removed to free context')),
+      ).toBe(true);
+      expect(tools(s)[3]).toMatch(/d d d/);
+    });
+
+    it('asks for no digests for a few steps after a digest request stalled', async () => {
+      const s = await threeReads();
+      s.config.watchdog = { requestSec: 0.2, maxTokens: 1000 };
+      fake.responder = (r) => (isDigestRequest(r) ? { hang: true } : undefined);
+      await s.trimToolOutput(1);
+      expect(fake.requests.filter(isDigestRequest)).toHaveLength(1);
+      expect(
+        tools(s)
+          .slice(0, 2)
+          .every((t) => t.startsWith('[output removed to free context')),
+      ).toBe(true);
+      // More output to compact at once: removal notes straight away, without waiting on the server again.
+      writeFileSync(join(s.cwd, 'e.txt'), 'e '.repeat(1500));
+      fake.responder = (r) => (isDigestRequest(r) ? digestReply(r) : undefined);
+      fake.script = [readF('e'), { content: 'done' }];
+      s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 };
+      await go(s, 'and e');
+      await s.trimToolOutput(1);
+      expect(fake.requests.filter(isDigestRequest)).toHaveLength(1);
+      expect(tools(s)[2]).toMatch(/^\[output removed to free context/);
+      // The hold lasts compaction.cooldownSteps steps of the turn loop, then digests are asked for again.
+      writeFileSync(join(s.cwd, 'f.txt'), 'f '.repeat(1500));
+      fake.script = [readF('f'), { content: 'done' }];
+      await go(s, 'and f');
+      await s.trimToolOutput(1);
+      expect(fake.requests.filter(isDigestRequest)).toHaveLength(2);
+      expect(tools(s)[3]).toMatch(/digest of/);
     });
   });
 
@@ -589,6 +668,36 @@ describe('compaction in the loop', () => {
         type: 'notice',
         text: expect.stringMatching(/^Context full — summarised the \d+ oldest turns into the conversation summary\.$/),
       });
+    });
+
+    it('changes nothing when the conversation is cut while the summary is written', async () => {
+      const s = await threeTurns();
+      // A client deletes the last reply while the summary is out.
+      fake.responder = (r) => {
+        if (!isDroppedTurnsRequest(r)) return undefined;
+        s.conversation.apply({ kind: 'cut', count: s.conversation.view.messages.length - 1 });
+        return facts('the parser', 'none');
+      };
+      const cutTo = s.conversation.view.messages.length - 1;
+      expect(await s.dropOldTurns()).toEqual({ turns: 0, summarised: false });
+      expect(s.conversation.view.messages).toHaveLength(cutTo);
+      expect(s.conversation.view.messages[0].content).toMatch(/first question/);
+      expect(s.conversation.view.summary).toBe('');
+    });
+
+    it('stops on an abort while the summary is written, and drops nothing', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isDroppedTurnsRequest(r) ? { hang: true } : undefined);
+      const before = s.conversation.view.messages;
+      const stop = new AbortController();
+      const dropping = s.dropOldTurns(stop.signal).then(
+        () => 'finished',
+        () => 'threw',
+      );
+      await vi.waitFor(() => expect(fake.requests.some(isDroppedTurnsRequest)).toBe(true));
+      stop.abort();
+      expect(await dropping).toBe('threw');
+      expect(s.conversation.view.messages).toBe(before);
     });
 
     it('drops them as before when the summary request stalls', async () => {
