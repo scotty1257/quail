@@ -237,11 +237,13 @@ export class FakeNode {
   /**
    * Whether this element matches a selector list of simple compounds: a tag, `*`, `.class`, `#id`, `[attr]`,
    * `[attr="value"]`, and `:not(…)` of one such compound (Astryx asks `[contenteditable]:not([contenteditable="false"])`
-   * of the target of every key). Any other combinator or pseudo-class is an error, so a test never passes on a
-   * selector it misread.
+   * of the target of every key), and `:focus-visible` alone, which the focused element matches: the fake's focus is
+   * a keyboard's (Astryx asks it of a button as it takes the focus). Any other combinator or pseudo-class is an error,
+   * so a test never passes on a selector it misread.
    */
   matches(selectors: string): boolean {
     if (this.nodeType !== ELEMENT_NODE) return false;
+    if (selectors === ':focus-visible') return this.ownerDocument?.activeElement === this;
     return selectors.split(',').some((compound) => {
       const negated: string[] = [];
       const positive = compound.trim().replace(/:not\(([^()]*)\)/g, (_, inner: string) => {

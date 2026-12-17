@@ -190,9 +190,6 @@ describe('the browser stylesheet', () => {
       [['color-on-success'], (t) => COVEY[t].onOk],
       [['color-warning', 'color-text-warning'], (t) => RISK[t].write],
       [['color-on-warning'], (t) => COVEY[t].onWarning],
-      [['quail-risk-network'], (t) => RISK[t].network],
-      [['quail-risk-write'], (t) => RISK[t].write],
-      [['quail-risk-exec'], (t) => RISK[t].exec],
       [['quail-bubble-user'], (t) => COVEY[t].you],
       [['quail-switch-on'], (t) => COVEY[t].accent],
       [['quail-switch-thumb-off'], (t) => COVEY[t].muted],
@@ -344,12 +341,42 @@ describe('the browser stylesheet', () => {
     });
   });
 
-  it('edges an answered approval in the line colour, after every risk rule, so it wins whatever the risk', () => {
-    // The risk colour is for one that waits. As specific as a risk rule and after every one of them.
-    const at = (selector: string) => rulesOf(CSS).findIndex((r) => r.at.length === 0 && r.selectors.includes(selector));
-    for (const risk of ['network', 'write', 'exec']) {
-      expect(at('.approval[data-answered]'), risk).toBeGreaterThan(at(`.approval.risk-${risk}`));
+  it('colours no approval by its risk, waiting or answered, and edges it barely off its own fill', () => {
+    // The owner's rule: if the box has a border at all, it barely contrasts with the box. No ring, no coloured edge.
+    const approvalRules = rulesOf(CSS).filter((r) => r.selectors.some((s) => naming('.approval').test(s)));
+    expect(approvalRules.length).toBeGreaterThan(0);
+    for (const rule of approvalRules) {
+      expect(rule.body, rule.selectors.join(', ')).not.toMatch(/--quail-risk|box-shadow|outline/);
+      expect(
+        rule.selectors.filter((s) => /\.risk-/.test(s)),
+        'the risk class is a hook only',
+      ).toEqual([]);
     }
+    expect(ASTRYX).not.toContain('--quail-risk');
+    expect(declared('.approval', 'background-color')).toBe('var(--color-background-surface)');
+    expect(declared('.approval', 'border')).toBe(
+      '1px solid color-mix(in srgb, var(--color-border) 45%, var(--color-background-surface))',
+    );
+    for (const theme of THEMES) {
+      const surface = token('color-background-surface')[theme];
+      const edge = paint(
+        'color-mix(in srgb, var(--color-border) 45%, var(--color-background-surface))',
+        theme,
+        surface,
+      );
+      expect(contrast(edge, surface), theme).toBeLessThan(
+        contrast(paint('var(--color-border)', theme, surface), surface),
+      );
+      expect(contrast(edge, surface), theme).toBeLessThan(1.3);
+    }
+  });
+
+  it('folds an answered approval away at once, with no blink first', () => {
+    expect(CSS).not.toMatch(/approval-blink|--quail-blink/);
+    expect(ASTRYX).not.toContain('--quail-blink');
+    expect(declaredAtTop('.approval-fold[data-folding]', 'animation')).toBe(
+      'approval-fold var(--quail-fold) var(--quail-ease-soft) forwards',
+    );
   });
 
   it('draws nothing as a pill but the avatar, the cache dot and the circle standing in for a lab with no mark', () => {
@@ -469,16 +496,9 @@ describe('the browser stylesheet', () => {
   });
 
   it('moves controls smoothly, and steps only the pixel art, whose frames must not blend', () => {
-    // Stepped motion on a control reads as dropped frames. The birds, the egg, the hatch and the approval's blink are
+    // Stepped motion on a control reads as dropped frames. The birds, the egg and the hatch are
     // frames of pixel art: a frame between two would blur the art pixels.
-    const art = [
-      '.home-bird-hop',
-      '.bird-pecking',
-      '.egg-busy',
-      '.hatch-chick',
-      '.hatch-wobble',
-      '.approval-answers [data-given]',
-    ];
+    const art = ['.home-bird-hop', '.bird-pecking', '.egg-busy', '.hatch-chick', '.hatch-wobble'];
     const stepped = rulesOf(CSS)
       .filter((r) => /steps\(/.test(r.body))
       .flatMap((r) => r.selectors);
@@ -819,7 +839,7 @@ describe('the browser stylesheet', () => {
 
   it('every class a view names has a rule in app.css, so no markup is left without its look', () => {
     // Structural names the tests read (or that mark a part) and that need no rule of their own.
-    const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items']);
+    const HOOKS = new Set(['code-lang', 'prompt-items']);
     const defined = new Set([...CSS.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
     const missing = views(join(ROOT, 'web', 'src', 'views')).flatMap((file) =>
       [...readFileSync(file, 'utf8').matchAll(/className="([^"]+)"/g)]
@@ -1286,12 +1306,6 @@ describe('the stylesheet’s named decisions', () => {
 
   it('gives what a finger presses its chosen size, not only the least a rule allows', () => {
     const sizes: [selector: string, px: number | undefined, least: number][] = [
-      // An approval's answers are a column of rows pressed one after another, so 36px, not 24.
-      [
-        '.approval-answers [role="option"]',
-        lengthPx(coarse('.approval-answers [role="option"]', 'min-height') ?? ''),
-        36,
-      ],
       // Every button in a message's row and the edit bar's Cancel take the row's element size.
       ['.message-actions', lengthPx(coarse('.message-actions', '--size-element-sm') ?? ''), 40],
       ['.editing-bar', lengthPx(coarse('.editing-bar', '--size-element-sm') ?? ''), 40],
@@ -1317,7 +1331,6 @@ describe('the stylesheet’s named decisions', () => {
             (p === 'box-shadow' && v.startsWith('inset 0 0 0 var(--focus-outline-width)')),
         );
     for (const selector of [
-      '.approval-answers [role="option"]:focus-visible',
       '.queued-edit:focus-visible',
       '.turn-stats-pill:focus-visible',
       '.composer-pick:focus-visible',

@@ -1,31 +1,27 @@
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-import { Text } from '@astryxdesign/core/Text';
+import { ButtonGroup } from '@astryxdesign/core/ButtonGroup';
+import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import {
-  type ApprovalButton,
   allowHeld,
+  allowKeyName,
   answeredMark,
   answeredText,
-  approvalButtons,
+  approvalActions,
+  approvalCode,
   approvalKey,
+  approvalQuestion,
   type ButtonAnswer,
   holdAllow,
   isAllowKey,
-  keysHint,
-  listKey,
-  riskLine,
+  reasonSentence,
+  type SplitAction,
 } from '../approval';
+import { NavArrowDown } from '../icons';
 import { folderName } from './page';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -40,31 +36,26 @@ export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } 
  */
 export type SendAnswer = (decisionId: string, answer: Answer) => Promise<boolean>;
 
-/** The answer this card sent, for one decision; `folded` once its answers have folded away. */
+/** The answer this card sent, for one decision; `folded` once its buttons have folded away. */
 interface Given {
   decisionId: string;
-  answer: ButtonAnswer;
   folded: boolean;
 }
 
-/** The button an answer was given with: its own, or Edit or the note for one that carries words. */
-const shownAs = (answer: Answer): ButtonAnswer =>
-  typeof answer === 'string' ? answer : 'edit' in answer ? 'edit' : 'feedback';
-
-/** The page's platform, which the keys' hint is worded for; none where there is no navigator. */
+/** The page's platform, which the allow key's hint is worded for; none where there is no navigator. */
 const platform = (): string => (typeof navigator === 'undefined' ? '' : navigator.platform);
 
-/** Whether the owner asked for reduced motion: then there is no blink and no fold to wait for. */
+/** Whether the owner asked for reduced motion: then there is no fold to wait for. */
 const holdsStill = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered, as
- * the terminal's numbered list. Enter never allows from outside the list; Cmd/Ctrl+Enter allows once and Escape
- * declines, for the newest waiting card (`autoFocus`, which owns those window-wide keys and never moves the focus).
- * A card sends one answer: its pick blinks and the answers fold away, and the answered line shows once the engine's
- * frame says how the decision was answered, never before. Answered in another tab or on the Mac, the answers give way
- * to the answer at once.
+ * An approval the agent waits on, in a faint box: the question, what would run (or the diff, or the plan), why quail
+ * asks even in auto mode, and two split buttons holding exactly the answers the engine offered. Enter never allows
+ * from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting card (`autoFocus`,
+ * which owns those window-wide keys, names them on its buttons, and never moves the focus). A card sends one answer:
+ * its buttons fold away, and the answered line shows once the engine's frame says how the decision was answered,
+ * never before. Answered in another tab or on the Mac, the buttons give way to the answer at once.
  */
 export function ApprovalCard({
   block,
@@ -75,7 +66,7 @@ export function ApprovalCard({
   block: Approval;
   onAnswer: SendAnswer;
   autoFocus: boolean;
-  /** The conversation's working folder, which the line under the call names when the call happens there. */
+  /** The conversation's working folder, which the question names when a command runs there. */
   folder?: string;
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
@@ -83,10 +74,9 @@ export function ApprovalCard({
   const [given, setGiven] = useState<Given>();
   /**
    * The decision this card has sent an answer for. A ref, set before React draws anything, so a second press in the
-   * same moment (a double click, Yes then No, Ctrl+Enter during the blink) finds it and sends nothing.
+   * same moment (a double click, Run then Don't run, a menu item then Ctrl+Enter) finds it and sends nothing.
    */
   const sentFor = useRef<string>(undefined);
-  const whatId = useId();
   const { decisionId } = block;
   const waiting = block.answer === undefined;
   const mine = given?.decisionId === decisionId ? given : undefined;
@@ -95,7 +85,7 @@ export function ApprovalCard({
     (answer: Answer) => {
       if (sentFor.current === decisionId) return;
       sentFor.current = decisionId;
-      setGiven({ decisionId, answer: shownAs(answer), folded: holdsStill() });
+      setGiven({ decisionId, folded: holdsStill() });
       const lost = () => {
         if (sentFor.current !== decisionId) return;
         sentFor.current = undefined;
@@ -114,7 +104,7 @@ export function ApprovalCard({
       const answer = approvalKey(e, block, open);
       // Another card's open form holds Allow Once back (holdAllow).
       if (!answer || (answer === 'yes' && allowHeld())) return;
-      // Taken here, in the capture phase, the key never reaches the list's own keydown as well.
+      // Taken here, in the capture phase, the key never reaches a focused button's own keydown as well.
       e.preventDefault();
       e.stopPropagation();
       send(answer);
@@ -142,7 +132,7 @@ export function ApprovalCard({
   /**
    * Hears the fold finish: when it ends, and when it is cut short (Reduce Motion turned on mid-fold, or the card
    * hidden), which React has no prop for. Either way it is done, so the card never waits on a fold that won't end.
-   * The pick's own blink, inside the fold, is not the fold.
+   * An animation inside the fold (a button's own) is not the fold.
    */
   const watchFold = useCallback((fold: HTMLDivElement | null) => {
     if (!fold) return;
@@ -155,7 +145,7 @@ export function ApprovalCard({
     };
   }, []);
 
-  /** An answer chosen in the list: Edit and the note open their forms, which answer only when they are sent. */
+  /** An answer chosen on a button or in a menu: Edit and the note open their forms, which answer only when sent. */
   function choose(answer: ButtonAnswer) {
     if (sentFor.current === decisionId) return;
     if (answer === 'edit' || answer === 'feedback') {
@@ -173,32 +163,28 @@ export function ApprovalCard({
   }
 
   // Only the engine's answer settles the card: until its frame says so, a slow or offline link may never deliver ours.
-  // An answer given here also waits for its fold, so the line doesn't cut the blink short.
+  // An answer given here also waits for its fold, so the line doesn't cut it short.
   const settled = !waiting && (mine === undefined || mine.folded);
+  const code = approvalCode(block);
+  const { allow, decline } = approvalActions(block);
 
   return (
-    // Answered, the edge goes from the risk's colour to the line's (data-answered): the risk colour asks for attention.
-    <Card
+    // A named section is a region, which a screen reader lists among the page's landmarks.
+    <section
       className={`approval risk-${block.risk}`}
       data-answered={settled ? '' : undefined}
-      role="region"
       aria-label={`Approve ${block.tool}`}
     >
-      <p className="approval-what" id={whatId}>
-        <span className="tool-name">{block.tool}</span> {block.label}
-      </p>
-      <Text as="p" type="supporting">
-        {riskLine(block, folder && folderName(folder))}
-        {block.reason && <>. Quail asks because it {block.reason}</>}
-      </Text>
-      {block.preview && <pre className="approval-preview">{block.preview}</pre>}
+      <p className="approval-question">{approvalQuestion(block, folder && folderName(folder))}</p>
+      {code !== undefined && <pre className="approval-preview">{code}</pre>}
+      {block.reason && <p className="approval-reason">{reasonSentence(block.reason)}</p>}
       {settled ? (
         <AnsweredLine answer={block.answer ?? ''} />
       ) : (
         <div
           ref={watchFold}
           className="approval-fold"
-          data-folding={mine ? (open ? 'form' : 'list') : undefined}
+          data-folding={mine ? (open ? 'form' : 'actions') : undefined}
           inert={mine !== undefined}
         >
           <div className="approval-ask">
@@ -229,13 +215,83 @@ export function ApprovalCard({
                 </div>
               </form>
             ) : (
-              <AnswerList buttons={approvalButtons(block)} given={mine?.answer} labelledBy={whatId} onChoose={choose} />
+              <div className="approval-actions">
+                {allow && (
+                  <Split
+                    action={allow}
+                    variant="primary"
+                    keyHint={autoFocus ? allowKeyName(platform()) : undefined}
+                    shortcuts="Control+Enter Meta+Enter"
+                    onChoose={choose}
+                  />
+                )}
+                {decline && (
+                  <Split
+                    action={decline}
+                    variant="secondary"
+                    keyHint={autoFocus ? 'Esc' : undefined}
+                    shortcuts="Escape"
+                    onChoose={choose}
+                  />
+                )}
+              </div>
             )}
-            {!open && autoFocus && <p className="approval-keys">{keysHint(platform())}</p>}
           </div>
         </div>
       )}
-    </Card>
+    </section>
+  );
+}
+
+/**
+ * One split button: the answer it gives, and a chevron opening the other answers of its kind (SplitAction.more), with
+ * none when there are none. On the card that owns the window's keys, the button names its key in a quiet hint, which
+ * a screen reader skips: `aria-keyshortcuts` says it instead.
+ */
+function Split({
+  action,
+  variant,
+  keyHint,
+  shortcuts,
+  onChoose,
+}: {
+  action: SplitAction;
+  variant: 'primary' | 'secondary';
+  keyHint: string | undefined;
+  shortcuts: string;
+  onChoose: (answer: ButtonAnswer) => void;
+}): ReactNode {
+  const items: DropdownMenuOption[] = action.more.map((item) =>
+    item === 'divider'
+      ? { type: 'divider' }
+      : { id: item.answer, label: item.label, onClick: () => onChoose(item.answer) },
+  );
+  return (
+    <ButtonGroup label={action.label}>
+      <Button
+        variant={variant}
+        label={action.label}
+        aria-keyshortcuts={keyHint ? shortcuts : undefined}
+        endContent={
+          keyHint && (
+            <span className="approval-key" aria-hidden="true">
+              {keyHint}
+            </span>
+          )
+        }
+        onClick={() => onChoose(action.answer)}
+      />
+      {items.length > 0 && (
+        <DropdownMenu
+          placement="below"
+          alignment="start"
+          items={items}
+          renderTrigger={(trigger) => (
+            <IconButton variant={variant} label={action.moreLabel} icon={<Icon icon={NavArrowDown} />} {...trigger} />
+          )}
+        />
+      )}
+    </ButtonGroup>
   );
 }
 
@@ -247,84 +303,5 @@ function AnsweredLine({ answer }: { answer: string }): ReactNode {
       {mark && <span aria-hidden="true">{`${mark} `}</span>}
       {answeredText(answer)}
     </p>
-  );
-}
-
-/**
- * The answers, numbered as the terminal numbers them, with the bar on one: the first, to begin with. The list is one
- * stop for Tab, the answer the bar is on. The bar follows the pointer, and the focus once the owner has put it in the
- * list (Tab, or a click); the arrows and the pointer move the focus only from inside the list, never into it, since
- * Enter or Space on an answer answers with it. Once an answer is `given`, the bar sits on it and the list takes no
- * more presses.
- */
-function AnswerList({
-  buttons,
-  given,
-  labelledBy,
-  onChoose,
-}: {
-  buttons: ApprovalButton[];
-  given: ButtonAnswer | undefined;
-  labelledBy: string;
-  onChoose: (answer: ButtonAnswer) => void;
-}): ReactNode {
-  const [bar, setBar] = useState(0);
-  const list = useRef<HTMLOListElement>(null);
-  const items = useRef<(HTMLLIElement | null)[]>([]);
-  const picked = given === undefined ? -1 : buttons.findIndex((b) => b.answer === given);
-  const at = picked === -1 ? Math.min(bar, buttons.length - 1) : picked;
-
-  /** Puts the bar on answer `i`, and the focus with it when the owner already has the focus in the list. */
-  function moveTo(i: number) {
-    setBar(i);
-    if (list.current?.contains(document.activeElement)) items.current[i]?.focus();
-  }
-
-  /** A key pressed on answer `i`, which has the focus. */
-  function onKey(e: ReactKeyboardEvent<HTMLLIElement>, i: number) {
-    // Cmd/Ctrl+Enter and Escape are the window's keys (approvalKey): one it took, or one with a modifier, is not the
-    // list's as well.
-    if (given !== undefined || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    const next = listKey(e.key, i, buttons.length);
-    if (next === undefined) return;
-    e.preventDefault();
-    if (next === 'answer') onChoose(buttons[i].answer);
-    else moveTo(next);
-  }
-
-  return (
-    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a listbox, numbered as the terminal's answers are.
-    <ol ref={list} className="approval-answers" role="listbox" aria-labelledby={labelledBy}>
-      {buttons.map((b, i) => (
-        <li
-          key={b.answer}
-          ref={(item) => {
-            items.current[i] = item;
-          }}
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an answer in that listbox.
-          role="option"
-          aria-selected={i === at}
-          tabIndex={i === at ? 0 : -1}
-          data-given={i === picked ? '' : undefined}
-          onClick={() => given === undefined && onChoose(b.answer)}
-          onKeyDown={(e) => onKey(e, i)}
-          onFocus={() => given === undefined && setBar(i)}
-          onMouseMove={() => given === undefined && i !== at && moveTo(i)}
-        >
-          <span className="approval-number">{i + 1}.</span>
-          <span>
-            {b.parts ? (
-              <>
-                {b.parts[0]}
-                <i>{b.parts[1]}</i>
-                {b.parts[2]}
-              </>
-            ) : (
-              b.label
-            )}
-          </span>
-        </li>
-      ))}
-    </ol>
   );
 }

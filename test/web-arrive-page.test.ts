@@ -203,7 +203,7 @@ describe('motion in a conversation the page is watching', () => {
     expect(moved).toHaveLength(3);
     expect(moved[0]).toBe('step-in: Read (read_file)src/bench.tsread 3 lines4 ms');
     expect(moved[1]).toBe('arrive:  Move it out.');
-    expect(moved[2]).toMatch(/^rise-card: run_command npm test/);
+    expect(moved[2]).toMatch(/^rise-card: Run this command\?npm test/);
   });
 
   it("raises the owner's new message and fades in an answer that arrives live, from its first words", async () => {

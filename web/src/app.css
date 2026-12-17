@@ -3236,13 +3236,6 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
-/* A tool's own name where it is shown as code: the approval card's head. */
-.tool-name {
-  flex: none;
-  font-family: var(--font-family-code);
-  font-weight: var(--font-weight-medium);
-}
-
 /* The verb a row leads with ("Read", "Ran"), in the interface's face, as the activity line words a turn. */
 .tool-verb {
   flex: none;
@@ -3791,29 +3784,19 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* An approval: a card with its risk on the edge, the network, a change and a command each in its own colour. */
+/*
+ * An approval: a faint box, its edge barely off its fill, with no colour for its risk (the risk class is a hook only).
+ * The question, what would run, why quail asks, and the two split buttons, one under another.
+ */
 .approval {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-2);
+  gap: var(--spacing-3);
   min-width: 0;
-}
-
-.approval.risk-network {
-  box-shadow: inset 0 0 0 var(--quail-risk-edge) var(--quail-risk-network);
-}
-
-.approval.risk-write {
-  box-shadow: inset 0 0 0 var(--quail-risk-edge) var(--quail-risk-write);
-}
-
-.approval.risk-exec {
-  box-shadow: inset 0 0 0 var(--quail-risk-edge) var(--quail-risk-exec);
-}
-
-/* Answered, the card no longer asks for attention: its edge goes to the line colour, whatever the risk. */
-.approval[data-answered] {
-  box-shadow: inset 0 0 0 var(--quail-risk-edge) var(--color-border);
+  padding: var(--spacing-4);
+  border: 1px solid color-mix(in srgb, var(--color-border) 45%, var(--color-background-surface));
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
 }
 
 .approval p {
@@ -3821,13 +3804,17 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+.approval-question {
+  font-weight: var(--font-weight-medium);
+}
+
+/* The command, the diff or the plan: Covey's code colour on the card, a step off it in both themes. */
 .approval-preview {
   max-height: calc(var(--spacing-8) * 8);
   margin: 0;
-  padding: var(--spacing-2) var(--spacing-3);
+  padding: var(--spacing-3);
   overflow: auto;
   border-radius: var(--radius-element);
-  /* On a card, Covey's code colour, a step off the card in both themes. */
   background-color: var(--color-background-muted);
   font-family: var(--font-family-code);
   font-size: var(--quail-code-size);
@@ -3836,10 +3823,28 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+.approval-reason {
+  color: var(--color-text-warning);
+}
+
+/* Answered, the card no longer asks for attention: its question and reason go to the secondary colour. */
+.approval[data-answered] .approval-question,
+.approval[data-answered] .approval-reason {
+  color: var(--color-text-secondary);
+}
+
+.approval-actions,
 .approval-choices {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
+}
+
+/* The key a split button answers to, on the card that owns the window's keys: quiet, after the button's word. */
+.approval-key {
+  margin-inline-start: var(--spacing-2);
+  font-weight: var(--font-weight-normal);
+  opacity: 0.6;
 }
 
 .approval-note {
@@ -3848,103 +3853,20 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-.approval-keys,
 .approval-answer {
   color: var(--color-text-secondary);
 }
 
 /*
- * The answers: the terminal's numbered list, one answer a row, with a bar in the accent on the one the pointer or
- * the keys are on. Every answer is rounded as a button is, and the bar eases from answer to answer. The focus moves
- * with the bar inside the list, so a focused answer is ringed inside its box, where a ring would not overlap the
- * answers beside it: in the colour that goes on the accent, or in the accent on one the bar has left (a pick made with
- * Escape).
- */
-.approval-answers {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.approval-answers [role="option"] {
-  display: grid;
-  grid-template-columns: var(--spacing-6) 1fr;
-  align-items: center;
-  min-height: var(--size-element-sm);
-  padding: var(--spacing-1) var(--spacing-3);
-  border-radius: var(--radius-element);
-  cursor: pointer;
-  transition:
-    background-color var(--quail-snap) var(--quail-ease-soft),
-    color var(--quail-snap) var(--quail-ease-soft);
-}
-
-.approval-answers [aria-selected="true"] {
-  background-color: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
-/* The number changes colour on the bar's ease, so it never shows on the page in the bar's colour or the other way. */
-.approval-number {
-  color: var(--color-text-secondary);
-  font-family: var(--font-family-code);
-  font-size: var(--font-size-sm);
-  transition: color var(--quail-snap) var(--quail-ease-soft);
-}
-
-.approval-answers [aria-selected="true"] .approval-number {
-  color: var(--color-on-accent);
-}
-
-.approval-answers [role="option"]:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
-}
-
-.approval-answers [aria-selected="true"]:focus-visible {
-  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-on-accent);
-}
-
-/* A finger gets a row as tall as a large control for each answer. */
-@media (pointer: coarse) {
-  .approval-answers [role="option"] {
-    min-height: var(--spacing-9);
-  }
-}
-
-/* The pick blinks twice, a whole step at a time, as the terminal's bar does. */
-.approval-answers [data-given] {
-  animation: approval-blink var(--quail-blink) steps(1);
-}
-
-@keyframes approval-blink {
-  25%,
-  75% {
-    opacity: 0;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
-/*
- * Then the answers fold into the answer: the grid row they sit in closes over --quail-fold on the soft ease, after the
- * blink (the Edit and note forms have no bar to blink, so a sent form folds at once). The card draws the answered
- * line when the fold ends.
+ * Answered here, the buttons (or the Edit and note forms) fold into the answer at once: the grid row they sit in
+ * closes over --quail-fold on the soft ease. The card draws the answered line when the fold ends.
  */
 .approval-fold {
   display: grid;
   grid-template-rows: 1fr;
 }
 
-/* What asks: the answers (or the Edit and note forms) and the keys' hint. */
 .approval-ask {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
   min-height: 0;
 }
 
@@ -3952,11 +3874,7 @@ button.row-title:disabled {
   overflow: hidden;
 }
 
-.approval-fold[data-folding="list"] {
-  animation: approval-fold var(--quail-fold) var(--quail-ease-soft) var(--quail-blink) forwards;
-}
-
-.approval-fold[data-folding="form"] {
+.approval-fold[data-folding] {
   animation: approval-fold var(--quail-fold) var(--quail-ease-soft) forwards;
 }
 
@@ -3967,16 +3885,9 @@ button.row-title:disabled {
   }
 }
 
-/* Under Reduce Motion the bar moves at once, and the answered line takes the answers' place with no blink or fold. */
+/* Under Reduce Motion the answered line takes the buttons' place with no fold. */
 @media (prefers-reduced-motion: reduce) {
-  .approval-answers [role="option"],
-  .approval-number {
-    transition: none;
-  }
-
-  .approval-answers [data-given],
-  .approval-fold[data-folding="list"],
-  .approval-fold[data-folding="form"] {
+  .approval-fold[data-folding] {
     animation: none;
   }
 }

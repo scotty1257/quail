@@ -1,4 +1,4 @@
-import { type ApprovalChoice, approvalChoices } from '../../src/interaction/approvals';
+import { approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -9,8 +9,6 @@ export type ButtonAnswer = 'yes' | 'always' | 'project' | 'edit' | 'feedback' | 
 export interface ApprovalButton {
   answer: ButtonAnswer;
   label: string;
-  /** The label cut around the command it names, which the card sets in italic (ApprovalChoice.parts). */
-  parts?: ApprovalChoice['parts'];
 }
 
 /** Whether a frame's answer is one the page can show: an answer it does not know is never offered. */
@@ -51,34 +49,18 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
     rule: block.rule,
   });
   const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
-  const cuts = new Map<string, ApprovalChoice['parts']>(choices.map((c) => [c.answer, c.parts]));
   labels.set('no', TERMINAL_WORDING.no);
   labels.set('edit', TERMINAL_WORDING.edit);
   labels.set('feedback', webName(labels.get('feedback') ?? TERMINAL_WORDING.feedback));
   const offered = [...new Set(block.choices)].filter(isButtonAnswer);
   const order = [...offered.filter((a) => a !== 'no'), ...offered.filter((a) => a === 'no')];
-  return order.map((answer) => {
-    const parts = cuts.get(answer);
-    return { answer, label: labels.get(answer) ?? TERMINAL_WORDING[answer], ...(parts ? { parts } : {}) };
-  });
-}
-
-/**
- * What a key pressed inside the answer list does: the arrows move the bar (the new index, held at the ends), and
- * Enter or Space answer with the answer under it. Undefined for any other key. Only the list's own keydown asks
- * this, so the arrows typed in the composer keep moving through its text and history.
- */
-export function listKey(key: string, index: number, count: number): number | 'answer' | undefined {
-  if (key === 'ArrowDown') return Math.max(0, Math.min(index + 1, count - 1));
-  if (key === 'ArrowUp') return Math.max(0, index - 1);
-  if (key === 'Enter' || key === ' ') return 'answer';
-  return undefined;
+  return order.map((answer) => ({ answer, label: labels.get(answer) ?? TERMINAL_WORDING[answer] }));
 }
 
 /**
  * What sits over the page and closes on Escape: a dialog (the model picker, the image viewer), a menu (Share,
  * Settings) or anything marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The
- * card's own answer list is a listbox and is not here, so Escape on it still declines.
+ * card's own split buttons are not here, so Escape on one still declines; their open menus are, so Escape closes one.
  */
 const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
 
@@ -150,40 +132,112 @@ export const isAllowKey = (e: { key: string; ctrlKey: boolean; metaKey: boolean 
   e.key === 'Enter' && (e.ctrlKey || e.metaKey);
 
 /**
- * The card's line about its keys, in the names the keyboard prints on them: ⌘↩ on an Apple keyboard, Ctrl+Enter
- * elsewhere. approvalKey takes either on any keyboard, so the hint never names a key that doesn't work.
- * `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
+ * The name of the key that allows once, as the keyboard prints it: ⌘↩ on an Apple keyboard, Ctrl+Enter elsewhere. The
+ * card shows it inside its Allow button. approvalKey takes either on any keyboard, so the hint never names a key that
+ * doesn't work. `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
  */
-export function keysHint(platform: string): string {
-  const allow = /^(Mac|iPhone|iPad|iPod)/.test(platform) ? '⌘↩' : 'Ctrl+Enter';
-  return `${allow} allows once. Esc declines.`;
+export function allowKeyName(platform: string): string {
+  return /^(Mac|iPhone|iPad|iPod)/.test(platform) ? '⌘↩' : 'Ctrl+Enter';
 }
 
-const RISK_TEXT: Record<string, string> = {
-  read: 'Reads',
-  write: 'Changes files',
-  exec: 'Runs a command',
-  network: 'Uses the network',
+/** The tools whose question names what they act on, after a verb: `Edit src/a.ts?`. */
+const QUESTION_VERB: Record<string, string> = {
+  edit_file: 'Edit',
+  write_file: 'Write',
+  fetch_url: 'Fetch',
+  web_search: 'Search the web for',
+  screen: 'Use',
 };
 
-/** The tools that change files, which write in the conversation's folder unless they carry a reason. */
-const FILE_TOOLS = new Set(['edit_file', 'write_file']);
+/**
+ * The card's heading: what the agent wants to do, asked as a question. A command is asked about in the folder it runs
+ * in, named by its last part (`Run this in quail?`); the command itself is in the code block under it. A tool the card
+ * has no words for is asked about by name, with its label in the code block (approvalCode).
+ */
+export function approvalQuestion(block: Pick<Approval, 'tool' | 'label'>, folder: string | undefined): string {
+  if (block.tool === 'run_command') return folder ? `Run this in ${folder}?` : 'Run this command?';
+  if (block.tool === 'exit_plan') return 'Ready to implement this plan?';
+  const verb = QUESTION_VERB[block.tool];
+  return verb ? `${verb} ${block.label}?` : `Allow ${block.tool}?`;
+}
 
 /**
- * Whether a call happens in the conversation's folder: a command starts there, and a file tool's write without a
- * reason lands there (one outside the project always carries a reason). Other writes (a reminder), reads and the
- * network may reach anywhere.
+ * What the card's code block shows: a command as it would run, or else the preview (a diff, a plan). A tool the
+ * question doesn't name the target of shows its label there when it has no preview. Undefined when there is nothing
+ * to show beyond the question.
  */
-const happensInFolder = (block: Pick<Approval, 'tool' | 'reason'>): boolean =>
-  block.tool === 'run_command' || (FILE_TOOLS.has(block.tool) && !block.reason);
+export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview'>): string | undefined {
+  if (block.tool === 'run_command') return block.label;
+  if (block.preview) return block.preview;
+  const named = block.tool === 'exit_plan' || block.tool in QUESTION_VERB;
+  return named ? undefined : block.label;
+}
 
 /**
- * The card's line under the call: what kind of thing it does, and in which folder ("Runs a command in projects") when
- * it happens in the conversation's folder, named by its last part. With no folder known, the kind alone.
+ * Why quail asks even in auto mode, as one sentence. A reason is either a clause about the call (`it pipes a download
+ * into a shell`) or a noun phrase (`an "ask" rule in your permissions`), and reads after "because" or "because of".
  */
-export function riskLine(block: Pick<Approval, 'tool' | 'risk' | 'reason'>, folder: string | undefined): string {
-  const what = RISK_TEXT[block.risk] ?? block.risk;
-  return folder && happensInFolder(block) ? `${what} in ${folder}` : what;
+export function reasonSentence(reason: string): string {
+  const said = reason.trim().replace(/\.$/, '');
+  const why = /^it\b/.test(said) ? said : `of ${said}`;
+  return `This needs your OK even in auto mode, because ${why}.`;
+}
+
+/** A row in a split button's menu: an answer in words, or the line that sets Edit apart from the grants. */
+export type ApprovalMenuItem = { answer: ButtonAnswer; label: string } | 'divider';
+
+/** One of the card's two split buttons: the answer it gives, and the other answers of its kind under its chevron. */
+export interface SplitAction {
+  answer: 'yes' | 'no';
+  label: string;
+  /** The chevron's name, which a screen reader says. */
+  moreLabel: string;
+  /** What the chevron's menu holds, in the frame's order; empty when there is no chevron. */
+  more: ApprovalMenuItem[];
+}
+
+/** The word on the button that allows once, by tool: a command runs, a plan is approved, anything else is allowed. */
+const ALLOW_WORD: Record<string, string> = { run_command: 'Run', exit_plan: 'Approve' };
+/** The word on the button that declines. */
+const DECLINE_WORD: Record<string, string> = { run_command: "Don't run", exit_plan: 'Keep planning' };
+
+/**
+ * The card's two split buttons, built on approvalButtons so they offer exactly the answers the frame holds: the
+ * primary allows once, with the grants (this session, this project) and Edit under its chevron; the secondary
+ * declines, with the note under its chevron. A grant reads as the terminal words it, led by the button's own word
+ * (`Run, and always allow npm test in this project`). Undefined for a button whose own answer the frame doesn't offer.
+ */
+export function approvalActions(block: Approval): { allow?: SplitAction; decline?: SplitAction } {
+  const buttons = approvalButtons(block);
+  const offers = (answer: ButtonAnswer) => buttons.some((b) => b.answer === answer);
+  const allowWord = ALLOW_WORD[block.tool] ?? 'Allow';
+  const declineWord = DECLINE_WORD[block.tool] ?? 'Decline';
+  const grants: ApprovalMenuItem[] = buttons
+    .filter((b) => b.answer === 'always' || b.answer === 'project')
+    .map((b) => ({ answer: b.answer, label: b.label.replace(/^Yes, and /, `${allowWord}, and `) }));
+  const edit: ApprovalMenuItem[] = offers('edit') ? [{ answer: 'edit', label: 'Edit the command first' }] : [];
+  const note =
+    block.tool === 'exit_plan'
+      ? 'Keep planning, and tell Quail what to change'
+      : `${declineWord}, and tell Quail what to do instead`;
+  return {
+    allow: offers('yes')
+      ? {
+          answer: 'yes',
+          label: allowWord,
+          moreLabel: `More ways to ${allowWord.toLowerCase()}`,
+          more: [...grants, ...(grants.length && edit.length ? ['divider' as const] : []), ...edit],
+        }
+      : undefined,
+    decline: offers('no')
+      ? {
+          answer: 'no',
+          label: declineWord,
+          moreLabel: 'More ways to decline',
+          more: offers('feedback') ? [{ answer: 'feedback', label: note }] : [],
+        }
+      : undefined,
+  };
 }
 
 /** How an answered approval reads once its buttons are gone. */

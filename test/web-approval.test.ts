@@ -1,10 +1,20 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { acceptedAnswers } from '../src/interaction/approvals';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
-import { answerError, approvalButtons, approvalKey, keysHint, listKey, riskLine } from '../web/src/approval';
+import {
+  allowKeyName,
+  answerError,
+  approvalActions,
+  approvalButtons,
+  approvalCode,
+  approvalKey,
+  approvalQuestion,
+  reasonSentence,
+  type SplitAction,
+} from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
@@ -27,8 +37,17 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
   ...over,
 });
 
-const card = (block: Approval) =>
-  renderToStaticMarkup(createElement(ApprovalCard, { block, onAnswer: async () => true, autoFocus: false }));
+const card = (block: Approval, { autoFocus = false, folder }: { autoFocus?: boolean; folder?: string } = {}) =>
+  renderToStaticMarkup(
+    createElement(ApprovalCard, { block, onAnswer: async () => true, autoFocus, folder }),
+  ).replaceAll('&#x27;', "'");
+
+/** The words of every element in `html` that has `attr`, in order. */
+const named = (html: string, attr: string) => [...html.matchAll(new RegExp(`${attr}="([^"]*)"`, 'g'))].map((m) => m[1]);
+
+/** A split button's menu as words: each answer's label, and `—` for the line between the grants and Edit. */
+const menu = (action: SplitAction | undefined) =>
+  action?.more.map((item) => (item === 'divider' ? '—' : `${item.answer}: ${item.label}`));
 
 describe('the approval card waiting state', () => {
   it('carries its risk class whether it waits or has been answered, with no attribute no rule reads', () => {
@@ -37,6 +56,12 @@ describe('the approval card waiting state', () => {
     expect(waiting).toMatch(/class="[^"]*\bapproval risk-exec\b/);
     expect(answered).toMatch(/class="[^"]*\bapproval risk-exec\b/);
     expect(waiting).not.toContain('data-waiting');
+  });
+
+  it('is a plain named section (a region), not a Card with a border and fill of its own', () => {
+    const html = card(approval());
+    expect(html).toMatch(/^<section class="approval risk-exec" aria-label="Approve run_command">/);
+    expect(html).not.toContain('astryx-card');
   });
 });
 
@@ -51,12 +76,14 @@ describe('the approval card', () => {
     const all = approvalButtons(approval({ rule: request.rule, choices: acceptedAnswers(request) }));
     expect(all.map((b) => b.answer)).toEqual(['yes', 'always', 'project', 'edit', 'feedback', 'no']);
     expect(all.find((b) => b.answer === 'project')?.label).toContain('cat x');
+    // Yes and No alone: two plain buttons, and no chevron on either.
     const html = card(approval({ choices: ['yes', 'no'], command: undefined }));
-    expect(html.match(/role="option"/g)).toHaveLength(2);
-    expect(html).not.toContain('Edit the command');
+    expect(named(html, 'role')).toContain('group');
+    expect(html).not.toContain('More ways');
+    expect(html).not.toContain('aria-haspopup');
   });
 
-  it('words the standing answers from the command, the command in italic', () => {
+  it('words the standing answers from the command', () => {
     const block = approval({
       label: 'npm test',
       command: 'npm test',
@@ -67,12 +94,8 @@ describe('the approval card', () => {
     expect(buttons.find((b) => b.answer === 'always')).toEqual({
       answer: 'always',
       label: "Yes, and don't ask again for npm test this session",
-      parts: ["Yes, and don't ask again for ", 'npm test', ' this session'],
     });
     expect(buttons.find((b) => b.answer === 'project')?.label).toBe('Yes, and always allow npm test in this project');
-    const html = card(block).replaceAll('&#x27;', "'");
-    expect(html).toContain("Yes, and don't ask again for <i>npm test</i> this session");
-    expect(html).toContain('Yes, and always allow <i>npm test</i> in this project');
   });
 
   it('puts a plan approval’s first answer first', () => {
@@ -116,48 +139,35 @@ describe('the approval card', () => {
   it('never shows an answer as its bare word', () => {
     const words = ['yes', 'always', 'project', 'edit', 'feedback', 'no'];
     for (const tool of ['run_command', 'read_file', 'exit_plan']) {
-      const offered = approvalButtons(approval({ tool, reason: 'it reads a secret', choices: words }));
+      const block = approval({ tool, reason: 'it reads a secret', choices: words });
+      const offered = approvalButtons(block);
       expect(
         offered.map((b) => b.answer),
         tool,
       ).toEqual(words);
       for (const b of offered) expect(b.label, `${tool} ${b.answer}`).toMatch(/^(Yes|No|Edit)\b/);
+      const { allow, decline } = approvalActions(block);
+      for (const item of [...(allow?.more ?? []), ...(decline?.more ?? [])]) {
+        if (item !== 'divider') expect(item.label, `${tool} ${item.answer}`).not.toMatch(/^(yes|always|project)$/);
+      }
     }
   });
 
-  it('lists the answers numbered, with the bar on the first and the list one stop for Tab', () => {
+  it('draws two split buttons and takes no focus as it arrives', () => {
     const html = card(approval({ rule: 'run_command(cat ~/.ssh/id_ed25519)' }));
-    expect(html).toMatch(/<ol class="approval-answers" role="listbox" aria-labelledby="[^"]+"/);
-    const options = [...html.matchAll(/<li ([^>]*)>(.*?)<\/li>/g)];
-    expect(options.map((o) => o[2].replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'"))).toEqual([
-      '1.Yes',
-      "2.Yes, and don't ask again for cat ~/.ssh/id_ed25519 this session",
-      '3.Edit the command first',
-      '4.No, tell Quail what to do instead',
-      '5.No',
+    expect(named(html, 'aria-label').filter((l) => l !== 'Approve run_command')).toEqual([
+      'Run',
+      'More ways to run',
+      "Don't run",
+      'More ways to decline',
     ]);
-    expect(options.map((o) => o[1].match(/aria-selected="(\w+)"/)?.[1])).toEqual([
-      'true',
-      'false',
-      'false',
-      'false',
-      'false',
-    ]);
-    expect(options.map((o) => o[1].match(/tabindex="(-?\d)"/)?.[1])).toEqual(['0', '-1', '-1', '-1', '-1']);
+    expect(html).toContain('data-variant="primary"');
+    expect(html).toContain('data-variant="secondary"');
+    // No list, no numbering, no bar: the buttons are ordinary buttons.
+    expect(html).not.toMatch(/role="(listbox|option)"/);
+    expect(html).not.toContain('approval-answers');
     // Nothing in the card takes the focus as it appears: the owner may be typing in the composer.
     expect(html).not.toMatch(/autofocus/i);
-  });
-
-  it('moves the bar with the arrows and answers with Enter or Space, inside the list only', () => {
-    expect(listKey('ArrowDown', 0, 3)).toBe(1);
-    expect(listKey('ArrowUp', 0, 3)).toBe(0);
-    expect(listKey('ArrowDown', 2, 3)).toBe(2);
-    expect(listKey('ArrowUp', 2, 3)).toBe(1);
-    expect(listKey('Enter', 1, 3)).toBe('answer');
-    expect(listKey(' ', 1, 3)).toBe('answer');
-    expect(listKey('a', 1, 3)).toBeUndefined();
-    expect(listKey('Escape', 1, 3)).toBeUndefined();
-    expect(listKey('Tab', 1, 3)).toBeUndefined();
   });
 
   it('still never allows on plain Enter from the composer', () => {
@@ -175,16 +185,38 @@ describe('the approval card', () => {
     expect(key(' ')).toBeUndefined();
   });
 
-  it('names the keys as the keyboard labels them: ⌘↩ on a Mac, Ctrl+Enter elsewhere', () => {
-    expect(keysHint('MacIntel')).toBe('⌘↩ allows once. Esc declines.');
-    expect(keysHint('iPad')).toBe('⌘↩ allows once. Esc declines.');
-    expect(keysHint('Win32')).toBe('Ctrl+Enter allows once. Esc declines.');
-    expect(keysHint('Linux x86_64')).toBe('Ctrl+Enter allows once. Esc declines.');
-    expect(keysHint('')).toBe('Ctrl+Enter allows once. Esc declines.');
+  it('names the allow key as the keyboard labels it: ⌘↩ on a Mac, Ctrl+Enter elsewhere', () => {
+    expect(allowKeyName('MacIntel')).toBe('⌘↩');
+    expect(allowKeyName('iPad')).toBe('⌘↩');
+    expect(allowKeyName('Win32')).toBe('Ctrl+Enter');
+    expect(allowKeyName('Linux x86_64')).toBe('Ctrl+Enter');
+    expect(allowKeyName('')).toBe('Ctrl+Enter');
     // Both keys allow on either, so the hint can't name one that doesn't work.
     const block = approval();
     expect(approvalKey({ key: 'Enter', ctrlKey: false, metaKey: true }, block)).toBe('yes');
     expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, block)).toBe('yes');
+  });
+
+  it('names its keys inside its two buttons only on the card that owns the window’s keys', () => {
+    for (const [platform, allowKey] of [
+      ['MacIntel', '⌘↩'],
+      ['Win32', 'Ctrl+Enter'],
+    ]) {
+      vi.stubGlobal('navigator', { platform });
+      const owner = card(approval(), { autoFocus: true });
+      expect(
+        [...owner.matchAll(/<span class="approval-key" aria-hidden="true">([^<]+)<\/span>/g)].map((m) => m[1]),
+        platform,
+      ).toEqual([allowKey, 'Esc']);
+      // A screen reader hears the keys from aria-keyshortcuts, not from the hint.
+      expect(named(owner, 'aria-keyshortcuts')).toEqual(['Control+Enter Meta+Enter', 'Escape']);
+      const other = card(approval(), { autoFocus: false });
+      expect(other, platform).not.toContain('approval-key');
+      expect(other).not.toContain('aria-keyshortcuts');
+    }
+    vi.unstubAllGlobals();
+    // No separate line about the keys under the buttons.
+    expect(card(approval(), { autoFocus: true })).not.toContain('approval-keys');
   });
 
   it('never allows on Ctrl or Cmd+Enter while the Edit or the note form is open', () => {
@@ -203,7 +235,7 @@ describe('the approval card', () => {
     expect(press('Enter', { metaKey: true }, undefined)).toBe('yes');
   });
 
-  it('leaves Escape to a map that has the focus, and to a field with text in it', () => {
+  it('leaves Escape to a map that has the focus, to a field with text in it, and to an open menu', () => {
     const block = approval();
     /** A stand-in for a DOM element: its tag, its value, and whether it sits inside one matching a selector. */
     const element = (tagName: string, inside: string[] = [], value = '') => ({
@@ -217,13 +249,14 @@ describe('the approval card', () => {
     expect(pressEscape(element('svg', ['[data-keeps-escape]']))).toBeUndefined();
     expect(pressEscape(element('path', ['[data-keeps-escape]']))).toBeUndefined();
     expect(pressEscape(element('TEXTAREA', [], 'stop'))).toBeUndefined();
-    // What is open over the page closes on Escape first: the model picker, the image viewer, the Share menu.
+    // What is open over the page closes on Escape first: the model picker, the image viewer, the Share menu, and a
+    // split button's own menu of more answers.
     expect(pressEscape(element('INPUT', ['[role="dialog"]']))).toBeUndefined();
     expect(pressEscape(element('BUTTON', ['dialog']))).toBeUndefined();
     expect(pressEscape(element('DIV', ['[role="menu"]']))).toBeUndefined();
     expect(pressEscape(element('DIV', ['[aria-modal="true"]']))).toBeUndefined();
-    // The card's own answer list is a listbox, not an owner of Escape.
-    expect(pressEscape(element('LI', ['[role="listbox"]']))).toBe('no');
+    // The card's own buttons own no Escape: on one, Escape declines.
+    expect(pressEscape(element('BUTTON', ['[role="group"]', 'section']))).toBe('no');
     // Anywhere else, Escape declines, an empty field and the page itself included.
     expect(pressEscape(element('TEXTAREA'))).toBe('no');
     expect(pressEscape(element('BUTTON'))).toBe('no');
@@ -234,7 +267,7 @@ describe('the approval card', () => {
     expect(approvalKey(allow, block)).toBe('yes');
   });
 
-  it('marks an answered card’s outcome, and draws its edge as answered only once the answer shows', () => {
+  it('marks an answered card’s outcome, and marks it answered only once the answer shows', () => {
     const allowed = card(approval({ answer: 'always' }));
     expect(allowed).toMatch(/class="[^"]*\bapproval risk-exec\b[^"]*"[^>]*data-answered=""/);
     expect(allowed).toMatch(
@@ -244,8 +277,14 @@ describe('the approval card', () => {
       expect(card(approval({ answer })), answer).toContain('<span aria-hidden="true">✗ </span>');
     }
     expect(card(approval({ answer: 'edit' }))).toContain('✓ </span>Allowed after an edit');
-    // A card that waits keeps its risk edge.
     expect(card(approval())).not.toContain('data-answered');
+  });
+
+  it('shows the answered line under the code block, in place of the buttons', () => {
+    const html = card(approval({ answer: 'yes', reason: 'it reads a secret file' }));
+    expect(html.indexOf('approval-preview')).toBeLessThan(html.indexOf('approval-answer'));
+    expect(html).not.toContain('approval-actions');
+    expect(html).not.toContain('<button');
   });
 
   it('an approval answered in another tab shows as answered', () => {
@@ -276,7 +315,6 @@ describe('the approval card', () => {
     const block = state.transcript.blocks.at(-1) as Approval;
     const html = card(block);
     expect(html).not.toContain('<button');
-    expect(html).not.toContain('role="option"');
     expect(html).toContain('Allowed');
     expect(card({ ...block, answer: 'expired' })).toContain('Timed out');
   });
@@ -287,46 +325,187 @@ describe('the approval card', () => {
     expect(answerError([approval()], 'd1', 'The connection closed.')).toBe('The connection closed.');
   });
 
-  it('names the conversation’s folder where the call happens there, and leaves the line as it is otherwise', () => {
-    expect(riskLine({ tool: 'run_command', risk: 'exec' }, 'projects')).toBe('Runs a command in projects');
-    expect(riskLine({ tool: 'edit_file', risk: 'write' }, 'quail')).toBe('Changes files in quail');
-    // A write outside the project always carries a reason, so the folder would be wrong there.
-    expect(riskLine({ tool: 'write_file', risk: 'write', reason: 'writes outside the project (../x)' }, 'quail')).toBe(
-      'Changes files',
-    );
-    // A write that isn't a file in the project (a reminder in Apple Reminders) happens nowhere in the folder.
-    expect(riskLine({ tool: 'reminders', risk: 'write' }, 'quail')).toBe('Changes files');
-    // The network may reach anywhere; and with no folder known the line stays as it was.
-    expect(riskLine({ tool: 'fetch_url', risk: 'network' }, 'quail')).toBe('Uses the network');
-    expect(riskLine({ tool: 'run_command', risk: 'exec' }, undefined)).toBe('Runs a command');
-    const html = renderToStaticMarkup(
-      createElement(ApprovalCard, {
-        block: approval(),
-        onAnswer: async () => true,
-        autoFocus: false,
-        folder: '/Users/someone/projects',
-      }),
-    );
-    expect(html).toContain('Runs a command in projects');
-    expect(card(approval())).toContain('Runs a command<');
-  });
-
-  it('shows the reason and the rule a grant would add', () => {
-    const html = card(approval({ reason: 'reads a secret file' }));
-    expect(html).toContain('reads a secret file');
-    expect(html).toContain('SECRET-PREVIEW');
-    expect(html).toContain('Quail asks because it');
-  });
-
-  it('names the app Quail on the decline button, whatever the terminal calls it', () => {
+  it('names the app Quail on the decline answers, whatever the terminal calls it', () => {
     const labels = (block: Approval) => approvalButtons(block).map((b) => b.label);
     expect(labels(approval())).toContain('No, tell Quail what to do instead');
     expect(labels(approval()).join(' ')).not.toContain('quail');
-    // A command or rule shown on a button is never re-cased.
+    expect(menu(approvalActions(approval()).decline)?.join(' ')).toContain('Quail');
+    // A command or rule shown in a menu is never re-cased.
     const project = approvalButtons(
       approval({ command: 'quail web enroll', rule: 'quail web *', choices: ['project', 'no'] }),
     ).find((b) => b.answer === 'project');
     expect(project?.label).toContain('quail web *');
+  });
+});
+
+describe('the approval card’s question', () => {
+  const ask = (tool: string, label = 'src/a.ts', folder?: string) => approvalQuestion({ tool, label }, folder);
+
+  it('asks about a command in the folder it runs in, or as a command when the folder is unknown', () => {
+    expect(ask('run_command', 'npm test', 'quail')).toBe('Run this in quail?');
+    expect(ask('run_command', 'npm test')).toBe('Run this command?');
+    expect(card(approval(), { folder: '/Users/someone/projects' })).toContain(
+      '<p class="approval-question">Run this in projects?</p>',
+    );
+    expect(card(approval())).toContain('<p class="approval-question">Run this command?</p>');
+  });
+
+  it('asks about each tool in its own words, naming what it acts on', () => {
+    expect(ask('edit_file')).toBe('Edit src/a.ts?');
+    expect(ask('write_file')).toBe('Write src/a.ts?');
+    expect(ask('fetch_url', 'https://example.com')).toBe('Fetch https://example.com?');
+    expect(ask('web_search', 'llama.cpp flags')).toBe('Search the web for llama.cpp flags?');
+    expect(ask('screen', 'click button "Save"')).toBe('Use click button "Save"?');
+    expect(ask('exit_plan', 'present plan')).toBe('Ready to implement this plan?');
+    // A folder never names a file's change: the question names the file.
+    expect(ask('edit_file', 'src/a.ts', 'quail')).toBe('Edit src/a.ts?');
+    expect(ask('reminders', 'add "milk"')).toBe('Allow reminders?');
+  });
+
+  it('shows a command in the code block, as it would run, with no prompt before it', () => {
+    const html = card(approval({ label: 'npm test', command: 'npm test', preview: undefined }));
+    expect(html).toContain('<pre class="approval-preview">npm test</pre>');
+    expect(approvalCode({ tool: 'run_command', label: 'npm test', preview: 'other' })).toBe('npm test');
+  });
+
+  it('shows a diff or a plan in the code block, and a tool it has no words for by its label', () => {
+    expect(approvalCode({ tool: 'edit_file', label: 'a.ts', preview: '-old\n+new' })).toBe('-old\n+new');
+    expect(approvalCode({ tool: 'exit_plan', label: 'present plan', preview: '1. Do it' })).toBe('1. Do it');
+    // The question already names the file or the address, so there is nothing more to show.
+    expect(approvalCode({ tool: 'edit_file', label: 'a.ts' })).toBeUndefined();
+    expect(approvalCode({ tool: 'fetch_url', label: 'https://example.com' })).toBeUndefined();
+    expect(approvalCode({ tool: 'reminders', label: 'add "milk"' })).toBe('add "milk"');
+    expect(card(approval({ tool: 'edit_file', label: 'a.ts', preview: undefined }))).not.toContain('<pre');
+  });
+});
+
+describe('the approval card’s reason', () => {
+  it('says why it asks even in auto mode, in one sentence, after a clause or a noun phrase', () => {
+    expect(reasonSentence('it pipes a download into a shell')).toBe(
+      'This needs your OK even in auto mode, because it pipes a download into a shell.',
+    );
+    expect(reasonSentence('an "ask" rule in your permissions')).toBe(
+      'This needs your OK even in auto mode, because of an "ask" rule in your permissions.',
+    );
+    // A reason that ends a sentence of its own gets no second full stop.
+    expect(reasonSentence('it would run outside the sandbox.')).toBe(
+      'This needs your OK even in auto mode, because it would run outside the sandbox.',
+    );
+  });
+
+  it('shows the reason under the code block, with no glyph, only when there is one', () => {
+    const html = card(approval({ reason: 'it reads a secret file' }));
+    expect(html).toContain(
+      '<p class="approval-reason">This needs your OK even in auto mode, because it reads a secret file.</p>',
+    );
+    expect(html.indexOf('SECRET-PREVIEW')).toBe(-1);
+    expect(html.indexOf('approval-preview')).toBeLessThan(html.indexOf('approval-reason'));
+    expect(card(approval())).not.toContain('approval-reason');
+  });
+});
+
+describe('the approval card’s split buttons', () => {
+  it('runs a command, with its grants and Edit under the chevron and the note under Don’t run', () => {
+    const { allow, decline } = approvalActions(
+      approval({
+        label: 'npm test',
+        command: 'npm test',
+        rule: 'run_command(npm test*)',
+        choices: ['yes', 'always', 'project', 'edit', 'feedback', 'no'],
+      }),
+    );
+    expect(allow?.label).toBe('Run');
+    expect(allow?.moreLabel).toBe('More ways to run');
+    expect(menu(allow)).toEqual([
+      "always: Run, and don't ask again for npm test this session",
+      'project: Run, and always allow npm test in this project',
+      '—',
+      'edit: Edit the command first',
+    ]);
+    expect(decline?.label).toBe("Don't run");
+    expect(menu(decline)).toEqual(["feedback: Don't run, and tell Quail what to do instead"]);
+  });
+
+  it('offers only Edit under Run for a command with no rule to grant', () => {
+    const { allow } = approvalActions(approval({ choices: ['yes', 'edit', 'feedback', 'no'] }));
+    expect(menu(allow)).toEqual(['edit: Edit the command first']);
+  });
+
+  it('words a sandbox rerun’s grant from the terminal, and offers no chevron on Run without one', () => {
+    const rerun = (choices: string[]) =>
+      approvalActions(
+        approval({
+          label: 'npm install -g x',
+          command: undefined,
+          reason: 'it would run outside the sandbox',
+          choices,
+        }),
+      );
+    const withPrefix = rerun(['yes', 'always', 'feedback', 'no']);
+    expect(menu(withPrefix.allow)).toEqual([
+      "always: Run, and don't ask again for commands starting the same way this session",
+    ]);
+    // After a taint the sandbox remembers no prefix, so the rerun offers no grant: Run has no chevron.
+    const without = rerun(['yes', 'feedback', 'no']);
+    expect(menu(without.allow)).toEqual([]);
+    expect(menu(without.decline)).toEqual(["feedback: Don't run, and tell Quail what to do instead"]);
+    const html = card(
+      approval({
+        label: 'npm install -g x',
+        command: undefined,
+        reason: 'it would run',
+        choices: ['yes', 'feedback', 'no'],
+      }),
+    );
+    expect(named(html, 'aria-label')).not.toContain('More ways to run');
+    expect(named(html, 'aria-label')).toContain('More ways to decline');
+  });
+
+  it('approves a plan, or keeps planning', () => {
+    const { allow, decline } = approvalActions(
+      approval({ tool: 'exit_plan', command: undefined, choices: ['always', 'yes', 'feedback', 'no'] }),
+    );
+    expect(allow?.label).toBe('Approve');
+    expect(allow?.moreLabel).toBe('More ways to approve');
+    expect(menu(allow)).toEqual(['always: Approve, and auto-approve edits']);
+    expect(decline?.label).toBe('Keep planning');
+    expect(menu(decline)).toEqual(['feedback: Keep planning, and tell Quail what to change']);
+  });
+
+  it('offers no grants for a request with a reason, and allows or declines any other tool', () => {
+    const command = approvalActions(
+      approval({ reason: 'it reads a secret file', choices: ['yes', 'edit', 'feedback', 'no'] }),
+    );
+    expect(menu(command.allow)).toEqual(['edit: Edit the command first']);
+    const file = approvalActions(
+      approval({
+        tool: 'write_file',
+        command: undefined,
+        reason: 'it writes outside the project',
+        choices: ['yes', 'feedback', 'no'],
+      }),
+    );
+    expect(file.allow?.label).toBe('Allow');
+    expect(file.allow?.moreLabel).toBe('More ways to allow');
+    expect(menu(file.allow)).toEqual([]);
+    expect(file.decline?.label).toBe('Decline');
+    expect(menu(file.decline)).toEqual(['feedback: Decline, and tell Quail what to do instead']);
+    // A grant for a tool reads with the tool's word.
+    const fetch = approvalActions(
+      approval({ tool: 'fetch_url', command: undefined, choices: ['yes', 'always', 'feedback', 'no'] }),
+    );
+    expect(menu(fetch.allow)).toEqual(["always: Allow, and don't ask again for URL fetches this session"]);
+  });
+
+  it('draws no chevron where a menu would be empty, and no button the frame does not offer', () => {
+    const bare = approvalActions(approval({ choices: ['yes', 'no'] }));
+    expect(menu(bare.allow)).toEqual([]);
+    expect(menu(bare.decline)).toEqual([]);
+    expect(card(approval({ choices: ['yes', 'no'] }))).not.toContain('aria-haspopup');
+    const noNote = approvalActions(approval({ choices: ['yes', 'edit', 'no'] }));
+    expect(menu(noNote.decline)).toEqual([]);
+    expect(approvalActions(approval({ choices: ['no'] })).allow).toBeUndefined();
+    expect(approvalActions(approval({ choices: ['yes'] })).decline).toBeUndefined();
   });
 });
 

@@ -86,14 +86,14 @@ describe('the transcript', () => {
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<li[^>]*role="option"[^>]*>.*?Yes.*?<\/li>/);
+    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*?>Run<\/span>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
-    expect(answered).not.toContain('role="option"');
+    expect(answered).not.toContain('<button');
     expect(answered).toContain('Allowed');
   });
 
-  it('keeps the approval card a labelled region, since a Card is a plain div', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<div[^>]*role="region"[^>]*aria-label="Approve run_command"/);
+  it('keeps the approval card a labelled region: a section with a name', () => {
+    expect(render([FIXTURES.approval])).toMatch(/<section[^>]*aria-label="Approve run_command"/);
   });
 
   it('shows the user text as text, never as markup', () => {

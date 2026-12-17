@@ -85,15 +85,6 @@
   --color-neutral: var(--color-background-muted);
 
   /*
-   * An approval's risk, on its card's edge: the network, a change and a command each in its own colour from RISK,
-   * 4.5:1 or more against the card. A read asks with no edge.
-   */
-  --quail-risk-network: light-dark(#2f6f5a, #8fcbb0);
-  --quail-risk-write: light-dark(#8a5a12, #e3b46a);
-  --quail-risk-exec: light-dark(#8f3320, #ec9a83);
-  --quail-risk-edge: 2px;
-
-  /*
    * Code in Covey's family: the accent for functions, chestnut for keywords, buff for numbers, ok for strings, danger
    * for tags, mist for types and properties, and muted for comments and punctuation. Each reads at 4.5:1 or more on the
    * code background, which test/web-style.test.ts measures.
@@ -207,8 +198,7 @@
   --quail-hop: 520ms;
   --quail-peck: 1.6s;
   --quail-peck-drop: 2px;
-  /* An approval's pick blinks twice over this, a whole step at a time; then its question folds over --quail-fold. */
-  --quail-blink: 440ms;
+  /* An answered approval's buttons fold away over this. */
   --quail-fold: 260ms;
   /*
    * Motion through the conversation. A word fades in over --quail-arrive (ARRIVE_MS in web/src/arrive.ts). The send

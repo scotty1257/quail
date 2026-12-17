@@ -304,13 +304,13 @@ describe('contrast', () => {
     'color-background-muted',
     'color-background-gray',
   ];
-  /** Covey's foreground tokens: text and icons, an approval's risk and a mode's tag. */
-  const FOREGROUNDS = [...ASTRYX.matchAll(/--((?:color-(?:text|icon)|quail-risk|quail-mode)-[\w-]+):\s*([^;]+);/g)]
+  /** Covey's foreground tokens: text and icons, and a mode's tag. */
+  const FOREGROUNDS = [...ASTRYX.matchAll(/--((?:color-(?:text|icon)|quail-mode)-[\w-]+):\s*([^;]+);/g)]
     .filter(([, , value]) => !/^\d/.test(value.trim()))
     .map(([, name]) => name);
 
-  it('reads every text, icon, risk and mode token on every background, in both themes', () => {
-    expect(FOREGROUNDS.length).toBeGreaterThanOrEqual(20);
+  it('reads every text, icon and mode token on every background, in both themes', () => {
+    expect(FOREGROUNDS.length).toBeGreaterThanOrEqual(18);
     for (const name of FOREGROUNDS) {
       const least = name.endsWith('-disabled') ? MARK : TEXT;
       for (const theme of THEMES) {
