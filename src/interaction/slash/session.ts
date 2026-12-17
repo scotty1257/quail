@@ -149,6 +149,14 @@ export function cmdTodos(ctx: CommandContext) {
   );
 }
 
+/** Where a failing turn would go, for /config: nowhere when escalation is off or would leave a hosted model. */
+function escalationLine(s: ReturnType<CommandContext['host']['session']>): string {
+  const heavy = s.config.models.heavy;
+  if (!s.escalateAfter) return `escalation never → \`${heavy}\``;
+  if (!s.mayEscalateTo(heavy)) return `escalation never: \`${s.model}\` is hosted and \`${heavy}\` is local`;
+  return `escalation after ${s.escalateAfter} failures → \`${heavy}\``;
+}
+
 export function cmdConfig(ctx: CommandContext) {
   const s = ctx.host.session();
   ensureConfigFile();
@@ -159,7 +167,7 @@ export function cmdConfig(ctx: CommandContext) {
       `- Change settings: \`/settings\``,
       `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
       `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
-      `- Grounding: ${s.grounding} · escalation after ${s.escalateAfter || 'never'} failures → \`${s.config.models.heavy}\``,
+      `- Grounding: ${s.grounding} · ${escalationLine(s)}`,
     ].join('\n'),
   );
 }

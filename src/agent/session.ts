@@ -18,7 +18,7 @@ import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
-import { missingKey, remoteModel } from '../llm/providers';
+import { isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
@@ -1628,7 +1628,7 @@ export class Session {
     const heavy = this.config.models.heavy;
     const again = `${this.model} sent an empty reply. Send your message again, or try another model with /model.`;
     if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
-    if (heavy === this.model) return again;
+    if (heavy === this.model || !this.mayEscalateTo(heavy)) return again;
     const remote = remoteModel(heavy);
     if (remote && missingKey(remote))
       return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. Run quail setup ${remote.provider}, or send your message again.`;
@@ -1639,6 +1639,15 @@ export class Session {
     );
     if (installed) return again;
     return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. Run ollama pull ${heavy}, or send your message again.`;
+  }
+
+  /**
+   * Whether a failing turn may move to `heavy`. Never from a hosted model to one on this machine: the hosted model was
+   * picked on purpose and is usually the stronger one, so a local "heavy" model is a step down, not up (and quail web
+   * has no local model to move to at all).
+   */
+  mayEscalateTo(heavy: string): boolean {
+    return !isHosted(this.model) || isHosted(heavy);
   }
 
   /**
@@ -1659,7 +1668,7 @@ export class Session {
     state.pendingEscalation = undefined;
     if (reason === undefined) return;
     const heavy = this.config.models.heavy;
-    if (!heavy || this.model === heavy) return;
+    if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy)) return;
     // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
     if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
     const remote = remoteModel(heavy);

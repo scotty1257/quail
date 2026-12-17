@@ -2,10 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
-import { isLocalHost } from '../util/http';
 import { nvidiaModels } from './nvidia';
 import { openRouterModels } from './openrouter';
-import { type RemoteModel, remoteModel } from './providers';
+import { hostedModel, type RemoteModel } from './providers';
 
 /**
  * The context window a hosted provider reports for a model, so a remote model's budget, context meter and compaction
@@ -46,13 +45,6 @@ function readWindows(dir: string): Record<string, number> {
 const isWindow = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0;
 
 const keyOf = (r: RemoteModel) => `${r.baseUrl} ${r.id}`;
-
-/** The provider behind `model` when it is hosted elsewhere; undefined for Ollama, llama-server and this machine. */
-function hostedModel(model: string): RemoteModel | undefined {
-  const r = remoteModel(model);
-  if (!r || r.kind === 'llama-server' || isLocalHost(r.baseUrl)) return undefined;
-  return r;
-}
 
 /** The window the provider reported for this hosted model, if one has been learned. Cheap: no I/O after the first. */
 export function remoteContextLength(model: string): number | undefined {

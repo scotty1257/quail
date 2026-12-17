@@ -801,7 +801,7 @@ apiKey = "..."
 - Edits that match except for indentation are applied anyway, and the replacement is re-indented to fit.
 - When the model repeats the same call over and over, quail steps in. If the reply is interrupted, quail records that in the conversation so the model doesn't pick it back up later.
 - When 78% of the usable context is full, older turns are summarized automatically. Near the limit, older tool output is replaced with a short digest the model writes of it (call the tool again for the full text), and turns that have to go are folded into the summary rather than lost.
-- When a turn keeps failing, the heavy model (`models.heavy`) takes over for that turn. By default it is the same model as the others, so set it to a bigger one to use this.
+- When a turn keeps failing, the heavy model (`models.heavy`) takes over for that turn. By default it is the same model as the others, so set it to a bigger one to use this. A turn on a hosted model is never handed to a local one: with a local heavy model, a hosted model's turn simply isn't escalated.
 - Grounding answers in the web keeps factual answers honest.
 - The context window (`num_ctx`) and how long a model stays loaded (`keepAlive`) are set per model. For example, the heavy model unloads after 3 minutes so it doesn't keep 13 GB of memory tied up. A hosted model (OpenRouter, NVIDIA or any OpenAI-compatible provider off this machine) takes its window from what the provider reports, from OpenRouter's and NVIDIA's catalogs or the provider's `/models` listing; a `[context]` entry for the model overrides it. You need one only for local models or a provider that doesn't say.
 

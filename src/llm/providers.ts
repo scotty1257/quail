@@ -111,6 +111,19 @@ export function missingKey(r: RemoteModel): boolean {
 
 export const isRemote = (model: string) => remoteModel(model) !== undefined;
 
+/**
+ * The provider behind `model` when it runs elsewhere: a `<provider>/<id>` model that is neither llama.cpp's server nor
+ * on this machine. Undefined for Ollama, `local/…` and any provider on a local host.
+ */
+export function hostedModel(model: string): RemoteModel | undefined {
+  const r = remoteModel(model);
+  if (!r || r.kind === 'llama-server' || isLocalHost(r.baseUrl)) return undefined;
+  return r;
+}
+
+/** Whether `model` runs on a hosted provider (see hostedModel). */
+export const isHosted = (model: string) => hostedModel(model) !== undefined;
+
 /** Every configured provider, whether its key is set, and its picker models (prefixed). */
 export function listProviders(): { name: string; ready: boolean; keyHint: string; models: string[] }[] {
   return Object.entries(providers)
