@@ -49,6 +49,13 @@ export const methodSchemas = {
   'session.share': z.strictObject({ sessionId, format: z.enum(['html', 'markdown']) }),
   'session.close': z.strictObject({ sessionId }),
   /**
+   * 1.7: what the conversation changed in its folder, for the page's Changes pane: since its first checkpoint
+   * (`session`) or since the start of the last turn (`turn`), as /diff and /diff turn show it. Read-only, and answered
+   * mid-turn too. The reply is `{ heading, patch, truncated? }`; a patch too big for one frame is cut after the last
+   * whole file that fits, and says so with `truncated`.
+   */
+  'session.diff': z.strictObject({ sessionId, scope: z.enum(['session', 'turn']) }),
+  /**
    * 1.3: change an idle conversation at a message the owner typed, named by the `turn` number its turn.ended
    * carried. `retry` runs the last message again (`turn`, when given, must be the last); `edit` sends `text` in the
    * message's place; `delete` removes it. Each takes everything after the message with it. The reply is

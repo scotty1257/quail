@@ -5935,13 +5935,145 @@ button.talk-speaking:focus-visible {
   font-family: var(--font-family-code);
 }
 
+/* == Changes == */
+
+/*
+ * The pane: a bar with the scope and the pane's buttons, then what the conversation changed, one folding block per
+ * file, scrolling on its own. Its fill is the terminal's, and its lines are in the code face with the colours the
+ * transcript's diffs use: added in the success colour, removed in the error colour, hunk headers as a comment.
+ */
+.diff-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--color-background-muted);
+}
+
+.diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+}
+
+.diff-where {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.diff-actions {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-1);
+}
+
+.diff-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding-block-end: var(--spacing-2);
+}
+
+.diff-note {
+  margin: 0;
+  padding: var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.diff-error {
+  color: var(--color-text-error);
+}
+
+.diff-file {
+  border-block-start: 1px solid var(--color-border);
+}
+
+/* The file's line stays in view while its lines scroll under it, so a long file still says whose lines they are. */
+.diff-file-head {
+  position: sticky;
+  inset-block-start: 0;
+  padding: var(--spacing-1) var(--spacing-3);
+  background-color: var(--color-background-muted);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.diff-path {
+  font-weight: var(--font-weight-medium);
+}
+
+.diff-from,
+.diff-counts {
+  margin-inline-start: var(--spacing-2);
+  color: var(--color-text-secondary);
+}
+
+.diff-added {
+  color: var(--color-text-success);
+}
+
+.diff-removed {
+  margin-inline-start: var(--spacing-1);
+  color: var(--color-text-error);
+}
+
+/* Long lines scroll sideways inside their file rather than wrapping, so the code keeps its shape. */
+.diff-lines {
+  overflow-x: auto;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  tab-size: 4;
+}
+
+.diff-line {
+  display: flex;
+  min-inline-size: max-content;
+}
+
+/* The old and new line numbers: wide enough for four digits, and left out of a copied selection. */
+.diff-no {
+  flex: none;
+  inline-size: var(--spacing-10);
+  padding-inline-end: var(--spacing-1);
+  color: var(--color-syntax-comment);
+  text-align: end;
+  user-select: none;
+}
+
+.diff-text {
+  padding-inline: var(--spacing-2) var(--spacing-3);
+  white-space: pre;
+}
+
+.diff-add .diff-text {
+  color: var(--color-text-success);
+}
+
+.diff-del .diff-text {
+  color: var(--color-text-error);
+}
+
+.diff-hunk .diff-text {
+  color: var(--color-syntax-comment);
+}
+
 /* A conversation with no pane: the wrapper is there so opening one never remounts the transcript, but has no box. */
 .conversation-only {
   display: contents;
 }
 
 /*
- * The panes beside the transcript, in one column: the 3D viewer above the terminal when both are open. Its width is
+ * The panes beside the transcript, in one column: the 3D viewer, then the changes, then the terminal. Its width is
  * the handle's (SideRow sets it on the element); the transcript takes the rest. The column reaches into the main
  * area's 16px padding (Shell's contentPadding), as the transcript's scroller does, so it runs to the window's top,
  * end and bottom edges; the handle keeps it off the transcript and the egg in its corner.
@@ -5960,10 +6092,11 @@ button.talk-speaking:focus-visible {
 
 /*
  * The panes fill the column edge to edge, as an editor's panel does: no frame, no rounding. Their fill is the code
- * colour, as the emulator's and the viewer's canvases are, and it is what parts them from the transcript. With both
- * open a hairline parts the viewer from the terminal under it.
+ * colour, as the emulator's and the viewer's canvases are, and it is what parts them from the transcript. A hairline
+ * parts each pane from the one above it.
  */
 .conversation-side > .view3d,
+.conversation-side > .diff-pane,
 .conversation-side > .terminal-pane {
   border: 0;
   border-radius: 0;
@@ -5971,13 +6104,19 @@ button.talk-speaking:focus-visible {
   overflow: hidden;
 }
 
-/* With both, the part keeps the larger share. */
-.conversation-side:has(> .terminal-pane) > .view3d {
+/* With another pane, the part keeps the larger share. */
+.conversation-side:has(> .diff-pane, > .terminal-pane) > .view3d {
   flex-grow: 3;
 }
 
-.conversation-side > .view3d + .terminal-pane {
+.conversation-side > .view3d ~ .diff-pane,
+.conversation-side > .view3d ~ .terminal-pane {
   flex-grow: 2;
+}
+
+.conversation-side > .view3d + .diff-pane,
+.conversation-side > .view3d + .terminal-pane,
+.conversation-side > .diff-pane + .terminal-pane {
   border-block-start: 1px solid var(--color-border);
 }
 
@@ -6054,8 +6193,7 @@ button.talk-speaking:focus-visible {
  * Under the transcript the column reaches the main area's end, start and bottom edges, and each pane draws a hairline
  * along its top to part it from the transcript and from the pane above.
  */
-.conversation-row.stacked > .conversation-side > .view3d,
-.conversation-row.stacked > .conversation-side > .terminal-pane {
+.conversation-row.stacked > .conversation-side > * {
   border-block-start: 1px solid var(--color-border);
 }
 

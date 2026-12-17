@@ -1,7 +1,7 @@
 /**
- * The width of the column beside the transcript (the 3D viewer and the terminal), set by dragging the handle between
- * them. Pure maths and the stored choice, so a test can call it directly; the handle and the row are in
- * views/SideRow.tsx.
+ * The width of the column beside the transcript (the 3D viewer, the changes and the terminal), set by dragging the
+ * handle between them. Pure maths and the stored choice, so a test can call it directly; the handle and the row are
+ * in views/SideRow.tsx.
  */
 
 /** The narrowest the side column goes: room for the viewer's bars and an 80-ish column terminal's left half. */

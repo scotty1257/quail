@@ -171,10 +171,10 @@ describe("the terminal pane's logic", () => {
   });
 
   it('stacks the 3D viewer above the terminal when both are open', () => {
-    expect(sidePanes({ viewer: false, terminal: false })).toEqual([]);
-    expect(sidePanes({ viewer: true, terminal: false })).toEqual(['viewer']);
-    expect(sidePanes({ viewer: false, terminal: true })).toEqual(['terminal']);
-    expect(sidePanes({ viewer: true, terminal: true })).toEqual(['viewer', 'terminal']);
+    expect(sidePanes({ viewer: false, diff: false, terminal: false })).toEqual([]);
+    expect(sidePanes({ viewer: true, diff: false, terminal: false })).toEqual(['viewer']);
+    expect(sidePanes({ viewer: false, diff: false, terminal: true })).toEqual(['terminal']);
+    expect(sidePanes({ viewer: true, diff: false, terminal: true })).toEqual(['viewer', 'terminal']);
   });
 
   it("reads output and the exit from the terminal's port, and nothing else", () => {

@@ -961,6 +961,14 @@ terminal has focus) puts the selection, or the screen and up to 200 lines of scr
 `text` block for you to trim and send. Closing the pane or the window ends its shell, and ⌘Q asks first while a
 command is running in one. quail web has no terminal.
 
+**Changes.** In code and work conversations, the button in the top-right corner (or View ▸ Changes, ⌃⇧G, in the app)
+opens a pane beside the transcript with the patch of what the conversation changed in its folder, the same ground
+`/diff` covers. **This session** compares with the conversation's first checkpoint and **Last turn** with the start of
+the latest turn; with no checkpoints it compares the working tree with git's `HEAD`. The pane reads again when a turn
+ends and when you press Refresh. Each file folds and shows its +/− counts and old and new line numbers. A patch too
+large to send whole shows its first files and says the rest were left out; `/diff` in the terminal shows them all. quail
+web has the pane too.
+
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.
 

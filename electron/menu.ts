@@ -124,8 +124,9 @@ function conversationMenu(
 }
 
 /**
- * View: Terminal (⌃`, as VS Code's) shows or hides the conversation's terminal pane, enabled when the focused window
- * shows a conversation in a folder, which is where the terminal opens. Then reload, zoom and full screen.
+ * View: Terminal (⌃`, as VS Code's) shows or hides the conversation's terminal pane, and Changes (⌃⇧G, as VS Code's
+ * Source Control) its Changes pane, each enabled when the focused window shows a conversation in a folder. Then
+ * reload, zoom and full screen.
  */
 function viewMenu(
   focused: WindowState | undefined,
@@ -140,6 +141,12 @@ function viewMenu(
         accelerator: 'Ctrl+`',
         enabled: focused?.cwd !== undefined,
         click: () => send({ kind: 'toggleTerminal' }),
+      },
+      {
+        label: 'Changes',
+        accelerator: 'Ctrl+Shift+G',
+        enabled: focused?.cwd !== undefined,
+        click: () => send({ kind: 'toggleDiff' }),
       },
       separator,
       { role: 'reload' },

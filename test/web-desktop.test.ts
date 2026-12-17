@@ -186,6 +186,9 @@ describe('commandAction', () => {
 
   it('routes to Settings in place, so the page keeps an unsent draft', () => {
     expect(commandAction({ kind: 'settings' }, {})).toEqual({ go: { page: 'settings' } });
+    // The conversation view toggles its own panes: there is nothing to send.
+    expect(commandAction({ kind: 'toggleTerminal' }, view)).toBeUndefined();
+    expect(commandAction({ kind: 'toggleDiff' }, view)).toBeUndefined();
   });
 });
 

@@ -29,7 +29,9 @@ export type DesktopCommand =
   | { kind: 'export'; format: 'markdown' | 'html' }
   | { kind: 'save' }
   /** View ▸ Terminal: show or hide the conversation's terminal pane. */
-  | { kind: 'toggleTerminal' };
+  | { kind: 'toggleTerminal' }
+  /** View ▸ Changes: show or hide the conversation's Changes pane. */
+  | { kind: 'toggleDiff' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -195,7 +197,8 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
       // A document page handles Save itself; nothing else has anything to save.
       return undefined;
     case 'toggleTerminal':
-      // The conversation view toggles its terminal pane itself; there is no request to send.
+    case 'toggleDiff':
+      // The conversation view toggles its pane itself; there is no request to send.
       return undefined;
   }
 }

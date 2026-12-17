@@ -4,9 +4,9 @@ import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, use
 import { isProjectMode } from '../../config';
 import { type Checkpoint, RestoreError, rewindReport } from '../../git/checkpoints';
 import { type Conflict, sameConflicts } from '../../git/fileside';
-import { runShell } from '../../settings';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
+import { type Changes, readChanges } from '../changes';
 import { conflictPatch } from '../conflictpatch';
 import { cutConversation, reviseConversation } from '../revise';
 import type { CommandContext } from './host';
@@ -72,40 +72,18 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   }
 }
 
+/** `/diff [turn|git]`: the changes this session (or since the last turn's start, or against HEAD) as a patch. */
 export async function cmdDiff(ctx: CommandContext) {
   const { host, arg } = ctx;
-  const s = host.session();
-  const notice = host.notice;
-  const which = arg === 'turn' || arg === 'git' ? arg : 'session';
-  let patch: string;
-  let what: string;
+  const scope = arg === 'turn' || arg === 'git' ? arg : 'session';
+  let changes: Changes;
   try {
-    const list = which === 'git' ? [] : await s.history.checkpoints();
-    const cp = which === 'turn' ? list.at(-1) : list[0];
-    if (cp) {
-      patch = await s.history.diffSince(cp);
-      what = which === 'turn' ? `since the start of “${cp.label}”` : 'this session';
-    } else {
-      const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', {
-        cwd: s.cwd,
-        timeoutSec: 20,
-      });
-      if (r.code !== 0)
-        return notice(
-          which === 'git'
-            ? 'Not a git repository (or no commits yet)'
-            : 'Nothing to compare against: no checkpoints yet and this is not a git repository',
-          'info',
-        );
-      patch = r.stdout;
-      what = 'in the working tree (vs. HEAD; new untracked files are not shown)';
-    }
+    changes = await readChanges(host.session(), scope);
   } catch (e) {
-    return notice(`Couldn't get the diff: ${(e as Error).message}`, 'error');
+    return host.notice(`Couldn't get the diff: ${(e as Error).message}`, 'error');
   }
-  if (!patch.trim()) return notice(`No changes ${what}`, 'info');
-  notice(`Changes ${what}`, 'info');
-  host.diff(patch);
+  host.notice(changes.heading, 'info');
+  if (changes.patch) host.diff(changes.patch);
 }
 
 export async function cmdRetry(ctx: CommandContext) {

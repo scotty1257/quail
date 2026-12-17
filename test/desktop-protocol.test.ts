@@ -159,12 +159,23 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line({ sessionId: 's1', auto: true, planMode: true })).ok).toBe(false);
   });
 
+  it('decodes session.diff for this session or the last turn, and nothing else', () => {
+    const line = (params: unknown) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method: 'session.diff', params });
+    expect(decodeFrame(line({ sessionId: 's1', scope: 'session' })).ok).toBe(true);
+    expect(decodeFrame(line({ sessionId: 's1', scope: 'turn' })).ok).toBe(true);
+    expect(decodeFrame(line({ sessionId: 's1', scope: 'git' })).ok).toBe(false);
+    expect(decodeFrame(line({ sessionId: 's1' })).ok).toBe(false);
+    expect(decodeFrame(line({ sessionId: 's1', scope: 'session', path: '/etc' })).ok).toBe(false);
+  });
+
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(50);
+    expect(Object.keys(methodSchemas)).toHaveLength(51);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
         'session.share',
+        'session.diff',
         'session.revise',
         'sessions.inspect',
         'sessions.pin',
@@ -196,8 +207,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.5 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 6 });
+  it('is 1.7 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 7 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');

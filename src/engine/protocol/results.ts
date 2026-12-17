@@ -170,6 +170,11 @@ export type MethodResults = {
   'session.snapshot': SessionSnapshot;
   'session.share': { name: string; mime: string; text: string };
   'session.close': { closed: true };
+  /**
+   * `heading` says what the patch covers, or, with an empty patch, why there is none. `truncated` when later files
+   * were left out to fit the frame.
+   */
+  'session.diff': { heading: string; patch: string; truncated?: true };
   'session.revise': { action: 'retry' | 'edit' | 'delete'; turn: number; later: number };
   /** `queued` when the message waits for the running turn, else the new turn's id. */
   'turn.submit': { turnId: string; queued?: undefined } | { queued: true; turnId?: undefined };

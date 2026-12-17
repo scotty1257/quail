@@ -15,6 +15,7 @@ import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { skillMessage, skillSlashName, slashSkills } from '../custom/skillcommand';
 import { loadSkills } from '../custom/skills';
 import { acceptedAnswers } from '../interaction/approvals';
+import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { savedConversation } from '../interaction/lifecycle';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
@@ -320,6 +321,9 @@ export class SessionHost {
         return shared(live.session, frame.params.format);
       case 'session.close':
         return this.close(live);
+      case 'session.diff':
+        // As /diff, which does not wait for idle: mid-turn it shows what the turn has changed so far.
+        return changesOf(live.session, frame.params.scope);
       case 'session.revise':
         return this.revise(live, frame.params, sender, frame.requestId);
       case 'turn.submit':
@@ -1297,6 +1301,37 @@ function shared(session: Session, format: ShareFormat): Served {
   const file = conversationFile(messages, session, format);
   const refusal = tooLargeToSend(file);
   return refusal ? failure('tooLarge', refusal) : ok<'session.share'>({ ...file });
+}
+
+/** What session.diff replies: the conversation's changes, cut to fit one frame. Reads the files, changes nothing. */
+async function changesOf(session: Session, scope: 'session' | 'turn'): Promise<Served> {
+  try {
+    return ok<'session.diff'>(diffReply(await readChanges(session, scope)));
+  } catch (e) {
+    return failure('unavailable', `Couldn't get the diff: ${messageOf(e)}`);
+  }
+}
+
+/**
+ * The session.diff result for `changes`, its patch cut (fitPatch) so the reply frame stays under MAX_FRAME_BYTES. The
+ * room is measured as JSON, where a quote, a tab or a newline takes more bytes than in the file, so when a patch
+ * encodes too large the budget shrinks in proportion and the cut is made again.
+ */
+export function diffReply(changes: Changes): MethodResult<'session.diff'> {
+  const room = MAX_FRAME_BYTES - DOCUMENT_FRAME_OVERHEAD_BYTES - Buffer.byteLength(JSON.stringify(changes.heading));
+  const encoded = (patch: string) => Buffer.byteLength(JSON.stringify(patch), 'utf8');
+  let budget = room;
+  for (;;) {
+    const fitted = fitPatch(changes.patch, budget);
+    const size = encoded(fitted.patch);
+    if (size <= room) {
+      return fitted.truncated
+        ? { heading: changes.heading, patch: fitted.patch, truncated: true }
+        : { heading: changes.heading, patch: fitted.patch };
+    }
+    // Shrunk by how much the encoding grew the cut, and always by at least a byte, so this ends: an empty patch fits.
+    budget = Math.min(budget - 1, Math.floor((budget * room) / size));
+  }
 }
 
 /**

@@ -16,7 +16,7 @@ function isRtl(el: Element | null): boolean {
 }
 
 /**
- * The conversation's row: the transcript, and with any side pane open (the 3D viewer, the terminal), a handle and the
+ * The conversation's row: the transcript, and with any side pane open (the 3D viewer, the changes, the terminal), a handle and the
  * column that holds them. The handle sets the column's width (dragged, or with the arrow keys, Home and End; a
  * double-click goes back to sharing the row evenly), and the width is remembered in this browser. When the row is
  * too narrow for both the transcript's and the column's minimum, the column goes under the transcript instead and

@@ -11,17 +11,26 @@ import { answerError } from '../approval';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
+import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor, suggest } from '../draft';
 import { type FollowHandle, followEnd } from '../follow';
-import { Terminal as TerminalIcon } from '../icons';
+import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
+import { showsProject } from '../pickers';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
-import { setTerminalOpen, sidePanes, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
+import {
+  type SidePane,
+  setTerminalOpen,
+  sidePanes,
+  subscribeTerminal,
+  terminalOpen,
+  toggleTerminal,
+} from '../terminal/pane';
 import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
@@ -31,6 +40,7 @@ import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
 import { ContextMeter } from './ContextMeter';
+import { DiffPane } from './Diff';
 import { HatchHold } from './Hatch';
 import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
@@ -171,6 +181,24 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     });
   }, [shell, sessionId]);
   const closeTerminal = useCallback(() => setTerminalOpen(sessionId, false), [sessionId]);
+  // The changes: shown per conversation, toggled by View ▸ Changes in the app or the corner's button. The patch comes
+  // from the engine, so quail web has the pane too.
+  const diffShown = useSyncExternalStore(
+    subscribeDiff,
+    () => diffOpen(sessionId),
+    () => diffOpen(sessionId),
+  );
+  // View ▸ Changes is on for any window in a folder, but only code and work show the pane: elsewhere the shortcut
+  // leaves the switch alone, so the pane can't pop open later when the mode changes.
+  const mode = state?.status.mode;
+  useEffect(
+    () =>
+      desktopBridge()?.onCommand((c) => {
+        if (c.kind === 'toggleDiff' && mode && showsProject(mode)) toggleDiff(sessionId);
+      }),
+    [sessionId, mode],
+  );
+  const closeDiff = useCallback(() => setDiffOpen(sessionId, false), [sessionId]);
   // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
   const { isMobile } = useAppShellMobile();
 
@@ -223,6 +251,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   const heading = conversationHeading(state.status);
+  // Only a conversation in a project folder has changes to show (code and work mode).
+  const offersChanges = showsProject(state.status.mode);
   const chat = (
     <div className="chat-area">
       <ChatCorner>
@@ -231,6 +261,16 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             <h1 className="chat-title">{heading.title}</h1>
             <span className="chat-facts">{heading.facts}</span>
           </div>
+        )}
+        {offersChanges && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={diffShown ? 'Hide the changes' : 'Show the changes'}
+            tooltip={`${diffShown ? 'Hide the changes' : 'Show the changes'}${desktopBridge() ? ' (⌃⇧G)' : ''}`}
+            icon={<Icon icon={GitCompare} />}
+            onClick={() => toggleDiff(sessionId)}
+          />
         )}
         {shell && (
           <IconButton
@@ -381,30 +421,42 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       </div>
     </div>
   );
-  // The 3D viewer sits beside the transcript while the conversation has a part open, and the terminal while it is
-  // shown; with both, they share one column, the viewer above. SideRow keeps the transcript in place as panes come
-  // and go, and gives the column its handle.
+  // The 3D viewer sits beside the transcript while the conversation has a part open, and the changes and the
+  // terminal while they are shown; they share one column, the viewer at the top. SideRow keeps the transcript in
+  // place as panes come and go, and gives the column its handle.
   const cwd = state.status.cwd;
-  const panes = sidePanes({ viewer: !!state.viewer?.scene, terminal: !!shell && terminalShown && !!cwd });
-  const side =
-    panes.length === 0
-      ? undefined
-      : panes.map((pane) =>
-          pane === 'viewer' ? (
-            <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />
-          ) : (
-            shell &&
-            cwd && (
-              <TerminalPane
-                key={`terminal:${sessionId}`}
-                terminal={shell}
-                cwd={cwd}
-                sessionId={sessionId}
-                onClose={closeTerminal}
-              />
-            )
-          ),
-        );
+  const panes = sidePanes({
+    viewer: !!state.viewer?.scene,
+    diff: offersChanges && diffShown,
+    terminal: !!shell && terminalShown && !!cwd,
+  });
+  const paneFor = (pane: SidePane): ReactNode => {
+    if (pane === 'viewer')
+      return <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />;
+    if (pane === 'diff')
+      return (
+        <DiffPane
+          key={`diff:${sessionId}`}
+          connection={connection}
+          sessionId={sessionId}
+          busy={state.status.busy}
+          onClose={closeDiff}
+        />
+      );
+    return (
+      shell &&
+      cwd && (
+        <TerminalPane
+          key={`terminal:${sessionId}`}
+          terminal={shell}
+          cwd={cwd}
+          sessionId={sessionId}
+          onClose={closeTerminal}
+        />
+      )
+    );
+  };
+  const side = panes.length === 0 ? undefined : panes.map(paneFor);
   return <SideRow chat={chat} side={side} />;
 }
 

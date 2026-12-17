@@ -6,8 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
-import { projectEvent, queuedAt, SessionHost } from '../src/engine/host';
+import { diffReply, projectEvent, queuedAt, SessionHost } from '../src/engine/host';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { FrameTransport } from '../src/engine/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
@@ -1427,5 +1428,80 @@ describe('which queued message queue.recall takes', () => {
     expect(queuedAt(['a', 'c'], { index: 1, text: 'b' })).toBeUndefined();
     expect(queuedAt([], { index: 0, text: 'b' })).toBeUndefined();
     expect(queuedAt(['a'], { index: 3, text: 'b' })).toBeUndefined();
+  });
+});
+
+describe('session.diff', () => {
+  const withCheckpoints = () =>
+    new SessionHost({
+      config: { ...testConfig(), checkpoints: true },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+
+  async function diff(sessionId: string, scope: 'session' | 'turn') {
+    const req = request('session.diff', { sessionId, scope });
+    await host.handle(req);
+    return replyFor(req.requestId);
+  }
+
+  it('shows what a code session changed, this session and in the last turn', async () => {
+    host = withCheckpoints();
+    const { sessionId } = await openSession(codeProject(), { mode: 'code' });
+    editScript();
+    await submit(sessionId, 'change it');
+    const [approval] = await waitForApprovals(1);
+    // Mid-turn it answers rather than waiting: nothing has changed yet.
+    expect(await diff(sessionId, 'session')).toEqual(
+      expect.objectContaining({ ok: true, result: { heading: 'No changes this session', patch: '' } }),
+    );
+    await answer(sessionId, approval.decisionId, 'yes');
+    await waitForController('turn.ended');
+
+    const session = await diff(sessionId, 'session');
+    expect(session.ok).toBe(true);
+    if (!session.ok) return;
+    const result = session.result as { heading: string; patch: string; truncated?: true };
+    expect(result.heading).toBe('Changes this session');
+    expect(result.patch).toContain('-v1');
+    expect(result.patch).toContain('+v2');
+    expect(result.truncated).toBeUndefined();
+    const turn = await diff(sessionId, 'turn');
+    expect(turn.ok && (turn.result as { heading: string }).heading).toBe('Changes since the start of “change it”');
+  });
+
+  it('says there is nothing to compare against before the first turn outside a git repository', async () => {
+    host = withCheckpoints();
+    const { sessionId } = await openSession(codeProject(), { mode: 'code' });
+    expect(await diff(sessionId, 'session')).toMatchObject({
+      ok: true,
+      result: { heading: 'Nothing to compare against: no checkpoints yet and this is not a git repository', patch: '' },
+    });
+  });
+
+  it('answers notFound for a conversation that is not open', async () => {
+    expect(await diff('nope', 'session')).toMatchObject({ ok: false, error: { code: 'notFound' } });
+  });
+
+  it('cuts a patch too big for one frame after the last whole file that fits, and says so', () => {
+    const file = (i: number) =>
+      [`diff --git a/f${i}.txt b/f${i}.txt`, '@@ -1 +1 @@', `+${'say "hi"\t'.repeat(400)}`, ''].join('\n');
+    const patch = Array.from({ length: 400 }, (_, i) => file(i)).join('');
+    const reply = diffReply({ heading: 'Changes this session', patch });
+    expect(reply.truncated).toBe(true);
+    expect(patch.startsWith(reply.patch)).toBe(true);
+    expect(reply.patch.endsWith('\n')).toBe(true);
+    expect(patch.slice(reply.patch.length).startsWith('diff --git ')).toBe(true);
+    const frame = { kind: 'reply', requestId: 'r'.repeat(64), ok: true, result: reply };
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    // Most of the frame is used: the cut is not far short of the limit.
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeGreaterThan(MAX_FRAME_BYTES * 0.9);
+  });
+
+  it('leaves a patch that fits as it is', () => {
+    expect(diffReply({ heading: 'Changes this session', patch: 'diff --git a/a b/a\n' })).toEqual({
+      heading: 'Changes this session',
+      patch: 'diff --git a/a b/a\n',
+    });
   });
 });

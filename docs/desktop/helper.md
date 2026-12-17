@@ -222,3 +222,12 @@ this helper does not, and answers its methods `unavailable`.
 1.6 adds one optional field and changes no earlier shape. `status.changed` carries `title`, the conversation's title,
 when it has one. A rename of the open conversation (`sessions.rename` on the hub) sends a `status.changed` with the new
 title, so every page following it shows the name.
+
+## Protocol 1.7
+
+1.7 adds one method and changes no earlier shape. `session.diff` takes a `scope` (`session` or `turn`) and replies
+with what the conversation changed in its folder, as `/diff` and `/diff turn` show it: `{ heading, patch, truncated? }`.
+`heading` says what the patch covers ("Changes this session"), or, with an empty patch, why there is none ("No changes
+this session"). With no checkpoints it compares the working tree with git's HEAD, as `/diff` does. It changes nothing
+and answers while a turn runs. A patch too big for one frame is cut after the last whole file that fits, and the
+reply says `truncated: true`; a failure to read the checkpoints answers `unavailable`.

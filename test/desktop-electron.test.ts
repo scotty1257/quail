@@ -952,6 +952,20 @@ describe('menuTemplate', () => {
     expect(m.sent).toEqual([{ kind: 'toggleTerminal' }]);
   });
 
+  it('toggles the changes from View with Ctrl-Shift-G, when the focused window shows a folder', () => {
+    expect(menu().find('Changes').enabled).toBe(false);
+    const m = menu({ focused: state({ sessionId: 'a', cwd: '/w' }) });
+    expect(m.find('Changes').accelerator).toBe('Ctrl+Shift+G');
+    expect(m.find('Changes').enabled).toBe(true);
+    m.click('Changes');
+    expect(m.sent).toEqual([{ kind: 'toggleDiff' }]);
+  });
+
+  it('gives no two menu items the same shortcut', () => {
+    const accelerators = items(menu().template).flatMap((item) => (item.accelerator ? [item.accelerator] : []));
+    expect(new Set(accelerators).size).toBe(accelerators.length);
+  });
+
   it('enables the Conversation items only when the focused window says they apply', () => {
     const none = menu();
     for (const label of ['Stop', 'Allow Once', 'Decline', 'Reveal in Finder'])
