@@ -847,7 +847,6 @@ export class Session {
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
       egress: taint,
-      egressExempt: taint ? this.policy.egressExempt() : undefined,
       egressOffline: taint ? this.policy.canRunOffline() : undefined,
     });
   }

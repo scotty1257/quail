@@ -10,7 +10,7 @@ import { mcpToolDefs, readsFiles } from '../src/mcp/tools';
 import '../src/modes';
 import { commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
-import { builtinTool, defineTool, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
+import { builtinTool, defineTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
 let home: string;
@@ -274,18 +274,25 @@ const { runCommandTool } = await import('../src/tools/shell');
 function approval(
   t: ToolDef,
   args: Record<string, unknown>,
-  o: { egress?: string; rules?: Partial<typeof rules>; exempt?: string[] },
+  o: {
+    egress?: string;
+    rules?: Partial<typeof rules>;
+    offline?: boolean;
+    auto?: boolean;
+    allowed?: string[];
+    risk?: Risk;
+  },
 ) {
-  const risk = typeof t.risk === 'function' ? t.risk(args as never, toolCtx(project)) : t.risk;
+  const risk = o.risk ?? (typeof t.risk === 'function' ? t.risk(args as never, toolCtx(project)) : t.risk);
   return approvalFor(t, args, risk, {
     rules: { ...rules, ...o.rules },
     cwd: project,
     ctx: toolCtx(project),
-    auto: true,
-    allowed: new Set([t.name]),
+    auto: o.auto ?? true,
+    allowed: new Set(o.allowed ?? [t.name]),
     autoApproveNetwork: true,
     egress: o.egress,
-    egressExempt: o.exempt,
+    egressOffline: o.offline,
   });
 }
 const rules = { allow: [] as string[], deny: [] as string[], ask: [] as string[] };
@@ -310,11 +317,51 @@ describe('approvalFor after a taint', () => {
     expect(approval(runCommandTool, { command: 'mkdir -p out' }, { egress: taint }).ask).toBe(false);
   });
 
-  it('asks for a script or a runner, except the exempt test and build commands', () => {
-    expect(approval(runCommandTool, { command: 'node x.js' }, { egress: taint }).ask).toBe(true);
-    expect(approval(runCommandTool, { command: 'npm test' }, { egress: taint }).ask).toBe(true);
-    expect(approval(runCommandTool, { command: 'npm test' }, { egress: taint, exempt: ['npm test'] }).ask).toBe(false);
+  it('asks for a script or a runner where the sandbox cannot run it offline, saying why', () => {
+    for (const offline of [undefined, false])
+      for (const command of ['node x.js', 'npm test', 'make', 'python3 snake.py', './yaml_test', '.build/debug/App'])
+        expect(approval(runCommandTool, { command }, { egress: taint, offline })).toEqual({
+          ask: true,
+          reason: 'this conversation read ~/.zshrc (a secret file), so network calls ask first',
+        });
     expect(approval(runCommandTool, { command: 'node x.js' }, {}).ask).toBe(false);
+  });
+
+  it('runs a script or a runner unasked in auto mode when the sandbox runs it offline', () => {
+    for (const command of ['node x.js', 'npm test', 'make', 'swift build', 'python3 snake.py', '.build/debug/App'])
+      expect(approval(runCommandTool, { command }, { egress: taint, offline: true })).toEqual({ ask: false });
+  });
+
+  it('still asks for a network command when the sandbox runs commands offline', () => {
+    for (const command of ['curl x', 'open https://x', 'npm install', 'wget x', 'node -e "fetch(1)"'])
+      expect(approval(runCommandTool, { command }, { egress: taint, offline: true })).toEqual({
+        ask: true,
+        reason: 'this conversation read ~/.zshrc (a secret file), so network calls ask first',
+      });
+  });
+
+  it('asks for a script with the taint as the reason when it would ask anyway, since an approved one runs online', () => {
+    const egress = { ask: true, reason: 'this conversation read ~/.zshrc (a secret file), so network calls ask first' };
+    const node = { command: 'node x.js' };
+    // Ask-first mode with no "always" answer.
+    expect(approval(runCommandTool, node, { egress: taint, offline: true, auto: false, allowed: [] })).toEqual(egress);
+    expect(approval(runCommandTool, node, { auto: false, allowed: [] })).toEqual({ ask: true });
+    // An ask rule keeps the taint as its reason, as before.
+    expect(approval(runCommandTool, node, { egress: taint, offline: true, rules: { ask: ['run_command'] } })).toEqual(
+      egress,
+    );
+    // A run_command quail judges safe runs outside the sandbox, so it can't be let out by the offline sandbox.
+    expect(approval(runCommandTool, node, { egress: taint, offline: true, risk: 'safe' })).toEqual(egress);
+  });
+
+  it('lets an allow rule or an "always" answer run a script unasked (in the sandbox, offline) outside auto mode', () => {
+    const node = { command: 'node x.js' };
+    const ask = { auto: false, allowed: [] as string[], egress: taint, offline: true };
+    expect(approval(runCommandTool, node, { ...ask, rules: { allow: ['run_command(node *)'] } })).toEqual({
+      ask: false,
+    });
+    expect(approval(runCommandTool, node, { ...ask, allowed: ['run_command(node *)'] })).toEqual({ ask: false });
+    expect(approval(runCommandTool, node, { ...ask, offline: false, allowed: ['run_command'] }).ask).toBe(true);
   });
 
   it('asks for an MCP tool, even a trusted or read-only one', () => {

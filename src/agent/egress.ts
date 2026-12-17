@@ -20,10 +20,11 @@ import { unwrapCall } from './request';
  * because network tools run without asking by default (`autoApproveNetwork`). A call that reads and sends in one go
  * (`curl -d @../notes.txt …`) counts its own read too.
  *
- * Commands that may run code quail can't read (`node x.js`, `npm run x`, `make`) count as sending out once tainted,
- * except the project's own test and build commands when the sandbox can cut the network off. Every command that then
- * runs without asking runs in the sandbox with the network off (sandbox.ts `offline`), so a script edited to post the
- * secret fails instead of sending it.
+ * Commands that may run code quail can't read (`node x.js`, `npm run x`, `make`) can send out too, but once tainted
+ * every command that runs without asking runs in the sandbox with the network off (sandbox.ts `offline`), so a script
+ * edited to post the secret fails instead of sending it. Where that sandbox works, such a command is approved as any
+ * other (auto mode runs it); where it doesn't, or when it would ask anyway (approved by hand, it runs online), it asks
+ * as a network call (see sendsOnlyThroughCode).
  *
  * The taint belongs to the conversation, not the process: a subagent shares its parent's guard (its report carries
  * what it read), /clear and a new session reset it, it is saved with the session and restored on /resume, and a
@@ -286,16 +287,25 @@ export function userTaint(content: string, cwd: string): string | undefined {
 
 /**
  * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, or a command
- * that runs code quail can't read. `exempt` lists commands that run anyway, offline: the project's test and build
- * commands, given only when the sandbox can cut their network off (fails closed where it can't).
+ * that runs code quail can't read.
  */
-export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk, exempt: string[] = []): boolean {
+export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk): boolean {
   const traits = traitsOf(t);
   if (risk === 'network' || traits.sendsOut) return true;
   if (!traits.runsCommand || typeof args.command !== 'string') return false;
-  const command = args.command;
-  if (commandNetworkReason(command)) return true;
-  return !!commandRunsCode(command) && !exempt.includes(command.trim());
+  return !!commandNetworkReason(args.command) || !!commandRunsCode(args.command);
+}
+
+/**
+ * Whether the only way a call can send data out is code it runs that quail can't read (`swift build`, `node x.js`):
+ * a command line with no network in it (commandNetworkReason) whose risk is exec. Run unasked after a taint, such a
+ * call runs in the sandbox with the network off, so it can't send anything; only exec calls are sandboxed, hence the
+ * risk. A network tool, an MCP tool or a network command is never one (fails closed).
+ */
+export function sendsOnlyThroughCode(t: ToolDef, args: Record<string, unknown>, risk: Risk): boolean {
+  const traits = traitsOf(t);
+  if (risk !== 'exec' || traits.sendsOut || !traits.runsCommand || typeof args.command !== 'string') return false;
+  return !commandNetworkReason(args.command) && !!commandRunsCode(args.command);
 }
 
 /** The approval reason shown for a network call after a taint, in the dialog and in a headless refusal. */

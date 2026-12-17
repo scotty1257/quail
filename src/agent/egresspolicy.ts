@@ -6,7 +6,6 @@ import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { scratchRoot } from '../tools/output';
 import type { ToolDef } from '../tools/registry';
-import { detectBuild, detectTest } from './checks';
 import { callTaint, type EgressGuard, localServicePorts, offlineNote, type TaintContext } from './egress';
 
 /** What the egress policy reads from its session, live: config and settings change on reload. */
@@ -21,9 +20,9 @@ export interface EgressHost {
 }
 
 /**
- * The egress guard's rules for one session: what taint a call is judged under, which project commands may still run
- * after a taint (offline, in the sandbox), and how checks run then. Security-sensitive like egress.ts: where the
- * sandbox can't cut a command off from the network, it asks or skips, never runs online.
+ * The egress guard's rules for one session: what taint a call is judged under, whether commands that run code may
+ * still run unasked after a taint (offline, in the sandbox: canRunOffline), and how checks run then. Security-sensitive
+ * like egress.ts: where the sandbox can't cut a command off from the network, it asks or skips, never runs online.
  */
 export class EgressPolicy {
   constructor(private s: EgressHost) {}
@@ -48,19 +47,6 @@ export class EgressPolicy {
     };
   }
 
-  /**
-   * The project's test and build commands (configured or detected), which keep running unasked after a taint
-   * because the sandbox runs them with the network off. None where it can't: they ask like any other script.
-   */
-  egressExempt(): string[] {
-    if (!this.canRunOffline()) return [];
-    const { afterEdit, verify } = this.s.settings.checks;
-    const found = [afterEdit, verify, detectBuild(this.s.cwd), detectTest(this.s.cwd)];
-    // The detected npm test runs with --silent; the model usually types it without.
-    if (found.includes('npm test --silent')) found.push('npm test', 'npm run test');
-    return found.filter((c): c is string => !!c).map((c) => c.trim());
-  }
-
   /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
   offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
     return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.s.config) } : undefined;
@@ -71,7 +57,10 @@ export class EgressPolicy {
     return this.s.config.permissions.askNetworkAfterSecrets !== false;
   }
 
-  /** The sandbox can run a command with the network off here: on, available, and in a real project folder. */
+  /**
+   * The sandbox can run a command with the network off here: on, available, and in a real project folder. Then a
+   * command that runs code may run unasked after a taint (see approvalFor); without it, every such command asks.
+   */
   canRunOffline(): boolean {
     return this.s.config.sandbox && canSandbox && !sandboxRootProblem(this.s.cwd);
   }

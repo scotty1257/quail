@@ -2,17 +2,11 @@ import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { decide, type Rules } from '../settings';
 import { type Risk, type ToolContext, type ToolDef, traitsOf } from '../tools/registry';
 import { displayPath } from '../tools/sensitive';
-import { egressReason, sendsOut } from './egress';
+import { egressReason, sendsOnlyThroughCode, sendsOut } from './egress';
 
 /** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
 export type Approval = { ask: boolean; reason?: string; deny?: string };
 
-/**
- * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
- * wins over everything; then a tool's alwaysAsk (protected writes, secret reads) asks even under an allow rule and in
- * auto mode; then, once the conversation is tainted (`egress`, see egress.ts), a call that can send data out asks
- * the same way; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
- */
 /**
  * Why a recovered call asks. Text can carry a call quoted from a file or page the model read, so allow rules and auto
  * mode don't cover it; a native call of the same tool would run as usual.
@@ -20,31 +14,39 @@ export type Approval = { ask: boolean; reason?: string; deny?: string };
 export const RECOVERED_REASON =
   'the model wrote this call as text instead of a real tool call, so it may come from something it read';
 
-export function approvalFor(
-  t: ToolDef,
-  args: Record<string, unknown>,
-  risk: Risk,
-  s: {
-    rules: Rules;
-    cwd: string;
-    ctx: ToolContext;
-    auto: boolean;
-    /** What the session's "don't ask again" answers cover: tools by name, and command rules (see sessionAllows). */
-    allowed: Set<string>;
-    autoApproveNetwork?: boolean;
-    /** What tainted the conversation, when the egress guard is on (`[permissions] askNetworkAfterSecrets`). */
-    egress?: string;
-    /** Commands that still run unasked after a taint (the project's test and build, run offline); see sendsOut. */
-    egressExempt?: string[];
-    /**
-     * Whether a command that runs unasked runs with the network off (the sandbox is on and works here). Without that,
-     * every exec command counts as sending data out after a taint.
-     */
-    egressOffline?: boolean;
-    /** The model wrote this call as text and the parser recovered it: anything beyond a safe read asks. */
-    recovered?: boolean;
-  },
-): Approval {
+/** What approvalFor reads from the session. */
+export interface ApprovalState {
+  rules: Rules;
+  cwd: string;
+  ctx: ToolContext;
+  auto: boolean;
+  /** What the session's "don't ask again" answers cover: tools by name, and command rules (see sessionAllows). */
+  allowed: Set<string>;
+  autoApproveNetwork?: boolean;
+  /** What tainted the conversation, when the egress guard is on (`[permissions] askNetworkAfterSecrets`). */
+  egress?: string;
+  /**
+   * Whether a command that runs unasked runs with the network off (the sandbox is on and works here). Only `true`
+   * lets a script run unasked after a taint; without it every exec command counts as sending data out.
+   */
+  egressOffline?: boolean;
+  /** The model wrote this call as text and the parser recovered it: anything beyond a safe read asks. */
+  recovered?: boolean;
+}
+
+/**
+ * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
+ * wins over everything; then a recovered call asks; then a tool's alwaysAsk (protected writes, secret reads) asks even
+ * under an allow rule and in auto mode; then, once the conversation is tainted (`egress`, see egress.ts), a call that
+ * can send data out asks the same way; then ask and allow rules; then the tool's risk with auto mode and "always
+ * allow" answers.
+ *
+ * After a taint, a command whose only way out is code it runs (`swift build`, sendsOnlyThroughCode) is judged as
+ * usual where the sandbox runs it offline (`egressOffline`): run unasked, it runs in the sandbox with the network off
+ * (ToolRunner, sandbox.ts offline), so it can't send anything. When the usual answer is to ask, it asks as a network
+ * call instead, since a command approved by hand runs outside the sandbox, online.
+ */
+export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Risk, s: ApprovalState): Approval {
   // A call that reads a file its arguments don't name is judged as if it named it (ToolDef.ruleTarget).
   const target = t.ruleTarget?.(args as never, s.ctx);
   const judged = target === undefined ? args : { ...args, path: target };
@@ -62,12 +64,28 @@ export function approvalFor(
   if (reason) return { ask: true, reason };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.
   const runsCode = risk === 'exec' && !traitsOf(t).desktopInput;
-  if (s.egress && (sendsOut(t, args, risk, s.egressExempt) || (runsCode && s.egressOffline === false)))
-    return { ask: true, reason: egressReason(s.egress) };
+  if (s.egress && (sendsOut(t, args, risk) || (runsCode && s.egressOffline === false))) {
+    const egress = { ask: true, reason: egressReason(s.egress) };
+    if (s.egressOffline !== true || !sendsOnlyThroughCode(t, args, risk)) return egress;
+    const usual = usualApproval(t.name, judged, risk, rule, runsCode, s);
+    return usual.ask ? egress : usual;
+  }
+  return usualApproval(t.name, judged, risk, rule, runsCode, s);
+}
+
+/** The decision once deny rules, recovered calls, alwaysAsk and the egress guard have had their say. */
+function usualApproval(
+  tool: string,
+  judged: Record<string, unknown>,
+  risk: Risk,
+  rule: ReturnType<typeof decide>,
+  runsCode: boolean,
+  s: ApprovalState,
+): Approval {
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
-  if (risk === 'network') return { ask: !s.autoApproveNetwork && !sessionAllows(s.allowed, t.name, judged, s.cwd) };
-  const autoRun = s.auto || sessionAllows(s.allowed, t.name, judged, s.cwd);
+  if (risk === 'network') return { ask: !s.autoApproveNetwork && !sessionAllows(s.allowed, tool, judged, s.cwd) };
+  const autoRun = s.auto || sessionAllows(s.allowed, tool, judged, s.cwd);
   // An unasked command runs in the sandbox, which can't protect anything when the project is the home folder.
   const rootProblem = autoRun && runsCode && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
   if (rootProblem) return { ask: true, reason: rootProblem };

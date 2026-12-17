@@ -1421,8 +1421,8 @@ function codeRunUse([path, ...args]: string[]): string | undefined {
 /**
  * Why a run_command line runs code that could reach the network without the line saying so: an interpreter or a
  * script (`node x.js`, `python x.py`, `bash x.sh`, `./x`), a build or test tool (`make`, `pytest`), or a script runner
- * (`npm run x`, `go run`, `cargo test`). After a taint the egress guard asks about these too, except the project's own
- * test and build commands where the sandbox can cut the network off (see src/agent/egress.ts).
+ * (`npm run x`, `go run`, `cargo test`). After a taint the egress guard asks about these too, unless the sandbox can
+ * run them with the network off, as it does every command that runs unasked then (see src/agent/egress.ts).
  */
 export function commandRunsCode(cmd: string): string | undefined {
   for (const c of parseShellLine(cmd).commands) {

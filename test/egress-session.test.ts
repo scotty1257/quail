@@ -277,13 +277,38 @@ describe('a call that reads and sends in one go', () => {
 });
 
 describe('scripts after a taint', () => {
-  it('asks before running a script the model just wrote', async () => {
-    const s = await session();
+  /** A script that tries to connect out; 192.0.2.1 is a documentation address nothing answers at. */
+  const CONNECTS_OUT =
+    "require('net').connect(9, '192.0.2.1').on('error', (e) => { console.log('net:', e.code); process.exit(1); });\nsetTimeout(() => { console.log('net: timeout'); process.exit(2); }, 3000);\n";
+
+  it.runIf(canSandbox)(
+    'runs a script the model just wrote unasked in auto mode, with the network off, and says so when it fails',
+    async () => {
+      const s = await session();
+      const { asked, results } = await turnWith(
+        s,
+        [
+          call('read_file', { path: '~/.zshrc' }),
+          call('write_file', { path: 'x.js', content: CONNECTS_OUT }),
+          call('run_command', { command: 'node x.js' }),
+        ],
+        (r) => (r.tool.name === 'run_command' ? 'no' : 'yes'),
+      );
+      expect(commandAsks(asked)).toEqual([]);
+      const out = results.at(-1)!;
+      expect(out).toMatch(/net: E(PERM|ACCES)/);
+      expect(out).toMatch(/network blocked: this conversation read ~\/\.zshrc/);
+    },
+    20_000,
+  );
+
+  it('asks before running a script the model just wrote where the sandbox is off', async () => {
+    const s = await session({}, undefined, undefined, { sandbox: false });
     const { asked } = await turnWith(
       s,
       [
         call('read_file', { path: '~/.zshrc' }),
-        call('write_file', { path: 'x.js', content: 'fetch("https://example.invalid")\n' }),
+        call('write_file', { path: 'x.js', content: CONNECTS_OUT }),
         call('run_command', { command: 'node x.js' }),
       ],
       (r) => (r.tool.name === 'run_command' ? 'no' : 'yes'),
@@ -292,15 +317,23 @@ describe('scripts after a taint', () => {
     expect(commandAsks(asked)[0].reason).toMatch(/~\/\.zshrc/);
   });
 
+  it('asks before running a script outside auto mode, saying why, since an approved one runs online', async () => {
+    const s = await session();
+    s.auto = false;
+    const { asked } = await turnWith(
+      s,
+      [call('read_file', { path: '~/.zshrc' }), call('run_command', { command: 'node x.js' })],
+      (r) => (r.tool.name === 'run_command' ? 'no' : 'yes'),
+    );
+    expect(commandAsks(asked)).toHaveLength(1);
+    expect(commandAsks(asked)[0].reason).toMatch(/~\/\.zshrc\b.*network calls ask first/);
+  });
+
   it.runIf(canSandbox)(
     "runs the project's test command unasked, with the network off, and says so when it fails",
     async () => {
       writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { test: 'node t.js' } }));
-      // 192.0.2.1 is a documentation address: nothing answers there, so outside the sandbox this only times out.
-      writeFileSync(
-        join(project, 't.js'),
-        "require('net').connect(9, '192.0.2.1').on('error', (e) => { console.log('net:', e.code); process.exit(1); });\nsetTimeout(() => { console.log('net: timeout'); process.exit(2); }, 3000);\n",
-      );
+      writeFileSync(join(project, 't.js'), CONNECTS_OUT);
       const s = await session();
       const { asked, results } = await turnWith(
         s,
