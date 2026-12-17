@@ -692,14 +692,14 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
 const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·' };
 
 /**
- * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn as a row on the tool rows'
- * grid: its tone's mark in the mark slot, then its words in the tone's colour. Centred grey paragraphs all looked
+ * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn with its
+ * tone's mark on the chat's edge, where the messages start, then its words in the tone's colour. It has no chevron
+ * slot: on the tool rows' grid it stood indented from the chat it speaks about. Centred grey paragraphs all looked
  * alike, so a reply that hit the token limit read like a routine note; the mark and colour tell them apart.
  */
 function SystemLine({ tone, children }: { tone: LineTone; children: string }): ReactNode {
   return (
     <p className={`mark-line system-line-${tone}`}>
-      <span className="chevron-slot" aria-hidden="true" />
       <span className="mark-slot" aria-hidden="true">
         {LINE_MARK[tone]}
       </span>

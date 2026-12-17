@@ -2831,6 +2831,11 @@ button.row-title:disabled {
   margin-block-start: var(--spacing-1);
 }
 
+/* Under an answer the actions stand a little further off its last line, so they read as the answer's, not part of it. */
+.message-meta-assistant {
+  margin-block-start: var(--spacing-3);
+}
+
 /*
  * The owner's bubble is at the end of the line, so his row is packed there too: the time, then Copy under the
  * bubble's corner. At the far start the time read as the heading of quail's turn below it.
@@ -2989,9 +2994,9 @@ button.row-title:disabled {
 /*
  * Where every step is a row (code and work), the rows share the tool row's grid, so the eye runs down one edge: a
  * slot for a disclosure's chevron (empty in a row that does not open), a gap, a slot as wide for the row's mark (a
- * tool's status, a thought's star, a plan step's tick, a notice's warning), another gap, then the words. Each slot is
+ * tool's status, a thought's star, a plan step's tick), another gap, then the words. Each slot is
  * --spacing-4 and each gap --spacing-2, so the marks line up a chevron and a gap in and the words at --spacing-12.
- * Prose (the messages) and the chevrons sit on the column's edge.
+ * Prose (the messages), the chevrons and a notice's mark (it has no chevron slot) sit on the column's edge.
  *
  * Astryx's own chevron is a step wider than the slot (its large text size), so it is narrowed to it; the margin
  * Astryx puts after it is --spacing-2, the grid's gap.

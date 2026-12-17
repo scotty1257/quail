@@ -604,9 +604,12 @@ describe('tool rows, plan steps and thinking', () => {
     expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
   });
 
-  /** A system line as the transcript draws it: on the rows' grid, its mark in the mark slot. */
+  /**
+   * A system line as the transcript draws it: its mark on the chat's edge, where the messages start, with no empty
+   * chevron slot before it (that put the mark under a tool row's status, indented from the chat).
+   */
   const line = (tone: string, mark: string, text: string) =>
-    `<p class="mark-line system-line-${tone}"><span class="chevron-slot" aria-hidden="true"></span>` +
+    `<p class="mark-line system-line-${tone}">` +
     `<span class="mark-slot" aria-hidden="true">${mark}</span><span class="mark-line-text">${text}</span></p>`;
 
   it('draws a notice as the terminal does, a warning line with its ▲, not a centred system message', () => {
