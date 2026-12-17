@@ -23,8 +23,8 @@ const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
 
 /**
  * How the terminal words each answer, for one whose label the page can't rebuild: the detail the frame doesn't carry
- * is left out. Today that is a sandbox rerun's "always", which approvalChoices can't rebuild without the sandbox's
- * details: the terminal names the prefix it remembers there (`npm install -g`), and the frame doesn't send it.
+ * is left out. Today that is a sandbox rerun's "always" from an engine older than protocol 1.8, whose frame doesn't
+ * name the prefix the terminal remembers there (`npm install -g`, the frame's `rerunPrefix`).
  */
 const TERMINAL_WORDING: Record<ButtonAnswer, string> = {
   yes: 'Yes',
@@ -47,6 +47,8 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
     args: block.command ? { command: block.command } : {},
     reason: block.reason,
     rule: block.rule,
+    // A rerun outside the sandbox is worded from the prefix its 'always' remembers, as the terminal words it.
+    ...(block.rerunPrefix ? { sandboxBlocked: { prefix: block.rerunPrefix } } : {}),
   });
   const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
   labels.set('no', TERMINAL_WORDING.no);

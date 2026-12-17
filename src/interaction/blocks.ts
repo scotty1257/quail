@@ -83,6 +83,8 @@ export type Block =
       rule?: string;
       /** The exact command, when the owner may edit it before it runs. */
       command?: string;
+      /** A sandbox rerun's prefix, which its 'always' remembers for the session (`npm install -g`). */
+      rerunPrefix?: string;
       choices: string[];
       /** The answer given, from any client; 'expired' when the approval timed out unanswered. */
       answer?: string;
@@ -111,6 +113,7 @@ export type ControllerLine =
       reason?: string;
       rule?: string;
       command?: string;
+      rerunPrefix?: string;
       choices: string[];
     }
   | { kind: 'approval.answered'; decisionId: string; answer: string }

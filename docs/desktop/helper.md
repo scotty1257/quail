@@ -231,3 +231,12 @@ with what the conversation changed in its folder, as `/diff` and `/diff turn` sh
 this session"). With no checkpoints it compares the working tree with git's HEAD, as `/diff` does. It changes nothing
 and answers while a turn runs. A patch too big for one frame is cut after the last whole file that fits, and the
 reply says `truncated: true`; a failure to read the checkpoints answers `unavailable`.
+
+## Protocol 1.8
+
+1.8 adds one optional field and changes no earlier shape. After the sandbox blocks a command, quail asks whether to run
+it again outside the sandbox, and that `approval.requested` carries `rerunPrefix`: the start of the command (`npm
+install -g`) that answering `always` stops asking about for the rest of the session. A client words that answer with
+it, as the terminal does ("Yes, and don't ask again for commands starting npm install -g this session"). It is sent only
+for such a rerun when it offers `always`. A rerun that remembers nothing (after a secret read, or when the command's
+program could be a file the model wrote) offers no `always` and has no `rerunPrefix`.

@@ -455,6 +455,43 @@ describe('session host', () => {
     expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
   });
 
+  it("names a sandbox rerun's remembered prefix on its approval, and only there", async () => {
+    // The terminal's "always" for a rerun names the prefix it will remember; the frame carries it so a page can too.
+    // Only what the host reads: the tool's name, not a whole ToolDef.
+    const ask = (label: string, extra: Partial<ApprovalRequest> = {}) =>
+      ({
+        tool: { name: 'run_command' },
+        label,
+        args: { command: label },
+        risk: 'exec',
+        ...extra,
+      }) as unknown as ApprovalRequest;
+    const rerun = (prefix: string | undefined) =>
+      ask('npm install -g node-gyp', { reason: 'it would run outside the sandbox', sandboxBlocked: { prefix } });
+    const plain = ask('ls');
+    vi.spyOn(Session.prototype, 'run').mockImplementation(async function* (_text, opts) {
+      for (const req of [rerun('npm install -g'), rerun(undefined), plain]) await opts.approve(req);
+      yield { type: 'notice', text: 'asked' } as AgentEvent;
+    });
+    try {
+      const { sessionId } = await openSession(projectDir(), { mode: 'code' });
+      expect((await submit(sessionId, 'install')).ok).toBe(true);
+      for (let n = 1; n <= 3; n++) {
+        const asked = await waitForApprovals(n);
+        expect((await answer(sessionId, asked[n - 1].decisionId, 'no')).ok).toBe(true);
+      }
+      await waitForController('turn.ended');
+      const [withPrefix, withoutPrefix, ordinary] = controllers('approval.requested');
+      expect(withPrefix).toMatchObject({ rerunPrefix: 'npm install -g', choices: ['yes', 'always', 'feedback', 'no'] });
+      expect(withoutPrefix).not.toHaveProperty('rerunPrefix');
+      expect(withoutPrefix.choices).toEqual(['yes', 'feedback', 'no']);
+      expect(ordinary).not.toHaveProperty('rerunPrefix');
+      for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('answers no without asking the app when the engine asks for approval after an interrupt', async () => {
     // Some engine paths (automatic checks, plans, subagents) can reach approve after the signal fired. The app must
     // not be shown a fresh prompt for a turn the user already stopped, or a click could still run the tool.

@@ -94,6 +94,7 @@ function applyController(
         ...(line.reason ? { reason: line.reason } : {}),
         ...(line.rule ? { rule: line.rule } : {}),
         ...(line.command ? { command: line.command } : {}),
+        ...(line.rerunPrefix ? { rerunPrefix: line.rerunPrefix } : {}),
         choices: line.choices,
       });
     case 'approval.answered':

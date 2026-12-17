@@ -38,6 +38,7 @@ describe('valid and invalid frame fixtures', () => {
   it('has every valid frame fixture', () => {
     expect(valid.map((f) => f.name)).toEqual([
       'event-approval-requested-command.json',
+      'event-approval-requested-rerun.json',
       'event-approval-requested.json',
       'event-client-effect-save-html.json',
       'event-client-effect.json',
@@ -207,8 +208,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.7 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 7 });
+  it('is 1.8 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 8 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');

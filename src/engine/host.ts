@@ -1036,6 +1036,8 @@ export class SessionHost {
       risk: req.risk,
       ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
       ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
+      // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
+      ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
       choices,
     };
     live.approvals.set(decisionId, { turnId, requested });

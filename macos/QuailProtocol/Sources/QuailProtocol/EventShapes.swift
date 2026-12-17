@@ -91,6 +91,8 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("approval.requested")), req("decisionId", .string), req("tool", .string),
         req("label", .string), req("risk", .oneOf(risks)), opt("preview", .string), opt("reason", .string),
         opt("rule", .string), opt("agent", .string), opt("command", .string),
+        // 1.8: a sandbox rerun's prefix, which its "always" remembers for the session.
+        opt("rerunPrefix", .string),
         req("choices", .array(.oneOf(["yes", "always", "project", "no", "feedback", "edit"]))),
     ],
     "approval.answered": [

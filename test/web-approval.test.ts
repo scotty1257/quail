@@ -117,9 +117,26 @@ describe('the approval card', () => {
     expect(approvalButtons(approval({ choices: ['yes', 'later', 'no'] })).map((b) => b.answer)).toEqual(['yes', 'no']);
   });
 
-  it('words a sandbox rerun’s answers as the terminal does, in its order', () => {
-    // The rerun offers "always" for a command with a reason, which the page can't rebuild: the frame carries no sandbox
-    // details. The terminal names the remembered prefix there; the frame doesn't send it, so the label leaves it out.
+  it('words a sandbox rerun’s answers as the terminal does, in its order, naming the prefix it remembers', () => {
+    // The frame names the prefix the terminal's "always" remembers, so the page words it exactly as the terminal does.
+    const rerun = approvalButtons(
+      approval({
+        label: 'npm install -g node-gyp',
+        command: undefined,
+        reason: 'it would run outside the sandbox',
+        rerunPrefix: 'npm install -g',
+        choices: ['yes', 'always', 'feedback', 'no'],
+      }),
+    );
+    expect(rerun).toEqual([
+      { answer: 'yes', label: 'Yes' },
+      { answer: 'always', label: "Yes, and don't ask again for commands starting npm install -g this session" },
+      { answer: 'feedback', label: 'No, tell Quail what to do instead' },
+      { answer: 'no', label: 'No' },
+    ]);
+  });
+
+  it('words a sandbox rerun’s "always" without its prefix when an older engine leaves the prefix out', () => {
     const rerun = approvalButtons(
       approval({
         label: 'npm install -g node-gyp',
@@ -128,12 +145,28 @@ describe('the approval card', () => {
         choices: ['yes', 'always', 'feedback', 'no'],
       }),
     );
-    expect(rerun).toEqual([
-      { answer: 'yes', label: 'Yes' },
-      { answer: 'always', label: "Yes, and don't ask again for commands starting the same way this session" },
-      { answer: 'feedback', label: 'No, tell Quail what to do instead' },
-      { answer: 'no', label: 'No' },
-    ]);
+    expect(rerun.find((b) => b.answer === 'always')?.label).toBe(
+      "Yes, and don't ask again for commands starting the same way this session",
+    );
+  });
+
+  it('offers a sandbox rerun exactly the answers the terminal does, and never Edit', () => {
+    const rerun = approval({
+      label: 'npm install -g node-gyp',
+      command: undefined,
+      reason: 'it would run outside the sandbox',
+      rerunPrefix: 'npm install -g',
+    });
+    const terminal = acceptedAnswers({
+      tool: { name: 'run_command' },
+      args: { command: 'npm install -g node-gyp' },
+      reason: rerun.reason,
+      sandboxBlocked: { prefix: 'npm install -g' },
+    });
+    expect(terminal).not.toContain('edit');
+    // The engine sends acceptedAnswers as the frame's choices; the page shows those, in that order, and no others.
+    const offered = approvalButtons({ ...rerun, choices: terminal }).map((b) => b.answer);
+    expect(offered).toEqual(terminal);
   });
 
   it('never shows an answer as its bare word', () => {
@@ -443,12 +476,13 @@ describe('the approval card’s split buttons', () => {
           label: 'npm install -g x',
           command: undefined,
           reason: 'it would run outside the sandbox',
+          ...(choices.includes('always') ? { rerunPrefix: 'npm install' } : {}),
           choices,
         }),
       );
     const withPrefix = rerun(['yes', 'always', 'feedback', 'no']);
     expect(menu(withPrefix.allow)).toEqual([
-      "always: Run, and don't ask again for commands starting the same way this session",
+      "always: Run, and don't ask again for commands starting npm install this session",
     ]);
     // After a taint the sandbox remembers no prefix, so the rerun offers no grant: Run has no chevron.
     const without = rerun(['yes', 'feedback', 'no']);

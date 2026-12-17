@@ -353,6 +353,29 @@ describe('transcript reducer rules', () => {
     expect(state.blocks.at(-1)).toMatchObject({ reason: 'deletes files', rule: 'rm *', command: 'rm -rf build' });
   });
 
+  it("keeps a sandbox rerun's remembered prefix on its block, and leaves it off a request without one", () => {
+    const asked = (seq: number, extra: Record<string, unknown>) => ({
+      seq,
+      controller: {
+        kind: 'approval.requested',
+        decisionId: `d${seq}`,
+        tool: 'run_command',
+        label: 'npm install x',
+        risk: 'exec',
+        reason: 'it would run outside the sandbox',
+        choices: ['yes', 'feedback', 'no'],
+        ...extra,
+      },
+    });
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+      asked(2, { rerunPrefix: 'npm install', choices: ['yes', 'always', 'feedback', 'no'] }),
+      asked(3, {}),
+    ] as Frame[]);
+    expect(state.blocks.at(-2)).toMatchObject({ kind: 'approval', rerunPrefix: 'npm install' });
+    expect(state.blocks.at(-1)).not.toHaveProperty('rerunPrefix');
+  });
+
   it('marks an approval that timed out as expired, so no tab offers its buttons', () => {
     const state = replay([
       { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },

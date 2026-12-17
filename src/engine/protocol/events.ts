@@ -208,6 +208,12 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     agent: z.string().optional(),
     /** A command the user may edit before it runs ('edit' is offered): its exact text, which the label may decorate. */
     command: z.string().optional(),
+    /**
+     * 1.8: after the sandbox blocked a command, the prefix that answering 'always' to rerunning it outside the
+     * sandbox remembers for the session (`npm install -g`), so a client can name it as the terminal does. Sent only
+     * for such a rerun, and only when it offers 'always' (after a taint there is no prefix and no 'always').
+     */
+    rerunPrefix: z.string().optional(),
     choices: z.array(choiceSchema),
   }),
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
