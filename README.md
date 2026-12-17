@@ -68,6 +68,8 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 
 **Math.** Answers that write math as `$…$`, `$$…$$`, `\(…\)` or `\[…\]` are typeset with KaTeX in quail web and the desktop app (its fonts are served by quail itself, nothing from the network), and drawn as Unicode in the terminal (`x^2` as x², `\frac{a+b}{2}` as (a+b)/2, `\alpha` as α). A dollar amount such as "$5 and $10" stays text; write `\$` for a literal dollar.
 
+**Citations.** When an answer cites what a web search found as `[1]` or `[1, 3]`, each number links to that page: in quail web and the desktop app it opens in your browser (point at it for the page's title and site), and in the terminal it is a clickable link wherever links are on (`ui.links`).
+
 - `/code`, `/work` and `/chat` move the conversation you're in to that mode (work mode is for documents and research in this folder; switching says when it turns plan mode off). Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again.
