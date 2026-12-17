@@ -800,10 +800,10 @@ apiKey = "..."
 - Tool results say what to do next when a small model is likely to go wrong. A missing file names the project files it probably meant. A grep pattern that isn't a valid regex is searched as plain text, and one with no matches is tried again ignoring case. A lone `cd` says it doesn't carry over to the next command, `python` points to `python3`, and a server that times out in the foreground points to `background=true`. Commands can't open an editor, so `git commit` without `-m` fails at once instead of hanging.
 - Edits that match except for indentation are applied anyway, and the replacement is re-indented to fit.
 - When the model repeats the same call over and over, quail steps in. If the reply is interrupted, quail records that in the conversation so the model doesn't pick it back up later.
-- When 78% of the usable context is full, older turns are summarized automatically.
+- When 78% of the usable context is full, older turns are summarized automatically. Near the limit, older tool output is replaced with a short digest the model writes of it (call the tool again for the full text), and turns that have to go are folded into the summary rather than lost.
 - When a turn keeps failing, the heavy model (`models.heavy`) takes over for that turn. By default it is the same model as the others, so set it to a bigger one to use this.
 - Grounding answers in the web keeps factual answers honest.
-- The context window (`num_ctx`) and how long a model stays loaded (`keepAlive`) are set per model. For example, the heavy model unloads after 3 minutes so it doesn't keep 13 GB of memory tied up.
+- The context window (`num_ctx`) and how long a model stays loaded (`keepAlive`) are set per model. For example, the heavy model unloads after 3 minutes so it doesn't keep 13 GB of memory tied up. A hosted model (OpenRouter, NVIDIA or any OpenAI-compatible provider off this machine) takes its window from what the provider reports, from OpenRouter's and NVIDIA's catalogs or the provider's `/models` listing; a `[context]` entry for the model overrides it. You need one only for local models or a provider that doesn't say.
 
 ### Compiler and test feedback
 
@@ -851,7 +851,9 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
   for a model (including memory, grounding and compaction) sends the same value, or none with a pinned profile.
 - **Compaction that keeps the cache.** It triggers at 78% of the *usable* context and compacts to ~35%, at most once
   per few requests. The summary is a continuation of the conversation on the same model (a cache hit), and comes back
-  as pinned facts — task, constraints, decisions, files, progress — kept verbatim.
+  as pinned facts — task, constraints, decisions, files, progress — kept verbatim. Older tool output in the kept
+  turns becomes a short digest written in a separate small request; if the model stalls on one, quail removes the
+  output instead and asks for no digests for a few steps.
 - **Subagents share the parent's prefix,** so their first request is mostly cached; results come back structured.
 - **Thinking where it helps.** The router thinks after your message and after failures, not when carrying on after a
   successful read. Some templates (gpt-oss) re-read the whole prompt when thinking switches; quail notices, remembers
