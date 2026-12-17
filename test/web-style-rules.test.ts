@@ -6,6 +6,7 @@ import {
   args,
   CSS,
   contrast,
+  declared,
   decls,
   filesUnder,
   lengthPx,
@@ -832,5 +833,40 @@ describe('touch targets', () => {
       // only stands beside the transcript in a wide window, and the keyboard and a double-click also size it.
       '.side-handle is 16px wide under a finger (16px for a mouse)',
     ]);
+  });
+});
+
+/**
+ * The class on the element each Collapsible in web/src is given as its trigger (`trigger={<span className="…">`):
+ * the title quail composes inside Astryx's trigger label.
+ */
+const TRIGGER_TITLES = [
+  ...new Set(
+    filesUnder(join(ROOT, 'web', 'src'), (n) => n.endsWith('.tsx')).flatMap((f) =>
+      [...readFileSync(f, 'utf8').matchAll(/trigger=\{\s*<\w+ className="([\w-]+)/g)].map((m) => m[1]),
+    ),
+  ),
+];
+
+/**
+ * The trigger titles `css` does not make a block-level flex row. Astryx trims its trigger label's line to the cap
+ * height (text-box-trim), which centres a line of text on the chevron, but an inline title (inline-flex, or no
+ * display at all) is an atomic box on that trimmed line: it sits on the line's baseline and its words drop about
+ * 3.5px below the chevron. A flex row is its own formatting context and is centred on the chevron as a whole.
+ */
+function inlineTriggerTitles(titles: string[], css: string): string[] {
+  return titles.filter((name) => declared(`.${name}`, 'display', css) !== 'flex');
+}
+
+describe('disclosure titles', () => {
+  it('finds a trigger title that is inline, or has no display of its own', () => {
+    expect(inlineTriggerTitles(['x-title'], '.x-title { display: inline-flex }')).toEqual(['x-title']);
+    expect(inlineTriggerTitles(['x-title'], '.x-title { gap: 0 }')).toEqual(['x-title']);
+    expect(inlineTriggerTitles(['x-title'], '.x-title { display: flex }')).toEqual([]);
+  });
+
+  it('draws every Collapsible trigger title as a flex row, so its words centre on the chevron', () => {
+    expect(TRIGGER_TITLES).toEqual(expect.arrayContaining(['activity-title', 'thinking-title', 'tool-row']));
+    expect(inlineTriggerTitles(TRIGGER_TITLES, CSS)).toEqual([]);
   });
 });
