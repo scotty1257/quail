@@ -302,6 +302,25 @@ describe('scripts after a taint', () => {
     20_000,
   );
 
+  it.runIf(canSandbox)(
+    'runs a background script unasked in auto mode, with the network off',
+    async () => {
+      const s = await session();
+      const { asked, results } = await turnWith(
+        s,
+        [
+          call('read_file', { path: '~/.zshrc' }),
+          call('write_file', { path: 'x.js', content: CONNECTS_OUT }),
+          call('run_command', { command: 'node x.js', background: true }),
+        ],
+        (r) => (r.tool.name === 'run_command' ? 'no' : 'yes'),
+      );
+      expect(commandAsks(asked)).toEqual([]);
+      expect(results.at(-1)).toMatch(/Started background job #\d+[\s\S]*net: E(PERM|ACCES)/);
+    },
+    20_000,
+  );
+
   it('asks before running a script the model just wrote where the sandbox is off', async () => {
     const s = await session({}, undefined, undefined, { sandbox: false });
     const { asked } = await turnWith(

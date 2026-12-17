@@ -67,21 +67,26 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
   if (s.egress && (sendsOut(t, args, risk) || (runsCode && s.egressOffline === false))) {
     const egress = { ask: true, reason: egressReason(s.egress) };
     if (s.egressOffline !== true || !sendsOnlyThroughCode(t, args, risk)) return egress;
-    const usual = usualApproval(t.name, judged, risk, rule, runsCode, s);
+    const usual = usualApproval({ tool: t.name, judged, risk, rule, runsCode }, s);
     return usual.ask ? egress : usual;
   }
-  return usualApproval(t.name, judged, risk, rule, runsCode, s);
+  return usualApproval({ tool: t.name, judged, risk, rule, runsCode }, s);
+}
+
+/** The call as usualApproval judges it, worked out by approvalFor. */
+interface JudgedCall {
+  tool: string;
+  /** The arguments rules are matched against (a read's target path filled in, see ToolDef.ruleTarget). */
+  judged: Record<string, unknown>;
+  risk: Risk;
+  /** What the permission rules say about the call. */
+  rule: ReturnType<typeof decide>;
+  /** An exec call that runs code (not desktop input), so an unasked run goes in the sandbox. */
+  runsCode: boolean;
 }
 
 /** The decision once deny rules, recovered calls, alwaysAsk and the egress guard have had their say. */
-function usualApproval(
-  tool: string,
-  judged: Record<string, unknown>,
-  risk: Risk,
-  rule: ReturnType<typeof decide>,
-  runsCode: boolean,
-  s: ApprovalState,
-): Approval {
+function usualApproval({ tool, judged, risk, rule, runsCode }: JudgedCall, s: ApprovalState): Approval {
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
   if (risk === 'network') return { ask: !s.autoApproveNetwork && !sessionAllows(s.allowed, tool, judged, s.cwd) };

@@ -194,4 +194,26 @@ describe('a command the sandbox blocked', () => {
       expect(runs).toEqual([]);
     },
   );
+
+  // Neither command names the network, so after a taint each runs unasked in the offline sandbox; a remembered prefix
+  // would run it outside the sandbox, online, so it asks instead. A prefix "don't ask again" saves is an install or
+  // removal (`npm uninstall`); `make` is pushed by hand to cover a command that runs the project's code.
+  it.skipIf(!canSandbox).each([
+    { prefix: ['make'], command: 'make app' },
+    { prefix: ['npm', 'uninstall'], command: 'npm uninstall left-pad' },
+  ])(
+    'a remembered prefix asks after a secret read for a command with no network of its own: $command',
+    async ({ prefix, command }) => {
+      const s = await session();
+      s.unsandboxed.push(prefix);
+      const answer = (r: ApprovalRequest) => (r.tool.name === 'read_file' ? 'yes' : 'no');
+      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), call('run_command', { command })], answer);
+      const commandAsk = asked.filter((r) => r.tool.name === 'run_command');
+      expect(commandAsk.map((r) => r.reason)).toEqual([
+        expect.stringMatching(/~\/\.zshrc.*so network calls ask first/),
+      ]);
+      expect(commandAsk[0].sandboxBlocked).toBeUndefined();
+      expect(runs).toEqual([]);
+    },
+  );
 });
