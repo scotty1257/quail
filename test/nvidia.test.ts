@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -101,6 +101,47 @@ describe('NVIDIA catalog cache', () => {
       JSON.stringify([{ id: 'old', object: 'model' }]),
     );
     expect((await nvidiaModels({ fetchImpl: online })).map((m) => m.id)).not.toContain('old');
+    vi.unstubAllEnvs();
+  });
+
+  const HOUR = 3_600_000;
+  /** Writes a cache by fetching once, then makes the file `ageMs` old. */
+  async function cacheAged(ageMs: number) {
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'qnv-')));
+    await nvidiaModels({ fetchImpl: (async () => new Response(JSON.stringify(catalog))) as typeof fetch });
+    const when = (Date.now() - ageMs) / 1000;
+    utimesSync(join(process.env.QUAIL_DATA_DIR!, 'nvidia-models.json'), when, when);
+  }
+  const online = () => vi.fn(async () => new Response(JSON.stringify(catalog))) as unknown as typeof fetch;
+
+  it('refetches a cache older than maxAgeMs, even when it is less than a day old', async () => {
+    await cacheAged(HOUR);
+    const fetchImpl = online();
+    await nvidiaModels({ fetchImpl, maxAgeMs: 10 * 60_000 });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    // Without maxAgeMs the same hour-old cache is still fresh.
+    await cacheAged(HOUR);
+    const unasked = online();
+    await nvidiaModels({ fetchImpl: unasked });
+    expect(unasked).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it('serves a cache younger than maxAgeMs without fetching', async () => {
+    await cacheAged(60_000);
+    const fetchImpl = online();
+    expect((await nvidiaModels({ fetchImpl, maxAgeMs: 10 * 60_000 })).length).toBe(3);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it('falls back to the older cache when the fetch maxAgeMs asks for fails', async () => {
+    await cacheAged(HOUR);
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('offline');
+    }) as unknown as typeof fetch;
+    expect((await nvidiaModels({ fetchImpl, maxAgeMs: 10 * 60_000 })).length).toBe(3);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     vi.unstubAllEnvs();
   });
 });

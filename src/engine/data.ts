@@ -6,7 +6,7 @@ import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
-import { listModelChoices } from '../interaction/modellist';
+import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
 import { saveMemory } from '../memory';
 import { entitiesWithCounts, recordsAbout } from '../memory/classify';
 import { runMemoryCommand } from '../memory/commands';
@@ -194,7 +194,10 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
  * hosted catalogue could not be read, so a picker can say the list may be missing models.
  */
 async function modelsList(ctx: DataContext): Promise<DataResult> {
-  const { models, incomplete } = await listModelChoices(ctx.config, { fetchImpl: ctx.catalogFetch });
+  const { models, incomplete } = await listModelChoices(ctx.config, {
+    fetchImpl: ctx.catalogFetch,
+    catalogueMaxAgeMs: PICKER_CATALOGUE_MAX_AGE_MS,
+  });
   const defaults = Object.fromEntries(
     modeSchema.options.map((mode) => [mode, routeModel(ctx.config, ctx.config.models[mode])]),
   );

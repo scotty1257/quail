@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { listModelChoices, offeredModels } from '../src/interaction/modellist';
+import { listModelChoices, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../src/interaction/modellist';
 import { filterModels } from '../src/interaction/models';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { FakeOllama } from './fake-ollama';
@@ -205,6 +205,22 @@ describe('listModelChoices', () => {
     const ids = models.map((m) => m.id);
     expect(ids.indexOf('openrouter/qwen/qwen3-coder:free')).toBeGreaterThan(-1);
     expect(ids.indexOf('openrouter/qwen/qwen3-coder:free')).toBeLessThan(ids.indexOf('nvidia/qwen/qwen3-coder:free'));
+  });
+
+  it('refetches an hour-old catalogue for the picker, and leaves it alone otherwise', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    await listModelChoices(cloudConfig(), { fetchImpl: catalogueFetch().fetchImpl });
+    const hourAgo = (Date.now() - 3_600_000) / 1000;
+    utimesSync(join(process.env.QUAIL_DATA_DIR!, 'openrouter-models.json'), hourAgo, hourAgo);
+    const plain = catalogueFetch();
+    await listModelChoices(cloudConfig(), { fetchImpl: plain.fetchImpl });
+    expect(plain.asked).toEqual([]);
+    const picker = catalogueFetch();
+    await listModelChoices(cloudConfig(), {
+      fetchImpl: picker.fetchImpl,
+      catalogueMaxAgeMs: PICKER_CATALOGUE_MAX_AGE_MS,
+    });
+    expect(picker.asked).toEqual(['https://openrouter.ai/api/v1/models']);
   });
 });
 

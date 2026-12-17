@@ -1,9 +1,16 @@
-import { mkdtempSync, statSync } from 'node:fs';
+import { mkdtempSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { maskKey, saveKey, storedKey } from '../src/config/credentials';
-import { checkOpenRouterKey, creditNote, modelHint, parseCatalog, sortForPicker } from '../src/llm/openrouter';
+import {
+  checkOpenRouterKey,
+  creditNote,
+  modelHint,
+  openRouterModels,
+  parseCatalog,
+  sortForPicker,
+} from '../src/llm/openrouter';
 
 const catalog = {
   data: [
@@ -46,6 +53,51 @@ describe('OpenRouter catalog', () => {
     expect(modelHint(ms[0])).toBe('128k ctx · $0.20/$0.60 per M · vision');
     expect(modelHint(ms[1])).toBe('8k ctx · free');
     expect(modelHint(ms[2])).toBe('32k ctx · $1.00/$3.00 per M · chat only (no tools)');
+  });
+});
+
+describe('OpenRouter catalog cache', () => {
+  const HOUR = 3_600_000;
+  /** Writes a cache by fetching once, then makes the file `ageMs` old. */
+  async function cacheAged(ageMs: number) {
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'qor-')));
+    await openRouterModels({ fetchImpl: (async () => new Response(JSON.stringify(catalog))) as typeof fetch });
+    const when = (Date.now() - ageMs) / 1000;
+    utimesSync(join(process.env.QUAIL_DATA_DIR!, 'openrouter-models.json'), when, when);
+  }
+  const online = () => vi.fn(async () => new Response(JSON.stringify(catalog))) as unknown as typeof fetch;
+  const offline = () =>
+    vi.fn(async () => {
+      throw new Error('offline');
+    }) as unknown as typeof fetch;
+
+  it('refetches a cache older than maxAgeMs, even when it is less than a day old', async () => {
+    await cacheAged(HOUR);
+    const fetchImpl = online();
+    await openRouterModels({ fetchImpl, maxAgeMs: 10 * 60_000 });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    // Without maxAgeMs the same hour-old cache is still fresh.
+    await cacheAged(HOUR);
+    const unasked = online();
+    await openRouterModels({ fetchImpl: unasked });
+    expect(unasked).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it('serves a cache younger than maxAgeMs without fetching', async () => {
+    await cacheAged(60_000);
+    const fetchImpl = online();
+    expect((await openRouterModels({ fetchImpl, maxAgeMs: 10 * 60_000 })).length).toBe(3);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it('falls back to the older cache when the fetch maxAgeMs asks for fails', async () => {
+    await cacheAged(HOUR);
+    const fetchImpl = offline();
+    expect((await openRouterModels({ fetchImpl, maxAgeMs: 10 * 60_000 })).length).toBe(3);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    vi.unstubAllEnvs();
   });
 });
 

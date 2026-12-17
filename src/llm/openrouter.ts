@@ -6,6 +6,9 @@ import { writePrivateFile } from '../privatefs';
 /** OpenRouter's model catalog and key check. The catalog is public; it's cached for a day. */
 const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 
+/** How old the cached catalog may be unless a caller asks for a fresher one. */
+const ONE_DAY_MS = 86_400_000;
+
 export interface OpenRouterModel {
   id: string;
   name: string;
@@ -45,15 +48,18 @@ export function parseCatalog(json: unknown): OpenRouterModel[] {
     }));
 }
 
-/** Every OpenRouter model (from the cache when it's less than a day old; a stale cache beats nothing offline). */
+/**
+ * Every OpenRouter model, from the cache when it's younger than `maxAgeMs` (a day unless given); `refresh` always
+ * fetches. A stale cache beats nothing offline, so a failed fetch falls back to it.
+ */
 export async function openRouterModels(
-  o: { refresh?: boolean; fetchImpl?: typeof fetch } = {},
+  o: { refresh?: boolean; maxAgeMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<OpenRouterModel[]> {
   const path = cachePath();
   let cached: OpenRouterModel[] | undefined;
   try {
     cached = JSON.parse(readFileSync(path, 'utf8')) as OpenRouterModel[];
-    if (!o.refresh && Date.now() - statSync(path).mtimeMs < 86_400_000 && cached.length) return cached;
+    if (!o.refresh && Date.now() - statSync(path).mtimeMs < (o.maxAgeMs ?? ONE_DAY_MS) && cached.length) return cached;
   } catch {}
   try {
     const res = await (o.fetchImpl ?? fetch)(`${OPENROUTER_API}/models`, { signal: AbortSignal.timeout(15_000) });

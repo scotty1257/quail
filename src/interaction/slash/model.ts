@@ -4,7 +4,7 @@ import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../
 import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
-import { listModelChoices } from '../modellist';
+import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
 import { type CommandContext, type PickItem, wantedOn } from './host';
 
@@ -72,7 +72,10 @@ export async function cmdModel(ctx: CommandContext) {
   } else {
     try {
       // The same list every surface shows (../modellist.ts), each row's hint saying lab, local or remote, and price.
-      const { models, local, warnings } = await listModelChoices(s.config, { current: s.model });
+      const { models, local, warnings } = await listModelChoices(s.config, {
+        current: s.model,
+        catalogueMaxAgeMs: PICKER_CATALOGUE_MAX_AGE_MS,
+      });
       for (const warning of warnings) notice(warning, 'warn');
       const row = (m: ModelChoice): PickItem => ({ label: m.label, value: m.id, hint: modelHint(m, s.model) });
       const inFolder = new Set(local.map((m) => `local/${m.id}`));

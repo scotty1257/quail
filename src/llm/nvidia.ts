@@ -6,6 +6,9 @@ import { writePrivateFile } from '../privatefs';
 /** NVIDIA NIM's hosted API (build.nvidia.com). The catalog is public; it's cached for a day. */
 const NVIDIA_API = 'https://integrate.api.nvidia.com/v1';
 
+/** How old the cached catalog may be unless a caller asks for a fresher one. */
+const ONE_DAY_MS = 86_400_000;
+
 export interface NvidiaModel {
   id: string;
   /** 0 when NVIDIA doesn't say. */
@@ -39,15 +42,21 @@ export function parseCatalog(json: unknown): NvidiaModel[] {
     }));
 }
 
-/** Every NVIDIA chat model (from the cache when it's less than a day old; a stale cache beats nothing offline). */
-export async function nvidiaModels(o: { refresh?: boolean; fetchImpl?: typeof fetch } = {}): Promise<NvidiaModel[]> {
+/**
+ * Every NVIDIA chat model, from the cache when it's younger than `maxAgeMs` (a day unless given); `refresh` always
+ * fetches. A stale cache beats nothing offline, so a failed fetch falls back to it.
+ */
+export async function nvidiaModels(
+  o: { refresh?: boolean; maxAgeMs?: number; fetchImpl?: typeof fetch } = {},
+): Promise<NvidiaModel[]> {
   const path = cachePath();
   let cached: NvidiaModel[] | undefined;
   try {
     cached = JSON.parse(readFileSync(path, 'utf8')) as NvidiaModel[];
     // A cache written before the catalog was parsed this way has no `contextLength`; refetch it.
     if (!cached.every((m) => typeof m?.contextLength === 'number')) cached = undefined;
-    else if (!o.refresh && Date.now() - statSync(path).mtimeMs < 86_400_000 && cached.length) return cached;
+    else if (!o.refresh && Date.now() - statSync(path).mtimeMs < (o.maxAgeMs ?? ONE_DAY_MS) && cached.length)
+      return cached;
   } catch {}
   try {
     const res = await (o.fetchImpl ?? fetch)(`${NVIDIA_API}/models`, { signal: AbortSignal.timeout(15_000) });

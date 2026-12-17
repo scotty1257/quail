@@ -21,10 +21,19 @@ export interface ModelList {
   incomplete: boolean;
 }
 
+/**
+ * How old a hosted catalogue may be when a model picker opens. Opening the picker is when someone looks for a new
+ * model, so its list should be at most minutes old; the open-time check (offeredModels) stays on the day-old cache so
+ * it never waits on the network.
+ */
+export const PICKER_CATALOGUE_MAX_AGE_MS = 10 * 60_000;
+
 /** How the list is gathered: what a caller already knows, and what the tests replace. */
 export interface ModelListOptions {
   /** The session's model: kept in the list when its provider's configured models leave it out. */
   current?: string;
+  /** How old a cached hosted catalogue may be before it is fetched again; a day unless given. */
+  catalogueMaxAgeMs?: number;
   /** Replaces fetch for the hosted catalogues (the tests). */
   fetchImpl?: typeof fetch;
 }
@@ -36,7 +45,7 @@ export interface ModelListOptions {
  */
 export async function listModelChoices(config: Config, o: ModelListOptions = {}): Promise<ModelList> {
   const near = await nearChoices(config, o.current);
-  const far = await catalogueChoices(near.providers, o.fetchImpl);
+  const far = await catalogueChoices(near.providers, o.fetchImpl, o.catalogueMaxAgeMs);
   // A configured model that a catalogue lists comes from the catalogue, with its price and details.
   const listed = new Set(far.models.map((m) => m.id));
   return {
@@ -107,16 +116,17 @@ async function nearChoices(config: Config, current?: string) {
 
 /**
  * The OpenRouter and NVIDIA catalogues of the providers that have a key, read at the same time (each is a network
- * request when its day-old cache has run out), OpenRouter's rows first. A catalogue that fails is a warning.
+ * request when its cache is older than `maxAgeMs`, a day unless given), OpenRouter's rows first. A catalogue that
+ * fails is a warning.
  */
-async function catalogueChoices(providers: ReadyProvider[], fetchImpl?: typeof fetch) {
+async function catalogueChoices(providers: ReadyProvider[], fetchImpl?: typeof fetch, maxAgeMs?: number) {
   const catalogues = (
     [
       ['openrouter', 'OpenRouter', openRouterChoices],
       ['nvidia', 'NVIDIA', nvidiaChoices],
     ] as const
   ).filter(([provider]) => providers.some((p) => p.name === provider));
-  const read = await Promise.allSettled(catalogues.map(([, , load]) => load(fetchImpl)));
+  const read = await Promise.allSettled(catalogues.map(([, , load]) => load(fetchImpl, maxAgeMs)));
   const models: ModelChoice[] = [];
   const warnings: string[] = [];
   read.forEach((r, i) => {
@@ -166,9 +176,9 @@ function configuredChoice(id: string): ModelChoice {
   };
 }
 
-async function openRouterChoices(fetchImpl?: typeof fetch): Promise<ModelChoice[]> {
+async function openRouterChoices(fetchImpl?: typeof fetch, maxAgeMs?: number): Promise<ModelChoice[]> {
   const { openRouterModels, sortForPicker } = await import('../llm/openrouter');
-  return sortForPicker(await openRouterModels({ fetchImpl })).map((m) => {
+  return sortForPicker(await openRouterModels({ fetchImpl, maxAgeMs })).map((m) => {
     const id = `openrouter/${m.id}`;
     const detail = joined([ctx(m.contextLength), m.vision && 'vision', !m.tools && 'chat only (no tools)']);
     const cost = costOf(m.promptPrice, m.completionPrice);
@@ -179,9 +189,9 @@ async function openRouterChoices(fetchImpl?: typeof fetch): Promise<ModelChoice[
 }
 
 /** NVIDIA NIM's catalogue: a free development quota, so every model is free. */
-async function nvidiaChoices(fetchImpl?: typeof fetch): Promise<ModelChoice[]> {
+async function nvidiaChoices(fetchImpl?: typeof fetch, maxAgeMs?: number): Promise<ModelChoice[]> {
   const { nvidiaModels, sortForPicker } = await import('../llm/nvidia');
-  return sortForPicker(await nvidiaModels({ fetchImpl })).map((m) => {
+  return sortForPicker(await nvidiaModels({ fetchImpl, maxAgeMs })).map((m) => {
     const id = `nvidia/${m.id}`;
     const tools = m.tools === true ? 'tools' : m.tools === false && 'chat only (no tools)';
     const detail = joined([ctx(m.contextLength), 'free quota', m.vision && 'vision', tools]);
