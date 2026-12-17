@@ -4,7 +4,7 @@
  * their own; run_command (src/tools/shell.ts) asks here before it runs anything. Like shell.ts it fails closed: a line
  * it can't analyse is not safe.
  */
-import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
@@ -127,9 +127,42 @@ export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
 
 /**
  * `rm` with a recursive or forced option. Options may come after the files (`rm x -rf`), but not past the end of the
- * command. recoverableDelete can explain it away for files quail can restore.
+ * command. explainedDelete can explain it away for scratch files and for files quail can restore.
  */
 const RM_FORCED = /\brm\s(?:[^;&|\n]*\s)?-(?:-recursive|-force|\w*[rRf])/;
+
+/**
+ * launchctl subcommands that only print, by `man launchctl`: they change no job, setting or process. Left out on
+ * purpose: `print` and `print-cache` (they show a service's environment, where a token may be), `getenv` and
+ * `export` (the same), `limit` (sets a limit when given a value) and `examine` (forks launchd).
+ */
+const LAUNCHCTL_READS = [
+  ...['list', 'print-disabled', 'blame', 'version', 'variant', 'help', 'managername', 'manageruid', 'managerpid'],
+  'error',
+];
+
+/**
+ * `launchctl` anywhere in the text, unless the next word is one of LAUNCHCTL_READS written plainly and ending there.
+ * Matched on the text, so a launchctl inside `sh -c '…'` or `$(…)` counts, and `launchctl` alone asks.
+ */
+const LAUNCHCTL_CHANGES = new RegExp(
+  String.raw`\blaunchctl\b(?![ \t]+(?:${LAUNCHCTL_READS.join('|')})(?=$|[ \t;&|)\n]))`,
+);
+
+/** A plain variable, bare or in double quotes: `$PID`, `"${PID}"`. */
+const PLAIN_VARIABLE = String.raw`\$(?:\w+|\{\w+\})`;
+
+/** A word `kill -0` may be given: a pid, `--`, a plain variable (see killProbeDanger), or a quiet redirect. */
+const PROBE_WORD = String.raw`(?:--|\d+|${PLAIN_VARIABLE}|"${PLAIN_VARIABLE}"|[12&]?>[ \t]*/dev/null|2>&1)`;
+
+/**
+ * `kill`, `pkill` or `killall` anywhere in the text, except `kill -0` followed only by PROBE_WORDs up to the end of
+ * the command: signal 0 sends nothing, it only says whether the process is there. Every other form asks, `-s 0` and
+ * a negative pid included (Linux's /bin/kill reads `-9` after `-0` as an option).
+ */
+const KILLS = new RegExp(
+  String.raw`\b(?:pkill|killall)\b|\bkill\b(?![ \t]+-0(?:[ \t]+${PROBE_WORD})*[ \t]*(?=$|[;&|)\n]))`,
+);
 
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
@@ -140,13 +173,14 @@ const DANGEROUS: [RegExp, string][] = [
     'destructive or outward git command',
   ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
-  [/\b(mkfs|dd\s+if=|shutdown|reboot|launchctl|diskutil)\b/, 'system-level command'],
+  [/\b(mkfs|dd\s+if=|shutdown|reboot|diskutil)\b/, 'system-level command'],
+  [LAUNCHCTL_CHANGES, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
   // Without case: the Mac's volume finds /etc for /ETC.
   [/>\s*\/(etc|usr|System|Library)\//i, 'writes to a system path'],
   // pkill by name: `\bkill` has no word boundary inside it, and `pkill -f node` stops far more than one process.
-  [/\b(p?kill|killall)\b/, 'kills processes'],
+  [KILLS, 'kills processes'],
 ];
 
 /**
@@ -542,11 +576,36 @@ function unresolvedDanger(line: ShellLine): string | undefined {
   for (const { argv, unresolved } of line.commands) {
     if (!unresolved) continue;
     if (/[$`]/.test(argv[0])) return `runs a program named by a variable (${argv[0]}), so quail can't tell what runs`;
-    if (DANGER_PROGRAMS.has(argv[0]))
+    // `kill -0 $PID`: KILLS has read every word as a pid, and killProbeDanger judges what the variable can become.
+    if (DANGER_PROGRAMS.has(argv[0]) && !isKillProbe(argv))
       return `runs ${argv[0]} with a variable in it, so quail can't rule out a dangerous form`;
   }
   if (line.redirects.some((r) => r.unresolved && r.operator.includes('>')))
     return "writes to a file named by a variable, so quail can't tell where it goes";
+}
+
+/** `kill -0` and pids, `--` or plain variables, as the reader gives its words (quotes removed). */
+const isKillProbe = ([program, signal, ...rest]: string[]) =>
+  program === 'kill' && signal === '-0' && rest.every((word) => /^(?:--|\d+|\$(?:\w+|\{\w+\}))$/.test(word));
+
+/** A `kill -0` given words quail can't see: a variable among its words, or more from xargs. */
+const KILL_PROBE_HIDDEN = /\bkill[ \t]+-0\b[^;&|\n]*\$|\bxargs\b[^;&|\n]*\bkill[ \t]+-0\b/i;
+
+/** Shells other than zsh: bash's kill, and maybe theirs, read `-s 9` after `-0` as the signal to send. */
+const OTHER_SHELLS = /\b(?:sh|bash|dash|ksh|mksh|ash|yash|posh|csh|tcsh|fish|busybox)\b/i;
+
+/**
+ * Why a `kill -0` that KILLS let through may still send a signal: a variable among its words (or words from xargs)
+ * could become `-s 9 -1`, and bash's kill reads options after `-0` (`kill -0 -s 9 -1` stops every process), as Linux's
+ * /bin/kill does anywhere on its line. Only zsh's kill and macOS's /bin/kill take the signal from the first word
+ * alone, so such a line runs unasked only on a Mac whose $SHELL (what run_command runs, see sandbox.ts) is zsh, with
+ * no other shell named on the line and no glob that could be one.
+ */
+function killProbeDanger(cmd: string): string | undefined {
+  if (!KILL_PROBE_HIDDEN.test(cmd)) return;
+  const zsh = programName(process.env.SHELL || '/bin/bash') === 'zsh';
+  if (zsh && process.platform === 'darwin' && !OTHER_SHELLS.test(cmd) && !/[*?[]/.test(cmd)) return;
+  return "kills processes: a variable after kill -0 could name a signal, so quail can't tell it only checks";
 }
 
 /**
@@ -731,34 +790,75 @@ function parentRealPath(abs: string): string | undefined {
 }
 
 /**
- * Whether every `rm` in the line deletes only project files that `recoverable` says can be undone, so its RM_FORCED
- * danger can be left out. It must be a plain `rm` the line states itself: a wrapper (`sh -c`, `xargs`, `sudo`,
- * `find -exec`, `command`) that holds an `rm -rf` keeps the danger, and so does a line quail can't read in full,
- * a glob, a variable, or a path that leads outside the project through a symlink or `..`.
+ * The real paths of the temp folders an rm may clear scratch files from unasked: /tmp, and os.tmpdir() when it is
+ * a temp folder too (inside /tmp or macOS's /private/var/folders), so a TMPDIR set to home or a project doesn't
+ * count. The sandbox lets commands write in both (sandbox.ts). Read when called, since TMPDIR can change.
  */
-function recoverableDelete(
+function scratchRoots(): string[] {
+  const tmp = realTarget('/tmp') ?? '/tmp';
+  const temp = realTarget(resolve(tmpdir()));
+  const folders = '/private/var/folders';
+  const isTemp = temp !== undefined && (within(tmp, temp) || (within(folders, temp) && temp !== folders));
+  return isTemp ? [tmp, temp] : [tmp];
+}
+
+/**
+ * Whether an rm operand (relative to `cwd`) names a scratch file: a plain path (PLAIN_OPERAND, no `..`, no trailing
+ * `/` or `.`) whose folder is, by real path, inside a temp folder (scratchRoots) and outside the project at `top`,
+ * naming a regular file or nothing at all. The operand itself is not followed, since rm removes a symlink and not what
+ * it points to; but a symlink isn't a regular file, so it asks, as do a folder, a socket, a FIFO, a device, the temp
+ * folder itself, and a path quail can't stat.
+ */
+function scratchFile(operand: string, cwd: string, top: string): boolean {
+  const names = operand.split('/');
+  if (!PLAIN_OPERAND.test(operand) || names.includes('..') || ['', '.'].includes(names[names.length - 1])) return false;
+  const abs = resolve(cwd, operand);
+  let real: string;
+  try {
+    real = join(realpathSync.native(dirname(abs)), basename(abs));
+  } catch {
+    return false;
+  }
+  if (within(top, real) || !scratchRoots().some((root) => within(root, real) && real !== root)) return false;
+  try {
+    return lstatSync(real).isFile();
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+/**
+ * Whether every `rm` in the line deletes only scratch files in a temp folder (scratchFile) or project files that
+ * `recoverable` says can be undone, so its RM_FORCED danger can be left out. Each path must be one or the other, and
+ * `recoverable` is asked about the project files alone. It must be a plain `rm` the line states itself: a wrapper
+ * (`sh -c`, `xargs`, `sudo`, `find -exec`, `command`) that holds an `rm -rf` keeps the danger, and so does a line
+ * quail can't read in full, a glob, a variable, or a path that leads outside the project through a symlink or `..`.
+ */
+function explainedDelete(
   line: ShellLine,
   cwd: string,
   root: string,
-  recoverable: (paths: string[]) => boolean,
+  recoverable: ((paths: string[]) => boolean) | undefined,
 ): boolean {
   if (line.opaqueOther) return false;
   // In any case: `find app -execdir RM -rf src ;` is the same wrapper around the same rm, and its raw text must name
   // it, or only the unwrapped `rm -rf src` is seen and the wrapper's danger is explained away with the wrong folder.
   const forced = line.commands.filter((c) => matchesDanger(RM_FORCED, c.raw) || RM_FORCED.test(c.argv.join(' ')));
   if (!forced.length || forced.some((c) => c.argv[0].toLowerCase() !== 'rm')) return false;
+  const top = realRoot(root);
   const paths: string[] = [];
   for (const { argv, unresolved } of line.commands) {
     if (argv[0] !== 'rm') continue;
     const operands = rmOperands(argv.slice(1));
     if (unresolved || !operands.length) return false;
     for (const operand of operands) {
+      if (scratchFile(operand, cwd, top)) continue;
       const real = deletedPath(operand, cwd, root);
       if (real === undefined) return false;
       paths.push(real);
     }
   }
-  return recoverable(paths);
+  return !paths.length || (recoverable?.(paths) ?? false);
 }
 
 /** find tests whose value is a pattern matched against paths, not a path to work on. */
@@ -833,12 +933,9 @@ function runsLaterText(line: ShellLine, cmd: string): string {
 /** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
 function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined, o: DeleteOptions) {
   const line = parseShellLine(cmd);
-  // Only the RM_FORCED pattern is skipped, and only when every rm in the line is a recoverable project delete.
-  const rmExplained =
-    !!o.deleteRecoverable &&
-    cwd !== undefined &&
-    root !== undefined &&
-    recoverableDelete(line, cwd, root, o.deleteRecoverable);
+  // Only the RM_FORCED pattern is skipped, and only when every rm in the line deletes a scratch file in a temp folder
+  // or a project file the checkpoints can restore.
+  const rmExplained = cwd !== undefined && root !== undefined && explainedDelete(line, cwd, root, o.deleteRecoverable);
   const texts = dangerTexts(line);
   const danger =
     DANGEROUS.find(
@@ -846,6 +943,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     )?.[1] ??
     argvDanger(line, cwd) ??
     unresolvedDanger(line) ??
+    killProbeDanger(cmd) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
     secretTextReason(cmd) ??
     runsLaterTextReason(runsLaterText(line, cmd)) ??

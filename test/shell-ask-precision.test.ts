@@ -225,3 +225,99 @@ describe('#272 commands that print a saved password or token ask and taint', () 
     expect(commandReadTaint(command, cwd) ?? '').not.toMatch(/saved secret/);
   });
 });
+
+// Replayed iOS sessions: `xcrun simctl spawn … launchctl list` only reads the simulator's jobs.
+describe('launchctl that only reads does not ask', () => {
+  it.each([
+    'launchctl list',
+    'xcrun simctl spawn "iPhone 17" launchctl list 2>/dev/null | grep -i pumplog',
+    'launchctl list com.apple.Finder',
+    'launchctl print-disabled gui/501',
+    'launchctl blame gui/501/com.example.agent',
+    'launchctl version',
+    'launchctl managername',
+    'launchctl list && launchctl version',
+  ])('runs %j', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+  it.each([
+    'launchctl',
+    'launchctl unload x',
+    'launchctl bootout gui/501/x',
+    'launchctl kickstart -k gui/501/x',
+    'launchctl disable gui/501/x',
+    'launchctl setenv A b',
+    "sh -c 'launchctl unload x'",
+    'echo $(launchctl bootout gui/501/x)',
+    'launchctl list; launchctl unload x',
+    'launchctl list | xargs launchctl remove',
+    'launchctl "unload" x',
+    'launchctl list-x',
+    'launchctl list$(launchctl unload x)',
+    'LAUNCHCTL unload x',
+    // These print a service's environment, where a token may be.
+    'launchctl getenv OPENAI_API_KEY',
+    'launchctl print gui/501/com.example.agent',
+  ])('still asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+});
+
+// `kill -0 PID` sends no signal: it only says whether the process is there.
+describe('kill -0 does not ask', () => {
+  beforeAll(() => {
+    vi.stubEnv('SHELL', '/bin/zsh');
+  });
+
+  it.each([
+    'kill -0 123',
+    'kill -0 123 456',
+    'kill -0 -- 123',
+    'kill -0 123 2>/dev/null && echo up',
+    'kill -0 123 >/dev/null 2>&1 || echo gone',
+  ])('runs %j', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+
+  // In zsh, and in macOS's /bin/kill, only the word after `kill` can name a signal, so a variable is only pids.
+  it.runIf(process.platform === 'darwin')('runs kill -0 with a variable when the shell is zsh', () => {
+    expect(danger('kill -0 $APP_PID')).toBeUndefined();
+    expect(danger('kill -0 "$APP_PID" 2>/dev/null')).toBeUndefined();
+    expect(danger('kill -0 123 456 $P')).toBeUndefined();
+  });
+
+  // bash's kill reads `-s 9` after `-0` as the signal, so `P='-s 9 -1'; kill -0 $P` stops every process.
+  it.each(['/bin/bash', '/bin/sh', ''])('asks for kill -0 with a variable when SHELL is %j', (shell) => {
+    vi.stubEnv('SHELL', shell);
+    try {
+      expect(danger('kill -0 $APP_PID')).toBeDefined();
+      expect(danger("P='-s 9 -1'; kill -0 $P")).toBeDefined();
+      expect(danger('echo -s 9 -1 | xargs kill -0')).toBeDefined();
+    } finally {
+      vi.stubEnv('SHELL', '/bin/zsh');
+    }
+  });
+
+  it.each([
+    'kill 123',
+    'kill -9 $P',
+    'kill -9 123',
+    'kill -s 0 123',
+    'kill -0 1; kill 2',
+    'kill -0 1 && kill 2',
+    'kill -0 -s 9 123',
+    'kill -0 123 -s 9 456',
+    'kill -0 -9 123',
+    'kill -0 $(cat app.pid)',
+    'kill -0 `cat app.pid`',
+    'kill -0 "$P; echo x"',
+    "sh -c 'kill -0 $P'",
+    "bash -c 'kill -0 $P'",
+    'kill -0 $P; ./run.sh',
+    'pkill -0 node',
+    'killall -0 node',
+    'KILL -9 1',
+  ])('still asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+  });
+});

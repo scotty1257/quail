@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { classifyCommand } from '../src/tools/classify';
 import { runCommandTool } from '../src/tools/shell';
+import { tempDir } from './helpers';
 
 const RM_REASON = 'recursive/forced delete';
 
@@ -54,7 +55,7 @@ describe('rm -rf stays a danger when it is not clearly recoverable', () => {
     'rm -rf src/..',
     'rm -rf ..',
     'rm -rf ../other',
-    'rm -rf /tmp/x',
+    'rm -rf /usr/local/x',
     'rm -rf ~/x',
     'rm -rf *',
     'rm -rf src/*',
@@ -143,5 +144,108 @@ describe('run_command alwaysAsk follows the context field', () => {
   it('asks for rm -rf when the context has no deleteRecoverable', () => {
     const ctx = { ...ctxBase() } as never;
     expect(runCommandTool.alwaysAsk!({ command: 'rm -rf src/types' }, ctx)).toBeDefined();
+  });
+});
+
+// A model on iOS work writes throwaway scripts and screenshots to /tmp and clears them before the next try. rm -f of
+// such a file outside the project is not a danger: it is a temp file, and temp writes already run unasked.
+describe('a forced rm of scratch files in a temp folder is not a danger', () => {
+  const temp = tmpdir();
+  const missing = `/tmp/quail-no-such-file-${process.pid}-${Date.now()}.swift`;
+  // Outside every temp folder: the checkout quail is tested in.
+  const repo = process.cwd();
+  // Made while the tests are collected, so the cases below can name them.
+  const scratch = tempDir('rm-scratch');
+  const slashTmp = mkdtempSync('/tmp/quail-rm-scratch-');
+
+  beforeAll(() => {
+    vi.stubEnv('TMPDIR', temp);
+    writeFileSync(join(scratch, 'winlist.swift'), '');
+    writeFileSync(join(scratch, 'tasklist_shot.png'), '');
+    mkdirSync(join(scratch, 'somedir'));
+    symlinkSync(repo, join(scratch, 'out'));
+    symlinkSync(join(repo, 'package.json'), join(scratch, 'pkg'));
+    writeFileSync(join(slashTmp, 'winid.swift'), '');
+  });
+  afterAll(() => {
+    rmSync(slashTmp, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+    vi.unstubAllEnvs();
+  });
+
+  const danger = (command: string) => classifyCommand(command, project).danger;
+
+  it('runs the line from the iOS session: regular files in the temp folders, then pgrep', () => {
+    const command = `rm -f ${scratch}/winlist.swift ${slashTmp}/winid.swift ${scratch}/tasklist_shot.png; pgrep -fl TaskList`;
+    expect(danger(command)).toBeUndefined();
+    expect(classifyCommand(command, project, { deleteRecoverable: no }).danger).toBeUndefined();
+  });
+
+  it.each([
+    `rm -f ${missing}`,
+    `rm -rf ${scratch}/winlist.swift`,
+    `rm -f ${scratch}/not-there.txt ${scratch}/tasklist_shot.png`,
+    `rm -f -- ${slashTmp}/winid.swift`,
+    `rm -f ${slashTmp}/./winid.swift 2>/dev/null`,
+  ])('runs %j', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+
+  it('leaves a temp write unasked too', () => {
+    expect(danger(`cat > ${missing}`)).toBeUndefined();
+    expect(danger(`echo hi > ${scratch}/winlist.swift`)).toBeUndefined();
+  });
+
+  it('combines a scratch file with a recoverable project file, asking about the project file only', () => {
+    const check = vi.fn(() => true);
+    const command = `rm -f ${scratch}/winlist.swift src/db.ts`;
+    expect(classifyCommand(command, project, { deleteRecoverable: check }).danger).toBeUndefined();
+    expect(check).toHaveBeenCalledWith([join(realpathSync(project), 'src', 'db.ts')]);
+    expect(classifyCommand(command, project, { deleteRecoverable: no }).danger).toBe(RM_REASON);
+    expect(danger(command)).toBe(RM_REASON);
+  });
+
+  it.each([
+    'rm -rf /tmp',
+    'rm -rf /tmp/',
+    'rm -rf /private/tmp',
+    `rm -rf ${temp}`,
+    `rm -rf ${scratch}/somedir`,
+    `rm -f ${scratch}/somedir/`,
+    `rm -f ${scratch}/winlist.swift/`,
+    `rm -f ${scratch}/.`,
+    'rm -f /tmp/*.swift',
+    'rm -f $X',
+    `rm -f "${scratch}/$NAME"`,
+    'rm -f /tmp/../etc/hosts',
+    `rm -f ${scratch}/../${scratch.split('/').pop()}/winlist.swift`,
+    // The folder it sits in leads out of every temp folder.
+    `rm -f ${scratch}/out/package.json`,
+    // A symlink is not a regular file, whatever it points to.
+    `rm -f ${scratch}/pkg`,
+    'rm -f ~/x',
+    `rm -f ${repo}/package.json`,
+    `sh -c 'rm -f ${scratch}/winlist.swift'`,
+    `echo ${scratch}/winlist.swift | xargs rm -f`,
+    `sudo rm -f ${scratch}/winlist.swift`,
+    `rm -f ${scratch}/winlist.swift; rm -rf ${scratch}/somedir`,
+  ])('still asks for %j', (command) => {
+    expect(danger(command)).toBeDefined();
+    expect(classifyCommand(command, project, { deleteRecoverable: yes }).danger).toBeDefined();
+  });
+
+  it('does not count a TMPDIR outside the temp folders as one', () => {
+    vi.stubEnv('TMPDIR', repo);
+    try {
+      expect(danger(`rm -f ${repo}/package.json`)).toBe(RM_REASON);
+      expect(danger(`rm -f ${repo}/no-such-file`)).toBe(RM_REASON);
+    } finally {
+      vi.stubEnv('TMPDIR', temp);
+    }
+  });
+
+  it('counts files in the project as project files, though the project is in a temp folder', () => {
+    expect(classifyCommand('rm -f src/db.ts', project, { deleteRecoverable: no }).danger).toBe(RM_REASON);
+    expect(danger(`rm -f ${project}/src/db.ts`)).toBe(RM_REASON);
   });
 });
