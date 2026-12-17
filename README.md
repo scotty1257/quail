@@ -859,7 +859,7 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
 - **Thinking where it helps.** The router thinks after your message and after failures, not when carrying on after a
   successful read. Some templates (gpt-oss) re-read the whole prompt when thinking switches; quail notices, remembers
   it per model and keeps thinking fixed for that model only (`quail doctor` lists them). A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
-  without thinking.
+  without thinking. The decode cap (`watchdog.maxTokens`, 8192) applies to local models only: a hosted model thinks as long as its provider allows.
 - **Bounded tool output.** Each tool result has a token cap; the rest is saved to a scratch file the model can read.
 
 The status line shows how much of the session came from the cache (⚡ 96%). Under each answer, in the terminal, quail web

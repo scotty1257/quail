@@ -1218,6 +1218,7 @@ export class Session {
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
     const limits = this.config.watchdog;
+    const cap = decodeCap(limits, this.model);
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
@@ -1238,7 +1239,7 @@ export class Session {
         // the same prompt tends to reproduce the same reply. The seed is a sampling option, not part of the prompt,
         // so the cached prefix is unaffected.
         seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
-        maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
+        maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
         extraToolNames: this.surface?.extras.map((t) => t.name),
         signal: watch.signal,
@@ -1268,9 +1269,9 @@ export class Session {
           reply = m;
           // A reply that hit the decode cap while writing tool calls: only its last call can be cut off (see
           // ToolRunner.cutOff). The cap is the number the model is told about, so it is only known when one is set.
-          const hitCap = ev.stats.metrics.doneReason === 'length' && limits.maxTokens > 0;
+          const hitCap = ev.stats.metrics.doneReason === 'length' && cap > 0;
           // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
-          cutOffAt = hitCap && m.tool_calls?.length && !ev.stats.recoveredCalls ? limits.maxTokens : undefined;
+          cutOffAt = hitCap && m.tool_calls?.length && !ev.stats.recoveredCalls ? cap : undefined;
           hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');
@@ -1324,7 +1325,7 @@ export class Session {
     const { tripped } = watch;
     if (tripped) {
       if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
-      return yield* this.afterTrip(tripped, state, limits);
+      return yield* this.afterTrip(tripped, state, limits.requestSec, cap);
     }
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
@@ -1369,15 +1370,18 @@ export class Session {
   private async *afterTrip(
     tripped: Trip,
     state: TurnState,
-    limits: Config['watchdog'],
+    stallSec: number,
+    cap: number,
   ): AsyncGenerator<AgentEvent, 'retry' | 'stop'> {
     state.partial = '';
     const what =
       tripped === 'timeout'
-        ? `stalled for ${limits.requestSec}s`
+        ? `stalled for ${stallSec}s`
         : tripped === 'loop'
           ? 'started repeating itself'
-          : `hit the ${limits.maxTokens}-token limit while thinking`;
+          : cap > 0
+            ? `hit the ${cap}-token limit while thinking`
+            : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
       yield {
         type: 'notice',
@@ -1835,6 +1839,15 @@ export class Session {
     saveRule(this.settings.key, rule);
     this.settings.rules.allow.push(rule);
   }
+}
+
+/**
+ * The decode cap for a turn step to `model`, 0 for none. watchdog.maxTokens guards the local model, where a runaway
+ * think costs minutes of the Mac's decode time. A hosted model reasons long on purpose and fast: the cap only cut
+ * its thinking short, so it goes without one and the provider's own output limit applies.
+ */
+export function decodeCap(limits: Config['watchdog'], model: string): number {
+  return isHosted(model) ? 0 : limits.maxTokens;
 }
 
 /** The history with old pictures pruned (pruneImages), or the same messages when none had to go. */

@@ -578,7 +578,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)
-# maxTokens = 8192         # decode cap per request (0 = off)
+# maxTokens = 8192         # decode cap per request to a local model (0 = off); hosted models have none
 
 [context]                      # num_ctx per model
 # default = 131072
