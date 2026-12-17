@@ -10,7 +10,8 @@ import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
  * has the focus as the card arrives. The approval is the human gate, so these hold the lead's rulings: the card never
  * takes the focus by itself, keys typed in the composer never answer, a card sends one answer (a double click, a
  * menu item and then a key), and Edit and the note open their forms without answering. Astryx's menu is a stand-in
- * that draws its trigger and, always, its items as buttons, so a test presses an item with a click.
+ * that draws its trigger and, always, its items as buttons in a `role="menu"` list, as if open, so a test presses an
+ * item with a click and presses keys on one.
  */
 
 vi.mock('@astryxdesign/core/DropdownMenu', async () => {
@@ -25,7 +26,7 @@ vi.mock('@astryxdesign/core/DropdownMenu', async () => {
         renderTrigger(trigger),
         createElement(
           'div',
-          { 'data-menu': '' },
+          { role: 'menu' },
           items.map((item, i) =>
             item.type === 'divider'
               ? createElement('hr', { key: i })
@@ -306,6 +307,21 @@ describe('the window’s keys', () => {
       expect(e.stopped).toBe(true);
       expect(p.answers).toEqual(['yes']);
     }
+  });
+
+  it('leave Escape in an open menu to the menu: it closes it and declines nothing; a second, on Run, declines once', async () => {
+    const p = await page(approval());
+    await p.focus(p.item(ALWAYS));
+    const inMenu = await p.key('Escape');
+    expect(inMenu.defaultPrevented).toBe(false);
+    expect(inMenu.stopped).toBe(false);
+    expect(p.answers).toEqual([]);
+    expect(p.actions()).toHaveLength(1);
+    // The menu closed, the focus goes back to its button: there Escape is the card's.
+    await p.focus(p.button(RUN));
+    await p.key('Escape');
+    await p.key('Escape');
+    expect(p.answers).toEqual(['no']);
   });
 
   it('leave the window’s keys alone once this card has sent its answer, until it is lost', async () => {

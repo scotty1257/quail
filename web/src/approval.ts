@@ -174,13 +174,13 @@ export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview'>
 }
 
 /**
- * Why quail asks even in auto mode, as one sentence. A reason is either a clause about the call (`it pipes a download
- * into a shell`) or a noun phrase (`an "ask" rule in your permissions`), and reads after "because" or "because of".
+ * Why quail asks even in auto mode, as one sentence in the terminal's words. Reasons have no common grammar (a verb
+ * phrase, an "it …" clause, a noun phrase), so the reason follows a colon as given, never rewritten; a full stop is
+ * added only when it doesn't already end a sentence.
  */
 export function reasonSentence(reason: string): string {
-  const said = reason.trim().replace(/\.$/, '');
-  const why = /^it\b/.test(said) ? said : `of ${said}`;
-  return `This needs your OK even in auto mode, because ${why}.`;
+  const said = reason.trim();
+  return `Needs your OK even in auto mode: ${said}${/[.!?]$/.test(said) ? '' : '.'}`;
 }
 
 /** A row in a split button's menu: an answer in words, or the line that sets Edit apart from the grants. */

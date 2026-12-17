@@ -380,24 +380,29 @@ describe('the approval card’s question', () => {
 });
 
 describe('the approval card’s reason', () => {
-  it('says why it asks even in auto mode, in one sentence, after a clause or a noun phrase', () => {
-    expect(reasonSentence('it pipes a download into a shell')).toBe(
-      'This needs your OK even in auto mode, because it pipes a download into a shell.',
+  it('says why it asks even in auto mode in the terminal’s words, the reason as given, whatever its grammar', () => {
+    // Reasons have no common grammar, so the card never rewrites one: it follows a colon, as the terminal shows it.
+    expect(reasonSentence("changes git's config, which can make git run programs (hooksPath, aliases)")).toBe(
+      "Needs your OK even in auto mode: changes git's config, which can make git run programs (hooksPath, aliases).",
+    );
+    expect(reasonSentence('it would run outside the sandbox')).toBe(
+      'Needs your OK even in auto mode: it would run outside the sandbox.',
     );
     expect(reasonSentence('an "ask" rule in your permissions')).toBe(
-      'This needs your OK even in auto mode, because of an "ask" rule in your permissions.',
+      'Needs your OK even in auto mode: an "ask" rule in your permissions.',
     );
-    // A reason that ends a sentence of its own gets no second full stop.
-    expect(reasonSentence('it would run outside the sandbox.')).toBe(
-      'This needs your OK even in auto mode, because it would run outside the sandbox.',
+    // A reason that ends a sentence of its own gets no second stop.
+    expect(reasonSentence('it changed again while you were deciding.')).toBe(
+      'Needs your OK even in auto mode: it changed again while you were deciding.',
+    );
+    expect(reasonSentence('is this the right folder?')).toBe(
+      'Needs your OK even in auto mode: is this the right folder?',
     );
   });
 
   it('shows the reason under the code block, with no glyph, only when there is one', () => {
     const html = card(approval({ reason: 'it reads a secret file' }));
-    expect(html).toContain(
-      '<p class="approval-reason">This needs your OK even in auto mode, because it reads a secret file.</p>',
-    );
+    expect(html).toContain('<p class="approval-reason">Needs your OK even in auto mode: it reads a secret file.</p>');
     expect(html.indexOf('SECRET-PREVIEW')).toBe(-1);
     expect(html.indexOf('approval-preview')).toBeLessThan(html.indexOf('approval-reason'));
     expect(card(approval())).not.toContain('approval-reason');
