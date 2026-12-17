@@ -2993,19 +2993,25 @@ button.row-title:disabled {
 
 /*
  * Where every step is a row (code and work), the rows share the tool row's grid, so the eye runs down one edge: a
- * slot for a disclosure's chevron (empty in a row that does not open), a gap, a slot as wide for the row's mark (a
- * tool's status, a thought's star, a plan step's tick), another gap, then the words. Each slot is
- * --spacing-4 and each gap --spacing-2, so the marks line up a chevron and a gap in and the words at --spacing-12.
- * Prose (the messages), the chevrons and a notice's mark (it has no chevron slot) sit on the column's edge.
+ * slot for the row's mark (a tool's status, a thought's star, a plan step's tick, a notice's warning) on the column's
+ * edge, where the messages start, a gap, then the words. The slot is --spacing-4 and the gap --spacing-2, so the words
+ * start at --spacing-6. A row that opens has its chevron at its far end, after the time; a tool row that does not
+ * open keeps an empty slot there, so the times of a group line up. With the chevron at the start, every row stood a
+ * chevron in from the chat.
  *
- * Astryx's own chevron is a step wider than the slot (its large text size), so it is narrowed to it; the margin
- * Astryx puts after it is --spacing-2, the grid's gap.
+ * Astryx's own chevron is a step wider than the slot (its large text size), so it is narrowed to it, and it stands
+ * the grid's gap off the cells before it.
  */
 .chevron-slot,
 .tool .astryx-collapsible-trigger > .astryx-icon,
 .thinking > .astryx-collapsible-trigger > .astryx-icon {
   flex: none;
   width: var(--spacing-4);
+}
+
+.tool .astryx-collapsible-trigger > .astryx-icon,
+.thinking > .astryx-collapsible-trigger > .astryx-icon {
+  margin-inline-start: var(--spacing-2);
 }
 
 /* A row's mark sits centred in a fixed box, so a spinner, a dot or a star of any width starts the words at one place. */
@@ -3026,11 +3032,12 @@ button.row-title:disabled {
 
 /*
  * The title is the star's mark slot (empty once the thought is done), then the words. While it streams, the words
- * shimmer from their grey to the primary text.
+ * shimmer from their grey to the primary text. A flex row, not inline: Astryx trims the trigger label's line to the cap
+ * height, and an inline title sits on that line's baseline with its words below the chevron.
  */
 .thinking-title {
   --quail-shimmer-bright: var(--color-text-primary);
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--spacing-2);
   color: var(--color-text-secondary);
@@ -3051,9 +3058,9 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-/* A thought row's text starts under its title's words, at the grid's --spacing-12. */
+/* A thought row's text starts under its title's words, at the grid's --spacing-6. */
 .thinking .thinking-text {
-  padding-inline-start: var(--spacing-12);
+  padding-inline-start: var(--spacing-6);
 }
 
 /*
@@ -3184,10 +3191,10 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, a
-   plain verb for what the call did, the label it acted on, what it reported and the time; the label and detail give
-   way first and end in an ellipsis. What it reported sits right after the label, so a result reads beside its call;
-   only the time is pushed to the far edge, where the times of a group line up. */
+/* Tool calls: a group is one column of rows. Every row has the status on the chat edge, a plain verb for what the
+   call did, the label it acted on, what it reported, the time, then a chevron-wide slot (the chevron, in a row that
+   opens); the label and detail give way first and end in an ellipsis. What it reported sits right after the label, so
+   a result reads beside its call; only the time is pushed to the far edge, where the times of a group line up. */
 .tools {
   display: flex;
   flex-direction: column;

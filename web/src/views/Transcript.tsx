@@ -561,13 +561,12 @@ const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' 
  */
 const STEP_MARK = { done: '✓', in_progress: '▸', pending: '○' } as const;
 
-/** The plan, each step on the tool rows' grid: an empty chevron slot, its mark, then its words. */
+/** The plan, each step on the tool rows' grid: its mark on the chat edge, then its words. */
 function PlanList({ row }: { row: PlanRow }): ReactNode {
   return (
     <ul className="plan" aria-label="Plan">
       {row.steps.map((step, i) => (
         <li key={i} className={`mark-line step step-${step.status}`}>
-          <span className="chevron-slot" aria-hidden="true" />
           <span className="mark-slot" aria-hidden="true">
             {STEP_MARK[step.status]}
           </span>
@@ -597,13 +596,16 @@ function LiveThinking({ text }: { text: string }): ReactNode {
   );
 }
 
-/** A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. */
+/**
+ * A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. Its
+ * chevron is at the row's end, as a tool row's is, so its star sits on the chat edge.
+ */
 function Thinking({ row }: { row: ThinkingRow }): ReactNode {
   return (
     <Collapsible
       key={String(row.streaming)}
       className="thinking"
-      chevronPosition="start"
+      chevronPosition="end"
       defaultIsOpen={row.streaming}
       trigger={
         <span className="thinking-title">
@@ -737,15 +739,15 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
 
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
- * ran 1 command") on the rows' grid after an empty mark slot, and their time together at the far edge. It is a
- * disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows with the asides
- * said between them, each drawn as an aside is (its row of buttons left off, see foldPiece).
+ * ran 1 command") on the rows' grid after an empty mark slot, their time together, then the chevron at the far edge.
+ * It is a disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows with the
+ * asides said between them, each drawn as an aside is (its row of buttons left off, see foldPiece).
  */
 function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }>; drawing: Drawing }): ReactNode {
   return (
     <div className="tool" data-kind="tool-run">
       <Collapsible
-        chevronPosition="start"
+        chevronPosition="end"
         defaultIsOpen={false}
         trigger={
           <span className="tool-row">
@@ -801,8 +803,9 @@ function ToolStatus({ state, frame }: { state: ToolCallRow['state']; frame: numb
 }
 
 /**
- * One tool call. A row with something more to show is a Collapsible whose trigger holds the cells; one without is
- * a plain row with the same cells and an empty slot the width of the chevron, so both line up. It leads with a plain
+ * One tool call, its mark on the chat edge where the messages start. A row with something more to show is a
+ * Collapsible whose trigger holds the cells and ends in the chevron; one without is a plain row with the same cells
+ * and an empty slot the width of the chevron at its end, so the times of both line up. It leads with a plain
  * verb, and the tool's own name is the row's tooltip and heads what it opens to. A tooltip reaches neither the
  * keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for a screen reader.
  * While it runs, its verb shimmers as the terminal's name does; only a running row listens to the page clock.
@@ -827,8 +830,8 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
     return (
       <div className={className} data-kind="tool">
         <div className="tool-row" title={call.name}>
-          <span className="chevron-slot" aria-hidden="true" />
           {cells}
+          <span className="chevron-slot" aria-hidden="true" />
         </div>
       </div>
     );
@@ -836,7 +839,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
   return (
     <div className={className} data-kind="tool">
       <Collapsible
-        chevronPosition="start"
+        chevronPosition="end"
         defaultIsOpen={false}
         trigger={
           <span className="tool-row" title={call.name}>

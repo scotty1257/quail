@@ -407,6 +407,8 @@ describe('a run of tool calls (code and work)', () => {
     );
     // Their time together, at the far edge where the rows' times are.
     expect(line(out)).toContain('<span class="tool-cell tool-time">4.2 s</span>');
+    // Its chevron follows the time, so its words start where a tool row's do.
+    expect(line(out)).toContain('data-chevron-position="end"');
     const opened = out.slice(out.indexOf('<div class="tool-run-calls">'));
     expect(count(opened, 'data-kind="tool"')).toBe(3);
     expect(count(out, 'data-kind="tool"')).toBe(3);
@@ -454,11 +456,14 @@ describe('a run of tool calls (code and work)', () => {
 });
 
 describe('tool rows, plan steps and thinking', () => {
-  it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
+  it('draws a short tool as a plain row: its status dot on the chat edge, its words, an empty chevron slot at the end', () => {
     const out = render([FIXTURES.tool]);
-    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row" title="read_file">/);
+    // The mark leads, so the row starts where the messages do; the slot at the end lines its time up with a row that opens.
+    expect(out).toMatch(
+      /<div class="tool tool-done" data-kind="tool"><div class="tool-row" title="read_file"><span class="mark-slot">/,
+    );
     expect(out).not.toContain('astryx-collapsible');
-    expect(out).toContain('<span class="chevron-slot" aria-hidden="true"></span>');
+    expect(out).toMatch(/<span class="chevron-slot" aria-hidden="true"><\/span><\/div><\/div>/);
     expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
     const running = render([tool({ state: 'running' })]);
     // Running is the terminal's braille spinner in the muted grey, still named for a screen reader.
@@ -538,6 +543,9 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="astryx-collapsible/);
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('chevron-slot');
+    // The chevron is at the row's end, so its mark sits on the chat edge as a plain row's does.
+    expect(out).toContain('data-chevron-position="end"');
+    expect(out).not.toContain('data-chevron-position="start"');
     expect(out).toContain('<pre class="tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
   });
 
@@ -554,9 +562,9 @@ describe('tool rows, plan steps and thinking', () => {
     ]);
     // A dot told the states apart by colour alone, and the current one only by a pulse that stops under Reduce Motion.
     expect(out).not.toContain('astryx-status-dot');
-    // Each step is on the rows' grid: an empty chevron slot, its mark, then its words.
+    // Each step is on the rows' grid: its mark on the chat edge, then its words.
     const step = (status: string, mark: string, word: string, text: string) =>
-      `<li class="mark-line step step-${status}"><span class="chevron-slot" aria-hidden="true"></span>` +
+      `<li class="mark-line step step-${status}">` +
       `<span class="mark-slot" aria-hidden="true">${mark}</span>` +
       `<span class="mark-line-text"><span class="sr-only">${word}: </span>${text}</span></li>`;
     expect(out).toContain(step('done', '✓', 'Done', 'a'));
@@ -574,6 +582,8 @@ describe('tool rows, plan steps and thinking', () => {
     expect(live).not.toContain('astryx-spinner');
     expect(live).toContain('aria-expanded="true"');
     expect(live).toContain('Weighing two fixes');
+    // Its chevron is at the row's end, so the star sits on the chat edge as a tool row's mark does.
+    expect(live).toContain('data-chevron-position="end"');
   });
 
   it('folds a finished thought to how long it took, with no star and no shimmer', () => {
