@@ -80,7 +80,10 @@ function requestChars(msgs: Message[], toolsJson: string): number {
  */
 export class RequestRecorder {
   private last?: SentRequest;
-  /** The last request was cancelled and never became part of the server's cache. */
+  /**
+   * The last request was cancelled and never became part of the server's cache, or stood apart from the conversation
+   * (recordStandalone): either way the next request can't extend it.
+   */
   private cancelled = false;
   /** Chat-template hash per model, looked up once (in the background) the first time a model is used. */
   private templateHashes = new Map<string, string | undefined>();
@@ -164,6 +167,18 @@ export class RequestRecorder {
     // Every real count teaches the estimator this model's characters per token.
     if (stats.metrics.promptTokens) calibrateTokens(c.model, requestChars(msgs, toolsJson), stats.metrics.promptTokens);
     return extended;
+  }
+
+  /**
+   * A finished request that is no part of the conversation (a digest of old tool output, a summary of dropped turns).
+   * It is not compared with the request before it, and the next one is not compared with it: neither extends the
+   * other, so a prefix break there would be noise. On a one-slot server it also evicts the conversation's cache, so
+   * the next request is rightly counted as read in full.
+   */
+  recordStandalone(msgs: Message[], stats: Stats) {
+    this.cancelled = true;
+    this.record(msgs, [], stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+    this.cancelled = true;
   }
 
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */

@@ -1,4 +1,4 @@
-import type { Message } from 'ollama';
+import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
 import { BackendError } from '../llm/backend';
 import { chatStream } from '../llm/client';
@@ -6,15 +6,26 @@ import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
 import { Watchdog } from './watchdog';
 
-/** What a continuation request needs from the session it continues. */
-export interface ContinuationSource {
+/** What a session's side request (a summary, a digest, a report) needs from it. */
+export interface RequestSource {
   config: Config;
   model: string;
-  prefix: FrozenPrefix;
-  history: readonly Message[];
   recorder: RequestRecorder;
   /** The stall limit the request runs under (seconds; ≤ 0 turns it off). */
   stallSec: number;
+}
+
+/** What a continuation request needs from the session it continues. */
+export interface ContinuationSource extends RequestSource {
+  prefix: FrozenPrefix;
+  history: readonly Message[];
+}
+
+/** How a side request is answered: JSON in `format`, at most `maxTokens` of it. */
+export interface JsonRequestOptions {
+  format: object;
+  maxTokens: number;
+  signal?: AbortSignal;
 }
 
 /**
@@ -28,26 +39,49 @@ export interface ContinuationSource {
 export async function continuation(
   s: ContinuationSource,
   instruction: string,
-  o: { format: object; maxTokens: number; signal?: AbortSignal },
+  o: JsonRequestOptions,
 ): Promise<string | undefined> {
   const reasoning = reasoningReplay(s.config, s.model);
   const req = buildRequest({ prefix: s.prefix, history: s.history, reasoning });
   req.messages.push({ role: 'user', content: instruction });
+  return jsonReply(s, { messages: req.messages, tools: req.tools, replayThinking: reasoning === 'preserve' }, o);
+}
+
+/**
+ * A request that stands on its own, answered as JSON in `format`: no system prompt, no tools, none of the
+ * conversation but what `messages` carry (digests of old tool output, a summary of turns about to be dropped). For
+ * when the conversation itself no longer fits. Same model, context size and keep-alive as the session's requests, so
+ * it never reloads the model. Undefined when it never finished, as for continuation().
+ */
+export async function standalone(
+  s: RequestSource,
+  messages: Message[],
+  o: JsonRequestOptions,
+): Promise<string | undefined> {
+  return jsonReply(s, { messages, replayThinking: false, standalone: true }, o);
+}
+
+async function jsonReply(
+  s: RequestSource,
+  req: { messages: Message[]; tools?: Tool[]; replayThinking: boolean; standalone?: boolean },
+  o: JsonRequestOptions,
+): Promise<string | undefined> {
+  const { messages, tools, replayThinking } = req;
   const watch = new Watchdog(s.stallSec, o.signal);
   const started = Date.now();
   let raw: string | undefined;
   try {
     for await (const ev of chatStream(s.config.host, {
       model: s.model,
-      messages: req.messages,
-      tools: req.tools,
+      messages,
+      tools,
       think: false,
       format: o.format,
       temperature: 0.2,
       maxTokens: o.maxTokens,
       numCtx: requestCtx(s.config, s.model),
       keepAlive: keepAlive(s.config, s.model),
-      replayThinking: reasoning === 'preserve',
+      replayThinking,
       signal: watch.signal,
     })) {
       if (ev.type !== 'done') {
@@ -55,15 +89,8 @@ export async function continuation(
         continue;
       }
       raw = ev.stats.metrics.doneReason === 'length' ? undefined : ev.message.content;
-      s.recorder.record(
-        req.messages,
-        req.tools ?? [],
-        ev.stats,
-        { role: 'assistant', content: '' },
-        new Map(),
-        -1,
-        false,
-      );
+      if (req.standalone) s.recorder.recordStandalone(messages, ev.stats);
+      else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }
   } catch (e) {
     // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.

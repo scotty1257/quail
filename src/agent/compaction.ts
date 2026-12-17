@@ -3,7 +3,7 @@ import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { estimateTokens } from '../llm/tokens';
 import { isHarnessMessage } from './kind';
-import type { ReasoningReplay } from './request';
+import { type ReasoningReplay, unwrapCall } from './request';
 
 /**
  * Pinned facts: what has to survive every compaction word for word. The model writes them as JSON (constrained by
@@ -131,6 +131,49 @@ export function renderPinned(p: PinnedFacts): string {
     .join('\n');
 }
 
+/** A message's text cut to `max` characters, head and tail. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.ceil((max * 2) / 3);
+  return `${text.slice(0, head)}\n[… ${text.length - max} characters left out …]\n${text.slice(-(max - head))}`;
+}
+
+/**
+ * Turns about to be dropped, as plain text for a standalone summary request: who said what, the calls made and their
+ * output cut short (an output's gist is what matters once its turn is gone), the whole cut to about `maxTokens`.
+ * The summary the first message carries is left out: the instruction passes the pinned facts on as they are.
+ */
+export function renderTurns(messages: readonly Message[], maxTokens: number, tokens: (t: string) => number): string {
+  const lines = messages.flatMap((m) => {
+    if (m.role === 'tool') return [`Output of ${m.tool_name ?? 'the tool'}:\n${clip(m.content, 1500)}`];
+    if (m.role === 'assistant') {
+      const calls = (m.tool_calls ?? []).map((c) => {
+        const u = unwrapCall(c.function.name, c.function.arguments);
+        return `Assistant called ${u.name} ${clip(JSON.stringify(u.args ?? {}), 300)}`;
+      });
+      return [...(m.content.trim() ? [`Assistant: ${clip(m.content.trim(), 4000)}`] : []), ...calls];
+    }
+    const text = m.content.replace(LEADING_SUMMARY, '').trim();
+    if (!text) return [];
+    return [`${m.role === 'user' ? (isHarnessMessage(m) ? 'quail' : 'User') : 'System'}: ${clip(text, 4000)}`];
+  });
+  return fitText(lines.join('\n\n'), maxTokens, tokens);
+}
+
+/**
+ * A standalone request to fold turns that are about to be dropped into the pinned facts: the conversation no longer
+ * fits, so the summary that would be a continuation can't be one. The same instruction as a continuation's
+ * (compactionPrompt), after the turns themselves, so the model reads the instruction last.
+ */
+export function droppedTurnsRequest(turns: string, previous: PinnedFacts): Message[] {
+  return [
+    {
+      role: 'user',
+      content: `<earlier_turns>\n${turns}\n</earlier_turns>\n\n${compactionPrompt(previous)}`,
+    },
+  ];
+}
+
 /**
  * How a compaction ended: the history was summarized, there was too little history to summarize, or the summary
  * request stalled or was cut off (the conversation is left as it was).
@@ -194,29 +237,240 @@ export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Me
 
 /** The note that replaces a tool result whose output was dropped; it tells the model how to get it back. */
 function removedNote(m: Message, why: string): string {
-  return `[output removed ${why} (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`;
+  return `${REMOVED_MARK} ${why} (${lineCount(m.content)} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`;
+}
+
+const REMOVED_MARK = '[output removed';
+const DIGEST_MARK = '[earlier output of ';
+const lineCount = (text: string) => text.split('\n').length;
+
+/**
+ * Whether a tool result was already compacted (a digest or a removal note). Both are checked by their marker, not by
+ * size: a digest is capped well under the size tests, but a model that writes long ones must not get them digested
+ * again, which would lose the original line count and pile one header on another.
+ */
+export function isCompacted(content: string): boolean {
+  return content.startsWith(REMOVED_MARK) || content.startsWith(DIGEST_MARK);
 }
 
 /** Indexes of the tool results in `messages`, oldest first. */
 const toolResultsAt = (messages: readonly Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
 
 /**
+ * The tool results to compact: from index `from` on, all but the newest `keep` of them, skipping ones already
+ * compacted and ones `big` says are too small to be worth it. The selection dropOldToolOutput and keptTurns make,
+ * so a digest replaces exactly what would otherwise be removed.
+ */
+export function oldToolOutput(
+  messages: readonly Message[],
+  o: { from?: number; keep: number; big: (m: Message) => boolean },
+): number[] {
+  const results = toolResultsAt(messages).filter((i) => i >= (o.from ?? 0));
+  return results
+    .slice(0, Math.max(0, results.length - o.keep))
+    .filter((i) => !isCompacted(messages[i].content) && o.big(messages[i]));
+}
+
+/**
  * Tool output older than the last `keep` results, replaced with a one-line note (results under 200 tokens and ones
- * already removed stay). Returns the new history and the tokens freed.
+ * already compacted stay). Returns the new history and the tokens freed. The fallback when no digest came back.
  */
 export function dropOldToolOutput(
   messages: readonly Message[],
   keep: number,
   tokens: (text: string) => number,
 ): { messages: Message[]; freed: number } {
-  const keepSet = new Set(toolResultsAt(messages).slice(-keep));
+  const at = oldToolOutput(messages, { keep, big: (m) => tokens(m.content) >= 200 });
+  return withDigests(messages, at, new Map(), 'to free context', tokens);
+}
+
+/**
+ * The longest digest kept, in characters. Well under both size tests (dropOldToolOutput's 200 tokens, keptTurns'
+ * 300), so a digested result stays as it is at the next trim or compaction even without its marker.
+ */
+export const DIGEST_MAX_CHARS = 800;
+
+/** The text that replaces a tool result with its digest: what it was, how to get it back, then the digest. */
+export function digestedNote(m: Message, digest: string): string {
+  const tool = m.tool_name ?? 'the tool';
+  return `${DIGEST_MARK}${tool}, compacted from ${lineCount(m.content)} lines — call ${tool} again for the full text]\n${digest}`;
+}
+
+/** One tool result to digest: its index in the history (also its id in the request), the call that made it, its text. */
+export interface DigestItem {
+  id: number;
+  tool: string;
+  /** The call's arguments as JSON, cut short when long. */
+  args: string;
+  content: string;
+}
+
+/**
+ * The call that produced the tool result at `index`: results follow their assistant message in the order of its
+ * tool_calls, so the result's place among them names the call.
+ */
+function callFor(messages: readonly Message[], index: number): { name: string; args: unknown } | undefined {
+  let nth = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'tool') nth++;
+    else if (m.role === 'assistant') {
+      const call = m.tool_calls?.[nth];
+      return call ? unwrapCall(call.function.name, call.function.arguments) : undefined;
+    } else return undefined;
+  }
+  return undefined;
+}
+
+/** The results at `indexes`, each with the tool name and arguments of the call that made it. */
+export function digestItems(messages: readonly Message[], indexes: readonly number[]): DigestItem[] {
+  return indexes.map((i) => {
+    const m = messages[i];
+    const call = callFor(messages, i);
+    const args = call ? JSON.stringify(call.args ?? {}) : '';
+    return {
+      id: i,
+      tool: m.tool_name ?? call?.name ?? 'tool',
+      args: args.length > 300 ? `${args.slice(0, 300)}…` : args,
+      content: m.content,
+    };
+  });
+}
+
+/**
+ * `text` cut to about `maxTokens` by keeping its head and tail with a note of what was left out between them: the
+ * start of an output names what it is, and the end often holds the result or the error.
+ */
+export function fitText(text: string, maxTokens: number, tokens: (t: string) => number): string {
+  const t = tokens(text);
+  if (t <= maxTokens) return text;
+  const keep = Math.max(0, Math.floor(((text.length * maxTokens) / t) * 0.9));
+  const head = Math.ceil((keep * 2) / 3);
+  const tail = keep - head;
+  return `${text.slice(0, head)}\n[… ${text.length - keep} characters left out …]\n${tail ? text.slice(-tail) : ''}`;
+}
+
+/**
+ * Items grouped into requests of at most `maxTokens` of output each (an item over it alone is cut to fit, head and
+ * tail), and at most `perBatch` items, so the reply's digests fit the decode cap too.
+ */
+export function digestBatches(
+  items: readonly DigestItem[],
+  maxTokens: number,
+  tokens: (t: string) => number,
+  perBatch = 6,
+): DigestItem[][] {
+  const batches: DigestItem[][] = [];
+  let batch: DigestItem[] = [];
+  let used = 0;
+  for (const item of items) {
+    const fitted = { ...item, content: fitText(item.content, maxTokens, tokens) };
+    const size = tokens(fitted.content);
+    if (batch.length && (used + size > maxTokens || batch.length >= perBatch)) {
+      batches.push(batch);
+      batch = [];
+      used = 0;
+    }
+    batch.push(fitted);
+    used += size;
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
+export const DIGEST_SCHEMA = {
+  type: 'object',
+  properties: {
+    digests: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, digest: { type: 'string' } },
+        required: ['id', 'digest'],
+      },
+    },
+  },
+  required: ['digests'],
+};
+
+/**
+ * A standalone request for the digests of `items`: not a continuation of the conversation, because a digest is asked
+ * for when the conversation no longer fits. Each output carries the call that made it, so the digest can say what
+ * was read or run.
+ */
+export function digestRequest(items: readonly DigestItem[]): Message[] {
+  const system = [
+    'You compact old tool output from a coding session so the session can go on with less context.',
+    `For each output, write a digest of at most ${Math.floor(DIGEST_MAX_CHARS * 0.75)} characters that keeps what is needed to continue the work:`,
+    '- key facts, numbers, names, file paths and line numbers',
+    '- errors and failures, word for word when short',
+    '- what the output shows or rules out',
+    'Leave out everything else. Plain text, no preamble, no Markdown headings.',
+    'Answer as JSON: {"digests":[{"id":<the output id>,"digest":"..."}]}, one entry for each output.',
+  ].join('\n');
+  const outputs = items
+    .map(
+      (it) =>
+        `<output id="${it.id}" tool="${it.tool}"${it.args ? ` call=${JSON.stringify(it.args)}` : ''}>\n${it.content}\n</output>`,
+    )
+    .join('\n\n');
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: `${outputs}\n\nWrite the digests for the outputs above as JSON.` },
+  ];
+}
+
+/**
+ * The digests in the model's reply, by id, for the ids that were asked for. Tolerates code fences and stray text;
+ * a missing, empty or unknown entry is left out (its output falls back to the removal note). Long digests are cut to
+ * DIGEST_MAX_CHARS.
+ */
+export function parseDigests(raw: string, ids: ReadonlySet<number>): Map<number, string> {
+  const out = new Map<number, string>();
+  const text = raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return out;
+  let j: unknown;
+  try {
+    j = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return out;
+  }
+  const list = (j as { digests?: unknown })?.digests;
+  if (!Array.isArray(list)) return out;
+  for (const entry of list) {
+    const e = entry as { id?: unknown; digest?: unknown };
+    const id = typeof e?.id === 'string' ? Number(e.id) : e?.id;
+    if (typeof id !== 'number' || !ids.has(id) || typeof e.digest !== 'string') continue;
+    const digest = e.digest.trim();
+    if (!digest) continue;
+    out.set(id, digest.length > DIGEST_MAX_CHARS ? `${digest.slice(0, DIGEST_MAX_CHARS - 1)}…` : digest);
+  }
+  return out;
+}
+
+/**
+ * The history with each result at `indexes` replaced: by its digest when `digests` has one and it is smaller than the
+ * output (a digest that isn't would free nothing), otherwise by the removal note (`why` says when it was removed).
+ * Returns the tokens freed too.
+ */
+export function withDigests(
+  messages: readonly Message[],
+  indexes: readonly number[],
+  digests: ReadonlyMap<number, string>,
+  why: string,
+  tokens: (text: string) => number,
+): { messages: Message[]; freed: number } {
+  const at = new Set(indexes);
   let freed = 0;
   const out = messages.map((m, i) => {
-    if (m.role !== 'tool' || keepSet.has(i) || m.content.startsWith('[output removed')) return m;
-    const t = tokens(m.content);
-    if (t < 200) return m;
-    freed += t;
-    return { ...m, content: removedNote(m, 'to free context') };
+    if (!at.has(i)) return m;
+    const digest = digests.get(i);
+    const digested = digest && digestedNote(m, digest);
+    const content = digested && tokens(digested) < tokens(m.content) ? digested : removedNote(m, why);
+    freed += Math.max(0, tokens(m.content) - tokens(content));
+    return { ...m, content };
   });
   return { messages: out, freed };
 }
@@ -263,7 +517,7 @@ export function withSummary(summary: string, content: string): string {
 export function keptTurns(tail: readonly Message[], summary: string, tokensOf: (m: Message) => number): Message[] {
   const keepTools = new Set(toolResultsAt(tail).slice(-3));
   const trimmed = tail.map((m, i) =>
-    m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300
+    m.role === 'tool' && !keepTools.has(i) && !isCompacted(m.content) && tokensOf(m) > 300
       ? { ...m, content: removedNote(m, 'during compaction') }
       : m,
   );

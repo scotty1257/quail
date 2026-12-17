@@ -259,10 +259,10 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
     expectLoads(s);
     fake().script = [call('read_file', { path: 'a.txt' }), { content: 'third done' }];
     await run(s, 'third');
-    s.trimToolOutput(0);
+    await s.trimToolOutput(0);
     s.save();
     expectLoads(s);
-    s.dropOldTurns();
+    await s.dropOldTurns();
     s.save();
     expectLoads(s);
   });

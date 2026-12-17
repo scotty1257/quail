@@ -3,10 +3,22 @@ import { describe, expect, it } from 'vitest';
 import {
   compactionNeed,
   compactionPoint,
+  DIGEST_MAX_CHARS,
+  digestBatches,
+  digestedNote,
+  digestItems,
+  digestRequest,
   dropOldToolOutput,
+  droppedTurnsRequest,
+  fitText,
+  isCompacted,
   keepFrom,
   keptTurns,
   mergePinned,
+  oldToolOutput,
+  parseDigests,
+  renderTurns,
+  withDigests,
   withSummary,
 } from '../src/agent/compaction';
 import { DEFAULTS } from '../src/config';
@@ -85,10 +97,10 @@ describe('dropOldToolOutput', () => {
     const big = 'x\n'.repeat(150);
     const msgs = [user('go'), tool(big), tool('small'), tool(big)];
     const { messages, freed } = dropOldToolOutput(msgs, 1, (t) => t.length);
-    expect(freed).toBe(big.length);
-    expect(messages[1].content).toBe(
-      '[output removed to free context (151 lines) — call read_file again if you still need it]',
-    );
+    const note = '[output removed to free context (151 lines) — call read_file again if you still need it]';
+    expect(messages[1].content).toBe(note);
+    // What went, less the note that took its place.
+    expect(freed).toBe(big.length - note.length);
     expect(messages[2].content).toBe('small');
     expect(messages[3].content).toBe(big);
   });
@@ -97,6 +109,161 @@ describe('dropOldToolOutput', () => {
     const note = `[output removed to free context (1 lines)${'.'.repeat(300)}`;
     const { freed } = dropOldToolOutput([tool(note), tool('last')], 1, (t) => t.length);
     expect(freed).toBe(0);
+  });
+});
+
+describe('digests of old tool output', () => {
+  const big = 'x\n'.repeat(150);
+  const call = (name: string, args: Record<string, unknown>[]): Message => ({
+    role: 'assistant',
+    content: '',
+    tool_calls: args.map((a) => ({ function: { name, arguments: a } })),
+  });
+
+  it('picks the results dropOldToolOutput and keptTurns would remove, skipping ones already compacted', () => {
+    const digested = digestedNote(tool(big), 'short');
+    const msgs = [
+      user('go'),
+      tool(big),
+      tool('small'),
+      tool(digested),
+      tool(`[output removed${'.'.repeat(400)}`),
+      tool(big),
+    ];
+    expect(oldToolOutput(msgs, { keep: 1, big: (m) => m.content.length >= 200 })).toEqual([1]);
+    expect(oldToolOutput(msgs, { from: 2, keep: 1, big: () => true })).toEqual([2]);
+    expect(isCompacted(digested)).toBe(true);
+    expect(isCompacted(big)).toBe(false);
+  });
+
+  it('names each result with the call that made it, in the order of the calls', () => {
+    const msgs = [
+      user('go'),
+      call('read_file', [{ path: 'a.ts' }, { path: 'b.ts' }]),
+      tool('A', 'read_file'),
+      tool('B', 'read_file'),
+      call('call_tool', [{ name: 'grep', arguments: { pattern: 'x' } }]),
+      tool('G', 'grep'),
+    ];
+    expect(digestItems(msgs, [3, 5])).toEqual([
+      { id: 3, tool: 'read_file', args: '{"path":"b.ts"}', content: 'B' },
+      { id: 5, tool: 'grep', args: '{"pattern":"x"}', content: 'G' },
+    ]);
+  });
+
+  it('builds a standalone request: the instruction, then each output with its call', () => {
+    const [system, outputs] = digestRequest([
+      { id: 7, tool: 'run_command', args: '{"command":"npm test"}', content: 'FAIL a.test.ts' },
+    ]);
+    expect(system.role).toBe('system');
+    expect(system.content).toMatch(/errors and failures/);
+    expect(system.content).toMatch(/"digests"/);
+    expect(outputs.content).toContain(
+      '<output id="7" tool="run_command" call="{\\"command\\":\\"npm test\\"}">\nFAIL a.test.ts\n</output>',
+    );
+  });
+
+  it('cuts one huge output to fit, keeping its head and tail', () => {
+    const text = `HEAD${'m'.repeat(10_000)}TAIL`;
+    const cut = fitText(text, 1000, (t) => t.length);
+    expect(cut.length).toBeLessThanOrEqual(1000);
+    expect(cut.startsWith('HEAD')).toBe(true);
+    expect(cut.endsWith('TAIL')).toBe(true);
+    expect(cut).toMatch(/characters left out/);
+    expect(fitText('short', 1000, (t) => t.length)).toBe('short');
+  });
+
+  it('batches outputs so each request fits, cutting the one too big for any', () => {
+    const item = (id: number, n: number) => ({ id, tool: 't', args: '', content: 'z'.repeat(n) });
+    const batches = digestBatches([item(1, 400), item(2, 400), item(3, 5000), item(4, 100)], 1000, (t) => t.length);
+    expect(batches.map((b) => b.map((i) => i.id))).toEqual([[1, 2], [3], [4]]);
+    expect(batches[1][0].content.length).toBeLessThanOrEqual(1000);
+    const many = Array.from({ length: 8 }, (_, i) => item(i, 1));
+    expect(digestBatches(many, 1000, (t) => t.length, 6).map((b) => b.length)).toEqual([6, 2]);
+  });
+
+  it('reads the digests by id, tolerating fences, string ids and junk, and caps their length', () => {
+    const raw =
+      '```json\n{"digests":[{"id":3,"digest":" read a.ts: 40 lines "},{"id":"5","digest":"grep: 2 hits"},{"id":9,"digest":"stray"},{"id":6,"digest":""},{"id":6,"digest":"' +
+      'w'.repeat(2000) +
+      '"}]}\n```';
+    const d = parseDigests(raw, new Set([3, 5, 6]));
+    expect(d.get(3)).toBe('read a.ts: 40 lines');
+    expect(d.get(5)).toBe('grep: 2 hits');
+    expect(d.has(9)).toBe(false);
+    expect(d.get(6)!.length).toBe(DIGEST_MAX_CHARS);
+    expect(parseDigests('no json here', new Set([3])).size).toBe(0);
+    expect(parseDigests('{"digests": "nope"}', new Set([3])).size).toBe(0);
+  });
+
+  it('replaces each result with its digest, or the removal note when it has none', () => {
+    const msgs = [user('go'), tool(big), tool(big, 'grep'), tool('last')];
+    const { messages, freed } = withDigests(
+      msgs,
+      [1, 2],
+      new Map([[1, 'a.ts has 150 x lines']]),
+      'to free context',
+      (t) => t.length,
+    );
+    expect(messages[1].content).toBe(
+      '[earlier output of read_file, compacted from 151 lines — call read_file again for the full text]\na.ts has 150 x lines',
+    );
+    expect(messages[2].content).toMatch(/^\[output removed to free context \(151 lines\) — call grep again/);
+    expect(messages[3]).toBe(msgs[3]);
+    expect(freed).toBe(2 * big.length - messages[1].content.length - messages[2].content.length);
+  });
+
+  it('removes an output whose digest would be no smaller than the output itself', () => {
+    const output = 'y'.repeat(150);
+    const { messages } = withDigests(
+      [tool(output)],
+      [0],
+      new Map([[0, 'z'.repeat(150)]]),
+      'to free context',
+      (t) => t.length,
+    );
+    expect(messages[0].content).toMatch(/^\[output removed to free context/);
+  });
+
+  it('leaves a digest alone at the next compaction, whatever its size', () => {
+    const digest = digestedNote(tool(big), 'd'.repeat(DIGEST_MAX_CHARS));
+    const tail = [user('task'), tool(digest), tool('a'), tool('b'), tool('c')];
+    expect(keptTurns(tail, 'new', () => 10_000)[1].content).toBe(digest);
+    expect(dropOldToolOutput([tool(digest), tool('last')], 1, () => 10_000).freed).toBe(0);
+  });
+});
+
+describe('a summary of turns about to be dropped', () => {
+  const none = { task: '', constraints: [], decisions: [], files: [], progress: '' };
+  it('renders the turns as plain text, without the summary already pinned, and cuts long output', () => {
+    const turns = renderTurns(
+      [
+        user(withSummary('Task: old', 'fix the parser')),
+        {
+          role: 'assistant',
+          content: 'Reading it.',
+          tool_calls: [{ function: { name: 'read_file', arguments: { path: 'parser.ts' } } }],
+        },
+        tool(`${'p'.repeat(3000)}END`),
+        { role: 'user', kind: 'harness', content: 'The checks failed.' } as Message,
+        reply('Fixed.'),
+      ],
+      100_000,
+      (t) => t.length,
+    );
+    expect(turns).not.toMatch(/conversation_summary|Task: old/);
+    expect(turns).toMatch(
+      /^User: fix the parser\n\nAssistant: Reading it\.\n\nAssistant called read_file \{"path":"parser\.ts"\}\n\nOutput of read_file:\np+/,
+    );
+    expect(turns).toMatch(/characters left out[\s\S]*END\n\nquail: The checks failed\.\n\nAssistant: Fixed\.$/);
+    expect(renderTurns([user('x'.repeat(5000))], 500, (t) => t.length).length).toBeLessThanOrEqual(500);
+  });
+
+  it('asks for pinned facts after the turns, carrying the facts already pinned', () => {
+    const [m] = droppedTurnsRequest('User: hi', { ...none, task: 'ship it' });
+    expect(m.role).toBe('user');
+    expect(m.content).toMatch(/^<earlier_turns>\nUser: hi\n<\/earlier_turns>\n\n\[compaction\]/);
+    expect(m.content).toMatch(/Already pinned[\s\S]*ship it/);
   });
 });
 

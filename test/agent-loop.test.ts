@@ -8,6 +8,7 @@ import { Conversation } from '../src/agent/conversation';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama, renderFake } from './fake-ollama';
+import { digestReply, isDigestRequest, isDroppedTurnsRequest } from './side-requests';
 
 const fake = new FakeOllama();
 
@@ -65,8 +66,9 @@ const ends = (evs: AgentEvent[], name: string) =>
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
 /** Resolves with `value` after `ms`: raced against a request that should have been cancelled by then. */
 const later = <T>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
-/** A compaction request: the only kind that asks for structured output. */
-const isSummary = (r: { format?: unknown }) => !!r.format;
+/** A compaction summary: a request for structured output that is not a digest of old tool output. */
+const isSummary = (r: Parameters<typeof isDigestRequest>[0] & { format?: unknown }) =>
+  !!r.format && !isDigestRequest(r);
 
 describe('repeated-call guard', () => {
   // A project with a "test suite" that prints a.txt: an exec command, like `npm test`.
@@ -305,6 +307,8 @@ describe('compaction past the window', () => {
       summary: 'Task: plan the trip. Decisions: train, not plane.',
     });
     s.lastPromptTokens = 8000;
+    // The summary of the dropped turns fails, so they go as they are.
+    fake.responder = (r) => (isDroppedTurnsRequest(r) ? { error: { status: 500, message: 'no' } } : undefined);
     fake.script = [{ content: 'sure' }];
     const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
     const sent = fake.requests.at(-1)!;
@@ -352,11 +356,15 @@ describe('compaction past the window', () => {
     });
     // Measured on gpt-oss:20b at num_ctx 32768: 32K-token prompts got summary requests cut off at exactly 32768.
     s.lastPromptTokens = 8000; // past num_ctx minus the reply's room (8192 − 2048)
+    fake.responder = (r) => (isDigestRequest(r) ? digestReply(r) : undefined);
     fake.script = [{ content: 'done' }];
     const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
     expect(fake.requests.some(isSummary)).toBe(false);
     expect(evs.some((e) => e.type === 'compacting')).toBe(false);
-    expect(notices(evs)).toContain('Context nearly full — dropped older tool output');
+    expect(notices(evs)).toContain('Context nearly full — compacted older tool output');
+    expect(fake.requests.filter(isDigestRequest)).toHaveLength(1);
+    expect(s.conversation.view.messages[2].content).toMatch(/^\[earlier output of read_file, compacted from 400 lines/);
+    expect(s.conversation.view.messages[4].content).toBe(big);
     // A notice nobody marked stays a warning.
     const dropped = evs.find((e) => e.type === 'notice' && e.text.startsWith('Context nearly full'));
     expect(dropped).not.toHaveProperty('tone');

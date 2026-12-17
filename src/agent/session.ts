@@ -51,15 +51,23 @@ import {
   type CompactOutcome,
   compactionNeed,
   compactionPrompt,
-  dropOldToolOutput,
+  DIGEST_SCHEMA,
+  digestBatches,
+  digestItems,
+  digestRequest,
+  droppedTurnsRequest,
   keepFrom,
   mergePinned,
   messageTokens,
+  oldToolOutput,
   PINNED_SCHEMA,
   type PinnedFacts,
+  parseDigests,
   parsePinned,
+  renderTurns,
+  withDigests,
 } from './compaction';
-import { continuation } from './continuation';
+import { continuation, standalone } from './continuation';
 import { Conversation, danglingResults, type Memo } from './conversation';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
@@ -167,6 +175,9 @@ type MessageOptions = TurnOptions & {
 export interface PromptHook {
   outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
 }
+
+/** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
+export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
 
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
@@ -529,6 +540,14 @@ export class Session {
     return need;
   }
 
+  /** What to tell the user when old turns were dropped to make room: folded into the summary, or lost. */
+  private droppedTurnsNotice(d: { turns: number; summarised: boolean }): string {
+    const turns = `${d.turns} oldest turn${d.turns === 1 ? '' : 's'}`;
+    if (d.summarised) return `Context full — summarised the ${turns} into the conversation summary.`;
+    const kept = this.conversation.view.summary ? ', keeping the summary of what came before' : '';
+    return `Context full — dropped the ${turns}${kept}. /compact summarises instead.`;
+  }
+
   /** What to tell the user when the context is full and there is no old tool output left to drop. */
   private fullContextNotice(): string {
     return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. Run /compact, or raise [context] for ${this.model}.`;
@@ -547,14 +566,17 @@ export class Session {
   }
 
   /**
-   * When the history is past the window and there is no tool output left to drop (a long chat), drop whole old turns
-   * so the next request fits: otherwise Ollama truncates it silently, and can cut the system prompt (#16). The pinned
-   * summary, if any, rides on the first kept message. One cache break, no model call. Returns the owner's messages
-   * dropped, at least 1 when anything went (0 when only the latest turn is left, which is always kept).
+   * When the history is past the window and there is no tool output left to compact (a long chat), drop whole old
+   * turns so the next request fits: otherwise Ollama truncates it silently, and can cut the system prompt (#16). The
+   * turns are first folded into the pinned facts by a standalone summary request (the conversation itself no longer
+   * fits, so a continuation can't be one); if that fails they are dropped as they are and any earlier summary rides on
+   * the first kept message. One cache break. `turns` counts the owner's messages dropped, at least 1 when anything
+   * went (0 when only the latest turn is left, which is always kept, or the conversation changed meanwhile).
    */
-  dropOldTurns(): number {
-    const { messages, generation, numbering } = this.conversation.view;
-    if (!messages.some((m) => m.role === 'user')) return 0;
+  async dropOldTurns(signal?: AbortSignal): Promise<{ turns: number; summarised: boolean }> {
+    const none = { turns: 0, summarised: false };
+    const { messages, generation, numbering, pinned: previous } = this.conversation.view;
+    if (!messages.some((m) => m.role === 'user')) return none;
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     const allowance = Math.max(
       512,
@@ -563,34 +585,118 @@ export class Session {
         1500,
     );
     const cut = keepFrom(messages, allowance, tokensOf);
-    if (cut <= 0) return 0;
-    // Without pinned facts: the turns are dropped, and any earlier summary rides on the first kept message.
-    const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, tokensOf });
-    if (!applied.ok) return 0;
+    if (cut <= 0) return none;
+    const facts = await this.summariseTurns(messages.slice(0, cut), previous, signal);
+    const pinned = facts && mergePinned(previous, facts);
+    // Without pinned facts the turns are dropped, and any earlier summary rides on the first kept message.
+    const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, pinned, tokensOf });
+    if (!applied.ok) return none;
     // The owner's messages that went, counted as message numbers count them: a `!` run or a check is not a turn.
     const turns = applied.view.numbering.turns - numbering.turns;
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
     this.lastPromptTokens = prefix + applied.view.messages.reduce((a, m) => a + tokensOf(m), 0);
-    return Math.max(1, turns);
+    return { turns: Math.max(1, turns), summarised: !!pinned };
   }
 
-  /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
-  trimToolOutput(keep = 1): number {
+  /**
+   * Pinned facts for turns about to be dropped, from a standalone request that carries only those turns (cut to
+   * fit half the budget) and the compaction instruction. Undefined when it failed, stalled or wrote no JSON: the
+   * turns are then dropped without a summary, which never ends the turn. An abort still stops it.
+   */
+  private async summariseTurns(
+    gone: readonly Message[],
+    previous: PinnedFacts,
+    signal?: AbortSignal,
+  ): Promise<PinnedFacts | undefined> {
     const tokens = (t: string) => estimateTokens(t, { model: this.model });
-    const { messages, freed } = dropOldToolOutput(this.conversation.view.messages, keep, tokens);
-    if (!freed) return 0;
-    this.conversation.apply({ kind: 'rewrite', map: () => messages });
+    const turns = renderTurns(gone, Math.floor(this.contextBudget * 0.5), tokens);
+    const raw = await this.standaloneJson(droppedTurnsRequest(turns, previous), {
+      format: PINNED_SCHEMA,
+      maxTokens: 2048,
+      signal,
+    });
+    return raw === undefined ? undefined : parsePinned(raw);
+  }
+
+  /**
+   * Replace tool output older than the last `keep` results (and at least 200 tokens) with a model-written digest:
+   * the facts it holds stay in context at a fraction of the size. An output whose digest did not come back gets the
+   * one-line removal note instead. Returns tokens freed (0 when there was nothing to compact, or the conversation
+   * changed while the digests were written, which leaves it as it is).
+   */
+  async trimToolOutput(keep = 1, signal?: AbortSignal): Promise<number> {
+    const asked = this.conversation.view;
+    const tokens = (t: string) => estimateTokens(t, { model: this.model });
+    const at = oldToolOutput(asked.messages, { keep, big: (m) => tokens(m.content) >= 200 });
+    if (!at.length) return 0;
+    const digests = await this.digestOutputs(asked.messages, at, signal);
+    const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', tokens);
+    const applied = this.conversation.apply({ kind: 'rewrite', basis: asked.generation, map: () => messages });
+    if (!applied.ok) return 0;
     this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
     return freed;
+  }
+
+  /**
+   * Digests of the tool results at `indexes`, by index, from standalone requests on this session's own model (it is
+   * loaded; the fast model may swap models on local hardware). Batched so each request fits in under half the
+   * budget. The first batch that fails, stalls or is cut off ends the run: the server that failed it would likely
+   * fail the rest, and each costs up to the stall limit. Its outputs and the rest get no digest. An abort throws.
+   */
+  private async digestOutputs(
+    messages: readonly Message[],
+    indexes: readonly number[],
+    signal?: AbortSignal,
+  ): Promise<Map<number, string>> {
+    const tokens = (t: string) => estimateTokens(t, { model: this.model });
+    const batches = digestBatches(digestItems(messages, indexes), Math.floor(this.contextBudget * 0.4), tokens);
+    const digests = new Map<number, string>();
+    for (const batch of batches) {
+      const raw = await this.standaloneJson(digestRequest(batch), {
+        format: DIGEST_SCHEMA,
+        maxTokens: Math.min(4096, 400 + 300 * batch.length),
+        signal,
+      });
+      if (raw === undefined) break;
+      for (const [id, digest] of parseDigests(raw, new Set(batch.map((b) => b.id)))) digests.set(id, digest);
+    }
+    return digests;
+  }
+
+  /**
+   * A standalone request (see standalone()) recorded as compaction. It is optional, so a failure of any kind is no
+   * answer (undefined): only an abort is thrown.
+   */
+  private async standaloneJson(
+    messages: Message[],
+    o: { format: object; maxTokens: number; signal?: AbortSignal },
+  ): Promise<string | undefined> {
+    const source = {
+      config: this.config,
+      model: this.model,
+      recorder: this.recorder,
+      stallSec: this.config.watchdog.requestSec,
+    };
+    const prevStep = this.nextStep;
+    this.nextStep = 'compaction';
+    try {
+      return await standalone(source, messages, o);
+    } catch (e) {
+      if (o.signal?.aborted) throw e;
+      return undefined;
+    } finally {
+      this.nextStep = prevStep;
+    }
   }
 
   /**
    * Compact the conversation down to about `compaction.target` of the budget. The summary is requested as a
    * continuation of the current conversation on the same model — its whole prefix is a cache hit, only the
    * summary itself is decoded — as structured facts that are pinned and carried forward verbatim. The latest
-   * turns stay as they are; older tool output in them is dropped. A summary that stalls or is cut off leaves the
+   * turns stay as they are; older tool output in them is replaced by digests, asked for after the summary so the
+   * summary is still a cache hit. A summary that stalls or is cut off leaves the
    * history untouched and reports 'unfinished', so a manual /compact can say so rather than "nothing to compact".
    * `budget` sizes the result for another model's window (before handing the turn to the heavy model).
    */
@@ -627,11 +733,23 @@ export class Session {
       asked.pinned,
       facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
     );
-    const applied = this.conversation.apply({ kind: 'compact', basis: asked.generation, cut, pinned, tokensOf });
+    // The kept turns' older tool output (what keptTurns would remove) becomes digests first, so keptTurns finds them
+    // small and keeps them. A client may cut the conversation while they are written: then nothing changes.
+    let basis = asked.generation;
+    const older = oldToolOutput(asked.messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
+    if (older.length) {
+      const digests = await this.digestOutputs(asked.messages, older, signal);
+      const tokens = (t: string) => estimateTokens(t, { model: this.model });
+      const { messages } = withDigests(asked.messages, older, digests, 'during compaction', tokens);
+      const rewritten = this.conversation.apply({ kind: 'rewrite', basis, map: () => messages });
+      if (!rewritten.ok) return 'changed';
+      basis = rewritten.view.generation;
+    }
+    const applied = this.conversation.apply({ kind: 'compact', basis, cut, pinned, tokensOf });
     if (!applied.ok) return 'changed';
     const kept = (v: { messages: readonly Message[] }) => v.messages.reduce((a, m) => a + tokensOf(m), 0);
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
-    if (kept(applied.view) > allowance) this.trimToolOutput(1);
+    if (kept(applied.view) > allowance) await this.trimToolOutput(1, signal);
     this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
@@ -961,12 +1079,10 @@ export class Session {
           yield { type: 'compacting' };
           yield* this.compactAutomatically(opts.signal);
         } else if (compaction === 'trim') {
-          let dropped = 0;
-          if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
-          else if ((dropped = this.dropOldTurns())) {
-            const turns = `${dropped} oldest turn${dropped === 1 ? '' : 's'}`;
-            const kept = this.conversation.view.summary ? ', keeping the summary of what came before' : '';
-            yield { type: 'notice', text: `Context full — dropped the ${turns}${kept}. /compact summarises instead.` };
+          let dropped = { turns: 0, summarised: false };
+          if (await this.trimToolOutput(1, opts.signal)) yield { type: 'notice', text: TRIMMED_NOTICE };
+          else if ((dropped = await this.dropOldTurns(opts.signal)).turns) {
+            yield { type: 'notice', text: this.droppedTurnsNotice(dropped) };
           } else if (!state.fullContextNoticed) {
             // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
             state.fullContextNoticed = true;
@@ -1560,7 +1676,7 @@ export class Session {
     yield { type: 'compacting' };
     yield* this.compactAutomatically(signal, this.budgetFor(model));
     if (this.fitsModel(model)) return true;
-    if (this.trimToolOutput(1)) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+    if (await this.trimToolOutput(1, signal)) yield { type: 'notice', text: TRIMMED_NOTICE };
     if (this.fitsModel(model)) return true;
     yield {
       type: 'notice',
