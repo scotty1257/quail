@@ -34,7 +34,9 @@ private func decodes(_ line: String) -> Bool {
 struct FixtureTests {
     @Test func everyValidFrameFixtureDecodes() throws {
         let files = try fixtureFiles("frames/valid", extensions: ["json"])
-        #expect(files.count == 53)
+        // Not empty, so a wrong path can't pass by testing nothing. No exact count: the TypeScript suite adds fixtures
+        // here and npm run check never runs this one, so a count goes stale; every file found is checked below.
+        #expect(!files.isEmpty)
         for file in files {
             let line = try text(of: file)
             #expect(decodes(line), "\(file.lastPathComponent) should decode")
@@ -43,7 +45,9 @@ struct FixtureTests {
 
     @Test func everyInvalidFrameFixtureFailsWithTheCodeInItsName() throws {
         let files = try fixtureFiles("frames/invalid", extensions: ["json"])
-        #expect(files.count == 39)
+        // Not empty, so a wrong path can't pass by testing nothing. No exact count: the TypeScript suite adds fixtures
+        // here and npm run check never runs this one, so a count goes stale; every file found is checked below.
+        #expect(!files.isEmpty)
         for file in files {
             let expected = file.lastPathComponent.components(separatedBy: "--")[0]
             let line = try text(of: file)
