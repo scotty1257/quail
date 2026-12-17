@@ -1,5 +1,6 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
+import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_EXTENSIONS, type MathToken } from '../../src/util/mathsyntax';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
@@ -30,6 +31,10 @@ interface Draw {
   offset: number;
   cuts?: readonly Cut[];
   now: number;
+  /** The sources the answer's `[n]` link to (sourcesForAnswer); none outside an answer. */
+  sources?: readonly Source[];
+  /** Drawing a link's text: a citation inside it stays text, since a link can't hold another. */
+  inLink?: boolean;
 }
 
 /**
@@ -41,9 +46,21 @@ interface Draw {
  * is a `<span class="arrive">` that fades in from its age, and a code block that starts after a cut rises into place.
  * Splitting only wraps text in spans, so the text is the same with cuts or without, and the one parse stays one.
  * Math (`$…$`, `\(…\)`, `$$…$$`, `\[…\]`) is typeset by KaTeX and appears whole; it is never split.
+ *
+ * `sources` (an answer's, from the search before it) turns its citations, `[1]` or `[1, 3]`, into links to them: in
+ * prose only, never in code, math or another link's text. Each number is its own link and the brackets stay text, so
+ * the answer reads as the model wrote it and its rendered length is the same with links as without.
  */
-export function Markdown({ text, cuts }: { text: string; cuts?: readonly Cut[] }): ReactNode {
-  const draw: Draw = { offset: 0, cuts, now: Date.now() };
+export function Markdown({
+  text,
+  cuts,
+  sources,
+}: {
+  text: string;
+  cuts?: readonly Cut[];
+  sources?: readonly Source[];
+}): ReactNode {
+  const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
   return <div className="md">{blocks(LEXER.lexer(text), draw)}</div>;
 }
 
@@ -74,6 +91,41 @@ function leaf(text: string, d: Draw, key?: number): ReactNode {
     );
   });
   return <Fragment key={key}>{drawn}</Fragment>;
+}
+
+/**
+ * A run of prose: a leaf, with its citations drawn as links when the answer has sources. Every piece is still counted
+ * through leaf, in order, so the offsets the cuts are measured against don't move.
+ */
+function prose(text: string, d: Draw, key?: number): ReactNode {
+  const sources = d.inLink ? undefined : d.sources;
+  if (!sources?.length) return leaf(text, d, key);
+  const segments = findCitations(text, sources.length);
+  if (!segments.some((s) => s.kind === 'cite')) return leaf(text, d, key);
+  return (
+    <Fragment key={key}>
+      {segments.map((s, i) => (s.kind === 'cite' ? citation(s.raw, sources, d, i) : leaf(s.text, d, i)))}
+    </Fragment>
+  );
+}
+
+/**
+ * One citation group as written, each number a link to its source, opening as the answer's other links do. A number
+ * whose address safeHref refuses stays text.
+ */
+function citation(raw: string, sources: readonly Source[], d: Draw, key: number): ReactNode {
+  const pieces = citationPieces(raw).map((piece, i) => {
+    const source = piece.n ? sources[piece.n - 1] : undefined;
+    const href = source ? safeHref(source.url) : undefined;
+    const text = leaf(piece.text, d, i);
+    if (!source || !href) return <Fragment key={i}>{text}</Fragment>;
+    return (
+      <a key={i} className="cite" href={href} target="_blank" rel="noreferrer noopener" title={citationTitle(source)}>
+        {text}
+      </a>
+    );
+  });
+  return <Fragment key={key}>{pieces}</Fragment>;
 }
 
 /**
@@ -119,7 +171,7 @@ function block(t: Token, key: number, d: Draw): ReactNode {
     case 'html':
       return <p key={key}>{leaf(t.text, d)}</p>;
     case 'text':
-      return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : leaf(t.text, d)}</p>;
+      return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.text, d)}</p>;
     default:
       return 'raw' in t ? <p key={key}>{leaf(String(t.raw), d)}</p> : null;
   }
@@ -186,7 +238,7 @@ function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
 }
 
 function inlineText(t: Token, key: number, d: Draw): ReactNode {
-  return <Fragment key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : leaf(t.raw, d)}</Fragment>;
+  return <Fragment key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.raw, d)}</Fragment>;
 }
 
 function inline(tokens: Token[] | undefined, d: Draw): ReactNode[] {
@@ -197,7 +249,7 @@ function span(t: Token, key: number, d: Draw): ReactNode {
   if (isMathToken(t)) return math(t, key, d);
   switch (t.type) {
     case 'text':
-      return 'tokens' in t && t.tokens ? <Fragment key={key}>{inline(t.tokens, d)}</Fragment> : leaf(t.text, d, key);
+      return 'tokens' in t && t.tokens ? <Fragment key={key}>{inline(t.tokens, d)}</Fragment> : prose(t.text, d, key);
     case 'escape':
       return leaf(t.text, d, key);
     case 'strong':
@@ -212,7 +264,10 @@ function span(t: Token, key: number, d: Draw): ReactNode {
       return <br key={key} />;
     case 'link': {
       const href = safeHref(t.href);
+      const outer = d.inLink;
+      d.inLink = true;
       const label = inline(t.tokens, d);
+      d.inLink = outer;
       return href ? (
         <a key={key} href={href} target="_blank" rel="noreferrer noopener">
           {label}

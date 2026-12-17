@@ -73,16 +73,16 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 }
 
 /**
- * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970)
- * on the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the
- * pages a search found (`sources`). They are for the transcript a client draws. Neither reaches a model: canonicalMessage copies only the fields below, so the
- * request and the cached prefix are the same bytes with or without them.
+ * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970) on
+ * the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the pages a
+ * search found (`sources`). They are for the transcript a client draws. Neither reaches a model: canonicalMessage
+ * copies only the fields below, so the request and the cached prefix are the same bytes with or without them.
  *
  * `ownWords` is what the owner sent, without anything quail added: the text a retry sends again, and the only text
- * whose @mentions and image paths are read for it. It is stored because it can't be recovered from `content` (text
- * from a web page or a hook can survive stripContext). It is never set on text quail or a repository wrote (a custom
- * command, a skill, an MCP prompt, a briefing), and a message without it attaches nothing (fails closed). `unread`
- * are paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread.
+ * whose @mentions and image paths are read for it. It is stored because it can't be recovered from `content` (text from
+ * a web page or a hook can survive stripContext). It is never set on text quail or a repository wrote (a custom
+ * command, a skill, an MCP prompt, a briefing), and a message without it attaches nothing (fails closed). `unread` are
+ * paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread.
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *

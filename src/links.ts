@@ -16,6 +16,9 @@ export function setLinks(mode: 'auto' | 'on' | 'off', env: NodeJS.ProcessEnv = p
   enabled = mode === 'on' || (mode === 'auto' && terminalSupportsLinks(env));
 }
 
+/** Whether OSC 8 links are drawn: what `ui.links` and the terminal decided (see setLinks). */
+export const linksEnabled = () => enabled;
+
 /** `text` as a clickable link to a local file (plain text when links are off). */
 export function fileLink(path: string, text: string, cwd = process.cwd()): string {
   if (!enabled || !path) return text;
@@ -41,4 +44,12 @@ function plainWebAddress(url: string): boolean {
 export function webLink(url: string, text: string): string {
   if (!plainWebAddress(url)) return text;
   return enabled ? `\x1b]8;;${url}\x07${text}\x1b]8;;\x07` : `${text} ${url}`;
+}
+
+/**
+ * `text` as a clickable link to a web address when links are on, and the text alone otherwise: for a mark whose
+ * address is not worth writing out (a citation's number), where webLink would add it after the words.
+ */
+export function quietWebLink(url: string, text: string): string {
+  return enabled && plainWebAddress(url) ? `\x1b]8;;${url}\x07${text}\x1b]8;;\x07` : text;
 }

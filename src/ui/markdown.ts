@@ -4,6 +4,8 @@ import chalk from 'chalk';
 import { Marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
+import { citationPieces, findCitations, type Source } from '../interaction/citations';
+import { linksEnabled, quietWebLink } from '../links';
 import { isMathToken, MATH_EXTENSIONS } from '../util/mathsyntax';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
@@ -70,22 +72,48 @@ const displayMath = (tex: string) =>
     .map((line) => `    ${mathStyle(line)}`)
     .join('\n');
 
-function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) => s): string {
+type Style = (s: string) => string;
+
+/**
+ * Prose in `base`, its citations' numbers drawn as OSC 8 links to their sources in the link colour. Only where the
+ * terminal opens links (setLinks): elsewhere a number that goes nowhere should not look like a link, so the text is
+ * left exactly as it was, with no list of addresses added.
+ */
+function prose(text: string, base: Style, sources: readonly Source[] | undefined): string {
+  if (!sources?.length || !linksEnabled()) return base(text);
+  const segments = findCitations(text, sources.length);
+  if (!segments.some((s) => s.kind === 'cite')) return base(text);
+  return segments.map((s) => (s.kind === 'cite' ? citation(s.raw, base, sources) : base(s.text))).join('');
+}
+
+function citation(raw: string, base: Style, sources: readonly Source[]): string {
+  return citationPieces(raw)
+    .map((piece) => {
+      const source = piece.n ? sources[piece.n - 1] : undefined;
+      return source ? quietWebLink(source.url, hex(theme.link)(piece.text)) : base(piece.text);
+    })
+    .join('');
+}
+
+/** Inline tokens as styled text. `sources` link the citations in prose; a link's own text gets none. */
+function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: readonly Source[]): string {
   if (!tokens) return '';
   return tokens
     .map((t) => {
       if (isMathToken(t)) return inlineMath(t.text);
       switch (t.type) {
         case 'text':
-          return 'tokens' in t && t.tokens ? inline(t.tokens, base) : base(decodeEntities(t.text));
+          return 'tokens' in t && t.tokens
+            ? inline(t.tokens, base, sources)
+            : prose(decodeEntities(t.text), base, sources);
         case 'escape':
           return base(decodeEntities(t.text));
         case 'strong':
-          return chalk.bold(inline(t.tokens, (s) => hex(theme.cream)(s)));
+          return chalk.bold(inline(t.tokens, (s) => hex(theme.cream)(s), sources));
         case 'em':
-          return chalk.italic(inline(t.tokens, base));
+          return chalk.italic(inline(t.tokens, base, sources));
         case 'del':
-          return chalk.strikethrough(inline(t.tokens, base));
+          return chalk.strikethrough(inline(t.tokens, base, sources));
         case 'codespan':
           return hex(theme.code)(t.text);
         case 'link': {
@@ -134,6 +162,8 @@ export interface RenderOptions {
   tail?: boolean;
   /** Streaming: reuse the rows of code already highlighted in an earlier render of the same reply. */
   live?: LiveHighlight;
+  /** The sources an answer's `[n]` link to (sourcesForItems); none for anything but an answer. */
+  sources?: readonly Source[];
 }
 
 /** Lines of already-highlighted code re-highlighted in front of the new ones, for constructs that look back. */
@@ -261,9 +291,9 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
   return [row(label + more), ...rows].join('\n');
 }
 
-function table(t: Tokens.Table, width: number): string {
-  const head = t.header.map((h) => chalk.bold(inline(h.tokens, (s) => hex(theme.cream)(s))));
-  const rows = t.rows.map((r) => r.map((cell) => inline(cell.tokens)));
+function table(t: Tokens.Table, width: number, sources?: readonly Source[]): string {
+  const head = t.header.map((h) => chalk.bold(inline(h.tokens, (s) => hex(theme.cream)(s), sources)));
+  const rows = t.rows.map((r) => r.map((cell) => inline(cell.tokens, undefined, sources)));
   const all = [head, ...rows];
   const widths = head.map((_, i) => Math.max(...all.map((r) => stringWidth(r[i] ?? ''))));
   const total = widths.reduce((a, b) => a + b, 0) + widths.length * 3 + 1;
@@ -319,7 +349,7 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
           parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
         else if (child.type === 'text' || child.type === 'paragraph') {
           const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
-          parts.push(wrap(inline(toks as Token[]), width, pad, ''));
+          parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad, ''));
         } else if (child.type === 'checkbox') continue;
         else parts.push(blocks([child], width - pad.length, depth + 1, o).replace(/^/gm, pad));
       }
@@ -337,7 +367,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
     }
     switch (t.type) {
       case 'heading': {
-        const text = inline(t.tokens);
+        const text = inline(t.tokens, undefined, o.sources);
         // A top-level heading takes the Covey ramp; a second-level one a chestnut bar.
         if (t.depth === 1) out.push(chalk.bold(gradient(stripVTControlCharacters(text))));
         else if (t.depth === 2) out.push(chalk.bold(hex(theme.accent2)('▍') + ' ' + hex(theme.cream)(text)));
@@ -347,7 +377,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
       case 'paragraph':
         out.push(
           wrap(
-            inline(t.tokens, (s) => hex(theme.text)(s)),
+            inline(t.tokens, (s) => hex(theme.text)(s), o.sources),
             width,
           ),
         );
@@ -355,7 +385,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
       case 'text':
         out.push(
           wrap(
-            inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s)),
+            inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s), o.sources),
             width,
           ),
         );
@@ -377,7 +407,7 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
         break;
       }
       case 'table':
-        out.push(table(t as Tokens.Table, width));
+        out.push(table(t as Tokens.Table, width, o.sources));
         break;
       case 'hr':
         out.push(gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]));

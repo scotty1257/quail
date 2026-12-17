@@ -56,11 +56,11 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
 }
 
 /**
- * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call
- * that never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or
- * "interrupted"), since its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the
- * session gave a result when it was repaired, reads as interrupted too. Every other call ends as "earlier", with no
- * output, because what a tool printed is not kept, and with the map a place result found and the sources a search found. A call whose result is
+ * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
+ * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
+ * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
+ * it was repaired, reads as interrupted too. Every other call ends as "earlier", with no output, because what a tool
+ * printed is not kept, and with the map a place result found and the sources a search found. A call whose result is
  * missing ends as "earlier" too.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
@@ -88,18 +88,18 @@ export type ReplayBody = {
 const NOTICE_MAX = 160;
 
 /**
- * A stored conversation as the event lines the app folds into its transcript, so a resumed session shows what was
- * said before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls
- * replay as a start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep
- * what a tool printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, and that the
- * call never ran because the owner declined it or it was interrupted (see replayedResults). Tool-role messages are
+ * A stored conversation as the event lines the app folds into its transcript, so a resumed session shows what was said
+ * before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls replay as a
+ * start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep what a tool
+ * printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, and that
+ * the call never ran because the owner declined it or it was interrupted (see replayedResults). Tool-role messages are
  * not replayed on their own: the calls stand for them. The owner's message and quail's text carry the time their
  * message was saved with; a message saved without one gets none, never a guess.
  *
- * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn
- * says it too), counted on from `turnsBefore`, the messages compaction already summarised away
- * (the conversation's numbering.turns). The numbers are the ones the live turns carried, so a client can name a message to
- * session.revise whether it saw the turn run or only its replay. A `!` shell run has no number.
+ * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
+ * too), counted on from `turnsBefore`, the messages compaction already summarised away (the conversation's
+ * numbering.turns). The numbers are the ones the live turns carried, so a client can name a message to session.revise
+ * whether it saw the turn run or only its replay. A `!` shell run has no number.
  */
 export function replayFrames(messages: readonly Message[], tools: ToolDef[], turnsBefore = 0): ReplayBody[] {
   const out: ReplayBody[] = [];

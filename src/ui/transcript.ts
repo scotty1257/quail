@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
+import { type Source, sourcesForItems } from '../interaction/citations';
 import { replayedCall, replayedResults } from '../interaction/replay';
 import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
@@ -18,7 +19,16 @@ import { theme, toolVerb } from './theme';
 export type Item =
   | { id: number; kind: 'banner' }
   | { id: number; kind: 'user'; text: string }
-  | { id: number; kind: 'md'; rendered: string; first: boolean; source?: string; width?: number }
+  /** `sources`: what the answer's `[n]` link to, the latest search's before it in its turn (sourcesForItems). */
+  | {
+      id: number;
+      kind: 'md';
+      rendered: string;
+      first: boolean;
+      source?: string;
+      width?: number;
+      sources?: readonly Source[];
+    }
   | { id: number; kind: 'thought'; seconds: number; text?: string }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
@@ -35,7 +45,8 @@ let nextId = 1;
 /**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept (a place
- * result's map is, so its Maps link shows again, and so are a search's sources, so its answer's `[n]` link again; a call that was declined or interrupted shows so, as it did live).
+ * result's map is, so its Maps link shows again, and so are a search's sources, so its answer's `[n]` link again; a
+ * call that was declined or interrupted shows so, as it did live).
  */
 export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: number): NewItem[] {
   const out: NewItem[] = [];
@@ -46,8 +57,11 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {
-      if (m.content.trim())
-        out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
+      if (m.content.trim()) {
+        const sources = sourcesForItems(out, out.length - 1);
+        const rendered = renderMarkdown(m.content, width, { sources });
+        out.push({ kind: 'md', rendered, first: true, source: m.content, width, ...(sources ? { sources } : {}) });
+      }
       const results = replayedResults(messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         const call = replayedCall(raw, byName);

@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { MapDisplay } from '../../src/interaction/map';
 import type { ModelChoice } from '../../src/interaction/models';
 import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats';
@@ -70,6 +71,8 @@ export interface AnswerRow {
   aside: boolean;
   actions: boolean;
   stats?: StatsView;
+  /** The sources its `[n]` link to: the latest search's before it in its turn (sourcesForAnswer). */
+  sources?: Source[];
 }
 
 /** A thought: open while it streams, folded to how long it took once it is done. */
@@ -215,6 +218,8 @@ interface Context {
   lastOutput?: LastOutput;
   waiting?: string;
   statsAnswers: ReadonlyMap<string, string>;
+  /** Each answer's sources, by the answer's id; an answer with none is absent. */
+  sources: ReadonlyMap<string, Source[]>;
   declined: ReadonlySet<string>;
   firstTurn?: string;
   input: RowsInput;
@@ -235,12 +240,24 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     lastOutput: input.lastOutput,
     waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
     statsAnswers: statsAnswers(blocks, asides),
+    sources: answerSources(blocks),
     declined: declinedTurns(blocks),
     // The first message's turn: a notice can come before it, on a turn of its own.
     firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
     input,
   };
   return rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
+}
+
+/** The sources each answer's citations link to, read from the unfolded blocks, where a turn's searches still sit. */
+function answerSources(blocks: readonly Block[]): Map<string, Source[]> {
+  const out = new Map<string, Source[]>();
+  blocks.forEach((block, i) => {
+    if (block.kind !== 'assistant') return;
+    const sources = sourcesForAnswer(blocks, i);
+    if (sources) out.set(block.id, sources);
+  });
+  return out;
 }
 
 /**
@@ -426,6 +443,7 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
       return { kind: 'user', id, turnId, block, ...sentWith(ctx, id) };
     case 'assistant': {
       const stats = ctx.statsAnswers.get(turnId) === id ? finishedStats(ctx, turnId) : undefined;
+      const sources = ctx.sources.get(id);
       return {
         kind: 'assistant',
         id,
@@ -434,6 +452,7 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
         aside: ctx.asides.has(id),
         actions: hasActions(block),
         ...(stats ? { stats } : {}),
+        ...(sources ? { sources } : {}),
       };
     }
     case 'thinking':

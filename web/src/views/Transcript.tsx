@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
+import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
@@ -680,6 +681,7 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
           streaming={row.block.streaming}
           watch={drawing.watch}
           fresh={drawing.arrived.has(row.id)}
+          sources={row.sources}
         />
       </ChatMessage>
       {row.actions && <MessageRowView block={row.block} row={drawing.row} aside={row.aside} stats={row.stats} />}
@@ -709,15 +711,21 @@ function SystemLine({ tone, children }: { tone: LineTone; children: string }): R
 /**
  * quail's words. Only an answer that streams while the page watches live passes cuts, so its words fade in as they
  * arrive; a finished one renders as it always did. `fresh` says the answer itself arrived live, so the words it first
- * shows with are new as well.
+ * shows with are new as well. `sources` link its citations (the row's, see sourcesForAnswer).
  */
-function AnswerText(o: { text: string; streaming: boolean; watch?: string; fresh?: boolean }): ReactNode {
+function AnswerText(o: {
+  text: string;
+  streaming: boolean;
+  watch?: string;
+  fresh?: boolean;
+  sources?: readonly Source[];
+}): ReactNode {
   const { text, streaming } = o;
   const ref = useRef<HTMLDivElement>(null);
   const cuts = useArrivals(ref, text, streaming ? o.watch : undefined, o.fresh);
   return (
     <div ref={ref} className={streaming ? 'assistant streaming' : 'assistant'}>
-      <Markdown text={text} cuts={streaming ? cuts : undefined} />
+      <Markdown text={text} cuts={streaming ? cuts : undefined} sources={o.sources} />
     </div>
   );
 }

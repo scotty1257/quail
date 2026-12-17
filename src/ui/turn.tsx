@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
+import { type Source, sourcesForItems } from '../interaction/citations';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -140,6 +141,8 @@ export function useTurn({
   const { push, notice } = transcript;
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState('');
+  // What the turn's answer cites: the latest search's sources so far (sourcesForItems' rule, a turn at a time).
+  const [liveSources, setLiveSources] = useState<readonly Source[] | undefined>();
   const [liveThinking, setLiveThinking] = useState('');
   const [phase, setPhase] = useState<Phase>('waiting');
   const [runningTool, setRunningTool] = useState<RunningTool | null>(null);
@@ -187,6 +190,7 @@ export function useTurn({
     let thinkStart = 0;
     let thoughtCommitted = false;
     let firstBlock = true;
+    let sources: readonly Source[] | undefined;
     let tps = 0;
     let turnStats = EMPTY_TURN_STATS;
     let model = s.model;
@@ -203,10 +207,11 @@ export function useTurn({
       if (stable) {
         push({
           kind: 'md',
-          rendered: renderMarkdown(stable, width, { collapse: true }),
+          rendered: renderMarkdown(stable, width, { collapse: true, sources }),
           first: firstBlock,
           source: stable,
           width,
+          ...(sources ? { sources } : {}),
         });
         firstBlock = false;
         text$ = rest;
@@ -280,7 +285,11 @@ export function useTurn({
             setPhase('waiting');
             if (ev.result.hidden) break;
             const risk = ev.risk ?? toolRisk(s.tools, ev.name, true);
-            push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
+            const item = { kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms } as const;
+            push(item);
+            // A later search's sources replace an earlier one's: the answer after it cites what it read last.
+            const found = sourcesForItems([item], 0);
+            if (found) setLiveSources((sources = found));
             break;
           }
           case 'escalated':
@@ -330,6 +339,7 @@ export function useTurn({
       if (opts.think !== undefined) s.think = restore.think;
       setLiveText('');
       setLiveThinking('');
+      setLiveSources(undefined);
       setRunningTool(null);
       setApproval(null);
       setBusy(false);
@@ -406,7 +416,7 @@ export function useTurn({
     lastStats,
     runTurn,
     runBang,
-    live: { liveText, liveThinking, runningTool },
+    live: { liveText, liveThinking, runningTool, liveSources },
     status: { phase, verbSeed, verbNote, turnStart, turnOut },
   };
 }
@@ -419,6 +429,7 @@ export function TurnView({
   liveText,
   liveThinking,
   runningTool,
+  liveSources,
   phase,
   frame,
   width,
@@ -428,6 +439,8 @@ export function TurnView({
   liveText: string;
   liveThinking: string;
   runningTool: RunningTool | null;
+  /** The sources the streaming reply's citations link to. */
+  liveSources?: readonly Source[];
   phase: Phase;
   frame: number;
   width: number;
@@ -440,8 +453,15 @@ export function TurnView({
   const liveHighlight = useRef(new LiveHighlight());
   const rendered = useMemo(
     () =>
-      liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true, live: liveHighlight.current }) : '',
-    [liveText, width, expanded],
+      liveText
+        ? renderMarkdown(liveText, width, {
+            collapse: !expanded,
+            tail: true,
+            live: liveHighlight.current,
+            sources: liveSources,
+          })
+        : '',
+    [liveText, width, expanded, liveSources],
   );
   return (
     <>

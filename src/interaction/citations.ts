@@ -157,6 +157,34 @@ export function citationLinks(citation: Pick<Citation, 'numbers'>, sources: read
   });
 }
 
+/** A piece of a citation group as written: a number (`n`) a renderer links, or the brackets and separators between. */
+export interface CitationPiece {
+  text: string;
+  n?: number;
+}
+
+/**
+ * A citation group's raw text in pieces, so a renderer keeps the look the model wrote (`[1, 3]` stays `[1, 3]`) and
+ * links only the numbers in it. In a range only the ends are written, so only they are links. Joined, the pieces are
+ * the raw text exactly, which keeps a streaming answer's offsets where they were.
+ */
+export function citationPieces(raw: string): CitationPiece[] {
+  return raw
+    .split(/(\d+)/)
+    .filter((text) => text !== '')
+    .map((text) => (/^\d+$/.test(text) ? { text, n: Number(text) } : { text }));
+}
+
+/** A citation link's tooltip: the page's title and its site (`Quail facts (birds.example)`), or the site alone. */
+export function citationTitle(source: Pick<Source, 'title' | 'url'>): string {
+  let host = '';
+  try {
+    host = new URL(source.url).hostname.replace(/^www\./, '');
+  } catch {}
+  if (!source.title) return host;
+  return host ? `${source.title} (${host})` : source.title;
+}
+
 /**
  * The sources an answer block's `[n]` refer to: those of the latest tool block with sources at or before it in the
  * same turn (the search the model read last before writing). Undefined when there is none, so the answer's brackets

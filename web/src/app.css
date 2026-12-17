@@ -4120,6 +4120,17 @@ button.row-title:disabled {
   color: var(--color-text-accent);
 }
 
+/* A citation's number: a link to its source that reads as part of the sentence until the pointer is on it. */
+.md a.cite {
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.md a.cite:hover,
+.md a.cite:focus-visible {
+  text-decoration: underline;
+}
+
 .md :not(pre) > code {
   padding: var(--spacing-0-5) var(--spacing-1);
   border-radius: var(--radius-inner);

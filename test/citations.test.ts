@@ -5,6 +5,8 @@ import {
   buildSources,
   type CitationSegment,
   citationLinks,
+  citationPieces,
+  citationTitle,
   findCitations,
   readSources,
   SOURCE_TITLE_MAX,
@@ -336,5 +338,39 @@ describe('sourcesForItems', () => {
       md,
     ] as NewItem[];
     expect(sourcesForItems(items, 3)).toEqual([A]);
+  });
+});
+
+describe('citationPieces', () => {
+  it('splits a group as written, marking each number written in it', () => {
+    expect(citationPieces('[1, 3-5]')).toEqual([
+      { text: '[' },
+      { text: '1', n: 1 },
+      { text: ', ' },
+      { text: '3', n: 3 },
+      { text: '-' },
+      { text: '5', n: 5 },
+      { text: ']' },
+    ]);
+    expect(citationPieces('[2]')).toEqual([{ text: '[' }, { text: '2', n: 2 }, { text: ']' }]);
+  });
+
+  it('gives back the raw text when joined', () => {
+    for (const raw of ['[1]', '[ 4 ]', '[1,2]', '[2–4]', '[10, 12]'])
+      expect(
+        citationPieces(raw)
+          .map((p) => p.text)
+          .join(''),
+      ).toBe(raw);
+  });
+});
+
+describe('citationTitle', () => {
+  it('names the page and its site', () => {
+    expect(citationTitle({ title: 'Alpha', url: 'https://www.alpha.example/a' })).toBe('Alpha (alpha.example)');
+  });
+
+  it('names the site alone when the page has no title', () => {
+    expect(citationTitle({ title: '', url: 'https://e.example/' })).toBe('e.example');
   });
 });
