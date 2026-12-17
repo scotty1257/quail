@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DiffScope } from '../web/src/diffpane';
-import type { DiffReply, Loaded } from '../web/src/views/Diff';
+import { type DiffReply, type Loaded, readingCue } from '../web/src/views/Diff';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -115,5 +115,18 @@ describe('when the changes pane reads', () => {
     expect(page.loaded()).toEqual({ reading: false, error: "Couldn't get the diff: git timed out" });
     await page.refresh();
     expect(page.loaded().error).toBeUndefined();
+  });
+
+  it('says it is reading in the bar while it reads again over what it shows, and only then', async () => {
+    const page = await mount();
+    // The first reading has nothing on screen yet: the body says so itself.
+    expect(readingCue(page.loaded())).toBe('');
+    await page.asked[0].answer(reply('Changes this session'));
+    expect(readingCue(page.loaded())).toBe('');
+    await page.draw('session', true);
+    await page.draw('session', false);
+    expect(readingCue(page.loaded())).toBe('Reading…');
+    await page.asked[1].answer(reply('Changes this session'));
+    expect(readingCue(page.loaded())).toBe('');
   });
 });

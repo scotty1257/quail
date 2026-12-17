@@ -198,6 +198,8 @@
    * all, longer than a move to a button and a click, so a tip never flashes up just before the press closes it.
    */
   --quail-tip-wait: 500ms;
+  /* How long the Changes pane reads again before its bar says so: a quick read never flickers the words on and off. */
+  --quail-reading-wait: 300ms;
   --quail-switch: 140ms;
   --quail-tick: 160ms;
   /* Home's bird hops in five whole steps. The working bird pecks every 1.6s, dropping its head two art pixels; an

@@ -5975,7 +5975,37 @@ button.talk-speaking:focus-visible {
 .diff-actions {
   display: flex;
   flex: none;
+  align-items: center;
   gap: var(--spacing-1);
+}
+
+/*
+ * "Reading…" while the pane reads again. It fades in only after --quail-reading-wait, so a quick read never flickers
+ * it on and off. Under Reduce Motion it shows at once, with no fade.
+ */
+.diff-reading {
+  padding-inline-end: var(--spacing-1);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.diff-reading:not(:empty) {
+  animation: diff-reading-in var(--quail-enter) var(--quail-ease) var(--quail-reading-wait) both;
+}
+
+@keyframes diff-reading-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diff-reading:not(:empty) {
+    animation: none;
+  }
 }
 
 .diff-body {

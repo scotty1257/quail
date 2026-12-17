@@ -22,6 +22,15 @@ export const DIFF_TRUNCATED =
   'Too large to show whole here, so the later files are left out. Type /diff in quail in a terminal to see them all.';
 
 /**
+ * What the bar says while the pane reads again over the changes it shows (a turn ended, Refresh): "Reading…", else
+ * nothing. A turn's end takes the engine a second or two to stage, and without the cue the old changes sat there
+ * looking current. The first reading has nothing on screen and says so in the body instead.
+ */
+export function readingCue(loaded: Loaded): string {
+  return loaded.reading && loaded.reply ? 'Reading…' : '';
+}
+
+/**
  * The changes the pane shows, read from the engine when the pane opens, when the scope changes, on `refresh`, and
  * when a turn ends (`busy` going false). A reply that arrives after a newer request was made is dropped, so a slow
  * answer never replaces a fresher one. A hook of its own so a test can drive it without drawing the pane.
@@ -103,6 +112,10 @@ export function DiffPane({
           </SegmentedControl>
         </span>
         <span className="diff-actions">
+          {/* Always there, so the cue is announced when its words change; the stylesheet holds it back briefly. */}
+          <span className="diff-reading" role="status">
+            {readingCue(loaded)}
+          </span>
           <IconButton
             size="sm"
             variant="ghost"
