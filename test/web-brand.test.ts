@@ -169,7 +169,7 @@ describe('the conversation page', () => {
   it('greets an empty conversation with the bird, a line and the prompts', () => {
     const out = page(emptyConversation({ mode: 'ask' }));
     expect(count(out, 'pixel-quail')).toBe(1);
-    expect(count(out, 'pixel-egg')).toBe(1);
+    expect(count(out, 'pixel-egg')).toBe(0);
     expect(out).toContain('Quail v');
     expect(out).toContain('ask');
     expect(out).toContain('Ask Quail something, or type / for commands.');
@@ -191,23 +191,23 @@ describe('the conversation page', () => {
     expect(out).not.toContain('Ask Quail something');
   });
 
-  describe('the egg', () => {
-    /** The corner and what comes after it in the chat area. */
+  describe('the top row', () => {
+    /** The top row and what comes after it in the chat area. */
     const corner =
-      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><div class="chat-heading">(?:(?!<\/div>).)*<\/div><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="conversation">/;
+      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><div class="chat-heading">(?:(?!<\/div>).)*<\/div><\/div><div class="conversation">/;
 
-    it('spins in the top right corner of the chat area, in a row of its own above the conversation', () => {
+    it('holds the title in a row of its own above the conversation, with no egg in the corner', () => {
       const out = page(emptyConversation({ mode: 'ask' }));
       expect(out).toMatch(corner);
-      expect(count(out, 'pixel-egg')).toBe(1);
+      expect(out).not.toContain('egg-sm');
       expect(out).not.toContain('bird-and-egg');
     });
 
     it('stays there once the transcript has something in it, outside the part that scrolls', () => {
       const out = page({ ...emptyConversation(), outputs: ['The help text'] });
       expect(out).toMatch(corner);
-      expect(count(out, 'pixel-egg')).toBe(1);
-      // The transcript and the command's output are inside the conversation, which starts after the corner closes.
+      expect(count(out, 'pixel-egg')).toBe(0);
+      // The transcript and the command's output are inside the conversation, which starts after the row closes.
       expect(out.indexOf('The help text')).toBeGreaterThan(out.indexOf('<div class="conversation">'));
     });
   });

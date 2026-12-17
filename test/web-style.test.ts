@@ -1403,3 +1403,11 @@ describe('the type: the chat face, tooltips and secondary text', () => {
     expect(size('.activity > .astryx-collapsible-trigger')).toBe(12);
   });
 });
+
+describe("the transcript's tail", () => {
+  it('stands the busy line and the hatch clear of the last message, by the same gap so the egg never jumps', () => {
+    expect(declaredAtTop('.busy-line', 'margin')).toBe('var(--quail-tail-gap) 0 0');
+    expect(declaredAtTop('.hatch-hold', 'margin-block-start')).toBe('var(--quail-tail-gap)');
+    expect(declaredAtTop('[data-astryx-theme]', '--quail-tail-gap', ASTRYX)).toBe('var(--spacing-6)');
+  });
+});

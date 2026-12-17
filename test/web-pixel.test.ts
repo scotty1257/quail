@@ -16,7 +16,7 @@ import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
 import { Twinkle } from '../web/src/pixel/Twinkle';
 import { applyFrame, emptyConversation, isWorking } from '../web/src/store';
-import { BirdAndEgg, ChatCorner } from '../web/src/views/Bird';
+import { BirdAndEgg } from '../web/src/views/Bird';
 
 /** Every .tsx file under `dir`. */
 const files = (dir: string): string[] =>
@@ -160,23 +160,21 @@ describe('the pixel components', () => {
     }
   });
 
-  it("keeps the corner egg still, and every other egg but the busy line's", () => {
+  it("keeps the sign-in card's egg still, and every other egg but the busy line's", () => {
     const eggs = (node: unknown): { type: unknown; props: Record<string, unknown> }[] => {
       if (Array.isArray(node)) return node.flatMap(eggs);
       if (!node || typeof node !== 'object' || !('props' in node)) return [];
       const el = node as { type: unknown; props: { children?: unknown } & Record<string, unknown> };
       return [...(el.type === Egg ? [el] : []), ...eggs(el.props.children)];
     };
-    for (const tree of [ChatCorner({}), BirdAndEgg()]) {
-      const found = eggs(tree);
-      expect(found).toHaveLength(1);
-      expect(found[0].props.mode).toBe('still');
-    }
+    const found = eggs(BirdAndEgg());
+    expect(found).toHaveLength(1);
+    expect(found[0].props.mode).toBe('still');
     // Any other place an egg is drawn (the nest, the sign-in card) says its mode too: only the busy line's moves.
     const uses = files(join(__dirname, '..', 'web', 'src')).flatMap((file) =>
       [...readFileSync(file, 'utf8').matchAll(/<Egg\b[^>]*>/g)].map((m) => [file.replace(/^.*web\/src\//, ''), m[0]]),
     );
-    expect(uses.length).toBeGreaterThanOrEqual(4);
+    expect(uses.length).toBeGreaterThanOrEqual(3);
     for (const [file, tag] of uses) {
       expect(tag, file).toContain(file === 'views/BusyLine.tsx' ? 'mode="busy"' : 'mode="still"');
     }

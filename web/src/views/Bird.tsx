@@ -28,15 +28,10 @@ export function BirdAndEgg(): ReactNode {
 }
 
 /**
- * The still egg in the top right corner of a conversation's chat area, 2x. It has a slim row of its own above the
- * transcript, so no text scrolls under it at any width and it stays below the phone's top bar. A conversation puts
- * its own actions (the Share menu) before the egg. Home leaves the corner empty.
+ * The top row of a conversation's chat area: its title and its actions (the terminal button, the Share menu), in a
+ * slim row of their own above the transcript, so no text scrolls under them at any width and they stay below the
+ * phone's top bar. It holds no egg: the busy line's egg is the conversation's only one.
  */
 export function ChatCorner({ children }: { children?: ReactNode }): ReactNode {
-  return (
-    <div className="chat-corner">
-      {children}
-      <Egg className="egg-sm" mode="still" />
-    </div>
-  );
+  return <div className="chat-corner">{children}</div>;
 }

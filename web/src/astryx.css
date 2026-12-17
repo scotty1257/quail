@@ -156,8 +156,13 @@
   --quail-tile-shadow:
     0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.35)),
     0 4px 12px light-dark(rgb(60 48 32 / 0.08), rgb(0 0 0 / 0.3));
-  /* The gap between the controls in the chat's top-right corner (Share, the terminal, the egg). */
+  /* The gap between the controls in the chat's top-right corner (Share, the terminal). */
   --quail-corner-gap: 0.875rem;
+  /*
+   * The room above the busy line and the hatch at the transcript's end, so the egg stands clear of the last
+   * message's words instead of touching them.
+   */
+  --quail-tail-gap: var(--spacing-6);
   /*
    * The conversation's column: the messages and the docked composer are this wide (their content), centred, each
    * inset by --quail-column-inset on both sides.

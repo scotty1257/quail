@@ -520,11 +520,10 @@ describe('the conversation page', () => {
     expect(holds(group, 'status')).toBe(false);
   });
 
-  it('leaves the corner Share and the egg', () => {
+  it('leaves the corner its Share button', () => {
     const out = corner(page(asked({ contextLimit: 131_072 })));
     expect(out).not.toContain('context-meter');
     expect(out.indexOf('share-button')).toBeGreaterThan(-1);
-    expect(out.indexOf('share-button')).toBeLessThan(out.indexOf('pixel-egg'));
   });
 
   it('shows the count alone there when the engine sent no window', () => {

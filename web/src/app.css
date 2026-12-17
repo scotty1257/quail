@@ -320,10 +320,9 @@
 
 /*
  * The art's sizes, always a whole multiple of its grid: the small bird (Talk's) is 2x, an art pixel being
- * --spacing-0-5 (2px), as is the chat area's corner egg.
+ * --spacing-0-5 (2px), as is the busy line's egg.
  */
 .bird-sm,
-.egg-sm,
 .egg-busy {
   --quail-pixel: var(--spacing-0-5);
 }
@@ -777,8 +776,8 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The chat area's corner: the egg at the top right, in a row of its own so nothing scrolls under it. The row is the
- * egg's height, above the conversation's column and as wide as the main area. Home has no corner.
+ * The chat area's top row: the conversation's title and actions, in a row of their own so nothing scrolls under
+ * them, above the conversation's column and as wide as the main area. Home has no such row.
  */
 .chat-area {
   display: flex;
@@ -794,8 +793,8 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The conversation's Share button sits before the egg, centred on it. The row ends on the title line, which is the
- * egg's own height under the main area's padding, so the egg stands on the line the page titles stand on.
+ * The row's controls sit centred on one line, and the row ends on the title line under the main area's padding, so
+ * the conversation's title stands on the line the page titles stand on.
  */
 .chat-corner {
   align-items: center;
@@ -822,7 +821,7 @@ button.shell-account:focus-visible {
 /*
  * The top bar's left says which conversation this is: its title at 14px, then its mode and project in smaller muted
  * type, on one line. The heading takes the room the corner's controls leave and gives way inside it, the title cut
- * with … rather than pushing Share and the egg along; the facts keep their words unless they would take half the room.
+ * with … rather than pushing Share along; the facts keep their words unless they would take half the room.
  * A phone's top bar names the conversation already, so there the corner leaves it out.
  */
 .chat-heading {
@@ -3620,7 +3619,7 @@ button.row-title:disabled {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  margin: 0;
+  margin: var(--quail-tail-gap) 0 0;
   font-style: italic;
   font-weight: var(--font-weight-medium);
 }
@@ -3662,6 +3661,7 @@ button.row-title:disabled {
  * line fades out over --quail-fade-out. Under Reduce Motion the page renders only the line, and these hold still.
  */
 .hatch-hold {
+  margin-block-start: var(--quail-tail-gap);
   transition: opacity var(--quail-fade-out) linear;
 }
 

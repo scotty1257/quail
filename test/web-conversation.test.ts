@@ -56,13 +56,13 @@ describe("the conversation's heading", () => {
 });
 
 describe("the conversation's top bar", () => {
-  it('names the conversation at its left, before the corner’s controls and the egg', () => {
+  it('names the conversation at its left, before the corner’s controls, with no egg after them', () => {
     const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
     expect(out).toMatch(
       /^<div class="chat-heading"><h1 class="chat-title">Bench slower since Tuesday<\/h1><span class="chat-facts">code, quail<\/span><\/div>/,
     );
     expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('share-button'));
-    expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('pixel-egg'));
+    expect(out).not.toContain('pixel-egg');
   });
 
   it('calls an untitled conversation what the sidebar does, before its first message too', () => {
