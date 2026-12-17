@@ -318,6 +318,12 @@ export class Conversations {
   private readonly generations = new Map<string, string>();
   /** The number of the newest fence sent for each conversation; the answer to an older one says nothing. */
   private readonly fences = new Map<string, number>();
+  /**
+   * The conversations whose replay or rebuild is still arriving. Their frames fold in without telling the page, which
+   * is told once when the fence comes back: a reopened conversation's history is hundreds of frames, and drawing the
+   * transcript after each one made the page visibly scroll through it all.
+   */
+  private readonly replaying = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
   /** `now` is the page's clock, which times the turns the page watches run; a test gives its own. */
@@ -335,6 +341,7 @@ export class Conversations {
       const next = applyFrame(state, frame, this.now());
       // The rebuild comes straight after the reset, as a replay does after its reply: wait it out the same way.
       if (next !== state && frame.controller?.kind === 'transcript.reset') {
+        // The page draws the reset, so it knows what follows is a rebuild (nothing in it moves or is read aloud).
         this.set(frame.sessionId, withPhase({ ...next, caughtUp: false }, frame.sessionId));
         this.fence(frame.sessionId);
       } else if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
@@ -452,18 +459,33 @@ export class Conversations {
   private fence(sessionId: string): void {
     const n = (this.fences.get(sessionId) ?? 0) + 1;
     this.fences.set(sessionId, n);
+    this.replaying.add(sessionId);
+    const newest = () => this.fences.get(sessionId) === n;
     this.connection.request('session.snapshot', { sessionId }).then(
       () => {
+        if (!newest()) return;
+        this.replaying.delete(sessionId);
         const state = this.states.get(sessionId);
-        if (state && this.fences.get(sessionId) === n)
-          this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
+        if (state) this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
       },
-      () => {},
+      () => {
+        // Not caught up, but what arrived is shown, and so is every frame after it.
+        if (!newest()) return;
+        this.replaying.delete(sessionId);
+        this.notify();
+      },
     );
   }
 
+  /** Keeps a conversation's state, and tells the page unless the conversation is replaying (see `replaying`). */
   private set(sessionId: string, state: ConversationState): void {
+    const known = this.states.has(sessionId);
     this.states.set(sessionId, state);
+    if (known && this.replaying.has(sessionId)) return;
+    this.notify();
+  }
+
+  private notify(): void {
     for (const fn of this.listeners) fn();
   }
 }

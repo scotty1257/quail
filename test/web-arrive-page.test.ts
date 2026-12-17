@@ -185,13 +185,14 @@ describe('motion in a conversation the page is watching', () => {
     await p.text('s', 't1', 'changed: the **system');
     await p.text('s', 't1', '** prompt carries the time.\n\n```ts\nconst at = Date.now();\n```');
     await p.approval('s', 't1', 'd1');
-    expect(p.node.querySelectorAll('.row-user')).toHaveLength(1);
-    expect(p.node.querySelectorAll('[data-kind="tool"]')).toHaveLength(2);
-    expect(p.moving()).toEqual([]);
+    // The page draws the replay once it is all in, not frame by frame.
+    expect(p.node.querySelectorAll('.row-user')).toHaveLength(0);
 
     // Caught up: what is there is the first render, and still nothing moves.
     await p.fenceReturns();
     expect(p.conversations.caughtUp('s')).toBe(true);
+    expect(p.node.querySelectorAll('.row-user')).toHaveLength(1);
+    expect(p.node.querySelectorAll('[data-kind="tool"]')).toHaveLength(2);
     expect(p.moving()).toEqual([]);
 
     // Now a step, words and a card arrive live, and each moves into place.

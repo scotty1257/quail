@@ -126,7 +126,7 @@ describe('a conversation opened from home', () => {
       capabilities: [],
       request: async (method: string) => (method === 'turn.submit' ? submit() : {}),
     } as never;
-    const state = emptyConversation();
+    const state = { ...emptyConversation(), caughtUp: true };
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
     const container = win.document.createElement('div');
     win.document.body.appendChild(container);

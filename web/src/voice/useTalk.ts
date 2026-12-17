@@ -156,7 +156,11 @@ export function useTalk(input: TalkInput): Talk {
   // A turn that ends: Talk speaks the answer to its spoken message; otherwise "Read answers aloud" may read it.
   const endedId = input.ended?.turnId;
   const seenEnd = useRef(endedId);
+  // Whether the page was caught up at the last render, kept by the effect after this one. A replay reaches the page
+  // in one render, already caught up, with its last turn's end in it; that end was not live, so it is never read aloud.
+  const wasCaughtUp = useRef(false);
   useEffect(() => {
+    const live = wasCaughtUp.current;
     if (!endedId || endedId === seenEnd.current) return;
     seenEnd.current = endedId;
     const i = latest.current;
@@ -169,10 +173,13 @@ export function useTalk(input: TalkInput): Talk {
       awaitedTurn.current = undefined;
       return dispatch({ type: 'turnEnded', answer });
     }
-    if (phase === 'off' && i.caughtUp && i.available && answer && getReadAloud()) {
+    if (phase === 'off' && live && i.caughtUp && i.available && answer && getReadAloud()) {
       void speakAnswer(i.request, answer, (e) => latest.current.onError(voiceErrorText(e)));
     }
   }, [endedId, dispatch]);
+  useEffect(() => {
+    wasCaughtUp.current = input.caughtUp;
+  });
 
   useEffect(() => {
     dispatch({ type: 'approval', waiting: input.approvalWaiting });

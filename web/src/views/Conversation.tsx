@@ -359,7 +359,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           }
           emptyState={
             <>
-              {!firstOnItsWay && (
+              {/* A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */}
+              {!firstOnItsWay && state.caughtUp && (
                 <EmptyConversation
                   version={connection.engineVersion}
                   mode={state.status.mode}

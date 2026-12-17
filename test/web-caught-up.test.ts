@@ -183,6 +183,53 @@ describe('a conversation catching up with its replay', () => {
     expect(p.conversations.caughtUp('s')).toBe(true);
   });
 
+  it('tells the page once when a replay is in, not once for every frame it folds', async () => {
+    const p = page();
+    await attached(p, { reset: true });
+    let told = 0;
+    p.conversations.subscribe(() => told++);
+    for (let i = 1; i <= 40; i++) turn(p, `saved-${i}`, `Answer ${i}`);
+    expect(p.conversations.get('s')?.transcript.blocks).toHaveLength(80);
+    expect(told).toBe(0);
+
+    await p.fences()[0].answer();
+    expect(told).toBe(1);
+    expect(p.conversations.caughtUp('s')).toBe(true);
+    // Live frames after that are drawn as they come.
+    turn(p, 't1', 'Live');
+    expect(told).toBe(3);
+  });
+
+  it('tells the page of a transcript.reset, then once more when the rebuild after it is in', async () => {
+    const p = page();
+    await attached(p);
+    await p.fences()[0].answer();
+    turn(p, 't1', 'Before the edit');
+    let told = 0;
+    p.conversations.subscribe(() => told++);
+
+    p.frame('s', { controller: { kind: 'transcript.reset' } });
+    expect(told).toBe(1);
+    turn(p, 'saved-1', 'After the edit');
+    expect(told).toBe(1);
+    await p.fences()[1].answer();
+    expect(told).toBe(2);
+  });
+
+  it('tells the page what a replay brought when its fence fails, and every frame after it', async () => {
+    const p = page();
+    await attached(p);
+    let told = 0;
+    p.conversations.subscribe(() => told++);
+    turn(p, 'saved-1', 'Replayed');
+    expect(told).toBe(0);
+
+    await p.fences()[0].fail();
+    expect(told).toBe(1);
+    turn(p, 't1', 'Still going');
+    expect(told).toBe(3);
+  });
+
   it('is never caught up for a conversation the page does not follow', () => {
     const p = page();
     p.frame('other', { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } });

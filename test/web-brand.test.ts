@@ -159,9 +159,9 @@ describe('the conversation page', () => {
     request: () => new Promise(() => {}),
     engineVersion: '0.4.0',
   } as unknown as Connection;
-  /** The page for a hand-built state, its phase worked out as the store would. */
-  const page = (built: ReturnType<typeof emptyConversation>) => {
-    const state = withPhase(built, 's');
+  /** The page for a hand-built state, caught up unless it says not, its phase worked out as the store would. */
+  const page = (built: ReturnType<typeof emptyConversation>, caughtUp = true) => {
+    const state = withPhase({ ...built, caughtUp }, 's');
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     return html(createElement(Conversation, { connection, conversations, sessionId: 's' }));
   };
@@ -176,6 +176,12 @@ describe('the conversation page', () => {
     for (const text of SUGGESTIONS) expect(out).toContain(text);
     expect(out).not.toContain('<main');
     expect(badNesting(out)).toEqual([]);
+  });
+
+  it('shows no welcome while a reopened conversation has not caught up with its history', () => {
+    const out = page(emptyConversation({ mode: 'ask' }), false);
+    expect(count(out, 'pixel-quail')).toBe(0);
+    expect(out).not.toContain('Ask Quail something');
   });
 
   it('keeps the busy line, beside the welcome, before the first block arrives', () => {
