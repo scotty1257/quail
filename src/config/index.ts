@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
+import { remoteContextLength } from '../llm/remotecontext';
 import type { McpServerConfig } from '../mcp/transport';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
@@ -511,7 +512,12 @@ export const requestCtx = (c: Config, model: string): number | undefined =>
   c.pinned?.includes(model) ? undefined : numCtx(c, model);
 /** The model a request should really go to (an active profile routes its base model to the pinned build). */
 export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
-export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? DEFAULTS.context.default;
+/**
+ * The model's context window: its own `[context]` entry, else the window a hosted model's provider reported
+ * (src/llm/remotecontext.ts), else `[context].default`. Local models never get a provider's number.
+ */
+export const numCtx = (c: Config, model: string) =>
+  c.context[model] ?? remoteContextLength(model) ?? c.context.default ?? DEFAULTS.context.default;
 export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =>
   c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? DEFAULTS.reasoning.replay.default;
 export const keepAlive = (c: Config, model: string) =>
@@ -681,7 +687,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # [providers.local]                # your own server in place of quail's [local] one (quail won't start it)
 # kind = "llama-server"
 # baseUrl = "http://gpu-box.lan:8080/v1"
-# [context]                        # set the real window so ctx % and compaction are right
+# [context]                        # hosted models take their window from the provider; an entry here overrides it
 # "openrouter/nousresearch/hermes-4-405b" = 131072
 
 # [[hooks]]                    # PreToolUse | PostToolUse | UserPromptSubmit | Stop

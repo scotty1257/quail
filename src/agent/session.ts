@@ -19,6 +19,7 @@ import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
+import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Viewer3d } from '../model3d/viewer';
@@ -491,6 +492,23 @@ export class Session {
     return Math.max(1024, Math.min(measured ?? ctx, ctx) - this.replyRoom(ctx));
   }
 
+  /**
+   * Ask the providers of a hosted model this turn may use (the session's, and the heavy one it can escalate to) for
+   * their context windows, the first time only. Waits at most two seconds: a slow provider finishes in the background
+   * and the window applies from the next step.
+   */
+  private async learnContextWindows(): Promise<void> {
+    const heavy = this.config.models.heavy && routeModel(this.config, this.config.models.heavy);
+    const models = [...new Set([this.model, heavy])].filter((m): m is string => !!m && wantsRemoteContext(m));
+    if (!models.length) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((done) => {
+      timer = setTimeout(done, 2000);
+    });
+    await Promise.race([Promise.all(models.map((m) => learnRemoteContext(m))), timeout]);
+    clearTimeout(timer);
+  }
+
   /** Tokens of a num_ctx window kept free for the reply. */
   private replyRoom(ctx: number): number {
     // A decode cap of 0 means no cap; the reply still needs room, as much as the default cap allows.
@@ -884,6 +902,7 @@ export class Session {
     const startModel = this.model;
     this.turn = {};
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
+    await this.learnContextWindows();
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
