@@ -1,7 +1,7 @@
 import { useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
-import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
+import { ChatLayout, ChatLayoutScrollButton, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
@@ -12,6 +12,7 @@ import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { sendWaitingFor, suggest } from '../draft';
+import { type FollowHandle, followEnd } from '../follow';
 import { Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
@@ -46,8 +47,9 @@ import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
  * One conversation: the top bar (its title at the left, Share and the egg in the corner), then the transcript and the
- * composer, whose footer holds the status line and, before Send, the context meter. ChatLayout follows
- * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
+ * composer, whose footer holds the status line and, before Send, the context meter. The transcript follows new
+ * output only while the reader is at the end (follow.ts); scrolled up, it stays put and offers a button to jump to the
+ * latest.
  */
 export function Conversation(props: ConversationProps): ReactNode {
   // Keyed by conversation, so what belongs to one (the composer's unsent text and images, the error line, the output
@@ -101,6 +103,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     [connection, sessionId, onGo],
   );
 
+  const follow = useFollowEnd();
   const blocks = state?.transcript.blocks ?? [];
   // Opened from home with its first message on the way: the welcome card would show for a moment and be replaced, so
   // the conversation waits quietly for that message instead, unless the send fails.
@@ -251,6 +254,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       </ChatCorner>
       <div className="conversation" ref={fadeUnderTopBar}>
         <ChatLayout
+          scrollButton={<ChatLayoutScrollButton isVisible={follow.behind} onClick={follow.jump} />}
           composer={
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
             <div className="dock" onKeyDown={revisions.onDockKeyDown}>
@@ -330,7 +334,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           }
         >
           {!empty && (
-            <Followed>
+            <Followed attach={follow.attach}>
               <Transcript
                 blocks={blocks}
                 onAnswer={answer}
@@ -414,14 +418,43 @@ function fadeUnderTopBar(conversation: HTMLDivElement | null): (() => void) | un
   return watchScroll(conversation, scroller);
 }
 
+/** Following the end of the transcript (follow.ts): whether the reader is behind it, the jump back, and the hookup. */
+function useFollowEnd() {
+  const [behind, setBehind] = useState(false);
+  const handle = useRef<FollowHandle | null>(null);
+  const attach = useCallback((scroller: HTMLElement, content: HTMLElement) => {
+    const follow = followEnd(scroller, content, setBehind);
+    handle.current = follow;
+    return () => {
+      follow.stop();
+      handle.current = null;
+      setBehind(false);
+    };
+  }, []);
+  const jump = useCallback(() => handle.current?.follow(), []);
+  return { behind, attach, jump };
+}
+
 /**
- * The conversation's content, handed to ChatLayout so it can watch it grow and follow the end. ChatLayout learns of
- * the content only through this ref; Astryx's own ChatMessageList sets it too, but is a live region that would read
- * out every streamed token, so quail marks its own wrapper instead.
+ * The conversation's content, whose end quail follows itself (follow.ts). It does not hand ChatLayout its contentRef:
+ * that would start Astryx's own follower, whose spring falls behind bursty output and which stops for good when a
+ * folding row and new output land together. The scroller is ChatLayout's root, attached by the time effects run.
  */
-function Followed({ children }: { children: ReactNode }): ReactNode {
+function Followed({
+  children,
+  attach,
+}: {
+  children: ReactNode;
+  attach: (scroller: HTMLElement, content: HTMLElement) => () => void;
+}): ReactNode {
   const layout = useChatLayoutContext();
-  return <div ref={layout?.contentRef}>{children}</div>;
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = layout?.scrollContainerRef.current;
+    if (!scroller || !content.current) return undefined;
+    return attach(scroller, content.current);
+  }, [layout, attach]);
+  return <div ref={content}>{children}</div>;
 }
 
 /** Copy, save and open: what a command can only ask the page to do. */
