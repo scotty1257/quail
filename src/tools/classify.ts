@@ -137,7 +137,15 @@ const RM_FORCED = /\brm\s(?:[^;&|\n]*\s)?-(?:-recursive|-force|\w*[rRf])/;
  * `export` (the same), `limit` (sets a limit when given a value) and `examine` (forks launchd).
  */
 const LAUNCHCTL_READS = [
-  ...['list', 'print-disabled', 'blame', 'version', 'variant', 'help', 'managername', 'manageruid', 'managerpid'],
+  'list',
+  'print-disabled',
+  'blame',
+  'version',
+  'variant',
+  'help',
+  'managername',
+  'manageruid',
+  'managerpid',
   'error',
 ];
 
@@ -591,20 +599,20 @@ const isKillProbe = ([program, signal, ...rest]: string[]) =>
 /** A `kill -0` given words quail can't see: a variable among its words, or more from xargs. */
 const KILL_PROBE_HIDDEN = /\bkill[ \t]+-0\b[^;&|\n]*\$|\bxargs\b[^;&|\n]*\bkill[ \t]+-0\b/i;
 
-/** Shells other than zsh: bash's kill, and maybe theirs, read `-s 9` after `-0` as the signal to send. */
-const OTHER_SHELLS = /\b(?:sh|bash|dash|ksh|mksh|ash|yash|posh|csh|tcsh|fish|busybox)\b/i;
-
 /**
  * Why a `kill -0` that KILLS let through may still send a signal: a variable among its words (or words from xargs)
  * could become `-s 9 -1`, and bash's kill reads options after `-0` (`kill -0 -s 9 -1` stops every process), as Linux's
- * /bin/kill does anywhere on its line. Only zsh's kill and macOS's /bin/kill take the signal from the first word
- * alone, so such a line runs unasked only on a Mac whose $SHELL (what run_command runs, see sandbox.ts) is zsh, with
- * no other shell named on the line and no glob that could be one.
+ * /bin/kill does anywhere on its line. Only zsh's own kill takes the signal from the first word alone, so such a line
+ * runs unasked only on a Mac whose $SHELL (what run_command runs, see sandbox.ts) is zsh, where every `kill` in the
+ * text is a top-level statement zsh runs itself. A kill inside another program's text (`bash -c`, `python3 -c`,
+ * `osascript`, `xargs`, `eval`, `command`) could reach a different kill, and a glob could be any program.
  */
-function killProbeDanger(cmd: string): string | undefined {
+function killProbeDanger(cmd: string, line: ShellLine): string | undefined {
   if (!KILL_PROBE_HIDDEN.test(cmd)) return;
   const zsh = programName(process.env.SHELL || '/bin/bash') === 'zsh';
-  if (zsh && process.platform === 'darwin' && !OTHER_SHELLS.test(cmd) && !/[*?[]/.test(cmd)) return;
+  const named = cmd.match(/\bkill\b/gi)?.length ?? 0;
+  const statements = line.statements.filter((s) => programName(s.argv[0] ?? '') === 'kill').length;
+  if (zsh && process.platform === 'darwin' && named === statements && !/[*?[]/.test(cmd)) return;
   return "kills processes: a variable after kill -0 could name a signal, so quail can't tell it only checks";
 }
 
@@ -789,16 +797,19 @@ function parentRealPath(abs: string): string | undefined {
   return parent === undefined ? undefined : join(parent, basename(abs));
 }
 
+/** The per-user temp folder macOS gives each user (`/private/var/folders/xx/<hash>/T`), and none of its neighbours. */
+const MAC_USER_TEMP = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/;
+
 /**
  * The real paths of the temp folders an rm may clear scratch files from unasked: /tmp, and os.tmpdir() when it is
- * a temp folder too (inside /tmp or macOS's /private/var/folders), so a TMPDIR set to home or a project doesn't
- * count. The sandbox lets commands write in both (sandbox.ts). Read when called, since TMPDIR can change.
+ * a temp folder too (inside /tmp, or the per-user MAC_USER_TEMP), so a TMPDIR set to home, a project, or another
+ * folder under /private/var/folders doesn't count. The sandbox lets commands write in both (sandbox.ts). Read when
+ * called, since TMPDIR can change.
  */
 function scratchRoots(): string[] {
   const tmp = realTarget('/tmp') ?? '/tmp';
   const temp = realTarget(resolve(tmpdir()));
-  const folders = '/private/var/folders';
-  const isTemp = temp !== undefined && (within(tmp, temp) || (within(folders, temp) && temp !== folders));
+  const isTemp = temp !== undefined && (within(tmp, temp) || MAC_USER_TEMP.test(temp));
   return isTemp ? [tmp, temp] : [tmp];
 }
 
@@ -830,7 +841,8 @@ function scratchFile(operand: string, cwd: string, top: string): boolean {
 /**
  * Whether every `rm` in the line deletes only scratch files in a temp folder (scratchFile) or project files that
  * `recoverable` says can be undone, so its RM_FORCED danger can be left out. Each path must be one or the other, and
- * `recoverable` is asked about the project files alone. It must be a plain `rm` the line states itself: a wrapper
+ * `recoverable` is asked about the project files alone, and a scratch file only counts when nothing before the rm can
+ * have moved something there (nothingRunsBeforeRm). It must be a plain `rm` the line states itself: a wrapper
  * (`sh -c`, `xargs`, `sudo`, `find -exec`, `command`) that holds an `rm -rf` keeps the danger, and so does a line
  * quail can't read in full, a glob, a variable, or a path that leads outside the project through a symlink or `..`.
  */
@@ -847,18 +859,38 @@ function explainedDelete(
   if (!forced.length || forced.some((c) => c.argv[0].toLowerCase() !== 'rm')) return false;
   const top = realRoot(root);
   const paths: string[] = [];
+  let scratch = false;
   for (const { argv, unresolved } of line.commands) {
     if (argv[0] !== 'rm') continue;
     const operands = rmOperands(argv.slice(1));
     if (unresolved || !operands.length) return false;
     for (const operand of operands) {
-      if (scratchFile(operand, cwd, top)) continue;
+      if (scratchFile(operand, cwd, top)) {
+        scratch = true;
+        continue;
+      }
       const real = deletedPath(operand, cwd, root);
       if (real === undefined) return false;
       paths.push(real);
     }
   }
+  if (scratch && !nothingRunsBeforeRm(line)) return false;
   return !paths.length || (recoverable?.(paths) ?? false);
+}
+
+/**
+ * Whether no statement on the line can change a scratch path before an rm deletes it. scratchFile looked at the path
+ * before anything ran, so `mv ~/Documents /tmp/x; rm -rf /tmp/x` would find nothing there and delete the folder. Every
+ * rm must be a top-level statement, and every statement before the last rm must only read (READ_ONLY) or be an rm,
+ * which can't put anything anywhere. A `&` or a pipe runs statements side by side, so then every statement must.
+ */
+function nothingRunsBeforeRm({ statements, connectors, commands }: ShellLine): boolean {
+  const isRm = (argv: string[]) => argv[0] === 'rm';
+  if (commands.filter((c) => isRm(c.argv)).length !== statements.filter((s) => isRm(s.argv)).length) return false;
+  const harmless = (argv: string[]) => isRm(argv) || isReadOnly(argv);
+  if (connectors.some((c) => c === '&' || PIPES.has(c))) return statements.every((s) => harmless(s.argv));
+  const lastRm = statements.findLastIndex((s) => isRm(s.argv));
+  return statements.slice(0, lastRm).every((s) => harmless(s.argv));
 }
 
 /** find tests whose value is a pattern matched against paths, not a path to work on. */
@@ -943,7 +975,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     )?.[1] ??
     argvDanger(line, cwd) ??
     unresolvedDanger(line) ??
-    killProbeDanger(cmd) ??
+    killProbeDanger(cmd, line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
     secretTextReason(cmd) ??
     runsLaterTextReason(runsLaterText(line, cmd)) ??

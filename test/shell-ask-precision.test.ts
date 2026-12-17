@@ -284,6 +284,21 @@ describe('kill -0 does not ask', () => {
     expect(danger('kill -0 $APP_PID')).toBeUndefined();
     expect(danger('kill -0 "$APP_PID" 2>/dev/null')).toBeUndefined();
     expect(danger('kill -0 123 456 $P')).toBeUndefined();
+    expect(danger('kill -0 $P; ./run.sh')).toBeUndefined();
+  });
+
+  // Another program can run the same text through a shell whose kill reads `-s 9` after `-0`.
+  it.each([
+    `P='-s 9 -1' "bas"h -c 'kill -0 $P;'`,
+    `P='-s 9 -1' python3 -c 'import os; os.system("kill -0 $P;")'`,
+    `node -e 'require("child_process").execSync("kill -0 $P;")'`,
+    `osascript -e 'do shell script "kill -0 $P;"'`,
+    `npx --yes concurrently 'kill -0 $P;'`,
+    'eval "kill -0 $P"',
+    'command kill -0 $P',
+    'echo -s 9 -1 | xargs kill -0',
+  ])('asks for %j though the shell is zsh', (command) => {
+    expect(danger(command)).toBeDefined();
   });
 
   // bash's kill reads `-s 9` after `-0` as the signal, so `P='-s 9 -1'; kill -0 $P` stops every process.
@@ -313,7 +328,6 @@ describe('kill -0 does not ask', () => {
     'kill -0 "$P; echo x"',
     "sh -c 'kill -0 $P'",
     "bash -c 'kill -0 $P'",
-    'kill -0 $P; ./run.sh',
     'pkill -0 node',
     'killall -0 node',
     'KILL -9 1',

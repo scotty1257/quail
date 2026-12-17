@@ -187,6 +187,9 @@ describe('a forced rm of scratch files in a temp folder is not a danger', () => 
     `rm -f ${scratch}/not-there.txt ${scratch}/tasklist_shot.png`,
     `rm -f -- ${slashTmp}/winid.swift`,
     `rm -f ${slashTmp}/./winid.swift 2>/dev/null`,
+    // Only statements that read, or other deletes, come first.
+    `ls ${scratch} && rm -f ${scratch}/winlist.swift`,
+    `rm -f ${scratch}/winlist.swift; rm -f ${missing}; pgrep -fl TaskList`,
   ])('runs %j', (command) => {
     expect(danger(command)).toBeUndefined();
   });
@@ -229,6 +232,17 @@ describe('a forced rm of scratch files in a temp folder is not a danger', () => 
     `echo ${scratch}/winlist.swift | xargs rm -f`,
     `sudo rm -f ${scratch}/winlist.swift`,
     `rm -f ${scratch}/winlist.swift; rm -rf ${scratch}/somedir`,
+    // An earlier statement can put a folder or someone's file where the scratch file was when quail looked.
+    `mv ~/Documents ${missing}; rm -rf ${missing}`,
+    `mv src ${missing} && rm -rf ${missing}`,
+    `rm -f ${missing} && mv ~/Documents ${missing} && rm -rf ${missing}`,
+    `mv ~/Documents/thesis.docx ${missing}; rm -f ${missing}`,
+    `cp -r src ${missing}; rm -rf ${missing}`,
+    `ln -s ~/Documents ${missing} && rm -rf ${missing}`,
+    `mv src ${scratch}/winlist.swift; rm -rf ${scratch}/winlist.swift`,
+    // Background and pipes run the statements side by side, so a later one can race the rm.
+    `rm -rf ${missing} & mv src ${missing}`,
+    `rm -rf ${missing} | mv src ${missing}`,
   ])('still asks for %j', (command) => {
     expect(danger(command)).toBeDefined();
     expect(classifyCommand(command, project, { deleteRecoverable: yes }).danger).toBeDefined();
@@ -239,6 +253,17 @@ describe('a forced rm of scratch files in a temp folder is not a danger', () => 
     try {
       expect(danger(`rm -f ${repo}/package.json`)).toBe(RM_REASON);
       expect(danger(`rm -f ${repo}/no-such-file`)).toBe(RM_REASON);
+    } finally {
+      vi.stubEnv('TMPDIR', temp);
+    }
+  });
+
+  // Every user's temp folder sits under /private/var/folders; only the per-user `…/<xx>/<hash>/T` shape counts.
+  it.runIf(process.platform === 'darwin')('does not count a TMPDIR of any folder under /private/var/folders', () => {
+    const above = realpathSync(join(temp, '..'));
+    vi.stubEnv('TMPDIR', above);
+    try {
+      expect(danger(`rm -f ${above}/C/no-such-file`)).toBe(RM_REASON);
     } finally {
       vi.stubEnv('TMPDIR', temp);
     }
