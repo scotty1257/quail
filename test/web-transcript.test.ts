@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
@@ -262,8 +262,8 @@ describe('the row under a message', () => {
 describe("a conversation's exchanges", () => {
   const now = new Date(2026, 11, 18, 16, 30).getTime();
   const at = (h: number, m: number) => new Date(2026, 11, 18, h, m).getTime();
-  const draw = (blocks: Block[]) =>
-    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, now, locale: 'en-US' }));
+  const draw = (blocks: Block[], tail?: ReactNode) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, now, locale: 'en-US', tail }));
   /** The owner's message `n` and quail's turn answering it: a thought, a tool call and the answer. */
   const exchange = (n: number, when?: number): Block[] => [
     { ...FIXTURES.user, id: `u${n}`, turnId: `t${n}`, ...(when === undefined ? {} : { at: when }) } as Block,
@@ -298,9 +298,44 @@ describe("a conversation's exchanges", () => {
     expect(plain(divider[1])).toMatch(/<time dateTime="[^"]+"[^>]*>2:41 PM<\/time>/);
     expect(out.indexOf(divider[0])).toBeGreaterThan(out.indexOf('data-message="b1"'));
     expect(out.indexOf(divider[0])).toBeLessThan(out.indexOf('data-message="u2"'));
-    // The message itself still says when it was said, which is what a screen reader hears.
-    const message = out.slice(out.indexOf('data-message="u2"'));
-    expect(plain(message.slice(0, message.indexOf('</li>')))).toContain('>2:41 PM</time>');
+  });
+
+  it('shows a message its own time only where no divider above it does, and keeps it for a screen reader there', () => {
+    const out = draw([...exchange(1, at(14, 30)), ...exchange(2, at(14, 41))]);
+    /** The message's time element, as its row draws it. */
+    const timeOf = (id: string) => {
+      const row = out.slice(out.indexOf(`data-message="${id}"`));
+      return plain(row.slice(0, row.indexOf('</li>'))).match(/<time class="([^"]+)"[^>]*>([^<]+)<\/time>/);
+    };
+    // The first exchange has no divider, so its message shows its time.
+    expect(timeOf('u1')?.slice(1)).toEqual(['message-time', '2:30 PM']);
+    // Under a divider the time is still in the row, out of sight: the divider is hidden from a screen reader.
+    expect(timeOf('u2')?.slice(1)).toEqual(['message-time sr-only', '2:41 PM']);
+  });
+
+  it("draws what comes before the owner's first message on the page, outside any turn", () => {
+    const notice = { ...FIXTURES.notice, id: 'n0', turnId: 't0' } as Block;
+    const out = draw([notice, ...exchange(1)]);
+    const [opening] = out.split('<li class="turn-band">');
+    expect(opening).toContain('data-kind="notice"');
+    expect(opening).toContain('data-message="u1"');
+    expect(count(out, 'class="turn-band"')).toBe(1);
+  });
+
+  it("draws the busy line at the end of the newest turn, and in a turn of its own before quail's first row", () => {
+    const busy = createElement('p', { className: 'busy-line' }, 'Rummaging');
+    const running = draw([...exchange(1)], busy);
+    const turn = running.slice(running.indexOf('<li class="turn-band">'));
+    expect(turn).toContain('data-message="b1"');
+    expect(turn.endsWith('<li class="turn-tail"><p class="busy-line">Rummaging</p></li></ol></li></ol>')).toBe(true);
+    // Just sent: the owner's message has a turn already, holding the busy line alone.
+    const sent = draw([...exchange(1), { ...FIXTURES.user, id: 'u2', turnId: 't2' } as Block], busy);
+    expect(count(sent, 'class="turn-band"')).toBe(2);
+    expect(sent).toMatch(
+      /data-message="u2".*<li class="turn-band"><ol class="turn-rows"><li class="turn-tail"><p class="busy-line">/,
+    );
+    // Only one turn has it.
+    expect(count(sent, 'class="busy-line"')).toBe(1);
   });
 
   it('rises the divider with its message when the message arrived live, and holds it still otherwise', () => {

@@ -267,7 +267,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     ) : (
       <BusyLine seed={line.seed} />
     ));
-  // Where the busy line was, the egg hatches, and its line fades out a few seconds later.
+  // Where the busy line was, the egg hatches, and its line fades out a few seconds later. In the transcript both are
+  // the newest turn's last row; before the first block, they follow the welcome.
   const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
@@ -423,8 +424,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 caughtUp={state.caughtUp}
                 stats={state.stats}
                 turnModels={state.turnModels}
+                tail={tail}
               />
-              {tail}
               {state.outputs.map((markdown, i) => (
                 <Card key={i} className="command-output">
                   <Markdown text={markdown} />

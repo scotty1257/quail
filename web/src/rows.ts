@@ -225,20 +225,25 @@ export type TranscriptRow =
  * A piece of the transcript as the page lays it out. An exchange is the owner's message and quail's turn answering
  * it: the message stands alone, after a divider with its time (`divider`, when it was said) when it starts a later
  * exchange; the turn is every row after it up to the next message, its thoughts, steps, approvals and notices
- * included, which the page sets on one tint.
+ * included, which the page sets on one tint. The rows before the first message (a notice at the start) answer no
+ * message, so they are the `opening`, on the page and not on a tint.
+ *
+ * `tail` marks the part that ends with the busy line or the hatch: the newest turn, which the page draws them in.
  */
 export type TranscriptPart =
   | { kind: 'message'; row: UserRow; divider?: number }
   | {
       kind: 'turn';
       /**
-       * The turn's key: the message it answers (`turn:start` for rows before the first message). A turn's first row
-       * can change while it runs (a held aside folds into its run once the turn ends), and a key taken from it would
-       * draw every row of the turn afresh then, closing what the owner had opened.
+       * The turn's key: the message it answers. A turn's first row can change while it runs (a held aside folds into
+       * its run once the turn ends), and a key taken from it would draw every row of the turn afresh then, closing
+       * what the owner had opened.
        */
       id: string;
       rows: TranscriptRow[];
-    };
+      tail?: true;
+    }
+  | { kind: 'opening'; rows: TranscriptRow[]; tail?: true };
 
 /** What the rows are worked out from. */
 export interface RowsInput {
@@ -303,8 +308,12 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
  * The rows grouped into the owner's messages and quail's turns, in order (see TranscriptPart). Two messages with
  * nothing between them have no turn between them; a message with no time, from a save that kept none, has no
  * divider, since none is made up.
+ *
+ * With `tail` (quail is working, or has just hatched), the newest turn ends with it. A message with no turn after it
+ * gets one of the tail alone, under the key its rows will have, so the band is there from the moment the message is
+ * sent and the rows that come land in it without drawing it afresh.
  */
-export function transcriptParts(rows: readonly TranscriptRow[]): TranscriptPart[] {
+export function transcriptParts(rows: readonly TranscriptRow[], o: { tail?: boolean } = {}): TranscriptPart[] {
   const parts: TranscriptPart[] = [];
   let messages = 0;
   for (const row of rows) {
@@ -314,11 +323,20 @@ export function transcriptParts(rows: readonly TranscriptRow[]): TranscriptPart[
       continue;
     }
     const last = parts.at(-1);
-    if (last?.kind === 'turn') last.rows.push(row);
-    else parts.push({ kind: 'turn', id: `turn:${last?.row.id ?? 'start'}`, rows: [row] });
+    if (last?.kind === 'message') parts.push({ kind: 'turn', id: turnKey(last.row), rows: [row] });
+    else if (last) last.rows.push(row);
+    else parts.push({ kind: 'opening', rows: [row] });
   }
+  if (!o.tail) return parts;
+  const last = parts.at(-1);
+  if (last === undefined) parts.push({ kind: 'opening', rows: [], tail: true });
+  else if (last.kind === 'message') parts.push({ kind: 'turn', id: turnKey(last.row), rows: [], tail: true });
+  else last.tail = true;
   return parts;
 }
+
+/** The key of the turn that answers a message. */
+const turnKey = (message: UserRow): string => `turn:${message.id}`;
 
 /** The sources each answer's citations link to, read from the unfolded blocks, where a turn's searches still sit. */
 function answerSources(blocks: readonly Block[]): Map<string, Source[]> {

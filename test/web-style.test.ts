@@ -1703,8 +1703,24 @@ describe("quail's turns and its answers", () => {
 
   it('spaces the items of a list in an answer about 0.55em apart', () => {
     const gap = declaredAtTop('.assistant .md li + li', 'margin-block-start');
-    if (!gap) throw new Error('no gap between list items in an answer');
-    expect(lengthPx(gap) / lengthPx('var(--quail-message-size)')).toBeCloseTo(0.55, 1);
+    const size = declaredAtTop('.assistant', '--quail-md-size');
+    if (!gap || !size) throw new Error('no gap between list items in an answer, or no size for its words');
+    expect(lengthPx(gap) / lengthPx(size)).toBeCloseTo(0.55, 1);
+  });
+
+  it("pads a turn's tint less on a phone, so its rows keep their width", () => {
+    // On a phone the shell draws no sidebar (Astryx's AppShell below its breakpoint); beside one the tint has room.
+    expect(declaredAtTop('.turn-band', 'padding')).toBe('var(--spacing-3)');
+    expect(declaredAtTop('.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band', 'padding')).toBe(
+      'var(--spacing-4)',
+    );
+  });
+
+  it("keeps a code block's own hairline in a turn, and sets the busy line and the hatch as the turn's last row", () => {
+    expect(rulesOf(CSS).some((r) => r.selectors.some((s) => s.startsWith('.turn-band .code-block')))).toBe(false);
+    // In the turn the rows' gap stands the line off the row above; out of one (under the welcome) its own margin does.
+    expect(declaredAtTop('.turn-tail > .busy-line', 'margin-block-start')).toBe('0');
+    expect(declaredAtTop('.turn-tail > .hatch-hold', 'margin-block-start')).toBe('0');
   });
 
   it("numbers a code block's lines in the stylesheet, dimmer than its comments and out of any selection", () => {
@@ -1712,6 +1728,9 @@ describe("quail's turns and its answers", () => {
     // neither the block's text nor a selection, so Copy and a drag across the block both give the code alone.
     expect(declared('.code-lines > span::before', 'content')).toMatch(/^counter\(/);
     expect(declared('.code-lines', 'user-select')).toBe('none');
+    // The numbers read the size and leading the theme gives <code>, so each stays on its line if those change.
+    expect(declared('.code-lines', 'font-size')).toBe('var(--text-code-size)');
+    expect(declared('.code-lines', 'line-height')).toBe('var(--text-code-leading)');
     const colour = declared('.code-lines', 'color');
     if (!colour) throw new Error('.code-lines sets no colour');
     for (const theme of THEMES) {

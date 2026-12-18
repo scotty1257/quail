@@ -2784,7 +2784,7 @@ button.row-title:disabled {
 
 /*
  * The divider before a later exchange: its time, small and in the secondary colour as a message's own time is, with
- * a hairline running out from it to either side of the column.
+ * a hairline running out from it to either side of the column, 1px of the border colour as every outlined edge is.
  */
 .exchange-divider {
   display: flex;
@@ -2814,24 +2814,27 @@ button.row-title:disabled {
 }
 
 /*
- * One of quail's turns: its thoughts, steps, approvals and answer on a faint tint of the text colour, at a card's
- * corner, padded so no word touches its edge. The owner's message stays on the page beside it, so each side of the
- * conversation reads as one piece. Its rows keep the transcript's gap between them.
+ * One of quail's turns: its thoughts, steps, approvals and answer, and the busy line or the hatch while it is the
+ * newest, on a faint tint of the text colour, at a card's corner, padded so no word touches its edge. The owner's
+ * message stays on the page beside it, so each side of the conversation reads as one piece. Its rows keep the
+ * transcript's gap between them. On a phone, where the shell draws no sidebar, the padding is a step less, so a
+ * tool's row keeps its width before it cuts its label.
  *
- * The tint darkens the light page a step, and two of the colours a turn draws with had nothing to spare there: the
- * warning's words (a warning notice, a call that left a failed check) read 4.54:1 on the page and 4.17:1 on the tint,
- * and an icon that is off (Retry while a turn runs) 3.1:1 and 2.87:1. Inside a turn the warning takes a tenth of the
- * ink and the off icons a little more of the grey, which moves both away from the ground in either theme; on the tint
- * they read 4.65:1 and 3.2:1, a hair above the page's. The warning goes by way of --quail-turn-warning, read on the
- * band, since a property can't be set from its own value.
+ * The tint darkens the light page a step, and the warning's words (a warning notice, a call that left a failed
+ * check) had nothing to spare there: 4.66:1 on the page and 4.28:1 on the tint. Inside a turn the warning takes a
+ * tenth of the ink, which moves it away from the ground in either theme, to 4.74:1 on the light tint. It goes by way
+ * of --quail-turn-warning, read on the band, since a property can't be set from its own value. Every other colour a
+ * turn draws with keeps its reading on the tint as the theme has it (web-style.test.ts measures them all).
  */
 .turn-band {
   --quail-turn-warning: var(--color-text-warning);
-  --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 76%, transparent);
-  --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 76%, transparent);
-  padding: var(--spacing-4);
+  padding: var(--spacing-3);
   border-radius: var(--radius-container);
   background-color: color-mix(in srgb, var(--color-text-primary) 4.5%, transparent);
+}
+
+.astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band {
+  padding: var(--spacing-4);
 }
 
 .turn-rows {
@@ -3780,6 +3783,15 @@ button.row-title:disabled {
   opacity: 0;
 }
 
+/*
+ * In a turn (Transcript's tail) the busy line and the hatch are its last row, a row's gap below the one before, so
+ * their own margin, which stands them off the welcome before the first block, goes.
+ */
+.turn-tail > .busy-line,
+.turn-tail > .hatch-hold {
+  margin-block-start: 0;
+}
+
 .done-line {
   display: flex;
   align-items: center;
@@ -4084,10 +4096,11 @@ button.row-title:disabled {
 }
 
 /*
- * The line numbers: in the code's face, size and line, with the code's own padding above and below, so each number
- * sits on its line. They start where the language label does and stand the code's padding off it, right-aligned so
- * the digits of a long block line up. They are a step dimmer than a comment (the disabled grey, 3:1 on the block),
- * and drawn as counters on empty spans (CodeBlock's LineNumbers), so no number is text a selection or Copy can take.
+ * The line numbers: in the code's face, and in the size and leading the theme gives <code>, with the code's own
+ * padding above and below, so each number sits on its line. They start where the language label does and stand the
+ * code's padding off it, right-aligned so the digits of a long block line up. They are a step dimmer than a comment
+ * (the disabled grey, 3:1 on the block), and drawn as counters on empty spans (CodeBlock's LineNumbers), so no number
+ * is text a selection or Copy can take.
  */
 .code-lines {
   display: flex;
@@ -4096,8 +4109,8 @@ button.row-title:disabled {
   padding-inline-start: var(--spacing-3);
   color: var(--color-text-disabled);
   font-family: var(--font-family-code);
-  font-size: var(--quail-code-size);
-  line-height: var(--quail-code-leading);
+  font-size: var(--text-code-size);
+  line-height: var(--text-code-leading);
   font-variant-numeric: tabular-nums;
   text-align: end;
   counter-reset: code-line;
@@ -4107,14 +4120,6 @@ button.row-title:disabled {
 .code-lines > span::before {
   content: counter(code-line);
   counter-increment: code-line;
-}
-
-/*
- * On a turn's tint the block keeps an edge: in the dark theme its code fill is within a hair of the tint (1.02:1),
- * and the block would read as loose text.
- */
-.turn-band .code-block {
-  border: calc(var(--border-width) / 2) solid var(--color-border);
 }
 
 /* A command's output sits in a card, so the code blocks in it take the code fill too, a step off the card. */

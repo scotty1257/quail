@@ -91,6 +91,8 @@ interface Drawing {
   /** Fetches a tool's saved image (image.read); without it the thumbnails stay placeholders. */
   readImage?: ReadToolImage;
   row: MessageRow;
+  /** The owner's messages whose exchange divider shows their time: their own rows keep it for a screen reader only. */
+  dated: ReadonlySet<string>;
 }
 
 /**
@@ -118,9 +120,15 @@ export function Transcript({
   locale,
   onError,
   docked,
+  tail,
 }: {
   blocks: Block[];
   onAnswer: SendAnswer;
+  /**
+   * The busy line while quail works, or the hatch once a long task is done: drawn as the newest turn's last row, so
+   * it sits on that turn's tint (see transcriptParts).
+   */
+  tail?: ReactNode;
   /** The approvals docked on the composer instead, by block id (useApprovalDock): their rows are left out. */
   docked?: ReadonlySet<string>;
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
@@ -161,6 +169,7 @@ export function Transcript({
     lastOutput,
     sentImages,
   }).filter((row) => !(row.kind === 'approval' && docked?.has(row.id)));
+  const parts = transcriptParts(rows, { tail: Boolean(tail) });
   const drawing: Drawing = {
     onAnswer,
     folder,
@@ -170,10 +179,11 @@ export function Transcript({
     arrived: arrivals.arrived,
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
+    dated: new Set(parts.flatMap((p) => (p.kind === 'message' && p.divider !== undefined ? [p.row.id] : []))),
   };
   return (
     <ol className="transcript" ref={list}>
-      <Parts parts={transcriptParts(rows)} drawing={drawing} />
+      <Parts parts={parts} drawing={drawing} tail={tail} />
     </ol>
   );
 }
@@ -208,24 +218,45 @@ export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, wa
 
 /**
  * The transcript's own list items: each of the owner's messages, after its exchange's divider, and each of quail's
- * turns as one item holding its rows, which the stylesheet sets on a tint. Each is keyed by its message, so a part
- * that arrives later remounts none before it.
+ * turns as one item holding its rows, which the stylesheet sets on a tint; the rows before the first message are the
+ * transcript's own. Each is keyed by its message, so a part that arrives later remounts none before it. `tail` is
+ * drawn where transcriptParts marks it, as the last row there.
  */
-function Parts({ parts, drawing }: { parts: readonly TranscriptPart[]; drawing: Drawing }): ReactNode {
-  return parts.map((part) =>
-    part.kind === 'turn' ? (
+function Parts({
+  parts,
+  drawing,
+  tail,
+}: {
+  parts: readonly TranscriptPart[];
+  drawing: Drawing;
+  tail: ReactNode;
+}): ReactNode {
+  return parts.map((part) => {
+    if (part.kind === 'message') {
+      return (
+        <Fragment key={part.row.id}>
+          {part.divider !== undefined && <ExchangeDivider at={part.divider} message={part.row.id} drawing={drawing} />}
+          <RowItem row={part.row} drawing={drawing} />
+        </Fragment>
+      );
+    }
+    if (part.kind === 'opening') {
+      return (
+        <Fragment key="opening">
+          <Rows rows={part.rows} drawing={drawing} />
+          {part.tail && <li>{tail}</li>}
+        </Fragment>
+      );
+    }
+    return (
       <li key={part.id} className="turn-band">
         <ol className="turn-rows">
           <Rows rows={part.rows} drawing={drawing} />
+          {part.tail && <li className="turn-tail">{tail}</li>}
         </ol>
       </li>
-    ) : (
-      <Fragment key={part.row.id}>
-        {part.divider !== undefined && <ExchangeDivider at={part.divider} message={part.row.id} drawing={drawing} />}
-        <RowItem row={part.row} drawing={drawing} />
-      </Fragment>
-    ),
-  );
+    );
+  });
 }
 
 /**
@@ -238,8 +269,9 @@ export function dividerClass(message: string, arrived: Arrivals['arrived']): str
 
 /**
  * The line before a later exchange: when its message was said, centred between two hairlines, as the message's own
- * time is written. A screen reader skips it: the message's row says the same time right after the message, and a
- * list item that only repeated it would be one more stop with nothing new.
+ * time is written. It stands in for the time in the message's row, which is then out of sight (Drawing.dated). A
+ * screen reader skips the divider and hears that time instead, right after the message: a list item that only said
+ * the time would be one more stop, before the words it belongs to.
  */
 function ExchangeDivider({ at, message, drawing }: { at: number; message: string; drawing: Drawing }): ReactNode {
   const time = messageTime(at, drawing.row.now ?? Date.now(), drawing.row.locale);
@@ -709,11 +741,14 @@ function MessageRowView({
   row,
   aside,
   stats,
+  timeUnseen,
 }: {
   block: MessageBlock;
   row: MessageRow;
   aside: boolean;
   stats?: StatsView;
+  /** The divider above shows the time already (see ExchangeDivider). */
+  timeUnseen?: boolean;
 }): ReactNode {
   const { toggle, details } = useStatsDisclosure(stats);
   return (
@@ -723,6 +758,7 @@ function MessageRowView({
         copy={block.text}
         actions={aside ? undefined : row.actionsFor?.(block)}
         at={aside ? undefined : block.at}
+        timeUnseen={timeUnseen}
         stats={toggle}
         now={row.now}
         locale={row.locale}
@@ -741,7 +777,7 @@ function UserMessage({ row, drawing }: { row: UserRow; drawing: Drawing }): Reac
         <ChatMessageBubble className="user-bubble">{row.block.text}</ChatMessageBubble>
       </ChatMessage>
       <SentImages images={row.sent} />
-      <MessageRowView block={row.block} row={drawing.row} aside={false} />
+      <MessageRowView block={row.block} row={drawing.row} aside={false} timeUnseen={drawing.dated.has(row.id)} />
     </>
   );
 }

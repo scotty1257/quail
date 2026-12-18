@@ -813,15 +813,19 @@ describe("the transcript's exchanges", () => {
   const said = (id: string, turnId: string, when?: number) =>
     ({ id, kind: 'user', turnId, text: `Message ${id}`, ...(when === undefined ? {} : { at: when }) }) as Block;
   const of = (block: Block, turnId: string) => ({ ...block, id: `${block.id}-${turnId}`, turnId }) as Block;
-  /** Each part as the page draws it: a message by its id (with its divider's time), a turn by its key and rows. */
+  /**
+   * Each part as the page draws it: a message by its id (with its divider's time), a turn by its key and rows, and the
+   * rows before the first message as `opening`; `tail` marks where the busy line or the hatch goes.
+   */
   const shape = (parts: readonly TranscriptPart[]) =>
-    parts.map((p) =>
-      p.kind === 'message'
-        ? p.divider === undefined
-          ? p.row.id
-          : `${new Date(p.divider).getHours()}:${new Date(p.divider).getMinutes()} ${p.row.id}`
-        : { [p.id]: p.rows.map((r) => r.id) },
-    );
+    parts.map((p) => {
+      if (p.kind === 'message') {
+        const when = p.divider === undefined ? undefined : new Date(p.divider);
+        return when ? `${when.getHours()}:${when.getMinutes()} ${p.row.id}` : p.row.id;
+      }
+      const ids = [...p.rows.map((r) => r.id), ...(p.tail ? ['tail'] : [])];
+      return p.kind === 'turn' ? { [p.id]: ids } : { opening: ids };
+    });
 
   it("sets each of quail's turns apart as one run of rows, its steps, thoughts and approvals included", () => {
     const blocks = [
@@ -859,14 +863,32 @@ describe("the transcript's exchanges", () => {
     ]);
   });
 
-  it('gives two messages in a row no turn between them, and a turn of what came before the first message', () => {
+  it('puts no turn between two messages in a row, and none around what came before the first message', () => {
     const blocks = [of(notice, 't0'), said('u1', 't1', at(8, 0)), said('u2', 't2', at(8, 1)), of(answer, 't2')];
     expect(shape(transcriptParts(rows(blocks)))).toEqual([
-      { 'turn:start': ['f-t0'] },
+      { opening: ['f-t0'] },
       'u1',
       '8:1 u2',
       { 'turn:u2': ['b-t2'] },
     ]);
+  });
+
+  it("ends the newest turn with the busy line or the hatch, from the moment the owner's message is sent", () => {
+    const sent = [said('u1', 't1'), of(answer, 't1'), said('u2', 't2')];
+    // Before quail's first row, the turn is the tail alone, under the key its rows will have.
+    expect(shape(transcriptParts(rows(sent), { tail: true }))).toEqual([
+      'u1',
+      { 'turn:u1': ['b-t1'] },
+      'u2',
+      { 'turn:u2': ['tail'] },
+    ]);
+    expect(shape(transcriptParts(rows([...sent, of(read, 't2')]), { tail: true })).at(-1)).toEqual({
+      'turn:u2': ['d-t2', 'tail'],
+    });
+    // No tail, no empty turn.
+    expect(shape(transcriptParts(rows(sent))).at(-1)).toBe('u2');
+    // With no message yet, it goes after the opening rows, outside any turn.
+    expect(shape(transcriptParts(rows([of(notice, 't0')]), { tail: true }))).toEqual([{ opening: ['f-t0', 'tail'] }]);
   });
 
   it("keys a turn by the message it answers, so its rows keep their place as the turn's own rows change", () => {

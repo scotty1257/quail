@@ -51,7 +51,10 @@ const BLOCKS: Block[] = [
   { id: 'a2', kind: 'assistant', turnId: 't2', text: 'Added.', streaming: false, toolCalls: [] },
 ];
 type Message = Extract<Block, { kind: 'user' | 'assistant' }>;
-/** Each message's list item in the transcript's markup, from its tag on: quail's turn is an item of its own around its rows. */
+/**
+ * Each message's list item in the transcript's markup, from its tag on: quail's turn is an item of its own around its
+ * rows.
+ */
 const messageRows = (html: string) =>
   html
     .split('<li ')

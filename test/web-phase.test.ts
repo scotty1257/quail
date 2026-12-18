@@ -422,6 +422,21 @@ describe('the hatch on the page', () => {
     expect(page(fold([started(), request, text('A covey is')]))).not.toContain('busy-line');
   });
 
+  it("draws the busy line in the running turn, from the moment the owner's message is in", () => {
+    // Nothing of quail's has come yet: the turn is the busy line alone, after the message.
+    const sent = page(fold([started()]));
+    const message = sent.indexOf('data-message="');
+    expect(message).toBeGreaterThan(-1);
+    const alone = '<li class="turn-band"><ol class="turn-rows"><li class="turn-tail"><p class="busy-line"';
+    expect(sent.indexOf(alone)).toBeGreaterThan(message);
+    // Once a step is in, the line is the turn's last row, after it and still inside the turn.
+    const working = page(fold([started(), request, toolStart]));
+    const turn = working.slice(working.indexOf('<li class="turn-band">'));
+    expect(turn.indexOf('data-kind="tool"')).toBeGreaterThan(-1);
+    expect(turn.indexOf('data-kind="tool"')).toBeLessThan(turn.indexOf('<li class="turn-tail"><p class="busy-line"'));
+    expect(working.split('class="busy-line"')).toHaveLength(2);
+  });
+
   it('hatches nothing for a turn that was over when the page began showing the conversation', () => {
     // The store watched it run while another conversation was on screen; opening or switching to this one is not
     // watching it.
