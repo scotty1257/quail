@@ -14,6 +14,8 @@ export interface ComposerState {
    * second conversation, and text typed now would vanish with home, so the box is read-only and keeps what it has.
    */
   held?: boolean;
+  /** Shift+Tab has somewhere to go: the mode has a next approval step and no approval waits (approvalmode.ts). */
+  cycle?: boolean;
 }
 
 export type ComposerAction =
@@ -24,12 +26,13 @@ export type ComposerAction =
   | { type: 'recall' }
   | { type: 'openCommands' }
   | { type: 'pick' }
-  | { type: 'closeMenu' };
+  | { type: 'closeMenu' }
+  | { type: 'cycleMode' };
 
 /**
  * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs), Shift+Enter is
  * a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
- * command list, and Up on an empty line while a turn runs brings back the last queued message. Pure, so the tests
+ * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn runs brings back the last queued message. Pure, so the tests
  * call it without a browser.
  */
 export function composerKey(
@@ -41,6 +44,7 @@ export function composerKey(
     if (e.key === 'Escape') return { type: 'closeMenu' };
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
   }
+  if (e.key === 'Tab' && e.shiftKey && state.menu === 'none' && state.cycle) return { type: 'cycleMode' };
   if (e.key === 'Enter') {
     if (e.shiftKey) return { type: 'newline' };
     if (state.text.trim() === '') return { type: 'none' };

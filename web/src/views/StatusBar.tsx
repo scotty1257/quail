@@ -17,6 +17,7 @@ export function StatusBar({
   status,
   approvalWaiting = false,
   onToggleAuto,
+  onTogglePlan,
   modelButton,
   onPickThink,
 }: {
@@ -25,6 +26,8 @@ export function StatusBar({
   approvalWaiting?: boolean;
   /** Turns auto mode on or off; without it, auto shows only as a label. */
   onToggleAuto?: () => void;
+  /** Turns plan mode on or off; the switch shows in code mode only, the one mode that has it. */
+  onTogglePlan?: () => void;
   /**
    * The model button's ref, for the model menu that opens at it and owns its toggle (ModelPicker); without it, the
    * model shows only as a label.
@@ -60,7 +63,11 @@ export function StatusBar({
       ) : (
         status.auto && <Badge variant="neutral" label="auto" />
       )}
-      {status.planMode && <Badge variant="neutral" label="plan" />}
+      {onTogglePlan && status.mode === 'code' ? (
+        <PlanSwitch on={status.planMode} waiting={approvalWaiting} onToggle={onTogglePlan} />
+      ) : (
+        status.planMode && <Badge variant="neutral" label="plan" />
+      )}
     </div>
   );
 }
@@ -86,6 +93,31 @@ function AutoSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; 
   if (waiting) return toggle;
   return (
     <Tooltip content="Approve edits and commands without asking" hasHoverIndication={false}>
+      {toggle}
+    </Tooltip>
+  );
+}
+
+/**
+ * Plan mode as a switch beside Auto-approve, the terminal's `/plan`: the model plans and asks before it edits. Like
+ * the auto switch it shows the engine's state, and it is off while an approval waits so the card is answered first.
+ */
+function PlanSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; onToggle: () => void }): ReactNode {
+  const toggle = (
+    <Switch
+      className="auto-switch"
+      label="Plan first"
+      labelPosition="start"
+      size="sm"
+      value={on}
+      isDisabled={waiting}
+      disabledMessage="Answer the waiting approval first"
+      onChange={onToggle}
+    />
+  );
+  if (waiting) return toggle;
+  return (
+    <Tooltip content="Plan the change before editing anything" hasHoverIndication={false}>
       {toggle}
     </Tooltip>
   );

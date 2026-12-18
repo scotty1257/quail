@@ -309,6 +309,7 @@ export function Composer({
   onSend,
   held = false,
   approvalWaiting = false,
+  onCycleMode,
   onDraftChange,
   voice = false,
   talk,
@@ -330,6 +331,8 @@ export function Composer({
   held?: boolean;
   /** An approval card waits for an answer: the hint points at it. */
   approvalWaiting?: boolean;
+  /** Shift+Tab moves to the next approval mode; given only when there is a next step and no approval waits. */
+  onCycleMode?: () => void;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
   onDraftChange?: (text: string, images: string[]) => void;
   /** The engine offers voice: the mic button shows. */
@@ -475,7 +478,7 @@ export function Composer({
     }
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
-      { text, busy, menu, held },
+      { text, busy, menu, held, cycle: onCycleMode !== undefined },
     );
     switch (action.type) {
       case 'send':
@@ -493,6 +496,9 @@ export function Composer({
       case 'closeMenu':
         e.preventDefault();
         return composer.closeMenu();
+      case 'cycleMode':
+        e.preventDefault();
+        return onCycleMode?.();
       default:
         return;
     }

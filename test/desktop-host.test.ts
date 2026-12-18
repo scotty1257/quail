@@ -819,6 +819,20 @@ describe('session host', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
   });
 
+  it('turns auto off when plan mode goes on, and leaves it as it is when plan mode goes off', async () => {
+    host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
+    const { sessionId } = await openSession(codeProject(), { mode: 'code' });
+
+    const on = request('command.invoke', { sessionId, line: '/plan on' });
+    await host.handle(on);
+    expect(replyFor(on.requestId)).toMatchObject({ ok: true });
+    expect(modeEvents().at(-1)).toEqual({ type: 'mode', planMode: true, auto: false });
+
+    const off = request('command.invoke', { sessionId, line: '/plan off' });
+    await host.handle(off);
+    expect(modeEvents().at(-1)).toEqual({ type: 'mode', planMode: false, auto: false });
+  });
+
   it('refuses to change auto mode while an approval waits, so the switch never answers it', async () => {
     // The terminal allows the waiting request when auto goes on; a switch in the app must not run a tool by itself.
     const cwd = codeProject();

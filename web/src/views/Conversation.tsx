@@ -8,6 +8,7 @@ import { Text } from '@astryxdesign/core/Text';
 
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
+import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
@@ -243,6 +244,13 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   };
   // Unlike the phase's `owner`, this outlives the turn: an approval a turn ended on stays unanswered in the transcript.
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
+  const cycleStep = nextApprovalStep(state.status);
+  /** Auto goes through its own request; plan mode is the `/plan` command. Either way the engine's mode event moves the switch. */
+  const takeStep = (step: ModeStep) =>
+    (step.kind === 'auto'
+      ? connection.request('session.setAuto', { sessionId, auto: step.on })
+      : connection.request('command.invoke', { sessionId, line: step.on ? '/plan on' : '/plan off' })
+    ).catch((e: Error) => setError(e.message));
   const line = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
   const busyLine =
     line &&
@@ -337,6 +345,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 sessionId={sessionId}
                 busy={state.status.busy}
                 approvalWaiting={approvalWaiting}
+                // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
+                onCycleMode={cycleStep && !approvalWaiting ? () => void takeStep(cycleStep) : undefined}
                 queue={state.queue}
                 onError={setError}
                 voice={voice}
@@ -359,11 +369,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                         .request('command.invoke', { sessionId, line: thinkLine(level) })
                         .catch((e: Error) => setError(e.message))
                     }
-                    onToggleAuto={() =>
-                      void connection
-                        .request('session.setAuto', { sessionId, auto: !state.status.auto })
-                        .catch((e: Error) => setError(e.message))
-                    }
+                    onToggleAuto={() => void takeStep({ kind: 'auto', on: !state.status.auto })}
+                    onTogglePlan={() => void takeStep({ kind: 'plan', on: !state.status.planMode })}
                   />
                 }
               />

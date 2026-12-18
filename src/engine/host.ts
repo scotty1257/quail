@@ -738,6 +738,8 @@ export class SessionHost {
       },
       setPlanMode: (on) => {
         live.session.planMode = on;
+        // Plan mode asks before it acts, so auto going on with it would contradict the switch the page shows.
+        if (on) live.session.auto = false;
         this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: on, auto: live.session.auto });
       },
       copy: (text) => {
