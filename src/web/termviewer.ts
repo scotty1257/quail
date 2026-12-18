@@ -119,7 +119,8 @@ export class TermViewer {
     // While the server runs a page is expected (the browser takes a moment), so a snapshot or a picture waits for one.
     const viewers = () => (this.server || this.starting ? 1 : 0);
     this.bridge = new ViewerBridge({ emit: (c) => this.emit(c), session: () => o.session(), viewers });
-    this.mockupBridge = new MockupBridge({ emit: (c) => this.emit(c), viewers });
+    // Keep saves into the folder of the session the terminal runs now, by its rules, and /undo there reverts it.
+    this.mockupBridge = new MockupBridge({ emit: (c) => this.emit(c), viewers, session: () => o.session() });
   }
 
   /**

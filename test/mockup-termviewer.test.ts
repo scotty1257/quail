@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,9 +55,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function config(): Config {
+function config(deny: string[] = []): Config {
   return {
     ...structuredClone(DEFAULTS),
+    permissions: { ...DEFAULTS.permissions, deny },
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
@@ -68,9 +69,9 @@ function config(): Config {
   };
 }
 
-async function session(): Promise<Session> {
+async function session(deny: string[] = []): Promise<Session> {
   const { createSession } = await import('../src/modes');
-  return createSession({ config: config(), mode: 'chat', cwd: project, model: 'small' });
+  return createSession({ config: config(deny), mode: 'chat', cwd: project, model: 'small' });
 }
 
 const html = (label: string) => `<button>${label}</button>`;
@@ -193,8 +194,8 @@ async function waitFor<T>(pick: () => T | undefined | false, what: string): Prom
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
 /** A session with a set of mockups already in it, and a page connected to the window. */
-async function connected() {
-  const s = await session();
+async function connected(deny: string[] = []) {
+  const s = await session(deny);
   s.mockups?.show({ name: 'login form', html: html('Sign in'), now: 1 });
   const { tv, opened } = termWindow(s);
   const url = await tv.url();
@@ -417,11 +418,28 @@ describe('the terminal window carries the mockups', () => {
     expect(notice.text).toMatch(/^Open the mockups at http:\/\/127\.0\.0\.1:\d+\/viewer\.html#[A-Za-z0-9_-]{43}$/);
   });
 
-  it('mockup.keep through the page goes to the same bridge as the hub', async () => {
-    const { page } = await connected();
-    const reply = await page.mockup('mockup.keep', { set: 'login form', letter: 'A', path: 'mockups/a.html' });
-    // Until Keep is built the bridge says so; once it is, the same call keeps by the same rules.
-    expect(reply.ok === false && reply.error.code).toBe('unavailable');
+  it("mockup.keep through the page saves in the session's folder by write_file's rules", async () => {
+    const { page, mockups } = await connected();
+    const kept = await page.mockup('mockup.keep', { set: 'login form', letter: 'A', path: 'mockups/a.html' });
+    expect(kept.ok && kept.result).toEqual({ kept: true, path: 'mockups/a.html' });
+    expect(readFileSync(join(project, 'mockups', 'a.html'), 'utf8')).toBe(html('Sign in'));
+    expect(mockups.takeOwnerNews()).toEqual(['The user kept login form A as "mockups/a.html"']);
+
+    const again = await page.mockup('mockup.keep', { set: 'login form', letter: 'A', path: 'mockups/a.html' });
+    expect(again.ok && again.result).toEqual({ exists: true, path: 'mockups/a.html' });
+
+    const outside = await page.mockup('mockup.keep', { set: 'login form', letter: 'A', path: '../x.html' });
+    expect(outside.ok === false && outside.error.code).toBe('invalid');
+    expect(outside.ok === false && outside.error.message).toMatch(/^Keep saves only inside this conversation's folder/);
+    expect(existsSync(join(dirname(project), 'x.html'))).toBe(false);
+  });
+
+  it('mockup.keep refuses a path a deny rule on write_file covers, and writes nothing', async () => {
+    const { page } = await connected(['write_file(mockups/**)']);
+    const denied = await page.mockup('mockup.keep', { set: 'login form', letter: 'A', path: 'mockups/a.html' });
+    expect(denied.ok === false && denied.error.code).toBe('invalid');
+    expect(denied.ok === false && denied.error.message).toMatch(/deny rule/);
+    expect(existsSync(join(project, 'mockups', 'a.html'))).toBe(false);
   });
 
   it("serves no method but the viewer's and the mockups'", async () => {
