@@ -135,7 +135,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - `/copy` keeps a four-backtick block that shows a code fence in one piece, instead of cutting it at the inner fence.
-- A mistyped or missing flag on the command line prints one sentence naming the flag and pointing to `quail --help`, and exits with status 2, not a stack trace.
+- A mistyped or missing flag on the command line prints one sentence naming the flag and pointing to `quail --help`, and exits with status 1, not a stack trace.
 - `/model` with a name nothing offers (a typo such as `/model orinth`) leaves the model alone and lists what is available, instead of reporting a switch that fails on the next message; `/model save` no longer writes the typo into config.toml.
 - quail web: a task-list checkbox sits on the same line as its text.
 - quail web: searching Memory for something not there says nothing matched, instead of "Nothing remembered yet".
