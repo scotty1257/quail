@@ -3,11 +3,14 @@ import { fileURLToPath } from 'node:url';
 import type WebSocket from 'ws';
 import type { Session } from '../agent/session';
 import type { HubClient, HubConnection, RequestFrame } from '../engine/hub';
+import { MockupBridge, type MockupRequest, PICTURE_TIMEOUT_MS } from '../engine/mockuplink';
 import { decodeFrame } from '../engine/protocol';
 import type { ErrorCode } from '../engine/protocol/errors';
 import type { Frame } from '../engine/protocol/frames';
 import { SNAPSHOT_TIMEOUT_MS, ViewerBridge, type ViewerRequest } from '../engine/viewerlink';
 import type { ViewerShown } from '../interaction/slash/host';
+import type { Mockups } from '../mockup/mockups';
+import type { MockupSummary } from '../mockup/store';
 import type { Viewer3d } from '../model3d/viewer';
 import { ViewerServer } from './viewerserver';
 import { serveSocket } from './wschannel';
@@ -32,6 +35,30 @@ const VIEWER_METHODS = new Set<string>([
   'viewer.flag',
 ]);
 
+const MOCKUP_METHODS = new Set<string>([
+  'mockup.html',
+  'mockup.picture',
+  'mockup.open',
+  'mockup.pick',
+  'mockup.point',
+  'mockup.keep',
+]);
+
+/** What the window shows of a session: its 3D viewer and its mockups. A Session is one. */
+export interface Followed {
+  viewer3d?: Viewer3d;
+  mockups?: Mockups;
+}
+
+/** Which of the two the model showed, for the words the window says on its own. */
+type Shown = 'viewer' | 'mockups';
+
+/** What the owner is told to open, and what couldn't start, for each. */
+const WORDS: Record<Shown, { open: string; window: string }> = {
+  viewer: { open: 'the 3D viewer', window: 'The 3D viewer' },
+  mockups: { open: 'the mockups', window: 'The mockups window' },
+};
+
 export interface TermViewerOptions {
   /** The session the terminal runs now (/code, /chat and /resume replace it): deny rules are judged on it. */
   session(): Session | undefined;
@@ -50,15 +77,26 @@ export interface TermViewerOptions {
 }
 
 /**
- * The terminal's 3D viewer window: the page served by a ViewerServer (src/web/viewerserver.ts, which does the
- * authentication), opened in the browser, and spoken to in the viewer frames only. One per interactive terminal; it
- * follows whichever Viewer3d the terminal's session has, through the hub's own ViewerBridge, so a page here is told
- * exactly what a hub client is told and its answers are checked exactly as the hub checks them. The page's socket is
- * served by serveSocket, so the hello, the frame cap and the binary refusal are the hub's too.
+ * The terminal's viewer window: the page served by a ViewerServer (src/web/viewerserver.ts, which does the
+ * authentication), opened in the browser, and spoken to in the viewer and mockup frames only. The server allows one
+ * page at a time, so that one page carries both the 3D viewer and the Mockups pane over its one socket: a /view3d and
+ * a /mockup share the window rather than cutting each other off. One per interactive terminal; it follows whichever
+ * Viewer3d and Mockups the terminal's session has, through the hub's own ViewerBridge and MockupBridge, so a page here
+ * is told exactly what a hub client is told and its answers are checked exactly as the hub checks them. The page's
+ * socket is served by serveSocket, so the hello, the frame cap and the binary refusal are the hub's too.
  */
 export class TermViewer {
   private readonly bridge: ViewerBridge;
+  private readonly mockupBridge: MockupBridge;
   private viewer?: Viewer3d;
+  private mockups?: Mockups;
+  /**
+   * The followed mockups' sets as they were when followed (name to their versions' letters and change times): a
+   * resumed conversation's sets are not news, and open nothing until the model changes them.
+   */
+  private mockupsAtFollow = new Map<string, string>();
+  /** Sets (by name, as findSet matches them) a browser was opened for: each opens a browser once. */
+  private readonly setsShownFor = new Set<string>();
   /** True once the followed viewer's restore has settled: scenes before that are a resumed part, not a new open. */
   private armed = false;
   /** Parts (by mesh id) a browser was opened for, or that were open when followed: each opens a browser once. */
@@ -68,34 +106,49 @@ export class TermViewer {
   /** The page's frame client from the moment its socket is served; `greeted` once its hello was answered. */
   private page?: { out: HubClient; greeted: boolean };
   private seq = 0;
-  /** Snapshot requests made while no page could be told; sent to the next one that says hello, if still wanted. */
+  /**
+   * Snapshot and picture requests made while no page could be told; sent to the next one that says hello, if still
+   * wanted.
+   */
   private held: { controller: Controller; at: number }[] = [];
-  /** The show in progress; `claimed` once /view3d waits on it too, so it, not a notice, tells the owner. */
+  /** The show in progress; `claimed` once /view3d or /mockup waits on it too, so it, not a notice, tells the owner. */
   private showing?: { promise: Promise<ViewerShown>; claimed: boolean };
   private closed = false;
 
   constructor(private readonly o: TermViewerOptions) {
-    this.bridge = new ViewerBridge({
-      emit: (c) => this.emit(c),
-      session: () => o.session(),
-      // While the server runs a page is expected (the browser takes a moment), so a snapshot waits for one.
-      viewers: () => (this.server || this.starting ? 1 : 0),
-    });
+    // While the server runs a page is expected (the browser takes a moment), so a snapshot or a picture waits for one.
+    const viewers = () => (this.server || this.starting ? 1 : 0);
+    this.bridge = new ViewerBridge({ emit: (c) => this.emit(c), session: () => o.session(), viewers });
+    this.mockupBridge = new MockupBridge({ emit: (c) => this.emit(c), viewers });
   }
 
   /**
-   * Links the viewer to the session's Viewer3d: called with the first session and whenever the terminal's session
-   * changes. A different viewer (/resume, /clear) is linked and the old one unlinked, its waiting snapshot requests
-   * dropped, and a connected page told the new scene. A part the new viewer had open, or is opening again from its
-   * save, opens no browser.
+   * Links the window to the session's Viewer3d and Mockups: called with the first session and whenever the terminal's
+   * session changes. A different viewer or Mockups (/resume, /clear) is linked and the old one unlinked, its waiting
+   * snapshot or picture requests dropped, and a connected page told the new scene or summary. A part the new viewer
+   * had open, or is opening again from its save, and the sets the new Mockups came with, open no browser.
    */
-  follow(viewer: Viewer3d | undefined): void {
+  follow(s: Followed | undefined): void {
     if (this.closed) return;
+    this.followMockups(s?.mockups);
+    this.followViewer(s?.viewer3d);
+  }
+
+  private followMockups(mockups: Mockups | undefined): void {
+    if (mockups !== this.mockups) {
+      this.mockups = mockups;
+      this.held = this.held.filter((h) => h.controller.kind !== 'mockup.picture.requested');
+      this.mockupsAtFollow = new Map((mockups?.store.sets ?? []).map((set) => [setKey(set.name), versionsOf(set)]));
+    }
+    this.mockupBridge.follow(mockups);
+  }
+
+  private followViewer(viewer: Viewer3d | undefined): void {
     const changed = viewer !== this.viewer;
     this.viewer = viewer;
     if (changed) {
       this.armed = false;
-      this.held = [];
+      this.held = this.held.filter((h) => h.controller.kind !== 'viewer.snapshot.requested');
     }
     this.bridge.follow(viewer);
     if (!changed || !viewer) return;
@@ -120,18 +173,23 @@ export class TermViewer {
   /** A fresh one-time URL for the viewer page, starting the server if needed. Any page holding the viewer loses it. */
   async url(): Promise<string> {
     const server = await this.start();
-    if (this.closed) throw new Error('The 3D viewer window has closed.');
+    if (this.closed) throw new Error('The viewer window has closed.');
     return server.mintUrl();
   }
 
-  /** Stops serving for good: the page is disconnected, the port freed, the viewer unlinked and its snapshots failed. */
+  /**
+   * Stops serving for good: the page is disconnected, the port freed, the viewer and mockups unlinked and their
+   * snapshots and pictures failed.
+   */
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.held = [];
     this.page = undefined;
     this.bridge.close();
+    this.mockupBridge.close();
     this.viewer = undefined;
+    this.mockups = undefined;
     this.server?.close();
   }
 
@@ -155,18 +213,21 @@ export class TermViewer {
   }
 
   /**
-   * The model opened a part the owner hasn't seen here: show it. Nobody waits on this show unless /view3d claims it,
-   * so a URL the browser couldn't take, or a window that couldn't start, is told to the owner as a notice.
+   * The model opened a part, or showed a set of mockups, the owner hasn't seen here: show it. Nobody waits on this
+   * show unless /view3d or /mockup claims it, so a URL the browser couldn't take, or a window that couldn't start, is
+   * told to the owner as a notice. The server starts before this returns, so a picture asked for next waits for the
+   * page (it is held) instead of failing for want of one.
    */
-  private showForModel(): void {
+  private showForModel(what: Shown): void {
     if (this.showing) return;
     const showing = this.begin();
     showing.promise.then(
       (shown) => {
-        if (!showing.claimed && shown.kind === 'unopened') this.o.notify(`Open the 3D viewer at ${shown.url}`, 'info');
+        if (!showing.claimed && shown.kind === 'unopened')
+          this.o.notify(`Open ${WORDS[what].open} at ${shown.url}`, 'info');
       },
       (e: Error) => {
-        if (!showing.claimed) this.o.notify(`The 3D viewer couldn't start: ${e.message}`, 'error');
+        if (!showing.claimed) this.o.notify(`${WORDS[what].window} couldn't start: ${e.message}`, 'error');
       },
     );
   }
@@ -190,8 +251,8 @@ export class TermViewer {
 
   /**
    * The page's socket, which the server has authenticated. It is served as a hub client of a hub that knows only the
-   * viewer (see handle); the scene and any held snapshot request go to it once its hello has been answered, so the
-   * protocol's hello-first order holds.
+   * viewer and the mockups (see handle); the scene, the mockups' summary and any held snapshot or picture request go
+   * to it once its hello has been answered, so the protocol's hello-first order holds.
    */
   private serve(ws: WebSocket, holds: () => boolean): void {
     let page: { out: HubClient; greeted: boolean } | undefined;
@@ -222,21 +283,39 @@ export class TermViewer {
     ws.on('message', hello);
   }
 
-  /** The page said hello: tell it the scene now, and any snapshot request still worth answering. */
+  /**
+   * The page said hello: tell it the scene and the mockups now (the summary before any picture of it is asked for),
+   * and any snapshot or picture request still worth answering.
+   */
   private greet(page: { out: HubClient; greeted: boolean }): void {
     page.greeted = true;
     this.sendEvent(page.out, { kind: 'viewer.scene', ...this.bridge.state() });
-    const wanted = this.held.filter((h) => Date.now() - h.at < SNAPSHOT_TIMEOUT_MS);
+    this.sendEvent(page.out, { kind: 'mockups.changed', mockups: this.mockupBridge.state() });
+    const wanted = this.held.filter(stillWanted);
     this.held = [];
     for (const h of wanted) this.sendEvent(page.out, h.controller);
   }
 
-  /** Serves one request from the page. Always one reply; anything that isn't a viewer method is refused. */
-  private handle(out: HubClient, frame: RequestFrame) {
+  /** Serves one request from the page. Always one reply; anything that isn't a viewer or mockup method is refused. */
+  private async handle(out: HubClient, frame: RequestFrame) {
     const reply = (served: { ok: true; result: Record<string, unknown> } | { ok: false; error: Problem }) =>
       send(out, { kind: 'reply', requestId: frame.requestId, ...served });
+    if (isMockupRequest(frame)) {
+      if (frame.params.sessionId !== TERMINAL_VIEWER_SESSION)
+        return reply(problem('notFound', "This window shows only the terminal's mockups."));
+      try {
+        return reply(await this.mockupBridge.handle(frame));
+      } catch {
+        return reply(problem('invalid', 'The mockups could not do that. Reload the page, then try again.'));
+      }
+    }
     if (!isViewerRequest(frame))
-      return reply(problem('invalid', 'This window shows only the 3D viewer. Use the terminal for everything else.'));
+      return reply(
+        problem(
+          'invalid',
+          'This window shows only the 3D viewer and the mockups. Use the terminal for everything else.',
+        ),
+      );
     if (frame.params.sessionId !== TERMINAL_VIEWER_SESSION)
       return reply(problem('notFound', "This window shows only the terminal's 3D viewer."));
     try {
@@ -250,12 +329,16 @@ export class TermViewer {
     }
   }
 
-  /** The bridge's events: to a greeted page; a snapshot request is held for the next one if there is none. */
+  /**
+   * The bridges' events: to a greeted page; a snapshot or picture request is held for the next one if there is none.
+   * A summary is never held: the page is told the one there is then when it says hello.
+   */
   private emit(controller: Controller) {
     if (controller.kind === 'viewer.scene') this.partShown(controller.meshId);
+    if (controller.kind === 'mockups.changed') this.setsShown(controller.mockups);
     if (this.page?.greeted) return this.sendEvent(this.page.out, controller);
-    if (controller.kind !== 'viewer.snapshot.requested') return;
-    this.held = this.held.filter((h) => Date.now() - h.at < SNAPSHOT_TIMEOUT_MS);
+    if (controller.kind !== 'viewer.snapshot.requested' && controller.kind !== 'mockup.picture.requested') return;
+    this.held = this.held.filter(stillWanted);
     this.held.push({ controller, at: Date.now() });
   }
 
@@ -264,7 +347,24 @@ export class TermViewer {
     if (!meshId || this.shownFor.has(meshId)) return;
     this.shownFor.add(meshId);
     if (!this.armed || this.page || this.closed) return;
-    this.showForModel();
+    this.showForModel('viewer');
+  }
+
+  /**
+   * The mockups changed: a set that is new since they were followed, or one whose versions the model has changed
+   * since, opens the browser the first time, when no page shows the window. The owner's own picks and opens change no
+   * version, so they open nothing.
+   */
+  private setsShown(summary: MockupSummary): void {
+    let fresh = false;
+    for (const set of summary.sets) {
+      const key = setKey(set.name);
+      if (this.setsShownFor.has(key) || this.mockupsAtFollow.get(key) === versionsOf(set)) continue;
+      this.setsShownFor.add(key);
+      fresh = true;
+    }
+    if (!fresh || this.page || this.closed) return;
+    this.showForModel('mockups');
   }
 
   private sendEvent(out: HubClient, controller: Controller): void {
@@ -274,13 +374,13 @@ export class TermViewer {
 }
 
 /**
- * Starts the terminal's viewer server for a viewer and returns a fresh one-time URL for its page, without opening a
+ * Starts the terminal's viewer server for a session's viewer and mockups and returns a fresh one-time URL for its page, without opening a
  * browser; `close` stops it. The terminal itself keeps a TermViewer, which also follows session changes and opens
  * the browser; this is the server on its own.
  */
-export async function startTermViewer(viewer: Viewer3d, o: TermViewerOptions): Promise<{ url: string; close(): void }> {
+export async function startTermViewer(s: Followed, o: TermViewerOptions): Promise<{ url: string; close(): void }> {
   const viewerWindow = new TermViewer(o);
-  viewerWindow.follow(viewer);
+  viewerWindow.follow(s);
   try {
     return { url: await viewerWindow.url(), close: () => viewerWindow.close() };
   } catch (e) {
@@ -308,6 +408,23 @@ const problem = (code: ErrorCode, message: string) => ({ ok: false as const, err
 function isViewerRequest(frame: RequestFrame): frame is ViewerRequest | MeshRequest {
   return VIEWER_METHODS.has(frame.method);
 }
+
+function isMockupRequest(frame: RequestFrame): frame is MockupRequest {
+  return MOCKUP_METHODS.has(frame.method);
+}
+
+/** Whether a held request may still be answered: its bridge waits as long for it as the timeout says. */
+function stillWanted(h: { controller: Controller; at: number }): boolean {
+  const timeout = h.controller.kind === 'mockup.picture.requested' ? PICTURE_TIMEOUT_MS : SNAPSHOT_TIMEOUT_MS;
+  return Date.now() - h.at < timeout;
+}
+
+/** A set's name as findSet matches it: trimmed, any case. */
+const setKey = (name: string) => name.trim().toLowerCase();
+
+/** A set's versions as letters and change times: what changes when the model shows a version, and nothing else. */
+const versionsOf = (set: { versions: readonly { letter: string; changedAt: number }[] }) =>
+  set.versions.map((v) => `${v.letter}${v.changedAt}`).join(' ');
 
 function send(out: HubClient, frame: Frame): void {
   try {

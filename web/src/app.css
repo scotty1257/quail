@@ -5708,6 +5708,22 @@ button.row-title:disabled {
 }
 
 /*
+ * The same window with something to show: the 3D viewer above the mockups when both, each taking half, filling the
+ * browser window. Positioned, so Compare's overlay covers the whole window (.mockup-compare).
+ */
+.viewer-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.viewer-window > .view3d {
+  min-height: 0;
+  border-inline-start: none;
+}
+
+/*
  * -- Voice: the composer's mic button and Talk switch, and the strip that says what Talk is doing.
  *
  * Recording, the mic button shows the live level as five pixel bars and a timer, in the accent so it reads as on.
@@ -6243,6 +6259,11 @@ button.talk-speaking:focus-visible {
 .conversation-side > .mockups-pane + .diff-pane,
 .conversation-side > .mockups-pane + .terminal-pane,
 .conversation-side > .diff-pane + .terminal-pane {
+  border-block-start: 1px solid var(--color-border);
+}
+
+/* In the terminal's viewer window, a hairline parts the mockups from the 3D viewer above them (.viewer-window). */
+.viewer-window > .view3d + .mockups-pane {
   border-block-start: 1px solid var(--color-border);
 }
 

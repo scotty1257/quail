@@ -44,7 +44,8 @@ export interface InteractiveOptions {
 export async function runInteractive(session: Session, o: InteractiveOptions): Promise<never> {
   const { config, interactive, worktree } = o;
   let current = session;
-  // The terminal has no page, so a conversation's 3D viewer opens in the browser (/view3d, or the model's first open).
+  // The terminal has no page, so a conversation's 3D viewer and mockups open in the browser, in one window (/view3d,
+  // /mockup, or the model's first open or show).
   // Only a conversation: ask mode and `quail today` never open a browser, and neither do headless runs.
   // What it says on its own (a URL to open by hand) goes to the transcript as a notice, once the app is up.
   let viewerNotice: ((text: string, tone: 'info' | 'error') => void) | undefined;
@@ -55,7 +56,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
         notify: (text, tone) => viewerNotice?.(text, tone),
       })
     : undefined;
-  viewerWindow?.follow(session.viewer3d);
+  viewerWindow?.follow(session);
   if (viewerWindow) shutdown.onShutdown(() => viewerWindow.close());
   void backfillEmbeddings(config).catch(() => {});
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
@@ -128,7 +129,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       }}
       onSession={(s) => {
         current = s;
-        viewerWindow?.follow(s.viewer3d);
+        viewerWindow?.follow(s);
         o.onSession(s);
       }}
     />,

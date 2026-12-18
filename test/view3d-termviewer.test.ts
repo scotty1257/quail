@@ -92,7 +92,10 @@ async function served(o: { deny?: string[]; path?: string } = {}) {
   const s = await session(o.deny);
   const viewer = s.viewer3d as Viewer3d;
   await viewer.open(o.path ?? join(project, 'cube.stl'));
-  const started = await startTermViewer(viewer, { session: () => s, staticDir, open: noBrowser, notify: () => {} });
+  const started = await startTermViewer(
+    { viewer3d: viewer },
+    { session: () => s, staticDir, open: noBrowser, notify: () => {} },
+  );
   cleanups.push(() => started.close());
   const url = new URL(started.url);
   return { s, viewer, url: started.url, port: Number(url.port), token: url.hash.slice(1), close: started.close };
@@ -550,13 +553,13 @@ describe('the terminal viewer server', () => {
       notify: () => {},
     });
     cleanups.push(() => window.close());
-    window.follow(first.viewer3d);
+    window.follow({ viewer3d: first.viewer3d });
     await (first.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
     const at = new URL(await waitFor(() => opened[0], 'the browser'));
     const { page: p } = await page(Number(at.port), at.hash.slice(1));
     await waitFor(() => p.scenes()[0], 'the first scene');
     s.current = second;
-    window.follow(second.viewer3d);
+    window.follow({ viewer3d: second.viewer3d });
     expect(first.viewer3d?.link).toBeUndefined();
     expect(second.viewer3d?.link).toBeDefined();
     await waitFor(() => p.scenes().find((x) => x.scene === null), 'the empty scene of the new conversation');
@@ -662,7 +665,7 @@ describe('the terminal viewer server', () => {
     const asked = s.viewer3d?.link?.snapshot('none', new AbortController().signal);
     asked?.catch(() => {});
     const next = await session();
-    tv.follow(next.viewer3d);
+    tv.follow({ viewer3d: next.viewer3d });
     const at = new URL(await tv.url());
     const { page: p } = await page(Number(at.port), at.hash.slice(1));
     await waitFor(() => p.scenes()[0], 'the scene');
@@ -697,7 +700,7 @@ describe('the terminal viewer in a session', () => {
       ...o,
     });
     cleanups.push(() => tv.close());
-    tv.follow(s.viewer3d);
+    tv.follow({ viewer3d: s.viewer3d });
     // Armed once the viewer's (absent) restore has settled, as after start-up.
     await (s.viewer3d as Viewer3d).settled();
     await Promise.resolve();
@@ -821,7 +824,7 @@ async function termViewer() {
   await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
   const tv = new TermViewer({ session: () => s, staticDir, open: noBrowser, notify: () => {} });
   cleanups.push(() => tv.close());
-  tv.follow(s.viewer3d);
+  tv.follow({ viewer3d: s.viewer3d });
   return { tv, s };
 }
 
