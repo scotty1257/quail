@@ -257,15 +257,6 @@ describe('the mockups bridge', () => {
     expect(lastUser(fake.requests.at(-1))).toContain('Mockup open in the Mockups pane: login form A');
   });
 
-  it('mockup.keep is unavailable for now', async () => {
-    const { pane } = await withLoginForm();
-    const reply = await pane.mockup('mockup.keep', { set: 'login form', letter: 'A', path: 'mockups/a.html' });
-    expect(reply.ok === false && reply.error).toEqual({
-      code: 'unavailable',
-      message: 'Keep comes in a later version of quail.',
-    });
-  });
-
   it('mockup.picture with no picture waiting is stale', async () => {
     const { pane } = await withLoginForm();
     const reply = await pane.mockup('mockup.picture', { pictureId: 'p1', outline: 'page' });

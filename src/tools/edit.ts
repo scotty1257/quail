@@ -322,6 +322,22 @@ async function commit(ctx: ToolContext, abs: string, path: string, before: Buffe
   remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
 }
 
+/**
+ * Writes bytes the owner chose to write (a kept mockup) atomically, and records the change for /undo in
+ * `conversation`, as write_file's commit does. `abs` must already be the checked, symlink-free target (targetPath
+ * after writeAskReason); this does no checks of its own. Throws when the file can't be read or written (a directory
+ * in its place, a read-only folder), with nothing recorded.
+ */
+export async function writeOwnerFile(conversation: string, abs: string, data: Buffer): Promise<{ created: boolean }> {
+  const before = await readFile(abs).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+  await writeAtomic(abs, data);
+  remember({ conversation, path: abs, before, after: data });
+  return { created: before === null };
+}
+
 // ── diff rendering ──────────────────────────────────────────────────────────
 
 export function renderDiff(

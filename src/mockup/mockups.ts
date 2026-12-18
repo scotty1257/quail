@@ -151,9 +151,13 @@ export class Mockups {
     else this.news[this.pointedAt] = line;
   }
 
-  /** The owner kept a version as a file; `shownPath` is how the path is shown (relative to the session folder). */
+  /**
+   * The owner kept a version as a file; `shownPath` is how the path is shown (relative to the session folder). The
+   * owner typed it, but it is quoted as JSON as a pointed path is, so a name with a newline stays one line.
+   */
   ownerKept(set: string, letter: Letter, shownPath: string): void {
-    this.news.push(`The user kept ${findSet(this.current, set)?.name ?? set.trim()} ${letter} as ${shownPath}`);
+    const name = findSet(this.current, set)?.name ?? set.trim();
+    this.news.push(`The user kept ${name} ${letter} as ${JSON.stringify(shownPath)}`);
   }
 
   /** The owner's picks, points and keeps since the last call, as <context> lines, once. */

@@ -11,6 +11,7 @@ import {
   versionOf,
   WIDTHS,
 } from '../mockup/store';
+import { type KeepPlace, keepMockup } from './mockupkeep';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import type { MethodResult } from './protocol/results';
@@ -36,6 +37,8 @@ export interface MockupBridgeOptions {
   emit(controller: Controller): void;
   /** How many clients follow the conversation; with none, a picture is not asked for at all. */
   viewers(): number;
+  /** The host's current session, whose folder, rules and /undo a Keep uses; absent, Keep is refused. */
+  session(): KeepPlace | undefined;
 }
 
 const NO_MOCKUPS = 'This conversation has no mockups.';
@@ -108,9 +111,6 @@ interface Waiting {
   resolve(answer: PictureAnswer): void;
   reject(error: MockupError): void;
 }
-
-/** What mockup.keep says until Keep is built. */
-export const KEEP_LATER = 'Keep comes in a later version of quail.';
 
 /**
  * The host's side of the Mockups pane: the MockupLink a conversation's Mockups talks to, and the mockup methods its
@@ -218,7 +218,6 @@ export class MockupBridge implements MockupLink {
   /** Serves a mockup method from a client the hub has already checked follows this conversation. */
   async handle(frame: MockupRequest): Promise<MockupServed> {
     if (frame.method === 'mockup.picture') return this.answer(frame.params);
-    if (frame.method === 'mockup.keep') return failure('unavailable', KEEP_LATER);
     const mockups = this.mockups;
     if (!mockups) return failure('notFound', NO_MOCKUPS);
     const { set, letter } = frame.params;
@@ -227,7 +226,8 @@ export class MockupBridge implements MockupLink {
       versionOf(mockups.store, set, letter);
     } catch (e) {
       if (!(e instanceof MockupError)) throw e;
-      return failure(frame.method === 'mockup.html' ? 'notFound' : 'invalid', e.message);
+      const missing = frame.method === 'mockup.html' || frame.method === 'mockup.keep';
+      return failure(missing ? 'notFound' : 'invalid', e.message);
     }
     switch (frame.method) {
       case 'mockup.html': {
@@ -246,7 +246,27 @@ export class MockupBridge implements MockupLink {
         mockups.ownerPointed({ set, letter, tag, text, path });
         return ok<'mockup.point'>({});
       }
+      case 'mockup.keep':
+        return this.keep(frame.params);
     }
+  }
+
+  /**
+   * The owner's Keep button: saves the version by write_file's rules (keepMockup), into the folder of the session
+   * these mockups belong to. Refusals are invalid replies whose words the pane shows as they are.
+   */
+  private async keep(p: Params<'mockup.keep'>): Promise<MockupServed> {
+    const place = this.o.session();
+    if (!place || place.mockups !== this.mockups) return failure('notFound', NO_MOCKUPS);
+    const outcome = await keepMockup({
+      place,
+      set: p.set,
+      letter: p.letter,
+      path: p.path,
+      overwrite: p.overwrite === true,
+    });
+    if ('refused' in outcome) return failure('invalid', outcome.refused);
+    return ok<'mockup.keep'>(outcome);
   }
 
   /** Rejects every picture still waiting and unlinks the conversation's mockups: it is closing. */

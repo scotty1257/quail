@@ -386,20 +386,3 @@ export function describeStore(s: MockupStore): string {
   const open = s.open ? [`Open in the Mockups pane: ${s.open.set} ${s.open.letter}`] : [];
   return [`Mockups (${s.sets.length} ${s.sets.length === 1 ? 'set' : 'sets'}):`, ...lines, ...open].join('\n');
 }
-
-/** 'Login form!' → 'login-form'; nothing left → 'mockup'. Lowercase letters, digits and hyphens only. */
-export function safeFileName(name: string): string {
-  const ascii = name.normalize('NFKD').replace(/[̀-ͯ]/g, '');
-  const safe = ascii
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, MAX_SET_NAME)
-    .replace(/-+$/, '');
-  return safe || 'mockup';
-}
-
-/** Where Keep saves a version unless the owner types another path: 'mockups/login-form-b.html'. */
-export function defaultKeepPath(set: string, letter: Letter): string {
-  return `mockups/${safeFileName(set)}-${letter.toLowerCase()}.html`;
-}

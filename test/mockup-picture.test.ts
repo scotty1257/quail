@@ -476,7 +476,7 @@ describe('pictures through a pane', () => {
 describe('the bridge closing', () => {
   it('close() rejects a picture still waiting', async () => {
     const mockups = new Mockups();
-    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 1 });
+    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 1, session: () => undefined });
     bridge.follow(mockups);
     mockups.show({ name: 'x', html: '<p>x</p>', now: 1 });
     const waiting = bridge.picture('x', 'A', new AbortController().signal);
@@ -490,7 +490,7 @@ describe('no pane at all', () => {
     const { createSession } = await import('../src/modes');
     const { MockupBridge } = await import('../src/engine/mockuplink');
     const s = await createSession({ config: config(), mode: 'chat', cwd: project, model: 'small' });
-    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 0 });
+    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 0, session: () => undefined });
     bridge.follow(s.mockups);
     fake.script = [showCall(), { content: 'ok' }];
     const started = Date.now();

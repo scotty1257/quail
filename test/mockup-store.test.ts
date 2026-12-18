@@ -303,7 +303,7 @@ describe('Mockups', () => {
     expect(m.takeOwnerNews()).toEqual([
       'The user picked login form B',
       'In login form B the user pointed at: button "Sign in" at "form > button", as the mockup page reports it',
-      'The user kept login form B as mockups/login-form-b.html',
+      'The user kept login form B as "mockups/login-form-b.html"',
     ]);
     expect(m.takeOwnerNews()).toEqual([]);
     expect(m.store.picks).toEqual({ 'login form': 'B' });

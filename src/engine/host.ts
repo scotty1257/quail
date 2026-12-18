@@ -265,6 +265,7 @@ export class SessionHost {
         emit: (controller) => {
           if (this.live) this.emitController(this.live, undefined, controller);
         },
+        session: () => this.live?.session,
         viewers,
       });
     this.offeredModels = o.offeredModels ?? offeredModels;

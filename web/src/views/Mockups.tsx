@@ -1,13 +1,16 @@
 import { Button } from '@astryxdesign/core/Button';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
+import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
+import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepLine } from '../mockup/keep';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
 import { type MockupSource, sessionMockupSource } from '../mockup/link';
 import { PictureTaker } from '../mockup/pictures';
 import type { Conversations } from '../store';
+import { cancelOnEscape } from './FlagBar';
 import { MockupFrame } from './MockupFrame';
 
 /**
@@ -177,6 +180,86 @@ export function MockupsPane({
           onChange={() => setPointing((on) => !on)}
         />
       </div>
+      <KeepForm key={`${set.name}\u0000${letter}`} source={source} set={set.name} letter={letter} />
     </section>
+  );
+}
+
+/**
+ * Keep…: saves the shown version as an HTML file in the conversation's folder. A path field starts at the set's safe
+ * default name; Save sends it, and when a file is there already the form asks before Replace sends it again with
+ * overwrite. The engine decides where a file may go (write_file's rules) and its words are shown as they are. Only
+ * these buttons call keep: nothing the mockup's frame sends reaches this form.
+ */
+function KeepForm({ source, set, letter }: { source: MockupSource; set: string; letter: Letter }): ReactNode {
+  const [path, setPath] = useState<string>();
+  const [step, setStep] = useState<KeepStep>();
+  const [busy, setBusy] = useState(false);
+
+  const send = (to: string, overwrite: boolean) => {
+    setBusy(true);
+    source
+      .keep(set, letter, to, overwrite)
+      .then(
+        (result) => setStep(keepAfter(result, to)),
+        (e: unknown) => setStep(keepAfter({ error: e instanceof Error ? e.message : '' }, to)),
+      )
+      .finally(() => setBusy(false));
+  };
+  const close = () => {
+    setPath(undefined);
+    setStep(undefined);
+  };
+
+  if (path === undefined)
+    return (
+      <div className="mockups-keep">
+        <Button size="sm" variant="ghost" label="Keep…" onClick={() => setPath(defaultKeepPath(set, letter))} />
+      </div>
+    );
+
+  const line = step && keepLine(step);
+  if (step?.kind === 'confirming')
+    return (
+      <div className="mockups-keep">
+        <p className="mockups-keep-line" role="status">
+          {line}
+        </p>
+        <div className="mockups-keep-buttons">
+          <Button size="sm" variant="primary" label="Replace" isDisabled={busy} onClick={() => send(path, true)} />
+          <Button size="sm" variant="ghost" label="Cancel" onClick={() => setStep(undefined)} />
+        </div>
+      </div>
+    );
+
+  const save = () => {
+    if (canKeep(path) && !busy) send(path, false);
+  };
+  return (
+    <div className="mockups-keep">
+      <div className="mockups-keep-field">
+        <TextInput
+          label={`Save ${set} ${letter} as`}
+          size="sm"
+          value={path}
+          hasAutoFocus
+          onChange={(text) => {
+            setPath(text.slice(0, KEEP_PATH_LIMIT));
+            setStep(undefined);
+          }}
+          onEnter={save}
+          onKeyDown={cancelOnEscape(close)}
+        />
+      </div>
+      <div className="mockups-keep-buttons">
+        <Button size="sm" variant="primary" label="Save" isDisabled={busy || !canKeep(path)} onClick={save} />
+        <Button size="sm" variant="ghost" label={step?.kind === 'saved' ? 'Close' : 'Cancel'} onClick={close} />
+      </div>
+      {line && (
+        <p className="mockups-keep-line" role="status">
+          {line}
+        </p>
+      )}
+    </div>
   );
 }

@@ -37,3 +37,20 @@ export interface MockupSummary {
   sets: { name: string; versions: { letter: Letter; width: WidthName; changedAt: number }[]; pick: Letter | null }[];
   open: { set: string; letter: Letter } | null;
 }
+
+/** 'Login form!' → 'login-form'; nothing left → 'mockup'. Lowercase letters, digits and hyphens only. */
+export function safeFileName(name: string): string {
+  const ascii = name.normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  const safe = ascii
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, MAX_SET_NAME)
+    .replace(/-+$/, '');
+  return safe || 'mockup';
+}
+
+/** Where Keep saves a version unless the owner types another path: 'mockups/login-form-b.html'. */
+export function defaultKeepPath(set: string, letter: Letter): string {
+  return `mockups/${safeFileName(set)}-${letter.toLowerCase()}.html`;
+}
