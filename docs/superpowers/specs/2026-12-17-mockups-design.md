@@ -270,6 +270,13 @@ disagrees with a section above, the call wins.
   switch. A Compare button opens all of a set's versions side by side in an overlay over the transcript, each at a
   readable scale. The existing panes are not changed.
 
+- **WebRTC is an accepted residual risk (lead's call, after the security review of the frame).** The CSP has no
+  directive Chromium enforces for WebRTC, so a mockup script could leak data through STUN or TURN. The shell removes
+  the WebRTC constructors before a mockup runs, strips nested frames, embeds and resource hints (also when a script
+  adds them later), and Quail.app sets `disable_non_proxied_udp`. A nested frame inserted by script still has one
+  microtask before it is removed; in Chrome and Safari no UDP policy stands behind that. Closing this fully would
+  need the browser's `webrtc 'block'` directive.
+
 ## Left to the builder
 
 - How the shell inserts the HTML so that scripts run and its own listeners survive.
