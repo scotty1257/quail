@@ -30,6 +30,9 @@ export type ApprovalAnswer =
   | { feedback: string }
   | { edit: Record<string, unknown> };
 
+/** A notice's tone when it is not a warning: a routine step ('info') or good news about the conversation ('accent'). */
+export type NoticeTone = 'info' | 'accent';
+
 export type AgentEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
@@ -53,8 +56,9 @@ export type AgentEvent =
    * `ends`: this notice explains why quail stopped the turn before the task was done (step limit, empty reply,
    * watchdog). A headless run reports it as the run's error, so scripts see a failure rather than an empty answer.
    * `tone`: 'info' marks a notice that only reports a step quail took on its own, with nothing gone wrong (the finish
-   * check, keeping thinking fixed). Left out, a notice is a warning, as the terminal has always drawn it.
+   * check, keeping thinking fixed); 'accent' marks news about the conversation that is not a problem (the hub reopened
+   * it from its last save). Left out, a notice is a warning, as the terminal has always drawn it.
    */
-  | { type: 'notice'; text: string; discard?: boolean; ends?: true; tone?: 'info' }
+  | { type: 'notice'; text: string; discard?: boolean; ends?: true; tone?: NoticeTone }
   /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
   | { type: 'request'; promptTokens: number; newTokens: number };

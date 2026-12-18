@@ -47,9 +47,10 @@ export interface LastOutput {
 /**
  * How a system line reads, with the terminal's mark and colour for each (src/ui/components.tsx Notice), as the
  * terminal draws the same events (src/ui/turn.tsx): a warning, which a notice is unless the engine marks it as
- * information and a switch of model always is, or information, which a routine notice and a compaction are.
+ * information and a switch of model always is, or information, which a routine notice and a compaction are, or the
+ * accent, for news that is not a problem (a conversation reopened from its last save).
  */
-export type LineTone = 'warn' | 'info';
+export type LineTone = 'warn' | 'info' | 'accent';
 
 /** The owner's message, with the images this page sent with it. */
 export interface UserRow {

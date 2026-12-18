@@ -1,5 +1,6 @@
 import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
+import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
@@ -83,7 +84,7 @@ export function spinnerLabel(phase: Phase, verb: string): string {
  * How the terminal draws an engine notice: as information when it only reports a step quail took on its own, else as
  * a warning, as every notice was drawn before notices had a tone.
  */
-export const noticeTone = (ev: { tone?: 'info' }): Tone => ev.tone ?? 'warn';
+export const noticeTone = (ev: { tone?: NoticeTone }): Tone => ev.tone ?? 'warn';
 
 /** Elapsed seconds as `42s` or `3m 05s`. */
 export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);

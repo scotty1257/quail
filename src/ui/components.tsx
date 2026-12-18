@@ -353,9 +353,15 @@ function ToolDisplay({ text, expanded }: { text: string; expanded?: boolean }) {
 
 const firstLine = (s: string) => truncateEnd(s.split('\n')[0], 160);
 
-export type Tone = 'info' | 'warn' | 'error' | 'ok';
-const toneColor: Record<Tone, string> = { info: theme.muted, warn: theme.warn, error: theme.err, ok: theme.ok };
-const toneIcon: Record<Tone, string> = { info: '·', warn: '▲', error: '✗', ok: '✓' };
+export type Tone = 'info' | 'accent' | 'warn' | 'error' | 'ok';
+const toneColor: Record<Tone, string> = {
+  info: theme.muted,
+  accent: theme.accent,
+  warn: theme.warn,
+  error: theme.err,
+  ok: theme.ok,
+};
+const toneIcon: Record<Tone, string> = { info: '·', accent: '·', warn: '▲', error: '✗', ok: '✓' };
 
 export function Notice({ text, tone }: { text: string; tone: Tone }) {
   return (

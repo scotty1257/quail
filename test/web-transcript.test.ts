@@ -638,6 +638,12 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).not.toContain('▲');
   });
 
+  it('draws an accent notice (a conversation reopened from its last save) in the accent tone, not as a warning', () => {
+    const out = render([{ ...FIXTURES.notice, tone: 'accent' } as Block]);
+    expect(out).toContain(line('accent', '·', 'Remembered 2 things about you.'));
+    expect(out).not.toContain('▲');
+  });
+
   it('draws compaction as information and a switch of model as a warning, as the terminal does', () => {
     const out = render([FIXTURES.compaction, FIXTURES.escalation]);
     expect(out).not.toContain('astryx-chat-system-message');

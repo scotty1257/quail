@@ -917,10 +917,13 @@ export class SessionHost {
     );
   }
 
-  /** Tell every client something about the conversation (the hub's "reopened from its last save"). */
+  /**
+   * Tell every client news about the conversation (the hub's "reopened from its last save"), in the accent tone:
+   * nothing went wrong, so it is not drawn as a warning.
+   */
   notice(text: string): void {
     const live = this.live;
-    if (live) this.emitEvent(live, undefined, { type: 'notice', text });
+    if (live) this.emitEvent(live, undefined, { type: 'notice', text, tone: 'accent' });
   }
 
   /** Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. */

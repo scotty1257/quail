@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import type { AgentEvent } from '../agent/events';
+import type { AgentEvent, NoticeTone } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
 import { readSources } from './citations';
@@ -279,11 +279,11 @@ function finishAssistant(state: TranscriptState, id: string, message: Message, a
 function addNotice(
   state: TranscriptState,
   id: string,
-  event: { text: string; discard?: boolean; ends?: true; tone?: 'info' },
+  event: { text: string; discard?: boolean; ends?: true; tone?: NoticeTone },
 ) {
   const turn = turnOf(state);
-  // Only the one tone there is: a value from some other engine leaves the notice a warning.
-  const tone = event.tone === 'info' ? { tone: event.tone } : {};
+  // Only the tones there are: a value from some other engine leaves the notice a warning.
+  const tone = event.tone === 'info' || event.tone === 'accent' ? { tone: event.tone } : {};
   if (event.discard) {
     const kept = state.blocks.filter((b) => !(isStreaming(b) && b.turnId === turn));
     return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false, ...tone }]);

@@ -430,6 +430,11 @@ describe('a notice', () => {
     expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', tone: 'info' });
   });
 
+  it('keeps an accent tone, for news about the conversation that is not a problem', () => {
+    const state = replay([started, { seq: 2, event: { type: 'notice', text: 'Reopened.', tone: 'accent' } }]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', tone: 'accent' });
+  });
+
   it('keeps the tone of a notice that discards the text streamed before it', () => {
     const state = replay([
       started,

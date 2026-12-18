@@ -20,6 +20,9 @@ describe('a notice in text mode', () => {
       '· Try it: asked the model to run what it built and use it\n',
     );
     expect(noticeLine({ text: 'Context nearly full' })).toBe('▲ Context nearly full\n');
+    expect(noticeLine({ text: 'Reopened from its last save.', tone: 'accent' })).toBe(
+      '· Reopened from its last save.\n',
+    );
   });
 });
 

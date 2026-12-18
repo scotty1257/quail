@@ -615,7 +615,9 @@ describe('the session hub', () => {
     expect(reply.reset).toBe(true);
     const blocks = blocksOf(b.events()).map((x) => [x.kind, 'text' in x ? x.text : '']);
     expect(blocks).toContainEqual(['assistant', 'Hello.']);
-    expect(b.events().some((f) => f.event?.type === 'notice' && /last save/.test(f.event.text))).toBe(true);
+    const notice = b.events().find((f) => f.event?.type === 'notice' && /last save/.test(f.event.text));
+    // Reopening is news, not a problem: the accent tone, not a warning's ▲.
+    expect(notice?.event).toMatchObject({ tone: 'accent' });
   });
 });
 

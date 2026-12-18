@@ -3183,7 +3183,8 @@ button.row-title:disabled {
 
 /*
  * A line quail adds to the conversation, in the terminal's colours: a warning (a notice, a switch of model) in the
- * warning colour with its triangle; information (a notice about a routine step, a compaction) in the supporting colour.
+ * warning colour with its triangle; information (a notice about a routine step, a compaction) in the supporting colour;
+ * news that is not a problem (a conversation reopened from its last save) in the accent.
  */
 .system-line-warn {
   color: var(--color-text-warning);
@@ -3191,6 +3192,10 @@ button.row-title:disabled {
 
 .system-line-info {
   color: var(--color-text-secondary);
+}
+
+.system-line-accent {
+  color: var(--color-text-accent);
 }
 
 /* Tool calls: a group is one column of rows. Every row has the status on the chat edge, a plain verb for what the

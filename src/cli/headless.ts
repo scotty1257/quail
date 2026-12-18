@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import type { NoticeTone } from '../agent/events';
 import { type Draft, readyMessage } from '../agent/ready';
 import type { AgentEvent, Session } from '../agent/session';
 import { tightenPermissions } from '../privatefs';
@@ -51,7 +52,7 @@ export function toolCallJson(ev: Extract<AgentEvent, { type: 'tool_end' }>): Rec
  * A notice as text mode writes it to stderr: a dot for a routine step quail took on its own (`tone: 'info'`), the
  * warning triangle for anything else.
  */
-export const noticeLine = (ev: { text: string; tone?: 'info' }) => `${ev.tone === 'info' ? '·' : '▲'} ${ev.text}\n`;
+export const noticeLine = (ev: { text: string; tone?: NoticeTone }) => `${ev.tone ? '·' : '▲'} ${ev.text}\n`;
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {

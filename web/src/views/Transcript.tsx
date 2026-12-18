@@ -691,7 +691,7 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
   );
 }
 
-const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·' };
+const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·', accent: '·' };
 
 /**
  * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn with its
