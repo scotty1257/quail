@@ -4,6 +4,7 @@ import { BackendError } from './backend';
 import { explainRouterError } from './llamalog';
 import { OpenAIBackend, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
+import { LLAMA_THINK_BUDGET } from './thinklevels';
 
 /** What /props reports (the fields quail uses). */
 export interface LlamaProps {
@@ -94,6 +95,9 @@ export class LlamaServerBackend extends OpenAIBackend {
     body.cache_prompt = true; // the final chunk then carries timings: cache_n, prompt_n, draft counters
     const k = this.kwargs(req);
     if (k) body.chat_template_kwargs = k;
+    // A top-level field, not a template kwarg: the server counts reasoning tokens and closes the block at the budget.
+    // Never `reasoning_effort`: it goes to the chat template and would change the rendered prompt.
+    if (req.think === 'low' || req.think === 'medium') body.thinking_budget_tokens = LLAMA_THINK_BUDGET[req.think];
     return body;
   }
 

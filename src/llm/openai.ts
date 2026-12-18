@@ -364,8 +364,12 @@ export class OpenAIBackend implements Backend {
     if (req.seed !== undefined) body.seed = req.seed;
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
     if (req.format) body.response_format = { type: 'json_schema', json_schema: { name: 'output', schema: req.format } };
-    if (req.think && r.provider === 'openrouter')
-      body.reasoning = typeof req.think === 'string' ? { effort: req.think } : { enabled: true };
+    if (r.provider === 'openrouter' && req.think !== undefined)
+      body.reasoning = !req.think
+        ? { enabled: false }
+        : typeof req.think === 'string'
+          ? { effort: req.think }
+          : { enabled: true };
     return body;
   }
 

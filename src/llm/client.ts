@@ -86,12 +86,32 @@ export function backendFor(host: string, model: string): { backend: Backend; id:
 
 /** Models that rejected a feature this process; we stop sending it. */
 const noThink = new Set<string>();
+/** Models that refused `reasoning: { enabled: false }` (mandatory reasoning): they can't be turned off. */
+const alwaysThinksSet = new Set<string>();
+
+/** Whether `model` is known to reason whatever is asked, so Off isn't a choice for it. */
+export function alwaysThinks(model: string): boolean {
+  return alwaysThinksSet.has(model);
+}
+
+/** Records that `model` can't have thinking turned off. */
+export function rememberAlwaysThinks(model: string): void {
+  alwaysThinksSet.add(model);
+}
+
+/** Forgets what this process learned about thinking per model (for test isolation). */
+export function forgetThinkMarks(): void {
+  noThink.clear();
+  alwaysThinksSet.clear();
+}
 const noTools = new Set<string>();
 
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
   const { backend, id, remote } = backendFor(host, o.model);
   if (!remote) noteModelUse(host, o.model);
-  const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
+  // Off is not sent to a model that can't be turned off: it would be refused.
+  const unsendable = noThink.has(o.model) || (o.think === false && alwaysThinksSet.has(o.model));
+  const useThink = o.think !== undefined && !unsendable ? o.think : undefined;
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
   let emitted = false;
   // With tools on, a call the model writes as text is held back from the stream, so its wrapper never shows.
@@ -155,7 +175,9 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
     // Retry without a feature the model rejected — only if nothing was streamed yet.
     if (!emitted && e instanceof BackendError) {
       if (e.kind === 'no_think' && useThink !== undefined) {
-        noThink.add(o.model);
+        // Off refused: the model reasons whatever is asked. A level refused: it takes no thinking field at all.
+        if (useThink === false) alwaysThinksSet.add(o.model);
+        else noThink.add(o.model);
         return yield* chatStream(host, o);
       }
       if (e.kind === 'no_tools' && useTools) {
