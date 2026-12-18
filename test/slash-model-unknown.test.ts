@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import type { OfferedModels } from '../src/interaction/modellist';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
+import { MODEL_NAME_CHECK_MS } from '../src/interaction/slash/model';
 
 /** A host whose model list is `offered`, recording what `/model` says and whether the status line was refreshed. */
 function setup(offered: OfferedModels | Error) {
@@ -64,5 +65,43 @@ describe('/model with a name', () => {
     await runCommand(host, '/model openrouter/maybe');
     expect(s.model).toBe('openrouter/maybe');
     expect(said.some(([t, tone]) => tone === 'warn' && /Couldn't check/.test(t))).toBe(true);
+  });
+});
+
+describe('/model with a name that is a spelling of a listed one', () => {
+  beforeEach(() => vi.stubEnv('OPENROUTER_API_KEY', 'sk-test'));
+
+  it('accepts an untagged Ollama name when the :latest one is installed', async () => {
+    const { host, s } = setup({ ids: ['qwen3:latest'] });
+    await runCommand(host, '/model qwen3');
+    expect(s.model).toBe('qwen3');
+  });
+
+  it.each(['online', 'nitro', 'floor', 'free'])('accepts an OpenRouter :%s variant of a listed model', async (v) => {
+    const { host, s } = setup({ ids: ['openrouter/openai/gpt-4o'] });
+    await runCommand(host, `/model openrouter/openai/gpt-4o:${v}`);
+    expect(s.model).toBe(`openrouter/openai/gpt-4o:${v}`);
+  });
+
+  it('still refuses a name no spelling of which is listed', async () => {
+    const { host, s, before } = setup({ ids: ['qwen3:latest', 'openrouter/openai/gpt-4o'] });
+    await runCommand(host, '/model qwen4');
+    await runCommand(host, '/model openrouter/openai/gpt-5:online');
+    expect(s.model).toBe(before);
+  });
+
+  it('lets the name through with a warning when the list is slow', async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, s, said } = setup({ ids: [] });
+      (host as { offeredModels: () => Promise<never> }).offeredModels = () => new Promise(() => {});
+      const run = runCommand(host, '/model openrouter/slow/model');
+      await vi.advanceTimersByTimeAsync(MODEL_NAME_CHECK_MS);
+      await run;
+      expect(s.model).toBe('openrouter/slow/model');
+      expect(said.some(([t, tone]) => tone === 'warn' && /Couldn't check/.test(t))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

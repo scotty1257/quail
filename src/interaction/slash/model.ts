@@ -52,6 +52,34 @@ function switchModel(host: CommandContext['host'], model: string): void {
   );
 }
 
+/** How long a typed name waits for the model list before it goes through unchecked, as the engine's open check does. */
+export const MODEL_NAME_CHECK_MS = 5000;
+
+/**
+ * The ids a typed name may stand for: itself, the name a profile routes it to, an untagged Ollama name with its
+ * `:latest` tag (`qwen3` for `qwen3:latest`), and a hosted name without a variant suffix (`openrouter/x/y:online`,
+ * `:nitro`, `:floor`, `:free` are routing options on a listed model).
+ */
+function candidateIds(config: Parameters<typeof routeModel>[0], name: string): string[] {
+  const routed = routeModel(config, name);
+  const ids = [name, routed];
+  for (const id of [name, routed]) {
+    if (!id.includes(':')) ids.push(`${id}:latest`);
+    else ids.push(id.replace(/:[^:/]+$/, ''));
+  }
+  return [...new Set(ids)];
+}
+
+/** `work`'s result, or undefined when it has not settled within `ms`. */
+function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+    timer.unref();
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 /** How many model names a refusal lists before it points to `/model` for the rest. */
 const NAMES_IN_REFUSAL = 12;
 
@@ -71,14 +99,19 @@ async function refusalFor(
   // A hosted model with no key can't be listed: the switch says to connect it first.
   const r = remoteModel(name);
   if (r && missingKey(r)) return {};
-  const routed = routeModel(s.config, name);
-  let offered: OfferedModels;
+  const candidates = candidateIds(s.config, name);
+  let offered: OfferedModels | undefined;
   try {
-    offered = await (host.offeredModels?.([name, routed]) ?? offeredModels(s.config, [name, routed]));
+    offered = await within(
+      MODEL_NAME_CHECK_MS,
+      host.offeredModels?.(candidates) ?? offeredModels(s.config, candidates),
+    );
   } catch {
     return { unchecked: true };
   }
-  if (offered.ids.includes(name) || offered.ids.includes(routed)) return {};
+  // A slow list is no reason to refuse: the name goes through with a warning.
+  if (!offered) return { unchecked: true };
+  if (candidates.some((id) => offered.ids.includes(id))) return {};
   if (offered.incomplete) return { unchecked: true };
   const names = offered.ids.slice(0, NAMES_IN_REFUSAL);
   const more = offered.ids.length > names.length ? `, … (/model lists them all)` : '';
