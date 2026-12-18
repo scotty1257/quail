@@ -14,10 +14,10 @@ type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
 export type PromptRequest = Extract<Controller, { kind: 'prompt.requested' }>;
 
-/** The status line: what the terminal shows under the input. */
 /** A thinking level, as the protocol names it. The page may not import src/llm, so the type comes from the frame. */
 export type ThinkLevel = NonNullable<Extract<Controller, { kind: 'status.changed' }>['thinkLevels']>[number];
 
+/** The status line: what the terminal shows under the input. */
 export interface StatusLine {
   mode: Mode;
   model: string;

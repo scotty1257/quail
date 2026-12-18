@@ -110,6 +110,12 @@ function wantedLevel(arg: string, current: ThinkLevel, on: ThinkLevel): ThinkLev
   return LEVELS.find((l) => l === word);
 }
 
+/** Whether a `/think` argument asks to turn thinking on: `on`, or a bare `/think` while it is off. */
+function turnsOn(arg: string, current: ThinkLevel): boolean {
+  const word = arg.trim().toLowerCase();
+  return word === 'on' || (word === '' && current === 'off');
+}
+
 /**
  * `/think [off|low|medium|high|on]`: sets how much the model thinks and remembers it for that model under
  * `[thinking.models]`. A level the model doesn't offer is refused, never clamped, so the notice can say what it takes.
@@ -120,6 +126,10 @@ export function cmdThink(ctx: CommandContext) {
   const notice = host.notice;
   const offered = offeredLevels(s.config, s.model);
   const current = levelOf(s.think);
+  // On a model that offers only off, "on" would clamp to off: say it can't think rather than "already off".
+  if (turnsOn(arg, current) && offered.every((l) => l === 'off')) {
+    return notice(`${s.model} has no thinking to turn on`, 'warn');
+  }
   const level = wantedLevel(arg, current, onLevel(s.config, s.model, s.mode));
   if (level === undefined) return notice(THINK_USAGE, 'warn');
   if (!offered.includes(level)) {

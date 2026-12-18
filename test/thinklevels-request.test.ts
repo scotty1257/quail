@@ -1,5 +1,9 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { routeThinking } from '../src/agent/think';
+import { DEFAULTS } from '../src/config';
 import type { Think } from '../src/llm/backend';
 import { alwaysThinks, chatStream, forgetThinkMarks } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
@@ -95,6 +99,24 @@ describe('openrouter', () => {
     expect(router.requests[1]).not.toHaveProperty('reasoning');
     expect(alwaysThinks('openrouter/a/mandatory')).toBe(true);
     expect(alwaysThinks('openrouter/a/other')).toBe(false);
+  });
+});
+
+describe('a session on a model that refuses Off', () => {
+  it('moves its level to the lowest the model takes, so the status bar does not say "no think"', async () => {
+    const { createSession } = await import('../src/modes');
+    const config = { ...structuredClone(DEFAULTS), grounding: 'off' as const, checkpoints: false };
+    config.think = { ...config.think, chat: false };
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-always-'));
+    const s = createSession({ config, mode: 'chat', cwd, model: 'openrouter/a/mandatory' });
+    expect(s.think).toBe(false);
+    router.script = [
+      { error: { status: 400, message: 'Reasoning is mandatory for this endpoint and cannot be disabled' } },
+      { content: 'ok' },
+    ];
+    for await (const _ of s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    expect(alwaysThinks('openrouter/a/mandatory')).toBe(true);
+    expect(s.think).toBe('low');
   });
 });
 

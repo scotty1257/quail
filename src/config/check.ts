@@ -46,10 +46,15 @@ const RANGES: Record<string, [number, number]> = {
   'local.port': [1, 65_535],
 };
 
-/** Numbers that count something, so 2.5 steps is as wrong as -2. */
-/** Map sections where a value outside its enum is dropped (the default applies), not just reported. */
-const DROP_BAD_ENUM = new Set(['thinking.models']);
+/**
+ * Map sections where a value outside its enum (or of the wrong type) is dropped, not just reported, with what that
+ * means for the person: the entry is ignored and the default applies in its place.
+ */
+const DROP_BAD_ENUM: Record<string, string> = {
+  'thinking.models': 'not a thinking level (off, low, medium or high); ignored, so that model starts from [think]',
+};
 
+/** Numbers that count something, so 2.5 steps is as wrong as -2. */
 const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port', 'voice.threads']);
 
 /** Lists that become command-line arguments, so every item must be a string. */
@@ -126,6 +131,9 @@ function hookIssues(h: unknown, i: number): ConfigIssue[] {
 
 const kind = (v: unknown) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
 const isObj = (v: unknown): v is Record<string, unknown> => kind(v) === 'object';
+/** A value as a notice quotes it: a string in quotes, a number or boolean as written, anything else by its kind. */
+const shown = (v: unknown) =>
+  typeof v === 'string' ? `"${v}"` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : kind(v);
 
 export interface ConfigIssue {
   path: string;
@@ -154,16 +162,22 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     const mapType = MAPS[path];
     if (mapType) {
       if (!isObj(v)) return drop(obj, key, path, 'a table', v);
+      const dropped = Object.hasOwn(DROP_BAD_ENUM, path) ? DROP_BAD_ENUM[path] : undefined;
       for (const [k, x] of Object.entries(v)) {
         const p = `${path}.${k}`;
-        if (mapType !== 'any' && kind(x) !== mapType) {
+        const allowed = ENUMS[`${path}.*`];
+        const wrongType = mapType !== 'any' && kind(x) !== mapType;
+        if (dropped && (wrongType || (allowed && !allowed.includes(x as string)))) {
+          issues.push({ path: p, message: `is ${shown(x)} — ${dropped}` });
+          delete v[k];
+          continue;
+        }
+        if (wrongType) {
           drop(v, k, p, mapType === 'object' ? 'a table' : `a ${mapType}`, x);
           continue;
         }
-        const allowed = ENUMS[`${path}.*`];
         if (allowed && !allowed.includes(x as string)) {
           issues.push({ path: p, message: `must be one of ${allowed.map((a) => `"${a}"`).join(', ')}` });
-          if (DROP_BAD_ENUM.has(path)) delete v[k];
         }
       }
       return;

@@ -92,7 +92,13 @@ describe('loading [thinking.models]', () => {
     );
     const c = loadConfig();
     expect(c.thinking.models).toEqual({ [LOCAL]: 'low' });
-    expect(c.configIssues?.some((i) => i.path === 'thinking.models.other/model')).toBe(true);
+    const why = 'not a thinking level (off, low, medium or high); ignored, so that model starts from [think]';
+    expect(c.configIssues).toEqual(
+      expect.arrayContaining([
+        { path: 'thinking.models.other/model', message: `is "max" — ${why}` },
+        { path: 'thinking.models.third/model', message: `is true — ${why}` },
+      ]),
+    );
   });
 });
 

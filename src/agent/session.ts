@@ -16,11 +16,19 @@ import {
 import { INTERRUPTED_NOTE } from '../interaction/strip';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
+import {
+  alwaysThinks,
+  chatStream,
+  listModels,
+  loadedModelsWithin,
+  makeRoomFor,
+  modelSeesImages,
+  type Stats,
+} from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
-import { startingLevel, thinkOf } from '../llm/thinklevels';
+import { clampLevel, levelOf, offeredLevels, startingLevel, thinkOf } from '../llm/thinklevels';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
@@ -1301,6 +1309,7 @@ export class Session {
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
+      this.followRefusedOff();
     }
     if (failed === 'cut_off') {
       state.cutOffRetried = true;
@@ -1380,6 +1389,15 @@ export class Session {
     if (this.otherReloadNoticed) return { cause: 'other' };
     this.otherReloadNoticed = true;
     return { cause: 'other', notice: otherProgramNotice(this.model, m.loadMs, foreign) };
+  }
+
+  /**
+   * A model seen refusing Off in this request (client.ts marks it and retries) reasons whatever is asked, so a level
+   * of off would make the status bar say "no think" while it thinks: move the level to the nearest one it takes.
+   */
+  private followRefusedOff(): void {
+    if (this.think !== false || !alwaysThinks(this.model)) return;
+    this.think = thinkOf(clampLevel(levelOf(this.think), offeredLevels(this.config, this.model)));
   }
 
   /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */

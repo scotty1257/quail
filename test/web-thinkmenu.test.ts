@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
-import { thinkButtonLabel, thinkItems, thinkLine } from '../web/src/thinkmenu';
+import { THINK_BUSY_TIP, thinkButtonLabel, thinkItems, thinkLine } from '../web/src/thinkmenu';
 
 describe('the level and levels from the open and attach replies', () => {
   const replying = (reply: Record<string, unknown>) =>
@@ -82,5 +82,11 @@ describe('thinkButtonLabel', () => {
 
   it('is plain "Thinking" when no item is current', () => {
     expect(thinkButtonLabel(thinkItems({ think: false, thinkLevels: ['low', 'high'] }))).toBe('Thinking');
+  });
+});
+
+describe('THINK_BUSY_TIP', () => {
+  it('says when to change thinking, without naming a command that would wait', () => {
+    expect(THINK_BUSY_TIP).toBe('Change thinking when quail is done');
   });
 });

@@ -32,8 +32,8 @@ export type ComposerAction =
 /**
  * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs), Shift+Enter is
  * a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
- * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn runs brings back the last queued message. Pure, so the tests
- * call it without a browser.
+ * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn
+ * runs brings back the last queued message. Pure, so the tests call it without a browser.
  */
 export function composerKey(
   e: { key: string; shiftKey: boolean; composing: boolean },

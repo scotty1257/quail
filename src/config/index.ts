@@ -582,7 +582,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 #                          # the prompt when thinking switches per step, and keeps thinking fixed for just those
 
 [thinking.models]          # how much each model thinks: "off", "low", "medium" or "high" (/think saves here)
-# "local/ornith-1.5-35b" = "high"
+# "local/ornith-35b-gguf" = "high"
 # "openrouter/anthropic/claude-sonnet-5.5" = "medium"
 
 [watchdog]
