@@ -77,8 +77,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 /**
  * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970) on
  * the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the pages a
- * search found (`sources`), and the pictures it made (`shownImages`). They are for the transcript a client draws. None reaches a model: canonicalMessage
- * copies only the fields below, so the request and the cached prefix are the same bytes with or without them.
+ * search found (`sources`), and the pictures it made (`shownImages`). They are for the transcript a client draws.
+ * None reaches a model: canonicalMessage copies only the fields below, so the request and the cached prefix are the
+ * same bytes with or without them.
  *
  * `ownWords` is what the owner sent, without anything quail added: the text a retry sends again, and the only text
  * whose @mentions and image paths are read for it. It is stored because it can't be recovered from `content` (text from

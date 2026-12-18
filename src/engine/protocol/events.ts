@@ -103,7 +103,10 @@ const sourcesSchema = z
 /** The pictures a tool saved for the user (tools/registry.ts ShownImage): paths only, the bytes travel on their own. */
 const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime: z.enum(SHOWN_IMAGE_MIMES) }));
 
-/** What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources and pictures it found for the clients. */
+/**
+ * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources and pictures it found for the
+ * clients.
+ */
 const toolResultSchema = z.looseObject({
   output: z.string(),
   summary: z.string().optional(),

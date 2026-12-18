@@ -60,8 +60,8 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
  * it was repaired, reads as interrupted too. Every other call ends as "earlier", with no output, because what a tool
- * printed is not kept, and with the map a place result found, the sources a search found and the pictures a tool made. A call whose result is
- * missing ends as "earlier" too.
+ * printed is not kept, and with the map a place result found, the sources a search found and the pictures a tool
+ * made. A call whose result is missing ends as "earlier" too.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   return storedResults(messages, index).map((result): ToolResult => {
@@ -98,10 +98,10 @@ const NOTICE_MAX = 160;
  * A stored conversation as the event lines the app folds into its transcript, so a resumed session shows what was said
  * before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls replay as a
  * start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep what a tool
- * printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, the pictures a tool made, and that
- * the call never ran because the owner declined it or it was interrupted (see replayedResults). Tool-role messages are
- * not replayed on their own: the calls stand for them. The owner's message and quail's text carry the time their
- * message was saved with; a message saved without one gets none, never a guess.
+ * printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, the
+ * pictures a tool made, and that the call never ran because the owner declined it or it was interrupted (see
+ * replayedResults). Tool-role messages are not replayed on their own: the calls stand for them. The owner's message
+ * and quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
  * too), counted on from `turnsBefore`, the messages compaction already summarised away (the conversation's

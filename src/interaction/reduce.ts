@@ -301,9 +301,9 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
 
 /**
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
- * the tool has finished, because the summary replaces it. A result's map, sources and pictures are read here and nowhere later,
- * so a client only ever draws checked ones: a value that is not exactly a map (or a source list or picture list), or one on a failed
- * call, leaves the row without.
+ * the tool has finished, because the summary replaces it. A result's map, sources and pictures are read here and
+ * nowhere later, so a client only ever draws checked ones: a value that is not exactly a map (or a source list or
+ * picture list), or one on a failed call, leaves the row without.
  * A failure wins over a warning, should a result ever say both.
  */
 function endTool(

@@ -346,9 +346,9 @@ function displayPath(path: string): string {
 }
 
 /**
- * One line a picture a tool made, `image: <path>`, a link to the file when links are on: a terminal cannot draw it.
- * The path reads from the folder quail runs in when it is inside it. The list is read again here, so a result replayed
- * from a saved conversation is checked like a live one, and a failed call has no lines.
+ * One line for each picture a tool made, `image: <path>`, a link to the file when links are on: a terminal cannot
+ * draw it. The path reads from the folder quail runs in when it is inside it. The list is read again here, so a result
+ * replayed from a saved conversation is checked like a live one, and a failed call has no lines.
  */
 function ImagesLink({ result }: { result: ToolResult }) {
   const images = result.isError ? undefined : readShownImages(result.shownImages);
