@@ -17,9 +17,12 @@ import {
   foldRun,
   foldsActivity,
   type RunStep,
+  type ShownImage,
+  type TurnImage,
   type TurnMap,
   thoughtWords,
   toolRowVerb,
+  turnImages,
   turnMaps,
   verbHidesName,
 } from './activity';
@@ -138,11 +141,19 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
 /**
  * A piece of a run of tool calls: one call, or (code and work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. Each carries the maps of its
- * calls, drawn after it.
+ * calls, and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
-  | { kind: 'call'; call: ToolCallRow; maps: TurnMap[] }
-  | { kind: 'run'; id: string; words: string; time: string; steps: RunStepRow[]; maps: TurnMap[] };
+  | { kind: 'call'; call: ToolCallRow; maps: TurnMap[]; images: TurnImage[] }
+  | {
+      kind: 'run';
+      id: string;
+      words: string;
+      time: string;
+      steps: RunStepRow[];
+      maps: TurnMap[];
+      images: TurnImage[];
+    };
 
 /**
  * Tool calls drawn as one group: a run of calls, or the calls of a run between the asides it keeps on their own
@@ -180,6 +191,14 @@ export interface MapRow {
   map: MapDisplay;
 }
 
+/** The pictures a folded turn's tools showed, on a row of their own after its activity line and so above the answer. */
+export interface ImagesRow {
+  kind: 'images';
+  id: string;
+  turnId: string;
+  images: ShownImage[];
+}
+
 /** The stats of a finished turn with no answer row to carry them, on a line of their own after the turn. */
 export interface TurnStatsRow {
   kind: 'turn-stats';
@@ -199,6 +218,7 @@ export type TranscriptRow =
   | ToolsRow
   | ActivityRow
   | MapRow
+  | ImagesRow
   | TurnStatsRow;
 
 /** What the rows are worked out from. */
@@ -397,7 +417,7 @@ function heldRun(groups: readonly Group[], ctx: Context): number {
 /** The rows one group becomes: a run's rows, an activity line and its maps, or a block. */
 function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   if (Array.isArray(g)) return runRows(g, ctx, top, held);
-  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g)];
+  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g), ...imageRows(g)];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
@@ -414,6 +434,8 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const calls = run.filter((b) => b.kind === 'tool');
   const shown = new Map(top ? turnMaps(calls).map((m) => [m.id, m]) : []);
   const mapsOf = (of: readonly RunStep[]) => of.flatMap((b) => shown.get(b.id) ?? []);
+  const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
+  const imagesOf = (of: readonly RunStep[]) => of.flatMap((b) => pictures.get(b.id) ?? []);
   const out: TranscriptRow[] = [];
   let pieces: ToolPiece[] = [];
   const flush = () => {
@@ -425,9 +447,10 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
     kind: 'call',
     call: toolCallRow(call, ctx),
     maps: mapsOf([call]),
+    images: imagesOf([call]),
   });
   for (const p of all) {
-    if (p.kind === 'fold') pieces.push(foldPiece(p.steps, ctx, mapsOf(p.steps)));
+    if (p.kind === 'fold') pieces.push(foldPiece(p.steps, ctx, mapsOf(p.steps), imagesOf(p.steps)));
     else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
     else {
       flush();
@@ -451,7 +474,7 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
  * its first call's, never an aside's: a leading aside joins the line only once it is no longer held out (see
  * foldRun), and a line keyed by it would be remounted then, closing it under the owner.
  */
-function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[]): ToolPiece {
+function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[], images: TurnImage[]): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
     kind: 'run',
@@ -465,6 +488,7 @@ function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[]): ToolPiece {
           : { kind: 'aside', answer: { ...answerRow(s, ctx), actions: false } },
     ),
     maps,
+    images,
   };
 }
 
@@ -526,6 +550,16 @@ function mapRows(activity: Activity): MapRow[] {
     id: `map-${id}`,
     turnId: activity.turnId,
     map,
+  }));
+}
+
+/** The pictures a folded turn showed, one row per call that showed any, after the maps and so above the answer. */
+function imageRows(activity: Activity): ImagesRow[] {
+  return turnImages(activity.steps).map(({ id, images }) => ({
+    kind: 'images',
+    id: `images-${id}`,
+    turnId: activity.turnId,
+    images,
   }));
 }
 

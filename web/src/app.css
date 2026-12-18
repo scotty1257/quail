@@ -4178,6 +4178,10 @@ button.row-title:disabled {
   margin-block: var(--spacing-2);
 }
 
+.row-images {
+  min-width: 0;
+}
+
 .row-map {
   min-width: 0;
 }
@@ -5165,6 +5169,43 @@ button.row-title:disabled {
   font-size: var(--font-size-sm);
   line-height: var(--spacing-4);
   pointer-events: none;
+}
+
+/* The pictures a tool showed, after its row. They use the sent images' look; the row sits level with the tool rows. */
+.tool-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  margin-block: var(--spacing-2);
+}
+
+/* Until the bytes arrive the button is a blank tile of a thumbnail's size, which does not press. */
+.tool-image-pending {
+  cursor: default;
+}
+
+.tool-image-blank {
+  display: block;
+  inline-size: calc(var(--spacing-8) * 3);
+  block-size: calc(var(--spacing-8) * 2);
+  border-radius: var(--radius-container);
+  box-shadow: 0 0 0 1px var(--color-border);
+  background-color: var(--color-background-muted);
+}
+
+/* A picture that is gone (the folder was cleaned since) is a quiet tile of the same size, not an error. */
+.tool-image-missing {
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--spacing-8) * 3);
+  block-size: calc(var(--spacing-8) * 2);
+  padding: var(--spacing-2);
+  border-radius: var(--radius-container);
+  box-shadow: 0 0 0 1px var(--color-border);
+  background-color: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  text-align: center;
 }
 
 /* The images sent with a message, under its bubble at the owner's side of the column. */

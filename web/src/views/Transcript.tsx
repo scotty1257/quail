@@ -15,7 +15,7 @@ import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
-import type { TurnMap } from '../activity';
+import type { TurnImage, TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
@@ -37,6 +37,7 @@ import {
   transcriptRows,
   type UserRow,
 } from '../rows';
+import type { ReadToolImage } from '../toolimages';
 import {
   type Metric,
   type PillPart,
@@ -50,6 +51,7 @@ import { ApprovalCard, type SendAnswer } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { SentImages } from './SentImages';
+import { ToolImages } from './ToolImages';
 
 /** A message: the owner's own words, or one of quail's replies. */
 export type MessageBlock = Extract<Block, { kind: 'user' | 'assistant' }>;
@@ -83,6 +85,8 @@ interface Drawing {
   arrived: Arrivals['arrived'];
   /** Names the live watch while the page has one, so a streaming answer's words fade in (see useArrivals). */
   watch?: string;
+  /** Fetches a tool's saved image (image.read); without it the thumbnails stay placeholders. */
+  readImage?: ReadToolImage;
   row: MessageRow;
 }
 
@@ -99,6 +103,7 @@ export function Transcript({
   live = false,
   marked: startsMarked,
   sentImages,
+  readImage,
   editing,
   session = '',
   caughtUp = false,
@@ -122,6 +127,8 @@ export function Transcript({
   marked?: string;
   /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
   sentImages?: ReadonlyMap<string, string[]>;
+  /** Fetches a tool's saved image by path (image.read); without it the thumbnails stay placeholders. */
+  readImage?: ReadToolImage;
   /** The owner's message being edited in the composer. */
   editing?: string;
   /** The conversation shown: what arrived live is told apart per conversation, whose block ids can be the same. */
@@ -152,6 +159,7 @@ export function Transcript({
     folder,
     marked,
     editing,
+    readImage,
     arrived: arrivals.arrived,
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
@@ -207,6 +215,12 @@ function RowItem({ row, drawing }: { row: TranscriptRow; drawing: Drawing }): Re
           <MapView map={row.map} locale={drawing.row.locale} />
         </li>
       );
+    case 'images':
+      return (
+        <li className="row-images" data-kind="images">
+          <ToolImages images={row.images} read={drawing.readImage} />
+        </li>
+      );
     case 'turn-stats':
       return (
         <li className="row-turn-stats" data-kind="turn-stats">
@@ -235,7 +249,7 @@ function RowBody({
   row,
   drawing,
 }: {
-  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'turn-stats' }>;
+  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'images' | 'turn-stats' }>;
   drawing: Drawing;
 }): ReactNode {
   switch (row.kind) {
@@ -283,6 +297,10 @@ export function rowClass(row: TranscriptRow, arrived: Arrivals['arrived']): stri
 const pieceMaps = (maps: readonly TurnMap[], drawing: Drawing) =>
   maps.map(({ id, map }) => <MapView key={`map-${id}`} map={map} locale={drawing.row.locale} />);
 
+/** The pictures of a piece of a tool group, drawn after it like its maps. */
+const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
+  images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
+
 /** A run of tool calls: each call's row, or a run folded into one line, each followed by the maps it found. */
 function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): ReactNode {
   return (
@@ -291,6 +309,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
         <Fragment key={p.kind === 'run' ? p.id : p.call.id}>
           {p.kind === 'run' ? <ToolRun piece={p} drawing={drawing} /> : <ToolCall call={p.call} drawing={drawing} />}
           {pieceMaps(p.maps, drawing)}
+          {pieceImages(p.images, drawing)}
         </Fragment>
       ))}
     </li>

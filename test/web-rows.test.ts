@@ -638,6 +638,49 @@ describe('the maps a turn found', () => {
   });
 });
 
+describe('the images a turn made', () => {
+  const PICTURE = { path: '/work/.quail/images/2026-12-18-0a1b2c3d.png', mime: 'image/png' as const };
+  const OTHER = { path: '/work/.quail/images/2026-12-18-4e5f6a7b.webp', mime: 'image/webp' as const };
+  const drawn = (id: string, over: Record<string, unknown> = {}) =>
+    tool({
+      id,
+      callId: id,
+      name: 'generate_image',
+      label: 'a quail',
+      summary: 'made 1',
+      shownImages: [PICTURE],
+      ...over,
+    });
+  const reply = words('w', 'Here it is.');
+
+  it('goes under its tool row where every step is a row (code and work)', () => {
+    const list = rows([user, drawn('g1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
+    expect(ofKind(list, 'tools')[0].pieces[0].images).toEqual([{ id: 'g1', images: [PICTURE] }]);
+  });
+
+  it('is a row of its own in chat, after the activity line and above the answer, never in the fold', () => {
+    const list = chat([user, drawn('g1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'activity', 'images', 'assistant']);
+    expect(ofKind(list, 'images')[0]).toMatchObject({ id: 'images-g1', images: [PICTURE] });
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces[0].images).toEqual([]);
+  });
+
+  it('shows a picture once, however many calls named it, and each call in the order found', () => {
+    const list = chat([user, drawn('g1'), drawn('g2', { shownImages: [PICTURE, OTHER] }), reply]);
+    expect(ofKind(list, 'images').map((r) => [r.id, r.images.map((i) => i.path)])).toEqual([
+      ['images-g1', [PICTURE.path]],
+      ['images-g2', [OTHER.path]],
+    ]);
+  });
+
+  it('draws none for a failed call or one still running', () => {
+    const blocks = [user, drawn('g1', { state: 'error' }), drawn('g2', { state: 'running' }), reply];
+    expect(ofKind(chat(blocks), 'images')).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.images)).toEqual([]);
+  });
+});
+
 describe("a finished turn's stats", () => {
   const metrics = (over: Partial<RequestStat> = {}): RequestStat => ({
     backend: 'llama-server',

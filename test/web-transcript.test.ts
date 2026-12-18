@@ -1050,6 +1050,35 @@ describe('row markup', () => {
     expect(out).toMatch(/<li class="row-map" data-kind="map"><figure class="map"/);
   });
 
+  describe('tool images', () => {
+    const shown = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        path: `/work/.quail/images/2026-12-18-0000000${i}.png`,
+        mime: 'image/png',
+      }));
+    const draw = (n: number, mode: string) =>
+      renderToStaticMarkup(
+        createElement(Transcript, {
+          blocks: [FIXTURES.user, tool({ name: 'generate_image', shownImages: shown(n) }), FIXTURES.assistant],
+          onAnswer: async () => true,
+          mode,
+        }),
+      );
+
+    it('draws one image as a button named Open image, with a placeholder until the bytes arrive', () => {
+      const out = draw(1, 'chat');
+      expect(out).toMatch(/<li class="row-images" data-kind="images">/);
+      expect(out).toContain('aria-label="Open image"');
+      expect(out).toContain('tool-image-pending');
+    });
+
+    it('numbers two images, in a code conversation too', () => {
+      const out = draw(2, 'code');
+      expect(out).toContain('aria-label="Open image 1 of 2"');
+      expect(out).toContain('aria-label="Open image 2 of 2"');
+    });
+  });
+
   it('moves a row into place only when it arrived live, an activity line by its first step', () => {
     const [mine, line, reply] = transcriptRows({
       blocks: [FIXTURES.user, FIXTURES.tool, FIXTURES.assistant],

@@ -418,3 +418,26 @@ export function turnMaps(steps: Step[]): TurnMap[] {
     return !found.some((other, j) => j !== i && covers(other.map, map) && more(other.map, j));
   });
 }
+
+/** A picture a tool showed: where it was saved and its type. Taken from the block, as the page imports no tool code. */
+export type ShownImage = NonNullable<Extract<Block, { kind: 'tool' }>['shownImages']>[number];
+
+/** The pictures one tool call showed, keyed by its row like a map. */
+export interface TurnImage {
+  id: string;
+  images: ShownImage[];
+}
+
+/**
+ * The pictures a folded turn shows after its activity line, in the order the tools returned them, as `turnMaps` does
+ * for maps: a picture is part of the answer, and a closed fold would hide it. Only finished calls count. A path
+ * already shown by an earlier call is left out, so a tool that lists the same file again does not draw it twice.
+ */
+export function turnImages(steps: Step[]): TurnImage[] {
+  const seen = new Set<string>();
+  return steps.flatMap((step) => {
+    if (step.kind !== 'tool' || step.state !== 'done' || !step.shownImages) return [];
+    const images = step.shownImages.filter((image) => !seen.has(image.path) && seen.add(image.path));
+    return images.length ? [{ id: step.id, images }] : [];
+  });
+}

@@ -33,6 +33,7 @@ import {
   toggleTerminal,
 } from '../terminal/pane';
 import { thinkLine } from '../thinkmenu';
+import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
@@ -223,6 +224,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       },
     );
   const request: ShareRequest = (method, params) => connection.request(method, params);
+  const readImage = (path: string) => readToolImage(connection, sessionId, path);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const source = { title: state.status.title, model: state.status.model || undefined };
   // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
@@ -407,6 +409,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 actionsFor={actionsFor}
                 onError={setError}
                 sentImages={sentImages(sessionId, blocks)}
+                readImage={readImage}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}
