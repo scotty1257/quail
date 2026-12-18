@@ -116,15 +116,17 @@ export class Mockups {
 
   /**
    * The owner pointed at an element. What it says comes from the mockup page, which the model wrote, so the line says
-   * so; the text is quoted as JSON so it can't pass for words of quail's own.
+   * so; its text and path are quoted as JSON, and its tag is a bare tag name (pointAt), so none can pass for words of
+   * quail's own.
    */
   ownerPointed(p: Pointed): void {
     const store = pointAt(this.current, p);
     this.set(store);
     const at = store.pointed;
     if (!at) return;
-    const what = [at.tag, at.text ? JSON.stringify(at.text) : '', at.path ? `(${at.path})` : ''].filter(Boolean);
-    this.news.push(`In ${at.set} ${at.letter} the user pointed at: ${what.join(' ')}, as the mockup page reports it`);
+    const what = [at.tag, at.text ? JSON.stringify(at.text) : '', at.path ? `at ${JSON.stringify(at.path)}` : ''];
+    const said = what.filter(Boolean).join(' ') || 'an element';
+    this.news.push(`In ${at.set} ${at.letter} the user pointed at: ${said}, as the mockup page reports it`);
   }
 
   /** The owner kept a version as a file; `shownPath` is how the path is shown (relative to the session folder). */

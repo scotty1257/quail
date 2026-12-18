@@ -77,6 +77,9 @@ describe('mockup', () => {
     const [out] = await turn(s, { action: 'show', name: 'login form', html: page('Sign in') });
     expect(out).toContain('Showed login form A, 1 of 1, at desktop width (1280 px).');
     expect(out).toContain(NOT_DRAWN);
+    expect(NOT_DRAWN).toBe(
+      'It is saved but not drawn: no Mockups pane is open. Open this conversation in the Quail app or quail web to see it.',
+    );
     expect(out).not.toMatch(/^Error/);
     expect(s.mockups?.html('login form', 'A')?.html).toBe(page('Sign in'));
   });
@@ -182,10 +185,15 @@ describe('mockup', () => {
     expect(fixMockupArgs({ action: 'show', html: mixed }).html).toBe(mixed);
   });
 
-  it('fixArgs turns a literal \\n into newlines only when the page has none', () => {
-    expect(fixMockupArgs({ action: 'show', html: '<div>\\n\\t<p>x</p>\\n</div>' }).html).toBe(
-      '<div>\n\t<p>x</p>\n</div>',
+  it('fixArgs turns a literal \\n into newlines only when the page has none and its quotes are escaped too', () => {
+    expect(fixMockupArgs({ action: 'show', html: '<div class=\\"a\\">\\n\\t<p>x</p>\\n</div>' }).html).toBe(
+      '<div class="a">\n\t<p>x</p>\n</div>',
     );
+    // A one-line page whose script means \n keeps it.
+    const script = "<p>x</p><script>const s = 'a\\nb';</script>";
+    expect(fixMockupArgs({ action: 'show', html: script }).html).toBe(script);
+    const quoted = '<p class="a">x</p><script>const s = \'a\\nb\';</script>';
+    expect(fixMockupArgs({ action: 'show', html: quoted }).html).toBe(quoted);
     const real = '<div>\n<pre>a\\nb</pre>\n</div>';
     expect(fixMockupArgs({ action: 'show', html: real }).html).toBe(real);
     // All three slips at once, as a local model sends them.
@@ -266,7 +274,7 @@ describe('mockup', () => {
     expect(first).toMatch(/<context>[\s\S]*Mockup open in the Mockups pane: login form B[\s\S]*<\/context>/);
     expect(first).toContain('The user picked login form B');
     expect(first).toContain(
-      'In login form B the user pointed at: button "Sign in" (form > button), as the mockup page reports it',
+      'In login form B the user pointed at: button "Sign in" at "form > button", as the mockup page reports it',
     );
     fake.script = [{ content: 'ok' }];
     await collect(s.run('and now?', yes));
@@ -336,7 +344,7 @@ describe('mockup', () => {
       notice: (text: string) => notices.push(text),
     };
     expect(await runCommand(host, '/mockup')).toBe('ran');
-    expect(said.at(-1)).toContain('No mockups yet.');
+    expect(said.at(-1)).toBe('No mockups yet.');
     s.mockups!.show({ name: 'login form', html: page('1'), now: 1 });
     s.mockups!.show({ name: 'toggle', html: page('2'), now: 1 });
     expect(await runCommand(host, '/mockup')).toBe('ran');

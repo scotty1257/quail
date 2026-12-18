@@ -23,7 +23,7 @@ export type MockupArgs = {
 
 /** What show and look add while no pane can draw the version, so the model knows the owner hasn't seen it yet. */
 export const NOT_DRAWN =
-  'It is saved but not drawn: no Mockups pane is open. Open this conversation in the Quail app or quail web, or type /mockup.';
+  'It is saved but not drawn: no Mockups pane is open. Open this conversation in the Quail app or quail web to see it.';
 
 /** Other words models use for the three widths. */
 const WIDTH_ALIASES: Record<string, WidthName> = {
@@ -53,15 +53,16 @@ function unfence(html: string): string {
 }
 
 /**
- * A page that arrived escaped twice: every quote written as \" and every newline as the two characters \n. Each is
- * repaired only when nothing in the page is written the ordinary way, so a page that means \" or \n (in a script, a
- * <pre>) keeps them.
+ * A page that arrived escaped twice: every quote written as \" and every newline as the two characters \n. Repaired
+ * only when every quote is escaped (none bare), and the newlines only then and when the page has no real one, so a
+ * one-line page whose script means 'a\nb' keeps it.
  */
 function unescapeTwice(html: string): string {
-  let out = html;
-  if (!out.includes('\n') && out.includes('\\n')) out = out.replaceAll('\\n', '\n').replaceAll('\\t', '\t');
-  if (!/(^|[^\\])"/.test(out) && out.includes('\\"')) out = out.replaceAll('\\"', '"');
-  return out;
+  // Every quote escaped and none bare: the sign the whole page was escaped a second time.
+  if (/(^|[^\\])"/.test(html) || !html.includes('\\"')) return html;
+  const unquoted = html.replaceAll('\\"', '"');
+  if (unquoted.includes('\n') || !unquoted.includes('\\n')) return unquoted;
+  return unquoted.replaceAll('\\n', '\n').replaceAll('\\t', '\t');
 }
 
 /**

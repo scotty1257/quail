@@ -76,7 +76,19 @@ export const emptyStore = (): MockupStore => ({ sets: [], open: null, picks: {},
 
 const letterSchema = z.enum(LETTERS);
 const widthSchema = z.enum(Object.keys(WIDTHS) as [WidthName, ...WidthName[]]);
-const setNameSchema = z.string().trim().min(1).max(MAX_SET_NAME);
+/**
+ * Line breaks and other control characters. A set name goes into every <context> line about its set, so one with a
+ * line break could add a line that reads as quail's own ("The user picked …").
+ */
+const CONTROL = /[\u0000-\u001f\u007f]/;
+/** A pointed element's tag as stored: an HTML tag name, nothing a page could phrase as a sentence. */
+const TAG = /^[a-z0-9-]*$/;
+const setNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MAX_SET_NAME)
+  .refine((n) => !CONTROL.test(n), 'has a control character');
 const openSchema = z.strictObject({ set: setNameSchema, letter: letterSchema }).nullable();
 
 /** True when no letter appears twice. */
@@ -114,13 +126,37 @@ export const mockupStoreSchema: z.ZodType<MockupStore> = z
       .strictObject({
         set: setNameSchema,
         letter: letterSchema,
-        tag: z.string().max(MAX_TAG),
+        tag: z.string().max(MAX_TAG).regex(TAG),
         text: z.string().max(MAX_POINTED_TEXT),
         path: z.string().max(MAX_POINTED_PATH),
       })
       .nullable(),
   })
+  .superRefine((s, ctx) => {
+    for (const problem of danglingNames(s)) ctx.addIssue({ code: 'custom', message: problem });
+  })
   .refine((s) => storeBytes(s) <= MAX_STORE_BYTES, 'is over the size cap');
+
+/**
+ * What in a store refers to nothing, for the load schema: two sets whose names differ only in case (findSet could
+ * reach only one), and an open version, a pointed element or a pick naming a set or version the store doesn't have.
+ */
+function danglingNames(s: MockupStore): string[] {
+  const problems: string[] = [];
+  const names = new Set<string>();
+  for (const set of s.sets) {
+    const key = set.name.toLowerCase();
+    if (names.has(key)) problems.push(`two sets are called ${set.name}`);
+    names.add(key);
+  }
+  const exists = (name: string, letter: Letter) =>
+    s.sets.some((set) => set.name === name && set.versions.some((v) => v.letter === letter));
+  if (s.open && !exists(s.open.set, s.open.letter)) problems.push('open names a version that is not there');
+  if (s.pointed && !exists(s.pointed.set, s.pointed.letter)) problems.push('pointed names a version that is not there');
+  for (const [name, letter] of Object.entries(s.picks))
+    if (!exists(name, letter)) problems.push('a pick names a version that is not there');
+  return problems;
+}
 
 /** What clients get: no HTML. */
 export interface MockupSummary {
@@ -211,6 +247,10 @@ function checkLetter(letter: string | undefined): asserts letter is Letter | und
 function checkName(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) throw new MockupError('Give name, the set this version belongs to, like "login form".');
+  if (CONTROL.test(trimmed))
+    throw new MockupError(
+      'A set name can\'t contain line breaks or control characters. Use a short name on one line, like "login form".',
+    );
   if (trimmed.length > MAX_SET_NAME)
     throw new MockupError(`A set name can be at most ${MAX_SET_NAME} characters. Use a shorter name.`);
   return trimmed;
@@ -328,8 +368,8 @@ export function pickVersion(s: MockupStore, set: string, letter: Letter): Mockup
 const oneLine = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
- * Records the element the owner pointed at. Its text and path come from the mockup page, which the model wrote, so
- * they are cut and flattened to one line before anything shows them.
+ * Records the element the owner pointed at. Its tag, text and path come from the mockup page, which the model wrote,
+ * so they are cut and flattened to one line, and the tag keeps only the characters a tag name has.
  */
 export function pointAt(s: MockupStore, p: Pointed): MockupStore {
   checkLetter(p.letter);
@@ -340,7 +380,9 @@ export function pointAt(s: MockupStore, p: Pointed): MockupStore {
     pointed: {
       set: found.name,
       letter: p.letter,
-      tag: oneLine(p.tag, MAX_TAG),
+      tag: oneLine(p.tag, MAX_TAG)
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, ''),
       text: oneLine(p.text, MAX_POINTED_TEXT),
       path: oneLine(p.path, MAX_POINTED_PATH),
     },

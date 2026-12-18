@@ -10,6 +10,7 @@ export async function cmdMockup(ctx: CommandContext) {
   const mockups = host.session().mockups;
   if (!mockups) return host.notice('This conversation has no mockups.', 'info');
   if (!arg) {
+    if (!mockups.store.sets.length) return host.say('No mockups yet.');
     const listed = describeStore(mockups.store);
     return host.say(`${listed}\n\nOpen this conversation in the Quail app or quail web to see them.`);
   }
