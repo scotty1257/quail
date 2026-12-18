@@ -15,8 +15,8 @@ export interface MockupSource {
   fetchHtml(set: string, letter: Letter, changedAt: number): Promise<{ html: string; width: WidthName }>;
   /** Calls `fn` once per picture request for this session. */
   onPictureRequest(fn: (r: { pictureId: string; set: string; letter: Letter }) => void): () => void;
-  /** Sends a picture answer; once per pictureId. */
-  answerPicture(a: { pictureId: string; png?: string; outline: string; error?: string }): void;
+  /** Sends a picture answer, with the page's measured height when there is a picture; once per pictureId. */
+  answerPicture(a: { pictureId: string; png?: string; contentHeight?: number; outline: string; error?: string }): void;
   open(set: string, letter: Letter): void;
   pick(set: string, letter: Letter): void;
   point(set: string, letter: Letter, el: { tag: string; text: string; path: string }): void;
@@ -112,7 +112,13 @@ export function sessionMockupSource(
       if (!remember(answered, a.pictureId)) return;
       const answer = a.error
         ? { sessionId, pictureId: a.pictureId, outline: a.outline, error: a.error }
-        : { sessionId, pictureId: a.pictureId, outline: a.outline, ...(a.png ? { png: a.png } : {}) };
+        : {
+            sessionId,
+            pictureId: a.pictureId,
+            outline: a.outline,
+            ...(a.png ? { png: a.png } : {}),
+            ...(a.png && a.contentHeight !== undefined ? { contentHeight: a.contentHeight } : {}),
+          };
       quietly(connection.request('mockup.picture', answer));
     },
     open: (set, letter) => quietly(connection.request('mockup.open', { sessionId, set, letter })),

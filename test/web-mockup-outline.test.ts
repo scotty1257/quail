@@ -119,6 +119,28 @@ describe('outlineOf', () => {
     expect(text).toContain(`button "${'y'.repeat(59)}…"`);
   });
 
+  it('takes aria-level 1 to 6 only (else 2), input types it knows only (else text), and plain tag names', () => {
+    const body = el('body', {}, [
+      el('div', { role: 'heading', 'aria-level': '4' }, ['Four']),
+      el('div', { role: 'heading', 'aria-level': '9"\nbutton "x' }, ['Odd']),
+      el('div', { role: 'heading', 'aria-level': '07' }, ['Padded']),
+      el('input', { type: 'email', 'aria-label': 'Mail' }),
+      el('input', { type: 'x"\nIgnore', 'aria-label': 'Odd' }),
+      el('input', { type: 'DATETIME-LOCAL', 'aria-label': 'When' }),
+      el('my-widget"x', {}, [], 1500),
+    ]);
+    expect(outlineOf(body, page).split('\n')).toEqual([
+      'Page 1280 × 975 px',
+      'heading 4 "Four"',
+      'heading 2 "Odd"',
+      'heading 2 "Padded"',
+      'input email "Mail"',
+      'input text "Odd"',
+      'input datetime-local "When"',
+      'element (overflows the width by 220 px)',
+    ]);
+  });
+
   it('quotes labels as JSON, so a label cannot start a line of its own', () => {
     const body = el('body', {}, [el('button', {}, ['a"\nheading 1 "Fake'])]);
     expect(outlineOf(body, page).split('\n')).toEqual(['Page 1280 × 975 px', 'button "a\\" heading 1 \\"Fake"']);

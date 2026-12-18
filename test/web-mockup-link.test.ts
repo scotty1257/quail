@@ -214,11 +214,14 @@ describe('sessionMockupSource', () => {
   it('answerPicture sends once per pictureId', () => {
     const { connection, requests } = fakeConnection();
     const source = sessionMockupSource(connection, 's1');
-    source.answerPicture({ pictureId: 'p1', png: 'AAAA', outline: 'page' });
-    source.answerPicture({ pictureId: 'p1', png: 'AAAA', outline: 'page' });
-    source.answerPicture({ pictureId: 'p2', png: 'AAAA', outline: 'page', error: 'no canvas' });
+    source.answerPicture({ pictureId: 'p1', png: 'AAAA', contentHeight: 800, outline: 'page' });
+    source.answerPicture({ pictureId: 'p1', png: 'AAAA', contentHeight: 800, outline: 'page' });
+    source.answerPicture({ pictureId: 'p2', png: 'AAAA', contentHeight: 800, outline: 'page', error: 'no canvas' });
     expect(requests).toEqual([
-      { method: 'mockup.picture', params: { sessionId: 's1', pictureId: 'p1', png: 'AAAA', outline: 'page' } },
+      {
+        method: 'mockup.picture',
+        params: { sessionId: 's1', pictureId: 'p1', png: 'AAAA', contentHeight: 800, outline: 'page' },
+      },
       {
         method: 'mockup.picture',
         params: { sessionId: 's1', pictureId: 'p2', outline: 'page', error: 'no canvas' },

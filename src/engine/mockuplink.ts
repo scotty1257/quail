@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { MockupLink, Mockups, PictureAnswer } from '../mockup/mockups';
-import { type PictureSize, sizeFromPicture } from '../mockup/picture';
+import { matchingPictureSize, type PictureSize } from '../mockup/picture';
 import {
   emptyStore,
   type Letter,
@@ -60,9 +60,51 @@ const STOPPED = 'The picture was stopped.';
 /** The first eight bytes of every PNG file, then the length (13) and type of the IHDR chunk that must come first. */
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
 
+/** The last twelve bytes of every whole PNG file: the empty IEND chunk, its type and its CRC. */
+const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+
+/** What the model reads in place of an outline that isn't one the shell writes. */
+export const UNREADABLE_OUTLINE = "(the page sent an outline quail couldn't read)";
+
+/** A JSON string literal: what outlineOf writes every label as. */
+const QUOTED = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
+const LABEL = (missing: string) => `(?:${QUOTED}|\\(${missing}\\))`;
+const OVERFLOW = String.raw`(?: \(overflows the width by \d{1,7} px\))?`;
+
+/**
+ * One line of an outline as web/src/mockup/outline.ts writes it: two spaces per level, then an element with its label
+ * as a JSON string (or the words for none), then whether it overflows the page. The page line and the closing count
+ * stand alone. Everything an outline says arrives from the frame, whose script the model wrote and which can post an
+ * outline of its own; held to this grammar, the page's words can only ever sit inside quotes.
+ */
+const OUTLINE_LINE = new RegExp(
+  [
+    String.raw`^Page \d{1,7} × \d{1,7} px$`,
+    String.raw`^… and \d{1,7} more$`,
+    `^(?:  )*(?:${[
+      `heading [1-6] ${LABEL('empty')}`,
+      `(?:button|link|select|textarea) ${LABEL('no label')}`,
+      `input [a-z-]{1,20} ${LABEL('no label')}`,
+      `image ${LABEL('no alt')}`,
+      `[a-z][a-z0-9-]{0,40}(?: ${QUOTED})?`,
+    ].join('|')})${OVERFLOW}$`,
+  ].join('|'),
+);
+
+/** The outline as the pane sent it when every line is one outlineOf writes; otherwise UNREADABLE_OUTLINE, whole. */
+export function checkedOutline(text: string): string {
+  if (text === '') return text;
+  return text.split('\n').every((line) => OUTLINE_LINE.test(line)) ? text : UNREADABLE_OUTLINE;
+}
+
 interface Waiting {
   /** The version's width in CSS px when it was asked for, which the picture must be drawn at. */
   width: number;
+  /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
+  asked: number;
+  answers: number;
+  /** The first pane's error, kept while another pane may still send a picture. */
+  error?: PictureAnswer;
   resolve(answer: PictureAnswer): void;
   reject(error: MockupError): void;
 }
@@ -146,8 +188,10 @@ export class MockupBridge implements MockupLink {
         this.waiting.delete(pictureId);
       };
       const timer = setTimeout(() => {
+        const held = this.waiting.get(pictureId)?.error;
         done();
-        reject(new MockupError(NO_PANE_ANSWER));
+        if (held) resolve(held);
+        else reject(new MockupError(NO_PANE_ANSWER));
       }, PICTURE_TIMEOUT_MS);
       const stopped = () => {
         done();
@@ -156,6 +200,8 @@ export class MockupBridge implements MockupLink {
       signal.addEventListener('abort', stopped, { once: true });
       this.waiting.set(pictureId, {
         width,
+        asked: this.o.viewers(),
+        answers: 0,
         resolve: (answer) => {
           done();
           resolve(answer);
@@ -211,19 +257,23 @@ export class MockupBridge implements MockupLink {
 
   /**
    * A pane's answer to a picture request. One under an id that isn't waiting (unknown, answered, timed out) is stale
-   * and changes nothing. Otherwise it settles the picture: with the pane's error and the outline; with an error when
-   * the PNG doesn't check out (and an invalid reply); or with the picture and the outline.
+   * and changes nothing. A picture settles it: with the picture and the outline, or with an error (and an invalid
+   * reply) when the PNG doesn't check out. A pane's own error is held, so another pane's picture can still win; it
+   * settles the request once every client that followed when it was asked has answered, or at the timeout. An outline
+   * that isn't one outlineOf writes is replaced whole (checkedOutline).
    */
   private answer(p: Params<'mockup.picture'>): MockupServed {
     const waiting = this.waiting.get(p.pictureId);
     if (!waiting) return failure('stale', 'That picture was already answered or is no longer wanted.');
+    waiting.answers += 1;
     if (p.error !== undefined) {
-      waiting.resolve({ outline: p.outline, error: oneLine(p.error) });
+      waiting.error ??= { outline: checkedOutline(p.outline), error: oneLine(p.error) };
+      if (waiting.answers >= waiting.asked) waiting.resolve(waiting.error);
       return ok<'mockup.picture'>({ accepted: true });
     }
     let size: PictureSize | undefined;
     try {
-      size = p.png === undefined ? undefined : pngSize(p.png, waiting.width);
+      size = p.png === undefined ? undefined : pngSize(p.png, waiting.width, p.contentHeight);
     } catch {
       // Whatever went wrong judging it, the picture must not be left waiting out its timeout.
       size = undefined;
@@ -232,30 +282,34 @@ export class MockupBridge implements MockupLink {
       waiting.reject(new MockupError(UNREADABLE_PICTURE));
       return failure(
         'invalid',
-        `png must be a base64 PNG of a page ${waiting.width} px wide, scaled so its longer side is at most 1024 pixels.`,
+        `png must be a whole base64 PNG of the page ${waiting.width} px wide and contentHeight tall, scaled so its longer side is at most 1024 pixels.`,
       );
     }
-    waiting.resolve({ outline: p.outline, png: p.png, size });
+    waiting.resolve({ outline: checkedOutline(p.outline), png: p.png, size });
     return ok<'mockup.picture'>({ accepted: true });
   }
 }
 
 /**
- * The sizes of a picture of a page `width` CSS px wide, when `text` is strict base64 of a PNG whose header says it is
- * one (see sizeFromPicture: 1 to 1024 pixels a side, the size the shell draws at for that width); undefined when it
- * isn't. The newest picture is always kept in the conversation, so a broken one, or a small file declaring a huge
- * image, could fail every later model request; this is checked before the model sees it.
+ * The sizes of a picture of a page `width` CSS px wide and `contentHeight` tall, when `text` is strict base64 of a
+ * whole PNG (its signature, an IHDR chunk first, the IEND chunk last) exactly the size the shell draws for that page
+ * (matchingPictureSize, so 1 to 1024 pixels a side); undefined when it isn't, or no height was sent. The newest
+ * picture is always kept in the conversation, so a broken one, or a small file declaring a huge image, could fail
+ * every later model request; this is checked before the model sees it.
  */
-function pngSize(text: string, width: number): PictureSize | undefined {
+function pngSize(text: string, width: number, contentHeight: number | undefined): PictureSize | undefined {
+  if (contentHeight === undefined) return undefined;
   if (text.length < 32 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return undefined;
-  // 24 bytes: signature, IHDR length and type, width, height. Padding can make 32 characters decode to fewer.
-  const head = Buffer.from(text.slice(0, 32), 'base64');
-  if (head.length < 24 || !PNG_HEAD.every((b, i) => head[i] === b)) return undefined;
-  const pngWidth = head.readUInt32BE(16);
-  const pngHeight = head.readUInt32BE(20);
+  const bytes = Buffer.from(text, 'base64');
+  // 24 bytes: signature, IHDR length and type, width, height; then the 12-byte IEND chunk ends the file.
+  if (bytes.length < 24 + PNG_END.length || !PNG_HEAD.every((b, i) => bytes[i] === b)) return undefined;
+  const end = bytes.length - PNG_END.length;
+  if (!PNG_END.every((b, i) => bytes[end + i] === b)) return undefined;
+  const pngWidth = bytes.readUInt32BE(16);
+  const pngHeight = bytes.readUInt32BE(20);
   if (pngWidth < 1 || pngHeight < 1 || pngWidth > MODEL_PICTURE_SIDE || pngHeight > MODEL_PICTURE_SIDE)
     return undefined;
-  return sizeFromPicture(width, pngWidth, pngHeight);
+  return matchingPictureSize(width, contentHeight, pngWidth, pngHeight);
 }
 
 /** A pane's error on one line, without its full stop, so it reads as part of the sentence it is put in. */

@@ -101,7 +101,9 @@ describe('PictureTaker', () => {
     f.say({ type: 'outline', id: 'p1', text: 'Page 390 × 2400 px' });
     expect(s.answers).toEqual([]);
     f.say({ type: 'picture', id: 'p1', png: 'iVBORw0KGgo=', width: 200, height: 1024 });
-    expect(s.answers).toEqual([{ pictureId: 'p1', outline: 'Page 390 × 2400 px', png: 'iVBORw0KGgo=' }]);
+    expect(s.answers).toEqual([
+      { pictureId: 'p1', outline: 'Page 390 × 2400 px', png: 'iVBORw0KGgo=', contentHeight: 5000 },
+    ]);
     expect(p.frames()).toEqual([]);
     // A second answer from the frame, now gone, changes nothing.
     f.say({ type: 'picture', id: 'p1', png: 'AAAA' });
@@ -148,17 +150,34 @@ describe('PictureTaker', () => {
     stop();
   });
 
-  it('stopping answers what is in hand, removes its frames and listens no more', async () => {
+  it('stopping answers nothing (another pane or the engine decides), removes its frames and listens no more', async () => {
     const s = fakeSource();
     const p = page();
     const stop = new PictureTaker(s.source, p.host as unknown as HTMLElement).start();
     s.ask('p1');
     await settle();
     expect(p.frames()).toHaveLength(1);
+    const f = p.frameWindow();
     stop();
-    expect(s.answers).toEqual([{ pictureId: 'p1', outline: '', error: 'the Mockups pane closed' }]);
     expect(p.frames()).toEqual([]);
     expect(s.listening()).toBe(false);
+    // The frame's late answers find nobody listening.
+    f.say({ type: 'outline', id: 'p1', text: 'Page 390 × 1 px' });
+    f.say({ type: 'picture', id: 'p1', error: REFUSED });
+    expect(s.answers).toEqual([]);
+  });
+
+  it('stopping while the page is being fetched makes no frame and answers nothing', async () => {
+    let deliver: (page: { html: string; width: WidthName }) => void = () => {};
+    const s = fakeSource(new Promise((r) => (deliver = r)));
+    const p = page();
+    const stop = new PictureTaker(s.source, p.host as unknown as HTMLElement).start();
+    s.ask('p1');
+    stop();
+    deliver({ html: '<p>x</p>', width: 'phone' });
+    await settle();
+    expect(p.frames()).toEqual([]);
+    expect(s.answers).toEqual([]);
   });
 });
 

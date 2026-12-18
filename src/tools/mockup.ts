@@ -136,7 +136,10 @@ async function draw(mockups: Mockups, set: string, letter: Letter, ctx: ToolCont
   }
   const lines = ['Outline (as the mockup page reports it):', answer.outline.trim() || '(empty)'];
   if (answer.error !== undefined || !answer.png || !answer.size) {
-    lines.push(`No picture was possible: ${answer.error ?? 'the pane sent none'}. Use the outline.`);
+    // The pane's words come from the browser, which a mockup's script can speak for: quoted, they can't pass for quail's.
+    const why =
+      answer.error === undefined ? ': the pane sent none' : `; the pane said: ${JSON.stringify(answer.error)}`;
+    lines.push(`No picture was possible${why}. Use the outline.`);
     return { lines, failed: false };
   }
   lines.push(pictureWords(answer.size));

@@ -39,17 +39,20 @@ export function pictureSize(width: number, contentHeight: number, shrink = 1): P
 }
 
 /**
- * The sizes a picture of a page `width` CSS px wide has, read back from its PNG's pixel size: undefined when no page
- * of that width draws to that size, so a PNG that isn't a picture of this version (unscaled, cropped, another width)
- * is refused. Several page heights can round to one PNG height; the tallest is taken, and a page drawn to the height
- * cap counts as cut.
+ * The sizes of a picture of a page `width` CSS px wide and `contentHeight` tall (as the pane measured it), when its PNG
+ * is `pngWidth`×`pngHeight`: exactly what the shell draws for that page, at full size or at SMALLER_PICTURE.
+ * Undefined for any other size, so a PNG that isn't a picture of this version (unscaled, cropped, another width or
+ * height) is refused.
  */
-export function sizeFromPicture(width: number, pngWidth: number, pngHeight: number): PictureSize | undefined {
-  for (const shrink of [1, SMALLER_PICTURE])
-    for (let h = MAX_PICTURE_HEIGHT; h >= 1; h--) {
-      const size = pictureSize(width, h, shrink);
-      if (size.width === pngWidth && size.height === pngHeight)
-        return { ...size, cut: size.drawnHeight >= MAX_PICTURE_HEIGHT };
-    }
+export function matchingPictureSize(
+  width: number,
+  contentHeight: number,
+  pngWidth: number,
+  pngHeight: number,
+): PictureSize | undefined {
+  for (const shrink of [1, SMALLER_PICTURE]) {
+    const size = pictureSize(width, contentHeight, shrink);
+    if (size.width === pngWidth && size.height === pngHeight) return size;
+  }
   return undefined;
 }

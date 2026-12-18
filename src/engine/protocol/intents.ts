@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   LETTERS,
+  MAX_CONTENT_HEIGHT,
   MAX_OUTLINE_CHARS,
   MAX_PICTURE_CHARS,
   MAX_POINTED_PATH,
@@ -228,6 +229,11 @@ function mockupMethodSchemas() {
       pictureId: z.string().min(1).max(64),
       /** Base64 PNG; the engine checks it is one before the model sees it. */
       png: z.string().max(MAX_PICTURE_CHARS).optional(),
+      /**
+       * The page's height as the pane measured it, in CSS px; with a png, the engine requires the PNG to be exactly
+       * the size the shell draws for that height, and takes whether the page was cut from it.
+       */
+      contentHeight: z.number().int().min(1).max(MAX_CONTENT_HEIGHT).optional(),
       outline: z.string().max(MAX_OUTLINE_CHARS),
       error: z.string().max(300).optional(),
     }),

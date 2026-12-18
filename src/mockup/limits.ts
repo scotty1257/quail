@@ -23,6 +23,8 @@ export const MAX_SET_NAME = 60;
 export const MAX_PICTURE_HEIGHT = 2000;
 /** The longer side of the PNG the model gets, as for a 3D snapshot, to keep prefill down. */
 export const MODEL_PICTURE_SIDE = 1024;
+/** The tallest page a pane may report, in CSS px: far past any mockup, and small enough that the size maths stays exact. */
+export const MAX_CONTENT_HEIGHT = 1_000_000;
 /** Base64 characters of one picture answer. */
 export const MAX_PICTURE_CHARS = 700_000;
 export const MAX_OUTLINE_CHARS = 4000;

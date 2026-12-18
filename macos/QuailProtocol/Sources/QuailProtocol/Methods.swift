@@ -98,7 +98,8 @@ enum Methods {
         "mockup.html": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
         "mockup.picture": [
             sessionId, req("pictureId", .text(min: 1, max: 64)), opt("png", .text(min: 0, max: 700_000)),
-            req("outline", .text(min: 0, max: 4000)), opt("error", .text(min: 0, max: 300)),
+            opt("contentHeight", .sequence), req("outline", .text(min: 0, max: 4000)),
+            opt("error", .text(min: 0, max: 300)),
         ],
         "mockup.open": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
         "mockup.pick": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],

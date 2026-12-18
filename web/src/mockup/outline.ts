@@ -35,6 +35,31 @@ const CONTAINERS = new Set(['header', 'nav', 'main', 'footer', 'aside', 'section
 /** Input types that are buttons. */
 const BUTTON_INPUTS = new Set(['submit', 'button', 'reset', 'image']);
 
+/** The input types HTML has; any other type attribute is read as text, as a browser reads it. */
+const INPUT_TYPES = new Set([
+  'text',
+  'email',
+  'password',
+  'search',
+  'tel',
+  'url',
+  'number',
+  'range',
+  'date',
+  'datetime-local',
+  'month',
+  'week',
+  'time',
+  'color',
+  'checkbox',
+  'radio',
+  'file',
+]);
+
+/** A tag name as the outline writes it: a plain lowercase name, or `element` (the engine reads no other). */
+const PLAIN_TAG = /^[a-z][a-z0-9-]{0,40}$/;
+const plainTag = (tag: string) => (PLAIN_TAG.test(tag) ? tag : 'element');
+
 /** Text as one line: spaces collapsed, cut to MAX_LABEL with an ellipsis. */
 function oneLine(text: string | null | undefined): string {
   const flat = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -100,18 +125,20 @@ function describe(el: OutlineSource, scope: Scope): { line: string; inside: bool
   const heading = /^h([1-6])$/.exec(tag);
   if (heading) return { line: labelled(`heading ${heading[1]}`, name(), '(empty)'), inside: false };
   if (role === 'heading') {
-    const level = el.getAttribute('aria-level') ?? '2';
-    return { line: labelled(`heading ${oneLine(level)}`, name(), '(empty)'), inside: false };
+    const given = (el.getAttribute('aria-level') ?? '').trim();
+    const level = /^[1-6]$/.test(given) ? given : '2';
+    return { line: labelled(`heading ${level}`, name(), '(empty)'), inside: false };
   }
   if (tag === 'button' || role === 'button') return { line: labelled('button', name(), '(no label)'), inside: false };
   if (tag === 'a' || role === 'link') return { line: labelled('link', name(), '(no label)'), inside: false };
   if (tag === 'input') {
-    const type = (el.getAttribute('type') ?? 'text').toLowerCase() || 'text';
+    const given = (el.getAttribute('type') ?? '').trim().toLowerCase();
+    const type = BUTTON_INPUTS.has(given) || INPUT_TYPES.has(given) ? given : 'text';
     if (BUTTON_INPUTS.has(type)) {
       const label = attr(el, 'aria-label') || attr(el, 'value') || attr(el, 'alt');
       return { line: labelled('button', label, '(no label)'), inside: false };
     }
-    return { line: labelled(`input ${oneLine(type)}`, fieldLabel(el, scope), '(no label)'), inside: false };
+    return { line: labelled(`input ${type}`, fieldLabel(el, scope), '(no label)'), inside: false };
   }
   if (tag === 'select' || tag === 'textarea')
     return { line: labelled(tag, fieldLabel(el, scope), '(no label)'), inside: false };
@@ -157,7 +184,7 @@ export function outlineOf(body: OutlineSource, page: { width: number; height: nu
       if (!found.inside) return;
       childDepth = depth + 1;
     } else if (by > 0 && !inOverflow) {
-      lines.push(`${'  '.repeat(depth)}${tag}${overflowWords(by)}`);
+      lines.push(`${'  '.repeat(depth)}${plainTag(tag)}${overflowWords(by)}`);
       childDepth = depth + 1;
       childOverflow = true;
     }

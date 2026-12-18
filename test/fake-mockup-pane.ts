@@ -22,6 +22,8 @@ export interface FakeMockupPaneOptions {
   behaviour?: PaneBehaviour;
   png?: string;
   outline?: string;
+  /** The page's height the pane measured, sent with a picture. Default 800, a 1280×800 page; undefined sends none. */
+  contentHeight?: number;
   /** The error an 'error' pane sends. */
   error?: string;
   /** How long a 'late' pane waits before it answers. Default 20 s, past the engine's 15 s timeout. */
@@ -52,6 +54,7 @@ export class FakeMockupPane {
     const reply = await this.mockup('mockup.picture', {
       pictureId,
       png: this.o.png ?? PICTURE_PNG,
+      contentHeight: 'contentHeight' in this.o ? this.o.contentHeight : 800,
       outline: this.o.outline ?? PICTURE_OUTLINE,
       ...extra,
     });
@@ -88,6 +91,7 @@ export class FakeMockupPane {
       case 'error':
         await this.answer(pictureId, {
           png: undefined,
+          contentHeight: undefined,
           error: this.o.error ?? 'this browser does not let quail read the picture',
         });
         return;

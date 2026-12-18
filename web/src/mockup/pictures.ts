@@ -39,8 +39,8 @@ const errorWords = (e: unknown) =>
  */
 export class PictureTaker {
   private summary?: MockupSummary;
-  /** Ends each picture still being taken, answering it. */
-  private readonly ending = new Set<(error: string) => void>();
+  /** Drops each picture still being taken, without answering it. */
+  private readonly dropping = new Set<() => void>();
 
   /** `host` is where the frames are put: an element in the page, such as its body. */
   constructor(
@@ -48,7 +48,11 @@ export class PictureTaker {
     private readonly host: HTMLElement,
   ) {}
 
-  /** Starts answering requests; the function it returns stops, answers what is in hand, and removes the frames. */
+  /**
+   * Starts answering requests. The function it returns stops, removes the frames and answers nothing more: another
+   * pane may still send a picture, and the engine's timeout says what happened when none does. An error from here
+   * would only stand in the way of their answer.
+   */
   start(): () => void {
     const stopSummary = this.source.onMockups((summary) => {
       this.summary = summary;
@@ -57,7 +61,7 @@ export class PictureTaker {
     return () => {
       stopSummary();
       stopRequests();
-      for (const end of [...this.ending]) end('the Mockups pane closed');
+      for (const drop of [...this.dropping]) drop();
     };
   }
 
@@ -77,21 +81,26 @@ export class PictureTaker {
     const frame = doc.createElement('iframe');
     let outline: string | undefined;
     let picture: { png?: string; error?: string } | undefined;
-    let shown = false;
+    /** The page's height as the shell measured it when shown, which the engine checks the PNG's size against. */
+    let contentHeight: number | undefined;
     let settled = false;
 
-    const finish = (answer: { png?: string; error?: string }) => {
+    /** Ends this picture: removes its frame and stops listening, then sends `answer` when there is one. */
+    const finish = (answer?: { png?: string; error?: string }) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       win.removeEventListener('message', listen);
       frame.parentNode?.removeChild(frame);
-      this.ending.delete(end);
-      this.source.answerPicture({ pictureId, outline: outline ?? '', ...answer });
+      this.dropping.delete(drop);
+      if (!answer) return;
+      const height = answer.png && contentHeight !== undefined ? { contentHeight } : {};
+      this.source.answerPicture({ pictureId, outline: outline ?? '', ...answer, ...height });
     };
     const end = (error: string) => finish({ error });
+    const drop = () => finish();
     const timer = setTimeout(() => end(NOT_FINISHED), PICTURE_TAKER_TIMEOUT_MS);
-    this.ending.add(end);
+    this.dropping.add(drop);
 
     const post = (message: ToShell) => frame.contentWindow?.postMessage(message, '*');
     let page: { html: string; width: keyof typeof WIDTHS } | undefined;
@@ -99,10 +108,10 @@ export class PictureTaker {
       const message = acceptFromFrame(e, frame.contentWindow, false);
       if (!message || !page) return;
       if (message.type === 'ready') post({ type: 'show', html: page.html, width: WIDTHS[page.width] });
-      else if (message.type === 'shown' && !shown) {
-        shown = true;
+      else if (message.type === 'shown' && contentHeight === undefined) {
+        contentHeight = Math.max(1, Math.ceil(message.height));
         // The height the pane gives the same page, so what is drawn is laid out as the owner sees it.
-        const height = Math.max(1, Math.min(Math.ceil(message.height), MAX_PICTURE_HEIGHT));
+        const height = Math.min(contentHeight, MAX_PICTURE_HEIGHT);
         frame.style.setProperty('height', `${height}px`);
         post({ type: 'outline', id: pictureId });
         post({
