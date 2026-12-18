@@ -2,15 +2,14 @@ import { Button } from '@astryxdesign/core/Button';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
-import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepLine } from '../mockup/keep';
+import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepEscape, keepLine } from '../mockup/keep';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
 import { type MockupSource, sessionMockupSource } from '../mockup/link';
 import { PictureTaker } from '../mockup/pictures';
 import type { Conversations } from '../store';
-import { cancelOnEscape } from './FlagBar';
 import { MockupFrame } from './MockupFrame';
 
 /**
@@ -190,11 +189,30 @@ export function MockupsPane({
  * default name; Save sends it, and when a file is there already the form asks before Replace sends it again with
  * overwrite. The engine decides where a file may go (write_file's rules) and its words are shown as they are. Only
  * these buttons call keep: nothing the mockup's frame sends reaches this form.
+ *
+ * Open, the form owns Escape (`data-keeps-escape`, see web/src/approval.ts): even with the field empty, Escape closes
+ * the form, or on Replace? goes back to the field, and never declines an approval waiting in the transcript. Replace?
+ * puts the focus on Cancel, so a stray Enter replaces nothing. `start` is where the form begins, closed unless given.
  */
-function KeepForm({ source, set, letter }: { source: MockupSource; set: string; letter: Letter }): ReactNode {
-  const [path, setPath] = useState<string>();
-  const [step, setStep] = useState<KeepStep>();
+export function KeepForm({
+  source,
+  set,
+  letter,
+  start,
+}: {
+  source: MockupSource;
+  set: string;
+  letter: Letter;
+  start?: { path: string; step?: KeepStep };
+}): ReactNode {
+  const [path, setPath] = useState<string | undefined>(start?.path);
+  const [step, setStep] = useState<KeepStep | undefined>(start?.step);
   const [busy, setBusy] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirming = step?.kind === 'confirming';
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+  }, [confirming]);
 
   const send = (to: string, overwrite: boolean) => {
     setBusy(true);
@@ -210,6 +228,12 @@ function KeepForm({ source, set, letter }: { source: MockupSource; set: string; 
     setPath(undefined);
     setStep(undefined);
   };
+  const onKeyDown = (e: { key: string; preventDefault(): void }) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (keepEscape(step) === 'back') setStep(undefined);
+    else close();
+  };
 
   if (path === undefined)
     return (
@@ -219,24 +243,29 @@ function KeepForm({ source, set, letter }: { source: MockupSource; set: string; 
     );
 
   const line = step && keepLine(step);
-  if (step?.kind === 'confirming')
+  if (confirming)
     return (
-      <div className="mockups-keep">
+      <fieldset
+        className="mockups-keep"
+        aria-label={`Keep ${set} ${letter}`}
+        data-keeps-escape=""
+        onKeyDown={onKeyDown}
+      >
         <p className="mockups-keep-line" role="status">
           {line}
         </p>
         <div className="mockups-keep-buttons">
           <Button size="sm" variant="primary" label="Replace" isDisabled={busy} onClick={() => send(path, true)} />
-          <Button size="sm" variant="ghost" label="Cancel" onClick={() => setStep(undefined)} />
+          <Button ref={cancelRef} size="sm" variant="ghost" label="Cancel" onClick={() => setStep(undefined)} />
         </div>
-      </div>
+      </fieldset>
     );
 
   const save = () => {
     if (canKeep(path) && !busy) send(path, false);
   };
   return (
-    <div className="mockups-keep">
+    <fieldset className="mockups-keep" aria-label={`Keep ${set} ${letter}`} data-keeps-escape="" onKeyDown={onKeyDown}>
       <div className="mockups-keep-field">
         <TextInput
           label={`Save ${set} ${letter} as`}
@@ -248,7 +277,6 @@ function KeepForm({ source, set, letter }: { source: MockupSource; set: string; 
             setStep(undefined);
           }}
           onEnter={save}
-          onKeyDown={cancelOnEscape(close)}
         />
       </div>
       <div className="mockups-keep-buttons">
@@ -260,6 +288,6 @@ function KeepForm({ source, set, letter }: { source: MockupSource; set: string; 
           {line}
         </p>
       )}
-    </div>
+    </fieldset>
   );
 }

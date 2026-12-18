@@ -39,3 +39,11 @@ export function keepLine(step: KeepStep): string | undefined {
 
 /** A Keep path the owner typed is worth sending: something other than spaces, within the engine's limit. */
 export const canKeep = (path: string) => path.trim() !== '' && path.length <= KEEP_PATH_LIMIT;
+
+/**
+ * What Escape does in the open Keep form: on Replace? it goes back to the path field (as Cancel does there); anywhere
+ * else it closes the form. The form marks itself as owning Escape, so a waiting approval is not declined by it.
+ */
+export function keepEscape(step: KeepStep | undefined): 'back' | 'close' {
+  return step?.kind === 'confirming' ? 'back' : 'close';
+}

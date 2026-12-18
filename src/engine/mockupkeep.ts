@@ -1,11 +1,13 @@
-import { stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { relative, sep } from 'node:path';
 import type { Mockups } from '../mockup/mockups';
 import type { Letter } from '../mockup/store';
-import { resolvePath } from '../pathutil';
+import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { decide, type Rules } from '../settings';
-import { targetPath, writeOwnerFile } from '../tools/edit';
+import { writeOwnerFile } from '../tools/edit';
 import { writeAskReason } from '../tools/fs';
-import { displayPath } from '../tools/sensitive';
+import { displayPath, foldCase } from '../tools/sensitive';
 
 /** What Keep did: saved the file, found one there already (the owner confirms before overwrite), or refused. */
 export type KeepOutcome =
@@ -30,12 +32,30 @@ const MAX_KEEP_PATH = 500;
 const AGAIN = 'Choose another path.';
 
 /**
+ * Why Keep won't write `real` when the session's folder is the home folder (a chat with no project), or undefined.
+ * There, a dot folder holds tools' settings and scripts (`.local/bin`, `.config`, `.zshrc`), `Library` holds what
+ * macOS and apps load, and `bin` is often on PATH: places where a page saved by mistake could run later. A mockup
+ * has no business in any of them.
+ */
+function homeFolderReason(root: string, real: string): string | undefined {
+  if (root !== realRoot(homedir())) return undefined;
+  const first = relative(root, real).split(sep)[0] ?? '';
+  const folded = foldCase(first);
+  if (first.startsWith('.') || folded === 'library' || folded === 'bin')
+    return `in the home folder, ${first} holds settings and programs, not pages`;
+}
+
+/**
  * Saves a version of a mockup as an HTML file, by write_file's rules, for the owner's Keep button. Fails closed, and
  * each refusal writes nothing: the path must be non-empty, NUL-free and short; writeAskReason must have nothing to say
- * about it (outside the folder, through a symlink out, git hooks and config, `.envrc`, `.husky/`, `.quail/`, a secret
- * location, or a path it can't resolve); no deny rule on write_file may cover it. An ask rule does not stop it: the
+ * about it (outside the folder, through a symlink out, git hooks and config, launch agents, `.envrc`, `.husky/`,
+ * `.quail/`, a secret location, or a path it can't resolve); in the home folder it must not go into a dot folder,
+ * `Library` or `bin` (homeFolderReason); no deny rule on write_file may cover it. An ask rule does not stop it: the
  * owner's click is the human answer an ask rule waits for. An existing file is reported, not replaced, unless the
  * owner confirmed (`overwrite`). The write is recorded for /undo, and the model is told in the next <context>.
+ *
+ * The real target is worked out once; every check is made on it and the write goes to it (writeOwnerFile, which also
+ * refuses a folder on the way that changed since).
  *
  * The version must exist: callers check it first (MockupBridge answers notFound); one missing here is refused.
  */
@@ -56,15 +76,19 @@ export async function keepMockup(o: {
   const { cwd } = place;
   const abs = resolvePath(cwd, path);
   const shown = displayPath(cwd, abs);
+  const real = realTarget(abs);
+  const root = realRoot(cwd);
   const unsafe = writeAskReason(cwd, abs);
-  if (unsafe) return { refused: `Keep saves only inside this conversation's folder: ${unsafe}. ${AGAIN}` };
+  if (real === undefined || !within(root, real))
+    return { refused: `Keep saves only inside this conversation's folder: ${unsafe ?? shown}. ${AGAIN}` };
+  const reason = unsafe ?? homeFolderReason(root, real);
+  if (reason) return { refused: `Keep won't save there: ${reason}. ${AGAIN}` };
   if (decide(place.settings.rules, 'write_file', { path: abs }, cwd) === 'deny')
     return { refused: `A deny rule in your permissions covers ${shown}. ${AGAIN}` };
 
-  const target = targetPath(cwd, path);
-  let existing: Awaited<ReturnType<typeof stat>> | undefined;
+  let existing: Awaited<ReturnType<typeof lstat>> | undefined;
   try {
-    existing = await stat(target);
+    existing = await lstat(real);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
       return { refused: `quail couldn't look at ${shown} (${(e as Error).message}). ${AGAIN}` };
@@ -73,11 +97,15 @@ export async function keepMockup(o: {
   if (existing && !existing.isFile()) return { refused: `${shown} isn't a regular file. ${AGAIN}` };
   if (existing && !o.overwrite) return { exists: true, path: shown };
 
+  let written: Awaited<ReturnType<typeof writeOwnerFile>>;
   try {
-    await writeOwnerFile(place.history.conversation, target, Buffer.from(page.html, 'utf8'));
+    written = await writeOwnerFile(place.history.conversation, real, Buffer.from(page.html, 'utf8'), {
+      overwrite: o.overwrite,
+    });
   } catch (e) {
     return { refused: `quail couldn't save ${shown} (${(e as Error).message}). ${AGAIN}` };
   }
+  if ('exists' in written) return { exists: true, path: shown };
   place.mockups?.ownerKept(set, letter, shown);
   return { kept: true, path: shown };
 }

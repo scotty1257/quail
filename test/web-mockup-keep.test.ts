@@ -1,6 +1,11 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { defaultKeepPath } from '../src/mockup/limits';
-import { canKeep, KEEP_PATH_LIMIT, keepAfter, keepLine } from '../web/src/mockup/keep';
+import { approvalKey } from '../web/src/approval';
+import { canKeep, KEEP_PATH_LIMIT, keepAfter, keepEscape, keepLine } from '../web/src/mockup/keep';
+import type { MockupSource } from '../web/src/mockup/link';
+import { KeepForm } from '../web/src/views/Mockups';
 
 describe('the Keep form', () => {
   it('keepAfter: kept → saved line; exists → confirming; refusal → its words', () => {
@@ -38,5 +43,33 @@ describe('the Keep form', () => {
     expect(defaultKeepPath('../../etc', 'A')).toBe('mockups/etc-a.html');
     expect(defaultKeepPath('ÉÉ', 'C')).toBe('mockups/ee-c.html');
     expect(defaultKeepPath('!!!', 'A')).toBe('mockups/mockup-a.html');
+  });
+
+  it('Escape on Replace? goes back to the field; anywhere else it closes the form', () => {
+    expect(keepEscape({ kind: 'confirming', path: 'a.html' })).toBe('back');
+    expect(keepEscape({ kind: 'editing', path: 'a.html' })).toBe('close');
+    expect(keepEscape({ kind: 'saved', path: 'a.html' })).toBe('close');
+    expect(keepEscape(undefined)).toBe('close');
+  });
+
+  it("the open form owns Escape, so a waiting approval isn't declined by it", () => {
+    const source = {} as MockupSource;
+    const closed = renderToStaticMarkup(createElement(KeepForm, { source, set: 'login form', letter: 'B' }));
+    expect(closed).not.toContain('data-keeps-escape');
+    for (const start of [
+      { path: 'mockups/login-form-b.html' },
+      { path: 'page.html', step: { kind: 'confirming', path: 'page.html' } as const },
+    ]) {
+      const open = renderToStaticMarkup(createElement(KeepForm, { source, set: 'login form', letter: 'B', start }));
+      expect(open).toMatch(/<fieldset class="mockups-keep"[^>]*data-keeps-escape=""/);
+    }
+    // The approval card's own check: an element inside the form, even an empty field, leaves Escape alone.
+    const inForm = {
+      tagName: 'INPUT',
+      value: '',
+      closest: (sel: string) => (sel.includes('[data-keeps-escape]') ? {} : null),
+    };
+    const block = { kind: 'approval', choices: ['yes', 'no'] } as unknown as Parameters<typeof approvalKey>[1];
+    expect(approvalKey({ key: 'Escape', ctrlKey: false, metaKey: false, target: inForm }, block)).toBeUndefined();
   });
 });

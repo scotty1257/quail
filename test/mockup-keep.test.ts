@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
@@ -99,10 +100,11 @@ const PAGE_A = '<button>A</button>';
 const PAGE_B = '<b>B</b>';
 
 /** A conversation where the model has shown versions A and B of `name`, followed by a fake pane. */
-async function withMockups(o: { cfg?: Config; mode?: 'chat' | 'code'; name?: string } = {}) {
-  hub = new SessionHub({ config: o.cfg ?? config(), roots: [project] });
+async function withMockups(o: { cfg?: Config; mode?: 'chat' | 'code'; name?: string; cwd?: string } = {}) {
+  const cwd = o.cwd ?? project;
+  hub = new SessionHub({ config: o.cfg ?? config(), roots: [cwd] });
   const me = owner(hub);
-  const sessionId = (await me.result('session.open', { cwd: project, mode: o.mode ?? 'chat' })).sessionId as string;
+  const sessionId = (await me.result('session.open', { cwd, mode: o.mode ?? 'chat' })).sessionId as string;
   const pane = new FakeMockupPane(hub);
   await pane.attach(sessionId);
   const name = o.name ?? 'login form';
@@ -164,13 +166,63 @@ describe('Keep', () => {
     expect(readFileSync(outside, 'utf8')).toBe('theirs');
   });
 
-  it('refuses .git/hooks/pre-commit, .envrc and .quail/', async () => {
+  it('refuses .git/hooks/pre-commit, .envrc, .quail/ and .huſky/, saying why without calling them outside', async () => {
     const { keep } = await withMockups();
     mkdirSync(join(project, '.git', 'hooks'), { recursive: true });
-    for (const path of ['.git/hooks/pre-commit', '.envrc', '.quail/commands/x.md']) {
-      expect(refusal(await keep(path))?.code, path).toBe('invalid');
+    mkdirSync(join(project, '.husky'));
+    for (const path of [
+      '.git/hooks/pre-commit',
+      '.GIT/hooks/x',
+      '.envrc',
+      '.quail/commands/x.md',
+      '.huſky/pre-commit',
+    ]) {
+      const error = refusal(await keep(path));
+      expect(error?.code, path).toBe('invalid');
+      expect(error?.message, path).toMatch(/^Keep won't save there: .*Choose another path\.$/);
       expect(existsSync(join(project, path)), path).toBe(false);
     }
+    expect(existsSync(join(project, '.husky', 'pre-commit'))).toBe(false);
+  });
+
+  it('in a chat in the home folder refuses dot folders, Library, bin and secret places', async () => {
+    const home = realpathSync(homedir());
+    const { keep } = await withMockups({ cwd: home });
+    for (const path of [
+      'Library/LaunchAgents/x.plist',
+      'Library/Application Support/x.html',
+      '.gitconfig',
+      '.config/git/config',
+      '.local/bin/x',
+      'bin/x',
+    ]) {
+      const error = refusal(await keep(path));
+      expect(error?.message, path).toMatch(/^Keep won't save there: /);
+      expect(existsSync(join(home, path)), path).toBe(false);
+    }
+    const secret = refusal(await keep('~/.ssh/b.html'));
+    expect(secret?.message).toMatch(/^Keep won't save there: .*SSH keys/);
+    expect((await keep('notes/b.html')).ok).toBe(true);
+    expect(readFileSync(join(home, 'notes', 'b.html'), 'utf8')).toBe(PAGE_B);
+  });
+
+  it('refuses a fifo in the way, without waiting on it', async () => {
+    const { keep } = await withMockups();
+    execFileSync('mkfifo', [join(project, 'pipe.html')]);
+    const error = refusal(await keep('pipe.html', { overwrite: true }));
+    expect(error?.message).toBe("pipe.html isn't a regular file. Choose another path.");
+  });
+
+  it('writes through an in-project symlink to its real target, and /undo removes it there', async () => {
+    const { me, sessionId, keep } = await withMockups();
+    mkdirSync(join(project, 'site'));
+    symlinkSync(join(project, 'site'), join(project, 'link'));
+    const reply = await keep('link/b.html');
+    expect(reply.ok && reply.result).toEqual({ kept: true, path: 'link/b.html' });
+    const real = join(project, 'site', 'b.html');
+    expect(readFileSync(real, 'utf8')).toBe(PAGE_B);
+    await me.result('command.invoke', { sessionId, line: '/undo' });
+    await waitFor(() => !existsSync(real), 'the kept file to go');
   });
 
   it('refuses a path a deny rule on write_file covers', async () => {

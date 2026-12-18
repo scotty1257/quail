@@ -12,6 +12,12 @@ import { realRoot, realTarget, within } from '../pathutil';
  * line naming one, however the name was built.
  */
 
+/**
+ * A name as APFS compares it, near enough: upper-cased then lower-cased, so a letter whose case folds to an ASCII one
+ * matches it too. Plain lower-casing leaves `ſ` (U+017F, long s) as it is, yet the disk opens `.huſky` as `.husky`.
+ */
+export const foldCase = (s: string) => s.toUpperCase().toLowerCase();
+
 /** `abs` with the home folder shown as ~. */
 const tildePath = (abs: string) => {
   const home = homedir();
@@ -103,7 +109,7 @@ const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quai
 
 export interface SecretLocation {
   path: string;
-  /** The real path, lower case. */
+  /** The real path, case folded (foldCase). */
   real: string;
   /** As the user would write it (`~/.ssh`). */
   shown: string;
@@ -117,7 +123,7 @@ export function secretLocations(): SecretLocation[] {
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
-  ].map((l) => ({ ...l, real: (realTarget(l.path) ?? l.path).toLowerCase() }));
+  ].map((l) => ({ ...l, real: foldCase(realTarget(l.path) ?? l.path) }));
 }
 
 /**
@@ -129,7 +135,7 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
-  const key = real.toLowerCase();
+  const key = foldCase(real);
   for (const loc of secretLocations()) {
     if (!within(loc.real, key)) continue;
     return shown === loc.shown
@@ -226,7 +232,8 @@ function secretReason(abs: string, real: string | undefined, cwd: string, search
 export function searchSecretReason(root: string, cwd: string): string | undefined {
   const direct = secretPathReason(root, cwd);
   if (direct) return direct;
-  const key = realTarget(root)?.toLowerCase();
+  const real = realTarget(root);
+  const key = real === undefined ? undefined : foldCase(real);
   const found = key && secretLocations().find((l) => within(key, l.real) && existsSync(l.path));
   if (found) return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}`;
 }
@@ -238,8 +245,9 @@ export function searchSecretReason(root: string, cwd: string): string | undefine
  */
 export function runsLaterReason(rel: string): string | undefined {
   const shown = rel.split(sep).join('/');
-  // Lower case: on a case-insensitive disk (macOS) `.GIT/hooks` is `.git/hooks`.
-  const parts = shown.toLowerCase().split('/');
+  // Case folded: on a case-insensitive disk (macOS) `.GIT/hooks` is `.git/hooks`, and `.huſky` is `.husky`.
+  const parts = foldCase(shown).split('/');
+  const has = (a: string, b: string) => parts.some((p, i) => p === a && parts[i + 1] === b);
   const git = parts.indexOf('.git');
   if (git >= 0) {
     const [second, third] = parts.slice(git + 1);
@@ -253,6 +261,10 @@ export function runsLaterReason(rel: string): string | undefined {
     return `changes quail's project settings (${shown}); permissions, hooks, commands and agents there apply to later sessions`;
   if (parts.includes('.husky')) return `changes a husky hook (${shown}), a program that runs on your next commit`;
   if (parts.at(-1) === '.envrc') return `changes ${shown}, a shell script direnv runs when you enter that folder`;
+  if (has('library', 'launchagents') || has('library', 'launchdaemons'))
+    return `changes a launch agent (${shown}), a program macOS starts at login or on a schedule`;
+  if (parts.at(-1) === '.gitconfig' || has('.config', 'git'))
+    return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
 }
 
 /** The names runsLaterReason looks for inside a project, for matching a path that is only partly known (`.gi*`). */

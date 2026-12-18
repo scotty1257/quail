@@ -6413,6 +6413,9 @@ button.talk-speaking:focus-visible {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--spacing-2);
+  min-width: 0;
+  margin: 0;
+  border: 0;
   padding: var(--spacing-1) var(--spacing-3) var(--spacing-2);
 }
 

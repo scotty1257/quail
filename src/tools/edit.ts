@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { constants, realpathSync } from 'node:fs';
+import { access, chmod, link, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
@@ -83,15 +83,37 @@ export const targetPath = (cwd: string, path: string) => {
 const DENIED = new Set(['EACCES', 'EPERM', 'EROFS']);
 
 /**
+ * Fails when `dir` is no longer the real folder it was: a folder on the way was swapped for a symlink (or moved) after
+ * the caller resolved the path. Every caller passes a real path (targetPath, an undo entry's path), so a difference
+ * means the write would land somewhere nobody checked. A folder that can't be resolved fails too.
+ */
+function checkStillReal(dir: string): void {
+  let real: string | undefined;
+  try {
+    real = realpathSync.native(dir);
+  } catch {
+    real = undefined;
+  }
+  if (real !== dir)
+    throw new Error(`${dir} moved while quail was writing (a symlink in its place?), so nothing was written`);
+}
+
+/**
  * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
  * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions. When the folder won't take
  * a new file but the file itself is writable (a sealed folder, a file the user may edit in a folder they don't own),
  * it writes the file in place instead, as an editor would.
+ *
+ * `abs` must be a real path. Its folder is checked to still be that real folder after it is made and again just
+ * before the file goes in, so a symlink swapped in after the caller's check can't send the write elsewhere. With
+ * `exclusive` the file must not exist: the temp file is hard-linked into place, which fails rather than replace a
+ * file that appeared meanwhile, and 'exists' comes back with nothing written.
  */
-async function writeAtomic(abs: string, data: Buffer): Promise<void> {
+async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<'written' | 'exists'> {
   const dir = dirname(abs);
   await mkdir(dir, { recursive: true });
-  const mode = (await stat(abs).catch(() => undefined))?.mode;
+  checkStillReal(dir);
+  const mode = exclusive ? undefined : (await stat(abs).catch(() => undefined))?.mode;
   // Renaming over a read-only file would succeed where writing to it fails: keep read-only meaning read-only.
   if (mode !== undefined) await access(abs, constants.W_OK);
   const tmp = join(dir, `.${basename(abs)}.${randomBytes(4).toString('hex')}.quail-tmp`);
@@ -100,8 +122,9 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
     fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
   } catch (e) {
     if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
+    checkStillReal(dir);
     await writeInPlace(abs, data);
-    return;
+    return 'written';
   }
   try {
     try {
@@ -111,7 +134,21 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
       await fh.close();
     }
     if (mode !== undefined) await chmod(tmp, mode & 0o777); // open's mode is filtered by the umask
-    await rename(tmp, abs);
+    if (!exclusive) {
+      checkStillReal(dir);
+      await rename(tmp, abs);
+      return 'written';
+    }
+    try {
+      checkStillReal(dir);
+      await link(tmp, abs);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'exists';
+      throw e;
+    } finally {
+      await unlink(tmp).catch(() => {});
+    }
+    return 'written';
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;
@@ -323,19 +360,46 @@ async function commit(ctx: ToolContext, abs: string, path: string, before: Buffe
 }
 
 /**
- * Writes bytes the owner chose to write (a kept mockup) atomically, and records the change for /undo in
- * `conversation`, as write_file's commit does. `abs` must already be the checked, symlink-free target (targetPath
- * after writeAskReason); this does no checks of its own. Throws when the file can't be read or written (a directory
- * in its place, a read-only folder), with nothing recorded.
+ * Writes bytes the owner chose to write (a kept mockup) and records the change for /undo in `conversation`, as
+ * write_file's commit does. `abs` must already be the checked real target (realTarget after writeAskReason); the
+ * write fails if a folder on the way stops being that real folder (writeAtomic). The file there now is read without
+ * following a symlink and without waiting on a fifo, and must be a regular file. Without `overwrite` an existing file
+ * is never replaced, even one that appears after the caller looked: `{ exists }` comes back with nothing written.
+ * Throws when the file can't be read or written, with nothing recorded.
  */
-export async function writeOwnerFile(conversation: string, abs: string, data: Buffer): Promise<{ created: boolean }> {
-  const before = await readFile(abs).catch((e: NodeJS.ErrnoException) => {
-    if (e.code === 'ENOENT') return null;
-    throw e;
-  });
-  await writeAtomic(abs, data);
+export async function writeOwnerFile(
+  conversation: string,
+  abs: string,
+  data: Buffer,
+  o: { overwrite: boolean },
+): Promise<{ created: boolean } | { exists: true }> {
+  const before = await readRegularFile(abs);
+  if (before !== null && !o.overwrite) return { exists: true };
+  if ((await writeAtomic(abs, data, before === null && !o.overwrite)) === 'exists') return { exists: true };
   remember({ conversation, path: abs, before, after: data });
   return { created: before === null };
+}
+
+/**
+ * The bytes of the regular file at `abs`, or null when there is none. Opened without following a symlink and without
+ * blocking, so a link or a fifo swapped in can't redirect or hang the read; anything but a regular file throws.
+ */
+async function readRegularFile(abs: string): Promise<Buffer | null> {
+  let fh: Awaited<ReturnType<typeof open>>;
+  try {
+    fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return null;
+    if (code === 'ELOOP') throw new Error(`${basename(abs)} is a symlink, so quail left it alone`);
+    throw e;
+  }
+  try {
+    if (!(await fh.stat()).isFile()) throw new Error(`${basename(abs)} isn't a regular file`);
+    return await fh.readFile();
+  } finally {
+    await fh.close();
+  }
 }
 
 // ── diff rendering ──────────────────────────────────────────────────────────
