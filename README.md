@@ -478,9 +478,10 @@ In chat and code mode the model has a `generate_image` tool. Ask for a picture (
 "make an icon for this app") and it describes what to draw and calls the tool, which sends the description to an
 OpenRouter image model and saves the result in the project.
 
-- **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder, and
-  the model is told the path, so it can use the file in later steps. In a chat in your home folder that is
-  `~/.quail/images/`.
+- **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder
+  (`.jpg`, `.webp` or `.gif` when that is what its bytes are), and the model is told the path, so it can use the file
+  in later steps. In a chat in your home folder that is `~/.quail/images/`. A `.quail` or `.quail/images` that is a
+  symlink is refused: the picture isn't saved, and the result says why.
 - **Where you see them.** In the terminal, a link under the tool opens the file. In quail web and the Quail app, a
   thumbnail under the tool opens the image viewer. A reopened conversation still shows them, and a picture whose
   file has since been deleted shows "Image not found".
