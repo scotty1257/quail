@@ -31,6 +31,7 @@ import {
 } from '../web/src/terminal/pane';
 import { terminalColors } from '../web/src/terminal/theme';
 import { Conversation } from '../web/src/views/Conversation';
+import { contrast, luminance } from './css';
 
 const CWD = '/Users/scotty/source/quail';
 const where = { cwd: CWD, home: '/Users/scotty' };
@@ -202,7 +203,7 @@ describe("the terminal pane's logic", () => {
       const colors = terminalColors(theme);
       for (const value of Object.values(colors)) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
       expect(colors.foreground).not.toBe(colors.background);
-      // On the code colour, as the pane around it (--color-background-muted), with the page's ink and accent.
+      // On the code colour, as the pane around it (--quail-code-fill), with the page's ink and accent.
       expect(colors).toMatchObject({
         background: FJORD[theme].code,
         foreground: FJORD[theme].ink,
@@ -212,6 +213,9 @@ describe("the terminal pane's logic", () => {
       // The plum accent is the terminal's magenta, and blue stays a blue: Covey's slate-blue, the terminal UI's accent.
       expect(colors.magenta).toBe(FJORD[theme].accent);
       expect(colors.blue).toBe(COVEY[theme].accent);
+      // Bright magenta is a step lighter plum, and still reads on the pane.
+      expect(luminance(colors.brightMagenta), theme).toBeGreaterThan(luminance(colors.magenta));
+      expect(contrast(colors.brightMagenta, colors.background), theme).toBeGreaterThanOrEqual(4.5);
     }
     expect(terminalColors('dark').background).toBe('#142020');
     expect(terminalColors('light').background).toBe('#e6eeee');

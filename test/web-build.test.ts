@@ -265,6 +265,24 @@ describe('the browser client', () => {
     }
   });
 
+  it('clears the licence of a face since dropped, and keeps every licence still shipped', async () => {
+    const outdir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-web-static-')));
+    try {
+      mkdirSync(join(outdir, 'fonts'), { recursive: true });
+      // The licences of the interface and chat faces an earlier build shipped, before SF Pro replaced them.
+      for (const stale of ['OFL-instrument-sans.txt', 'OFL-schibsted-grotesk.txt'])
+        writeFileSync(join(outdir, 'fonts', stale), 'SIL OPEN FONT LICENSE');
+      writeFileSync(join(outdir, 'fonts', 'README.txt'), 'x');
+      await copyWebStatic(outdir);
+      const fonts = readdirSync(join(outdir, 'fonts'));
+      expect(fonts.filter((f) => f.endsWith('.txt')).sort()).toEqual(
+        [...FONT_LICENSES, KATEX_LICENSE_FILE, 'README.txt'].sort(),
+      );
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
+  });
+
   it("ships KaTeX's woff2 fonts, every one its stylesheet names", () => {
     expect(KATEX_FONT_FILES.length).toBeGreaterThan(10);
     expect(KATEX_FONT_FILES.every((f) => /^KaTeX_[\w-]+\.woff2$/.test(f))).toBe(true);

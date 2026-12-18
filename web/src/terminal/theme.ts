@@ -28,11 +28,17 @@ export interface TerminalColors {
 }
 
 /**
+ * Bright magenta: the plum a step lighter, as each bright is a step off its colour, so a program that sets the two
+ * apart still can. Light reads 5.3:1 on the light code colour; dark 10:1 on the dark.
+ */
+const BRIGHT_PLUM: Record<Theme, string> = { light: '#844a8c', dark: '#e3c2e8' };
+
+/**
  * The terminal pane in the page's palette, Fjord, for the scheme the page is drawn in. The emulator paints a canvas,
  * so it can't read the stylesheet's light-dark() tokens: these are the same values from src/art/palette.ts. The
- * background is the code colour (--color-background-muted), as the 3D viewer's pane; the ANSI colours are the
- * palettes' roles (danger, ok, the warning, the network green), so `ls --color` and a prompt look like the rest of
- * quail. The plum accent is the magenta, and blue stays a blue: Covey's slate-blue, the terminal UI's own accent.
+ * background is the code colour (--quail-code-fill), as the 3D viewer's pane; the ANSI colours are the palettes'
+ * roles (danger, ok, the warning, the network green), so `ls --color` and a prompt look like the rest of quail. The
+ * plum accent is the magenta, and blue stays a blue: Covey's slate-blue, the terminal UI's own accent.
  */
 export function terminalColors(theme: Theme): TerminalColors {
   const c = FJORD[theme];
@@ -58,7 +64,7 @@ export function terminalColors(theme: Theme): TerminalColors {
     brightGreen: c.ok,
     brightYellow: p.buff,
     brightBlue: p.link,
-    brightMagenta: c.accent,
+    brightMagenta: BRIGHT_PLUM[theme],
     brightCyan: p.mist,
     brightWhite: theme === 'dark' ? p.cream : c.page,
   };

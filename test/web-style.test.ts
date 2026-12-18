@@ -13,6 +13,7 @@ import { ARRIVE_MS } from '../web/src/arrive';
 import { LAB_MARKS, markFill } from '../web/src/labmarks';
 import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, wordmarkWidth } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
+import { terminalColors } from '../web/src/terminal/theme';
 import { THEME_COLOR } from '../web/src/theme';
 import { LabMark } from '../web/src/views/LabMark';
 import {
@@ -182,7 +183,9 @@ describe('the browser stylesheet', () => {
       ],
       [['quail-sidebar-fill'], (t) => FJORD[t].side],
       // Code and what reads as code (a tool's output, the terminal pane) sit on the code colour, a step off the page.
-      [['color-background-muted', 'color-syntax-background'], (t) => FJORD[t].code],
+      [['quail-code-fill'], (t) => FJORD[t].code],
+      // Chips and controls, Astryx's secondary fill among them, sit on the muted fill.
+      [['color-background-muted', 'color-background-gray'], (t) => FJORD[t].fill],
       [
         [
           'color-border',
@@ -206,7 +209,6 @@ describe('the browser stylesheet', () => {
         ],
         (t) => FJORD[t].muted,
       ],
-      [['color-background-gray'], (t) => FJORD[t].fill],
       [
         [
           'color-accent',
@@ -236,6 +238,9 @@ describe('the browser stylesheet', () => {
         expect(token(name), `--${name}`).toEqual({ light: expected('light'), dark: expected('dark') });
       }
     }
+    // Astryx's own code background and its secondary fill name quail's two.
+    expect(themeValue('color-syntax-background')).toBe('var(--quail-code-fill)');
+    expect(themeValue('color-neutral')).toBe('var(--color-background-muted)');
     // The accent's tint is the accent at 14% in the light theme and 20% in the dark, as Covey's was.
     expect(token('color-accent-muted')).toEqual({ light: `${FJORD.light.accent}24`, dark: `${FJORD.dark.accent}33` });
     // The tooltip's light fill and words are the surface and ink; the dark tip is a step over the borders.
@@ -752,6 +757,40 @@ describe('the browser stylesheet', () => {
     expect(contrast(selected, sidebar)).toBeGreaterThan(contrast(hovered, sidebar) * 1.05);
   });
 
+  it.each(THEMES)("stands a page's selected row out from the page more than a hovered one, in %s", (theme) => {
+    // Settings' section in view and a ticked conversation sit on the chat's page, where the light theme's sel is only
+    // a hair darker than the ink's hover tint: the page's rows hover with a lighter tint of their own.
+    const page = token('color-background-body')[theme];
+    for (const [row, selectedRow] of [
+      ['.settings-nav-item', '.settings-nav-item[aria-current]'],
+      ['.session-row', '.session-row[data-selected]'],
+    ]) {
+      const selected = paint(declared(selectedRow, 'background-color') ?? '', theme, page);
+      const hovered = paint(declared(`${row}:hover`, 'background-color') ?? '', theme, page);
+      expect(contrast(hovered, page), `${theme}: ${row} shows its hover`).toBeGreaterThan(1.05);
+      expect(contrast(selected, page), `${theme}: ${selectedRow}`).toBeGreaterThan(contrast(hovered, page) * 1.05);
+    }
+  });
+
+  /** Where disabled words and icons sit: the page, a card, code and a chip. The light sel is not one (astryx.css). */
+  const DISABLED_GROUNDS = [
+    'color-background-body',
+    'color-background-surface',
+    'quail-code-fill',
+    'color-background-muted',
+  ];
+
+  it.each(THEMES)('reads disabled words and icons at 3:1 on the page, a card, code and a chip (%s)', (theme) => {
+    const short = ['color-text-disabled', 'color-icon-disabled'].flatMap((name) =>
+      DISABLED_GROUNDS.flatMap((ground) => {
+        const under = token(ground)[theme];
+        const ratio = contrast(paintToken(name, theme, under), under);
+        return ratio < 3 ? [`--${name} on --${ground} ${ratio.toFixed(2)}:1`] : [];
+      }),
+    );
+    expect(short).toEqual([]);
+  });
+
   it('keeps the theme-color meta on Fjord’s page, in the app and in the terminal’s viewer page', () => {
     expect(THEME_COLOR).toEqual({ light: FJORD.light.page, dark: FJORD.dark.page });
     // One meta each, which startTheme rewrites to the scheme drawn (applyTheme), so it holds no media variants: it
@@ -1160,6 +1199,68 @@ describe('the surfaces and the one column', () => {
     expect(contrast(border, composer), `${border} on ${composer}`).toBeGreaterThan(1.05);
   });
 
+  describe('the two fills: code and panes of output, then chips and controls', () => {
+    /** What is code or shows output, on the code colour, a step off the page and darker than the muted fill in dark. */
+    const CODE = [
+      '.code-block',
+      '.command-output .code-block',
+      '.code',
+      '.md :not(pre) > code',
+      '.approval-preview',
+      '.terminal-pane',
+      '.conversation-side > .terminal-pane',
+      '.diff-pane',
+      '.diff-file-head',
+      '.mockups-pane',
+      '.mockup-compare',
+      '.view3d',
+      '.tool-image-blank',
+      '.tool-image-missing',
+    ];
+    /** Chips and controls, on the muted fill, as Astryx's secondary buttons, dropdown triggers and badges are. */
+    const FILL = [
+      '.astryx-toggle-button.chip[aria-pressed="false"]',
+      '.composer-pick',
+      '.tool-label',
+      '.tool-more',
+      '.turn-stats-card',
+      '.attachment-name',
+      '.queued-edit',
+      '.session-quote',
+      'button.talk-speaking',
+    ];
+
+    it('paints code and output in the code colour and chips in the muted fill, which differ', () => {
+      for (const selector of CODE) {
+        expect(declared(selector, 'background-color'), selector).toBe('var(--quail-code-fill)');
+      }
+      for (const selector of FILL) {
+        expect(declared(selector, 'background-color'), selector).toBe('var(--color-background-muted)');
+      }
+      // Nothing else in app.css reads the muted fill as a background: a new reader is one of the two on purpose.
+      const readers = rulesOf(CSS)
+        .filter((r) =>
+          decls(r.body).some(([p, v]) => p === 'background-color' && v === 'var(--color-background-muted)'),
+        )
+        .flatMap((r) => r.selectors);
+      expect(readers.sort()).toEqual([...FILL].sort());
+      // The map's land is a drawing of a tool's output, on the code colour too.
+      expect(declared('.map', '--map-land')).toContain('var(--quail-code-fill)');
+      for (const theme of THEMES) {
+        expect(token('quail-code-fill')[theme]).not.toBe(token('color-background-muted')[theme]);
+      }
+    });
+
+    it("paints the terminal's canvas in its pane's code colour, so the grid has no second ground", () => {
+      for (const theme of THEMES) expect(terminalColors(theme).background, theme).toBe(token('quail-code-fill')[theme]);
+    });
+
+    it('dims the dark map without tinting it toward a brown page', () => {
+      expect(declared('.map', '--map-tile-dark')).toMatch(/^invert\(1\) hue-rotate\(180deg\)/);
+      expect(declared('.map', '--map-tile-dark')).not.toMatch(/sepia/);
+    });
+  });
+
   describe('the depth: outlined, hairlines and no shadows', () => {
     it('casts no shadow under the composer, a card, the bubbles or a code block', () => {
       // The composer's box says none, on home too: Astryx rings the box on focus with a box-shadow of its own.
@@ -1188,15 +1289,20 @@ describe('the surfaces and the one column', () => {
     });
 
     it("edges the owner's bubble, every code block and home's tiles with a hairline in the border colour", () => {
-      // A tile's fill (Astryx's secondary, --color-neutral) is barely off the page: with its shadow gone, the hairline
-      // is what draws its edge.
+      // A tile's fill (Astryx's secondary, --color-neutral: the muted fill) is barely off the light page (1.06:1): with
+      // its shadow gone, the hairline is what draws its edge.
       for (const selector of ['.user-bubble', '.code-block', '.suggestion-chips .astryx-button']) {
         expect(declaredAtTop(selector, 'border'), selector).toBe('1px solid var(--color-border)');
       }
       // The hairline shows against what it edges in both themes, as Fjord's borders do.
       for (const theme of THEMES) {
         const line = token('color-border')[theme];
-        for (const fill of ['quail-bubble-user', 'color-background-muted', 'color-background-body']) {
+        for (const fill of [
+          'quail-bubble-user',
+          'quail-code-fill',
+          'color-background-muted',
+          'color-background-body',
+        ]) {
           expect(contrast(line, token(fill)[theme]), `${theme}: the border on --${fill}`).toBeGreaterThan(1.1);
         }
       }
@@ -1609,10 +1715,10 @@ describe("quail's turns and its answers", () => {
     const colour = declared('.code-lines', 'color');
     if (!colour) throw new Error('.code-lines sets no colour');
     for (const theme of THEMES) {
-      const muted = token('color-background-muted')[theme];
-      const numbers = contrast(paint(colour, theme, muted), muted);
+      const code = token('quail-code-fill')[theme];
+      const numbers = contrast(paint(colour, theme, code), code);
       expect(numbers, theme).toBeGreaterThanOrEqual(3);
-      expect(numbers, theme).toBeLessThan(contrast(token('color-syntax-comment')[theme], muted));
+      expect(numbers, theme).toBeLessThan(contrast(token('color-syntax-comment')[theme], code));
     }
   });
 });

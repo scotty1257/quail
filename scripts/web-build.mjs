@@ -145,16 +145,22 @@ function copyFont(from, file, outdir) {
 
 /**
  * Removes font files an earlier build left in the client's folder: the neutral theme's Figtree, which esbuild used
- * to emit beside app.css, or a face since dropped from FONT_FILES. dist/web is shipped whole in the packaged app, so
- * a stale font would travel with it. Only regular files named *.woff2, directly in `outdir` or its fonts/ folder.
+ * to emit beside app.css, a face since dropped from FONT_FILES, or the licence of one (OFL-*.txt) since dropped from
+ * FONT_LICENSES. dist/web is shipped whole in the packaged app, so a stale font or licence would travel with it. Only
+ * regular files: *.woff2 directly in `outdir` or its fonts/ folder, and OFL-*.txt in fonts/.
  */
 function removeStaleFonts(outdir) {
-  for (const dir of [outdir, join(outdir, 'fonts')]) {
+  const fonts = join(outdir, 'fonts');
+  for (const dir of [outdir, fonts]) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.woff2')) continue;
-      if (dir !== outdir && (FONT_FILES.includes(entry.name) || KATEX_FONT_FILES.includes(entry.name))) continue;
+      if (dir === fonts && (FONT_FILES.includes(entry.name) || KATEX_FONT_FILES.includes(entry.name))) continue;
       rmSync(join(dir, entry.name));
     }
+  }
+  for (const entry of readdirSync(fonts, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^OFL-.+\.txt$/.test(entry.name) || FONT_LICENSES.includes(entry.name)) continue;
+    rmSync(join(fonts, entry.name));
   }
 }
 

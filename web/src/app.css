@@ -254,7 +254,7 @@
 }
 
 /*
- * The highlighted row of a menu takes Covey's selected fill. A DropdownMenu marks that row by the focus, which
+ * The highlighted row of a menu takes Fjord's selected fill (sel). A DropdownMenu marks that row by the focus, which
  * follows the pointer; a Selector, whose focus stays on its button, by data-highlighted. The fill keeps Astryx's own
  * quick change, as it follows the pointer: eased in, it trailed it.
  */
@@ -1339,8 +1339,8 @@ button.row-title:disabled {
 /*
  * A switch keeps Astryx's round track and thumb. Astryx moves the thumb by its transform as it grows it; here that
  * move glides on the soft ease. On, the track is the accent and the thumb the surface colour. Off, the track is
- * Covey's line, too faint to show the control on its own, so the thumb is muted and shows it (4.5:1 on the track,
- * 5.6:1 or more on the surface and the page). These rules are unlayered, so they beat Astryx's layered ones.
+ * Fjord's line, too faint to show the control on its own, so the thumb is muted and shows it (4.3:1 or more on the
+ * track, 5.2:1 or more on the surface and the page). These rules are unlayered, so they beat Astryx's layered ones.
  */
 .astryx-switch[data-checked] {
   background-color: var(--quail-switch-on);
@@ -1356,8 +1356,8 @@ button.row-title:disabled {
 }
 
 /*
- * A tick box has Astryx's small round corner. Its edge is muted (5.6:1 or more on the surface and the page), where
- * Astryx's hairline in Covey's line would hardly show: the box is filled in that colour, with the surface colour in a
+ * A tick box has Astryx's small round corner. Its edge is muted (5.2:1 or more on the surface and the page), where
+ * Astryx's hairline in Fjord's line would hardly show: the box is filled in that colour, with the surface colour in a
  * square 2px inside it, rounded to match. Ticked, both are the accent, and the two change together on the soft ease
  * (Astryx's own on the frame would run apart from the square's). The tick and the dash sit above that square. The
  * tick draws from the end of its path, the short arm first: a dash as long as the path hides all of it, and the
@@ -1512,8 +1512,9 @@ button.row-title:disabled {
   cursor: pointer;
 }
 
+/* A hovered section takes the page's lighter hover, so the section in view still stands out from it. */
 .settings-nav-item:hover {
-  background-color: var(--color-overlay-hover);
+  background-color: var(--quail-page-hover);
   color: var(--color-text-primary);
 }
 
@@ -1777,8 +1778,8 @@ button.row-title:disabled {
 
 /*
  * A toggle chip, a ToggleButton with the chip class (the mode chips on Conversations, Local and Remote in the
- * model picker), is filled in Covey's code colour when it is off, so it reads as something to press without an
- * outline. On, it is a selected choice: the accent, so on and off differ by more than the weight of the label.
+ * model picker), is filled in the muted fill when it is off, as every chip is, so it reads as something to press
+ * without an outline. On, it is a selected choice: the accent, so on and off differ by more than the weight of the label.
  */
 .astryx-toggle-button.chip[aria-pressed="false"] {
   background-color: var(--color-background-muted);
@@ -1923,8 +1924,9 @@ button.row-title:disabled {
   inset: 0;
 }
 
+/* A hovered row takes the page's lighter hover, so a selected row still stands out from it. */
 .session-row:hover {
-  background-color: var(--color-overlay-hover);
+  background-color: var(--quail-page-hover);
 }
 
 /* A selected row takes the neutral fill of a selected sidebar row, not the accent. */
@@ -2598,8 +2600,9 @@ button.row-title:disabled {
 /*
  * Home's suggestions: one row of chips that wraps, today's briefing first, under the composer. A chip is a secondary
  * button, as Covey draws chips. A chip is never wider than the column: a long prompt
- * on a phone gives way inside it rather than run past the edge. Its fill is barely off the page, so it is edged in a
- * hairline of the border colour, as the depth is outlined, in place of the shadow that lifted it.
+ * on a phone gives way inside it rather than run past the edge. Its muted fill stands 1.34:1 off the dark page but
+ * only 1.06:1 off the light one, so it is edged in a hairline of the border colour, as the depth is outlined, in
+ * place of the shadow that lifted it.
  */
 .suggestion-chips {
   display: flex;
@@ -2996,8 +2999,9 @@ button.row-title:disabled {
 
 /*
  * Above the composer while it holds a message being edited: what Send and Cancel do, then Cancel. It wears the
- * owner's tint, as his bubble does, so it reads as his message come back. The tint is translucent and the dock floats
- * over the transcript, so it is laid on the page's colour.
+ * accent's plum tint, so it reads as a state of the composer: the owner's message they are editing is in its grey
+ * bubble in the transcript, and the bar is not a second copy of it. The tint is translucent and the dock floats over
+ * the transcript, so it is laid on the page's colour.
  */
 .editing-bar {
   display: flex;
@@ -3904,14 +3908,14 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-/* The command, the diff or the plan: Covey's code colour on the card, a step off it in both themes. */
+/* The command, the diff or the plan: the code fill on the card, a step off it in both themes. */
 .approval-preview {
   max-height: calc(var(--spacing-8) * 8);
   margin: 0;
   padding: var(--spacing-3);
   overflow: auto;
   border-radius: var(--radius-element);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   font-family: var(--font-family-code);
   font-size: var(--quail-code-size);
   line-height: var(--quail-code-leading);
@@ -4032,7 +4036,7 @@ button.row-title:disabled {
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 /* The language label is the interface's, in its face, though the answer around the block is set in the serif. */
@@ -4048,15 +4052,15 @@ button.row-title:disabled {
 }
 
 /*
- * A block of code or output on its own (a command's output, a patch in a prompt), on Covey's code colour, which is a
- * step off the page and a card in both themes, in the type table's code size and leading (--quail-code-*).
+ * A block of code or output on its own (a command's output, a patch in a prompt), on the code fill, which is a step
+ * off the page and a card in both themes, in the type table's code size and leading (--quail-code-*).
  */
 .code {
   margin: 0;
   padding: var(--spacing-2) var(--spacing-3);
   overflow-x: auto;
   border-radius: var(--radius-element);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   font-family: var(--font-family-code);
   font-size: var(--quail-code-size);
   line-height: var(--quail-code-leading);
@@ -4106,21 +4110,21 @@ button.row-title:disabled {
 }
 
 /*
- * On a turn's tint the block keeps an edge: in the dark theme its muted fill is within a hair of the tint, and the
- * block would read as loose text.
+ * On a turn's tint the block keeps an edge: in the dark theme its code fill is within a hair of the tint (1.02:1),
+ * and the block would read as loose text.
  */
 .turn-band .code-block {
   border: calc(var(--border-width) / 2) solid var(--color-border);
 }
 
-/* A command's output sits in a card, so the code blocks in it take Covey's code colour too, a step off the card. */
+/* A command's output sits in a card, so the code blocks in it take the code fill too, a step off the card. */
 .command-output {
   margin-block-start: var(--spacing-3);
   overflow-wrap: anywhere;
 }
 
 .command-output .code-block {
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 .code-block code::highlight(tok-keyword) {
@@ -4264,7 +4268,7 @@ button.row-title:disabled {
 .md :not(pre) > code {
   padding: var(--spacing-0-5) var(--spacing-1);
   border-radius: var(--radius-inner);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   font-family: var(--font-family-code);
   font-size: var(--quail-code-inline);
 }
@@ -4324,8 +4328,9 @@ button.row-title:disabled {
 /*
  * The map of a place or route result (MapView): a drawing in a frame, then its legend and a line of notes. It is
  * drawn in tokens only, so light and dark follow the theme, and nothing in it moves by itself: there is no
- * transition or animation, so reduced motion has nothing to turn off. The ground is a quiet land colour (the theme's
- * muted background with a little of its green), so the frame reads as a map and not as a chart.
+ * transition or animation, so reduced motion has nothing to turn off. The ground is a quiet land colour (the code
+ * fill, as a tool's other output has, with a little of the theme's green), so the frame reads as a map and not as a
+ * chart.
  *
  * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (the
  * reading column would make it taller than a laptop's window has room for under an answer).
@@ -4333,12 +4338,13 @@ button.row-title:disabled {
 .map {
   /* A hairline, from the spacing scale as every length in the conversation is. */
   --map-hairline: calc(var(--spacing-0-5) / 2);
-  --map-land: color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted));
+  --map-land: color-mix(in oklab, var(--color-background-green) 24%, var(--quail-code-fill));
   /*
    * OpenStreetMap's tiles in the dark theme: inverted and turned back round the colour wheel, so the land goes dark
-   * and roads, water and parks keep their hues, then dimmed and warmed a little toward Covey's brown-black page.
+   * and roads, water and parks keep their hues, then dimmed and softened a little. No sepia: it warmed the tiles
+   * toward Covey's brown page, and Fjord's dark page is a blue-green black.
    */
-  --map-tile-dark: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) sepia(0.12);
+  --map-tile-dark: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -4928,7 +4934,7 @@ button.row-title:disabled {
   cursor: default;
 }
 
-/* The row the arrow keys are on: Covey's selected fill, never the selected state Astryx paints in the accent. */
+/* The row the arrow keys are on: Fjord's selected fill, never the selected state Astryx paints in the accent. */
 .menu-selected {
   background-color: var(--color-overlay-pressed);
 }
@@ -4950,7 +4956,7 @@ button.row-title:disabled {
 
 /*
  * The choices under the composer (home's Model, Mode and Project, and a conversation's model) are chips, as Covey
- * draws them: rounded as a button is, filled in the code colour, and a step up under a pointer. A Selector's class is
+ * draws them: rounded as a button is, filled in the muted fill, and a step up under a pointer. A Selector's class is
  * on the box that draws it, and the button inside the box takes the focus: the box's ring is drawn while that button
  * has it.
  */
@@ -5170,7 +5176,7 @@ button.row-title:disabled {
   border-radius: 50%;
 }
 
-/* The row the arrows (or the pointer) are on: Covey's selected fill, as the command menu's rows have, so it reads as
+/* The row the arrows (or the pointer) are on: Fjord's selected fill, as the command menu's rows have, so it reads as
    the one Enter picks. */
 .model-cursor {
   background-color: var(--color-overlay-pressed);
@@ -5362,7 +5368,7 @@ button.row-title:disabled {
   block-size: calc(var(--spacing-8) * 2);
   border-radius: var(--radius-container);
   box-shadow: 0 0 0 1px var(--color-border);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 /* A picture that is gone (the folder was cleaned since) is a quiet tile of the same size, not an error. */
@@ -5374,7 +5380,7 @@ button.row-title:disabled {
   padding: var(--spacing-2);
   border-radius: var(--radius-container);
   box-shadow: 0 0 0 1px var(--color-border);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   text-align: center;
@@ -5858,7 +5864,7 @@ button.row-title:disabled {
   flex-direction: column;
   min-width: 0;
   border-inline-start: 1px solid var(--color-border);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 .view3d-bar {
@@ -5954,7 +5960,7 @@ button.row-title:disabled {
  * -- Voice: the composer's mic button and Talk switch, and the strip that says what Talk is doing.
  *
  * Recording, the mic button shows the live level as five pixel bars and a timer, in the accent so it reads as on.
- * The Talk switch, when on, is filled in Covey's selected fill and drawn in the accent.
+ * The Talk switch, when on, is filled in Fjord's selected fill and drawn in the accent.
  */
 .mic-recording {
   color: var(--color-accent);
@@ -6042,7 +6048,7 @@ button.talk-speaking:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 .terminal-bar {
@@ -6116,7 +6122,7 @@ button.talk-speaking:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 .mockups-bar,
@@ -6211,7 +6217,7 @@ button.talk-speaking:focus-visible {
   display: flex;
   flex-direction: column;
   padding: var(--spacing-2) var(--spacing-4);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 /* The dialog takes focus only so Escape starts inside it; it is not a control, so it draws no ring. */
@@ -6282,7 +6288,7 @@ button.talk-speaking:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
 }
 
 .diff-bar {
@@ -6364,7 +6370,7 @@ button.talk-speaking:focus-visible {
   position: sticky;
   inset-block-start: 0;
   padding: var(--spacing-1) var(--spacing-3);
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   color: var(--color-text-primary);
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm);
@@ -6465,7 +6471,7 @@ button.talk-speaking:focus-visible {
 .conversation-side > .terminal-pane {
   border: 0;
   border-radius: 0;
-  background-color: var(--color-background-muted);
+  background-color: var(--quail-code-fill);
   overflow: hidden;
 }
 

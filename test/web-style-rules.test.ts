@@ -37,8 +37,9 @@ const TEXT = 4.5;
 const MARK = 3;
 
 /**
- * The grounds text sits on when no rule around it paints one: the page, a card or popover (the surface), and code's
- * muted fill. Text that only ever sits on one of them still has to read on all, since a rule can't tell which.
+ * The grounds text sits on when no rule around it paints one: the page, a card or popover (the surface), the muted
+ * fill of chips and controls, and the code colour of code and panes of output. Text that only ever sits on one of them
+ * still has to read on all, since a rule can't tell which.
  */
 const PAGE_GROUNDS = [
   'var(--color-background-body)',
@@ -46,6 +47,7 @@ const PAGE_GROUNDS = [
   'var(--color-background-card)',
   'var(--color-background-popover)',
   'var(--color-background-muted)',
+  'var(--quail-code-fill)',
 ];
 
 /** Values that take a colour from elsewhere, which is checked where it is set. */
@@ -295,7 +297,7 @@ function faintFocus(css: string): string[] {
 }
 
 describe('contrast', () => {
-  /** Covey's backgrounds: the page, cards and popovers, code and Astryx's grey fill. */
+  /** The palette's backgrounds: the page, cards and popovers, the muted fill, Astryx's grey fill and code's. */
   const BACKGROUNDS = [
     'color-background-body',
     'color-background-surface',
@@ -303,8 +305,9 @@ describe('contrast', () => {
     'color-background-popover',
     'color-background-muted',
     'color-background-gray',
+    'quail-code-fill',
   ];
-  /** Covey's foreground tokens: text and icons, and a mode's tag. */
+  /** The palette's foreground tokens: text and icons, and a mode's tag. */
   const FOREGROUNDS = [...ASTRYX.matchAll(/--((?:color-(?:text|icon)|quail-mode)-[\w-]+):\s*([^;]+);/g)]
     .filter(([, , value]) => !/^\d/.test(value.trim()))
     .map(([, name]) => name);
@@ -323,16 +326,16 @@ describe('contrast', () => {
     }
   });
 
-  // A code block is filled with --color-background-muted (.code-block in app.css), not Astryx's
-  // --color-syntax-background, so its tokens are read on the muted fill.
-  it('reads every syntax colour on the code block’s muted fill, in both themes', () => {
+  // A code block is filled with --quail-code-fill (.code-block in app.css), which Astryx's --color-syntax-background
+  // names too, so its tokens are read on the code colour.
+  it('reads every syntax colour on the code block’s code colour, in both themes', () => {
     const names = [...new Set([...ASTRYX.matchAll(/--(color-syntax-[a-z-]+):/g)].map((m) => m[1]))].filter(
       (n) => !/-(background|marker)$/.test(n),
     );
     expect(names.length).toBeGreaterThanOrEqual(13);
     for (const theme of THEMES) {
       for (const name of names) {
-        const ratio = contrast(token(name)[theme], token('color-background-muted')[theme]);
+        const ratio = contrast(token(name)[theme], token('quail-code-fill')[theme]);
         expect(ratio, `${theme}: --${name}`).toBeGreaterThanOrEqual(TEXT);
       }
     }
@@ -368,7 +371,10 @@ describe('contrast', () => {
     // A one-colour gradient is a tint laid over the fill under it, and is read that way.
     const tint = 'linear-gradient(var(--color-accent), var(--color-accent))';
     expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-on-accent) }`)).toEqual([]);
-    expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-accent) }`).length).toBe(10);
+    // The accent on its own tint fails on every page ground under the tint, in both themes.
+    expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-accent) }`).length).toBe(
+      PAGE_GROUNDS.length * 2,
+    );
   });
 
   it('reads every colour quail sets on text on what is under it, in both themes', () => {

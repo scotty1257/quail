@@ -11,9 +11,10 @@
 /*
  * Fjord on Astryx's tokens: src/art/palette.ts's FJORD (the terminal keeps its COVEY) and RISK, light then dark,
  * written onto every colour token Astryx's components read, so nothing falls back to the neutral theme's greys. Roles
- * map as page to the body, surface to cards and popovers, code to muted areas (code, a tool's output, the terminal
- * pane), fill to Astryx's gray fill, line to borders, ink and muted to text and icons, the plum accent to links, the
- * focus ring, primary buttons, the mode chip and selected states, and sel to the pressed and selected fill.
+ * map as page to the body, surface to cards and popovers, code to quail's code fill (code, a tool's output, the
+ * terminal pane, a diff) and Astryx's syntax background, fill to the muted and gray fills (chips, secondary buttons,
+ * dropdown triggers, badges), line to borders, ink and muted to text and icons, the plum accent to links, the focus
+ * ring, primary buttons, the mode chip and selected states, and sel to the pressed and selected fill.
  * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {
@@ -21,7 +22,12 @@
   --color-background-surface: light-dark(#f4f8f8, #1a2626);
   --color-background-card: light-dark(#f4f8f8, #1a2626);
   --color-background-popover: light-dark(#f4f8f8, #1a2626);
-  --color-background-muted: light-dark(#e6eeee, #142020);
+  --color-background-muted: light-dark(#e3ecec, #223131);
+  /*
+   * Code and panes of output: lighter than the muted fill in the light theme and darker in the dark, so a block of
+   * code reads as a well in the page and a chip as a thing on it.
+   */
+  --quail-code-fill: light-dark(#e6eeee, #142020);
   --color-border: light-dark(#c3d3d3, #2b3c3c);
   --color-border-control: light-dark(#c3d3d3, #2b3c3c);
   --color-border-emphasized: light-dark(#c3d3d3, #2b3c3c);
@@ -33,12 +39,13 @@
   --color-icon-gray: light-dark(#4c6060, #93abab);
   --color-text-gray: light-dark(#182424, #e0ecec);
   /*
-   * Disabled text and icons are muted at 75%: 3.1:1 or more on the page, surface, code and gray fills in both themes
-   * (at Covey's 70% the light page fell to 2.9:1).
+   * Disabled text and icons are muted at 75%: 3.1:1 or more on the page, the surface, code and the muted fill in both
+   * themes (at 70% the light page fell to 2.9:1). On the light sel they read 2.9:1, but nothing disabled sits on it: a
+   * menu's disabled option never takes the highlight, and a disabled control can't be pressed.
    */
   --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 75%, transparent);
   --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 75%, transparent);
-  /* Astryx's gray fill, for chips and a few controls: Fjord's fill, a step off the surface. */
+  /* Astryx's gray fill, for chips and a few controls: Fjord's fill, as the muted fill is. */
   --color-background-gray: light-dark(#e3ecec, #223131);
 
   --color-accent: light-dark(#6b3a72, #d3a6da);
@@ -56,6 +63,12 @@
    * are light and light where they are dark, so the press only moves the fill further from them.
    */
   --color-overlay-hover: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  /*
+   * A row on the page itself (Settings' sections, Conversations' rows) hovers lighter. The light sel can't darken
+   * (muted words on it are 4.59:1), and on the light page the 6% hover came within 1.02:1 of it; at 3.5% a hovered
+   * row is 1.07:1 off the page and the selected one 1.14:1.
+   */
+  --quail-page-hover: color-mix(in srgb, var(--color-text-primary) 3.5%, transparent);
   --color-overlay-pressed: light-dark(#cbd9d9, #283a3a);
   --quail-solid-pressed: color-mix(in srgb, var(--color-text-primary) 20%, transparent);
 
@@ -64,8 +77,8 @@
    * that go on it (a badge). They are Covey's, kept for Fjord: each reads at 4.5:1 on its pages. A banner, a field's
    * status line and the composer's warning take the role 14% over the surface, with ink on it, as the Covey mockup's
    * banner does; the neutral theme draws a destructive button from the error pair too. A field's status ring is the
-   * role itself. Astryx's secondary fill (a secondary button, a dropdown's trigger, a neutral badge) is the code
-   * colour, as Covey's table has secondary buttons and chips.
+   * role itself. Astryx's secondary fill (a secondary button, a dropdown's trigger, a neutral badge) is the muted
+   * fill, as quail's own chips are.
    */
   --color-error: light-dark(#9a2f22, #ef9c86);
   --color-text-error: light-dark(#9a2f22, #ef9c86);
@@ -93,9 +106,9 @@
    * Code in Covey's family on Fjord's code colour: the accent for functions, chestnut for keywords, buff for numbers,
    * ok for strings, danger for tags, mist for types and properties, muted for comments and punctuation, and ink for
    * names. The roles (the accent, muted, ink) are Fjord's; the hues are Covey's. Each reads at 4.5:1 or more on the
-   * code background, which test/web-style-rules.test.ts measures.
+   * code fill, which test/web-style-rules.test.ts measures.
    */
-  --color-syntax-background: light-dark(#e6eeee, #142020);
+  --color-syntax-background: var(--quail-code-fill);
   --color-syntax-keyword: light-dark(#9a4b2c, #d08a63);
   --color-syntax-string: light-dark(#2f6f4a, #9fd1ae);
   --color-syntax-comment: light-dark(#4c6060, #93abab);
