@@ -336,6 +336,47 @@ describe('MCP image results', () => {
     expect(r.images).toBeUndefined();
   });
 
+  it('refuses a huge whitespace-padded part as bad base64 without stalling', async () => {
+    await clientReplying([part(`${' '.repeat(1_000_000)}!`)]);
+    const started = Date.now();
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    expect(Date.now() - started).toBeLessThan(200 + 100);
+    expect(r.output).toBe('[image omitted: bad base64]');
+  });
+
+  it('refuses an oversized part by its length, naming the 20 MB limit', async () => {
+    await clientReplying([part('A'.repeat(28 * 1024 * 1024))]);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    expect(r.output).toMatch(/^\[image omitted: .*20 MB/);
+    expect(saved()).toEqual([]);
+  });
+
+  it('does not save the pictures of a failed call', async () => {
+    server = createServer(async (req, res) => {
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const result =
+        msg.method === 'initialize'
+          ? { serverInfo: { name: 'x' } }
+          : msg.method === 'tools/list'
+            ? { tools: [{ name: 't' }] }
+            : { isError: true, content: [{ type: 'text', text: 'boom' }, part(PNG)] };
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    client = new McpClient('img', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` });
+    await client.start(5000);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    expect(r.isError).toBe(true);
+    expect(saved()).toEqual([]);
+    expect(r.shownImages).toBeUndefined();
+    expect(r.output).toBe('boom\n[image image/png omitted]');
+  });
+
   it('keeps the old omitted line without a folder', async () => {
     await clientReplying([part(PNG)]);
     const r = await client.callTool('t', {}, undefined, 5000);

@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import type { ShownImage, ToolResult } from '../tools/registry';
-import { saveToolImage } from '../tools/toolimages';
+import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from '../tools/toolimages';
 import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
 import { StdioTransport } from './stdio';
@@ -444,12 +444,17 @@ export interface CallImageOptions {
 /** Only these go to the model: backends differ on webp and gif, so those are saved and shown but not sent. */
 const MODEL_IMAGE_MIMES: ShownImage['mime'][] = ['image/png', 'image/jpeg'];
 
-const BASE64 = /^[A-Za-z0-9+/\s]+={0,2}\s*$/;
+/** Base64 with its whitespace already stripped. Stripping first keeps the test linear: no pattern backtracks. */
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** Saves one image part under the session folder; the line for the output, and the picture when it was kept. */
 function keepImagePart(data: string | undefined, cwd: string): { line: string; shown?: ShownImage; bytes?: Buffer } {
-  if (!data || !BASE64.test(data)) return { line: '[image omitted: bad base64]' };
-  const bytes = Buffer.from(data, 'base64');
+  const clean = data?.replace(/\s+/g, '');
+  if (!clean || !BASE64.test(clean) || clean.length % 4 === 1) return { line: '[image omitted: bad base64]' };
+  // Judged by length so an oversized part is never decoded.
+  if (Math.floor((clean.length * 3) / 4) > MAX_TOOL_IMAGE_BYTES)
+    return { line: '[image omitted: the image is over 20 MB; the most quail keeps is 20 MB.]' };
+  const bytes = Buffer.from(clean, 'base64');
   try {
     const shown = saveToolImage(cwd, bytes);
     return { line: `Image saved to ${relative(cwd, shown.path)}`, shown, bytes };
@@ -462,10 +467,11 @@ function keepImagePart(data: string | undefined, cwd: string): { line: string; s
 async function callResult(r: CallReply, o?: CallImageOptions): Promise<ToolResult> {
   const shownImages: ShownImage[] = [];
   const toModel: string[] = [];
-  const saveable = (r.content ?? []).some((c) => c.type === 'image') && o?.cwd !== undefined;
+  const saveable = !r.isError && (r.content ?? []).some((c) => c.type === 'image') && o?.cwd !== undefined;
   const sees = saveable ? (typeof o?.seesImages === 'function' ? await o.seesImages() : !!o?.seesImages) : false;
   const parts = (r.content ?? []).map((c) => {
-    if (c.type === 'image' && o?.cwd !== undefined) {
+    // A failed call keeps no pictures: toolrunner drops shownImages on an error, which would leave orphan files.
+    if (c.type === 'image' && o?.cwd !== undefined && !r.isError) {
       const kept = keepImagePart(c.data, o.cwd);
       if (!kept.shown || !kept.bytes) return kept.line;
       shownImages.push(kept.shown);
