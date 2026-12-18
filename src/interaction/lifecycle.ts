@@ -62,8 +62,8 @@ export function savedConversation(saved: SavedSession | undefined) {
 
 /**
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
- * rules, auto mode, plan mode (code mode only) and the think setting were picked for this run, not for the session
- * on disk, so resuming another conversation mustn't reset them.
+ * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so resuming
+ * another conversation mustn't reset them. The thinking level belongs to the model (keepThink).
  */
 export function resumeSession(current: Session, saved: SavedSession): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
@@ -76,18 +76,28 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     rules: current.cliRules,
   });
   next.auto = current.auto;
-  next.think = current.think;
+  keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
   return next;
 }
 
 /**
+ * Carries the thinking level across to the next session when it runs the same model. A different model keeps the
+ * level the new session started at, its saved `[thinking.models]` level or the mode's `[think]` switch: a level set
+ * for one model may not suit, or be offered by, another.
+ */
+function keepThink(current: Session, next: Session): void {
+  if (next.model === current.model) next.think = current.think;
+}
+
+/**
  * The session /code, /work or /chat switches to: this conversation (same id, title and messages) in the other mode,
- * so it gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto, think and worktree, and
- * also what this conversation built up: tools answered "always", checkpoints and compaction facts. Plan mode and the
- * task plan carry over only into code mode. The model follows the new mode's default from config, unless this one was
- * picked by hand (/model, /heavy, -m or a resumed session's model), which the person meant to keep.
+ * so it gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto and worktree, and also
+ * what this conversation built up: tools answered "always", checkpoints and compaction facts. Plan mode and the task
+ * plan carry over only into code mode. The model follows the new mode's default from config, unless this one was
+ * picked by hand (/model, /heavy, -m or a resumed session's model), which the person meant to keep; the thinking level
+ * goes with the model (keepThink).
  */
 export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Session {
   const modeDefault = routeModel(current.config, current.config.models[current.mode]);
@@ -109,7 +119,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     mockups: current.mockups,
   });
   next.auto = current.auto;
-  next.think = current.think;
+  keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
   next.egress = current.egress; // the same conversation, so the same taint

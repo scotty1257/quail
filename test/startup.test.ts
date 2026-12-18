@@ -113,6 +113,24 @@ describe('resumeSession', () => {
     expect(chat.planMode).toBe(false); // plan mode is for code mode
   });
 
+  it("gives a conversation on another model that model's level, and keeps the level on the same model", async () => {
+    const { createSession } = await import('../src/modes');
+    const { resumeSession } = await import('../src/ui/lifecycle');
+    const config = { ...structuredClone(DEFAULTS), checkpoints: false };
+    config.think = { ...config.think, code: false };
+    config.thinking = { ...config.thinking, models: { saved: 'high' } };
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-startup-proj-'));
+    const current = createSession({ config, mode: 'code', cwd, model: 'small' });
+    current.think = 'high';
+    const saved = (model: string) => ({ id: `on-${model}`, mode: 'code', model, title: null, messages: [] });
+    expect(resumeSession(current, saved('small')).think).toBe('high');
+    // A model with a saved level starts there; one without starts at the mode's [think] switch (off here).
+    current.think = false;
+    expect(resumeSession(current, saved('saved')).think).toBe('high');
+    current.think = 'high';
+    expect(resumeSession(current, saved('unsaved')).think).toBe(false);
+  });
+
   it('carries the pinned facts and summary the session was saved with', async () => {
     const { createSession } = await import('../src/modes');
     const { resumeSession } = await import('../src/ui/lifecycle');
@@ -214,19 +232,35 @@ describe('switchMode', () => {
   it("keeps the conversation and this run's choices, and changes the mode and tools", async () => {
     const { current, switchMode } = await setup();
     current.auto = true;
-    current.think = !current.config.think.code;
     const next = switchMode(current, 'code');
     expect(next.mode).toBe('code');
     expect(next.id).toBe(current.id);
     expect(next.title).toBe('build a site');
     expect(next.conversation.view.messages).toEqual(current.conversation.view.messages);
     expect(next.auto).toBe(true);
-    expect(next.think).toBe(current.think);
     expect(next.settings.rules.allow).toContain('run_command(npm test*)');
     expect(next.settings.rules.deny).toContain('run_command(rm *)');
     const names = (s: typeof next) => s.tools.map((t) => t.name);
     expect(names(current)).not.toContain('write_file');
     expect(names(next)).toContain('write_file');
+  });
+
+  it("gives the new mode's model its own level, and keeps the level when the model stays", async () => {
+    const { current, switchMode } = await setup();
+    current.config.think = { ...current.config.think, code: false };
+    current.config.thinking = { ...current.config.thinking, models: { 'code-model': 'high' } };
+    // chat-model is the chat default, so /code moves to code-model, which has a saved level.
+    current.think = false;
+    const code = switchMode(current, 'code');
+    expect(code.think).toBe('high');
+    // No saved level for chat-model: back in chat it starts at the [think] chat switch, whatever code-model had.
+    current.config.think = { ...current.config.think, chat: false };
+    expect(switchMode(code, 'chat').think).toBe(false);
+    // A model picked by hand stays across the switch, and so does its level.
+    const picked = (await setup()).current;
+    picked.model = 'picked-model';
+    picked.think = 'high';
+    expect(switchMode(picked, 'code').think).toBe('high');
   });
 
   it("uses the new mode's default model unless /model picked one", async () => {
