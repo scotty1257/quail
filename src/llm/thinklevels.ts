@@ -24,6 +24,14 @@ export function thinkOf(l: ThinkLevel): Think {
   return l === 'off' ? false : l;
 }
 
+/**
+ * True for an Ollama model that takes low/medium/high for `think` (gpt-oss). Any other Ollama model takes only a
+ * boolean, and an older server rejects a string for it.
+ */
+export function takesThinkLevels(model: string): boolean {
+  return model.includes('gpt-oss');
+}
+
 const SCALE: ThinkLevel[] = ['off', 'low', 'medium', 'high'];
 
 /**
@@ -40,7 +48,7 @@ export function offeredLevels(_config: Config, model: string): ThinkLevel[] {
     if (cachedOpenRouterModel(id)?.reasoning === false) return ['off'];
     return alwaysThinks(model) ? SCALE.slice(1) : SCALE;
   }
-  if (kind === 'ollama' && model.includes('gpt-oss')) return SCALE.slice(1);
+  if (kind === 'ollama' && takesThinkLevels(model)) return SCALE.slice(1);
   return ['off', 'high'];
 }
 

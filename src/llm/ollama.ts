@@ -17,6 +17,7 @@ import {
   truncatedError,
 } from './backend';
 import { calibration, recordColdPrefill } from './calibration';
+import { takesThinkLevels } from './thinklevels';
 
 /** Fields newer Ollama builds add to the final chunk (not in the client's types yet). */
 interface DoneChunk {
@@ -141,7 +142,7 @@ export class OllamaBackend implements Backend {
         model: req.model,
         messages,
         tools: req.tools,
-        think: req.think,
+        think: typeof req.think === 'string' && !takesThinkLevels(req.model) ? true : req.think,
         format: req.format,
         stream: true,
         keep_alive:
