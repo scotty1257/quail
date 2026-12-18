@@ -1,6 +1,16 @@
 import { z } from 'zod';
-import type { Mockups } from '../mockup/mockups';
-import { describeStore, LETTERS, type Letter, MockupError, versionOf, WIDTHS, type WidthName } from '../mockup/store';
+import type { Mockups, PictureAnswer } from '../mockup/mockups';
+import type { PictureSize } from '../mockup/picture';
+import {
+  describeStore,
+  LETTERS,
+  type Letter,
+  MAX_PICTURE_HEIGHT,
+  MockupError,
+  versionOf,
+  WIDTHS,
+  type WidthName,
+} from '../mockup/store';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
 /** The tool's name. */
@@ -101,7 +111,50 @@ function requireName(name: string | undefined): string {
 
 const widthWords = (width: WidthName) => `${width} width (${WIDTHS[width]} px)`;
 
-function show(a: MockupArgs, mockups: Mockups): ToolResult {
+/** What a pane drew of a version, in words for the model, and the picture when the model can see it. */
+interface Drawn {
+  lines: string[];
+  images?: string[];
+  /** Nothing came back: no pane, no answer, or an answer quail couldn't read. */
+  failed: boolean;
+}
+
+/**
+ * Asks a pane to draw a version: the outline every time (as the mockup page reports it, since the model wrote it), and
+ * the picture with its size, or the pane's reason there is none. With no pane, or none that answered, the reason in
+ * words. The picture goes to the model only when it can see images.
+ */
+async function draw(mockups: Mockups, set: string, letter: Letter, ctx: ToolContext): Promise<Drawn> {
+  const link = mockups.link;
+  if (!link?.canDraw()) return { lines: [NOT_DRAWN], failed: true };
+  let answer: PictureAnswer;
+  try {
+    answer = await link.picture(set, letter, ctx.signal);
+  } catch (e) {
+    if (!(e instanceof MockupError)) throw e;
+    return { lines: [e.message], failed: true };
+  }
+  const lines = ['Outline (as the mockup page reports it):', answer.outline.trim() || '(empty)'];
+  if (answer.error !== undefined || !answer.png || !answer.size) {
+    lines.push(`No picture was possible: ${answer.error ?? 'the pane sent none'}. Use the outline.`);
+    return { lines, failed: false };
+  }
+  lines.push(pictureWords(answer.size));
+  if (answer.size.cut)
+    lines.push(`The page is taller than ${MAX_PICTURE_HEIGHT} px; the picture shows the top ${MAX_PICTURE_HEIGHT} px.`);
+  const sees = await (ctx.canSeeImages ?? (async () => false))();
+  return { lines, failed: false, ...(sees ? { images: [answer.png] } : {}) };
+}
+
+/** "The picture is 1024x640 pixels, scaled from 1280x800.", or the page's own size when it wasn't scaled. */
+function pictureWords(size: PictureSize): string {
+  const sent = `${size.width}x${size.height}`;
+  const drawnSize = `${size.drawnWidth}x${size.drawnHeight}`;
+  if (sent === drawnSize) return `The picture is ${sent} pixels, the page's own size.`;
+  return `The picture is ${sent} pixels, scaled from ${drawnSize}.`;
+}
+
+async function show(a: MockupArgs, mockups: Mockups, ctx: ToolContext): Promise<ToolResult> {
   const name = requireName(a.name);
   const r = mockups.show({
     name,
@@ -114,28 +167,30 @@ function show(a: MockupArgs, mockups: Mockups): ToolResult {
   const position = set.versions.indexOf(version) + 1;
   const lines = [`Showed ${set.name} ${r.letter}, ${position} of ${r.count}, at ${widthWords(version.width)}.`];
   if (r.dropped.length) lines.push(`Dropped the oldest set to stay under the limit: ${r.dropped.join(', ')}.`);
-  // Nothing draws a version yet; once a pane can, the picture and the outline take this line's place.
-  lines.push(NOT_DRAWN);
-  return { output: lines.join('\n'), summary: `${set.name} ${r.letter}` };
+  // The version is saved whatever the pane does, so a picture that didn't come is not an error of the call.
+  const drawn = await draw(mockups, set.name, r.letter, ctx);
+  lines.push(...drawn.lines);
+  return { output: lines.join('\n'), summary: `${set.name} ${r.letter}`, ...imagesOf(drawn) };
 }
 
-function look(a: MockupArgs, mockups: Mockups): ToolResult {
+async function look(a: MockupArgs, mockups: Mockups, ctx: ToolContext): Promise<ToolResult> {
   const { set, version } = versionOf(mockups.store, requireName(a.name), letterOf(a.version));
-  // Nothing draws a version yet, so look has nothing to show: an error, so the model doesn't take it as a picture.
-  return {
-    output: `${set.name} ${version.letter}, at ${widthWords(version.width)}.\n${NOT_DRAWN}`,
-    isError: true,
-    summary: 'not drawn',
-  };
+  const drawn = await draw(mockups, set.name, version.letter, ctx);
+  const output = [`${set.name} ${version.letter}, at ${widthWords(version.width)}.`, ...drawn.lines].join('\n');
+  // Nothing came back: an error, so the model doesn't take the words for a picture.
+  if (drawn.failed) return { output, isError: true, summary: 'not drawn' };
+  return { output, summary: `${set.name} ${version.letter}`, ...imagesOf(drawn) };
 }
+
+const imagesOf = (drawn: Drawn) => (drawn.images ? { images: drawn.images } : {});
 
 /** Runs one call. A MockupError is the answer, as an error. */
 async function runMockup(a: MockupArgs, ctx: ToolContext): Promise<ToolResult> {
   const mockups = ctx.mockups;
   if (!mockups) return { output: 'This session has no mockups.', isError: true, summary: 'no mockups' };
   try {
-    if (a.action === 'show') return show(a, mockups);
-    if (a.action === 'look') return look(a, mockups);
+    if (a.action === 'show') return await show(a, mockups, ctx);
+    if (a.action === 'look') return await look(a, mockups, ctx);
     if (a.action === 'list') return { output: describeStore(mockups.store), summary: 'list' };
     const removed = mockups.remove(requireName(a.name), letterOf(a.version));
     return { output: `Removed ${removed}.`, summary: removed };

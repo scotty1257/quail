@@ -12,8 +12,8 @@ const KATEX_LICENSE = fileURLToPath(new URL('../node_modules/katex/LICENSE', imp
  * window (web/src/viewer-page.tsx → viewer.js and viewer.css, loaded by web/viewer.html and served by
  * src/web/termviewer.ts), a second entry so that page loads only its own script and styles. The client imports only
  * src/interaction, src/engine/protocol, src/art (the dependency-free art and motion data), src/model3d (the 3D
- * part and scene, but not src/model3d/read, the file readers) and src/mockup/limits (the mockups' letters, widths and
- * caps, kept apart from the store's zod schemas) from the engine (test/web-build.test.ts holds it to that), so it
+ * part and scene, but not src/model3d/read, the file readers), src/mockup/limits (the mockups' letters, widths and
+ * caps, kept apart from the store's zod schemas) and src/mockup/picture (a picture's sizes) from the engine (test/web-build.test.ts holds it to that), so it
  * bundles for the browser with no Node built-ins. It also bundles Astryx: its stylesheets are inlined
  * into app.css. quail's fonts are not bundled: web/src/fonts.css names them by their served paths (/fonts/…), which
  * stay as written (`external`), and copyWebStatic copies the files there. The microphone's AudioWorklet

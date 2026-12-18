@@ -125,7 +125,7 @@ describe('the browser client', () => {
     expect([...VIEWER_FONT_PATHS].sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
   });
 
-  it('imports only from src/interaction, src/engine/protocol, src/art, src/util/duration, src/util/mathsyntax, src/model3d (not its readers) and src/mockup/limits, and the packages it needs', () => {
+  it('imports only from src/interaction, src/engine/protocol, src/art, src/util/duration, src/util/mathsyntax, src/model3d (not its readers), src/mockup/limits and src/mockup/picture, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -141,8 +141,10 @@ describe('the browser client', () => {
             target.startsWith('src/art/') ||
             target === 'src/util/duration' ||
             target === 'src/util/mathsyntax' ||
-            // The mockups' limits only: src/mockup/store builds zod schemas, whose eval probe the page refuses.
+            // The mockups' limits and picture sizes only: src/mockup/store builds zod schemas, whose eval probe the
+            // page refuses. picture.ts imports limits alone.
             target === 'src/mockup/limits' ||
+            target === 'src/mockup/picture' ||
             isBrowserModel3d(target);
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);
@@ -350,8 +352,10 @@ describe('the mockup frame page', () => {
       expect(scripts[0][2]).toContain('parseFromString');
       expect(scripts[0][2]).toContain('ready');
       expect(html).not.toContain('<!--shell-->');
-      // It loads nothing: no src, no href, no url( anywhere in the page, its script included.
-      expect(html).not.toMatch(/\bsrc\s*=|\bhref\s*=|url\(/i);
+      // It loads nothing: no src, no href, no url( anywhere in the page, its script included. A word starts url(, so
+      // the picture's canvas.toDataURL( is not one.
+      expect(html).not.toMatch(/\bsrc\s*=|\bhref\s*=|\burl\(/i);
+      expect('background: url(x)').toMatch(/\burl\(/i);
       expect(resolveStatic(outdir, '/mockup-frame.html')).toMatchObject({
         ok: true,
         contentType: 'text/html; charset=utf-8',

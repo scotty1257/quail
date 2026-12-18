@@ -1,5 +1,7 @@
+import { type Drawn, drawPicture } from './draw';
 import { adoptHtml, appendHtml, describeElement, removeUnwanted } from './insert';
 import { type FromShell, readToShell } from './messages';
+import { type OutlineSource, outlineOf } from './outline';
 
 /** How the element the owner points at is marked: 2 px, in a blue that reads on light and dark mockups. */
 export const POINT_OUTLINE = '2px solid #0a84ff';
@@ -26,9 +28,16 @@ export const RTC_NAMES = [
  * it posts with target origin '*'; the pane checks the source and the shape of everything it hears (acceptFromFrame).
  *
  * The frame never navigates: link clicks and form submits are cancelled. One `show` per frame: the pane makes a fresh
- * frame for each version, so no mockup's globals leak into another.
+ * frame for each version, so no mockup's globals leak into another. Once shown, it answers `outline` and `picture`
+ * with its own document's outline and picture (outline.ts, draw.ts), each under the id it was asked with; a mockup's
+ * script can post the same answers, so the pane passes them on as the page's words and the engine checks the PNG.
+ *
+ * `draw` is drawPicture; a test passes its own, since drawing needs a real browser.
  */
-export function startShell(win: Window & typeof globalThis): void {
+export function startShell(
+  win: Window & typeof globalThis,
+  draw: (doc: Document, width: number, height: number, maxChars: number) => Promise<Drawn> = drawPicture,
+): void {
   // Kept now, before a mockup's script could shadow `parent`.
   const parentWindow = win.parent;
   const doc = win.document;
@@ -39,7 +48,14 @@ export function startShell(win: Window & typeof globalThis): void {
     for (const record of records) for (const node of record.addedNodes) removeUnwanted(node);
   }).observe(doc.documentElement, { childList: true, subtree: true });
   const post = (message: FromShell) => parentWindow.postMessage(message, '*');
-  let shown = false;
+  /** The width the version is drawn at, once shown. */
+  let shownWidth: number | undefined;
+  /**
+   * The page's height as measured for `shown`, while the frame was still 1 px tall. Pictures and outlines use it, not a
+   * later scrollHeight: once the pane sizes the frame, scrollHeight is never less than the frame's viewport, which
+   * Chromium can make taller than the frame (measured twice the frame's height), adding blank space under the page.
+   */
+  let shownHeight = 0;
   let pointing = false;
   let marked: { style: CSSStyleDeclaration; outline: string } | undefined;
 
@@ -55,22 +71,44 @@ export function startShell(win: Window & typeof globalThis): void {
     // The mockup's <html style> may have replaced it.
     setWidth();
     win.requestAnimationFrame(() =>
-      win.requestAnimationFrame(() =>
-        post({ type: 'shown', height: Math.ceil(doc.documentElement.scrollHeight || 0) }),
-      ),
+      win.requestAnimationFrame(() => {
+        shownHeight = Math.ceil(doc.documentElement.scrollHeight || 0);
+        post({ type: 'shown', height: shownHeight });
+      }),
     );
   };
+
+  /** Runs `fn` once the page has been laid out and drawn at the size the pane last gave the frame. */
+  const afterLayout = (fn: () => void) => win.requestAnimationFrame(() => win.requestAnimationFrame(fn));
+
+  const answerOutline = (id: string, width: number) =>
+    afterLayout(() => {
+      const page = { width, height: shownHeight };
+      post({ type: 'outline', id, text: outlineOf(doc.body as unknown as OutlineSource, page) });
+    });
+
+  const answerPicture = (id: string, width: number, maxChars: number) =>
+    afterLayout(() => {
+      draw(doc, width, shownHeight, maxChars).then(
+        (drawn) => post({ type: 'picture', id, ...drawn }),
+        () => post({ type: 'picture', id, error: 'the picture could not be drawn' }),
+      );
+    });
 
   win.addEventListener('message', (event) => {
     // Only what the parent posted: not an event a mockup's script made and dispatched itself.
     if (!event.isTrusted || event.source !== parentWindow) return;
     const message = readToShell(event.data);
-    if (message?.type === 'show' && !shown) {
-      shown = true;
+    if (message?.type === 'show' && shownWidth === undefined) {
+      shownWidth = message.width;
       show(message.html, message.width);
     } else if (message?.type === 'point') {
       pointing = message.on;
       if (!pointing) unmark();
+    } else if (message?.type === 'outline' && shownWidth !== undefined) {
+      answerOutline(message.id, shownWidth);
+    } else if (message?.type === 'picture' && shownWidth !== undefined) {
+      answerPicture(message.id, shownWidth, message.maxChars);
     }
   });
 

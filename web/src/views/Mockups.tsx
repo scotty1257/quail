@@ -6,6 +6,7 @@ import { type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/lim
 import type { Connection } from '../connection';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
 import { type MockupSource, sessionMockupSource } from '../mockup/link';
+import { PictureTaker } from '../mockup/pictures';
 import type { Conversations } from '../store';
 import { MockupFrame } from './MockupFrame';
 
@@ -26,6 +27,18 @@ export function useMockupSource(
     return () => made.close();
   }, [connection, conversations, sessionId]);
   return source;
+}
+
+/**
+ * Answers the engine's picture requests for the conversation while its view is open, whether or not the Mockups pane
+ * is shown yet: the first show's request arrives with the set that makes the pane appear. The frames go in the page's
+ * body, out of sight (PictureTaker).
+ */
+export function usePictureTaker(source: MockupSource | undefined): void {
+  useEffect(() => {
+    if (!source) return;
+    return new PictureTaker(source, document.body).start();
+  }, [source]);
 }
 
 /** The summary a source holds, kept current. */

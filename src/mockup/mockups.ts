@@ -1,3 +1,4 @@
+import type { PictureSize } from './picture';
 import {
   emptyStore,
   findSet,
@@ -15,9 +16,25 @@ import {
   type WidthName,
 } from './store';
 
+/**
+ * What a pane drew of a version: the outline always (as the mockup page reports it), and the PNG with its sizes, or
+ * the pane's own reason there is no picture (a browser that won't let a page read its own picture, say).
+ */
+export interface PictureAnswer {
+  outline: string;
+  /** Base64 PNG, checked by the engine to be a picture of the version's width, at most MODEL_PICTURE_SIDE a side. */
+  png?: string;
+  size?: PictureSize;
+  error?: string;
+}
+
 /** The way to the panes that show mockups. Set by a host that has clients; absent means no pane. */
 export interface MockupLink {
   changed(summary: MockupSummary): void;
+  /** Whether a pane could be asked now: a client follows the conversation. */
+  canDraw(): boolean;
+  /** Rejects with a MockupError the model reads: no pane answered, its picture was unreadable, or the turn stopped. */
+  picture(set: string, letter: Letter, signal: AbortSignal): Promise<PictureAnswer>;
 }
 
 /** What a restore says when the saved store can't be trusted. */

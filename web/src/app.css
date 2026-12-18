@@ -5924,6 +5924,21 @@ button.talk-speaking:focus-visible {
   transform-origin: 0 0;
 }
 
+/*
+ * A frame the pane draws a picture of a version in, for the model (web/src/mockup/pictures.ts): laid out at its full
+ * size and kept out of sight. Inside the viewport, not past its edge: Chromium stops drawing a cross-origin frame that
+ * is outside it, and the frame's shell waits for a drawn frame before it measures and draws.
+ */
+.mockup-offscreen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* While Point is on, the version wears the accent at its edge, so the owner knows a click picks an element. */
 .mockup-pointing {
   outline: var(--focus-outline-width) solid var(--color-accent);

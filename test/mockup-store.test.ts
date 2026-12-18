@@ -285,7 +285,7 @@ describe('Mockups', () => {
   it('tells its link the summary on every change', () => {
     const m = new Mockups();
     const seen: unknown[] = [];
-    m.link = { changed: (summary) => seen.push(summary) };
+    m.link = { changed: (summary) => seen.push(summary), canDraw: () => false, picture: () => Promise.reject() };
     m.show({ name: 'x', html: '<p>a</p>', now: 1 });
     m.ownerPicked('x', 'A');
     m.remove('x');

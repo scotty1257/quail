@@ -46,7 +46,7 @@ import { DiffPane } from './Diff';
 import { HatchHold } from './Hatch';
 import type { MessageAction } from './MessageActions';
 import { MockupCompare } from './MockupCompare';
-import { MockupsPane, useMockupSource } from './Mockups';
+import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
@@ -208,6 +208,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
 
   // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
   const mockupSource = useMockupSource(connection, conversations, sessionId);
+  usePictureTaker(mockupSource);
   const [comparing, setComparing] = useState<string>();
   const stopComparing = useCallback(() => setComparing(undefined), []);
   if (!state) return <Loading text="Opening the conversation…" />;
