@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,9 +101,24 @@ describe('image.read: a tool’s saved picture, fenced to the conversation’s .
 
   it('refuses a path that climbs out with ..', async () => {
     const c = await conversation();
-    writeFileSync(join(c.cwd, 'x.png'), PNG);
+    writeFileSync(join(c.cwd, '.quail', 'x.png'), PNG);
     const error = await refused(c, `${c.images}/../x.png`);
     expect(error.code).toBe('untrusted');
+  });
+
+  it('refuses a picture in a folder below .quail/images: saved pictures sit directly in it', async () => {
+    const c = await conversation();
+    mkdirSync(join(c.images, 'sub'));
+    writeFileSync(join(c.images, 'sub', 'a.png'), PNG);
+    const error = await refused(c, join(c.images, 'sub', 'a.png'));
+    expect(error).toEqual({ code: 'untrusted', message: 'That file is not one of this conversation’s images.' });
+  });
+
+  it('refuses a FIFO named like a picture, without waiting for a writer', async () => {
+    const c = await conversation();
+    execFileSync('mkfifo', [join(c.images, 'pipe.png')]);
+    const error = await refused(c, join(c.images, 'pipe.png'));
+    expect(error.code).toBe('invalid');
   });
 
   it('refuses a symlink in .quail/images that points outside it', async () => {
@@ -187,6 +203,30 @@ describe('image.read: the images folder itself', () => {
     symlinkSync(elsewhere, c.images);
     const error = await refused(c, join(c.images, 'a.png'));
     expect(error).toEqual({ code: 'untrusted', message: 'That file is not one of this conversation’s images.' });
+  });
+
+  it('refuses every read when .quail/images is a symlink to the conversation’s folder or to .quail', async () => {
+    for (const target of ['folder', '.']) {
+      const c = await conversation({ images: false });
+      writeFileSync(join(c.cwd, 'a.png'), PNG);
+      mkdirSync(join(c.cwd, '.quail'));
+      writeFileSync(join(c.cwd, '.quail', 'a.png'), PNG);
+      symlinkSync(target === 'folder' ? c.cwd : '.', c.images);
+      const error = await refused(c, join(c.images, 'a.png'));
+      expect(error, target).toEqual({
+        code: 'untrusted',
+        message: 'That file is not one of this conversation’s images.',
+      });
+    }
+  });
+
+  it('refuses every read when .quail is a symlink, even to a folder inside the conversation’s folder', async () => {
+    const c = await conversation({ images: false });
+    mkdirSync(join(c.cwd, 'other', 'images'), { recursive: true });
+    writeFileSync(join(c.cwd, 'other', 'images', 'a.png'), PNG);
+    symlinkSync(join(c.cwd, 'other'), join(c.cwd, '.quail'));
+    const error = await refused(c, join(c.images, 'a.png'));
+    expect(error.code).toBe('untrusted');
   });
 
   it('serves a picture from the images folder of a conversation whose folder is reached through a symlink', async () => {

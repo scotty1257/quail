@@ -1,8 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+  statSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
-import { realTarget, within } from '../pathutil';
+import { realTarget } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import type { ShownImage } from '../tools/registry';
@@ -747,18 +757,20 @@ type ImageRead = { ok: true; bytes: Buffer; mime: ShownImage['mime'] } | { ok: f
 const refuseImage = (code: ErrorCode, message: string): ImageRead => ({ ok: false, error: { code, message } });
 
 /**
- * A picture a tool saved for the owner, read for image.read: the file at `path`, only when it is a regular file below
- * `<cwd>/.quail/images` once symlinks are followed, at most MAX_TOOL_IMAGE_BYTES, and a png, jpeg, webp or gif by
- * its bytes (never its name). Fails closed: a folder or path that can't be resolved, an images folder that is a
- * symlink out of the conversation's folder, and a file that is a symlink out of the images folder are refusals. A
- * missing file (or images folder) is `Image not found`, which a page shows in the picture's place.
+ * A picture a tool saved for the owner, read for image.read: the file at `path`, only when it is a regular file
+ * directly in `<cwd>/.quail/images` (saveToolImage never makes subfolders) once symlinks are followed, at most
+ * MAX_TOOL_IMAGE_BYTES, and a png, jpeg, webp or gif by its bytes (never its name). Fails closed: a folder or path
+ * that can't be resolved, an images folder reached through a symlink, a file that is a symlink out of it, and a file
+ * swapped for another between the check and the read are refusals. A missing file (or images folder) is
+ * `Image not found`, which a page shows in the picture's place.
  */
 function readToolImage(cwd: string, path: string): ImageRead {
   const root = imageRoot(cwd);
   if (typeof root !== 'string') return { ok: false, error: root };
   if (!isAbsolute(path)) return refuseImage('invalid', NOT_ITS_IMAGE);
   const target = realTarget(resolve(path));
-  if (target === undefined || !within(root, target)) return refuseImage('untrusted', NOT_ITS_IMAGE);
+  // Directly in the folder: O_NOFOLLOW guards only the last name, so a subfolder could be swapped for a symlink.
+  if (target === undefined || dirname(target) !== root) return refuseImage('untrusted', NOT_ITS_IMAGE);
   let fd: number;
   try {
     // O_NOFOLLOW: a symlink put in the file's place since realTarget looked is refused, not followed. O_NONBLOCK: a
@@ -769,10 +781,11 @@ function readToolImage(cwd: string, path: string): ImageRead {
   }
   try {
     const info = fstatSync(fd);
+    if (!isSameFile(info, lstatSync(target))) return refuseImage('untrusted', NOT_ITS_IMAGE);
     if (!info.isFile()) return refuseImage('invalid', NOT_AN_IMAGE);
     if (info.size > MAX_TOOL_IMAGE_BYTES) return refuseImage('tooLarge', IMAGE_TOO_BIG);
     const bytes = readFileSync(fd);
-    // Checked again: the file may have grown since fstat.
+    // readFileSync stops at the size fstat gave, except for a file that was empty then: it reads that one to its end.
     if (bytes.byteLength > MAX_TOOL_IMAGE_BYTES) return refuseImage('tooLarge', IMAGE_TOO_BIG);
     const mime = imageMime(bytes);
     return mime ? { ok: true, bytes, mime } : refuseImage('invalid', NOT_AN_IMAGE);
@@ -784,14 +797,25 @@ function readToolImage(cwd: string, path: string): ImageRead {
 }
 
 /**
- * The real path of `<cwd>/.quail/images`, when it is a folder that really is inside the conversation's folder, or why
- * no picture can be served from it.
+ * True when the file open on a descriptor is the one now at the checked path, and that path is no symlink: a parent
+ * folder swapped for a symlink between the check and the open would have opened some other file.
+ */
+const isSameFile = (opened: Stats, atPath: Stats) =>
+  !atPath.isSymbolicLink() && opened.dev === atPath.dev && opened.ino === atPath.ino;
+
+/**
+ * The real path of `<cwd>/.quail/images`, when it is a real folder at exactly that place: neither `.quail` nor
+ * `images` may be a symlink, so it can't stand for the conversation's folder, an ancestor of it or any other folder
+ * whose pictures it would then serve. Otherwise why no picture can be served from it.
  */
 function imageRoot(cwd: string): string | Refusal {
   try {
     const folder = realpathSync.native(cwd);
-    const root = realpathSync.native(join(folder, TOOL_IMAGE_DIR));
-    if (within(folder, root) && statSync(root).isDirectory()) return root;
+    const expected = join(folder, TOOL_IMAGE_DIR);
+    if (lstatSync(join(folder, '.quail')).isSymbolicLink() || lstatSync(expected).isSymbolicLink())
+      return { code: 'untrusted', message: NOT_ITS_IMAGE };
+    const root = realpathSync.native(expected);
+    if (root === expected && root !== folder && statSync(root).isDirectory()) return root;
     return { code: 'untrusted', message: NOT_ITS_IMAGE };
   } catch (e) {
     if (errnoOf(e) === 'ENOENT') return { code: 'notFound', message: IMAGE_NOT_FOUND };
