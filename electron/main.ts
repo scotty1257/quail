@@ -65,7 +65,15 @@ import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
-import { APP_ORIGIN, APP_SECURITY_HEADERS, SCHEME, schemeTarget, schemeTile } from './scheme';
+import {
+  APP_ORIGIN,
+  APP_SECURITY_HEADERS,
+  appHeadersFor,
+  frameNavigationAllowed,
+  SCHEME,
+  schemeTarget,
+  schemeTile,
+} from './scheme';
 import { fallbackEnv, loginShellEnv } from './shellenv';
 import { type SmokeResult, smokeLine, smokePortFrom, smokeTerminal, smokeTurn } from './smoke';
 import {
@@ -357,9 +365,11 @@ async function serve(staticRoot: string, tiles: TileSource, request: Request): P
   } catch {
     return plainResponse(404, 'Not found.');
   }
+  // schemeTarget has read the URL, so it parses here; the mockup frame's headers replace the page's at its path.
+  const headers = appHeadersFor(new URL(request.url).pathname);
   return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {
     status: 200,
-    headers: { ...APP_SECURITY_HEADERS, 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl },
+    headers: { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl, ...headers },
   });
 }
 
@@ -551,6 +561,12 @@ function guardNavigation(contents: WebContents): void {
   contents.setWindowOpenHandler(({ url }) => {
     openOutside(url);
     return { action: 'deny' };
+  });
+  // A frame in the page (the mockup frame) may only ever load the mockup frame: a mockup's script can't send its
+  // frame to another page. The main frame's navigations are will-navigate's business, below.
+  contents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame || frameNavigationAllowed(event.url)) return;
+    event.preventDefault();
   });
   contents.on('will-navigate', (event) => {
     if (linkAction(event.url) === 'internal') return;

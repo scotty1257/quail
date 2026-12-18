@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 
 const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js', import.meta.url);
 const KATEX_DIST = fileURLToPath(new URL('../node_modules/katex/dist/', import.meta.url));
@@ -181,4 +182,49 @@ export async function copyWebStatic(outdir) {
   for (const file of KATEX_FONT_FILES) copyFont(join(KATEX_DIST, 'fonts'), file, outdir);
   copyFileSync(KATEX_LICENSE, join(outdir, 'fonts', KATEX_LICENSE_FILE));
   writeFileSync(join(outdir, 'layer-rules.css'), (await layerRulesCss()).css);
+}
+
+/** Where mockup-frame.html takes the shell's script: the template holds it exactly once. */
+const SHELL_MARKER = '<!--shell-->';
+
+/**
+ * The frame page with `code` inlined as its one script, in place of the template's marker. The frame loads no file at
+ * all (its policy allows only inline script), so the shell travels inside the page. Code that could end the script
+ * element early or start a comment the parser treats specially (`</script` in any case, `<!--`) stops the build, as
+ * does a template without exactly one marker.
+ */
+export function inlineShell(template, code) {
+  if (template.split(SHELL_MARKER).length !== 2)
+    throw new Error(`web/mockup-frame.html must hold the ${SHELL_MARKER} marker exactly once.`);
+  if (/<\/script/i.test(code) || code.includes('<!--'))
+    throw new Error('The mockup shell bundle contains </script or <!--, which would break its inline script element.');
+  return template.replace(SHELL_MARKER, () => `<script>${code}</script>`);
+}
+
+/**
+ * Builds the mockup frame page (outdir/mockup-frame.html): web/mockup-frame.html with the shell
+ * (web/src/mockup/shell.ts) bundled as an IIFE and inlined. Its own build, not an entry of webBuildOptions, so neither
+ * app.js nor viewer.js carries the shell and the frame needs no script file beside it.
+ */
+export async function buildMockupFrame(outdir) {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const result = await build({
+    stdin: {
+      contents: "import { startShell } from './web/src/mockup/shell.ts'; startShell(window);",
+      resolveDir: root,
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    target: ['es2022', 'safari17'],
+    minify: true,
+    legalComments: 'none',
+    logLevel: 'warning',
+  });
+  const code = result.outputFiles[0].text.trim();
+  const template = readFileSync(join(root, 'web', 'mockup-frame.html'), 'utf8');
+  mkdirSync(outdir, { recursive: true });
+  writeFileSync(join(outdir, 'mockup-frame.html'), inlineShell(template, code));
 }

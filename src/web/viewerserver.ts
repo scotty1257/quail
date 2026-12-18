@@ -5,7 +5,7 @@ import type { Duplex } from 'node:stream';
 import type WebSocket from 'ws';
 import { WebSocketServer } from 'ws';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
-import { resolveStatic, SECURITY_HEADERS } from './static';
+import { MOCKUP_FRAME_PATH, mockupFrameHeaders, resolveStatic, SECURITY_HEADERS } from './static';
 
 /** How long the URL's token may wait to be traded: long enough for a browser to start, short enough to go stale. */
 export const TOKEN_TTL_MS = 60_000;
@@ -80,8 +80,8 @@ export interface ViewerServerOptions {
  * - The URL carries a random 32-byte token in its fragment (never sent in a GET, so never in a log). The page trades it
  *   once, by POST from this origin, for an HttpOnly, SameSite=Strict cookie holding a different random secret; the
  *   token is then dead, and dies anyway TOKEN_TTL_MS after it was made. Every comparison is constant-time.
- * - Everything but the shell, its script, styles and fonts needs that cookie; the WebSocket also needs this Origin.
- *   One page at a time: a second socket is refused, and a fresh URL revokes the cookie before it.
+ * - Everything but the shell, its script, styles and fonts, and the mockup frame needs that cookie; the WebSocket
+ *   also needs this Origin. One page at a time: a second socket is refused, and a fresh URL revokes the cookie before it.
  * - Anything unreadable (a duplicated header, a cookie twice, a body too long, a file that can't be read) is refused:
  *   403 and no detail.
  * - Neither the server nor a page's socket keeps the process alive.
@@ -170,6 +170,7 @@ export class ViewerServer {
     if (path === undefined) return refuse(res);
     if (path === TRADE) return this.trade(req, res);
     const reading = req.method === 'GET' || req.method === 'HEAD';
+    if (reading && path === MOCKUP_FRAME_PATH) return serveFile(req, res, this.root, path, this.frameHeaders());
     if (reading && (OPEN_FILES.has(path) || VIEWER_FONT_PATHS.has(path))) return serveFile(req, res, this.root, path);
     if (!this.cookieOk(req)) return refuse(res);
     if (path === ALIVE && req.method === 'GET') return void res.writeHead(204).end();
@@ -223,6 +224,15 @@ export class ViewerServer {
       if (this.socket === ws) this.socket = undefined;
     });
     this.o.onPage(ws, () => !this.closed && this.secret === secret);
+  }
+
+  /**
+   * The mockup frame's headers, framed only by this server's page, plus the isolation every answer here carries. The
+   * frame is an open file: it is a fixed page that holds nothing of the part or the conversation, and the HTML it shows
+   * arrives by message from the page, which the cookie guards.
+   */
+  private frameHeaders(): Record<string, string> {
+    return { ...mockupFrameHeaders(`http://127.0.0.1:${this.port}`), ...ISOLATION_HEADERS };
   }
 
   /** Cookies are per host, not per port: each viewer names its own, so two terminals' viewers don't clash. */
@@ -280,19 +290,26 @@ function sameSecret(given: string, secret: string): boolean {
 /**
  * Streams a file once it has opened, so one that can't be read (removed by a build between resolving and reading, or
  * unreadable) is a refusal rather than an uncaught error that would end the terminal session; an error mid-stream ends
- * the response.
+ * the response. `headers` are written over the ones every answer carries (the mockup frame's).
  */
-function serveFile(req: IncomingMessage, res: ServerResponse, root: string, path: string) {
+function serveFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  root: string,
+  path: string,
+  headers: Record<string, string> = {},
+) {
   const target = resolveStatic(root, path);
   if (!target.ok) return refuse(res);
-  if (req.method === 'HEAD') return void res.writeHead(200, { 'Content-Type': target.contentType }).end();
+  const answer = { 'Content-Type': target.contentType, ...headers };
+  if (req.method === 'HEAD') return void res.writeHead(200, answer).end();
   const stream = createReadStream(target.file);
   stream.on('error', () => {
     if (res.headersSent) res.destroy();
     else refuse(res);
   });
   stream.on('open', () => {
-    res.writeHead(200, { 'Content-Type': target.contentType });
+    res.writeHead(200, answer);
     stream.pipe(res);
   });
 }

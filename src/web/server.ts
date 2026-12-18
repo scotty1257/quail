@@ -7,7 +7,7 @@ import type { SessionHub } from '../engine/hub';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { handleApi } from './api';
 import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
-import { resolveStatic, SECURITY_HEADERS } from './static';
+import { MOCKUP_FRAME_PATH, mockupFrameHeaders, resolveStatic, SECURITY_HEADERS } from './static';
 import { parseTilePath, TILE_HEADERS, TileSource } from './tiles';
 import { serveSocket } from './wschannel';
 
@@ -97,7 +97,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { host, auth, st
   if (await handleApi(req, res, { origin: auth.origin })) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Use GET.' });
   if (path.startsWith('/tiles/')) return serveTile(req, res, path, auth, tiles);
-  serveStatic(req, res, path, staticRoot);
+  serveStatic(req, res, path, staticRoot, auth.origin);
 }
 
 /** The answer to a request whose handling threw: a 500, or the connection closed if an answer had already begun. */
@@ -107,11 +107,15 @@ function abandon(res: ServerResponse, error: unknown) {
   else json(res, 500, { error: 'The server could not finish that. Try again, and check the server log.' });
 }
 
-/** Streams the file `resolveStatic` picks for the path, or answers with why there is none. */
-function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string, staticRoot: string) {
+/**
+ * Streams the file `resolveStatic` picks for the path, or answers with why there is none. The mockup frame, at exactly
+ * its path, gets its own headers over the page's, framed only by this server's `origin`.
+ */
+function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string, staticRoot: string, origin: string) {
   const target = resolveStatic(staticRoot, rawPath);
   if (!target.ok) return json(res, target.status, { error: target.error });
-  res.writeHead(200, { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl });
+  const frame = rawPath === MOCKUP_FRAME_PATH ? mockupFrameHeaders(origin) : {};
+  res.writeHead(200, { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl, ...frame });
   if (req.method === 'HEAD') return res.end();
   // pipeline, not pipe: a file that can't be read (gone since it was resolved) cuts off this response, where pipe
   // leaves the stream's error uncaught. It also closes the file when the browser goes away. Nothing is left to do.

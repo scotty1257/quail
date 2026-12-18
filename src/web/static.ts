@@ -15,6 +15,46 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000',
 };
 
+/**
+ * The path of the page a mockup is drawn in (web/mockup-frame.html, built by scripts/web-build.mjs). Only this exact
+ * path gets mockupFrameHeaders; every other file keeps the headers it has. web/src/mockup/messages.ts names it too.
+ */
+export const MOCKUP_FRAME_PATH = '/mockup-frame.html';
+
+/** One plain origin: a scheme and a host, with an optional port, and nothing a policy would read as more. */
+const PLAIN_ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+(?::\d{1,5})?$/;
+
+/**
+ * The headers of the mockup frame page, in place of the page's: the frame runs HTML the model wrote, so it gets an
+ * opaque origin (the CSP's `sandbox allow-scripts`, with no allow-same-origin, forms, popups or top navigation), no
+ * network at all (`default-src 'none'`, inline script and style, and data: or blob: images, fonts and media only), and
+ * may be framed only by `ancestor`, the origin of the page serving it (https://quail.fly, quail://app,
+ * http://127.0.0.1:<port>). The origin is named rather than `'self'`, which a sandboxed document's opaque origin makes
+ * unreliable. An ancestor that is not one plain origin throws: it would otherwise be written into the policy.
+ */
+export function mockupFrameHeaders(ancestor: string): Record<string, string> {
+  if (!PLAIN_ORIGIN.test(ancestor))
+    throw new Error(`The mockup frame cannot be framed by ${JSON.stringify(ancestor)}.`);
+  return {
+    'Content-Security-Policy': [
+      'sandbox allow-scripts',
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      'img-src data: blob:',
+      'font-src data:',
+      'media-src data: blob:',
+      "form-action 'none'",
+      "base-uri 'none'",
+      `frame-ancestors ${ancestor}`,
+    ].join('; '),
+    'X-DNS-Prefetch-Control': 'off',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-cache',
+  };
+}
+
 export const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

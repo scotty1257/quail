@@ -161,6 +161,26 @@ export class FakeNode {
     child.parentNode = this;
     return child;
   }
+  /** Replaces every child with `nodes`, in order. */
+  replaceChildren(...nodes: FakeNode[]) {
+    for (const c of [...this.childNodes]) this.removeChild(c);
+    for (const n of nodes) this.appendChild(n);
+  }
+  /** Puts `node` where this node is. */
+  replaceWith(node: FakeNode) {
+    const parent = this.parentNode;
+    if (!parent) return;
+    parent.insertBefore(node, this);
+    parent.removeChild(this);
+  }
+  /** A copy of this node owned by `doc`, with its children when `deep`. */
+  cloneInto(doc: FakeDocument, deep: boolean): FakeNode {
+    const copy = new FakeNode(this.nodeType, this.nodeName, doc, this.namespaceURI);
+    copy.nodeValue = this.nodeValue;
+    for (const [k, v] of this.attributes) copy.attributes.set(k, v);
+    if (deep) for (const c of this.childNodes) copy.appendChild(c.cloneInto(doc, true));
+    return copy;
+  }
   removeChild(child: FakeNode) {
     const at = this.childNodes.indexOf(child);
     if (at !== -1) this.childNodes.splice(at, 1);
@@ -286,6 +306,8 @@ export class FakeWindow {
   event: FakeEvent | undefined = undefined;
   readonly document: FakeDocument;
   readonly HTMLIFrameElement = class {};
+  /** The window's Event constructor: code that makes its own events (the mockup shell) reads it here. */
+  readonly Event = FakeEvent;
   constructor() {
     this.document = new FakeDocument(this);
   }
@@ -294,6 +316,16 @@ export class FakeWindow {
   }
   removeEventListener(type: string, fn: (e: FakeEvent) => void, options?: boolean | { capture?: boolean }) {
     this.listeners.removeEventListener(type, fn, options);
+  }
+  /** Runs the window's own listeners for `e`, as an event dispatched at the window does. */
+  dispatchEvent(e: FakeEvent) {
+    e.target = this;
+    e.path = [this];
+    e.eventPhase = 2;
+    this.listeners.run(this, e, true);
+    e.eventPhase = 0;
+    e.currentTarget = null;
+    return !e.defaultPrevented;
   }
   /** The media queries that match, such as `(prefers-reduced-motion: reduce)`: none, unless a test adds one. */
   readonly matching = new Set<string>();
@@ -328,12 +360,15 @@ export class FakeDocument extends FakeNode {
   /** A page with a doctype renders in standards mode; KaTeX refuses to typeset in any other. */
   readonly compatMode = 'CSS1Compat';
   readonly documentElement: FakeNode;
+  readonly head: FakeNode;
   readonly body: FakeNode;
   constructor(readonly defaultView: FakeWindow) {
     super(DOCUMENT_NODE, '#document', null);
     this.documentElement = this.createElement('html');
+    this.head = this.createElement('head');
     this.body = this.createElement('body');
     this.appendChild(this.documentElement);
+    this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
     this.activeElement = this.body;
   }
@@ -357,6 +392,10 @@ export class FakeDocument extends FakeNode {
     const node = new FakeNode(COMMENT_NODE, '#comment', this);
     node.nodeValue = text;
     return node;
+  }
+  /** A copy of `node` (from any document) owned by this one. */
+  importNode(node: FakeNode, deep = false) {
+    return node.cloneInto(this, deep);
   }
   /** The first element in the tree with this id: Astryx reads a banner's words through its aria-labelledby. */
   getElementById(id: string): FakeNode | null {

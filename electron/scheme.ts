@@ -1,4 +1,10 @@
-import { resolveStatic, SECURITY_HEADERS, type StaticTarget } from '../src/web/static';
+import {
+  MOCKUP_FRAME_PATH,
+  mockupFrameHeaders,
+  resolveStatic,
+  SECURITY_HEADERS,
+  type StaticTarget,
+} from '../src/web/static';
 import { parseTilePath, TILE_HEADERS, type TileSource } from '../src/web/tiles';
 import { APP_HOST, SCHEME } from './links';
 
@@ -22,6 +28,33 @@ export const APP_SECURITY_HEADERS: Record<string, string> = {
   ...SECURITY_HEADERS,
   'Content-Security-Policy': `${SECURITY_HEADERS['Content-Security-Policy']}; script-src 'self' 'wasm-unsafe-eval'`,
 };
+
+/**
+ * The headers a quail://app answer for `pathname` carries: the mockup frame's own (framed only by quail://app) at
+ * exactly its path, APP_SECURITY_HEADERS for everything else.
+ */
+export function appHeadersFor(pathname: string): Record<string, string> {
+  if (pathname !== MOCKUP_FRAME_PATH) return APP_SECURITY_HEADERS;
+  return { ...APP_SECURITY_HEADERS, ...mockupFrameHeaders(APP_ORIGIN) };
+}
+
+/** The one address a frame inside an app window may navigate to. */
+const MOCKUP_FRAME_URL = `${APP_ORIGIN}${MOCKUP_FRAME_PATH}`;
+
+/**
+ * Whether a subframe of an app window may navigate to `url`: only the mockup frame, exactly, with no query or
+ * fragment. A mockup's own script can't send its frame anywhere else (a data: page, another site), and a URL that
+ * can't be read is refused.
+ */
+export function frameNavigationAllowed(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.href === MOCKUP_FRAME_URL && url === MOCKUP_FRAME_URL;
+}
 
 /**
  * The file a quail:// request gets. Only the `app` host is served; any other is 404. The query is ignored, and the

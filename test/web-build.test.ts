@@ -16,6 +16,10 @@ const { KATEX_FONT_FILES, KATEX_LICENSE_FILE, katexCss } = katexBuild as {
   KATEX_LICENSE_FILE: string;
   katexCss: (css: string) => string;
 };
+const { buildMockupFrame, inlineShell } = katexBuild as {
+  buildMockupFrame: (outdir: string) => Promise<void>;
+  inlineShell: (template: string, code: string) => string;
+};
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
 
@@ -327,5 +331,59 @@ describe('the browser client', () => {
       added,
       `${added.join(', ')} now injects a <style> element: check it against the page's style-src 'self' policy.`,
     ).toEqual([]);
+  });
+});
+
+describe('the mockup frame page', () => {
+  it('is one page with its shell inline, naming no file to load', async () => {
+    const outdir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-mockup-frame-')));
+    try {
+      await buildMockupFrame(outdir);
+      expect(readdirSync(outdir)).toEqual(['mockup-frame.html']);
+      const html = readFileSync(join(outdir, 'mockup-frame.html'), 'utf8');
+      const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0][1]).toBe('');
+      // The shell's own work: it says it is ready and parses what it is shown.
+      expect(scripts[0][2]).toContain('parseFromString');
+      expect(scripts[0][2]).toContain('ready');
+      expect(html).not.toContain('<!--shell-->');
+      // It loads nothing: no src, no href, no url( anywhere in the page, its script included.
+      expect(html).not.toMatch(/\bsrc\s*=|\bhref\s*=|url\(/i);
+      expect(resolveStatic(outdir, '/mockup-frame.html')).toMatchObject({
+        ok: true,
+        contentType: 'text/html; charset=utf-8',
+      });
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a shell bundle that would close its script element early, in any case', () => {
+    const template = '<!doctype html><head><!--shell--></head>';
+    expect(inlineShell(template, 'a()')).toBe('<!doctype html><head><script>a()</script></head>');
+    expect(inlineShell(template, 'x="$&$1"')).toBe('<!doctype html><head><script>x="$&$1"</script></head>');
+    expect(() => inlineShell(template, 'x="</SCRIPT>"')).toThrow(/script/i);
+    expect(() => inlineShell(template, 'x="</script "')).toThrow(/script/i);
+    expect(() => inlineShell(template, 'x="<!--"')).toThrow();
+    expect(() => inlineShell('<head></head>', 'a()')).toThrow(/marker/);
+    expect(() => inlineShell('<!--shell--><!--shell-->', 'a()')).toThrow(/marker/);
+  });
+
+  it('keeps the shell out of the app and viewer bundles', async () => {
+    const result = await build({
+      ...webBuildOptions(join(ROOT, 'dist', 'web')),
+      write: false,
+      metafile: true,
+      logLevel: 'silent',
+    });
+    for (const [path, output] of Object.entries(result.metafile?.outputs ?? {})) {
+      if (!/\/(app|viewer)\.js$/.test(path)) continue;
+      const inputs = Object.keys(output.inputs);
+      expect(
+        inputs.filter((i) => /web\/src\/mockup\/(shell|insert)\.ts$/.test(i)),
+        path,
+      ).toEqual([]);
+    }
   });
 });

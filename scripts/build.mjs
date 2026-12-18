@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { launcher } from './launcher.mjs';
-import { copyWebStatic, webBuildOptions } from './web-build.mjs';
+import { buildMockupFrame, copyWebStatic, webBuildOptions } from './web-build.mjs';
 
 // The app bundle. Dependencies stay external (node_modules).
 await build({
@@ -48,6 +48,7 @@ await build({
 // The browser client quail web serves (src/web/server.ts reads dist/web).
 await build(webBuildOptions('dist/web'));
 await copyWebStatic('dist/web');
+await buildMockupFrame('dist/web');
 
 // The screen helper's Swift source, compiled on first use (src/screen/index.ts looks for it beside the bundle).
 copyFileSync('src/screen/helper.swift', 'dist/screen-helper.swift');
