@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import chalk from 'chalk';
 import { renderToString } from 'ink';
 import { createElement } from 'react';
@@ -103,6 +105,38 @@ describe('a place or route result', () => {
     expect(render(props({ output: 'No route', isError: true, map }), 120)).not.toContain('Maps');
     const bad = { ...map, points: [{ lat: 200, lon: 0, label: 'x' }] };
     expect(render(props({ output: 'text', summary: '1 found', map: bad }), 120)).not.toContain('Maps');
+  });
+});
+
+describe('a result that shows images', () => {
+  const props = (result: Record<string, unknown>) => ({
+    name: 'generate_image',
+    label: 'a quail',
+    risk: 'network',
+    result,
+  });
+  const raw = (p: Record<string, unknown>) => renderToString(createElement(ToolLine, p as never), { columns: 120 });
+  const inside = join(process.cwd(), '.quail', 'images', 'x.png');
+  const shownImages = [{ path: inside, mime: 'image/png' }];
+
+  it('gets one line a picture, with the path from the folder, as a link to the file when links are on', () => {
+    setLinks('on');
+    try {
+      const out = raw(props({ output: 'text', summary: 'made 1', shownImages }));
+      expect(out).toContain(`\x1b]8;;${pathToFileURL(inside).href}\x07`);
+      expect(plain(out).split('\n')[2]).toBe('    image: .quail/images/x.png');
+    } finally {
+      setLinks('off');
+    }
+  });
+
+  it('writes the whole path for a picture outside the folder, and shows none for a failed call', () => {
+    setLinks('off');
+    const outside = [{ path: '/elsewhere/y.png', mime: 'image/png' }];
+    expect(render(props({ output: 'text', summary: 'made 1', shownImages: outside }), 120)).toContain(
+      'image: /elsewhere/y.png',
+    );
+    expect(render(props({ output: 'no', isError: true, shownImages }), 120)).not.toContain('image:');
   });
 });
 

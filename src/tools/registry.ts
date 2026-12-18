@@ -117,7 +117,15 @@ export interface ToolResult {
    * `[1]` to the first (built with buildSources). Like `map`, the model never sees it.
    */
   sources?: Source[];
+  /**
+   * Pictures for the user, saved with saveToolImage (src/tools/toolimages.ts). Like `map`, the model never sees them:
+   * the terminal prints each path and the page draws the file.
+   */
+  shownImages?: ShownImage[];
 }
+
+/** A picture a tool saved for the user to see: its absolute path, and its type from its bytes. */
+export type ShownImage = { path: string; mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' };
 
 /**
  * The built-in tool of this name, when one has been defined; undefined for an MCP tool or an unknown name. Code that

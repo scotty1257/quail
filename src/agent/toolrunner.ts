@@ -165,6 +165,7 @@ export class ToolRunner {
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (shown?.map) message.map = shown.map;
       if (shown?.sources) message.sources = shown.sources;
+      if (shown?.shownImages) message.shownImages = shown.shownImages;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -360,9 +361,14 @@ export class ToolRunner {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    // A failed call has no places or sources to show, whatever it attached.
-    if (result.isError && (result.map || result.sources)) result = { ...result, map: undefined, sources: undefined };
-    answer.answer(editedNote + result.output, result.images, { map: result.map, sources: result.sources });
+    // A failed call has no places, sources or pictures to show, whatever it attached.
+    if (result.isError && (result.map || result.sources || result.shownImages))
+      result = { ...result, map: undefined, sources: undefined, shownImages: undefined };
+    answer.answer(editedNote + result.output, result.images, {
+      map: result.map,
+      sources: result.sources,
+      shownImages: result.shownImages,
+    });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (traits.touchesPlan && !result.isError) yield { type: 'plan', steps: this.host.plan };

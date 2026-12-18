@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
+import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
@@ -99,12 +100,16 @@ const sourcesSchema = z
   .min(1)
   .max(SOURCES_MAX);
 
-/** What a tool returned to the model (tools/registry.ts ToolResult), and the map and sources it found for the clients. */
+/** The pictures a tool saved for the user (tools/registry.ts ShownImage): paths only, the bytes travel on their own. */
+const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime: z.enum(SHOWN_IMAGE_MIMES) }));
+
+/** What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources and pictures it found for the clients. */
 const toolResultSchema = z.looseObject({
   output: z.string(),
   summary: z.string().optional(),
   map: mapDisplaySchema.optional(),
   sources: sourcesSchema.optional(),
+  shownImages: shownImagesSchema.optional(),
 });
 
 /**

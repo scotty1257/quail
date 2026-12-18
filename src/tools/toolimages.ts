@@ -1,0 +1,51 @@
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ShownImage } from './registry';
+
+/** The largest picture saved, shown or served: the same cap everywhere keeps a bad tool from filling the disk. */
+export const MAX_TOOL_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Where a session's tool pictures live, below its folder. The page is only ever served files from here. */
+export const TOOL_IMAGE_DIR = '.quail/images';
+
+const EXTENSION: Record<ShownImage['mime'], string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+};
+
+const startsWith = (data: Buffer, bytes: number[], at = 0) => bytes.every((b, i) => data[at + i] === b);
+
+/**
+ * The kind of picture these bytes are, by their magic bytes, or undefined. A mime string a server sent is never
+ * trusted: it is the content that decides what gets saved and later served.
+ */
+export function imageMime(data: Buffer): ShownImage['mime'] | undefined {
+  if (startsWith(data, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (startsWith(data, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWith(data, [0x47, 0x49, 0x46, 0x38])) return 'image/gif'; // "GIF8"
+  // WebP is a RIFF file: "RIFF", a size, then "WEBP". A WAV is RIFF too.
+  if (startsWith(data, [0x52, 0x49, 0x46, 0x46]) && startsWith(data, [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
+  return undefined;
+}
+
+const localDate = (d: Date) =>
+  [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+
+/**
+ * Saves a picture a tool made under `<cwd>/.quail/images/` as `YYYY-MM-DD-<8 hex>.<ext>` and says where, for the
+ * result's `shownImages`. Throws an Error whose text is for the user when the bytes are not a png, jpeg, webp or gif
+ * or are over MAX_TOOL_IMAGE_BYTES; nothing is written then.
+ */
+export function saveToolImage(cwd: string, data: Buffer): ShownImage {
+  if (data.length > MAX_TOOL_IMAGE_BYTES)
+    throw new Error(`The image is ${(data.length / 1024 / 1024).toFixed(1)} MB; the most quail keeps is 20 MB.`);
+  const mime = imageMime(data);
+  if (!mime) throw new Error('The data is not a png, jpeg, webp or gif image.');
+  const dir = join(cwd, TOOL_IMAGE_DIR);
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${localDate(new Date())}-${randomBytes(4).toString('hex')}.${EXTENSION[mime]}`);
+  writeFileSync(path, data);
+  return { path, mime };
+}

@@ -1,5 +1,5 @@
 import type { AgentEvent, NoticeTone } from '../agent/events';
-import type { PlanStep, Risk } from '../tools/registry';
+import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { Source } from './citations';
 import type { MapDisplay } from './map';
 
@@ -61,6 +61,8 @@ export type Block =
       map?: MapDisplay;
       /** The pages a finished search found, checked by readSources; the answer's `[n]` link to them. */
       sources?: Source[];
+      /** The pictures a finished call made, checked by readShownImages; the page draws them under the row. */
+      shownImages?: ShownImage[];
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /** `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news; absent, a warning. */

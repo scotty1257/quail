@@ -3,6 +3,7 @@ import type { AgentEvent, NoticeTone } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
 import { readSources } from './citations';
+import { readShownImages } from './images';
 import { readMapDisplay } from './map';
 import { stripContext } from './strip';
 
@@ -300,8 +301,8 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
 
 /**
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
- * the tool has finished, because the summary replaces it. A result's map and sources are read here and nowhere later,
- * so a client only ever draws checked ones: a value that is not exactly a map (or a source list), or one on a failed
+ * the tool has finished, because the summary replaces it. A result's map, sources and pictures are read here and nowhere later,
+ * so a client only ever draws checked ones: a value that is not exactly a map (or a source list or picture list), or one on a failed
  * call, leaves the row without.
  * A failure wins over a warning, should a result ever say both.
  */
@@ -316,6 +317,7 @@ function endTool(
       summary?: string;
       map?: unknown;
       sources?: unknown;
+      shownImages?: unknown;
     };
     ms: number;
   },
@@ -330,6 +332,7 @@ function endTool(
     );
   const map = end.result?.isError ? undefined : readMapDisplay(end.result?.map);
   const sources = end.result?.isError ? undefined : readSources(end.result?.sources);
+  const shownImages = end.result?.isError ? undefined : readShownImages(end.result?.shownImages);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -340,6 +343,7 @@ function endTool(
       progress: undefined,
       ...(map ? { map } : {}),
       ...(sources ? { sources } : {}),
+      ...(shownImages ? { shownImages } : {}),
     }),
   );
 }

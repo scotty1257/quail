@@ -1,7 +1,9 @@
 import type { Message, Tool, ToolCall } from 'ollama';
 import { readSources, type Source } from '../interaction/citations';
+import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import { CALL_TOOL } from '../tools/meta';
+import type { ShownImage } from '../tools/registry';
 import type { MessageKind } from './kind';
 
 /**
@@ -75,7 +77,7 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 /**
  * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970) on
  * the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the pages a
- * search found (`sources`). They are for the transcript a client draws. Neither reaches a model: canonicalMessage
+ * search found (`sources`), and the pictures it made (`shownImages`). They are for the transcript a client draws. None reaches a model: canonicalMessage
  * copies only the fields below, so the request and the cached prefix are the same bytes with or without them.
  *
  * `ownWords` is what the owner sent, without anything quail added: the text a retry sends again, and the only text
@@ -95,6 +97,7 @@ export type StoredMessage = Message & {
   kind?: MessageKind;
   map?: MapDisplay;
   sources?: Source[];
+  shownImages?: ShownImage[];
   ownWords?: string;
   unread?: string[];
   label?: string;
@@ -123,6 +126,11 @@ export function shownMap(m: Message): MapDisplay | undefined {
 /** The sources a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownSources(m: Message): Source[] | undefined {
   return m.role === 'tool' ? readSources((m as StoredMessage).sources) : undefined;
+}
+
+/** The pictures a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
+export function shownImages(m: Message): ShownImage[] | undefined {
+  return m.role === 'tool' ? readShownImages((m as StoredMessage).shownImages) : undefined;
 }
 
 /**

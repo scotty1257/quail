@@ -1,7 +1,9 @@
+import { isAbsolute, relative } from 'node:path';
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
+import { readShownImages } from '../interaction/images';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { fileLink, webLink } from '../links';
@@ -314,6 +316,7 @@ export function ToolLine({
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
           </Text>
           <MapsLink result={result} />
+          <ImagesLink result={result} />
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
@@ -333,6 +336,31 @@ function MapsLink({ result }: { result: ToolResult }) {
     <Box paddingLeft={2}>
       <Text color={theme.faint}>{webLink(mapsTarget(map).url, mapsLinkText(map))}</Text>
     </Box>
+  );
+}
+
+/** A path as the terminal shows it: from the folder quail runs in when it is inside it, else as it is. */
+function displayPath(path: string): string {
+  const rel = relative(process.cwd(), path);
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : path;
+}
+
+/**
+ * One line a picture a tool made, `image: <path>`, a link to the file when links are on: a terminal cannot draw it.
+ * The path reads from the folder quail runs in when it is inside it. The list is read again here, so a result replayed
+ * from a saved conversation is checked like a live one, and a failed call has no lines.
+ */
+function ImagesLink({ result }: { result: ToolResult }) {
+  const images = result.isError ? undefined : readShownImages(result.shownImages);
+  if (!images) return null;
+  return (
+    <>
+      {images.map((image) => (
+        <Box key={image.path} paddingLeft={2}>
+          <Text color={theme.faint}>image: {fileLink(image.path, displayPath(image.path))}</Text>
+        </Box>
+      ))}
+    </>
   );
 }
 
