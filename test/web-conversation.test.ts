@@ -196,3 +196,29 @@ describe('a pending approval', () => {
     expect(cards.map((c) => c.includes('approval-key'))).toEqual([false, true]);
   });
 });
+
+describe('the floating composer', () => {
+  it('lets the transcript scroll under it and still brings the last line above it', () => {
+    // Given no scrollRef, ChatLayout scrolls itself and keeps its dock (the composer and what docks on it) in the
+    // flow after the messages, stuck to the bottom: the lines scroll under the composer while the reader is up in
+    // them, and at the end the dock's own height is the room that leaves the last line above it. With a scrollRef
+    // the dock would be fixed, out of the flow, and the room a measured padding instead.
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Conversation.tsx'), 'utf8');
+    const layout = /<ChatLayout\b(?:(?!>\s*\{).)*/s.exec(source)?.[0] ?? '';
+    expect(layout).toContain('composer=');
+    expect(layout).not.toContain('scrollRef');
+    const astryx = readFileSync(
+      join(__dirname, '..', 'node_modules', '@astryxdesign', 'core', 'dist', 'Chat', 'ChatLayout.js'),
+      'utf8',
+    );
+    expect(astryx).toContain('isSelfScrolling = !externalScrollRef');
+    expect(astryx).toContain('isSelfScrolling ? styles.dockContainerSticky : styles.dockContainerFixed');
+    // The sticky style compiles to one atomic class, which Astryx's stylesheet makes sticky.
+    const sticky = /dockContainerSticky: \{\s*\w+: "(x\w+)"/.exec(astryx)?.[1];
+    const core = readFileSync(
+      join(__dirname, '..', 'node_modules', '@astryxdesign', 'core', 'dist', 'astryx.css'),
+      'utf8',
+    );
+    expect(core).toMatch(new RegExp(`\\.${sticky}[^{]*\\{position:sticky\\}`));
+  });
+});

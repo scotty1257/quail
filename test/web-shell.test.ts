@@ -4,7 +4,7 @@ import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar, marksPage, type NavPage } from '../web/src/sidebar';
-import { viewportHeight } from '../web/src/viewport';
+import { isShortViewport, SHORT_VIEWPORT_PX, trackViewport, viewportHeight } from '../web/src/viewport';
 import {
   closesRecentPanel,
   closingFirst,
@@ -705,5 +705,46 @@ describe('the visual viewport', () => {
   it('turns a height into a CSS length', () => {
     expect(viewportHeight(undefined)).toBeUndefined();
     expect(viewportHeight(612.5)).toBe('612.5px');
+  });
+
+  it("is short with a phone's keyboard up, and not on a laptop or a phone with its keyboard down", () => {
+    // A 390×844 phone with its keyboard up shows about 420px; the smallest shows 360px. A laptop's window is taller.
+    for (const height of [360, 420, 500]) expect(isShortViewport(height), `${height}`).toBe(true);
+    for (const height of [700, 800, 844]) expect(isShortViewport(height), `${height}`).toBe(false);
+    expect(isShortViewport(SHORT_VIEWPORT_PX)).toBe(false);
+    expect(isShortViewport(SHORT_VIEWPORT_PX - 1)).toBe(true);
+    // A browser that reports no height is not taken for a short one.
+    expect(isShortViewport(undefined)).toBe(false);
+  });
+
+  it('marks the page short while the visual viewport is, and follows it as the keyboard comes and goes', () => {
+    const listeners: (() => void)[] = [];
+    const view = {
+      height: 800,
+      addEventListener: (_: string, fn: () => void) => listeners.push(fn),
+      removeEventListener() {},
+    };
+    const marks = new Map<string, boolean>();
+    const props = new Map<string, string>();
+    const root = {
+      style: { setProperty: (name: string, value: string) => props.set(name, value) },
+      toggleAttribute: (name: string, on: boolean) => marks.set(name, on),
+    };
+    vi.stubGlobal('window', { visualViewport: view });
+    vi.stubGlobal('document', { documentElement: root });
+    try {
+      trackViewport();
+      expect(props.get('--viewport-height')).toBe('800px');
+      expect(marks.get('data-short-viewport')).toBe(false);
+      view.height = 420;
+      for (const fn of listeners) fn();
+      expect(props.get('--viewport-height')).toBe('420px');
+      expect(marks.get('data-short-viewport')).toBe(true);
+      view.height = 844;
+      for (const fn of listeners) fn();
+      expect(marks.get('data-short-viewport')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

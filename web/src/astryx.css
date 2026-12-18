@@ -160,6 +160,18 @@
   --quail-chat-fill: var(--color-background-body);
   --quail-composer-fill: light-dark(#f4f8f8, #1a2626);
   --quail-composer-border: light-dark(#c3d3d3, #2b3c3c);
+  /*
+   * A conversation's composer floats over the transcript, which scrolls under it: the surface, translucent, over a
+   * 16px blur of what is behind, with the one soft shadow the outlined depth allows. The author asked for 62%; the
+   * placeholder's muted words then read 3.3:1 over the plum accent in the light theme and 2.8:1 in the dark, so the
+   * share is the least that keeps every word in the field at 4.5:1 over anything wide that scrolls under it
+   * (test/web-style.test.ts measures both themes). Under Reduce Transparency, or without backdrop-filter, the box is
+   * the opaque surface (app.css).
+   */
+  --quail-composer-glass: color-mix(in srgb, var(--quail-composer-fill) 83%, transparent);
+  --quail-composer-blur: 1rem;
+  --quail-composer-shadow-colour: light-dark(rgb(24 36 36 / 16%), rgb(0 0 0 / 45%));
+  --quail-composer-shadow: 0 0.5rem 1.5rem -0.5rem var(--quail-composer-shadow-colour);
   /* The gap between the controls in the chat's top-right corner (Share, the terminal). */
   --quail-corner-gap: 0.875rem;
   /*

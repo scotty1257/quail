@@ -5166,6 +5166,34 @@ button.row-title:disabled {
   box-shadow: none;
 }
 
+/*
+ * A conversation's composer floats over the transcript, the author's one exception to the outlined depth: the surface,
+ * translucent (--quail-composer-glass), over a blur of the lines scrolling under it, and a soft shadow. ChatLayout
+ * keeps the dock in the flow after the messages and sticks it to the bottom (position: sticky), so the transcript
+ * scrolls under the composer while the reader is up in it, and at its end the last line rests above the composer: the
+ * dock's own height is the room the messages leave for it. Home's box has nothing under it and stays opaque.
+ */
+.dock .astryx-chat-composer > :has(.composer-text) {
+  background-color: var(--quail-composer-glass);
+  backdrop-filter: blur(var(--quail-composer-blur));
+  box-shadow: var(--quail-composer-shadow);
+}
+
+/* Without the blur, or for a reader who asked for less transparency, the box is the opaque surface. */
+@media (prefers-reduced-transparency: reduce) {
+  .dock .astryx-chat-composer > :has(.composer-text) {
+    background-color: var(--quail-composer-fill);
+    backdrop-filter: none;
+  }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .dock .astryx-chat-composer > :has(.composer-text) {
+    background-color: var(--quail-composer-fill);
+    backdrop-filter: none;
+  }
+}
+
 /* Send is a rounded square, at a field's radius, rather than Astryx's circle. */
 .astryx-chat-send-button {
   --_button-radius: var(--radius-element);
@@ -5408,6 +5436,44 @@ button.row-title:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * A phone with its keyboard up has a few hundred pixels for the conversation: the composer with its status row took
+ * about 200px of 420 at 390px wide, which cut a docked card's Allow once off, and at 360px tall none of the dock
+ * showed. While the visual viewport is short (trackViewport marks the page), under a finger, the status row folds away
+ * and the footer joins the message's row: the box is one row, the plus before the message and the meter, the mic and
+ * Send (or Stop) after it, each kept at the row's foot as the message grows. Astryx's footer has no class: it is the
+ * box's part that holds Send, and its first group holds the plus. A mouse never meets an on-screen keyboard, so a
+ * short window on a Mac keeps its footer.
+ */
+@media (pointer: coarse) {
+  :root[data-short-viewport] .dock .status {
+    display: none;
+  }
+
+  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.composer-text) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
+    display: contents;
+  }
+
+  :root[data-short-viewport]
+    .dock
+    .astryx-chat-composer
+    > :has(.composer-text)
+    > :has(.astryx-chat-send-button)
+    > :first-child {
+    order: -1;
+  }
 }
 
 /*

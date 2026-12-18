@@ -1345,11 +1345,18 @@ describe('the surfaces and the one column', () => {
   });
 
   describe('the depth: outlined, hairlines and no shadows', () => {
-    it('casts no shadow under the composer, a card, the bubbles or a code block', () => {
-      // The composer's box says none, on home too: Astryx rings the box on focus with a box-shadow of its own.
+    it('casts no shadow under a card, the bubbles or a code block, and only its own soft one under the composer', () => {
+      // The composer's box says none at rest, on home too: Astryx rings the box on focus with a box-shadow of its own.
+      // A conversation's composer floats over the transcript, and that one box casts the composer's own soft shadow,
+      // a token, the author's one exception to the outlined depth.
       const box = '.astryx-chat-composer > :has(.composer-text)';
       expect(declaredAtTop(box, 'box-shadow')).toBe('none');
       expect(declared(`.home ${box}`, 'box-shadow')).toBeUndefined();
+      expect(declaredAtTop(`.dock ${box}`, 'box-shadow')).toBe('var(--quail-composer-shadow)');
+      const casting = rulesOf(CSS)
+        .filter((r) => decls(r.body).some(([p, v]) => p === 'box-shadow' && v === 'var(--quail-composer-shadow)'))
+        .flatMap((r) => r.selectors);
+      expect(casting).toEqual([`.dock ${box}`]);
       // At rest: a ring that marks a state (the bubble being edited) is not a shadow.
       for (const selector of [
         '.suggestion-chips .astryx-button',
@@ -1402,6 +1409,125 @@ describe('the surfaces and the one column', () => {
     expect(lengthPx(width)).toBe(column + 2 * lengthPx(declared(parts, 'padding-inline') ?? ''));
     // Astryx pads the dock's own box 12px a side: that padding is taken off, so the composer is no narrower.
     expect(lengthPx(declared('.conversation > .astryx-chat-layout > * > :has(.dock)', 'padding-inline') ?? '')).toBe(0);
+  });
+
+  describe('the floating composer', () => {
+    /** A conversation's composer box: home's has nothing scrolling under it, and stays on the opaque surface. */
+    const box = '.dock .astryx-chat-composer > :has(.composer-text)';
+    /** The glass's share of the surface, as astryx.css mixes it. */
+    const share = () => {
+      const m = /^color-mix\(in srgb, var\(--quail-composer-fill\) (\d+)%, transparent\)$/.exec(
+        themeValue('quail-composer-glass') ?? '',
+      );
+      if (!m) throw new Error(`--quail-composer-glass is not the surface mixed with transparent`);
+      return Number(m[1]);
+    };
+    /**
+     * What can scroll under the box, wide enough to fill the field after a 16px blur: the page and quail's tinted
+     * turn on it, cards, code, the chips' and the owner's fill, the selected fill, and the plum accent, solid and as
+     * its tint. Thin marks (a link, a hairline) blur into the ground they sit on.
+     */
+    const under = (theme: Theme): Record<string, string> => {
+      const page = token('color-background-body')[theme];
+      return {
+        page,
+        turn: paint('color-mix(in srgb, var(--color-text-primary) 4.5%, transparent)', theme, page),
+        surface: token('color-background-surface')[theme],
+        code: token('quail-code-fill')[theme],
+        fill: token('color-background-muted')[theme],
+        bubble: token('quail-bubble-user')[theme],
+        selected: token('color-overlay-pressed')[theme],
+        accent: token('color-accent')[theme],
+        'accent tint': paint('var(--color-accent-muted)', theme, page),
+      };
+    };
+    /** The words in the field: what is typed, and the placeholder and key hints in the muted colour. */
+    const words = (theme: Theme) => ({
+      typed: paint(declared('.composer-text', 'color') ?? '', theme, '#000000'),
+      placeholder: paint(declared('.composer-text::placeholder', 'color') ?? '', theme, '#000000'),
+    });
+    /** The least contrast of the field's words on the glass at `percent` over everything that can be under it. */
+    const least = (theme: Theme, percent: number) =>
+      Math.min(
+        ...Object.values(under(theme)).flatMap((ground) => {
+          const glass = paint(`color-mix(in srgb, var(--quail-composer-fill) ${percent}%, transparent)`, theme, ground);
+          return Object.values(words(theme)).map((colour) => contrast(colour, glass));
+        }),
+      );
+
+    it('stands on glass: the surface, translucent, over a 16px blur of the transcript, with a soft shadow', () => {
+      expect(declaredAtTop(box, 'background-color')).toBe('var(--quail-composer-glass)');
+      expect(declaredAtTop(box, 'backdrop-filter')).toBe('blur(var(--quail-composer-blur))');
+      expect(lengthPx('var(--quail-composer-blur)')).toBe(16);
+      expect(share()).toBeLessThan(100);
+      // The shadow is one soft shadow, cast down, in a translucent colour of each theme's.
+      const [x, y, blur, spread, colour] = (tokenValue('quail-composer-shadow') ?? '').split(' ');
+      expect(lengthPx(x)).toBe(0);
+      expect(lengthPx(y)).toBeGreaterThan(0);
+      expect(lengthPx(blur)).toBeGreaterThanOrEqual(16);
+      expect(lengthPx(spread)).toBeLessThan(0);
+      expect(colour).toBe('var(--quail-composer-shadow-colour)');
+      for (const half of Object.values(lightDark(tokenValue('quail-composer-shadow-colour') ?? ''))) {
+        expect(half).toMatch(/^rgb\(\d+ \d+ \d+ \/ \d+%\)$/);
+      }
+    });
+
+    it.each(THEMES)(
+      'keeps the words in the field at 4.5:1 over anything wide that scrolls under it, in %s',
+      (theme) => {
+        for (const [name, ground] of Object.entries(under(theme))) {
+          const glass = paint('var(--quail-composer-glass)', theme, ground);
+          for (const [what, colour] of Object.entries(words(theme))) {
+            expect(contrast(colour, glass), `${what} over ${name}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      },
+    );
+
+    it("is the author's 62% of the surface, raised only as far as the muted words in the field need", () => {
+      // At 62% the placeholder fell to 3.3:1 over the plum accent in the light theme and 2.8:1 in the dark.
+      expect(share()).toBeGreaterThanOrEqual(62);
+      if (share() > 62) {
+        expect(Math.min(...THEMES.map((theme) => least(theme, share() - 1)))).toBeLessThan(4.5);
+      }
+    });
+
+    it("folds its status row away while a phone's keyboard is up, so a docked approval keeps its buttons in view", () => {
+      // At 390×420 the composer with its footer and switches was about 200px, which cut off a docked card's Allow
+      // once; at 390×360 none of the dock showed. trackViewport marks the page short; under a finger the status row
+      // (mode, model, thinking, auto and plan) goes while it is, and the footer's plus, meter and Send join the
+      // message on its one row: the plus before it, the rest after.
+      const short = ':root[data-short-viewport] .dock .astryx-chat-composer';
+      const body = `${short} > :has(.composer-text)`;
+      const footer = `${body} > :has(.astryx-chat-send-button)`;
+      const folded = (selector: string) =>
+        Object.fromEntries(
+          rulesOf(CSS)
+            .filter((r) => r.at.join(' ') === '@media (pointer: coarse)' && r.selectors.includes(selector))
+            .flatMap((r) => decls(r.body)),
+        );
+      expect(folded(':root[data-short-viewport] .dock .status')).toMatchObject({ display: 'none' });
+      expect(folded(body)).toMatchObject({ 'flex-direction': 'row', 'align-items': 'flex-end' });
+      expect(folded(`${body} > :has(.composer-text)`)).toMatchObject({ flex: '1', 'min-width': '0' });
+      // The footer's two groups take their places in the row: the plus's first, Send's last.
+      expect(folded(footer)).toMatchObject({ display: 'contents' });
+      expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
+    });
+
+    it('falls back to the opaque surface under Reduce Transparency and where backdrop-filter is unsupported', () => {
+      const fallbacks = ['@media (prefers-reduced-transparency: reduce)', '@supports not (backdrop-filter: blur(1px))'];
+      for (const at of fallbacks) {
+        const rule = rulesOf(CSS).find((r) => r.at.length === 1 && r.at[0] === at && r.selectors.includes(box));
+        expect(rule, at).toBeDefined();
+        expect(Object.fromEntries(decls(rule?.body ?? '')), at).toMatchObject({
+          'background-color': 'var(--quail-composer-fill)',
+          'backdrop-filter': 'none',
+        });
+        // After the glass, so it wins.
+        const glass = rulesOf(CSS).find((r) => r.at.length === 0 && r.selectors.includes(box));
+        expect(rule?.offset ?? 0, at).toBeGreaterThan(glass?.offset ?? Number.POSITIVE_INFINITY);
+      }
+    });
   });
 });
 
