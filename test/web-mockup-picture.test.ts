@@ -202,7 +202,13 @@ describe('the shell answers outline and picture', () => {
   function shell(draw: Parameters<typeof startShell>[1], fill: (d: FakeDocument) => void) {
     const win = new FakeWindow();
     const sent: unknown[] = [];
-    const parent = { postMessage: (m: unknown) => sent.push(m) };
+    const waiting: { match: (m: unknown) => boolean; resolve: () => void }[] = [];
+    const parent = {
+      postMessage: (m: unknown) => {
+        sent.push(m);
+        for (const w of waiting.filter((w) => w.match(m))) w.resolve();
+      },
+    };
     Object.assign(win, {
       parent,
       DOMParser: class {
@@ -219,7 +225,18 @@ describe('the shell answers outline and picture', () => {
     startShell(win as unknown as Window & typeof globalThis, draw);
     const from = (data: unknown) =>
       win.dispatchEvent(Object.assign(new FakeEvent('message'), { source: parent, data, isTrusted: true }));
-    return { sent, from, doc: win.document };
+    /**
+     * Resolves once the shell has posted a message with these fields, at once if it has. Its answers come after
+     * animation frames and a draw, so a test waits for the message, not for a time a loaded machine can overrun.
+     */
+    const posted = (fields: Record<string, unknown>) =>
+      new Promise<void>((resolve) => {
+        const match = (m: unknown) =>
+          Object.entries(fields).every(([k, v]) => (m as Record<string, unknown> | null)?.[k] === v);
+        if (sent.some(match)) resolve();
+        else waiting.push({ match, resolve });
+      });
+    return { sent, from, posted, doc: win.document };
   }
 
   const button = (d: FakeDocument, text: string): FakeNode => {
@@ -234,17 +251,18 @@ describe('the shell answers outline and picture', () => {
       draws.push([width, height, maxChars]);
       return { png: 'iVBORw0KGgo=', width: 200, height: 100 };
     };
-    const { sent, from } = shell(draw, (d) => d.body.appendChild(button(d, 'Sign in')));
+    const { sent, from, posted } = shell(draw, (d) => d.body.appendChild(button(d, 'Sign in')));
     from({ type: 'outline', id: 'early' });
     from({ type: 'picture', id: 'early', maxSide: 1024, maxHeight: 2000, maxChars: 700_000 });
-    await settle();
-    await settle();
     expect(sent).toEqual([{ type: 'ready' }]);
 
     from({ type: 'show', html: '<button>Sign in</button>', width: 390 });
     from({ type: 'outline', id: 'p1' });
     from({ type: 'picture', id: 'p1', maxSide: 1024, maxHeight: 2000, maxChars: 500_000 });
-    await new Promise((r) => setTimeout(r, 20));
+    await posted({ type: 'outline', id: 'p1' });
+    await posted({ type: 'picture', id: 'p1' });
+    // Answers to the early asks would have come first, on the same frames: there were none.
+    expect(sent.filter((m) => (m as { id?: unknown }).id === 'early')).toEqual([]);
     expect(sent).toContainEqual({ type: 'outline', id: 'p1', text: 'Page 390 × 0 px\nbutton "Sign in"' });
     expect(sent).toContainEqual({ type: 'picture', id: 'p1', png: 'iVBORw0KGgo=', width: 200, height: 100 });
     expect(draws).toEqual([[390, 0, 500_000]]);
@@ -256,29 +274,30 @@ describe('the shell answers outline and picture', () => {
       draws.push(height);
       return { error: REFUSED };
     };
-    const { sent, from, doc } = shell(draw, () => {});
+    const { sent, from, posted, doc } = shell(draw, () => {});
     const root = doc.documentElement as unknown as { scrollHeight: number };
     Object.defineProperty(root, 'scrollHeight', { value: 300, writable: true, configurable: true });
     from({ type: 'show', html: '', width: 390 });
-    await new Promise((r) => setTimeout(r, 20));
+    await posted({ type: 'shown' });
     expect(sent).toContainEqual({ type: 'shown', height: 300 });
     // The pane gives the frame 300 px; Chromium has been seen to lay its viewport out at twice that.
     root.scrollHeight = 600;
     from({ type: 'outline', id: 'p1' });
     from({ type: 'picture', id: 'p1', maxSide: 1024, maxHeight: 2000, maxChars: 700_000 });
-    await new Promise((r) => setTimeout(r, 20));
+    await posted({ type: 'outline', id: 'p1' });
+    await posted({ type: 'picture', id: 'p1' });
     expect(sent).toContainEqual({ type: 'outline', id: 'p1', text: 'Page 390 × 300 px' });
     expect(draws).toEqual([300]);
   });
 
   it("a draw that fails is answered with the shell's error", async () => {
-    const { sent, from } = shell(
+    const { sent, from, posted } = shell(
       async () => ({ error: REFUSED }),
       () => {},
     );
     from({ type: 'show', html: '', width: 1280 });
     from({ type: 'picture', id: 'p1', maxSide: 1024, maxHeight: 2000, maxChars: 700_000 });
-    await new Promise((r) => setTimeout(r, 20));
+    await posted({ type: 'picture', id: 'p1' });
     expect(sent).toContainEqual({ type: 'picture', id: 'p1', error: REFUSED });
   });
 });

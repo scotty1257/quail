@@ -389,7 +389,13 @@ describe('the shell', () => {
   ) {
     const win = new FakeWindow();
     const sent: unknown[] = [];
-    const parent = { postMessage: (m: unknown, origin: string) => sent.push({ m, origin }) };
+    const waiting: { match: (m: unknown) => boolean; resolve: () => void }[] = [];
+    const parent = {
+      postMessage: (m: unknown, origin: string) => {
+        sent.push({ m, origin });
+        for (const w of waiting.filter((w) => w.match(m))) w.resolve();
+      },
+    };
     const observers: { callback: (records: Added) => void; target?: unknown; options?: unknown }[] = [];
     Object.assign(win, {
       parent,
@@ -411,8 +417,17 @@ describe('the shell', () => {
     startShell(win as unknown as Window & typeof globalThis);
     const from = (source: unknown, data: unknown, isTrusted = true) =>
       win.dispatchEvent(Object.assign(new FakeEvent('message'), { source, data, isTrusted }));
-    const settle = () => new Promise((r) => setTimeout(r, 20));
-    return { win, doc: win.document, sent, parent, from, settle, observers };
+    /**
+     * Resolves once the shell has posted a message of this type, at once if it has. The shell posts `shown` after two
+     * animation frames, so a test waits for the message itself rather than for a time that a loaded machine overruns.
+     */
+    const posted = (type: string) =>
+      new Promise<void>((resolve) => {
+        const match = (m: unknown) => (m as { type?: unknown } | null)?.type === type;
+        if (sent.some((s) => match((s as { m: unknown }).m))) resolve();
+        else waiting.push({ match, resolve });
+      });
+    return { win, doc: win.document, sent, parent, from, posted, observers };
   }
 
   it('takes away the WebRTC constructors before any mockup runs, for good', () => {
@@ -505,11 +520,11 @@ describe('the shell', () => {
 
   it('shows the first show from its parent, sets the width, and posts shown; later shows are ignored', async () => {
     const parsed = parsedDoc((d) => d.body.appendChild(h(d, 'p', {}, 'first')));
-    const { doc, sent, parent, from, settle } = frameWindow(parsed);
+    const { doc, sent, parent, from, posted } = frameWindow(parsed);
     from(parent, { type: 'show', html: '<p>first</p>', width: 390 });
     expect(doc.body.textContent).toBe('first');
     expect(doc.documentElement.style.width).toBe('390px');
-    await settle();
+    await posted('shown');
     expect(sent.at(-1)).toEqual({ m: { type: 'shown', height: 0 }, origin: '*' });
     parsed.body.replaceChildren(h(parsed, 'p', {}, 'second'));
     from(parent, { type: 'show', html: '<p>second</p>', width: 390 });
