@@ -167,3 +167,76 @@ describe('classifyCommand without a folder', () => {
     expect(classifyCommand('cat README.md').safe).toBe(true);
   });
 });
+
+// Tool pictures (generate_image, MCP images) are saved in .quail/images so the model can use them in later steps, so
+// a command that only reads one runs unasked. Everything else under .quail still asks.
+describe('run_command: reading a tool picture in .quail/images', () => {
+  const pictures = join(project, '.quail', 'images');
+  beforeAll(() => {
+    mkdirSync(pictures, { recursive: true });
+    writeFileSync(join(pictures, 'a.png'), 'png');
+    writeFileSync(join(project, '.quail', 'settings.toml'), '');
+    symlinkSync('../settings.toml', join(pictures, 'link.png')); // a picture name that leads to the settings
+    mkdirSync(join(project, 'assets'), { recursive: true });
+  });
+
+  it.each([
+    'cp .quail/images/a.png assets/',
+    'cp .quail/images/a.png assets/logo.png',
+    'cp -p ./.quail/images/a.png assets/',
+    'cp -R .quail/images assets/',
+    'open .quail/images/a.png',
+    'open -a Preview .quail/images/a.png',
+    'ls .quail/images',
+    'file .quail/images/a.png',
+    'cd assets && cp ../.quail/images/a.png .',
+  ])('%j runs unasked', (command) => {
+    expect(reason(command)).toBeUndefined();
+  });
+
+  it.each([
+    'cp assets/a.png .quail/images/',
+    'cp assets/a.png .quail/images/a.png',
+    'cp .quail/images/a.png .quail/images/b.png',
+    'cp .quail/images/a.png .quail/settings.toml',
+    'cp -l .quail/images/a.png assets/',
+    'cp -t assets .quail/images/a.png',
+    'rm .quail/images/a.png',
+    'mv .quail/images/a.png assets/',
+    'echo x > .quail/images/a.png',
+    'cat assets/x > .quail/images/a.png',
+    'cat .quail/settings.toml > x',
+    'cp .quail/settings.toml assets/',
+    'cp .quail/images/../settings.toml assets/',
+    'cp .quail/images/link.png assets/',
+    'cp .quail/images/missing.png assets/',
+    'open --stdout .quail/images/a.png -a Preview',
+    'timeout 5 cp .quail/images/a.png assets/',
+    'cp .quail/images/a.png assets/; rm .quail/images/a.png',
+    'cp .quail/images/a.png assets/ && xargs rm <<EOF\n.quail/images/a.png\nEOF',
+    'cp ".quail/images/a.png" assets/',
+    // A read-only command can print the name for another to act on, and a code string can hide the same word.
+    'echo .quail/images/a.png | xargs rm',
+    'ls .quail/images/a.png | xargs -I{} mv {} /tmp/',
+    "find .quail/images -name '*.png' | xargs rm",
+    'ls .quail/images > list.txt; xargs rm < list.txt',
+    'cp .quail/images/a.png assets/ && python3 -c \'import os; os.remove(" .quail/images/a.png ")\'',
+    'cp .quail/images/a.png assets/ && awk \'BEGIN{system("rm  .quail/images/a.png ")}\'',
+    "sh -c 'cp .quail/images/a.png assets/'",
+  ])('%j still asks', (command) => {
+    expect(reason(command)).toBeTruthy();
+  });
+
+  it('a symlinked .quail/images is not a picture folder', () => {
+    const other = join(root, 'elsewhere');
+    mkdirSync(join(other, '.quail'), { recursive: true });
+    mkdirSync(join(other, 'real-images'));
+    writeFileSync(join(other, 'real-images', 'a.png'), 'png');
+    symlinkSync(join(other, 'real-images'), join(other, '.quail', 'images'));
+    expect(classifyCommand('cp .quail/images/a.png out.png', other).danger).toBeTruthy();
+  });
+
+  it('without a folder, a line that names .quail still asks', () => {
+    expect(classifyCommand('cp .quail/images/a.png assets/').danger).toBeTruthy();
+  });
+});

@@ -481,7 +481,9 @@ OpenRouter image model and saves the result in the project.
 - **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder
   (`.jpg`, `.webp` or `.gif` when that is what its bytes are), and the model is told the path, so it can use the file
   in later steps. In a chat in your home folder that is `~/.quail/images/`. A `.quail` or `.quail/images` that is a
-  symlink is refused: the picture isn't saved, and the result says why.
+  symlink is refused: the picture isn't saved, and the result says why. A command that only reads a picture there
+  (`cp .quail/images/<name>.png assets/logo.png`, `open .quail/images/<name>.png`) runs without asking in auto mode;
+  a command that writes, moves or deletes anything under `.quail`, pictures included, still asks.
 - **Where you see them.** In the terminal, a link under the tool opens the file. In quail web and the Quail app, a
   thumbnail under the tool opens the image viewer. A reopened conversation still shows them, and a picture whose
   file has since been deleted shows "Image not found".

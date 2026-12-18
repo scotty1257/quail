@@ -10,6 +10,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
   couldBeEnvFileName,
+  isToolPicturePath,
   RUNS_LATER_NAMES,
   readTaintReason,
   runsLaterReason,
@@ -943,23 +944,103 @@ function patternWords(argv: string[]): Set<number> {
 }
 
 /**
- * The text the runs-later markers are looked for in. A line the reader sees in full, where every program only reads
- * and only pipes join them, gets its words with the patterns taken out (`find . -not -path './.git/*'`,
- * `grep -v '.git/'` exclude .git, they don't touch it). Any other line is searched as written.
+ * The text the runs-later markers are looked for in, without the tool pictures the line only reads (pictureReads). A
+ * line the reader sees in full, where every program only reads and only pipes join them, gets its words with the
+ * patterns taken out (`find . -not -path './.git/*'`, `grep -v '.git/'` exclude .git, they don't touch it). Any
+ * other line is searched as written, less the words that are exactly such a picture.
  */
-function runsLaterText(line: ShellLine, cmd: string): string {
+function runsLaterText(line: ShellLine, cmd: string, pictures: Set<string>): string {
   const readable =
     !line.opaqueOther &&
     line.statements.length > 0 &&
     line.connectors.every((c) => c === '|') &&
     line.statements.every((s) => isReadOnly(s.argv));
-  if (!readable) return cmd;
+  if (!readable)
+    return pictures.size
+      ? cmd
+          .split(/\s+/)
+          .filter((word) => !pictures.has(word))
+          .join(' ')
+      : cmd;
   return line.commands
     .flatMap((c) => {
       const patterns = patternWords(c.argv);
-      return c.argv.filter((_, i) => !patterns.has(i));
+      return c.argv.filter((word, i) => !patterns.has(i) && !pictures.has(word));
     })
     .join('\n');
+}
+
+/** cp options that only change how a copy is made, the same on macOS and GNU: none links, targets or backs up. */
+const CP_COPY_FLAGS = /^-[aRrpPLHfinvcXx]+$/;
+
+/** The words a plain `cp` copies from: every operand but the last. Any other option leaves none (fails closed). */
+function cpSources(argv: string[]): number[] {
+  const operands: number[] = [];
+  let dashes = false;
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i];
+    if (!dashes && word === '--') dashes = true;
+    else if (!dashes && word.startsWith('-')) {
+      if (!CP_COPY_FLAGS.test(word)) return [];
+    } else operands.push(i);
+  }
+  return operands.slice(0, -1);
+}
+
+/** macOS `open` options that only choose how a file is shown. `--stdout` and the like write a file, so they don't. */
+const OPEN_FLAGS = new Set(['-R', '-g', '-W', '-n', '-F']);
+
+/** The files a plain macOS `open` shows. `-a APP` and `-b ID` name the app; any other option leaves none. */
+function openFiles(argv: string[]): number[] {
+  const files: number[] = [];
+  for (let i = 1; i < argv.length; i++) {
+    const word = argv[i];
+    if (word === '-a' || word === '-b') i++;
+    else if (word.startsWith('-')) {
+      if (!OPEN_FLAGS.has(word)) return [];
+    } else files.push(i);
+  }
+  return files;
+}
+
+/** Whether word `i` of a command is only read by it: any word of a READ_ONLY command, a cp source, a file open shows. */
+function onlyReads(argv: string[], i: number): boolean {
+  if (i === 0) return false;
+  if (isReadOnly(argv)) return true;
+  if (argv[0] === 'cp') return cpSources(argv).includes(i);
+  if (argv[0] === 'open') return openFiles(argv).includes(i);
+  return false;
+}
+
+/**
+ * The words of a line that name a tool picture (isToolPicturePath) and are only read wherever they appear, so the
+ * `.quail` they mention needs no human: `cp .quail/images/x.png assets/`, `open .quail/images/x.png`. Fails closed:
+ * - the line must be one statement the reader sees in full, with nothing fed into it (no pipe, `<` or here-doc), so
+ *   no other command can act on a name a read-only one prints (`echo .quail/images/x.png | xargs rm`);
+ * - a word that any command form could write, move or delete (a wrapper's argument included), or that a redirection
+ *   writes, is left out;
+ * - the word must appear in the raw line no more often than in the statement's words, so a copy hidden in a code
+ *   string (`python3 -c '… " .quail/images/x.png " …'`) keeps its `.quail` for the text backstop.
+ */
+function pictureReads(line: ShellLine, cmd: string, cwd: string, root: string): Set<string> {
+  const reads = new Set<string>();
+  if (line.opaqueOther || line.feedsInput || line.statements.length !== 1) return reads;
+  const picture = (word: string) =>
+    word.toLowerCase().includes('.quail') &&
+    PLAIN_OPERAND.test(word) &&
+    isToolPicturePath(physicalPath(cwd, word), root);
+  const written = new Set(line.redirects.filter(writesTo).map((r) => r.target));
+  for (const { argv } of line.commands)
+    argv.forEach((word, i) => {
+      if (!picture(word)) return;
+      if (onlyReads(argv, i)) reads.add(word);
+      else written.add(word);
+    });
+  const { argv } = line.statements[0];
+  const tokens = cmd.split(/\s+/);
+  const count = (words: string[], word: string) => words.filter((w) => w === word).length;
+  for (const word of reads) if (written.has(word) || count(tokens, word) > count(argv, word)) reads.delete(word);
+  return reads;
 }
 
 /** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
@@ -968,6 +1049,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
   // Only the RM_FORCED pattern is skipped, and only when every rm in the line deletes a scratch file in a temp folder
   // or a project file the checkpoints can restore.
   const rmExplained = cwd !== undefined && root !== undefined && explainedDelete(line, cwd, root, o.deleteRecoverable);
+  const pictures = cwd !== undefined && root !== undefined ? pictureReads(line, cmd, cwd, root) : new Set<string>();
   const texts = dangerTexts(line);
   const danger =
     DANGEROUS.find(
@@ -976,9 +1058,9 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     argvDanger(line, cwd) ??
     unresolvedDanger(line) ??
     killProbeDanger(cmd, line) ??
-    (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
+    (cwd === undefined ? undefined : commandPathReason(line, cwd, root, pictures)) ??
     secretTextReason(cmd) ??
-    runsLaterTextReason(runsLaterText(line, cmd)) ??
+    runsLaterTextReason(runsLaterText(line, cmd, pictures)) ??
     (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
     (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
       ? 'changes folder, so quail cannot follow the paths after it (cd into the project is fine)'
@@ -1120,9 +1202,10 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
  * counts for secrets, nested and unwrapped ones included. For writes it is every redirection's file, and every
  * word of a command that isn't read-only, since quail can't know which of its arguments it writes. The lists and
  * the path rules are the file tools' own, from sensitive.ts. Words resolve against `cwd`; the project they are
- * judged against (a `.env` outside it, a hook inside it) is `root`, which differs after a leading `cd`.
+ * judged against (a `.env` outside it, a hook inside it) is `root`, which differs after a leading `cd`. The words in
+ * `pictures` are tool pictures the line only reads (pictureReads), so they are never taken for writes.
  */
-function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | undefined {
+function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = new Set<string>()): string | undefined {
   const secret = commandSecretReason(line, cwd, root);
   if (secret) return secret;
   const projectFiles = [...new Set([cwd, root])].flatMap((dir) =>
@@ -1130,6 +1213,7 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | u
   );
 
   const writeReason = (word: string) => {
+    if (pictures.has(word)) return;
     for (const { path, partial } of wordPaths(word, cwd)) {
       const reason = partial
         ? couldBe(path, projectFiles) && `may write a file that runs later (${word})`

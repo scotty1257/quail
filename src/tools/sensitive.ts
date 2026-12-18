@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
 import { realRoot, realTarget, within } from '../pathutil';
+import { TOOL_IMAGE_DIR } from './toolimages';
 
 /**
  * The one list of paths that need a human however they are reached, shared by the file tools (fs.ts, edit.ts) and
@@ -265,6 +266,31 @@ export function runsLaterReason(rel: string): string | undefined {
     return `changes a launch agent (${shown}), a program macOS starts at login or on a schedule`;
   if (parts.at(-1) === '.gitconfig' || has('.config', 'git'))
     return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
+}
+
+/** The names a tool picture has (toolimages.ts saves png, jpg, webp and gif). */
+const PICTURE_NAME = /\.(png|jpe?g|webp|gif)$/i;
+
+/**
+ * Whether `abs` is the tool-picture folder of the project at `root`, or a picture directly in it: the one place
+ * under `.quail` a shell command may read without asking, since generate_image and MCP tools save pictures there for
+ * the model to use in later steps. Decided on real paths, like the engine's image.read: the folder must really be
+ * `<real root>/.quail/images` (a symlinked `.quail` or `images` doesn't count), and a picture must be a regular file
+ * there with a picture's name, so a name that links to `.quail/settings.toml` doesn't count either. A path that
+ * doesn't exist or can't be read is not one (fails closed).
+ */
+export function isToolPicturePath(abs: string, root: string): boolean {
+  const folder = join(realRoot(root), TOOL_IMAGE_DIR);
+  if (realTarget(join(root, TOOL_IMAGE_DIR)) !== folder) return false;
+  const real = realTarget(abs);
+  if (real === undefined) return false;
+  try {
+    const info = lstatSync(real);
+    if (real === folder) return info.isDirectory();
+    return dirname(real) === folder && info.isFile() && PICTURE_NAME.test(basename(real));
+  } catch {
+    return false;
+  }
 }
 
 /** The names runsLaterReason looks for inside a project, for matching a path that is only partly known (`.gi*`). */
