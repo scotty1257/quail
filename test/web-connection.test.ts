@@ -716,6 +716,26 @@ describe('waiting for the first token', () => {
     }
   });
 
+  it('keeps the thinking levels a status frame lists, and drops a malformed list', () => {
+    const status = (seq: number, thinkLevels: unknown) =>
+      frame(seq, {
+        controller: {
+          kind: 'status.changed',
+          mode: 'chat',
+          auto: false,
+          planMode: false,
+          model: 'm',
+          think: false,
+          thinkLevels,
+        },
+      });
+    const kept = applyFrame(emptyConversation(), status(1, ['off', 'high']), 0);
+    expect(kept.status.thinkLevels).toEqual(['off', 'high']);
+    for (const bad of [['off', 'extreme'], 'high', [1], null]) {
+      expect(applyFrame(kept, status(2, bad), 0).status.thinkLevels, JSON.stringify(bad)).toBeUndefined();
+    }
+  });
+
   it('ends with the turn, whatever was pending (an interrupt before the first token)', () => {
     let s = applyFrame(
       emptyConversation(),

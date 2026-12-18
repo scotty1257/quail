@@ -15,12 +15,17 @@ export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }
 export type PromptRequest = Extract<Controller, { kind: 'prompt.requested' }>;
 
 /** The status line: what the terminal shows under the input. */
+/** A thinking level, as the protocol names it. The page may not import src/llm, so the type comes from the frame. */
+export type ThinkLevel = NonNullable<Extract<Controller, { kind: 'status.changed' }>['thinkLevels']>[number];
+
 export interface StatusLine {
   mode: Mode;
   model: string;
   auto: boolean;
   planMode: boolean;
   think?: boolean | 'low' | 'medium' | 'high';
+  /** The thinking levels the model takes, in scale order (1.9); a menu offers these and no others. */
+  thinkLevels?: ThinkLevel[];
   title?: string | null;
   /** A turn is running, or a command that holds the conversation (/compact). */
   busy: boolean;
@@ -233,7 +238,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
       // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
       const mode = isMode(c.mode) ? c.mode : s.status.mode;
       // The window belongs to the model the frame names: one it leaves out is unknown, not the last model's.
-      const { contextLimit: _limit, contextCompactAt: _compactAt, ...kept } = s.status;
+      // The same goes for the levels: a frame that lists none must not leave the last model's menu.
+      const { contextLimit: _limit, contextCompactAt: _compactAt, thinkLevels: _levels, ...kept } = s.status;
       return {
         ...s,
         status: {
@@ -243,6 +249,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
           planMode: c.planMode,
           model: c.model,
           think: c.think,
+          ...thinkLevelsFrom(c),
           ...(typeof c.title === 'string' ? { title: c.title } : {}),
           ...contextFrom(c),
           // A command that holds the conversation (/compact) says when it starts and ends; other frames leave it.
@@ -308,6 +315,14 @@ function contextFrom(
     return typeof v === 'number' && Number.isSafeInteger(v) && v >= least ? { [key]: v } : {};
   };
   return { ...whole('contextUsed', 0), ...whole('contextLimit', 1), ...whole('contextCompactAt', 1) };
+}
+
+const THINK_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high'];
+
+/** The levels a frame lists, or none when it lists anything but known levels: a menu never draws a level it can't name. */
+function thinkLevelsFrom(from: Record<string, unknown>): Pick<StatusLine, 'thinkLevels'> {
+  const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(from[key]) ? { [key]: from[key] as T } : {});
+  return pick<ThinkLevel[]>('thinkLevels', (v) => Array.isArray(v) && v.every((l) => THINK_LEVELS.includes(l)));
 }
 
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {

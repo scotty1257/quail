@@ -23,6 +23,7 @@ import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
+import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
 import { cancelCapture, captureNotice, flushCapture, liveSource, scheduleCapture } from '../memory/capture';
@@ -132,7 +133,7 @@ interface Live {
   told: ToldStatus;
 }
 
-type ToldStatus = ContextFigures & { model: string };
+type ToldStatus = ContextFigures & { model: string; think: Session['think']; thinkLevels: ThinkLevel[] };
 
 /**
  * A session's context figures. The window is `[context]` for the session's model, the number every budget and
@@ -150,10 +151,21 @@ export function contextFigures(
   return { contextUsed, contextLimit: limit, ...(compactAt === undefined ? {} : { contextCompactAt: compactAt }) };
 }
 
-const toldStatus = (session: Session): ToldStatus => ({ model: session.model, ...contextFigures(session) });
+/** The levels `session`'s model takes, as a fresh array: offeredLevels may share one, and frames and comparisons keep theirs. */
+const levelsOf = (session: Session): ThinkLevel[] => [...offeredLevels(session.config, session.model)];
+
+const toldStatus = (session: Session): ToldStatus => ({
+  model: session.model,
+  think: session.think,
+  thinkLevels: levelsOf(session),
+  ...contextFigures(session),
+});
 
 const sameStatus = (a: ToldStatus, b: ToldStatus): boolean =>
   a.model === b.model &&
+  a.think === b.think &&
+  a.thinkLevels.length === b.thinkLevels.length &&
+  a.thinkLevels.every((level, i) => level === b.thinkLevels[i]) &&
   a.contextUsed === b.contextUsed &&
   a.contextLimit === b.contextLimit &&
   a.contextCompactAt === b.contextCompactAt;
@@ -1223,6 +1235,7 @@ function statusFrame(session: Session, busy?: boolean): Extract<Controller, { ki
     planMode: session.planMode,
     model: session.model,
     think: session.think,
+    thinkLevels: levelsOf(session),
     ...optional({ title: session.title ?? undefined }),
     ...contextFigures(session),
     ...optional({ busy }),

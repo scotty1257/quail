@@ -238,6 +238,11 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     planMode: z.boolean(),
     model: z.string(),
     think: thinkSchema,
+    /**
+     * The thinking levels the conversation's model takes, 1.9, in scale order: a client draws its Thinking menu from
+     * this and offers nothing else. A client that gets none offers off and on.
+     */
+    thinkLevels: z.array(z.enum(['off', 'low', 'medium', 'high'])).optional(),
     /** The conversation's title, 1.6: sent when it has one, so a page shows a rename of the open conversation. */
     title: z.string().optional(),
     contextUsed: count.optional(),

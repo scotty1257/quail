@@ -15,6 +15,8 @@ import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
 import { stripContext } from '../src/interaction/strip';
+import { forgetThinkMarks, rememberAlwaysThinks } from '../src/llm/client';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { startMcp, stopMcp } from '../src/mcp';
 import * as store from '../src/store/db';
 import { addRecord } from '../src/store/memory';
@@ -1017,6 +1019,61 @@ describe('session host', () => {
       expect(reply.ok).toBe(false);
       if (!reply.ok) expect(reply.error.code).toBe('notFound');
     }
+  });
+});
+
+describe('which thinking levels the status line offers', () => {
+  const LLAMA = 'lvl/ornith';
+  const ROUTER = 'openrouter/qwen/qwen3-coder';
+  const statusHost = () =>
+    new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: [...OFFERED, LLAMA] }),
+    });
+
+  beforeEach(() => {
+    setProviders({ ...DEFAULT_PROVIDERS, lvl: { kind: 'llama-server', baseUrl: 'http://127.0.0.1:1/v1' } });
+    forgetThinkMarks();
+    host = statusHost();
+  });
+  afterEach(() => {
+    setProviders(DEFAULT_PROVIDERS);
+    forgetThinkMarks();
+  });
+
+  async function run(sessionId: string, line: string) {
+    const inv = request('command.invoke', { sessionId, line });
+    await host.handle(inv);
+    return replyFor(inv.requestId);
+  }
+
+  it('lists all four levels for a llama-server model and follows /think and /model', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    expect(await run(sessionId, `/model ${LLAMA}`)).toMatchObject({ ok: true });
+    expect(controllers('status.changed').at(-1)).toMatchObject({
+      model: LLAMA,
+      thinkLevels: ['off', 'low', 'medium', 'high'],
+    });
+    expect(await run(sessionId, '/think low')).toMatchObject({ ok: true });
+    expect(controllers('status.changed').at(-1)).toMatchObject({ think: 'low' });
+    expect(await run(sessionId, '/model small')).toMatchObject({ ok: true });
+    expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'small', thinkLevels: ['off', 'high'] });
+  });
+
+  it('sends status again when only the offered levels changed', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    expect(await run(sessionId, `/model ${ROUTER}`)).toMatchObject({ ok: true });
+    expect(controllers('status.changed').at(-1)?.thinkLevels).toEqual(['off', 'low', 'medium', 'high']);
+    const told = controllers('status.changed').length;
+    // The model refused Off: same model and context, so only the levels differ at the next check.
+    rememberAlwaysThinks(ROUTER);
+    expect(await run(sessionId, '/help')).toMatchObject({ ok: true });
+    const changes = controllers('status.changed');
+    expect(changes).toHaveLength(told + 1);
+    expect(changes.at(-1)?.thinkLevels).toEqual(['low', 'medium', 'high']);
+    expect(await run(sessionId, '/help')).toMatchObject({ ok: true });
+    expect(controllers('status.changed')).toHaveLength(told + 1);
   });
 });
 
