@@ -20,8 +20,19 @@ export class ImageNotFound extends Error {
 }
 
 /**
+ * The image may well exist but the read never got an answer: the connection dropped or is offline. Not "not found":
+ * the tile keeps loading and the read is tried again.
+ */
+export class ImageUnreachable extends Error {
+  constructor() {
+    super('The connection dropped');
+  }
+}
+
+/**
  * Reads one image through `image.read`, the engine's reply and then one binary message. Kept out of the component so
- * a test can call it. Any failure, not only a missing file, becomes ImageNotFound.
+ * a test can call it. A dropped connection (RequestError code 'offline') becomes ImageUnreachable; any other
+ * failure, not only a missing file, becomes ImageNotFound.
  */
 export async function readToolImage(
   connection: Pick<Connection, 'requestBinary'>,
@@ -31,7 +42,8 @@ export async function readToolImage(
   try {
     const { result, bytes } = await connection.requestBinary('image.read', { sessionId, path });
     return { bytes, mime: typeof result.mime === 'string' ? result.mime : 'image/png' };
-  } catch {
+  } catch (e) {
+    if ((e as { code?: unknown } | undefined)?.code === 'offline') throw new ImageUnreachable();
     throw new ImageNotFound();
   }
 }
