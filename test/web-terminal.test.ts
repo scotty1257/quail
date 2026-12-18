@@ -171,10 +171,21 @@ describe("the terminal pane's logic", () => {
   });
 
   it('stacks the 3D viewer above the terminal when both are open', () => {
-    expect(sidePanes({ viewer: false, diff: false, terminal: false })).toEqual([]);
-    expect(sidePanes({ viewer: true, diff: false, terminal: false })).toEqual(['viewer']);
-    expect(sidePanes({ viewer: false, diff: false, terminal: true })).toEqual(['terminal']);
-    expect(sidePanes({ viewer: true, diff: false, terminal: true })).toEqual(['viewer', 'terminal']);
+    const none = { viewer: false, mockups: false, diff: false, terminal: false };
+    expect(sidePanes(none)).toEqual([]);
+    expect(sidePanes({ ...none, viewer: true })).toEqual(['viewer']);
+    expect(sidePanes({ ...none, terminal: true })).toEqual(['terminal']);
+    expect(sidePanes({ ...none, viewer: true, terminal: true })).toEqual(['viewer', 'terminal']);
+  });
+
+  it('sidePanes stacks viewer, mockups, diff, terminal in that order', () => {
+    expect(sidePanes({ viewer: true, mockups: true, diff: true, terminal: true })).toEqual([
+      'viewer',
+      'mockups',
+      'diff',
+      'terminal',
+    ]);
+    expect(sidePanes({ viewer: false, mockups: true, diff: false, terminal: true })).toEqual(['mockups', 'terminal']);
   });
 
   it("reads output and the exit from the terminal's port, and nothing else", () => {
@@ -236,6 +247,19 @@ describe("the pane's meeting with its terminal's port", () => {
     r.onMessage(message('t1', fakePort(), { type: 'quail:port' }));
     r.onMessage({ ...message('t1', fakePort()), ports: [] });
     r.onMessage({ ...message('t1', fakePort()), data: { type: self.type, id: 7 } });
+    vi.advanceTimersByTime(1000);
+    expect(await asked).toBeUndefined();
+  });
+
+  it('the terminal rendezvous ignores a terminal-port message from a frame', async () => {
+    vi.useFakeTimers();
+    const r = portRendezvous(self);
+    const asked = r.portFor('t1', 1000);
+    // A mockup's script posts the preload's message to its parent: its source is the frame's window, its origin
+    // the sandbox's opaque one.
+    const frame = { postMessage: () => {} };
+    r.onMessage(message('t1', fakePort(), { source: frame, origin: 'null' }));
+    r.onMessage(message('t1', fakePort(), { source: frame }));
     vi.advanceTimersByTime(1000);
     expect(await asked).toBeUndefined();
   });

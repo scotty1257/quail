@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import {
+  LETTERS,
+  MAX_OUTLINE_CHARS,
+  MAX_PICTURE_CHARS,
+  MAX_POINTED_PATH,
+  MAX_POINTED_TEXT,
+  MAX_SET_NAME,
+  MAX_TAG,
+} from '../../mockup/limits';
 import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 import { VOICE_LIMITS } from './version';
 
@@ -114,6 +123,7 @@ export const methodSchemas = {
   ...dataMethodSchemas(),
   ...viewerMethodSchemas(),
   ...voiceMethodSchemas(),
+  ...mockupMethodSchemas(),
 } as const;
 
 /**
@@ -196,6 +206,51 @@ function viewerMethodSchemas() {
       target: piece.optional(),
       text: z.string().max(MAX_FLAG_TEXT).optional(),
       remove: z.boolean().optional(),
+    }),
+  };
+}
+
+/**
+ * The Mockups pane's methods (1.9, capability `mockups`, hub only). A client may call them only for a conversation it
+ * follows (the hub checks), and the engine checks every set and letter against the store before anything changes, so
+ * these schemas bound only the sizes. Each is the owner's own button in the pane: nothing a mockup's frame says can
+ * reach one without the owner pressing it, and a point's tag, text and path are words the mockup page reported.
+ */
+function mockupMethodSchemas() {
+  const set = z.string().min(1).max(MAX_SET_NAME);
+  const letter = z.enum(LETTERS);
+  return {
+    /** A version's page and width, for the pane to draw; answered with one reply (256 KiB at most fits a frame). */
+    'mockup.html': z.strictObject({ sessionId, set, letter }),
+    /** The answer to a mockup.picture.requested: the picture and the outline, or the pane's error. */
+    'mockup.picture': z.strictObject({
+      sessionId,
+      pictureId: z.string().min(1).max(64),
+      /** Base64 PNG; the engine checks it is one before the model sees it. */
+      png: z.string().max(MAX_PICTURE_CHARS).optional(),
+      outline: z.string().max(MAX_OUTLINE_CHARS),
+      error: z.string().max(300).optional(),
+    }),
+    /** The owner opened a version in the pane. */
+    'mockup.open': z.strictObject({ sessionId, set, letter }),
+    /** The owner pressed Use this. */
+    'mockup.pick': z.strictObject({ sessionId, set, letter }),
+    /** The owner pointed at an element, as the mockup page described it. */
+    'mockup.point': z.strictObject({
+      sessionId,
+      set,
+      letter,
+      tag: z.string().max(MAX_TAG),
+      text: z.string().max(MAX_POINTED_TEXT),
+      path: z.string().max(MAX_POINTED_PATH),
+    }),
+    /** The owner kept a version as a file at `path` in the session's folder; overwrite only after they confirmed. */
+    'mockup.keep': z.strictObject({
+      sessionId,
+      set,
+      letter,
+      path: z.string().min(1).max(500),
+      overwrite: z.boolean().optional(),
     }),
   };
 }

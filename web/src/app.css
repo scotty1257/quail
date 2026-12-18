@@ -779,7 +779,9 @@ button.shell-account:focus-visible {
  * The chat area's top row: the conversation's title and actions, in a row of their own so nothing scrolls under
  * them, above the conversation's column and as wide as the main area. Home has no such row.
  */
+/* Positioned, so Compare's overlay covers this column alone (.mockup-compare). */
 .chat-area {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -5858,6 +5860,152 @@ button.talk-speaking:focus-visible {
   font-family: var(--font-family-code);
 }
 
+/* == Mockups == */
+
+/*
+ * The pane: the sets in a row, the version switch with its scale and Compare, the version itself scaled to the pane's
+ * width (MockupFrame sets the frame's own size and the box's scaled one through CSSOM), and Use this with the Point
+ * switch under it. The version scrolls on its own when it is taller than the pane.
+ */
+.mockups-pane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--color-background-muted);
+}
+
+.mockups-bar,
+.mockups-controls,
+.mockups-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+}
+
+.mockups-actions {
+  justify-content: space-between;
+}
+
+.mockups-sets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mockups-scale {
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.mockups-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* The scaled version: the box takes the scaled size, and the frame inside it is drawn full size and shrunk. */
+.mockup-box {
+  position: relative;
+  overflow: hidden;
+}
+
+.mockup-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+}
+
+/* While Point is on, the version wears the accent at its edge, so the owner knows a click picks an element. */
+.mockup-pointing {
+  outline: var(--focus-outline-width) solid var(--color-accent);
+  outline-offset: calc(-1 * var(--focus-outline-width));
+}
+
+.mockup-note {
+  margin: 0;
+  padding: var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.mockup-error {
+  color: var(--color-text-error);
+}
+
+/*
+ * Compare: all of a set's versions over the transcript column, side by side at one scale (compareLayout), each with
+ * its letter and Use this. It covers the column edge to edge (.chat-area is its containing block) and scrolls on
+ * its own.
+ */
+.mockup-compare {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-2) var(--spacing-4);
+  background-color: var(--color-background-muted);
+}
+
+.mockup-compare-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding-block-end: var(--spacing-2);
+}
+
+.mockup-compare-title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mockup-compare-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-height: 0;
+  overflow: auto;
+}
+
+.mockup-compare-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-4);
+}
+
+.mockup-compare-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+}
+
+.mockup-compare-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.mockup-compare-letter {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
 /* == Changes == */
 
 /*
@@ -6049,6 +6197,7 @@ button.talk-speaking:focus-visible {
  * parts each pane from the one above it.
  */
 .conversation-side > .view3d,
+.conversation-side > .mockups-pane,
 .conversation-side > .diff-pane,
 .conversation-side > .terminal-pane {
   border: 0;
@@ -6058,17 +6207,21 @@ button.talk-speaking:focus-visible {
 }
 
 /* With another pane, the part keeps the larger share. */
-.conversation-side:has(> .diff-pane, > .terminal-pane) > .view3d {
+.conversation-side:has(> .mockups-pane, > .diff-pane, > .terminal-pane) > .view3d {
   flex-grow: 3;
 }
 
+.conversation-side > .view3d ~ .mockups-pane,
 .conversation-side > .view3d ~ .diff-pane,
 .conversation-side > .view3d ~ .terminal-pane {
   flex-grow: 2;
 }
 
+.conversation-side > .view3d + .mockups-pane,
 .conversation-side > .view3d + .diff-pane,
 .conversation-side > .view3d + .terminal-pane,
+.conversation-side > .mockups-pane + .diff-pane,
+.conversation-side > .mockups-pane + .terminal-pane,
 .conversation-side > .diff-pane + .terminal-pane {
   border-block-start: 1px solid var(--color-border);
 }

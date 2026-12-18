@@ -95,6 +95,8 @@ describe('portSocket senders', () => {
     ['another window', { source: {} }],
     ['no source', { source: null }],
     ['another origin', { origin: 'https://evil.example' }],
+    // A mockup's script posting the preload's message to its parent, from its sandboxed frame.
+    ['a mockup frame', { source: { postMessage: () => {} }, origin: 'null' }],
   ];
   for (const [name, from] of refusals) {
     it(`ignores a port and a close from ${name}`, () => {

@@ -33,6 +33,7 @@ import { briefingPrompt } from '../today';
 import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
+import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
@@ -225,6 +226,8 @@ export class SessionHost {
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
   private readonly viewer?: ViewerBridge;
+  /** The link between the conversation's mockups and the clients' Mockups panes; absent outside the hub. */
+  private readonly mockups?: MockupBridge;
   private readonly offeredModels: (config: Config, wanted: string[]) => Promise<OfferedModels>;
   private readonly modelCheckMs: number;
   /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
@@ -243,6 +246,13 @@ export class SessionHost {
           if (this.live) this.emitController(this.live, undefined, controller);
         },
         session: () => this.live?.session,
+        viewers,
+      });
+    if (viewers)
+      this.mockups = new MockupBridge({
+        emit: (controller) => {
+          if (this.live) this.emitController(this.live, undefined, controller);
+        },
         viewers,
       });
     this.offeredModels = o.offeredModels ?? offeredModels;
@@ -350,7 +360,19 @@ export class SessionHost {
       case 'viewer.select':
       case 'viewer.flag':
         return this.viewerRequest(frame);
+      case 'mockup.html':
+      case 'mockup.picture':
+      case 'mockup.open':
+      case 'mockup.pick':
+      case 'mockup.point':
+      case 'mockup.keep':
+        return this.mockupRequest(frame);
     }
+  }
+
+  private mockupRequest(frame: MockupRequest): Promise<Served> | Served {
+    if (!this.mockups) return failure('unavailable', 'Only the session hub (quail web) serves mockups.');
+    return this.mockups.handle(frame);
   }
 
   private viewerRequest(frame: ViewerRequest): Served {
@@ -432,7 +454,10 @@ export class SessionHost {
       notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
     };
     // The viewer is linked once the reply is out, which is when the hub starts sending this conversation's frames.
-    const linkViewer = () => this.viewer?.follow(session.viewer3d);
+    const linkViewer = () => {
+      this.viewer?.follow(session.viewer3d);
+      this.mockups?.follow(session.mockups);
+    };
     if (params.today)
       return ok<'session.open'>(reply, () => {
         linkViewer();
@@ -510,6 +535,8 @@ export class SessionHost {
       pendingDecisions: this.broker.pending(session.id),
       // 1.4: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
       ...(this.viewer ? { viewer: this.viewer.state() } : {}),
+      // 1.9: so a client that attaches late shows the Mockups pane without waiting for a change.
+      ...(this.mockups ? { mockups: this.mockups.state() } : {}),
     };
   }
 
@@ -668,6 +695,7 @@ export class SessionHost {
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
         this.viewer?.follow(next.viewer3d);
+        this.mockups?.follow(next.mockups);
         this.statusChanged(live);
       },
       resetTranscript: async (how = 'replay') => {
@@ -1068,6 +1096,7 @@ export class SessionHost {
   private forget(live: Live): void {
     if (this.live !== live) return;
     this.viewer?.close();
+    this.mockups?.close();
     this.live = undefined;
   }
 

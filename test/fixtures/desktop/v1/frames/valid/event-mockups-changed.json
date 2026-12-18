@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":17,"controller":{"kind":"mockups.changed","mockups":{"sets":[{"name":"login form","versions":[{"letter":"A","width":"desktop","changedAt":1797170700000},{"letter":"B","width":"phone","changedAt":1797170701000}],"pick":"B"}],"open":{"set":"login form","letter":"B"}}}}

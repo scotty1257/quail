@@ -26,10 +26,15 @@ export interface ObservedEvent {
 
 /**
  * Controller events that are state rather than history, so the replay buffer doesn't keep them. The attach snapshot
- * carries the current viewer scene; and a snapshot request replayed to a client that attaches later could be answered
- * long after the snapshot was over.
+ * carries the current viewer scene and mockups summary; and a snapshot or picture request replayed to a client that
+ * attaches later could be answered long after it was over.
  */
-const NOT_REPLAYED = new Set(['viewer.scene', 'viewer.snapshot.requested']);
+const NOT_REPLAYED = new Set([
+  'viewer.scene',
+  'viewer.snapshot.requested',
+  'mockups.changed',
+  'mockup.picture.requested',
+]);
 
 /** How long a conversation with no client attached and no turn running stays open before it is saved and closed. */
 export const IDLE_CLOSE_MS = 30 * 60_000;

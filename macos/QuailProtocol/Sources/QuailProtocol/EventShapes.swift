@@ -138,6 +138,13 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("viewer.snapshot.requested")), req("snapshotId", .string),
         req("numbers", ViewerShapes.numbers),
     ],
+    // 1.9: the conversation's mockups without their pages, and a request to draw one version off screen and answer
+    // with mockup.picture under that id.
+    "mockups.changed": [req("kind", .literal("mockups.changed")), req("mockups", MockupShapes.summary)],
+    "mockup.picture.requested": [
+        req("kind", .literal("mockup.picture.requested")), req("pictureId", .string), req("set", .string),
+        req("letter", MockupShapes.letter),
+    ],
 ]
 
 /// Whether an object is one of the fourteen engine events, with exactly the fields its type allows.
@@ -146,7 +153,7 @@ func isAgentEvent(_ object: [String: JSONValue]) -> Bool {
     return matchesObject(object, fields, strict: true)
 }
 
-/// Whether an object is one of the sixteen controller changes, with exactly the fields its kind allows.
+/// Whether an object is one of the controller changes, with exactly the fields its kind allows.
 func isControllerEvent(_ object: [String: JSONValue]) -> Bool {
     guard let kind = object["kind"]?.stringValue, let fields = controllerFields[kind] else { return false }
     return matchesObject(object, fields, strict: true)

@@ -43,6 +43,9 @@ describe('valid and invalid frame fixtures', () => {
       'event-client-effect-save-html.json',
       'event-client-effect.json',
       'event-command-output.json',
+      'event-mockup-picture-requested.json',
+      'event-mockups-changed-empty.json',
+      'event-mockups-changed.json',
       'event-notice-info.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
@@ -71,6 +74,13 @@ describe('valid and invalid frame fixtures', () => {
       'request-decision-answer.json',
       'request-files-complete.json',
       'request-memory-edit.json',
+      'request-mockup-html.json',
+      'request-mockup-keep.json',
+      'request-mockup-open.json',
+      'request-mockup-pick.json',
+      'request-mockup-picture-error.json',
+      'request-mockup-picture.json',
+      'request-mockup-point.json',
       'request-projects-clone.json',
       'request-prompt-answer.json',
       'request-session-attach-generation.json',
@@ -171,7 +181,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(51);
+    expect(Object.keys(methodSchemas)).toHaveLength(57);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -186,6 +196,12 @@ describe('request params are checked against their method', () => {
         'viewer.snapshot',
         'voice.transcribe.start',
         'voice.synthesize',
+        'mockup.html',
+        'mockup.picture',
+        'mockup.open',
+        'mockup.pick',
+        'mockup.point',
+        'mockup.keep',
       ]),
     );
   });
@@ -205,13 +221,36 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line('viewer.flag', { id: 1, remove: true })).ok).toBe(true);
     expect(decodeFrame(line('viewer.flag', { id: 1.5, remove: true })).ok).toBe(false);
   });
+
+  it('caps what a mockups pane may send: a set name, a letter A to C, a point and a keep path', () => {
+    const line = (method: string, params: Record<string, unknown>) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method, params: { sessionId: 's1', ...params } });
+    const at = { set: 'login form', letter: 'A' };
+    const point = { ...at, tag: 'button', text: 't'.repeat(60), path: 'p'.repeat(120) };
+    expect(decodeFrame(line('mockup.point', point)).ok).toBe(true);
+    expect(decodeFrame(line('mockup.point', { ...point, path: 'p'.repeat(121) })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.point', { ...point, tag: 't'.repeat(17) })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.open', { ...at, set: 's'.repeat(60) })).ok).toBe(true);
+    expect(decodeFrame(line('mockup.open', { ...at, set: 's'.repeat(61) })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.open', { ...at, set: '' })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.html', { ...at, letter: 'b' })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.keep', { ...at, path: '' })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.keep', { ...at, path: 'x'.repeat(501) })).ok).toBe(false);
+    const answer = { pictureId: 'p1', outline: '' };
+    expect(decodeFrame(line('mockup.picture', { ...answer, outline: 'o'.repeat(4000) })).ok).toBe(true);
+    expect(decodeFrame(line('mockup.picture', { ...answer, outline: 'o'.repeat(4001) })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.picture', { ...answer, pictureId: 'p'.repeat(65) })).ok).toBe(false);
+    expect(decodeFrame(line('mockup.picture', { ...answer, error: 'e'.repeat(301) })).ok).toBe(false);
+  });
 });
 
 describe('version', () => {
-  it('is 1.8 and offers viewer3d and voice from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 8 });
+  it('is 1.9 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 9 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
+    expect(CAPABILITIES).toContain('mockups');
+    expect(HELPER_CAPABILITIES).not.toContain('mockups');
     expect(HELPER_CAPABILITIES).not.toContain('viewer3d');
     expect(HELPER_CAPABILITIES).not.toContain('hub');
     expect(HELPER_CAPABILITIES).not.toContain('voice');

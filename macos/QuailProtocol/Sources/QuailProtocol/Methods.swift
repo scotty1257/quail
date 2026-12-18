@@ -93,5 +93,22 @@ enum Methods {
             sessionId, opt("id", .sequence), opt("target", ViewerShapes.piece),
             opt("text", .text(min: 0, max: ViewerShapes.maxFlagText)), opt("remove", .bool),
         ],
+        // 1.9, hub only: the Mockups pane. The engine checks every set and letter against the store before anything
+        // changes, so these bound only the sizes.
+        "mockup.html": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
+        "mockup.picture": [
+            sessionId, req("pictureId", .text(min: 1, max: 64)), opt("png", .text(min: 0, max: 700_000)),
+            req("outline", .text(min: 0, max: 4000)), opt("error", .text(min: 0, max: 300)),
+        ],
+        "mockup.open": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
+        "mockup.pick": [sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter)],
+        "mockup.point": [
+            sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter),
+            req("tag", .text(min: 0, max: 16)), req("text", .text(min: 0, max: 60)), req("path", .text(min: 0, max: 120)),
+        ],
+        "mockup.keep": [
+            sessionId, req("set", MockupShapes.setName), req("letter", MockupShapes.letter),
+            req("path", .text(min: 1, max: 500)), opt("overwrite", .bool),
+        ],
     ]
 }

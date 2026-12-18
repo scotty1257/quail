@@ -2,7 +2,7 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 8 } as const;
+export const PROTOCOL = { major: 1, minor: 9 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
@@ -15,15 +15,18 @@ export const MAX_FRAME_BYTES = 1_048_576;
  * (1.1) is the session hub's: many conversations, attach and replay, prompts. `viewer3d` (1.4) is the 3D viewer's
  * frames and the binary mesh message, which only the hub serves. `voice` (1.5) is speech in and out (the voice.*
  * methods); the hub offers it only when transcription and speech both work on its machine, so a client hides every
- * voice control when a ready frame leaves it out. The stdio helper offers none of the three.
+ * voice control when a ready frame leaves it out. `mockups` (1.9) is the Mockups pane's frames (mockups.changed and
+ * the mockup.* methods), which only the hub serves. The stdio helper offers none of these four.
  */
-export const CAPABILITIES = ['session', 'turn', 'decision', 'commands', 'hub', 'viewer3d', 'voice'] as const;
+export const CAPABILITIES = ['session', 'turn', 'decision', 'commands', 'hub', 'viewer3d', 'voice', 'mockups'] as const;
 
 /** One thing an engine can offer. */
 export type Capability = (typeof CAPABILITIES)[number];
 
 /** What the one-conversation stdio helper offers in its ready frame. */
-export const HELPER_CAPABILITIES = CAPABILITIES.filter((c) => c !== 'hub' && c !== 'viewer3d' && c !== 'voice');
+export const HELPER_CAPABILITIES = CAPABILITIES.filter(
+  (c) => c !== 'hub' && c !== 'viewer3d' && c !== 'voice' && c !== 'mockups',
+);
 
 /**
  * The voice methods' limits (1.5), shared by the engine's schemas and the browser client, which cuts what it sends to

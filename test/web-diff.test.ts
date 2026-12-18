@@ -138,9 +138,10 @@ describe('which conversations show their changes', () => {
   });
 
   it('stacks the changes under the viewer and above the terminal', () => {
-    expect(sidePanes({ viewer: true, diff: true, terminal: true })).toEqual(['viewer', 'diff', 'terminal']);
-    expect(sidePanes({ viewer: false, diff: true, terminal: false })).toEqual(['diff']);
-    expect(sidePanes({ viewer: false, diff: true, terminal: true })).toEqual(['diff', 'terminal']);
+    const none = { viewer: false, mockups: false, diff: false, terminal: false };
+    expect(sidePanes({ ...none, viewer: true, diff: true, terminal: true })).toEqual(['viewer', 'diff', 'terminal']);
+    expect(sidePanes({ ...none, diff: true })).toEqual(['diff']);
+    expect(sidePanes({ ...none, diff: true, terminal: true })).toEqual(['diff', 'terminal']);
   });
 });
 

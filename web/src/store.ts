@@ -3,6 +3,7 @@ import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../.
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
+import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Connection, EventFrame, MethodParams } from './connection';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
@@ -90,6 +91,11 @@ export interface ConversationState {
    * open and attach replies, which carry the current one.
    */
   viewer?: ViewerState;
+  /**
+   * The conversation's mockups as names, letters, widths and picks (never a page); undefined until the engine said.
+   * From mockups.changed, which is never replayed, and from the open and attach replies, which carry the current one.
+   */
+  mockups?: MockupSummary;
 }
 
 export function emptyConversation(status?: Partial<StatusLine>): ConversationState {
@@ -248,6 +254,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
       return { ...s, outputs: [...s.outputs, c.markdown] };
     case 'viewer.scene':
       return { ...s, viewer: { scene: c.scene, meshId: c.meshId } };
+    case 'mockups.changed':
+      return { ...s, mockups: c.mockups };
     default:
       return s;
   }
@@ -275,6 +283,17 @@ function viewerFrom(result: Record<string, unknown>): { viewer?: ViewerState } {
   const meshOk = v.meshId === null || typeof v.meshId === 'string';
   if (!sceneOk || !meshOk) return {};
   return { viewer: { scene: v.scene as Scene | null, meshId: v.meshId as string | null } };
+}
+
+/**
+ * A reply's `mockups` summary; nothing when missing or not that shape. The engine built it from its checked store, as
+ * it does for mockups.changed, so only its outline is checked here (no zod in the page, as for viewerFrom).
+ */
+function mockupsFrom(result: Record<string, unknown>): { mockups?: MockupSummary } {
+  const m = result.mockups as { sets?: unknown; open?: unknown } | undefined;
+  if (!m || typeof m !== 'object' || !Array.isArray(m.sets)) return {};
+  if (m.open !== null && typeof m.open !== 'object') return {};
+  return { mockups: m as MockupSummary };
 }
 
 /**
@@ -380,7 +399,7 @@ export class Conversations {
       resetSentImages(sessionId, 'missed');
     }
     const known = otherEngine ? undefined : this.states.get(sessionId);
-    const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) };
+    const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result), ...mockupsFrom(result) };
     this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
     this.follow(sessionId);
     // A resumed conversation's history follows the reply, and so does a running one's: the hub answers an open that
@@ -439,10 +458,17 @@ export class Conversations {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
-      this.set(sessionId, withPhase({ ...emptyConversation(status), ...viewerFrom(result) }, sessionId));
+      const fresh = { ...emptyConversation(status), ...viewerFrom(result), ...mockupsFrom(result) };
+      this.set(sessionId, withPhase(fresh, sessionId));
     } else {
       const state = this.states.get(sessionId) ?? emptyConversation();
-      const next = { ...state, status: { ...state.status, ...status }, ...viewerFrom(result), caughtUp: false };
+      const next = {
+        ...state,
+        status: { ...state.status, ...status },
+        ...viewerFrom(result),
+        ...mockupsFrom(result),
+        caughtUp: false,
+      };
       this.set(sessionId, withPhase(next, sessionId));
     }
     this.fence(sessionId);

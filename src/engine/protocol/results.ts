@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
 import type { ModelChoice } from '../../interaction/models';
+import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
 import type { Method, modeSchema } from './intents';
 
@@ -43,6 +44,8 @@ export type SessionSnapshot = SessionStatus & {
   busy: boolean;
   pendingDecisions: string[];
   viewer?: ViewerState;
+  /** 1.9: the conversation's mockups, without their pages, so a client that attaches late shows the Mockups pane. */
+  mockups?: MockupSummary;
 };
 
 /** No snapshot: the conversation closed as it was attached. Its fields read as absent rather than unknown. */
@@ -229,6 +232,13 @@ export type MethodResults = {
   'voice.transcribe.cancel': Empty;
   /** Base64 of a 24 kHz mono 16-bit WAV. */
   'voice.synthesize': { wav: string };
+  'mockup.html': { html: string; width: WidthName };
+  'mockup.picture': { accepted: true };
+  'mockup.open': Empty;
+  'mockup.pick': Empty;
+  'mockup.point': Empty;
+  /** Saved; or a file is already there, and the pane asks before it sends overwrite. */
+  'mockup.keep': { kept: true; path: string } | { exists: true; path: string };
 };
 
 /** What an ok reply to `M` carries. */

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
+import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
 
@@ -290,5 +291,21 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     kind: z.literal('viewer.snapshot.requested'),
     snapshotId: z.string(),
     numbers: z.enum(['faces', 'edges', 'vertices', 'none']),
+  }),
+  /**
+   * 1.9: the conversation's mockups as names, letters, widths, change times and picks, whenever they change. Never
+   * the HTML: a pane fetches a version's page with mockup.html. The attach snapshot carries the current summary, so
+   * the hub keeps no history of these.
+   */
+  z.strictObject({ kind: z.literal('mockups.changed'), mockups: mockupSummarySchema }),
+  /**
+   * 1.9: draw this version off screen and answer with mockup.picture under this id. Never replayed, as for
+   * viewer.snapshot.requested.
+   */
+  z.strictObject({
+    kind: z.literal('mockup.picture.requested'),
+    pictureId: z.string(),
+    set: z.string(),
+    letter: z.enum(LETTERS),
   }),
 ]);

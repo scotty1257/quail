@@ -82,6 +82,12 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('voice.transcribe.finish'),
   requestFor('voice.transcribe.cancel'),
   requestFor('voice.synthesize'),
+  requestFor('mockup.html'),
+  requestFor('mockup.picture'),
+  requestFor('mockup.open'),
+  requestFor('mockup.pick'),
+  requestFor('mockup.point'),
+  requestFor('mockup.keep'),
 ]);
 
 const readyFrame = z.strictObject({

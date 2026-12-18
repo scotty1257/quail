@@ -11,9 +11,10 @@ const KATEX_LICENSE = fileURLToPath(new URL('../node_modules/katex/LICENSE', imp
  * The esbuild options for the browser client (web/ → dist/web/app.js and app.css), and the terminal's 3D viewer
  * window (web/src/viewer-page.tsx → viewer.js and viewer.css, loaded by web/viewer.html and served by
  * src/web/termviewer.ts), a second entry so that page loads only its own script and styles. The client imports only
- * src/interaction, src/engine/protocol, src/art (the dependency-free art and motion data) and src/model3d (the 3D
- * part and scene, but not src/model3d/read, the file readers) from the engine (test/web-build.test.ts holds it to
- * that), so it bundles for the browser with no Node built-ins. It also bundles Astryx: its stylesheets are inlined
+ * src/interaction, src/engine/protocol, src/art (the dependency-free art and motion data), src/model3d (the 3D
+ * part and scene, but not src/model3d/read, the file readers) and src/mockup/limits (the mockups' letters, widths and
+ * caps, kept apart from the store's zod schemas) from the engine (test/web-build.test.ts holds it to that), so it
+ * bundles for the browser with no Node built-ins. It also bundles Astryx: its stylesheets are inlined
  * into app.css. quail's fonts are not bundled: web/src/fonts.css names them by their served paths (/fonts/…), which
  * stay as written (`external`), and copyWebStatic copies the files there. The microphone's AudioWorklet
  * (web/src/voice/worklet.ts → voice-worklet.js) is a third entry, because a worklet is loaded as a module by path.

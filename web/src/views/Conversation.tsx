@@ -43,6 +43,8 @@ import { ContextMeter } from './ContextMeter';
 import { DiffPane } from './Diff';
 import { HatchHold } from './Hatch';
 import type { MessageAction } from './MessageActions';
+import { MockupCompare } from './MockupCompare';
+import { MockupsPane, useMockupSource } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
@@ -202,6 +204,10 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
   const { isMobile } = useAppShellMobile();
 
+  // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
+  const mockupSource = useMockupSource(connection, conversations, sessionId);
+  const [comparing, setComparing] = useState<string>();
+  const stopComparing = useCallback(() => setComparing(undefined), []);
   if (!state) return <Loading text="Opening the conversation…" />;
 
   // Says whether the engine took the answer, so a card whose answer was lost asks again.
@@ -420,20 +426,26 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           )}
         </ChatLayout>
       </div>
+      {comparing && mockupSource && <MockupCompare source={mockupSource} set={comparing} onClose={stopComparing} />}
     </div>
   );
-  // The 3D viewer sits beside the transcript while the conversation has a part open, and the changes and the
-  // terminal while they are shown; they share one column, the viewer at the top. SideRow keeps the transcript in
+  // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set,
+  // and the changes and the terminal while they are shown; they share one column, the viewer at the top. SideRow keeps the transcript in
   // place as panes come and go, and gives the column its handle.
   const cwd = state.status.cwd;
   const panes = sidePanes({
     viewer: !!state.viewer?.scene,
+    mockups: !!state.mockups?.sets.length && !!mockupSource,
     diff: offersChanges && diffShown,
     terminal: !!shell && terminalShown && !!cwd,
   });
   const paneFor = (pane: SidePane): ReactNode => {
     if (pane === 'viewer')
       return <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />;
+    if (pane === 'mockups')
+      return (
+        mockupSource && <MockupsPane key={`mockups:${sessionId}`} source={mockupSource} onCompare={setComparing} />
+      );
     if (pane === 'diff')
       return (
         <DiffPane

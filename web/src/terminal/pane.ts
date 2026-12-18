@@ -58,14 +58,15 @@ export function terminalKeyAction(e: Key, hasSelection: boolean): TerminalKeyAct
 }
 
 /** The side panes a conversation shows, in the order they stack in their column. */
-export type SidePane = 'viewer' | 'diff' | 'terminal';
+export type SidePane = 'viewer' | 'mockups' | 'diff' | 'terminal';
 
 /**
- * The panes beside the transcript, in one column from the top: the 3D viewer, the changes, the terminal. The
- * transcript keeps its width, and the part keeps the larger share since it is what the conversation is about.
+ * The panes beside the transcript, in one column from the top: the 3D viewer, the mockups, the changes, the
+ * terminal. The transcript keeps its width, and the part keeps the larger share since it is what the conversation is
+ * about; the mockups come next, being what the model shows rather than what it did.
  */
 export function sidePanes(o: Record<SidePane, boolean>): SidePane[] {
-  return (['viewer', 'diff', 'terminal'] as const).filter((pane) => o[pane]);
+  return (['viewer', 'mockups', 'diff', 'terminal'] as const).filter((pane) => o[pane]);
 }
 
 /** The line the emulator shows when the shell ends, as Terminal.app writes it. */
