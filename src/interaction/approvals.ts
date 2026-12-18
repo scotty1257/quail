@@ -27,6 +27,7 @@ export const toolVerb: Record<string, string> = {
   places: 'Places',
   route: 'Route',
   weather: 'Weather',
+  generate_image: 'Image',
 };
 
 /**
@@ -107,6 +108,7 @@ const SESSION_GRANT: Record<string, string> = {
   places: 'place searches',
   route: 'route lookups',
   weather: 'weather lookups',
+  generate_image: 'image generation',
 };
 
 /**

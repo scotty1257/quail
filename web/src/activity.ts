@@ -182,6 +182,7 @@ export function currentStep(steps: Step[]): string {
   if (!running) return 'Thinking…';
   const given = running.label.trim();
   if (running.name === 'web_search') return given ? `Searching the web: ${given}` : 'Searching the web';
+  if (running.name === 'generate_image') return 'Making a picture';
   if (running.name === 'fetch_url') return given ? `Reading ${given}` : 'Reading a page';
   return given ? `Using ${running.name}: ${given}` : `Using ${running.name}`;
 }
@@ -215,6 +216,7 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   run_command: { running: 'Running', done: 'Ran', unrun: 'Run' },
   web_search: { running: 'Searching the web for', done: 'Searched the web for', unrun: 'Search the web for' },
   fetch_url: { running: 'Reading', done: 'Read', unrun: 'Read' },
+  generate_image: { running: 'Making a picture of', done: 'Made a picture of', unrun: 'Make a picture of' },
   code_nav: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   api_docs: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   calculate: { running: 'Calculating', done: 'Calculated', unrun: 'Calculate' },
@@ -250,6 +252,7 @@ const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, '');
  */
 const DEEDS: readonly [name: string, said: (calls: ToolStep[]) => string][] = [
   ['web_search', (calls) => `searched the web${times(calls.length)}`],
+  ['generate_image', (calls) => `made ${counted(calls.length, 'picture', 'pictures')}`],
   ['fetch_url', (calls) => `read ${counted(calls.length, 'page', 'pages')}`],
   ['grep', (calls) => `searched ${often(calls.length)}`],
   ['read_file', (calls) => `read ${counted(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],

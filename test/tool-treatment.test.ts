@@ -7,6 +7,7 @@ import { calledWriteTool, touchedPlan } from '../src/agent/revise';
 import { Session } from '../src/agent/session';
 import { approvedPathFor } from '../src/agent/toolcall';
 import { remindersTool } from '../src/apple';
+import { DEFAULTS } from '../src/config';
 import { BUILTIN_AGENTS, taskTool } from '../src/custom/agents';
 import { resourceTools } from '../src/mcp/resources';
 import { mcpToolDefs } from '../src/mcp/tools';
@@ -15,6 +16,7 @@ import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
+import { imageGenTool } from '../src/tools/imagegen';
 import { locationTools } from '../src/tools/location';
 import { toolSurface } from '../src/tools/meta';
 import { mockupTool } from '../src/tools/mockup';
@@ -92,6 +94,7 @@ function builtinTools(): ToolDef[] {
     ...locationTools,
     view3dTool,
     mockupTool,
+    imageGenTool(DEFAULTS),
     screenTool({ session: 'fixed' }),
     skillTool([skill as never]),
     taskTool(BUILTIN_AGENTS),

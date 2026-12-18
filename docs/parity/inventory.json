@@ -510,6 +510,20 @@
     }
   },
   {
+    "id": "config:imageModel",
+    "kind": "config",
+    "label": "imageModel",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:local.models",
     "kind": "config",
     "label": "local.models",
@@ -2606,6 +2620,18 @@
     }
   },
   {
+    "id": "tool:chat:generate_image",
+    "kind": "tool",
+    "label": "generate_image",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:grep",
     "kind": "tool",
     "label": "grep",
@@ -2863,6 +2889,18 @@
     "id": "tool:code:fetch_url",
     "kind": "tool",
     "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:code:generate_image",
+    "kind": "tool",
+    "label": "generate_image",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

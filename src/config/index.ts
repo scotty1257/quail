@@ -59,6 +59,8 @@ export interface Config {
   /** Network tools (web_search, fetch_url) run without asking. */
   autoApproveNetwork: boolean;
   maxSteps: number;
+  /** The OpenRouter model generate_image draws with. */
+  imageModel: string;
   /** Hand a struggling turn to the heavy model after this many failures (0 = never). */
   escalateAfter: number;
   /** Ground ask/chat answers in a web search: off | auto (factual questions) | always. */
@@ -285,6 +287,7 @@ export const DEFAULTS: Config = {
   autoApprove: false,
   autoApproveNetwork: true,
   maxSteps: 30,
+  imageModel: 'google/gemini-3.1-flash-image',
   escalateAfter: 3,
   grounding: 'auto',
   checkpoints: true,
@@ -536,6 +539,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApprove = false      # start code and work mode in auto mode (shift+tab toggles)
 # autoApproveNetwork = true
 # maxSteps = 30
+# imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model generate_image draws with (needs OPENROUTER_API_KEY)
 # escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
 # checkpoints = true       # snapshot the project each code or work turn (/rewind)

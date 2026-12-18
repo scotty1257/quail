@@ -26,6 +26,7 @@ import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
+import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
 import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
@@ -85,6 +86,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         screenTool(),
         view3dTool,
         mockupTool,
+        imageGenTool(c),
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -102,7 +104,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         exitPlanTool,
         // Core, not extra: reached through call_tool, its whole page would be nested in another call's arguments.
         mockupTool,
-        ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool].map(extra),
+        ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool, imageGenTool(c)].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -212,6 +214,13 @@ export const MOCKUP_GUIDE = [
   '  5. When the user points at an element, change that element.',
 ].join('\n');
 
+/** The prompt's line for generate_image: it costs money, so the model is told to make a picture only when asked. */
+export const IMAGEGEN_GUIDE =
+  '- generate_image: make a picture when the user asks for one, then tell them the saved path.';
+
+/** Whether the session has the generate_image tool, so the prompt only teaches it when it does. */
+const hasImageGen = (s: Session) => s.tools.some((t) => t.name === 'generate_image');
+
 /** Whether the session has the mockup tool, so the prompt only teaches it when it does. */
 const hasMockup = (s: Session) => s.tools.some((t) => t.name === MOCKUP_TOOL);
 
@@ -283,6 +292,7 @@ function chatPrompt(s: Session): string {
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasView3d(s) ? VIEW3D_GUIDE : '',
     hasMockup(s) ? MOCKUP_GUIDE : '',
+    hasImageGen(s) ? IMAGEGEN_GUIDE : '',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
@@ -424,6 +434,7 @@ export function codePrompt(s: Session): string {
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
+    hasImageGen(s) ? `## Pictures\n${IMAGEGEN_GUIDE}` : '',
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [

@@ -91,6 +91,7 @@ Classifications:
 | config:checkpoints | config | checkpoints |  |
 | config:escalateAfter | config | escalateAfter |  |
 | config:grounding | config | grounding |  |
+| config:imageModel | config | imageModel |  |
 | config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
 | config:local.start | config | local.start |  |
@@ -225,6 +226,7 @@ Classifications:
 | tool:ask:web_search | tool | web_search |  |
 | tool:chat:calculate | tool | calculate |  |
 | tool:chat:fetch_url | tool | fetch_url |  |
+| tool:chat:generate_image | tool | generate_image |  |
 | tool:chat:grep | tool | grep |  |
 | tool:chat:list_dir | tool | list_dir |  |
 | tool:chat:location | tool | location |  |
@@ -247,6 +249,7 @@ Classifications:
 | tool:code:edit_file | tool | edit_file |  |
 | tool:code:exit_plan | tool | exit_plan |  |
 | tool:code:fetch_url | tool | fetch_url |  |
+| tool:code:generate_image | tool | generate_image |  |
 | tool:code:grep | tool | grep |  |
 | tool:code:jobs | tool | jobs |  |
 | tool:code:list_dir | tool | list_dir |  |
@@ -308,6 +311,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:checkpoints | config | Settings page, generated from config.fields |
 | config:escalateAfter | config | Settings page, generated from config.fields |
 | config:grounding | config | Settings page, generated from config.fields |
+| config:imageModel | config | Settings page, generated from config.fields |
 | config:location | config | Settings page, generated from config.fields |
 | config:maxSteps | config | Settings page, generated from config.fields |
 | config:memory.capture | config | Settings page, generated from config.fields |
@@ -424,6 +428,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:ask:web_search | tool |  |
 | tool:chat:calculate | tool |  |
 | tool:chat:fetch_url | tool |  |
+| tool:chat:generate_image | tool |  |
 | tool:chat:grep | tool |  |
 | tool:chat:list_dir | tool |  |
 | tool:chat:location | tool |  |
@@ -444,6 +449,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:edit_file | tool |  |
 | tool:code:exit_plan | tool |  |
 | tool:code:fetch_url | tool |  |
+| tool:code:generate_image | tool |  |
 | tool:code:grep | tool |  |
 | tool:code:jobs | tool |  |
 | tool:code:list_dir | tool |  |

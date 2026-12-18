@@ -1,0 +1,131 @@
+import { readFile, stat } from 'node:fs/promises';
+import { basename, relative } from 'node:path';
+import { z } from 'zod';
+import type { Config } from '../config';
+import { missingKey, remoteModel } from '../llm/providers';
+import { resolvePath } from '../pathutil';
+import { defineTool, type ToolDef, type ToolResult } from './registry';
+import { secretPathReason } from './sensitive';
+import { imageMime, MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
+import { traitsFor } from './traits';
+
+/** How long OpenRouter gets to make a picture: image models are slower than text ones. */
+const IMAGE_TIMEOUT_MS = 120_000;
+
+/** Options for tests: the `fetch` to use in place of the real one. */
+export interface ImageGenOptions {
+  fetchImpl?: typeof fetch;
+}
+
+const fail = (output: string, summary: string): ToolResult => ({ output, summary, isError: true });
+
+/** The bytes of a `data:image/…;base64,…` URL, or undefined for anything else (a link is never fetched). */
+function dataUrlBytes(url: unknown): Buffer | undefined {
+  if (typeof url !== 'string') return undefined;
+  const m = /^data:[^;,]*;base64,(.*)$/s.exec(url);
+  return m ? Buffer.from(m[1], 'base64') : undefined;
+}
+
+/** A picture to edit, as the data URL the request carries; an error result when it can't be used. */
+async function readSourceImage(cwd: string, path: string): Promise<string | ToolResult> {
+  const abs = resolvePath(cwd, path);
+  const info = await stat(abs).catch(() => undefined);
+  if (!info?.isFile()) return fail(`Image not found: ${path}.`, 'not found');
+  if (info.size > MAX_TOOL_IMAGE_BYTES) return fail(`${path} is over 20 MB, too big to send.`, 'too large');
+  const data = await readFile(abs);
+  const mime = imageMime(data);
+  if (!mime) return fail(`${path} is not a png, jpeg, webp or gif image.`, 'not an image');
+  return `data:${mime};base64,${data.toString('base64')}`;
+}
+
+/** What OpenRouter said was wrong in an error reply: its own message when the body has one. */
+async function errorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
+    if (typeof message === 'string' && message) return message;
+  } catch {}
+  return text.slice(0, 300) || res.statusText;
+}
+
+type Reply = { choices?: { message?: { content?: unknown; images?: { image_url?: { url?: unknown } }[] } }[] };
+
+/** The text a model reply carries, for the user to read next to the picture or to explain why there is none. */
+function replyText(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((p) =>
+      p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string'
+        ? (p as { text: string }).text
+        : '',
+    )
+    .join('')
+    .trim();
+}
+
+/**
+ * `generate_image`: makes a picture with an OpenRouter image model (config `imageModel`), saves it under the
+ * session's `.quail/images/` and shows it to the user. The model sees only the saved path. A factory like webTools:
+ * the model name is read when a call runs, never put in the tool's text, so the tool list stays byte-identical
+ * whatever the config says. Risk is 'write' because every call costs money: it asks unless auto mode.
+ */
+export function imageGenTool(config: Config, options: ImageGenOptions = {}): ToolDef {
+  return defineTool({
+    name: 'generate_image',
+    description:
+      'Make a picture from a description and save it in the project. Costs money: only when the user asks for an image.',
+    schema: z.object({
+      prompt: z.string().describe('What to draw, in detail'),
+      image: z.string().optional().describe('Optional path to an image to edit or build on'),
+    }),
+    risk: 'write',
+    // The image leaves the machine, so it is read as read_file reads a path: under the same rules, and a secret asks.
+    traits: traitsFor({ pathIs: 'file', underReadRules: true, sendsOut: true }),
+    label: (a) => a.prompt,
+    alwaysAsk: (a, ctx) => (a.image ? secretPathReason(resolvePath(ctx.cwd, a.image), ctx.cwd) : undefined),
+    async run({ prompt, image }, ctx) {
+      const model = config.imageModel;
+      const remote = remoteModel('openrouter/x');
+      if (!remote || missingKey(remote))
+        return fail(
+          'No OpenRouter key. Set OPENROUTER_API_KEY, or run `quail setup openrouter`, then ask again.',
+          'no key',
+        );
+      const parts: unknown[] = [{ type: 'text', text: prompt }];
+      if (image) {
+        const url = await readSourceImage(ctx.cwd, image);
+        if (typeof url !== 'string') return url;
+        parts.push({ type: 'image_url', image_url: { url } });
+      }
+      let res: Response;
+      try {
+        res = await (options.fetchImpl ?? fetch)(`${remote.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${remote.apiKey}`, ...remote.headers },
+          body: JSON.stringify({ model, modalities: ['image', 'text'], messages: [{ role: 'user', content: parts }] }),
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(IMAGE_TIMEOUT_MS)]),
+        });
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        return fail(`The image request failed: ${e instanceof Error ? e.message : String(e)}.`, 'request failed');
+      }
+      if (!res.ok) return fail(`OpenRouter answered ${res.status}: ${await errorMessage(res)}`, `error ${res.status}`);
+      const message = ((await res.json().catch(() => ({}))) as Reply).choices?.[0]?.message;
+      const text = replyText(message?.content);
+      const bytes = dataUrlBytes(message?.images?.[0]?.image_url?.url);
+      if (!bytes) return fail(`${model} made no image.${text ? ` It said: "${text}"` : ''}`, 'no image');
+      try {
+        const saved = saveToolImage(ctx.cwd, bytes);
+        const path = relative(ctx.cwd, saved.path);
+        return {
+          output: `Saved the picture to ${path}.${text ? `\n${text}` : ''}`,
+          summary: basename(saved.path),
+          shownImages: [saved],
+        };
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e), 'not an image');
+      }
+    },
+  });
+}

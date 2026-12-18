@@ -1,0 +1,189 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { toolsFor } from '../src/modes';
+import { imageGenTool } from '../src/tools/imagegen';
+import type { ToolContext, ToolDef } from '../src/tools/registry';
+import { traitsOf } from '../src/tools/traits';
+
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+const dataUrl = (b: Buffer, mime = 'image/png') => `data:${mime};base64,${b.toString('base64')}`;
+
+let cwd: string;
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), 'quail-imagegen-'));
+  vi.stubEnv('OPENROUTER_API_KEY', 'k');
+});
+afterEach(() => vi.unstubAllEnvs());
+
+const ctx = (): ToolContext => ({ cwd, config: DEFAULTS, signal: new AbortController().signal });
+
+type Body = { model: string; modalities: string[]; messages: { role: string; content: unknown[] }[] };
+type Call = { url: string; init: RequestInit; body: Body };
+function fakeFetch(reply: unknown, status = 200) {
+  const calls: Call[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init, body: JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify(reply), { status, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
+}
+const imageReply = (text = '') => ({
+  choices: [{ message: { content: text, images: [{ type: 'image_url', image_url: { url: dataUrl(PNG) } }] } }],
+});
+
+function tool(config = DEFAULTS, fetchImpl?: typeof fetch): ToolDef {
+  return imageGenTool(config, { fetchImpl });
+}
+
+describe('generate_image', () => {
+  it('posts the prompt to OpenRouter chat completions asking for an image', async () => {
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    await tool(DEFAULTS, fetchImpl).run({ prompt: 'a quail' }, ctx());
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(calls[0].init.method).toBe('POST');
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer k');
+    expect(headers['X-Title']).toBe('quail');
+    expect(calls[0].body.model).toBe('google/gemini-3.1-flash-image');
+    expect(calls[0].body.modalities).toEqual(['image', 'text']);
+    expect('stream' in calls[0].body).toBe(false);
+    expect(calls[0].body.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'a quail' }] }]);
+  });
+
+  it('saves the picture and shows it, naming the relative path and the model text', async () => {
+    const { fetchImpl } = fakeFetch(imageReply('Here you go.'));
+    const r = await tool(DEFAULTS, fetchImpl).run({ prompt: 'a quail' }, ctx());
+    expect(typeof r).toBe('object');
+    const res = r as Exclude<typeof r, string>;
+    expect(res.isError).toBeFalsy();
+    expect(res.shownImages).toHaveLength(1);
+    const { path, mime } = res.shownImages![0];
+    expect(mime).toBe('image/png');
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(path).equals(PNG)).toBe(true);
+    expect(res.output).toMatch(/\.quail\/images\/\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.png/);
+    expect(res.output).not.toContain(cwd);
+    expect(res.output).toContain('Here you go.');
+  });
+
+  it('sends an image to edit as a data URL part', async () => {
+    writeFileSync(join(cwd, 'in.png'), PNG);
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    await tool(DEFAULTS, fetchImpl).run({ prompt: 'make it blue', image: 'in.png' }, ctx());
+    expect(calls[0].body.messages[0].content).toEqual([
+      { type: 'text', text: 'make it blue' },
+      { type: 'image_url', image_url: { url: dataUrl(PNG) } },
+    ]);
+  });
+
+  it('says so when the image to edit is missing or not a picture', async () => {
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    const t = tool(DEFAULTS, fetchImpl);
+    const missing = (await t.run({ prompt: 'x', image: 'nope.png' }, ctx())) as { isError?: boolean; output: string };
+    expect(missing.isError).toBe(true);
+    expect(missing.output).toContain('nope.png');
+    writeFileSync(join(cwd, 'a.txt'), 'hello');
+    const text = (await t.run({ prompt: 'x', image: 'a.txt' }, ctx())) as { isError?: boolean; output: string };
+    expect(text.isError).toBe(true);
+    expect(text.output).toMatch(/png, jpeg, webp or gif/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('uses the model from config imageModel', async () => {
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    await tool({ ...DEFAULTS, imageModel: 'openai/other-image' }, fetchImpl).run({ prompt: 'x' }, ctx());
+    expect(calls[0].body.model).toBe('openai/other-image');
+  });
+
+  it('names OPENROUTER_API_KEY when there is no key', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    const { calls, fetchImpl } = fakeFetch(imageReply());
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(r.output).toContain('OPENROUTER_API_KEY');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reports an HTTP error with its status and OpenRouter message', async () => {
+    const { fetchImpl } = fakeFetch({ error: { code: 402, message: 'Insufficient credits' } }, 402);
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(r.output).toContain('402');
+    expect(r.output).toContain('Insufficient credits');
+  });
+
+  it('quotes the model text when the reply holds no image', async () => {
+    const { fetchImpl } = fakeFetch({ choices: [{ message: { content: 'I cannot draw that.' } }] });
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(r.output).toContain('I cannot draw that.');
+  });
+
+  it('refuses a reply whose picture is not an image, saving nothing', async () => {
+    const bad = {
+      choices: [{ message: { images: [{ image_url: { url: dataUrl(Buffer.from('<svg/>'), 'image/svg+xml') } }] } }],
+    };
+    const { fetchImpl } = fakeFetch(bad);
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(existsSync(join(cwd, '.quail'))).toBe(false);
+  });
+
+  it('writes a request error when the network fails', async () => {
+    const fetchImpl = (async () => {
+      throw new Error('socket hang up');
+    }) as unknown as typeof fetch;
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(r.output).toContain('socket hang up');
+  });
+});
+
+describe('the generate_image definition', () => {
+  it('has fixed text whatever the config says, so the tool list stays byte-identical', () => {
+    const a = imageGenTool(DEFAULTS);
+    const b = imageGenTool({ ...DEFAULTS, imageModel: 'x/y' });
+    expect(a.name).toBe('generate_image');
+    expect(a.description).toBe(
+      'Make a picture from a description and save it in the project. Costs money: only when the user asks for an image.',
+    );
+    expect(JSON.stringify(a.schema.toJSONSchema())).toBe(JSON.stringify(b.schema.toJSONSchema()));
+    expect(Object.keys(a.schema.shape)).toEqual(['prompt', 'image']);
+  });
+
+  it('is a write that sends data out and reads its image path under the read rules', () => {
+    const t = imageGenTool(DEFAULTS);
+    expect(t.risk).toBe('write');
+    const traits = traitsOf(t);
+    expect(traits.sendsOut).toBe(true);
+    expect(traits.underReadRules).toBe(true);
+  });
+
+  it('always asks about an image path that is a secret file, and otherwise leaves it to the mode', () => {
+    mkdirSync(join(cwd, '.ssh'));
+    const t = imageGenTool(DEFAULTS);
+    const outside = mkdtempSync(join(tmpdir(), 'quail-imagegen-out-'));
+    writeFileSync(join(outside, '.env'), 'K=1');
+    expect(t.alwaysAsk?.({ prompt: 'x', image: join(outside, '.env') }, ctx())).toBeTruthy();
+    expect(t.alwaysAsk?.({ prompt: 'x', image: 'a.png' }, ctx())).toBeUndefined();
+    expect(t.alwaysAsk?.({ prompt: 'x' }, ctx())).toBeUndefined();
+  });
+});
+
+describe('modes', () => {
+  const names = (mode: 'ask' | 'chat' | 'code' | 'work') => toolsFor(mode, DEFAULTS).map((t) => t.name);
+  it('lists generate_image in chat and code, not in ask or work', () => {
+    expect(names('chat')).toContain('generate_image');
+    expect(names('code')).toContain('generate_image');
+    expect(names('ask')).not.toContain('generate_image');
+    expect(names('work')).not.toContain('generate_image');
+  });
+
+  it('keeps it out of the declared code tools (reached through tool_search)', () => {
+    expect(toolsFor('code', DEFAULTS).find((t) => t.name === 'generate_image')?.tier).toBe('extra');
+  });
+});

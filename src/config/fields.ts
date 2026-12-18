@@ -154,6 +154,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'imageModel',
+    section: 'Agent',
+    label: 'Image model',
+    help: 'The OpenRouter model generate_image uses.',
+    kind: 'text',
+    applies: 'now',
+  },
+  {
     key: 'maxSteps',
     section: 'Agent',
     label: 'Max steps per turn',
