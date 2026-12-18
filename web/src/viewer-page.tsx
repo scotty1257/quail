@@ -8,6 +8,7 @@ import { type MockupSource, sessionMockupSource } from './mockup/link';
 import { PictureTaker } from './mockup/pictures';
 import { startTheme } from './theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from './viewer/link';
+import { windowView } from './viewer/window';
 import { MockupCompare } from './views/MockupCompare';
 import { MockupsPane, useMockups } from './views/Mockups';
 import { Root } from './views/Root';
@@ -71,24 +72,13 @@ function ViewerPage({ source, mockups }: { source: ViewerSource; mockups: Mockup
   const hasSets = !!useMockups(mockups)?.sets.length;
   useEffect(() => connection.onState(setState), []);
   useEffect(() => source.onScene((scene) => setHasPart(scene !== undefined)), [source]);
-  if (state === 'signedOut')
-    return (
-      <Notice
-        title="This viewer window has closed"
-        text="Type /view3d or /mockup in the terminal to open the window again."
-      />
-    );
-  if (!hasPart && !hasSets)
-    return state === 'ready' ? (
-      <Notice title="Nothing to show yet" text="Type /view3d <path> or ask for a mockup in the terminal." />
-    ) : (
-      <Notice title="Connecting to quail" text="If this stays, type /view3d or /mockup in the terminal." />
-    );
+  const view = windowView(state, { part: hasPart, sets: hasSets });
+  if (view.kind === 'notice') return <Notice title={view.title} text={view.text} />;
   return (
     <div className="viewer-window">
-      {hasPart && <Viewer source={source} />}
-      {hasSets && <MockupsPane source={mockups} onCompare={setComparing} />}
-      {comparing && hasSets && <MockupCompare source={mockups} set={comparing} onClose={stopComparing} />}
+      {view.viewer && <Viewer source={source} />}
+      {view.mockups && <MockupsPane source={mockups} onCompare={setComparing} />}
+      {comparing && view.mockups && <MockupCompare source={mockups} set={comparing} onClose={stopComparing} />}
     </div>
   );
 }

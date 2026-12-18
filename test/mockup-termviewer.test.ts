@@ -256,10 +256,11 @@ describe('the terminal window carries the mockups', () => {
   it('a picture asked before any page connected is held and asked of the page once it does', async () => {
     const s = await session();
     s.mockups?.show({ name: 'login form', html: html('Sign in'), now: 1 });
-    const { tv } = termWindow(s);
-    const url = await tv.url();
+    const { tv, opened } = termWindow(s);
+    await tv.url();
+    // With no page to ask, the picture opens the window (with a fresh URL) and waits for its page.
     const asked = s.mockups?.link?.picture('login form', 'A', new AbortController().signal);
-    const page = await FakePage.open(url);
+    const page = await FakePage.open(await waitFor(() => opened[0], 'the browser'));
     const request = await waitFor(() => page.of('mockup.picture.requested')[0], 'the held request');
     const kinds = page.controllers().map((c) => c.kind);
     // The page knows the set before it is asked to draw it.
@@ -373,6 +374,40 @@ describe('the terminal window carries the mockups', () => {
     expect(opened).toEqual([]);
   });
 
+  it('a set named as one in the conversation before /clear or /resume opens the browser again', async () => {
+    const s = await session();
+    const { tv, opened } = termWindow(s);
+    s.mockups?.show({ name: 'login form', html: html('1'), now: 1 });
+    await waitFor(() => opened[0], 'the first browser');
+    const next = new Mockups();
+    tv.follow({ mockups: next });
+    next.show({ name: 'Login form', html: html('2'), now: 2 });
+    await waitFor(() => opened[1], 'the second browser');
+    await settle();
+    expect(opened).toHaveLength(2);
+  });
+
+  it('a picture asked after the owner closed the page opens the window again, once, and the new page answers', async () => {
+    const { page, opened, mockups } = await connected();
+    await new Promise((r) => {
+      page.ws.once('close', r);
+      page.ws.close();
+    });
+    await settle();
+    const first = mockups.link?.picture('login form', 'A', new AbortController().signal);
+    const second = mockups.link?.picture('login form', 'A', new AbortController().signal);
+    const url = await waitFor(() => opened[0], 'the browser');
+    const again = await FakePage.open(url);
+    const requests = await waitFor(() => {
+      const asked = again.of('mockup.picture.requested');
+      return asked.length === 2 && asked;
+    }, 'the held requests');
+    for (const r of requests) expect((await again.answer(r.pictureId)).ok).toBe(true);
+    await expect(first).resolves.toMatchObject({ png: PICTURE_PNG });
+    await expect(second).resolves.toMatchObject({ png: PICTURE_PNG });
+    expect(opened).toHaveLength(1);
+  });
+
   it("tells the owner the URL when the model's show can't open the browser", async () => {
     const s = await session();
     const { notices } = termWindow(s, { open: async () => false });
@@ -420,11 +455,11 @@ describe('the terminal window carries the mockups', () => {
   it('drops the picture requests of mockups it no longer follows', async () => {
     const s = await session();
     s.mockups?.show({ name: 'login form', html: html('1'), now: 1 });
-    const { tv } = termWindow(s);
-    const url = await tv.url();
+    const { tv, opened } = termWindow(s);
+    await tv.url();
     s.mockups?.link?.picture('login form', 'A', new AbortController().signal).catch(() => {});
     tv.follow({ mockups: new Mockups() });
-    const page = await FakePage.open(url);
+    const page = await FakePage.open(await waitFor(() => opened[0], 'the browser'));
     await waitFor(() => page.of('mockups.changed')[0], 'the summary');
     await settle();
     expect(page.of('mockup.picture.requested')).toEqual([]);

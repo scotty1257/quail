@@ -95,7 +95,7 @@ export class TermViewer {
    * resumed conversation's sets are not news, and open nothing until the model changes them.
    */
   private mockupsAtFollow = new Map<string, string>();
-  /** Sets (by name, as findSet matches them) a browser was opened for: each opens a browser once. */
+  /** Sets (by name, as findSet matches them) a browser was opened for in this conversation: each opens one once. */
   private readonly setsShownFor = new Set<string>();
   /** True once the followed viewer's restore has settled: scenes before that are a resumed part, not a new open. */
   private armed = false;
@@ -138,6 +138,8 @@ export class TermViewer {
     if (mockups !== this.mockups) {
       this.mockups = mockups;
       this.held = this.held.filter((h) => h.controller.kind !== 'mockup.picture.requested');
+      // Another conversation: a set named as one before (/clear, /resume) is a new set, and opens the browser again.
+      this.setsShownFor.clear();
       this.mockupsAtFollow = new Map((mockups?.store.sets ?? []).map((set) => [setKey(set.name), versionsOf(set)]));
     }
     this.mockupBridge.follow(mockups);
@@ -339,7 +341,19 @@ export class TermViewer {
     if (this.page?.greeted) return this.sendEvent(this.page.out, controller);
     if (controller.kind !== 'viewer.snapshot.requested' && controller.kind !== 'mockup.picture.requested') return;
     this.held = this.held.filter(stillWanted);
+    if (controller.kind === 'mockup.picture.requested') this.pictureWithoutPage();
     this.held.push({ controller, at: Date.now() });
+  }
+
+  /**
+   * A picture is asked for and no page is attached: the owner closed the window, or none was ever opened. Open it
+   * again, so the held request is answered by the new page rather than waiting out its timeout. Once per burst: not
+   * while a show is under way, nor while an earlier picture is already held for the page that opening brings.
+   */
+  private pictureWithoutPage(): void {
+    if (this.page || this.closed || this.showing) return;
+    if (this.held.some((h) => h.controller.kind === 'mockup.picture.requested')) return;
+    this.showForModel('mockups');
   }
 
   /** A part the clients may see: the first time, once the viewer is armed and no page shows it, opens the browser. */
@@ -374,9 +388,9 @@ export class TermViewer {
 }
 
 /**
- * Starts the terminal's viewer server for a session's viewer and mockups and returns a fresh one-time URL for its page, without opening a
- * browser; `close` stops it. The terminal itself keeps a TermViewer, which also follows session changes and opens
- * the browser; this is the server on its own.
+ * Starts the terminal's viewer server for a session's viewer and mockups and returns a fresh one-time URL for its
+ * page, without opening a browser; `close` stops it. The terminal itself keeps a TermViewer, which also follows
+ * session changes and opens the browser; this is the server on its own.
  */
 export async function startTermViewer(s: Followed, o: TermViewerOptions): Promise<{ url: string; close(): void }> {
   const viewerWindow = new TermViewer(o);

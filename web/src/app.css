@@ -5695,16 +5695,12 @@ button.row-title:disabled {
   color: var(--color-accent);
 }
 
-/* The terminal's viewer window (web/viewer.html): the pane alone, filling the browser window. */
+/* The terminal's viewer window (web/viewer.html) with nothing to show: its notice, filling the browser window. */
 .view3d-window {
   display: flex;
   height: 100dvh;
   align-items: stretch;
   justify-content: center;
-}
-
-.view3d-window > .view3d {
-  border-inline-start: none;
 }
 
 /*
