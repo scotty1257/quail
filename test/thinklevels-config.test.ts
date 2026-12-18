@@ -159,7 +159,13 @@ describe('a session', () => {
     const c = config();
     c.thinking.models['lvl/other'] = 'low';
     const s = make(c, LOCAL);
-    const host = { session: () => s, refresh: () => {}, notice: () => {} } as unknown as CommandContext['host'];
+    // The host offers the model, so /model's check that a name exists lets the switch through.
+    const host = {
+      session: () => s,
+      refresh: () => {},
+      notice: () => {},
+      offeredModels: async () => ({ ids: ['lvl/other'], incomplete: false }),
+    } as unknown as CommandContext['host'];
     await cmdModel({ host, arg: 'lvl/other' } as CommandContext);
     expect(s.model).toBe('lvl/other');
     expect(s.think).toBe('low');
