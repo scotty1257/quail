@@ -67,15 +67,42 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
 const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
 
 /**
- * Whether Escape pressed on `target` is someone else's: a text field the owner is typing in, or anything inside an
- * open dialog, menu or marked element (ESCAPE_OWNERS). The card's listener runs first, in the capture phase, so
- * without this it would decline the approval before the dialog ever saw the key.
+ * An Astryx tooltip on screen: a popover with the tooltip role. The copy it fades out as it closes is inert, and
+ * takes no key.
+ */
+const OPEN_TOOLTIP = '[role="tooltip"]:popover-open:not([inert])';
+
+/**
+ * Whether a tooltip is open on the page of `el`. A tooltip is not around what has the focus (it opens on a hover too),
+ * so the page is asked. A browser that can't match `:popover-open` has no Popover API, so it shows no tooltip as one.
+ */
+function tooltipOpen(el: { ownerDocument?: { querySelector?: (selector: string) => unknown } | null }): boolean {
+  const query = el.ownerDocument?.querySelector;
+  if (typeof query !== 'function') return false;
+  try {
+    return query.call(el.ownerDocument, OPEN_TOOLTIP) != null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether Escape pressed on `target` is someone else's: a text field the owner is typing in, anything inside an
+ * open dialog, menu or marked element (ESCAPE_OWNERS), or an open tooltip, which Escape closes (Astryx's layers take
+ * it top first). The card's listener runs first, in the capture phase, so without this it would decline the approval
+ * before the dialog or the tooltip ever saw the key: on a hovered Always allow, the first Escape would say No.
  */
 function escapeIsTaken(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false;
-  const el = target as { tagName?: string; value?: unknown; closest?: (selector: string) => unknown };
+  const el = target as {
+    tagName?: string;
+    value?: unknown;
+    closest?: (selector: string) => unknown;
+    ownerDocument?: { querySelector?: (selector: string) => unknown } | null;
+  };
   if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && el.value) return true;
-  return typeof el.closest === 'function' && el.closest(ESCAPE_OWNERS) != null;
+  if (typeof el.closest === 'function' && el.closest(ESCAPE_OWNERS) != null) return true;
+  return tooltipOpen(el);
 }
 
 /**

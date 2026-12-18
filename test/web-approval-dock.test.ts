@@ -1,6 +1,6 @@
 import { act, createElement, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import type { Answer, SendAnswer } from '../web/src/views/ApprovalCard';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
@@ -8,8 +8,8 @@ import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 /*
  * The approval dock in a running page: a pending approval sits on the composer, out of the transcript, until it is
  * answered; then the transcript draws it, answered, where the call was. A card answered from the dock folds its
- * buttons away there first, so the fold is never cut short by the move. The transcript here is a stand-in that draws
- * every approval the dock does not hold, as Transcript does with its `docked` set.
+ * buttons away there first, so the fold is never cut short by the move. The page here is Conversation's part that
+ * matters: the transcript, given the dock's ids to leave out, and the dock in the `.dock` column with its keys.
  */
 
 vi.mock('@astryxdesign/core/DropdownMenu', async () => {
@@ -51,18 +51,28 @@ const approval = (n: number, over: Partial<Approval> = {}): Approval => ({
 });
 
 const win = installFakeWindow();
+// The transcript asks on every click whether text is selected, to tell a click on a message from a selection.
+Object.assign(win.document, { getSelection: () => null });
 vi.stubGlobal('HTMLButtonElement', class {});
 vi.stubGlobal('HTMLInputElement', class {});
 let createRoot: typeof import('react-dom/client').createRoot;
 let card: typeof import('../web/src/views/ApprovalCard');
+let Transcript: typeof import('../web/src/views/Transcript').Transcript;
 const mounted: { root: Root; node: FakeNode }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   card = await import('../web/src/views/ApprovalCard');
+  ({ Transcript } = await import('../web/src/views/Transcript'));
+});
+
+// The page's clock stands still, so a card that arrived live is still moving into place when a test looks at it.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   for (const { root, node } of mounted.splice(0)) {
     await act(async () => root.unmount());
     node.parentNode?.removeChild(node);
@@ -74,27 +84,46 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-/** The conversation's part that matters here: a transcript of approvals, and the dock on the composer under it. */
-function Page({ blocks, onAnswer }: { blocks: Approval[]; onAnswer: SendAnswer }): ReactNode {
+/** Whether the conversation has caught up: only what arrives after that moves into place. */
+interface Seen {
+  session: string;
+  caughtUp: boolean;
+}
+
+/** The conversation's part that matters here: the transcript, and the dock in the composer's column under it. */
+function Page({
+  blocks,
+  onAnswer,
+  seen,
+  onDockKey,
+}: {
+  blocks: Approval[];
+  onAnswer: SendAnswer;
+  seen: Seen;
+  onDockKey: (key: string) => void;
+}): ReactNode {
   const dock = card.useApprovalDock(blocks);
-  const inline = blocks.filter((b) => !dock.ids.has(b.id));
   return createElement(
     'div',
     null,
+    createElement(Transcript, { blocks, docked: dock.ids, onAnswer, ...seen }),
     createElement(
-      'ol',
-      { className: 'transcript' },
-      inline.map((b) =>
-        createElement('li', { key: b.id }, createElement(card.ApprovalCard, { block: b, onAnswer, autoFocus: false })),
-      ),
+      'div',
+      { className: 'dock', onKeyDown: (e: { key: string }) => onDockKey(e.key) },
+      createElement(card.ApprovalDock, { approvals: dock.approvals, onAnswer, onKeep: dock.keep, ...seen }),
     ),
-    createElement(card.ApprovalDock, { approvals: dock.approvals, onAnswer, onKeep: dock.keep }),
   );
 }
 
-/** A page showing `blocks`; `send` is what the engine's link says about each answer (by default, that it got there). */
-async function page(blocks: Approval[], send: () => Promise<boolean> = () => Promise.resolve(true)) {
+const LIVE: Seen = { session: 's', caughtUp: true };
+
+/**
+ * A page showing `blocks`; `send` is what the engine's link says about each answer (by default, that it got there),
+ * and `seen` the conversation as the page first draws it (by default, caught up).
+ */
+async function page(blocks: Approval[], send: () => Promise<boolean> = () => Promise.resolve(true), seen = LIVE) {
   const answers: Answer[] = [];
+  const dockKeys: string[] = [];
   const node = win.document.createElement('div');
   win.document.body.appendChild(node);
   const root = createRoot(node as unknown as Element);
@@ -103,8 +132,11 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
     answers.push(answer);
     return send();
   };
-  const render = (b: Approval[]) => act(async () => root.render(createElement(Page, { blocks: b, onAnswer })));
-  await render(blocks);
+  const render = (b: Approval[], now: Seen = LIVE) =>
+    act(async () =>
+      root.render(createElement(Page, { blocks: b, onAnswer, seen: now, onDockKey: (k) => dockKeys.push(k) })),
+    );
+  await render(blocks, seen);
   const fire = (target: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) =>
     act(async () => {
       target.dispatchEvent(new FakeEvent(type, init));
@@ -116,10 +148,19 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
     part?.querySelectorAll('.approval').map((c) => c.querySelector('.approval-preview')?.textContent) ?? [];
   return {
     answers,
+    dockKeys,
     render,
+    fire,
+    dock,
     docked: () => cards(dock()),
     inline: () => cards(transcript()),
     answered: () => transcript()?.querySelector('.approval-answer')?.textContent,
+    /** The classes of each docked card, and of what moves into place in the transcript. */
+    dockClasses: () =>
+      dock()
+        ?.querySelectorAll('.approval')
+        .map((c) => c.className) ?? [],
+    risingInTranscript: () => transcript()?.querySelectorAll('.rise-card').length ?? 0,
     /** Presses a docked card's button, found by the words it starts with (its key hint follows them). */
     press: (command: string, name: string) => {
       const at = dock()
@@ -212,5 +253,48 @@ describe('the approval dock', () => {
     expect(p.hints()).toHaveLength(2);
     await p.key('Escape');
     expect(p.answers).toEqual(['yes', 'no']);
+  });
+});
+
+describe('the approval dock in motion', () => {
+  it('rises a card that docks live, and hands it to the transcript answered with no second rise', async () => {
+    const p = await page([]);
+    await p.render([approval(1)]);
+    expect(p.dockClasses()).toEqual(['approval risk-exec rise-card']);
+    await p.press('step 1', 'Allow once');
+    await p.render([approval(1, { answer: 'yes' })]);
+    await p.foldEnds();
+    expect(p.inline()).toEqual(['step 1']);
+    // It rose once, into the dock: moving out of it into the transcript is no arrival.
+    expect(p.risingInTranscript()).toBe(0);
+  });
+
+  it('moves no card that was docked as the conversation opened, or that a replay brought before it caught up', async () => {
+    const opened = await page([approval(1)]);
+    expect(opened.dockClasses()).toEqual(['approval risk-exec']);
+    const replaying = await page([], undefined, { session: 's', caughtUp: false });
+    await replaying.render([approval(1)], { session: 's', caughtUp: false });
+    await replaying.render([approval(1)]);
+    expect(replaying.dockClasses()).toEqual(['approval risk-exec']);
+    // In another conversation, its first cards are there as it opens.
+    await replaying.render([approval(1), approval(2)], { session: 'other', caughtUp: true });
+    expect(replaying.dockClasses()).toEqual(['approval risk-exec', 'approval risk-exec']);
+  });
+});
+
+describe('the approval dock’s boxes', () => {
+  it('keeps Escape in a docked Edit or note box from the dock’s column, where it would leave a message edit', async () => {
+    const p = await page([approval(1), approval(2)]);
+    await p.press('step 1', 'Edit first');
+    await p.press('step 2', 'No, tell Quail what to do instead');
+    const boxes = p.dock()?.querySelectorAll('textarea') ?? [];
+    expect(boxes).toHaveLength(2);
+    for (const box of boxes) {
+      await p.fire(box, 'keydown', { key: 'Escape' });
+      await p.fire(box, 'keydown', { key: 'a' });
+    }
+    // The other keys go on to the column as before; Escape stays with the box, and answers nothing.
+    expect(p.dockKeys).toEqual(['a', 'a']);
+    expect(p.answers).toEqual([]);
   });
 });

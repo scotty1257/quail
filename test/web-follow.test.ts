@@ -113,36 +113,6 @@ describe('following the end of a conversation', () => {
     expect(view.behindBy).toBe(0);
   });
 
-  it('keeps the end in view as an approval docks and leaves, and a reader who scrolled up where they are', () => {
-    // The dock is part of the scroller's content: a card docking makes it taller, and answered, the card leaves the
-    // dock as its answered line joins the transcript, a little shorter.
-    const view = new View();
-    const changes: boolean[] = [];
-    const follower = new EndFollower(view, (behind) => changes.push(behind));
-    follower.resized();
-    view.setHeight(2320);
-    follower.resized();
-    expect(view.behindBy).toBe(0);
-    view.setHeight(2180);
-    follower.resized();
-    expect(view.behindBy).toBe(0);
-    // Scrolled well up, a card docking moves nothing, and the jump to the latest stays on offer until it is used.
-    follower.readerUp();
-    view.scrollTop -= 400;
-    follower.scrolled();
-    const top = view.scrollTop;
-    view.setHeight(2500);
-    follower.resized();
-    expect(view.scrollTop).toBe(top);
-    view.setHeight(2360);
-    follower.resized();
-    expect(view.scrollTop).toBe(top);
-    expect(changes).toEqual([true]);
-    follower.follow();
-    expect(view.behindBy).toBe(0);
-    expect(changes).toEqual([true, false]);
-  });
-
   it('says the reader is behind only once they are well up from the end, and jumps back on follow', () => {
     const view = new View();
     const changes: boolean[] = [];
@@ -232,6 +202,59 @@ describe('followEnd on the page', () => {
     p.handle.follow();
     expect(p.view.behindBy).toBe(0);
     expect(p.behind).toEqual([true, false]);
+  });
+
+  it('keeps following through a wheel up that the approval dock takes, and stops for one it passes on', () => {
+    // The dock scrolls on its own and keeps its scroll (overscroll-behavior: contain): a wheel there moves the dock,
+    // not the transcript, when the dock has more than it shows, or when a box in it is scrolled down and takes the
+    // wheel first. A dock that fits, with nothing scrolled in it, lets the wheel through to the transcript.
+    interface Box {
+      scrollTop: number;
+      scrollHeight: number;
+      clientHeight: number;
+      parentElement: Box | null;
+      ownScroll?: boolean;
+      closest(selector: string): Box | null;
+    }
+    const box = (parentElement: Box | null, over: Partial<Box> = {}): Box => {
+      const b: Box = {
+        scrollTop: 0,
+        scrollHeight: 100,
+        clientHeight: 100,
+        parentElement,
+        ...over,
+        closest: (selector) => {
+          for (let n: Box | null = b; n; n = n.parentElement)
+            if (selector === '[data-own-scroll]' && n.ownScroll) return n;
+          return null;
+        },
+      };
+      return b;
+    };
+    const p = page();
+    p.resize();
+    const grows = () => {
+      p.view.setHeight(p.view.scrollHeight + 200);
+      p.resize();
+    };
+    const dock = box(null, { ownScroll: true, scrollHeight: 600, clientHeight: 300 });
+    const card = box(dock);
+    p.listeners.get('wheel')?.({ deltaY: -30, target: box(card) });
+    grows();
+    expect(p.view.behindBy).toBe(0);
+    // The dock fits now, but the card's preview is scrolled down: the wheel scrolls the preview.
+    dock.scrollHeight = 300;
+    const preview = box(card, { scrollTop: 40, scrollHeight: 400 });
+    p.listeners.get('wheel')?.({ deltaY: -30, target: box(preview) });
+    grows();
+    expect(p.view.behindBy).toBe(0);
+    // With nothing in the dock to scroll, the wheel scrolls the transcript, and that is the reader leaving the end.
+    preview.scrollTop = 0;
+    p.listeners.get('wheel')?.({ deltaY: -30, target: box(preview) });
+    p.view.scrollTop -= 300;
+    p.listeners.get('scroll')?.({});
+    grows();
+    expect(p.view.behindBy).toBe(500);
   });
 
   it('stops watching when stopped', () => {

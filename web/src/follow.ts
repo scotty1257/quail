@@ -106,6 +106,37 @@ function typedInField(target: EventTarget | null): boolean {
   return el?.isContentEditable === true || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName ?? '');
 }
 
+/** A box in the scroller as a wheel finds it on the way up from its target. */
+interface WheelBox {
+  readonly scrollTop: number;
+  readonly scrollHeight: number;
+  readonly clientHeight: number;
+  readonly parentElement: WheelBox | null;
+}
+
+/**
+ * Marks a part of the scroller that scrolls on its own and keeps its scroll (overscroll-behavior: contain): the
+ * approval dock, which sits over the transcript's end on the composer.
+ */
+const OWN_SCROLL = '[data-own-scroll]';
+
+/**
+ * Whether a wheel at `target` is taken inside a part marked OWN_SCROLL, so the transcript does not move: the part has
+ * more than it shows (it then keeps the wheel, at its top too), or a box in it on the way up from the target (a
+ * preview) is scrolled down and takes the wheel first. A part that fits, with nothing in it scrolled, has nothing to
+ * scroll: the wheel goes on to the transcript, and is the reader's.
+ */
+function wheelStaysInPart(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => WheelBox | null } | null;
+  const part = typeof el?.closest === 'function' ? el.closest(OWN_SCROLL) : null;
+  if (!part) return false;
+  if (part.scrollHeight > part.clientHeight) return true;
+  for (let box = target as WheelBox | null; box && box !== part; box = box.parentElement) {
+    if (box.scrollTop > 0) return true;
+  }
+  return false;
+}
+
 /** What followEnd hands back: the jump-to-latest action and the way to stop. */
 export interface FollowHandle {
   follow(): void;
@@ -115,7 +146,8 @@ export interface FollowHandle {
 /**
  * Follows the end of `scroller` (ChatLayout's root) as `content` (the transcript) and the dock it holds grow, and
  * calls `onBehind` when the reader moves well up from the end or comes back. Every child of the scroller is watched,
- * so the composer growing (a queued message, an approval) keeps the last line above it too.
+ * so the composer growing (a queued message, an approval) keeps the last line above it too. A wheel up stops the
+ * following unless the approval dock takes it (wheelStaysInPart).
  */
 export function followEnd(
   scroller: HTMLElement,
@@ -129,7 +161,7 @@ export function followEnd(
 
   const onScroll = () => follower.scrolled();
   const onWheel = (e: WheelEvent) => {
-    if (e.deltaY < 0 && !e.ctrlKey) follower.readerUp();
+    if (e.deltaY < 0 && !e.ctrlKey && !wheelStaysInPart(e.target)) follower.readerUp();
   };
   const onKey = (e: KeyboardEvent) => {
     const up = UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey);

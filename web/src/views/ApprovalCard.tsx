@@ -22,6 +22,7 @@ import {
   keptWith,
   reasonSentence,
 } from '../approval';
+import { type Arrivals, nextArrivals } from '../arrive';
 import { NavArrowDown } from '../icons';
 import { folderName } from './page';
 
@@ -68,6 +69,7 @@ export function ApprovalCard({
   autoFocus,
   folder,
   onKeep,
+  rises,
 }: {
   block: Approval;
   onAnswer: SendAnswer;
@@ -76,6 +78,8 @@ export function ApprovalCard({
   folder?: string;
   /** The dock's: told while this card's answer, sent from here, has yet to show (see KeepCard). */
   onKeep?: KeepCard;
+  /** The dock's: the card arrived live, so it rises into place there as a card does in the transcript. */
+  rises?: boolean;
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
   const [text, setText] = useState('');
@@ -187,7 +191,7 @@ export function ApprovalCard({
   return (
     // A named section is a region, which a screen reader lists among the page's landmarks.
     <section
-      className={`approval risk-${block.risk}`}
+      className={`approval risk-${block.risk}${rises ? ' rise-card' : ''}`}
       data-answered={settled ? '' : undefined}
       aria-label={`Approve ${block.tool}`}
     >
@@ -210,6 +214,11 @@ export function ApprovalCard({
                 onSubmit={(e) => {
                   e.preventDefault();
                   sendText();
+                }}
+                // Escape in the box is the box's. Docked, the card sits in the composer's column, where Escape
+                // leaves a message edit (revise.ts), which the owner, writing here, does not mean to.
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') e.stopPropagation();
                 }}
               >
                 <TextArea
@@ -251,6 +260,10 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
  * The card's answers: a row of buttons, Allow once first and filled, then More with the rarer answers in the
  * terminal's words (none when there are none). The row wraps on a narrow screen. On the card that owns the window's
  * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips: `aria-keyshortcuts` says it.
+ *
+ * Under the row, a line says what Always allow grants, in the tooltip's words. Only a touch screen shows it (the
+ * stylesheet's `pointer: coarse`): there a tap acts at once, and Astryx opens no tooltip on a tap that acts, so the
+ * grant would otherwise go unread. A screen reader skips it, having the same words as the button's description.
  */
 function Actions({
   actions,
@@ -261,28 +274,36 @@ function Actions({
   ownsKeys: boolean;
   onChoose: (answer: ButtonAnswer) => void;
 }): ReactNode {
+  const grant = actions.buttons.find((b) => b.answer === 'always');
   return (
-    <div className="approval-actions">
-      {actions.buttons.map((action) => (
-        <ActionButton key={action.answer} action={action} ownsKeys={ownsKeys} onChoose={onChoose} />
-      ))}
-      {actions.more.length > 0 && (
-        <DropdownMenu
-          placement="below"
-          alignment="end"
-          items={actions.more.map((item) => ({
-            id: item.answer,
-            label: item.label,
-            onClick: () => onChoose(item.answer),
-          }))}
-          renderTrigger={(trigger) => (
-            <Button variant="ghost" label="More answers" endContent={<Icon icon={NavArrowDown} />} {...trigger}>
-              More
-            </Button>
-          )}
-        />
+    <>
+      <div className="approval-actions">
+        {actions.buttons.map((action) => (
+          <ActionButton key={action.answer} action={action} ownsKeys={ownsKeys} onChoose={onChoose} />
+        ))}
+        {actions.more.length > 0 && (
+          <DropdownMenu
+            placement="below"
+            alignment="end"
+            items={actions.more.map((item) => ({
+              id: item.answer,
+              label: item.label,
+              onClick: () => onChoose(item.answer),
+            }))}
+            renderTrigger={(trigger) => (
+              <Button variant="ghost" label="More answers" endContent={<Icon icon={NavArrowDown} />} {...trigger}>
+                More
+              </Button>
+            )}
+          />
+        )}
+      </div>
+      {grant?.wording && (
+        <p className="approval-grant" aria-hidden="true">
+          {`${grant.label}: ${grant.wording}`}
+        </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -337,29 +358,40 @@ export function useApprovalDock(blocks: readonly Block[]): ApprovalDockState {
 /**
  * The pending approvals, docked on top of the composer and joined to it, so one stays in view until it is answered.
  * Several stand in the transcript's order, the newest last, nearest the composer: it owns the window's keys, as the
- * newest card always has. The stack takes at most half the window and scrolls itself past that, so when a new one
- * arrives the stack shows it from its top: the card the keys answer is the one in view. Nothing when none waits.
+ * newest card always has, and its buttons name them. The stack takes at most half the window and scrolls itself past
+ * that, so when a new one arrives the stack shows it from its top, its buttons held on the stack's bottom edge
+ * (app.css). The keys stay the newest's while the owner scrolls an older one into view: the hints say whose they are.
+ *
+ * A card that arrives while the page watches the conversation live (`session`, `caughtUp`: see nextArrivals) rises
+ * into place as a card does in the transcript. Answered, it moves to the transcript, which knows it came from here and
+ * does not raise it again. Marked `data-own-scroll`, so a wheel the stack takes is not the reader leaving the end of
+ * the transcript (follow.ts). Nothing when none waits.
  */
 export function ApprovalDock({
   approvals,
   onAnswer,
   onKeep,
   folder,
+  session,
+  caughtUp,
 }: {
   approvals: readonly Approval[];
   onAnswer: SendAnswer;
   onKeep: KeepCard;
   folder?: string;
+  session: string;
+  caughtUp: boolean;
 }): ReactNode {
   const owner = approvals.findLast((b) => b.answer === undefined)?.id;
   const newest = approvals.at(-1)?.id;
   const stack = useRef<HTMLDivElement>(null);
+  const arrived = useDockArrivals(session, caughtUp, approvals);
   useLayoutEffect(() => {
     if (newest !== undefined && stack.current) showNewest(stack.current);
   }, [newest]);
   if (approvals.length === 0) return null;
   return (
-    <div className="approval-dock" ref={stack}>
+    <div className="approval-dock" ref={stack} data-own-scroll="">
       {approvals.map((block) => (
         <ApprovalCard
           key={block.id}
@@ -368,10 +400,21 @@ export function ApprovalDock({
           autoFocus={block.id === owner}
           folder={folder}
           onKeep={onKeep}
+          rises={arrived.has(block.id)}
         />
       ))}
     </div>
   );
+}
+
+/**
+ * The docked cards that arrived live, kept between renders as the transcript keeps its own (nextArrivals). Updating
+ * the ref in render is safe: the same approvals give the same Arrivals, so a render that runs twice changes nothing.
+ */
+function useDockArrivals(session: string, caughtUp: boolean, approvals: readonly Approval[]): Arrivals['arrived'] {
+  const seen = useRef<Arrivals | undefined>(undefined);
+  seen.current = nextArrivals(seen.current, { session, caughtUp, ids: approvals.map((b) => b.id) }, Date.now());
+  return seen.current.arrived;
 }
 
 /**

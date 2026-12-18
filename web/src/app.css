@@ -3983,6 +3983,23 @@ button.row-title:disabled {
   opacity: 0.6;
 }
 
+/*
+ * What Always allow grants, under the row in the tooltip's words: small and secondary, and only under a finger,
+ * where a tap acts at once and shows no tooltip. A pointer reads the tooltip instead.
+ */
+.approval-grant {
+  display: none;
+  margin: var(--spacing-2) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+@media (pointer: coarse) {
+  .approval-grant {
+    display: block;
+  }
+}
+
 .approval-note {
   display: flex;
   flex-direction: column;
@@ -4029,11 +4046,11 @@ button.row-title:disabled {
 }
 
 /*
- * The approval dock: the pending approvals on top of the composer, joined to it, so one stays in view until it is
- * answered. The dock's column parts its lines by a gap; the stack takes it back under itself, so the newest card's
- * bottom edge meets the composer. Several stand apart as cards do. The stack takes at most half the window and
- * scrolls itself past that (ApprovalDock shows the newest), so the composer and some of the transcript stay in view.
- * It is positioned, so a card's offsetTop is measured from it.
+ * The approval dock: the pending approvals on top of the composer, so one stays in view until it is answered.
+ * Several stand apart as cards do. The stack takes at most half the window and scrolls itself past that (ApprovalDock
+ * shows the newest), so the composer and some of the transcript stay in view; it keeps its scroll to itself, so a
+ * wheel at its top does not move the transcript (follow.ts reads its data-own-scroll). It is positioned, so a card's
+ * offsetTop is measured from it.
  */
 .approval-dock {
   position: relative;
@@ -4041,25 +4058,58 @@ button.row-title:disabled {
   flex-direction: column;
   gap: var(--spacing-2);
   max-block-size: calc(var(--viewport-height, 100dvh) / 2);
-  margin-block-end: calc(-1 * var(--spacing-2));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 /*
- * Where the newest card meets the composer, both corners are small, so the two read as one block, and the card draws
- * no line of its own along the seam: the composer's top edge is it.
+ * The newest card joins the composer's box when the box is the next thing under it. A queued message or an attached
+ * image (the drawer, before the box) stands between them otherwise, and then each keeps its corners and the gap.
+ * The dock's column parts its lines by a gap; joined, the stack takes it back under itself, so the card meets the box.
  */
-.approval-dock > .approval:last-child {
+.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock {
+  margin-block-end: calc(-1 * var(--spacing-2));
+}
+
+/*
+ * Where the card meets the box, both corners are small, so the two read as one block, and the card draws no line of
+ * its own along the seam: the box's top edge is it.
+ */
+.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock > .approval:last-child {
   border-block-end-width: 0;
   border-end-start-radius: var(--radius-inner);
   border-end-end-radius: var(--radius-inner);
 }
 
-/* The composer's box, met by the card. A queued message stands between them, so with one the box keeps its corners. */
-.approval-dock + .composer:not(:has(> .queued)) .astryx-chat-composer > :has(.composer-text) {
+/* The composer's box, met by the card: its top corners as small as the card's bottom ones. */
+.dock:not(:has(> .composer > .queued, .attachment-drawer))
+  > .approval-dock
+  + .composer
+  .astryx-chat-composer
+  > :has(.composer-text) {
   border-start-start-radius: var(--radius-inner);
   border-start-end-radius: var(--radius-inner);
+}
+
+/*
+ * A card taller than the dock (a long diff; on a phone the dock is a few lines high, fewer with the keyboard up)
+ * scrolls there, and its buttons stay on the dock's bottom edge, on the card's fill, so Allow once and No are always
+ * in view. The fold takes the card's padding under it and the card's gap over it, so in place nothing moves, and
+ * held on the edge the buttons keep that room around them.
+ */
+.approval-dock .approval-fold {
+  position: sticky;
+  inset-block-end: 0;
+  margin-block-start: calc(-1 * var(--spacing-3));
+  margin-block-end: calc(-1 * var(--spacing-4));
+  padding-block-start: var(--spacing-3);
+  padding-block-end: var(--spacing-4);
+  background-color: inherit;
+}
+
+/* In the dock the preview takes at most a quarter of the window, so on a laptop the whole card fits the dock's half. */
+.approval-dock .approval-preview {
+  max-height: min(calc(var(--spacing-8) * 8), calc(var(--viewport-height, 100dvh) / 4));
 }
 
 /*

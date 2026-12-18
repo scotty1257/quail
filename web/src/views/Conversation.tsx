@@ -356,7 +356,14 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
               {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
               {voice && <VoiceAnnouncer text={talk.announcement} />}
               {/* Last before the composer, so the card meets it (.approval-dock in app.css). */}
-              <ApprovalDock approvals={dock.approvals} onAnswer={answer} onKeep={dock.keep} folder={state.status.cwd} />
+              <ApprovalDock
+                approvals={dock.approvals}
+                onAnswer={answer}
+                onKeep={dock.keep}
+                folder={state.status.cwd}
+                session={sessionId}
+                caughtUp={state.caughtUp}
+              />
               <Composer
                 connection={connection}
                 controller={composer}

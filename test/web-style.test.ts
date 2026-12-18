@@ -420,11 +420,14 @@ describe('the browser stylesheet', () => {
   });
 
   it('joins a docked approval to the composer: no gap between them, and small corners where they meet', () => {
+    // Only when the composer's box is the next thing under the card: a queued message or an attached image (the
+    // drawer, before the box) between them leaves both their own corners, and the gap between them.
+    const joined = '.dock:not(:has(> .composer > .queued, .attachment-drawer))';
     // The dock's column parts its lines by a gap; the approvals cancel it under them, so the card meets the composer.
-    expect(lengthPx(declared('.approval-dock', 'margin-block-end') ?? '')).toBe(
+    expect(lengthPx(declared(`${joined} > .approval-dock`, 'margin-block-end') ?? '')).toBe(
       -lengthPx(declared('.dock', 'gap') ?? ''),
     );
-    const join = '.approval-dock > .approval:last-child';
+    const join = `${joined} > .approval-dock > .approval:last-child`;
     const small = lengthPx('var(--radius-inner)');
     expect(small).toBeLessThan(lengthPx('var(--radius-container)'));
     for (const corner of ['border-end-start-radius', 'border-end-end-radius']) {
@@ -432,14 +435,52 @@ describe('the browser stylesheet', () => {
     }
     // The composer's top edge is the seam: the card draws no line of its own along it.
     expect(declared(join, 'border-block-end-width')).toBe('0');
-    const composer = '.approval-dock + .composer:not(:has(> .queued)) .astryx-chat-composer > :has(.composer-text)';
+    const composer = `${joined} > .approval-dock + .composer .astryx-chat-composer > :has(.composer-text)`;
     for (const corner of ['border-start-start-radius', 'border-start-end-radius']) {
       expect(lengthPx(declared(composer, corner) ?? ''), corner).toBe(small);
     }
+    // No rule joins them without asking that: every rule that cancels the dock's gap, or rounds a corner of a card
+    // in it or of the box under it, is guarded.
+    const sets = (r: { body: string }, property: RegExp) => decls(r.body).some(([p]) => property.test(p));
+    const joining = rulesOf(CSS).flatMap((r) => [
+      ...(sets(r, /^margin-block-end$/) ? r.selectors.filter((s) => s.endsWith('.approval-dock')) : []),
+      ...(sets(r, /^border-(start|end)-(start|end)-radius$/)
+        ? r.selectors.filter((s) => s.includes('.approval-dock'))
+        : []),
+    ]);
+    expect(joining).toHaveLength(3);
+    for (const selector of joining) expect(selector.startsWith(`${joined} > `), selector).toBe(true);
     // Several waiting stand apart from each other, and their stack never takes more than half the window.
     expect(lengthPx(declared('.approval-dock', 'gap') ?? '')).toBeGreaterThan(0);
     expect(declared('.approval-dock', 'max-block-size')).toBe('calc(var(--viewport-height, 100dvh) / 2)');
     expect(declared('.approval-dock', 'overflow-y')).toBe('auto');
+  });
+
+  it('keeps a docked card’s buttons in view however tall the card, on the card’s fill, its padding kept', () => {
+    // A card taller than the dock scrolls there, and its buttons stay on the dock's bottom edge.
+    const fold = '.approval-dock .approval-fold';
+    expect(declared(fold, 'position')).toBe('sticky');
+    expect(declared(fold, 'inset-block-end')).toBe('0');
+    expect(declared(fold, 'background-color')).toBe('inherit');
+    // The fold carries the card's padding under it and the card's gap over it, so in place nothing moves.
+    expect(declared(fold, 'padding-block-end')).toBe(declared('.approval', 'padding'));
+    expect(declared(fold, 'margin-block-end')).toBe(`calc(-1 * ${declared('.approval', 'padding')})`);
+    expect(declared(fold, 'padding-block-start')).toBe(declared('.approval', 'gap'));
+    expect(declared(fold, 'margin-block-start')).toBe(`calc(-1 * ${declared('.approval', 'gap')})`);
+    // In the dock the preview takes at most a quarter of the window, so on a laptop the whole card fits its half.
+    expect(declared('.approval-dock .approval-preview', 'max-height')).toBe(
+      `min(${declared('.approval-preview', 'max-height')}, calc(var(--viewport-height, 100dvh) / 4))`,
+    );
+  });
+
+  it('says what Always allow grants under the row only under a finger, in small secondary text', () => {
+    expect(declaredAtTop('.approval-grant', 'display')).toBe('none');
+    const coarse = rulesOf(CSS).filter(
+      (r) => r.selectors.includes('.approval-grant') && r.at.includes('@media (pointer: coarse)'),
+    );
+    expect(coarse.flatMap((r) => decls(r.body))).toContainEqual(['display', 'block']);
+    expect(declared('.approval-grant', 'color')).toBe('var(--color-text-secondary)');
+    expect(declared('.approval-grant', 'font-size')).toBe('var(--font-size-sm)');
   });
 
   it('folds an answered approval away at once, with no blink first', () => {

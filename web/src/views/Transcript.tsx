@@ -129,7 +129,10 @@ export function Transcript({
    * it sits on that turn's tint (see transcriptParts).
    */
   tail?: ReactNode;
-  /** The approvals docked on the composer instead, by block id (useApprovalDock): their rows are left out. */
+  /**
+   * The approvals docked on the composer instead, by block id (useApprovalDock): their rows are left out, and one that
+   * moves here from the dock, answered, does not rise again (the dock raised it as it arrived).
+   */
   docked?: ReadonlySet<string>;
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
   folder?: string;
@@ -159,6 +162,7 @@ export function Transcript({
   const [marked, setMarked] = useState(startsMarked);
   useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
+  const fromDock = useOnceDocked(session, docked);
   const rows = transcriptRows({
     blocks,
     mode,
@@ -176,7 +180,7 @@ export function Transcript({
     marked,
     editing,
     readImage,
-    arrived: arrivals.arrived,
+    arrived: arrivedHere(arrivals.arrived, fromDock),
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
     dated: new Set(parts.flatMap((p) => (p.kind === 'message' && p.divider !== undefined ? [p.row.id] : []))),
@@ -196,6 +200,26 @@ function useArrived(session: string, caughtUp: boolean, blocks: readonly Block[]
   const seen = useRef<Arrivals | undefined>(undefined);
   seen.current = nextArrivals(seen.current, { session, caughtUp, ids: blocks.map((b) => b.id) }, Date.now());
   return seen.current;
+}
+
+/**
+ * The approvals this conversation has had in the dock (useApprovalDock), kept between renders, per conversation, whose
+ * block ids can be the same as another's. Adding in render is safe: a render that runs twice adds the same ids.
+ */
+function useOnceDocked(session: string, docked: ReadonlySet<string> | undefined): ReadonlySet<string> {
+  const seen = useRef<{ session: string; ids: Set<string> } | undefined>(undefined);
+  if (seen.current?.session !== session) seen.current = { session, ids: new Set() };
+  for (const id of docked ?? []) seen.current.ids.add(id);
+  return seen.current.ids;
+}
+
+/**
+ * What moves into place in the transcript: every arrival but the approvals that arrived in the dock. One rose there,
+ * so when it moves here answered it just appears.
+ */
+function arrivedHere(arrived: Arrivals['arrived'], fromDock: ReadonlySet<string>): Arrivals['arrived'] {
+  if (![...arrived.keys()].some((id) => fromDock.has(id))) return arrived;
+  return new Map([...arrived].filter(([id]) => !fromDock.has(id)));
 }
 
 /**

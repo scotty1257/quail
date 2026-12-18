@@ -211,6 +211,18 @@ describe('the approval card', () => {
     expect(html).not.toMatch(/autofocus/i);
   });
 
+  it('says under the row what Always allow grants, for a touch screen, where a tap shows no tooltip', () => {
+    const html = card(approval({ label: 'npm test', command: 'npm test', rule: 'run_command(npm test*)' }));
+    // The tooltip's words after the button's name; a screen reader has them already, as the button's description.
+    expect(html).toContain(
+      `<p class="approval-grant" aria-hidden="true">Always allow: Yes, and don't ask again for npm test this session</p>`,
+    );
+    expect(html.indexOf('approval-grant')).toBeGreaterThan(html.lastIndexOf('More answers'));
+    // Only a grant needs it: Allow once and No say what they do, and Edit first opens a box before anything runs.
+    expect(card(approval({ choices: ['yes', 'edit', 'feedback', 'no'] }))).not.toContain('approval-grant');
+    expect(card(approval({ answer: 'always' }))).not.toContain('approval-grant');
+  });
+
   it('still never allows on plain Enter from the composer', () => {
     const block = approval();
     const key = (k: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) =>
@@ -306,6 +318,34 @@ describe('the approval card', () => {
     // Ctrl+Enter still allows from the map.
     const allow = { key: 'Enter', ctrlKey: true, metaKey: false, target: element('svg', ['[data-keeps-escape]']) };
     expect(approvalKey(allow, block)).toBe('yes');
+  });
+
+  it('leaves the first Escape to an open tooltip, which closes on it, wherever the focus is', () => {
+    // Astryx's tooltip is a popover with the tooltip role; the copy it fades out as it closes is inert.
+    const block = approval();
+    const page = (query: (selector: string) => unknown) => ({ querySelector: query });
+    const tipOpen = page((selector) =>
+      selector.includes('[role="tooltip"]') && selector.includes(':popover-open') && selector.includes(':not([inert])')
+        ? {}
+        : null,
+    );
+    const on = (doc: unknown) => ({ tagName: 'BODY', value: '', closest: () => null, ownerDocument: doc });
+    const press = (key: string, doc: unknown, mods: { ctrlKey?: boolean } = {}) =>
+      approvalKey({ key, ctrlKey: false, metaKey: false, ...mods, target: on(doc) }, block);
+    expect(press('Escape', tipOpen)).toBeUndefined();
+    expect(
+      press(
+        'Escape',
+        page(() => null),
+      ),
+    ).toBe('no');
+    // A browser that can't ask for an open popover shows no tooltip as one: Escape declines there as before.
+    const noPopovers = page(() => {
+      throw new SyntaxError('unknown pseudo-class');
+    });
+    expect(press('Escape', noPopovers)).toBe('no');
+    // An open tooltip leaves Ctrl+Enter alone.
+    expect(press('Enter', tipOpen, { ctrlKey: true })).toBe('yes');
   });
 
   it('marks an answered card’s outcome, and marks it answered only once the answer shows', () => {

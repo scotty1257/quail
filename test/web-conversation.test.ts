@@ -176,7 +176,9 @@ describe('a pending approval', () => {
     expect(commands(dock(out))).toEqual(['npm test']);
     expect(commands(transcript(out))).toEqual([]);
     // The card is the last thing before the composer, so the two meet.
-    expect(dock(out)).toMatch(/<div class="approval-dock">.*<\/section><\/div>$/s);
+    expect(dock(out)).toMatch(/<div class="approval-dock"[^>]*>.*<\/section><\/div>$/s);
+    // It is marked as scrolling on its own, so a wheel it takes does not stop the transcript following its end.
+    expect(dock(out)).toContain('<div class="approval-dock" data-own-scroll="">');
   });
 
   it('once answered, shows in the transcript where the call was, and leaves the dock', () => {
