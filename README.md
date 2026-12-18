@@ -472,6 +472,28 @@ says how they differ and asks which to keep.
   network: its own scripts run, but fetches, links, forms, nested frames and WebRTC are blocked. Nothing a mockup
   does can pick, keep or write for you; only the pane's own buttons can.
 
+### Images: `generate_image` and MCP pictures
+
+In chat and code mode the model has a `generate_image` tool. Ask for a picture ("draw a diagram of the sync flow",
+"make an icon for this app") and it describes what to draw and calls the tool, which sends the description to an
+OpenRouter image model and saves the result in the project.
+
+- **Where pictures go.** Each picture is saved as `.quail/images/<date>-<id>.png` in the conversation's folder, and
+  the model is told the path, so it can use the file in later steps. In a chat in your home folder that is
+  `~/.quail/images/`.
+- **Where you see them.** In the terminal, a link under the tool opens the file. In quail web and the Quail app, a
+  thumbnail under the tool opens the image viewer. A reopened conversation still shows them, and a picture whose
+  file has since been deleted shows "Image not found".
+- **Editing a picture.** Name an image ("make the background of logo.png transparent") and the model passes its path
+  as `image`. That file gets the same checks as `read_file`: your deny and ask rules for `read_file` cover it, and a
+  secret-looking path always asks.
+- **Cost and approval.** Each call costs money on OpenRouter, so it asks first unless auto mode is on. It needs an
+  OpenRouter key (`OPENROUTER_API_KEY`, or `quail setup openrouter`). `imageModel` picks the model; the default is
+  `google/gemini-3.1-flash-image`.
+- **Pictures from MCP tools.** When an MCP tool returns an image, quail saves it in `.quail/images/` the same way and
+  shows it to you. The model gets the image too when it can see images (PNG and JPEG only); otherwise it gets the
+  saved path. An image that can't be read, or is over 20 MB, is named in the result and not saved.
+
 ### Local API: `quail serve`
 
 `quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory
@@ -676,6 +698,7 @@ Other settings worth knowing:
 | `checks.lspDiagnostics` | `true` | Check each edited file with its language server and return the errors with the edit result |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
+| `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
 
 ### Environment variables
 
