@@ -1507,11 +1507,31 @@ describe('the surfaces and the one column', () => {
             .flatMap((r) => decls(r.body)),
         );
       expect(folded(':root[data-short-viewport] .dock .status')).toMatchObject({ display: 'none' });
+      // The key caps would crowd the one row, and with the keyboard up the owner is already typing.
+      expect(folded(':root[data-short-viewport] .dock .composer-keys')).toMatchObject({ display: 'none' });
       expect(folded(body)).toMatchObject({ 'flex-direction': 'row', 'align-items': 'flex-end' });
       expect(folded(`${body} > :has(.composer-text)`)).toMatchObject({ flex: '1', 'min-width': '0' });
       // The footer's two groups take their places in the row: the plus's first, Send's last.
       expect(folded(footer)).toMatchObject({ display: 'contents' });
       expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
+    });
+
+    it("draws the key caps as the placeholder's muted words, which a press goes through to the field", () => {
+      // The caps finish the placeholder, so they are its colour, which the test above holds at 4.5:1 on the glass.
+      expect(declared('.composer-keys', 'color')).toBe(declared('.composer-text::placeholder', 'color'));
+      expect(declared('.composer-keys', 'pointer-events')).toBe('none');
+      // The field keeps its placeholder's room; the caps take what is left, one cap high, and a cap with no room
+      // wraps out of sight rather than over the placeholder (390px wide holds both; 320px, the commands alone).
+      expect(declared('.composer-keys', 'max-inline-size')).toBe(
+        `calc(100% - var(--quail-composer-hint-room) - ${declared('.composer-row', 'gap')})`,
+      );
+      expect(declared('.composer-keys', 'flex')).toBe('0 1 auto');
+      expect(declared('.composer-keys', 'flex-wrap')).toBe('wrap');
+      expect(declared('.composer-keys', 'overflow')).toBe('hidden');
+      expect(declared('.composer-keys', 'block-size')).toBe(declared('.composer-key kbd', 'block-size'));
+      // A cap is outlined with a hairline, not filled, so the words in it sit on the same ground as the rest.
+      expect(declared('.composer-key kbd', 'border')).toBe('1px solid var(--color-border)');
+      expect(declared('.composer-key kbd', 'background-color')).toBeUndefined();
     });
 
     it('falls back to the opaque surface under Reduce Transparency and where backdrop-filter is unsupported', () => {

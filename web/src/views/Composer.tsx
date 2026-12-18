@@ -17,7 +17,16 @@ import {
   useState,
 } from 'react';
 import { type Attachment, dataUrl, imageRoom } from '../attachment';
-import { composerKey, composerPlaceholder, dictationKey, holdFocus, insertSpoken } from '../composer';
+import {
+  type ComposerHint,
+  composerHints,
+  composerKey,
+  composerPlaceholder,
+  dictationKey,
+  hintsDescription,
+  holdFocus,
+  insertSpoken,
+} from '../composer';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
 import { blankIn } from '../draft';
@@ -288,6 +297,29 @@ function clipsOf(el: HTMLElement): Edges[] {
 }
 
 /**
+ * The keys that open a menu, as caps at the field's end while it is empty and idle (composerHints): `/ commands`,
+ * `@ files`. They are hints, not buttons: a press on them reaches the field behind (app.css), and a screen reader hears
+ * them once, as the sentence the field is described by, not as a bare slash and at sign.
+ */
+function KeyCaps({ id, hints }: { id: string; hints: readonly ComposerHint[] }): ReactNode {
+  return (
+    <>
+      <span className="composer-keys" aria-hidden="true">
+        {hints.map((h) => (
+          <span key={h.key} className="composer-key">
+            <kbd>{h.key}</kbd>
+            {h.label}
+          </span>
+        ))}
+      </span>
+      <span id={id} className="sr-only">
+        {hintsDescription(hints)}
+      </span>
+    </>
+  );
+}
+
+/**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
  * images come in by paste, drop or the plus at the left of the box, which opens the picker. An attached image opens in
@@ -357,6 +389,8 @@ export function Composer({
   const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held, approvalWaiting });
+  const hints = composerHints({ busy, files: sessionId !== undefined, held, approvalWaiting, text });
+  const hintsId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const dictation = useDictation({ request: connection.request, onText: insertWords, onError });
 
@@ -565,6 +599,7 @@ export function Composer({
               placeholder={placeholder}
               onChange={(e) => composer.type(e.target.value, e.target.selectionStart ?? e.target.value.length)}
               onKeyDown={onKeyDown}
+              aria-describedby={hints.length > 0 ? hintsId : undefined}
               // The box drives the menu: it says it may offer a list, and which row the arrows are on.
               aria-autocomplete="list"
               aria-controls={menu !== 'none' ? menuId : undefined}
@@ -587,6 +622,7 @@ export function Composer({
                 }
               }}
             />
+            {hints.length > 0 && <KeyCaps id={hintsId} hints={hints} />}
           </div>
         }
         footerActions={

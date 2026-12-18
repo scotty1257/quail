@@ -3,8 +3,10 @@ import {
   BANG_REFUSAL,
   type ComposerState,
   commandMatches,
+  composerHints,
   composerKey,
   composerPlaceholder,
+  hintsDescription,
   holdFocus,
   mentionAt,
   mentionText,
@@ -106,9 +108,9 @@ describe('a queued message recalled to the composer', () => {
 });
 
 describe('the placeholder', () => {
-  it('names Quail, and offers @ for files only where there is a folder to complete paths in', () => {
-    expect(composerPlaceholder({ busy: false, files: true })).toBe('Message Quail, / for commands, @ for files');
-    expect(composerPlaceholder({ busy: false, files: false })).toBe('Message Quail, / for commands');
+  it('names Quail and nothing else while idle: the keys are caps beside it (composerHints)', () => {
+    expect(composerPlaceholder({ busy: false, files: true })).toBe('Message Quail');
+    expect(composerPlaceholder({ busy: false, files: false })).toBe('Message Quail');
     expect(composerPlaceholder({ busy: true, files: true })).toBe('Quail is working. Type to queue a message');
   });
 
@@ -122,6 +124,33 @@ describe('the placeholder', () => {
 
   it('says the conversation is opening while home holds the box', () => {
     expect(composerPlaceholder({ busy: false, files: false, held: true })).toBe('Opening the conversation…');
+  });
+});
+
+describe("the field's key caps", () => {
+  const idle = { busy: false, files: true, text: '' };
+
+  it('offer / for commands, and @ for files only where there is a folder to complete paths in', () => {
+    expect(composerHints(idle)).toEqual([
+      { key: '/', label: 'commands' },
+      { key: '@', label: 'files' },
+    ]);
+    expect(composerHints({ ...idle, files: false })).toEqual([{ key: '/', label: 'commands' }]);
+  });
+
+  it('show only while the field is empty and idle, so they never sit beside typed words or another hint', () => {
+    expect(composerHints({ ...idle, text: 'h' })).toEqual([]);
+    // Only spaces is still something typed: the caret has moved past where the caps would be read.
+    expect(composerHints({ ...idle, text: ' ' })).toEqual([]);
+    expect(composerHints({ ...idle, busy: true })).toEqual([]);
+    expect(composerHints({ ...idle, held: true })).toEqual([]);
+    expect(composerHints({ ...idle, approvalWaiting: true })).toEqual([]);
+  });
+
+  it('read to a screen reader as a sentence, since the caps themselves are hidden from it', () => {
+    expect(hintsDescription(composerHints(idle))).toBe('Type / for commands or @ for files.');
+    expect(hintsDescription(composerHints({ ...idle, files: false }))).toBe('Type / for commands.');
+    expect(hintsDescription([])).toBe('');
   });
 });
 

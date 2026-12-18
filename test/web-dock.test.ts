@@ -92,7 +92,7 @@ describe('the composer markup', () => {
     const id = /<textarea[^>]*\sid="([^"]+)"/.exec(html)?.[1];
     expect(id).toBeTruthy();
     expect(html).toContain(`<label for="${id}" class="sr-only">Message</label>`);
-    expect(html).toContain('placeholder="Message Quail, / for commands, @ for files"');
+    expect(html).toContain('placeholder="Message Quail"');
     expect(html).toContain('aria-label="Attach an image"');
     expect(html).toMatch(/aria-label="Send/);
     expect(html).not.toContain('prompt-glyph');
@@ -124,7 +124,7 @@ describe('the composer markup', () => {
         footer: createElement('span', { className: 'pickers' }, 'Mode and Project'),
       }),
     );
-    expect(html).toContain('placeholder="Message Quail, / for commands"');
+    expect(html).toContain('placeholder="Message Quail"');
     expect(html).toContain('Mode and Project');
     expect(html).toMatch(/aria-label="Send/);
     expect(html).not.toContain('Queued, sends when quail is done');

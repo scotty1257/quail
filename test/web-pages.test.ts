@@ -328,7 +328,7 @@ describe('the home page', () => {
 
   it('writes in the real composer, with no @ for files and the Mode picker in its footer', () => {
     expect(home.match(/class="composer"/g)).toHaveLength(1);
-    expect(home).toContain('placeholder="Message Quail, / for commands"');
+    expect(home).toContain('placeholder="Message Quail"');
     expect(inFooter(home, 'Mode')).toBeGreaterThan(-1);
     expect(home).toContain('>Chat</span>');
   });

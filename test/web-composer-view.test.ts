@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { attachmentFrom } from '../web/src/attachment';
+import { createComposer } from '../web/src/composing';
 import { Attachments, Composer, ThumbnailFace, takeFiles, thumbnailKey } from '../web/src/views/Composer';
 
 const render = (props: Partial<Parameters<typeof Composer>[0]> = {}) =>
@@ -165,5 +166,52 @@ describe("the picker's files", () => {
     expect(takeFiles(input)).toEqual([file]);
     expect(input.value).toBe('');
     expect(takeFiles({ files: null, value: '' })).toEqual([]);
+  });
+});
+
+describe("the field's key caps", () => {
+  /** The caps' box, as its markup, or '' when it is not drawn. */
+  const caps = (html: string) =>
+    /<span class="composer-keys"[^>]*>(?:<span class="composer-key">.*?<\/span>)*<\/span>/.exec(html)?.[0] ?? '';
+
+  it('sit after the field in its row while it is empty and idle, as key caps hidden from a screen reader', () => {
+    const html = render({ sessionId: 's1' });
+    const row = /<div class="composer-row">.*?<\/div>/.exec(html)?.[0] ?? '';
+    const keys = caps(row);
+    expect(row.indexOf('</textarea>')).toBeLessThan(row.indexOf('class="composer-keys"'));
+    expect(keys).toMatch(/^<span class="composer-keys" aria-hidden="true">/);
+    expect([...keys.matchAll(/<kbd>(.)<\/kbd>/g)].map((m) => m[1])).toEqual(['/', '@']);
+    expect(keys).toContain('commands');
+    expect(keys).toContain('files');
+  });
+
+  it('are read once, as a sentence the field is described by', () => {
+    const html = render({ sessionId: 's1' });
+    const by = /<textarea[^>]*aria-describedby="([^"]+)"/.exec(html)?.[1];
+    expect(by).toBeTruthy();
+    expect(html).toContain(`<span id="${by}" class="sr-only">Type / for commands or @ for files.</span>`);
+  });
+
+  it('offer no @ before a conversation exists, with no folder to complete paths in', () => {
+    const keys = caps(render());
+    expect(keys).toContain('<kbd>/</kbd>');
+    expect(keys).not.toContain('<kbd>@</kbd>');
+  });
+
+  it('go while something is typed, while quail works and while home holds the field, and the description with them', () => {
+    const typed = createComposer({
+      connection: { request: (() => new Promise(() => {})) as never },
+      onError: () => {},
+    });
+    typed.type('hello');
+    for (const html of [
+      render({ sessionId: 's1', controller: typed }),
+      render({ sessionId: 's1', busy: true }),
+      render({ held: true }),
+      render({ sessionId: 's1', approvalWaiting: true }),
+    ]) {
+      expect(html).not.toContain('composer-keys');
+      expect(html).not.toMatch(/<textarea[^>]*aria-describedby/);
+    }
   });
 });

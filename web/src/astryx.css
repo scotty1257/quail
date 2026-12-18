@@ -187,6 +187,11 @@
   --quail-column-inset: var(--spacing-4);
   /* On home the box is less round than a conversation's. */
   --quail-composer-radius: 0.875rem;
+  /*
+   * The room the field keeps for its idle placeholder ("Message Quail", 148px with its padding at the message size)
+   * while the key caps sit beside it, so it stays on one line and a cap with no room left drops out instead.
+   */
+  --quail-composer-hint-room: 9.5rem;
 
   /*
    * Covey's motion: controls move smoothly on the soft ease or Astryx's own curves (stepped, they read as dropped

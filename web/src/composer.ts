@@ -115,10 +115,10 @@ export function holdFocus(e: { preventDefault: () => void }): void {
 }
 
 /**
- * The composer's hint. `@` completes paths in a conversation's folder, so it is offered only where there is one (not
- * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn,
- * and while an approval waits it points at the card, since the turn waits on the owner, not on Quail. While home
- * holds the box it says why nothing can be typed.
+ * The composer's hint. Idle, it names Quail and nothing else: the keys that open a menu are caps at the field's end
+ * (composerHints). While a turn runs, the hint says a message will wait its turn, and while an approval waits it
+ * points at the card, since the turn waits on the owner, not on Quail. While home holds the box it says why nothing
+ * can be typed.
  */
 export function composerPlaceholder(o: {
   busy: boolean;
@@ -129,7 +129,40 @@ export function composerPlaceholder(o: {
   if (o.held) return 'Opening the conversation…';
   if (o.approvalWaiting) return 'Answer the card above, or type to queue a message.';
   if (o.busy) return 'Quail is working. Type to queue a message';
-  return o.files ? 'Message Quail, / for commands, @ for files' : 'Message Quail, / for commands';
+  return 'Message Quail';
+}
+
+/** A key that opens a menu in the composer, drawn as a cap beside what it opens. */
+export interface ComposerHint {
+  key: '/' | '@';
+  label: string;
+}
+
+/**
+ * The key caps at the field's end: `/` for commands, and `@` for files where there is a conversation's folder to
+ * complete paths in (not on the home page, before a conversation exists). They show only while the field is empty
+ * and idle: typed words would run into them, and while a turn runs, an approval waits or home holds the field, the
+ * placeholder has something else to say.
+ */
+export function composerHints(o: {
+  busy: boolean;
+  files: boolean;
+  text: string;
+  held?: boolean;
+  approvalWaiting?: boolean;
+}): ComposerHint[] {
+  if (o.text !== '' || o.busy || o.held || o.approvalWaiting) return [];
+  const commands: ComposerHint = { key: '/', label: 'commands' };
+  return o.files ? [commands, { key: '@', label: 'files' }] : [commands];
+}
+
+/**
+ * The caps as the sentence a screen reader hears for the field ("Type / for commands or @ for files."), since the
+ * caps themselves are hidden from it: read as drawn they would be a bare slash and at sign. Empty without caps.
+ */
+export function hintsDescription(hints: readonly ComposerHint[]): string {
+  if (hints.length === 0) return '';
+  return `Type ${hints.map((h) => `${h.key} for ${h.label}`).join(' or ')}.`;
 }
 
 /** Why `!cmd` doesn't run in the page; the composer shows it and keeps the line (docs/web/browser-contract.md). */

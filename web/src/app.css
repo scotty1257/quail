@@ -5142,6 +5142,58 @@ button.row-title:disabled {
 }
 
 /*
+ * The keys that open a menu, as caps at the field's end while it is empty and idle (Composer.tsx): they finish the
+ * placeholder, so they are its muted words, a size down. They are hints, not buttons, so a press goes through them to
+ * the field. A cap is outlined with a hairline rather than filled, so its key sits on the same ground as the words.
+ *
+ * The field keeps the room its placeholder needs (--quail-composer-hint-room) and the caps take at most what is left
+ * past the row's gap, one line high: on a narrow phone a cap with no room wraps onto a second line, out of sight, so
+ * `@ files` goes first and `/ commands` after it, and neither ever sits over the placeholder.
+ */
+.composer-keys {
+  display: flex;
+  flex: 0 1 auto;
+  max-inline-size: calc(100% - var(--quail-composer-hint-room) - var(--spacing-1));
+  flex-wrap: wrap;
+  align-self: center;
+  align-content: flex-start;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: var(--spacing-3);
+  box-sizing: border-box;
+  block-size: var(--spacing-5);
+  min-inline-size: 0;
+  padding-inline-end: var(--spacing-2);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.composer-key kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+  padding-inline: var(--spacing-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-inner);
+  font-family: var(--font-family-code);
+  font-size: inherit;
+  line-height: 1;
+}
+
+/*
  * The composer's box stands off the page by its fill and a hairline alone, in a conversation and on home alike: the
  * surface colour (--quail-composer-fill) edged in the theme's border colour (--quail-composer-border), with no shadow,
  * as the depth is outlined. ChatComposer's elevation="none" draws the border inside its padding; this unlayered rule
@@ -5457,14 +5509,15 @@ span.status-icon:focus-visible {
 /*
  * A phone with its keyboard up has a few hundred pixels for the conversation: the composer with its status row took
  * about 200px of 420 at 390px wide, which cut a docked card's Allow once off, and at 360px tall none of the dock
- * showed. While the visual viewport is short (trackViewport marks the page), under a finger, the status row folds away
- * and the footer joins the message's row: the box is one row, the plus before the message and the meter, the mic and
+ * showed. While the visual viewport is short (trackViewport marks the page), under a finger, the status row and the
+ * key caps fold away and the footer joins the message's row: the box is one row, the plus before the message and the meter, the mic and
  * Send (or Stop) after it, each kept at the row's foot as the message grows. Astryx's footer has no class: it is the
  * box's part that holds Send, and its first group holds the plus. A mouse never meets an on-screen keyboard, so a
  * short window on a Mac keeps its footer.
  */
 @media (pointer: coarse) {
-  :root[data-short-viewport] .dock .status {
+  :root[data-short-viewport] .dock .status,
+  :root[data-short-viewport] .dock .composer-keys {
     display: none;
   }
 
