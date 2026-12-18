@@ -314,8 +314,8 @@
   --quail-message-leading: 1.75;
   --quail-message-weight: 450;
   /*
-   * Secondary text: the conversation's facts, the sidebar's day labels, the time and the context count under a
-   * message are 11px; the activity line, which reads as a sentence, 12px.
+   * Secondary text: the sidebar's day labels, the time and the context count under a message are 11px; the activity
+   * line, which reads as a sentence, 12px.
    */
   --quail-secondary-size: 0.6875rem;
   --quail-activity-size: 0.75rem;
@@ -328,9 +328,8 @@
   --quail-tip-ink: light-dark(#182424, #e0ecec);
   --quail-tip-line: light-dark(#c3d3d3, #3d4e4e);
   --quail-tip-shadow: light-dark(0 4px 14px rgb(24 36 36 / 14%), 0 4px 14px rgb(0 0 0 / 35%));
-  /* The wide sidebar's logo: 26px tall, with 18px clear above it (the header's own 8px padding is part of that). */
+  /* The phone drawer's logo: 26px tall, centred in the drawer's 48px header. */
   --quail-logo-md: 1.625rem;
-  --quail-logo-clear: 1.125rem;
   /*
    * The longest line an answer's prose runs to: 70 widths of a zero, a little over 70 characters of running text,
    * where the eye still finds the start of the next line easily. The column is wider (832px, so 93 to 110 characters

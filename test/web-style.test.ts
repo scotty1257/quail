@@ -1178,6 +1178,23 @@ describe('the surfaces and the one column', () => {
     expect(declared('.chat-name', 'flex')).toBeUndefined();
   });
 
+  it("opens what the rail opens 8px off the rail's edge: Recent's panel and the foot's menus alike", () => {
+    const vars = {
+      'quail-rail-width': declared(':root', '--quail-rail-width') ?? '',
+      'quail-rail-clear': declared(':root', '--quail-rail-clear') ?? '',
+    };
+    const rail = lengthPx('var(--quail-rail-width)', vars);
+    // The rail's icons are Astryx's large size, centred; what one opens starts from the icon's end.
+    const iconEnd = (rail + lengthPx('var(--size-element-lg)')) / 2;
+    const panel = lengthPx(declared('.shell-recent-panel', 'margin-inline-start') ?? '', vars);
+    // A DropdownMenu stands 4px off its button already (Astryx's offset); the margin adds the rest.
+    const menu =
+      lengthPx('var(--spacing-1)') + lengthPx(declared('.shell-rail-menu', 'margin-inline-start') ?? '', vars);
+    expect(rail).toBe(60);
+    expect(iconEnd + panel).toBe(rail + 8);
+    expect(iconEnd + menu).toBe(rail + 8);
+  });
+
   it('starts the conversation title as far off the sidebar as a page title', () => {
     const besideSidebar = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
     const page = declared(`${besideSidebar} .page-frame`, 'margin-inline-start') ?? '';
@@ -1366,19 +1383,16 @@ describe('the pixel art and the logo', () => {
     );
   });
 
-  it("draws the wide sidebar's logo 26px tall with 18px clear above it, and keeps the rail at 32px", () => {
+  it("draws the phone drawer's logo 26px tall, centred in its bar, and the rail's 32px", () => {
     expect(lengthPx(declared('.logo-md', '--logo-size') ?? '')).toBe(26);
     expect(lengthPx(declared('.logo-sm', '--logo-size') ?? '')).toBe(32);
-    const clear = lengthPx('var(--quail-logo-clear)');
-    expect(clear).toBe(18);
-    // The header's own 8px padding is part of the clear space; the heading's margins make up the rest.
-    const line = lengthPx(declared(':root', '--quail-title-line') ?? '');
-    const vars = { 'quail-title-line': `${line}px` };
-    const above = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-start') ?? '', vars);
-    expect(lengthPx('var(--spacing-2)') + above).toBe(clear);
-    // The header stays as tall as the folded rail's, 64px, so the icons under it do not jump when the sidebar folds.
-    const below = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-end') ?? '', vars);
-    expect(2 * lengthPx('var(--spacing-2)') + above + 26 + below).toBe(line + lengthPx('var(--spacing-4)'));
+    expect(declared('.astryx-mobile-nav-drawer .shell-heading:has(.logo-md)', 'align-items')).toBe('center');
+    // Only the drawer draws the 26px logo, and no rule moves its heading off the bar's middle.
+    const headings = rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes('.shell-heading:has(.logo-md)')));
+    for (const r of headings) {
+      const moves = decls(r.body).filter(([p]) => p.startsWith('margin-block'));
+      expect(moves, r.selectors.join(',')).toEqual([]);
+    }
   });
 
   it("hides the sidebar's name from sight, as screen-reader text, since the logo spells it", () => {

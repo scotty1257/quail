@@ -95,8 +95,8 @@ export function subscribeSidebar(fn: () => void): () => void {
 }
 
 /**
- * A part's controlled `collapsible` state, the shape `disclosure` reads. It re-renders when it changes. The server snapshot is the same state: the app never hydrates, and a test renders what
- * it loaded.
+ * A part's controlled `collapsible` state, the shape `disclosure` reads. It re-renders when it changes. The server
+ * snapshot is the same state: the app never hydrates, and a test renders what it loaded.
  */
 export function useCollapsible(part: FoldablePart): {
   isCollapsed: boolean;

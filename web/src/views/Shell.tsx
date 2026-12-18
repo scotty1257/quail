@@ -41,8 +41,9 @@ import { RisingBanner, saveAndClose, usePending } from './page';
 import { rowMenu } from './Sessions';
 
 /**
- * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an element, so Astryx sizes and colours it as it does its own (and a selected row's
- * icon follows the row). Settings and Health are not here: the gear in the sidebar's foot opens them.
+ * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an
+ * element, so Astryx sizes and colours it as it does its own (and a selected row's icon follows the row). Settings
+ * and Health are not here: the gear in the sidebar's foot opens them.
  */
 const NAV: [NavPage, string, AppIcon][] = [
   ['home', 'New', ChatPlusIn],
@@ -126,9 +127,13 @@ export function closingFirst(menu: RecentMenu, close: () => void): RecentMenu {
   };
 }
 
-/** The ⋯ button of a conversation's Recent row, found by comparing ids rather than by a selector made of one. */
-function recentMenuButton(id: string): HTMLElement | undefined {
-  const link = [...document.querySelectorAll<HTMLElement>('a.shell-recent-title')].find(
+/**
+ * The ⋯ button of a conversation's Recent row among `rows`, found by comparing ids rather than by a selector made of
+ * one. The same conversation can have rows in two lists (the drawer and the panel), so the caller names the one it
+ * means.
+ */
+function recentMenuButton(id: string, rows: ParentNode): HTMLElement | undefined {
+  const link = [...rows.querySelectorAll<HTMLElement>('a.shell-recent-title')].find(
     (a) => a.getAttribute('data-recent') === id,
   );
   return link?.parentElement?.querySelector<HTMLElement>('.shell-recent-more') ?? undefined;
@@ -136,7 +141,8 @@ function recentMenuButton(id: string): HTMLElement | undefined {
 
 /**
  * A Recent row's new title, typed in place of the row: Enter saves, Esc or going elsewhere cancels, as a row's Rename
- * does on the Conversations page. Closed with Enter or Esc, the focus goes back to the row's ⋯.
+ * does on the Conversations page. Closed with Enter or Esc, the focus goes back to the row's ⋯, looked for in the
+ * list that held the field: the row is drawn again in the same place.
  */
 function RecentRename({
   item,
@@ -149,10 +155,12 @@ function RecentRename({
 }): ReactNode {
   const [title, setTitle] = useState(item.title);
   const [saving, runSave] = usePending();
+  const form = useRef<HTMLFormElement>(null);
   const close = (refocus: boolean) => {
+    const rows = form.current?.parentElement;
     onClose();
     // The row is drawn again after this, with its ⋯; the focus goes there once it is.
-    if (refocus) requestAnimationFrame(() => recentMenuButton(item.id)?.focus());
+    if (refocus && rows) requestAnimationFrame(() => recentMenuButton(item.id, rows)?.focus());
   };
   const save = () => {
     if (!title.trim() || saving) return;
@@ -165,6 +173,7 @@ function RecentRename({
   };
   return (
     <form
+      ref={form}
       className="shell-recent-rename"
       onSubmit={(e) => {
         e.preventDefault();
@@ -437,7 +446,8 @@ export function closesRecentPanel(was: PanelPlace, now: PanelPlace): boolean {
  * Recent over the chat, opened from the rail's Conversations: Astryx's popover beside the button, a dialog that takes
  * the focus to its first row and gives it back to the button when it closes. Escape, a press outside it and following
  * one of its links close it, and so does whatever closesRecentPanel names. It is drawn outside the rail, so its rows
- * are whole rows and not the rail's icons.
+ * are whole rows and not the rail's icons. A phone has no rail, so there it draws nothing: Astryx keeps a closed
+ * popover's content mounted, and a second, hidden copy of every Recent row would sit in the page beside the drawer's.
  */
 function RecentPanel({
   popover,
@@ -453,6 +463,7 @@ function RecentPanel({
     last.current = place;
     if (isOpen && closesRecentPanel(was, place)) hide();
   });
+  if (isMobile) return null;
   return popover.render(<RecentList {...props} menu={menu && closingFirst(menu, hide)} onPick={hide} />, {
     placement: 'end',
     alignment: 'start',
@@ -487,9 +498,10 @@ function RailTip({ label, children }: { label: string; children: ReactNode }): R
 /**
  * Where the foot's menus open: above their button in the drawer, where the foot spans the width, and beside it in the
  * rail, which is narrower than the menus, so they open over the chat as Recent's panel does, their foot on the
- * button's.
+ * button's and clear of the rail's edge (.shell-rail-menu).
  */
-const footMenuPlacement = (isRail: boolean) => (isRail ? 'end' : 'above');
+const footMenu = (isRail: boolean) =>
+  isRail ? ({ placement: 'end', className: 'shell-rail-menu' } as const) : ({ placement: 'above' } as const);
 
 /**
  * The account row: the avatar and the name, opening a menu with Sign out. In the rail it is the avatar alone, named
@@ -517,7 +529,7 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
   const label = `Account: ${account.name}`;
   return (
     <DropdownMenu
-      placement={footMenuPlacement(isRail)}
+      {...footMenu(isRail)}
       alignment={isRail ? 'end' : undefined}
       items={account.menu.map((item) => ({ id: item.id, label: item.label, icon: LogOut, onClick: onSignOut }))}
       renderTrigger={(trigger) => {
@@ -541,7 +553,7 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
 function Gear({ current, isRail }: { current: Route['page']; isRail: boolean }): ReactNode {
   return (
     <DropdownMenu
-      placement={footMenuPlacement(isRail)}
+      {...footMenu(isRail)}
       alignment="end"
       renderTrigger={(trigger) => {
         const button = (

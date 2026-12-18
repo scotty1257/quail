@@ -386,27 +386,23 @@
 }
 
 /*
- * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above); the
- * rail's heading is the letter alone. The margins on the 26px logo's heading are the old wide sidebar's (18px clear
- * above it, a 64px header): only the phone's drawer draws that logo now, and it sets its own margins, below. They go
- * when --quail-logo-clear leaves astryx.css.
+ * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above): the
+ * 26px logo in the phone's drawer. The rail's heading is the letter alone.
  */
 .shell-heading {
   align-items: flex-end;
 }
 
-.shell-heading:has(.logo-md) {
-  margin-block-start: calc(var(--quail-logo-clear) - var(--spacing-2));
-  margin-block-end: calc(var(--quail-title-line) - var(--quail-logo-clear) + var(--spacing-2) - var(--quail-logo-md));
-}
-
 /*
  * The rail, a wide window's whole sidebar, is 60px: 12px wider than Astryx draws it, so the logo has room at its sides
  * and the 36px icons under it some air. What starts beside it in the Quail app reads its width (.chat-corner,
- * .page-frame).
+ * .page-frame). What a rail icon opens (Recent's panel, the account's and the gear's menus) stands --quail-rail-clear
+ * off the icon's end: past the rail's padding beside the icon, then 8px off the rail's edge, so it never covers the
+ * rail.
  */
 :root {
   --quail-rail-width: calc(var(--spacing-12) + var(--spacing-3));
+  --quail-rail-clear: calc((var(--quail-rail-width) - var(--size-element-lg)) / 2 + var(--spacing-2));
 }
 
 .astryx-side-nav:has(.shell-heading > :only-child) {
@@ -426,8 +422,7 @@
 
 /*
  * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
- * under it. This gives it 8px above and below, and no margin of its own: the drawer's header is a bar, and the logo
- * stands centred in it.
+ * under it. This gives it 8px above and below: the drawer's header is a bar, and the logo stands centred in it.
  */
 .astryx-mobile-nav-drawer .shell-heading {
   padding-block: var(--spacing-2);
@@ -435,7 +430,6 @@
 
 .astryx-mobile-nav-drawer .shell-heading:has(.logo-md) {
   align-items: center;
-  margin-block: 0;
 }
 
 /*
@@ -530,16 +524,24 @@
 /*
  * Recent's panel, over the chat beside the rail: a column of the drawer's rows, as wide as a sidebar was, and no
  * taller than the window leaves under its gutters; a long list scrolls inside it. Astryx paints it, with 8px padding
- * that keeps the rows' fills off its rounded edge, and places it at the end of Conversations' button, its top on the
- * button's. The margin moves it past the rail's own padding to 8px off the rail, so it never covers the rail.
+ * that keeps the rows' fills off its rounded edge, and places it flush at the end of Conversations' button, its top
+ * on the button's. The margin stands it clear of the rail (--quail-rail-clear).
  */
 .shell-recent-panel {
   display: flex;
   flex-direction: column;
   inline-size: calc(var(--spacing-8) * 9);
   max-block-size: calc(var(--viewport-height, 100dvh) - var(--spacing-8));
-  margin-inline-start: calc((var(--quail-rail-width) - var(--size-element-lg)) / 2 + var(--spacing-2));
+  margin-inline-start: var(--quail-rail-clear);
   overflow-y: auto;
+}
+
+/*
+ * The account's and the gear's menus in the rail open beside their button, as Recent's panel does, and stand as far
+ * off the rail. Astryx already stands a DropdownMenu 4px off its button; the margin adds the rest.
+ */
+.shell-rail-menu {
+  margin-inline-start: calc(var(--quail-rail-clear) - var(--spacing-1));
 }
 
 /* The panel with no conversations yet says so where the first day label would stand, in the rows' own padding. */

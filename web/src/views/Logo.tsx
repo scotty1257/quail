@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import { LOGO, LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, LOGO_WORD, WORDMARK_Q_SCALE, wordmarkWidth } from '../logo';
 
 /**
- * The logo's sizes, by height: md is 26px (the sidebar heading, with clear space above it) and sm
- * 32px (the collapsed rail and the phone bar). The sizes live in the Frame section of app.css.
+ * The logo's sizes, by height: md is 26px (the phone drawer's heading) and sm 32px (the rail and the phone bar). The
+ * sizes live in the Frame section of app.css.
  */
 export type LogoSize = 'sm' | 'md';
 

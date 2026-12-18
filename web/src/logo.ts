@@ -51,9 +51,9 @@ export const wordmarkWidth = (): number =>
   Math.round((WORDMARK_WIDTH - LOGO_WIDTH * (1 - WORDMARK_Q_SCALE)) * 1000) / 1000;
 
 /**
- * The letter's baseline, from the top of the frame: the tail hangs below it. At 32px tall (the collapsed rail and the
- * phone bar) the baseline is 26.7px down, and the rail's margins stand it on the title line. The wide sidebar's 26px
- * logo stands 18px under the window's top in a 64px header, so its baseline is about 40px down.
+ * The letter's baseline, from the top of the frame: the tail hangs below it. At 32px tall (the rail and the phone bar)
+ * the baseline is 26.7px down, and the rail's margins stand it on the title line. The phone drawer's 26px logo is
+ * centred in its 48px header.
  */
 export const LOGO_BASELINE = 803;
 

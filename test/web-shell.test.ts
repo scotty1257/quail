@@ -663,9 +663,7 @@ describe("the sidebar's foot", () => {
     const drawer = inMode('drawer');
     expect(account(drawer)).toContain('shell-account-name');
     expect(gear(drawer)).toContain('aria-current="page"');
-    // Whatever the wide window chose, the drawer never shows the rail.
-    stored({ 'quail.sidebar.collapsed': 'true' });
-    expect(inMode('drawer')).not.toContain('shell-foot-rail');
+    expect(drawer).not.toContain('shell-foot-rail');
     expect(inMode('topbar')).toBe('');
   });
 

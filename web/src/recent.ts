@@ -14,7 +14,10 @@ export interface RecentItem {
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
 export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt'>;
 
-/** How many conversations the rail lists, and so asks the saved-conversations store for (saved.ts). */
+/**
+ * How many conversations Recent lists, in the phone's drawer and in the rail's panel, and so asks the
+ * saved-conversations store for (saved.ts).
+ */
 export const RECENT_LIMIT = 8;
 
 const UNTITLED = 'Untitled conversation';
