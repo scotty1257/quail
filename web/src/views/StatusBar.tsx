@@ -6,7 +6,8 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ReactNode, RefObject } from 'react';
 import { modelName } from '../modelname';
 import { modelTip, rememberedModels } from '../modelpicker';
-import type { StatusLine } from '../store';
+import type { StatusLine, ThinkLevel } from '../store';
+import { ThinkMenu } from './ThinkMenu';
 
 /**
  * The line under the composer, as in the terminal: mode, model, auto and plan mode. How full the context is has its
@@ -17,6 +18,7 @@ export function StatusBar({
   approvalWaiting = false,
   onToggleAuto,
   modelButton,
+  onPickThink,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
@@ -28,6 +30,8 @@ export function StatusBar({
    * model shows only as a label.
    */
   modelButton?: RefObject<HTMLButtonElement | null>;
+  /** Sets the thinking level; without it, or when the model offers no levels, there is no Thinking menu. */
+  onPickThink?: (level: ThinkLevel) => void;
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model; the id is in the tooltip.
   const name = modelName(status.model, rememberedModels()?.models);
@@ -50,6 +54,7 @@ export function StatusBar({
           {name}
         </Text>
       )}
+      {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
         <AutoSwitch on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
       ) : (

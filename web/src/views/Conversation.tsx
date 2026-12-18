@@ -31,6 +31,7 @@ import {
   terminalOpen,
   toggleTerminal,
 } from '../terminal/pane';
+import { thinkLine } from '../thinkmenu';
 import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
@@ -353,6 +354,11 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     approvalWaiting={approvalWaiting}
                     // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
                     modelButton={modelButton}
+                    onPickThink={(level) =>
+                      void connection
+                        .request('command.invoke', { sessionId, line: thinkLine(level) })
+                        .catch((e: Error) => setError(e.message))
+                    }
                     onToggleAuto={() =>
                       void connection
                         .request('session.setAuto', { sessionId, auto: !state.status.auto })
