@@ -2,19 +2,20 @@ import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { memo, type ReactNode } from 'react';
 import { contextMeter } from '../context';
-import { MeterBar } from '../pixel/MeterBar';
+import { RING_BOX, RING_RADIUS, RING_WIDTH, ringColour, tickLine } from '../contextring';
+import { METER_PALETTE } from '../pixel/meter';
+import { useTheme } from '../theme';
 
 /**
- * How full the context is, in the composer's footer just before Send: the tokens the engine counts in the
- * conversation out of the model's window, then the short pixel bar. Nothing until the engine has a count. Without a
- * window from the engine it is the count alone.
+ * How full the context is, in the composer's footer just before Send: a small ring that fills clockwise from the top
+ * as the conversation uses the model's window, its colour stepping from green through amber to red, with a tick where
+ * quail summarises the conversation. Nothing until the engine has a count. Without a window from the engine there is
+ * nothing for a ring to be a share of, so it is the short count instead ("12.4k tokens").
  *
- * The count comes first and the bar last, against Send, so the bar keeps its place when the count gains a digit.
- *
- * To a screen reader it is one picture whose name is the whole sentence: the count in full and what quail does about
- * it. The tooltip (hover, focus, tap) shows the same words, and Astryx gives a trigger no description when the
- * tooltip repeats its `aria-label`, so the count is read once. A `meter` role would read it twice: once as the
- * range's value and again from the tooltip.
+ * The ring has no words beside it: the count in full and what quail does about it are its tooltip (hover, focus,
+ * tap). To a screen reader it is one picture whose name is that sentence, and Astryx gives a trigger no description
+ * when the tooltip repeats its `aria-label`, so the count is read once. A `meter` role would read it twice: once as
+ * the range's value and again from the tooltip.
  *
  * Its props are the three numbers, and it is memoised, so the frames of a streaming reply do not draw it again.
  */
@@ -36,15 +37,53 @@ export const ContextMeter = memo(function ContextMeter({
         className="context-meter"
         role="img"
         aria-label={view.tip}
-        // Focusable so a keyboard reaches the tooltip, the only place the count shows in full.
+        // Focusable so a keyboard reaches the tooltip, the only place the count shows.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: see above; it has no action, only a value to read.
         tabIndex={0}
       >
-        <span className="context-count">
-          <Text type="supporting">{view.text}</Text>
-        </span>
-        {view.lit !== undefined && <MeterBar lit={view.lit} notch={view.notch} className="meter-sm" />}
+        {view.limit !== undefined && view.fill !== undefined ? (
+          <ContextRing used={view.used} limit={view.limit} fill={view.fill} tick={view.tick} />
+        ) : (
+          <span className="context-count">
+            <Text type="supporting">{view.text}</Text>
+          </span>
+        )}
       </div>
     </Tooltip>
   );
 });
+
+/**
+ * The ring: the track all the way round, then the fill from twelve o'clock in its colour step, then the tick. The
+ * fill is a dash of a circle measured as 100 long (pathLength), turned to start at the top. It is decoration here:
+ * the element around it says the count to a screen reader.
+ */
+function ContextRing({
+  used,
+  limit,
+  fill,
+  tick,
+}: {
+  used: number;
+  limit: number;
+  fill: number;
+  tick?: number;
+}): ReactNode {
+  const theme = useTheme();
+  const middle = RING_BOX / 2;
+  const circle = { cx: middle, cy: middle, r: RING_RADIUS, fill: 'none', strokeWidth: RING_WIDTH };
+  const line = tick === undefined ? undefined : tickLine(tick);
+  return (
+    <svg className="context-ring" viewBox={`0 0 ${RING_BOX} ${RING_BOX}`} aria-hidden="true" focusable="false">
+      <circle {...circle} stroke={METER_PALETTE[theme].track} />
+      <circle
+        {...circle}
+        stroke={ringColour(used, limit, theme)}
+        pathLength={100}
+        strokeDasharray={`${(fill * 100).toFixed(2)} 100`}
+        transform={`rotate(-90 ${middle} ${middle})`}
+      />
+      {line && <line className="context-ring-tick" {...line} />}
+    </svg>
+  );
+}
