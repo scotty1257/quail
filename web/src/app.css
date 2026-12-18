@@ -2718,12 +2718,6 @@ button.row-title:disabled {
   padding-inline: 0;
 }
 
-/* The mode badge is one of the few places quail's slate-blue accent shows. */
-.mode-badge {
-  background-color: var(--color-accent-muted);
-  color: var(--color-text-accent);
-}
-
 /* The empty conversation: bird, name, facts and prompts in one centred column. */
 .empty-conversation {
   display: flex;
@@ -5316,10 +5310,9 @@ button.row-title:disabled {
 }
 
 /*
- * The choices under the composer (home's Model, Mode and Project, and a conversation's model) are chips, as Covey
- * draws them: rounded as a button is, filled in the muted fill, and a step up under a pointer. A Selector's class is
- * on the box that draws it, and the button inside the box takes the focus: the box's ring is drawn while that button
- * has it.
+ * The choices under home's composer (Model, Mode and Project) are chips, as Covey draws them: rounded as a button
+ * is, filled in the muted fill, and a step up under a pointer. A Selector's class is on the box that draws it, and the
+ * button inside the box takes the focus: the box's ring is drawn while that button has it.
  */
 .composer-pick {
   border-radius: var(--radius-element);
@@ -5422,7 +5415,7 @@ button.row-title:disabled {
   flex: none;
 }
 
-/* The status line under the box: mode, model, auto and plan in a wrapping row. */
+/* The status line under the box: mode, model and thinking as icons, then the auto and plan switches, wrapping. */
 .status {
   display: flex;
   flex-wrap: wrap;
@@ -5431,11 +5424,34 @@ button.row-title:disabled {
   min-width: 0;
 }
 
-.status .model {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/*
+ * Mode, model and thinking are small icons, each the size of a small icon button, so the three sit in a row of one
+ * height; their names and tooltips carry the values. The mode carries the accent, one of the few places quail's plum
+ * shows: its picture in the accent on the accent's muted fill. The model and thinking are ghost buttons, their
+ * pictures muted as the composer's other buttons are. The mode, and a model with no menu to open, are pictures a
+ * keyboard reaches for their tooltips; the ring stands off them.
+ */
+.mode-icon,
+.status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--spacing-7);
+  block-size: var(--spacing-7);
+  border-radius: var(--radius-element);
+  color: var(--color-icon-secondary);
+}
+
+.mode-icon {
+  background-color: var(--color-accent-muted);
+  color: var(--color-icon-accent);
+}
+
+.mode-icon:focus-visible,
+span.status-icon:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
 }
 
 /*

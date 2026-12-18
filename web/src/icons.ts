@@ -4,11 +4,13 @@ import {
   Brain as BrainGlyph,
   Bug as BugGlyph,
   ChatBubble as ChatBubbleGlyph,
+  ChatBubbleQuestion as ChatBubbleQuestionGlyph,
   ChatPlusIn as ChatPlusInGlyph,
   Check as CheckGlyph,
   ClockRotateRight as ClockRotateRightGlyph,
   Code as CodeGlyph,
   Copy as CopyGlyph,
+  Cpu as CpuGlyph,
   Crop as CropGlyph,
   DesignPencil as DesignPencilGlyph,
   Download as DownloadGlyph,
@@ -84,11 +86,13 @@ export const Attachment = iconoir(AttachmentGlyph, 'attachment');
 export const Brain = iconoir(BrainGlyph, 'brain');
 export const Bug = iconoir(BugGlyph, 'bug');
 export const ChatBubble = iconoir(ChatBubbleGlyph, 'chat-bubble');
+export const ChatBubbleQuestion = iconoir(ChatBubbleQuestionGlyph, 'chat-bubble-question');
 export const ChatPlusIn = iconoir(ChatPlusInGlyph, 'chat-plus-in');
 export const Check = iconoir(CheckGlyph, 'check');
 export const ClockRotateRight = iconoir(ClockRotateRightGlyph, 'clock-rotate-right');
 export const Code = iconoir(CodeGlyph, 'code');
 export const Copy = iconoir(CopyGlyph, 'copy');
+export const Cpu = iconoir(CpuGlyph, 'cpu');
 export const Crop = iconoir(CropGlyph, 'crop');
 export const DesignPencil = iconoir(DesignPencilGlyph, 'design-pencil');
 export const Download = iconoir(DownloadGlyph, 'download');

@@ -1,0 +1,142 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { modeLabel, modelButtonTip, modelLabel, thinkTip } from '../web/src/statusline';
+import type { StatusLine } from '../web/src/store';
+import { THINK_BUSY_TIP } from '../web/src/thinkmenu';
+import { StatusBar } from '../web/src/views/StatusBar';
+import { contrast, declared, paint, THEMES, token } from './css';
+
+const status = (o: Partial<StatusLine> = {}): StatusLine => ({
+  mode: 'code',
+  model: 'ornith-1.5-35b-a3b',
+  auto: false,
+  planMode: false,
+  busy: false,
+  think: 'low',
+  thinkLevels: ['off', 'low', 'medium', 'high'],
+  ...o,
+});
+
+/** The status line for a conversation: the model menu's button, the Thinking menu and both switches. */
+const bar = (o: Partial<StatusLine> = {}) =>
+  renderToStaticMarkup(
+    createElement(StatusBar, {
+      status: status(o),
+      modelButton: { current: null },
+      onPickThink: () => {},
+      onToggleAuto: () => {},
+      onTogglePlan: () => {},
+    }),
+  );
+
+/** The opening tag of the element named `name`, and what follows it up to its own end. */
+const control = (out: string, name: string) => {
+  const at = out.indexOf(`aria-label="${name}"`);
+  if (at < 0) return '';
+  const start = out.lastIndexOf('<', at);
+  const tag = /^<(\w+)/.exec(out.slice(start))?.[1] ?? '';
+  return out.slice(start, out.indexOf(`</${tag}>`, at) + tag.length + 3);
+};
+
+/** The words a tooltip shows: Astryx keeps a hidden copy beside its trigger. */
+const tips = (out: string) =>
+  [...out.matchAll(/<span id="[^"]*" hidden="" data-astryx-tooltip-description="">([^<]*)<\/span>/g)].map((m) => m[1]);
+
+describe("the status line's names", () => {
+  it('say the current value of each control', () => {
+    expect(modeLabel('code')).toBe('Mode: code');
+    expect(modelLabel('Ornith 1.5 35B-A3B')).toBe('Model: Ornith 1.5 35B-A3B');
+  });
+
+  it('tip the model with its name, the id it is routed on and what the button does, or why it waits', () => {
+    expect(modelButtonTip('Ornith 1.5 35B-A3B', 'ornith-1.5-35b-a3b', { busy: false })).toBe(
+      'Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Change the model (/model)',
+    );
+    expect(modelButtonTip('A', 'local/a', { busy: true })).toBe(
+      'Model: A · local/a · Wait for quail to finish, or stop the turn, to change the model.',
+    );
+  });
+
+  it('tip thinking with its level and what the menu does, or why it waits', () => {
+    expect(thinkTip('Thinking: Low', false)).toBe('Thinking: Low · Choose how much the model thinks');
+    expect(thinkTip('Thinking: Low', true)).toBe(`Thinking: Low · ${THINK_BUSY_TIP}`);
+  });
+});
+
+describe('the status line', () => {
+  it('shows the mode as a small icon in the accent, named and tipped with the mode, reached by the keyboard', () => {
+    const out = bar();
+    const mode = control(out, 'Mode: code');
+    expect(mode).toMatch(/^<span class="mode-icon" role="img" aria-label="Mode: code" tabindex="0">/);
+    expect(mode).toMatch(/<svg[^>]*class="[^"]*iconoir-code\b/);
+    // The tip says the words of its name, so Astryx adds no description and the mode is read once.
+    expect(tips(out)).toContain('Mode: code');
+    expect(mode).not.toContain('aria-describedby');
+    // The accent marks the mode, as the brief gives it the plum.
+    expect(declared('.mode-icon', 'color')).toBe('var(--color-icon-accent)');
+    expect(declared('.mode-icon', 'background-color')).toBe('var(--color-accent-muted)');
+  });
+
+  it.each(THEMES)('draws the mode and the other icons at 3:1 over the composer, in %s', (theme) => {
+    // The composer's glass over the page: the ground the status line sits on.
+    const glass = paint('var(--quail-composer-glass)', theme, token('color-background-body')[theme]);
+    const fill = paint('var(--color-accent-muted)', theme, glass);
+    expect(contrast(paint('var(--color-icon-accent)', theme, fill), fill)).toBeGreaterThanOrEqual(3);
+    expect(contrast(paint('var(--color-icon-secondary)', theme, glass), glass)).toBeGreaterThanOrEqual(3);
+    expect(declared('.status-icon', 'color')).toBe('var(--color-icon-secondary)');
+  });
+
+  it('draws each mode with its own icon', () => {
+    const icons = { chat: 'chat-bubble', code: 'code', work: 'page', ask: 'chat-bubble-question' } as const;
+    for (const [mode, icon] of Object.entries(icons)) {
+      const out = control(bar({ mode: mode as StatusLine['mode'] }), `Mode: ${mode}`);
+      expect(out, mode).toMatch(new RegExp(`<svg[^>]*class="[^"]*iconoir-${icon}[ "]`));
+    }
+  });
+
+  it('shows the model as an icon button named by the model, which the model menu opens at', () => {
+    const out = bar();
+    const model = control(out, 'Model: Ornith 1.5 35B-A3B');
+    expect(model).toMatch(/^<button type="button" [^>]*class="[^"]*\bstatus-icon\b/);
+    expect(model).toMatch(/<svg[^>]*class="[^"]*iconoir-cpu\b/);
+    // An icon, not a chip: the name is not drawn as words.
+    expect(out).not.toContain('>Ornith 1.5 35B-A3B<');
+    expect(tips(out)).toContain('Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Change the model (/model)');
+  });
+
+  it('turns the model button off while a turn runs, and says why', () => {
+    const out = bar({ busy: true });
+    expect(control(out, 'Model: Ornith 1.5 35B-A3B')).toMatch(/^<button[^>]*(disabled|aria-disabled="true")/);
+    expect(tips(out)).toContain(
+      'Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Wait for quail to finish, or stop the turn, to change the model.',
+    );
+  });
+
+  it('shows thinking as an icon button that opens its menu, named by the level', () => {
+    const out = bar();
+    const think = control(out, 'Thinking: Low');
+    expect(think).toMatch(/^<button type="button" [^>]*class="[^"]*\bstatus-icon\b/);
+    expect(think).toContain('aria-haspopup="menu"');
+    expect(think).toMatch(/<svg[^>]*class="[^"]*iconoir-brain\b/);
+    expect(out).not.toContain('>Thinking: Low<');
+    expect(tips(out)).toContain('Thinking: Low · Choose how much the model thinks');
+    expect(tips(bar({ busy: true }))).toContain(`Thinking: Low · ${THINK_BUSY_TIP}`);
+  });
+
+  it('puts them first, mode, model then thinking, and keeps the switches after them as they were', () => {
+    const out = bar({ mode: 'code' });
+    const order = ['Mode: code', 'Model: Ornith 1.5 35B-A3B', 'Thinking: Low', '>Auto-approve<', '>Plan first<'];
+    const places = order.map((needle) => out.indexOf(needle));
+    expect(places.every((at) => at >= 0)).toBe(true);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    // No chips are left in the line.
+    for (const chip of ['composer-pick', 'mode-badge']) expect(out).not.toContain(chip);
+  });
+
+  it('names the model in an icon with its tip where there is no menu to open', () => {
+    const out = renderToStaticMarkup(createElement(StatusBar, { status: status() }));
+    expect(control(out, 'Model: Ornith 1.5 35B-A3B')).toMatch(/^<span class="status-icon" role="img"/);
+    expect(out).not.toContain('<button');
+  });
+});

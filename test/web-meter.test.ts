@@ -539,9 +539,13 @@ describe('the conversation page', () => {
 
   it("keeps the count out of the status line's choices, which are the mode, the model and auto", () => {
     const out = page(asked({ mode: 'code', model: 'ornith', contextLimit: 131_072 }));
-    const status = /<div class="status">(.*?)<\/div>/.exec(out)?.[1] ?? '';
-    for (const kept of ['code', 'Ornith']) expect(status).toContain(kept);
-    for (const gone of ['tokens', 'context', '12.4k', '12k', '%']) expect(status).not.toContain(gone);
+    // The line runs from its own opening to the meter, which sits after it in the footer; the switches' inline
+    // styles (a transform in percent) are not words.
+    const status = out
+      .slice(out.indexOf('<div class="status">'), out.indexOf('class="context-meter"'))
+      .replace(/ style="[^"]*"/g, '');
+    for (const kept of ['Mode: code', 'Model: Ornith']) expect(status).toContain(kept);
+    for (const gone of ['tokens', 'context', '12.4k', '12k', '%']) expect(status, gone).not.toContain(gone);
     expect(out.match(/12\.4k/g)).toHaveLength(1);
   });
 

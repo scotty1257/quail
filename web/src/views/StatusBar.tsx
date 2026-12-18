@@ -1,17 +1,24 @@
 import { Badge } from '@astryxdesign/core/Badge';
-import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Switch } from '@astryxdesign/core/Switch';
-import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ReactNode, RefObject } from 'react';
+import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Cpu, Page } from '../icons';
 import { modelName } from '../modelname';
-import { modelTip, rememberedModels } from '../modelpicker';
+import { rememberedModels } from '../modelpicker';
+import type { Mode } from '../pickers';
+import { modeLabel, modelButtonTip, modelLabel } from '../statusline';
 import type { StatusLine, ThinkLevel } from '../store';
 import { ThinkMenu } from './ThinkMenu';
 
+/** Each mode's mark in the status line, the same pictures the mode picker on Home uses for them. */
+const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: Page, ask: ChatBubbleQuestion };
+
 /**
- * The line under the composer, as in the terminal: mode, model, auto and plan mode. How full the context is has its
- * own meter before Send (ContextMeter).
+ * The line under the composer, as in the terminal: mode, model and thinking as small icons, each named and tipped
+ * with its current value, then the auto and plan switches. How full the context is has its own meter before Send
+ * (ContextMeter).
  */
 export function StatusBar({
   status,
@@ -38,24 +45,24 @@ export function StatusBar({
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model; the id is in the tooltip.
   const name = modelName(status.model, rememberedModels()?.models);
+  const tip = modelButtonTip(name, status.model, { busy: status.busy });
   return (
     <div className="status">
-      <Badge className="mode-badge" variant="neutral" label={status.mode} />
+      <StatusIcon className="mode-icon" icon={MODE_ICONS[status.mode]} label={modeLabel(status.mode)} />
       {modelButton ? (
-        <Button
+        <IconButton
           ref={modelButton}
-          className="model composer-pick"
+          className="status-icon"
           variant="ghost"
           size="sm"
-          label={name}
+          label={modelLabel(name)}
+          icon={<Icon icon={Cpu} />}
           // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
           isDisabled={status.busy}
-          tooltip={modelTip(status.model, { busy: status.busy })}
+          tooltip={tip}
         />
       ) : (
-        <Text type="supporting" className="model">
-          {name}
-        </Text>
+        <StatusIcon className="status-icon" icon={Cpu} label={modelLabel(name)} tip={tip} />
       )}
       {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
@@ -69,6 +76,33 @@ export function StatusBar({
         status.planMode && <Badge variant="neutral" label="plan" />
       )}
     </div>
+  );
+}
+
+/**
+ * A value the status line shows as an icon with nothing to press: one picture named by its value ("Mode: code"),
+ * focusable so a keyboard reaches its tooltip, the only place the value is written. The tooltip defaults to the name,
+ * and Astryx gives a trigger no description when the two match, so the value is read once.
+ */
+function StatusIcon({
+  className,
+  icon,
+  label,
+  tip = label,
+}: {
+  className: string;
+  icon: AppIcon;
+  label: string;
+  tip?: string;
+}): ReactNode {
+  return (
+    // Above: the composer sits at the foot of the window, with no room below it.
+    <Tooltip content={tip} placement="above" hasHoverIndication={false}>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it has no action, only a value the tooltip shows. */}
+      <span className={className} role="img" aria-label={label} tabIndex={0}>
+        <Icon icon={icon} size="sm" />
+      </span>
+    </Tooltip>
   );
 }
 

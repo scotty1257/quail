@@ -446,27 +446,28 @@ describe("the status line's model button", () => {
 
   it('names the model by its short name, with the full id in its tooltip', () => {
     const html = bar(false, 'smoke/Ornith-1.5-35B-A3B');
-    expect(html).toMatch(/<button[^>]*>(?:(?!<\/button>).)*>Ornith 1\.5 35B-A3B</);
-    expect(html).toContain('smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
+    expect(html).toMatch(/<button[^>]*aria-label="Model: Ornith 1\.5 35B-A3B"/);
+    expect(html).toContain('Model: Ornith 1.5 35B-A3B · smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
     // The id is in the tooltip only, not on the button.
     expect(html.match(/smoke\/Ornith/g)).toHaveLength(1);
   });
 
   it('is off while a turn runs, since /model waits for quail to finish, and says what to do', () => {
     const html = bar(true);
-    expect(html).toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*>A</);
+    expect(/<button[^>]*aria-label="Model: A"[^>]*>/.exec(html)?.[0]).toMatch(/ (disabled|aria-disabled="true")/);
     expect(html).toContain('local/a · Wait for quail to finish, or stop the turn, to change the model.');
     expect(html).not.toContain('Change the model (/model)');
   });
 
   it('is on when quail is idle', () => {
     const html = bar(false);
-    expect(html).not.toMatch(/<button[^>]*(disabled|aria-disabled="true")[^>]*>(?:(?!<\/button>).)*>A</);
+    expect(/<button[^>]*aria-label="Model: A"[^>]*>/.exec(html)?.[0]).not.toMatch(/ (disabled|aria-disabled="true")/);
     expect(html).toContain('local/a · Change the model (/model)');
   });
 
-  it("is a choice under the composer, drawn as home's pickers are", () => {
-    expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bcomposer-pick\b[^"]*"[^>]*>(?:(?!<\/button>).)*>A</);
+  it('is a small icon in the status line, as thinking is, not a chip', () => {
+    expect(bar(false)).toMatch(/<button[^>]*class="[^"]*\bstatus-icon\b[^"]*"[^>]*aria-label="Model: A"/);
+    expect(bar(false)).not.toContain('composer-pick');
   });
 });
 

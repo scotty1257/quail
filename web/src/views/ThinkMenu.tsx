@@ -1,14 +1,17 @@
-import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import type { ReactNode } from 'react';
-import { Check } from '../icons';
+import { Brain, Check } from '../icons';
+import { thinkTip } from '../statusline';
 import type { StatusLine, ThinkLevel } from '../store';
-import { THINK_BUSY_TIP, thinkButtonLabel, thinkItems } from '../thinkmenu';
+import { thinkButtonLabel, thinkItems } from '../thinkmenu';
 
 /**
- * The Thinking menu: a ghost button after the model button that opens the levels the conversation's model takes, the
- * current one ticked. A pick goes to the engine as `/think <level>` through `onPick`; the button follows the engine's
- * next status. Without levels it renders nothing. While a turn runs it is disabled and says why.
+ * The Thinking menu: a small icon button after the model's that opens the levels the conversation's model takes, the
+ * current one ticked. Its name and tooltip carry the level ("Thinking: Low"), since the icon shows none of it. A pick
+ * goes to the engine as `/think <level>` through `onPick`; the button follows the engine's next status. Without levels
+ * it renders nothing. While a turn runs it is disabled and says why.
  */
 export function ThinkMenu({
   status,
@@ -31,13 +34,14 @@ export function ThinkMenu({
         onClick: () => onPick(item.level),
       }))}
       renderTrigger={(trigger) => (
-        <Button
-          className="composer-pick"
+        <IconButton
+          className="status-icon"
           variant="ghost"
           size="sm"
           label={label}
+          icon={<Icon icon={Brain} />}
           isDisabled={status.busy}
-          tooltip={status.busy ? THINK_BUSY_TIP : 'Choose how much the model thinks'}
+          tooltip={thinkTip(label, status.busy)}
           {...trigger}
         />
       )}

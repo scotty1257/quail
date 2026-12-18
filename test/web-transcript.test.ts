@@ -936,15 +936,15 @@ describe('the status bar', () => {
         },
       }),
     );
-    for (const text of ['code', 'Ornith', 'auto', 'plan']) expect(out).toContain(text);
+    for (const text of ['Mode: code', 'Model: Ornith', 'auto', 'plan']) expect(out).toContain(text);
     for (const gone of ['37%', '12k', 'tokens', 'context']) expect(out).not.toContain(gone);
   });
 
-  it('wears the mode as a badge the stylesheet tints purple', () => {
+  it('wears the mode as an icon the stylesheet tints purple', () => {
     const out = renderToStaticMarkup(
       createElement(StatusBar, { status: { mode: 'ask', model: 'm', auto: false } as never }),
     );
-    expect(out).toMatch(/class="[^"]*mode-badge[^"]*"[^>]*>.*?>ask</);
+    expect(out).toMatch(/<span class="mode-icon" role="img" aria-label="Mode: ask"/);
   });
 
   const withAuto = (o: { auto: boolean; approvalWaiting?: boolean; onToggleAuto?: () => void }) =>
