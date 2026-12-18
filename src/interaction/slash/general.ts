@@ -1,6 +1,8 @@
 import { stripContext } from '../../attachments';
+import { saveThinkLevel } from '../../config/edit';
 import { loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
+import { levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
 import { flushCapture } from '../../memory/capture';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
@@ -87,15 +89,59 @@ export function cmdOutput(ctx: CommandContext) {
   ctx.host.open('output');
 }
 
+const LEVELS: ThinkLevel[] = ['off', 'low', 'medium', 'high'];
+const THINK_USAGE = 'Usage: /think [off|low|medium|high|on]';
+
+/** What a level is called to the user: `on` for the high level of a model that only takes off or on. */
+function levelName(level: ThinkLevel, offered: ThinkLevel[]): string {
+  return level === 'high' && offered.length === 2 && offered[0] === 'off' ? 'on' : level;
+}
+
+/** The words for a list of levels: `low, medium or high`. */
+function orList(words: string[]): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+}
+
+/** The level a `/think` argument asks for; undefined for a word that is none. Bare `/think` toggles. */
+function wantedLevel(arg: string, current: ThinkLevel, on: ThinkLevel): ThinkLevel | undefined {
+  const word = arg.trim().toLowerCase();
+  if (word === '') return current === 'off' ? on : 'off';
+  if (word === 'on') return on;
+  return LEVELS.find((l) => l === word);
+}
+
+/**
+ * `/think [off|low|medium|high|on]`: sets how much the model thinks and remembers it for that model under
+ * `[thinking.models]`. A level the model doesn't offer is refused, never clamped, so the notice can say what it takes.
+ */
 export function cmdThink(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const on = wantedOn(arg, !!s.think);
-  if (on === undefined) return notice('Usage: /think [on|off]', 'warn');
-  if (on === !!s.think) return notice(`Thinking is already ${s.think ? 'on' : 'off'}`, 'info');
-  s.think = on;
-  notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
+  const offered = offeredLevels(s.config, s.model);
+  const current = levelOf(s.think);
+  const level = wantedLevel(arg, current, onLevel(s.config, s.model, s.mode));
+  if (level === undefined) return notice(THINK_USAGE, 'warn');
+  if (!offered.includes(level)) {
+    if (level === 'off' && offered.length > 1) {
+      return notice(`${s.model} always thinks: choose ${orList(offered)}`, 'warn');
+    }
+    return notice(`${s.model} takes ${offered.map((l) => levelName(l, offered)).join(', ')}`, 'warn');
+  }
+  const name = levelName(level, offered);
+  if (level === current) return notice(`Thinking is already ${name}`, 'info');
+  s.think = thinkOf(level);
+  try {
+    saveThinkLevel(configPath(), s.model, level);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    return notice(
+      `Thinking: ${name} for this conversation only. Couldn't save it to ${tildify(configPath())}: ${why}`,
+      'error',
+    );
+  }
+  s.config.thinking.models[s.model] = level;
+  notice(`Thinking: ${name} (saved for ${s.model})`, 'ok');
 }
 
 export function cmdAuto(ctx: CommandContext) {

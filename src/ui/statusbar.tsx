@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { type RefObject, useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isProjectMode } from '../config';
+import type { Think } from '../llm/backend';
 import { runShell } from '../settings';
 import { planProgress } from '../tools/plan';
 import { runningJobs } from '../tools/shell';
@@ -89,7 +90,8 @@ export interface BarState {
   model: string;
   /** The spinner frame while the model loads in the background. */
   loading?: string;
-  think: boolean;
+  /** How much the model thinks: a level, or true/false for a model that is only on or off. */
+  think: Think;
   /** Web grounding in chat ("auto", "always"), when a search provider is set up. */
   web?: string;
   ctxPct: number;
@@ -120,7 +122,7 @@ export function barState(
     ...modeParts(s),
     model: s.model,
     loading: ui.modelReady ? undefined : flow(spinner(ui.frame), ui.frame),
-    think: !!s.think,
+    think: s.think,
     web: !isProjectMode(s.mode) && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
     ctxPct: ui.ctxPct,
     tps: ui.tps,
@@ -149,6 +151,12 @@ function group(key: string, priority: number, ...segs: (Seg | undefined | false)
   return shown.length ? [{ key, priority, segs: shown }] : [];
 }
 
+/** The thinking badge: the level when it is a middle one, plain `✻ think` for high or on, `no think` for off. */
+function thinkBadge(think: Think): string {
+  if (!think) return 'no think';
+  return think === 'low' || think === 'medium' ? `✻ think ${think}` : '✻ think';
+}
+
 /**
  * The status bar's two rows of groups, empty ones left out. Row one is about the model: mode and approval, model,
  * thinking, web grounding, context and speed. Row two is about the session: cache reuse, the last turn's time,
@@ -173,7 +181,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
       { text: b.model, color: theme.mistText },
       !!b.loading && { text: ` ${b.loading} loading`, color: theme.faint },
     ),
-    ...group('think', 5, { text: b.think ? '✻ think' : 'no think', color: b.think ? theme.think : theme.faint }),
+    ...group('think', 5, { text: thinkBadge(b.think), color: b.think ? theme.think : theme.faint }),
     ...group('web', 4, !!b.web && { text: `⌕ web ${b.web}`, color: theme.link }),
     ...group(
       'ctx',

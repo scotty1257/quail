@@ -5,6 +5,7 @@ import { createWorktree, finishWorktree, type Worktree } from '../git/worktree';
 import { savedConversation } from '../interaction/lifecycle';
 import { listModels, OllamaUnavailable } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
+import { onLevel, thinkOf } from '../llm/thinklevels';
 import { killAllLsp } from '../lsp';
 import { stopMcp } from '../mcp';
 import { managedLocal } from '../models/llamastart';
@@ -148,7 +149,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     ...savedConversation(resumed),
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
   });
-  if (values.think) session.think = true;
+  if (values.think) session.think = thinkOf(onLevel(config, session.model, mode));
   if (values['no-think']) session.think = false;
   if (values.auto) session.auto = true;
   if (values.plan) session.planMode = true;

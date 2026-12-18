@@ -208,7 +208,7 @@ Classifications:
 | slash:/say | slash | read answers aloud (macOS say): /say, /say stop |  |
 | slash:/sessions | slash | search past sessions: /sessions <words> |  |
 | slash:/settings | slash | change settings (models, approvals, interface, voice…) and save them to config.toml |  |
-| slash:/think | slash | toggle thinking |  |
+| slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
 | slash:/todos | slash | show open todos |  |
 | slash:/trust | slash | trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers |  |
 | slash:/undo | slash | revert the last file change |  |

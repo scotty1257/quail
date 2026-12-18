@@ -82,3 +82,13 @@ export function startingLevel(config: Config, model: string, mode: Mode): ThinkL
   const fallback: ThinkLevel = config.think[mode] ? (isHosted(model) ? 'medium' : 'high') : 'off';
   return clampLevel(isLevel(saved) ? saved : fallback, offeredLevels(config, model));
 }
+
+/**
+ * The level `/think on` and the `--think` flag turn thinking to: the level the model would start at in this mode,
+ * or `high` when that is off, then clamped to what the model offers. Always a level, never `true`, so OpenRouter
+ * gets an effort rather than `{enabled: true}`.
+ */
+export function onLevel(config: Config, model: string, mode: Mode): ThinkLevel {
+  const start = startingLevel(config, model, mode);
+  return clampLevel(start === 'off' ? 'high' : start, offeredLevels(config, model));
+}

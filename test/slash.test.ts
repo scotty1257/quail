@@ -18,7 +18,15 @@ const fakes: FakeOpenAI[] = [];
 /** A host whose every action is a spy, around a bare session in an empty temp folder. */
 function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-slash-'));
-  const s = { cwd, think: false, mode: 'code', conversation: Conversation.load(), ...session } as unknown as Session;
+  const s = {
+    cwd,
+    think: false,
+    mode: 'code',
+    model: 'small',
+    config: structuredClone(DEFAULTS),
+    conversation: Conversation.load(),
+    ...session,
+  } as unknown as Session;
   const host: SlashHost = {
     s,
     busy: false,
@@ -142,8 +150,8 @@ describe('the slash-command registry', () => {
   it('runs a built-in against the session and host it is given', async () => {
     const host = fakeHost();
     await runSlash('/think', host);
-    expect(host.s.think).toBe(true);
-    expect(host.notice).toHaveBeenCalledWith('Thinking on', 'ok');
+    expect(host.s.think).toBe('high');
+    expect(host.notice).toHaveBeenCalledWith('Thinking: on (saved for small)', 'ok');
     await runSlash('/exit', host);
     expect(host.requestExit).toHaveBeenCalled();
   });
@@ -291,11 +299,11 @@ describe('on and off arguments', () => {
   it('/think on and /think off set thinking, a bare /think toggles it', async () => {
     const host = fakeHost({}, { think: false } as never);
     await runSlash('/think on', host);
-    expect(host.s.think).toBe(true);
+    expect(host.s.think).toBe('high');
     await runSlash('/think off', host);
     expect(host.s.think).toBe(false);
     await runSlash('/think', host);
-    expect(host.s.think).toBe(true);
+    expect(host.s.think).toBe('high');
   });
 
   it('/heavy off on the mode’s own model leaves the model alone', async () => {

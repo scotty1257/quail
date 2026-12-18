@@ -104,7 +104,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Model button → Models & Providers',
   }),
   command('/think', {
-    help: 'toggle thinking',
+    help: 'set how much the model thinks: off, low, medium, high or on',
     category: 'model',
     args: 'words',
     destination: 'Model button → Models & Providers',

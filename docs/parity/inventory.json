@@ -2390,7 +2390,7 @@
   {
     "id": "slash:/think",
     "kind": "slash",
-    "label": "toggle thinking",
+    "label": "set how much the model thinks: off, low, medium, high or on",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
