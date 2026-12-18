@@ -120,32 +120,21 @@ async function layerRulesCss() {
 /**
  * The vendored font files in web/fonts, by name: the only files copied to the client's fonts/ folder. Each is a
  * variable woff2 (the family's latin or latin-ext subset), committed with its family's Open Font License, so the
- * build needs no font package and the page fetches nothing from another origin. Instrument Sans and JetBrains Mono
- * are from the Fontsource CDN; Literata is the latin subset Google Fonts serves (v40, one variable file with the opsz
- * and wght axes), taken from the CSS at
- * https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap, with the OFL.txt from
- * ofl/literata in google/fonts (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt). Schibsted
- * Grotesk, the chat's face, is from @fontsource-variable/schibsted-grotesk 5.3.1, with that package's OFL.
+ * build needs no font package and the page fetches nothing from another origin. JetBrains Mono is from the
+ * Fontsource CDN; Literata is the latin subset Google Fonts serves (v40, one variable file with the opsz and wght
+ * axes), taken from the CSS at https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400..700&display=swap,
+ * with the OFL.txt from ofl/literata in google/fonts
+ * (https://raw.githubusercontent.com/google/fonts/main/ofl/literata/OFL.txt). The interface and the messages are in
+ * the system's SF Pro, which ships with no file.
  */
 export const FONT_FILES = [
-  'instrument-sans-latin-wght-normal.woff2',
-  'instrument-sans-latin-wght-italic.woff2',
-  'instrument-sans-latin-ext-wght-normal.woff2',
-  'instrument-sans-latin-ext-wght-italic.woff2',
   'literata-latin-wght-normal.woff2',
   'jetbrains-mono-latin-wght-normal.woff2',
   'jetbrains-mono-latin-ext-wght-normal.woff2',
-  'schibsted-grotesk-latin-wght-normal.woff2',
-  'schibsted-grotesk-latin-ext-wght-normal.woff2',
 ];
 
 /** The licence texts that travel with the fonts wherever they are copied, as the Open Font License asks. */
-export const FONT_LICENSES = [
-  'OFL-instrument-sans.txt',
-  'OFL-literata.txt',
-  'OFL-jetbrains-mono.txt',
-  'OFL-schibsted-grotesk.txt',
-];
+export const FONT_LICENSES = ['OFL-literata.txt', 'OFL-jetbrains-mono.txt'];
 
 /** Copies one font, stopping the build if the file is not a woff2 (a truncated or replaced download). */
 function copyFont(from, file, outdir) {

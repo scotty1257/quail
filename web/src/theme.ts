@@ -16,10 +16,10 @@ export const THEME_KEY = 'quail.theme';
 export const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 /**
- * Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page: Covey's page
+ * Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page: Fjord's page
  * colour, --color-background-body (test/web-style.test.ts checks them against it).
  */
-export const THEME_COLOR: Record<Theme, string> = { dark: '#161411', light: '#e5e1db' };
+export const THEME_COLOR: Record<Theme, string> = { dark: '#0f1717', light: '#dde6e6' };
 
 /** The part of `matchMedia` the theme uses, so a test can pass a fake. */
 export type MatchMedia = (

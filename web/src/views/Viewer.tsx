@@ -4,7 +4,7 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { COVEY } from '../../../src/art/palette';
+import { FJORD } from '../../../src/art/palette';
 import { type Camera, fitDistance, PRESETS } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
@@ -471,8 +471,8 @@ function themeColors(pane: HTMLElement): ViewerColors {
   const accent = getComputedStyle(probe).color;
   probe.remove();
   return {
-    background: hexOf(getComputedStyle(pane).backgroundColor, COVEY.light.surface),
-    accent: hexOf(accent, COVEY.light.accent),
+    background: hexOf(getComputedStyle(pane).backgroundColor, FJORD.light.surface),
+    accent: hexOf(accent, FJORD.light.accent),
   };
 }
 

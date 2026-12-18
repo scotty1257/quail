@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bands, colorAt } from '../src/art/colour';
 import { flowT, pulseT, shimmerDistance } from '../src/art/motion';
-import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK, rampStops } from '../src/art/palette';
+import { COVEY, DARK_PALETTE, FJORD, LIGHT_PALETTE, RISK, rampStops } from '../src/art/palette';
 import { pixelRuns, SPRITE, WORDMARK } from '../src/art/sprite';
 import { theme } from '../src/style';
 import { flow, ramp } from '../src/ui/gradient';
@@ -46,7 +46,39 @@ describe('palette', () => {
     expect(RISK.dark).toEqual({ safe: '#9ab6e0', network: '#8fcbb0', write: '#e3b46a', exec: '#ec9a83' });
   });
 
-  it('leaves no purple in the palettes', () => {
+  it("builds Fjord, the browser's palette, from the spec values, with Covey's status colours", () => {
+    expect(FJORD.light).toMatchObject({
+      page: '#dde6e6',
+      side: '#f2f7f7',
+      surface: '#f4f8f8',
+      fill: '#e3ecec',
+      line: '#c3d3d3',
+      ink: '#182424',
+      muted: '#4c6060',
+      code: '#e6eeee',
+      accent: '#6b3a72',
+      onAccent: '#ffffff',
+    });
+    expect(FJORD.dark).toMatchObject({
+      page: '#0f1717',
+      side: '#1a2626',
+      surface: '#1a2626',
+      fill: '#223131',
+      line: '#2b3c3c',
+      ink: '#e0ecec',
+      muted: '#93abab',
+      code: '#142020',
+      accent: '#d3a6da',
+    });
+    for (const mode of ['light', 'dark'] as const) {
+      // The owner's bubble is the muted fill, and danger and ok are Covey's.
+      expect(FJORD[mode].you).toBe(FJORD[mode].fill);
+      expect(FJORD[mode].danger).toBe(COVEY[mode].danger);
+      expect(FJORD[mode].ok).toBe(COVEY[mode].ok);
+    }
+  });
+
+  it("leaves no purple in the terminal's palettes", () => {
     const purple = ['#b794f6', '#e879f9', '#7c3aed', '#c026d3', '#7dd3fc', '#f472b6', '#fdba74'];
     const values = [DARK_PALETTE, LIGHT_PALETTE, COVEY.light, COVEY.dark, RISK.light, RISK.dark].flatMap((o) =>
       Object.values(o),

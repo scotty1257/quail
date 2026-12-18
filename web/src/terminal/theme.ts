@@ -1,4 +1,4 @@
-import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../../../src/art/palette';
+import { DARK_PALETTE, FJORD, LIGHT_PALETTE, RISK } from '../../../src/art/palette';
 import type { Theme } from '../theme';
 
 /** The emulator's colours: the xterm-shaped theme ghostty-web takes, every value a #rrggbb. */
@@ -28,13 +28,14 @@ export interface TerminalColors {
 }
 
 /**
- * The terminal in Covey, for the scheme the page is drawn in. The emulator paints a canvas, so it can't read the
- * stylesheet's light-dark() tokens: these are the same values from src/art/palette.ts. The background is the code
- * colour (--color-background-muted), as the 3D viewer's pane; the ANSI colours are the palette's roles (danger, ok,
- * the warning, the accent, chestnut, the network green), so `ls --color` and a prompt look like the rest of quail.
+ * The terminal pane in the page's palette, Fjord, for the scheme the page is drawn in. The emulator paints a canvas,
+ * so it can't read the stylesheet's light-dark() tokens: these are the same values from src/art/palette.ts. The
+ * background is the code colour (--color-background-muted), as the 3D viewer's pane; the ANSI colours are the
+ * palettes' roles (danger, ok, the warning, the network green), so `ls --color` and a prompt look like the rest of
+ * quail. The plum accent is the magenta, and blue stays a blue: Covey's slate-blue, the terminal UI's own accent.
  */
 export function terminalColors(theme: Theme): TerminalColors {
-  const c = COVEY[theme];
+  const c = FJORD[theme];
   const p = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
   const risk = RISK[theme];
   return {
@@ -48,8 +49,8 @@ export function terminalColors(theme: Theme): TerminalColors {
     red: c.danger,
     green: c.ok,
     yellow: risk.write,
-    blue: c.accent,
-    magenta: p.accent2,
+    blue: p.accent,
+    magenta: c.accent,
     cyan: risk.network,
     white: theme === 'dark' ? c.muted : c.surface,
     brightBlack: p.faint,
@@ -57,7 +58,7 @@ export function terminalColors(theme: Theme): TerminalColors {
     brightGreen: c.ok,
     brightYellow: p.buff,
     brightBlue: p.link,
-    brightMagenta: p.user,
+    brightMagenta: c.accent,
     brightCyan: p.mist,
     brightWhite: theme === 'dark' ? p.cream : c.page,
   };

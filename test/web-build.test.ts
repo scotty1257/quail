@@ -197,7 +197,7 @@ describe('the browser client', () => {
     expect(urls.sort()).toEqual([...FONT_FILES, ...KATEX_FONT_FILES].map((f) => `/fonts/${f}`).sort());
     // Astryx's Figtree is no longer shipped: every component reads quail's faces through the tokens.
     expect(css).not.toMatch(/@font-face\s*\{[^}]*Figtree/);
-    expect(css).toContain('Instrument Sans');
+    expect(css).toContain('Literata');
   });
 
   it('copies exactly the vendored fonts, their licences and the theme script, and the server serves them', async () => {

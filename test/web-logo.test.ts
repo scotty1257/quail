@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { drawMacIcon, ICON_SOURCE } from '../scripts/mac-icon.mjs';
+import { FJORD } from '../src/art/palette';
 import {
   LOGO,
   LOGO_BASELINE,
@@ -27,9 +28,9 @@ const ASTRYX = readFileSync(join(ROOT, 'web', 'src', 'astryx.css'), 'utf8');
 /** A token's dark value, from its light-dark() pair in astryx.css. */
 const darkValue = (token: string) => ASTRYX.match(new RegExp(`--${token}:\\s*light-dark\\(#\\w+,\\s*(#\\w+)\\)`))?.[1];
 
-/** The favicon's tile and ink: the dark page's background and text. */
-const ICON_TILE = '#161411';
-const ICON_INK = '#ece7df';
+/** The favicon's tile and ink: the dark page's background and text, in the browser's palette. */
+const ICON_TILE = FJORD.dark.page;
+const ICON_INK = FJORD.dark.ink;
 
 /** `npm run icon` sets UPDATE_ICON=1 to rewrite web/icon.svg from logo.ts before the comparison. */
 if (process.env.UPDATE_ICON === '1') writeFileSync(ICON_PATH, logoIconSvg(ICON_INK, ICON_TILE));

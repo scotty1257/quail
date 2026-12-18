@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { COVEY, FJORD } from '../src/art/palette';
 import type { Connection } from '../web/src/connection';
 import type { DesktopBridge, DesktopCommand, TerminalBridge } from '../web/src/desktop';
 import { filledText, setDraft, takeDraft } from '../web/src/draft';
@@ -196,14 +197,24 @@ describe("the terminal pane's logic", () => {
     expect(exitLine(0)).toBe('[Process exited with code 0]');
   });
 
-  it('draws in Covey, as hex colours for the canvas, distinct for dark and light', () => {
+  it('draws in the page’s palette, Fjord, as hex colours for the canvas, distinct for dark and light', () => {
     for (const theme of ['dark', 'light'] as const) {
       const colors = terminalColors(theme);
       for (const value of Object.values(colors)) expect(value).toMatch(/^#[0-9a-f]{6}$/i);
       expect(colors.foreground).not.toBe(colors.background);
+      // On the code colour, as the pane around it (--color-background-muted), with the page's ink and accent.
+      expect(colors).toMatchObject({
+        background: FJORD[theme].code,
+        foreground: FJORD[theme].ink,
+        cursor: FJORD[theme].accent,
+        selectionBackground: FJORD[theme].sel,
+      });
+      // The plum accent is the terminal's magenta, and blue stays a blue: Covey's slate-blue, the terminal UI's accent.
+      expect(colors.magenta).toBe(FJORD[theme].accent);
+      expect(colors.blue).toBe(COVEY[theme].accent);
     }
-    expect(terminalColors('dark').background).toBe('#1f1c18');
-    expect(terminalColors('light').background).toBe('#ebe7e1');
+    expect(terminalColors('dark').background).toBe('#142020');
+    expect(terminalColors('light').background).toBe('#e6eeee');
   });
 
   it('loads the emulator by path, from its own build entry', () => {

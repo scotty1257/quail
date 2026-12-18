@@ -33,15 +33,9 @@ const OPEN_FILES = new Set([PAGE, '/viewer.js', '/viewer.css', '/layer-rules.css
  */
 export const VIEWER_FONT_PATHS: ReadonlySet<string> = new Set(
   [
-    'instrument-sans-latin-wght-normal.woff2',
-    'instrument-sans-latin-wght-italic.woff2',
-    'instrument-sans-latin-ext-wght-normal.woff2',
-    'instrument-sans-latin-ext-wght-italic.woff2',
     'literata-latin-wght-normal.woff2',
     'jetbrains-mono-latin-wght-normal.woff2',
     'jetbrains-mono-latin-ext-wght-normal.woff2',
-    'schibsted-grotesk-latin-wght-normal.woff2',
-    'schibsted-grotesk-latin-ext-wght-normal.woff2',
   ].map((file) => `/fonts/${file}`),
 );
 

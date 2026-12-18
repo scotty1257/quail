@@ -1,14 +1,19 @@
 /**
  * quail's colours as plain data, shared by the terminal UI and the browser client. Nothing in src/art imports from
- * outside src/art, so the web bundle can use it.
+ * outside src/art, so the web bundle can use it. The terminal is drawn in Covey, the browser in Fjord; both name the
+ * same roles.
  */
 
-/** The roles Covey names, one value per theme; the terminal and the browser both build on these. */
+/** The roles a palette names, one value per theme; the terminal's Covey and the browser's Fjord both fill these. */
 export interface CoveyRoles {
   page: string;
   side: string;
   surface: string;
+  /** Code and what reads as code (a tool's output, the terminal pane): a step off the page. */
   code: string;
+  /** Astryx's gray fill, for chips and a few controls: a step off the surface. */
+  fill: string;
+  /** The pressed and selected fill. */
   sel: string;
   line: string;
   ink: string;
@@ -34,6 +39,7 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     side: '#dedad3',
     surface: '#f6f4f0',
     code: '#ebe7e1',
+    fill: '#ebe7e1',
     sel: '#d4cec5',
     line: '#d3cdc4',
     ink: '#26221e',
@@ -54,6 +60,7 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     side: '#141210',
     surface: '#24211d',
     code: '#1f1c18',
+    fill: '#2f2a24',
     sel: '#2f2a24',
     line: '#38322b',
     ink: '#ece7df',
@@ -68,6 +75,59 @@ export const COVEY: Record<'light' | 'dark', CoveyRoles> = {
     onWarning: '#1a1815',
     toast: '#ece7df',
     onToast: '#1a1815',
+  },
+};
+
+/**
+ * Fjord, quail web's colours: a cool teal-grey, deep in the dark, with a plum accent. The terminal keeps Covey. The
+ * status colours (danger, ok, and RISK's write as the warning) are Covey's, which read at 4.5:1 on these pages too.
+ * The owner's bubble is the muted fill. sel, the pressed and selected fill, sits just inside the borders, as Covey's
+ * light one does: a step lighter than them in the light theme, enough to keep the secondary text at 4.5:1 on it, and a
+ * step darker in the dark, where it stands off the sidebar further than a hover's tint does and still changes a
+ * pressed chip on the gray fill. test/contrast.test.ts holds the pairs to WCAG's ratios.
+ */
+export const FJORD: Record<'light' | 'dark', CoveyRoles> = {
+  light: {
+    page: '#dde6e6',
+    side: '#f2f7f7',
+    surface: '#f4f8f8',
+    code: '#e6eeee',
+    fill: '#e3ecec',
+    sel: '#cbd9d9',
+    line: '#c3d3d3',
+    ink: '#182424',
+    muted: '#4c6060',
+    accent: '#6b3a72',
+    onAccent: '#ffffff',
+    you: '#e3ecec',
+    danger: COVEY.light.danger,
+    onDanger: '#ffffff',
+    ok: COVEY.light.ok,
+    onOk: '#ffffff',
+    onWarning: '#ffffff',
+    toast: '#182424',
+    onToast: '#f4f8f8',
+  },
+  dark: {
+    page: '#0f1717',
+    side: '#1a2626',
+    surface: '#1a2626',
+    code: '#142020',
+    fill: '#223131',
+    sel: '#283a3a',
+    line: '#2b3c3c',
+    ink: '#e0ecec',
+    muted: '#93abab',
+    accent: '#d3a6da',
+    onAccent: '#0f1717',
+    you: '#223131',
+    danger: COVEY.dark.danger,
+    onDanger: '#0f1717',
+    ok: COVEY.dark.ok,
+    onOk: '#0f1717',
+    onWarning: '#0f1717',
+    toast: '#e0ecec',
+    onToast: '#0f1717',
   },
 };
 

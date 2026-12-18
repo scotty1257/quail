@@ -1,7 +1,7 @@
 /*
  * Astryx, then quail's accent and type on top of it. The order matters: fonts, the reset, the components, then the
  * neutral theme's tokens; quail's own rules (app.css) load after all of them. The fonts are quail's own (fonts.css),
- * in place of the neutral theme's Figtree, which is no longer bundled.
+ * in place of the neutral theme's Figtree, which is no longer bundled, or the system's own SF Pro.
  */
 @import "./fonts.css";
 @import "@astryxdesign/core/reset.css";
@@ -9,68 +9,73 @@
 @import "@astryxdesign/theme-neutral/theme.css";
 
 /*
- * Covey on Astryx's tokens: src/art/palette.ts's COVEY and RISK, light then dark, written onto every colour token
- * Astryx's components read, so every page is warm and nothing falls back to the neutral theme's greys. Roles map as
- * page to the body, surface to cards and popovers, code to muted areas, line to borders, ink and muted to text and
- * icons, the accent to links, the focus ring and primary buttons, and sel to the pressed and selected fill.
+ * Fjord on Astryx's tokens: src/art/palette.ts's FJORD (the terminal keeps its COVEY) and RISK, light then dark,
+ * written onto every colour token Astryx's components read, so nothing falls back to the neutral theme's greys. Roles
+ * map as page to the body, surface to cards and popovers, code to muted areas (code, a tool's output, the terminal
+ * pane), fill to Astryx's gray fill, line to borders, ink and muted to text and icons, the plum accent to links, the
+ * focus ring, primary buttons, the mode chip and selected states, and sel to the pressed and selected fill.
  * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {
-  --color-background-body: light-dark(#e5e1db, #161411);
-  --color-background-surface: light-dark(#f6f4f0, #24211d);
-  --color-background-card: light-dark(#f6f4f0, #24211d);
-  --color-background-popover: light-dark(#f6f4f0, #24211d);
-  --color-background-muted: light-dark(#ebe7e1, #1f1c18);
-  --color-border: light-dark(#d3cdc4, #38322b);
-  --color-border-control: light-dark(#d3cdc4, #38322b);
-  --color-border-emphasized: light-dark(#d3cdc4, #38322b);
-  --color-border-gray: light-dark(#d3cdc4, #38322b);
-  --color-text-primary: light-dark(#26221e, #ece7df);
-  --color-text-secondary: light-dark(#5d564e, #a29889);
-  --color-icon-secondary: light-dark(#5d564e, #a29889);
-  --color-icon-primary: light-dark(#26221e, #ece7df);
-  --color-icon-gray: light-dark(#5d564e, #a29889);
-  --color-text-gray: light-dark(#26221e, #ece7df);
-  /* Disabled text and icons are muted at 70%: 3.1:1 or more on the page, surface and code colours in both themes. */
-  --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 70%, transparent);
-  --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 70%, transparent);
-  /* Astryx's gray fill, for chips and a few controls: Covey's code in light, sel in dark, a step off the surface. */
-  --color-background-gray: light-dark(#ebe7e1, #2f2a24);
+  --color-background-body: light-dark(#dde6e6, #0f1717);
+  --color-background-surface: light-dark(#f4f8f8, #1a2626);
+  --color-background-card: light-dark(#f4f8f8, #1a2626);
+  --color-background-popover: light-dark(#f4f8f8, #1a2626);
+  --color-background-muted: light-dark(#e6eeee, #142020);
+  --color-border: light-dark(#c3d3d3, #2b3c3c);
+  --color-border-control: light-dark(#c3d3d3, #2b3c3c);
+  --color-border-emphasized: light-dark(#c3d3d3, #2b3c3c);
+  --color-border-gray: light-dark(#c3d3d3, #2b3c3c);
+  --color-text-primary: light-dark(#182424, #e0ecec);
+  --color-text-secondary: light-dark(#4c6060, #93abab);
+  --color-icon-secondary: light-dark(#4c6060, #93abab);
+  --color-icon-primary: light-dark(#182424, #e0ecec);
+  --color-icon-gray: light-dark(#4c6060, #93abab);
+  --color-text-gray: light-dark(#182424, #e0ecec);
+  /*
+   * Disabled text and icons are muted at 75%: 3.1:1 or more on the page, surface, code and gray fills in both themes
+   * (at Covey's 70% the light page fell to 2.9:1).
+   */
+  --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 75%, transparent);
+  --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 75%, transparent);
+  /* Astryx's gray fill, for chips and a few controls: Fjord's fill, a step off the surface. */
+  --color-background-gray: light-dark(#e3ecec, #223131);
 
-  --color-accent: light-dark(#2f5288, #9ab6e0);
-  --color-accent-muted: light-dark(#2f528824, #9ab6e033);
-  --color-on-accent: light-dark(#ffffff, #1a1815);
-  --color-text-accent: light-dark(#2f5288, #9ab6e0);
-  --color-icon-accent: light-dark(#2f5288, #9ab6e0);
-  --color-info: light-dark(#2f5288, #9ab6e0);
-  --color-text-info: light-dark(#2f5288, #9ab6e0);
-  --color-on-info: light-dark(#ffffff, #1a1815);
+  --color-accent: light-dark(#6b3a72, #d3a6da);
+  --color-accent-muted: light-dark(#6b3a7224, #d3a6da33);
+  --color-on-accent: light-dark(#ffffff, #0f1717);
+  --color-text-accent: light-dark(#6b3a72, #d3a6da);
+  --color-icon-accent: light-dark(#6b3a72, #d3a6da);
+  --color-info: light-dark(#6b3a72, #d3a6da);
+  --color-text-info: light-dark(#6b3a72, #d3a6da);
+  --color-on-info: light-dark(#ffffff, #0f1717);
 
   /*
-   * Hover is a whisper of ink; the pressed and selected fill is Covey's sel, a solid. On a solid fill (a destructive
+   * Hover is a whisper of ink; the pressed and selected fill is Fjord's sel, a solid. On a solid fill (a destructive
    * button) sel would hide the fill and the words on it, so the press there is ink at 20%: ink is dark where the words
    * are light and light where they are dark, so the press only moves the fill further from them.
    */
   --color-overlay-hover: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
-  --color-overlay-pressed: light-dark(#d4cec5, #2f2a24);
+  --color-overlay-pressed: light-dark(#cbd9d9, #283a3a);
   --quail-solid-pressed: color-mix(in srgb, var(--color-text-primary) 20%, transparent);
 
   /*
    * The statuses: info is the accent, error danger, warning the writes colour and success ok, each with the words
-   * that go on it (a badge). A banner, a field's status line and the composer's warning take the role 14% over the
-   * surface, with ink on it, as the Covey mockup's banner does; the neutral theme draws a destructive button from the
-   * error pair too. A field's status ring is the role itself. Astryx's secondary fill (a secondary button, a
-   * dropdown's trigger, a neutral badge) is Covey's code, as its table has secondary buttons and chips.
+   * that go on it (a badge). They are Covey's, kept for Fjord: each reads at 4.5:1 on its pages. A banner, a field's
+   * status line and the composer's warning take the role 14% over the surface, with ink on it, as the Covey mockup's
+   * banner does; the neutral theme draws a destructive button from the error pair too. A field's status ring is the
+   * role itself. Astryx's secondary fill (a secondary button, a dropdown's trigger, a neutral badge) is the code
+   * colour, as Covey's table has secondary buttons and chips.
    */
   --color-error: light-dark(#9a2f22, #ef9c86);
   --color-text-error: light-dark(#9a2f22, #ef9c86);
-  --color-on-error: light-dark(#ffffff, #1a1815);
+  --color-on-error: light-dark(#ffffff, #0f1717);
   --color-success: light-dark(#2f6f4a, #9fd1ae);
   --color-text-success: light-dark(#2f6f4a, #9fd1ae);
-  --color-on-success: light-dark(#ffffff, #1a1815);
+  --color-on-success: light-dark(#ffffff, #0f1717);
   --color-warning: light-dark(#8a5a12, #e3b46a);
   --color-text-warning: light-dark(#8a5a12, #e3b46a);
-  --color-on-warning: light-dark(#ffffff, #1a1815);
+  --color-on-warning: light-dark(#ffffff, #0f1717);
   --color-info-muted: color-mix(in srgb, var(--color-info) 14%, var(--color-background-surface));
   --color-error-muted: color-mix(in srgb, var(--color-error) 14%, var(--color-background-surface));
   --color-warning-muted: color-mix(in srgb, var(--color-warning) 14%, var(--color-background-surface));
@@ -85,36 +90,37 @@
   --color-neutral: var(--color-background-muted);
 
   /*
-   * Code in Covey's family: the accent for functions, chestnut for keywords, buff for numbers, ok for strings, danger
-   * for tags, mist for types and properties, and muted for comments and punctuation. Each reads at 4.5:1 or more on the
-   * code background, which test/web-style.test.ts measures.
+   * Code in Covey's family on Fjord's code colour: the accent for functions, chestnut for keywords, buff for numbers,
+   * ok for strings, danger for tags, mist for types and properties, muted for comments and punctuation, and ink for
+   * names. The roles (the accent, muted, ink) are Fjord's; the hues are Covey's. Each reads at 4.5:1 or more on the
+   * code background, which test/web-style-rules.test.ts measures.
    */
-  --color-syntax-background: light-dark(#ebe7e1, #1f1c18);
+  --color-syntax-background: light-dark(#e6eeee, #142020);
   --color-syntax-keyword: light-dark(#9a4b2c, #d08a63);
   --color-syntax-string: light-dark(#2f6f4a, #9fd1ae);
-  --color-syntax-comment: light-dark(#5d564e, #a29889);
+  --color-syntax-comment: light-dark(#4c6060, #93abab);
   --color-syntax-number: light-dark(#7a5a1c, #d8bd8e);
-  --color-syntax-function: light-dark(#2f5288, #9ab6e0);
+  --color-syntax-function: light-dark(#6b3a72, #d3a6da);
   --color-syntax-type: light-dark(#4d6380, #9aaac0);
-  --color-syntax-variable: light-dark(#26221e, #ece7df);
-  --color-syntax-operator: light-dark(#5d564e, #a29889);
+  --color-syntax-variable: light-dark(#182424, #e0ecec);
+  --color-syntax-operator: light-dark(#4c6060, #93abab);
   --color-syntax-constant: light-dark(#7a5a1c, #d8bd8e);
   --color-syntax-tag: light-dark(#9a2f22, #ef9c86);
   --color-syntax-attribute: light-dark(#7a5a1c, #d8bd8e);
   --color-syntax-property: light-dark(#4d6380, #8ea3c2);
-  --color-syntax-punctuation: light-dark(#5d564e, #a29889);
+  --color-syntax-punctuation: light-dark(#4c6060, #93abab);
 
   /*
-   * Covey's shape rule: everything is round, the controls you press or choose included. The sizes: buttons, text
-   * fields and menu rows at 10px, cards and menus at 18px, the composer and page panels at 22px, inline code, tags and
-   * tick boxes at 6px. Every Astryx component reads these tokens. --radius-full keeps Astryx's value, for the round
-   * parts Astryx draws (a switch, a slider) and the avatar.
+   * The shape rule: everything is round, the controls you press or choose included, at 70% of Covey's corners. The
+   * sizes: buttons, text fields and menu rows at 7px, cards and menus at 12.6px, the composer and page panels at
+   * 15.4px, inline code, tags, tooltips and tick boxes at 4.2px. Every Astryx component reads these tokens.
+   * --radius-full keeps Astryx's value, for the round parts Astryx draws (a switch, a slider) and the avatar.
    */
-  --radius-inner: 0.375rem;
-  --radius-element: 0.625rem;
-  --radius-container: 1.125rem;
-  --radius-page: 1.375rem;
-  --radius-chat: 1.375rem;
+  --radius-inner: 0.2625rem;
+  --radius-element: 0.4375rem;
+  --radius-container: 0.7875rem;
+  --radius-page: 0.9625rem;
+  --radius-chat: 0.9625rem;
 
   /*
    * The menus' and popovers' shadow, deeper than Astryx's own: the menu's own surface casts it (a filter on the layer
@@ -124,29 +130,23 @@
   --quail-popover-shadow: 0 14px 26px rgb(0 0 0 / 0.28);
 
   /*
-   * The surfaces, from the round-two mockups. The sidebar is lighter than the chat in both themes: in the Quail app it
-   * is frosted glass (app.css), so what is behind the window tints it; a browser paints it solid. The chat fill is the main area's solid paint, and is the page colour itself (an alias), so no surface
-   * painted with the body can drift from it. The composer is raised: a fill a step lighter than the chat, a hairline
-   * and a layered shadow (--quail-composer-raise: a close contact shadow, then a wider soft one). The suggestion tiles
-   * on home carry a smaller lift (--quail-tile-shadow).
+   * The surfaces. The sidebar is lighter than the chat in both themes: in the Quail app it is frosted glass (app.css),
+   * so what is behind the window tints it; a browser paints it solid. The chat fill is the main area's solid paint,
+   * and is the page colour itself (an alias), so no surface painted with the body can drift from it. The depth is
+   * outlined: what sits on the page stands off it by its fill and a hairline, with no shadow, so the composer is the
+   * surface colour edged in the border colour. Only what floats over the page (menus, popovers, tooltips) casts one.
    */
-  --quail-sidebar-fill: light-dark(#f8f6f2, #24211d);
+  --quail-sidebar-fill: light-dark(#f2f7f7, #1a2626);
   /*
    * The sidebar in the Quail app: laid over the window's HUD material, it shows as the sidebar fill at 78% over a blur
    * of the desktop. The HUD material is itself a tinted layer (measured: 20 + 56% of what is behind in dark mode,
    * 113 + 48% in light), so this colour and alpha are solved to make the sum come out at the fill's 78%. Light mode
    * needs a little more than white could give, so it comes within 2% of it.
    */
-  --quail-sidebar-glass: light-dark(#ffffff8a, #221d179a);
+  --quail-sidebar-glass: light-dark(#ffffff8a, #1424249a);
   --quail-chat-fill: var(--color-background-body);
-  --quail-composer-fill: light-dark(#fbfaf8, #201d19);
-  --quail-composer-border: light-dark(#d9d3ca, #2a2621);
-  --quail-composer-raise:
-    0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.4)),
-    0 8px 24px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.45));
-  --quail-tile-shadow:
-    0 1px 2px light-dark(rgb(60 48 32 / 0.1), rgb(0 0 0 / 0.35)),
-    0 4px 12px light-dark(rgb(60 48 32 / 0.08), rgb(0 0 0 / 0.3));
+  --quail-composer-fill: light-dark(#f4f8f8, #1a2626);
+  --quail-composer-border: light-dark(#c3d3d3, #2b3c3c);
   /* The gap between the controls in the chat's top-right corner (Share, the terminal). */
   --quail-corner-gap: 0.875rem;
   /*
@@ -232,35 +232,37 @@
    */
   --quail-speckle-cycle: 2800ms;
   /*
-   * The map's active and lit marker, and its legend mark: the chestnut flank (accent2 in src/art/palette.ts), so a lit
-   * place differs from a plain one (ink) and from the route and the owner's dot (the accent) by hue as well as depth.
+   * The map's active and lit marker, and its legend mark: Covey's chestnut flank (accent2 in src/art/palette.ts), so a
+   * lit place differs from a plain one (ink) and from the route and the owner's dot (the accent) by hue as well as
+   * depth.
    */
   --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
-   * A conversation's mode, on its tag in the Conversations list: four of Covey's colours that read apart at a glance.
-   * Chat is the accent, code the rust of a command (RISK's exec), work the ok green and ask the amber of a change
-   * (RISK's write). Measured as distance in OKLab (ΔE × 100), the closest pair is code and ask, 9.7 apart in the light
-   * theme and 8.2 in the dark; every other pair is 11.6 or more. Left out: the chestnut flank (the keyword colour),
-   * 5.9 from the rust and 5.7 from the amber in the light theme, too close to tell apart on a small tag, and the teal
-   * of the network, 2.4 from the green. A tag is filled with its colour at --quail-mode-tint over the surface, and
-   * each colour reads at 4.5:1 or more on that fill in both themes; test/web-sessions.test.ts measures both.
+   * A conversation's mode, on its tag in the Conversations list: four colours that read apart at a glance. Chat is
+   * the plum accent, code the rust of a command (RISK's exec), work the ok green and ask the amber of a change (RISK's
+   * write). Measured as distance in OKLab (ΔE × 100), the closest pair is code and ask, 9.7 apart in the light theme
+   * and 8.2 in the dark; every other pair is 11.6 or more (plum and the rust, the nearest to the accent, are 13.9 and
+   * 11.9). Left out: the chestnut flank (the keyword colour), 5.9 from the rust and 5.7 from the amber in the light
+   * theme, too close to tell apart on a small tag, and the teal of the network, 2.4 from the green. A tag is filled
+   * with its colour at --quail-mode-tint over the surface, and each colour reads at 4.5:1 or more on that fill in both
+   * themes; test/web-sessions.test.ts measures both.
    */
-  --quail-mode-chat: light-dark(#2f5288, #9ab6e0);
+  --quail-mode-chat: light-dark(#6b3a72, #d3a6da);
   --quail-mode-code: light-dark(#8f3320, #ec9a83);
   --quail-mode-work: light-dark(#2f6f4a, #9fd1ae);
   --quail-mode-ask: light-dark(#8a5a12, #e3b46a);
   --quail-mode-tint: 12%;
 
   /*
-   * The type: Instrument Sans for the interface and running text, JetBrains Mono for code, Literata, a serif with
-   * an optical-size axis, as the display face for the home greeting and page titles, and Schibsted Grotesk as the
-   * chat's face, for the messages on both sides. Every Astryx component reads the body, heading and code tokens, so
-   * these are the whole change; each stack falls back to the system's faces while a file loads. --font-family-display
-   * and --font-family-chat are quail's own tokens, read by app.css.
+   * The type: SF Pro for the interface and the messages, JetBrains Mono for code, and Literata, a serif with an
+   * optical-size axis, as the display face for the home greeting and page titles. SF Pro is the system's own face,
+   * named by the system's names for it, so no file ships for it: quail's one reader reads it on Apple devices. Every
+   * Astryx component reads the body, heading and code tokens, so these are the whole change; the vendored faces fall
+   * back to the system's while a file loads. --font-family-display and --font-family-chat are quail's own tokens, read
+   * by app.css.
    */
-  --font-family-body:
-    "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-family-body: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-family-heading: var(--font-family-body);
   /*
    * The interface face by a name of its own (quail's), resolved here like the heading's: inside an answer app.css makes
@@ -270,8 +272,8 @@
   --font-family-interface: var(--font-family-body);
   --font-family-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   --font-family-display: "Literata", "Iowan Old Style", Georgia, serif;
-  --font-family-chat:
-    "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* The chat's face, for the messages on both sides: the interface's, by a name of its own so the two can part. */
+  --font-family-chat: var(--font-family-body);
 
   /*
    * Nothing in the page is heavier than 500: Astryx's semibold and bold both land on it. The one exception is a
@@ -284,19 +286,20 @@
   --quail-weight-title: 500;
 
   /*
-   * Reading type for the transcript: 15px on a 1.6 line, a step up from Astryx's 14px interface size, which stays
-   * for rows, buttons and forms. Headings track a little tighter than text, and the display serif tighter again at
-   * its large sizes. app.css reads these, since its own rules hold no literal lengths.
+   * Reading type for Markdown outside the chat (a document, a command's output, memory): 15px on a 1.6 line, a step up
+   * from Astryx's 14px interface size, which stays for rows, buttons and forms. Headings track a little tighter than
+   * text, and the display serif tighter again at its large sizes. app.css reads these, since its own rules hold no
+   * literal lengths.
    */
   --quail-reading-size: 0.9375rem;
   --quail-reading-leading: 1.6;
   /*
-   * The chat is set in Schibsted Grotesk (--font-family-chat), answers and the owner's words alike, so both read at
-   * the reading size: a sans does not need the step up the serif it replaced did. The line is a touch looser for
-   * long answers.
+   * The messages, answers and the owner's words alike: 14px on a loose 1.75 line, a touch heavier (450) than the
+   * interface's regular words, which keep their own weights.
    */
-  --quail-answer-size: var(--quail-reading-size);
-  --quail-answer-leading: 1.65;
+  --quail-message-size: 0.875rem;
+  --quail-message-leading: 1.75;
+  --quail-message-weight: 450;
   /*
    * Secondary text: the conversation's facts, the sidebar's day labels, the time and the context count under a
    * message are 11px; the activity line, which reads as a sentence, 12px.
@@ -304,14 +307,14 @@
   --quail-secondary-size: 0.6875rem;
   --quail-activity-size: 0.75rem;
   /*
-   * Tooltips: dark in dark mode, light in light mode with a hairline and a soft shadow so a pale tip stands off the
-   * pale page. Semibold at 12px, Instrument Sans, 6px corners.
+   * Tooltips: dark in dark mode, a step over the borders, and light in light mode, the surface with a hairline and a
+   * soft shadow so a pale tip stands off the pale page. Semibold at 12px in the interface face, at the inner corner.
    */
   --quail-tip-weight: 600;
-  --quail-tip-fill: light-dark(#f6f4f0, #3a352e);
-  --quail-tip-ink: light-dark(#26221e, #ece7df);
-  --quail-tip-line: light-dark(#d3cdc4, #4a443b);
-  --quail-tip-shadow: light-dark(0 4px 14px rgb(38 34 30 / 14%), 0 4px 14px rgb(0 0 0 / 35%));
+  --quail-tip-fill: light-dark(#f4f8f8, #2e3f3f);
+  --quail-tip-ink: light-dark(#182424, #e0ecec);
+  --quail-tip-line: light-dark(#c3d3d3, #3d4e4e);
+  --quail-tip-shadow: light-dark(0 4px 14px rgb(24 36 36 / 14%), 0 4px 14px rgb(0 0 0 / 35%));
   /* The wide sidebar's logo: 26px tall, with 18px clear above it (the header's own 8px padding is part of that). */
   --quail-logo-md: 1.625rem;
   --quail-logo-clear: 1.125rem;
@@ -349,36 +352,36 @@
   --text-code-leading: var(--quail-code-leading);
 
   /*
-   * The owner's bubble in the transcript: Covey's you colour, a warm tan in the light theme and a dark chestnut in the
-   * dark one, rounded 20px with the corner on his side sharp. quail's words have no bubble; they sit on the page.
+   * The owner's bubble in the transcript: Fjord's muted fill (its you), edged in the border colour, every corner
+   * rounded 14px. quail's words have no bubble; they sit on the page.
    */
-  --quail-bubble-radius: 1.25rem;
+  --quail-bubble-radius: 0.875rem;
 
   /* The icons in the row under a message (Copy, Share, Edit…): a step under Astryx's 16px, so they stay in the
      background of the conversation. */
   --quail-message-icon: 0.875rem;
   /* A turn's stats in the row under its answer: 11px, a step over the time's 10px, so the figures still read. */
   --quail-stats-size: 0.6875rem;
-  --quail-bubble-user: light-dark(#f0dccd, #4a3128);
+  --quail-bubble-user: light-dark(#e3ecec, #223131);
 
   /*
-   * An on switch's track is the accent. An off switch's thumb is muted: its track is Covey's line, only 1.4:1 on the
-   * surface, so the thumb is what shows the control and its state (4.5:1 on that track, 5.6:1 or more on the
-   * surface and the page). app.css reads both.
+   * An on switch's track is the accent. An off switch's thumb is muted: its track is the border colour, only 1.4:1 on
+   * the surface, so the thumb is what shows the control and its state (4.3:1 or more on that track, 5.2:1 or more on
+   * the surface and the page). app.css reads both.
    */
-  --quail-switch-on: light-dark(#2f5288, #9ab6e0);
-  --quail-switch-thumb-off: light-dark(#5d564e, #a29889);
+  --quail-switch-on: light-dark(#6b3a72, #d3a6da);
+  --quail-switch-thumb-off: light-dark(#4c6060, #93abab);
 }
 
 /*
  * The page before the app draws, and behind it after: light or dark by the reader's system unless <html> carries a
  * choice. /theme.js writes data-theme from the stored choice before the first paint, and Astryx's root Theme keeps
- * it (and removes it for System). The colours are Covey's page colour (THEME_COLOR in web/src/theme.ts),
+ * it (and removes it for System). The colours are Fjord's page colour (THEME_COLOR in web/src/theme.ts),
  * written out because the theme's tokens only exist once Astryx has drawn.
  */
 :root {
   color-scheme: light dark;
-  background-color: light-dark(#e5e1db, #161411);
+  background-color: light-dark(#dde6e6, #0f1717);
 }
 
 :root[data-theme="light"] {

@@ -3,7 +3,7 @@
   "short_name": "Quail",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#161411",
-  "theme_color": "#161411",
+  "background_color": "#0f1717",
+  "theme_color": "#0f1717",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
 }

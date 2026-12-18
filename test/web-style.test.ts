@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
-import { COVEY, DARK_PALETTE, LIGHT_PALETTE, RISK } from '../src/art/palette';
+import { DARK_PALETTE, FJORD, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
 import { LAB_MARKS, markFill } from '../web/src/labmarks';
 import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, wordmarkWidth } from '../web/src/logo';
@@ -30,11 +30,13 @@ import {
   lengthPx,
   lightDark,
   luminance,
+  NEUTRAL_THEME_CSS,
   naming,
   normalized,
   paint,
   paintToken,
   ROOT,
+  resolveVars,
   rulesOf,
   stripComments,
   THEMES,
@@ -57,6 +59,9 @@ const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
 
 /** Every .tsx file under `dir`. */
 const views = (dir: string) => filesUnder(dir, (n) => n.endsWith('.tsx'));
+
+/** The interface's and the messages' face: SF Pro, by the system's names for it, with no file of quail's. */
+const SYSTEM_SANS = '-apple-system, BlinkMacSystemFont, system-ui, sans-serif';
 
 /**
  * The colour and shadow tokens a compiled Astryx module's styles read: StyleX compiles each style to atomic classes,
@@ -168,37 +173,75 @@ describe('the browser stylesheet', () => {
     expect(MAIN.indexOf("import './astryx.css'")).toBeLessThan(MAIN.indexOf("import './app.css'"));
   });
 
-  it('maps Covey onto Astryx’s tokens, value for value', () => {
+  it('maps Fjord, the browser’s palette, onto Astryx’s tokens and quail’s own, value for value', () => {
     const roles: [string[], (theme: Theme) => string][] = [
-      [['color-background-body'], (t) => COVEY[t].page],
-      [['color-background-surface', 'color-background-card', 'color-background-popover'], (t) => COVEY[t].surface],
-      [['color-background-muted'], (t) => COVEY[t].code],
-      [['color-border', 'color-border-control', 'color-border-emphasized', 'color-border-gray'], (t) => COVEY[t].line],
-      [['color-text-primary', 'color-icon-primary', 'color-text-gray'], (t) => COVEY[t].ink],
-      [['color-text-secondary', 'color-icon-secondary', 'color-icon-gray'], (t) => COVEY[t].muted],
-      [['color-background-gray'], (t) => (t === 'light' ? COVEY.light.code : COVEY.dark.sel)],
+      [['color-background-body'], (t) => FJORD[t].page],
       [
-        ['color-accent', 'color-icon-accent', 'color-text-accent', 'color-info', 'color-text-info'],
-        (t) => COVEY[t].accent,
+        ['color-background-surface', 'color-background-card', 'color-background-popover', 'quail-composer-fill'],
+        (t) => FJORD[t].surface,
       ],
-      [['color-on-accent'], (t) => COVEY[t].onAccent],
-      [['color-overlay-pressed'], (t) => COVEY[t].sel],
-      [['color-error', 'color-text-error'], (t) => COVEY[t].danger],
-      [['color-on-error'], (t) => COVEY[t].onDanger],
-      [['color-on-info'], (t) => COVEY[t].onAccent],
-      [['color-success', 'color-text-success'], (t) => COVEY[t].ok],
-      [['color-on-success'], (t) => COVEY[t].onOk],
+      [['quail-sidebar-fill'], (t) => FJORD[t].side],
+      // Code and what reads as code (a tool's output, the terminal pane) sit on the code colour, a step off the page.
+      [['color-background-muted', 'color-syntax-background'], (t) => FJORD[t].code],
+      [
+        [
+          'color-border',
+          'color-border-control',
+          'color-border-emphasized',
+          'color-border-gray',
+          'quail-composer-border',
+        ],
+        (t) => FJORD[t].line,
+      ],
+      [['color-text-primary', 'color-icon-primary', 'color-text-gray', 'color-syntax-variable'], (t) => FJORD[t].ink],
+      [
+        [
+          'color-text-secondary',
+          'color-icon-secondary',
+          'color-icon-gray',
+          'quail-switch-thumb-off',
+          'color-syntax-comment',
+          'color-syntax-operator',
+          'color-syntax-punctuation',
+        ],
+        (t) => FJORD[t].muted,
+      ],
+      [['color-background-gray'], (t) => FJORD[t].fill],
+      [
+        [
+          'color-accent',
+          'color-icon-accent',
+          'color-text-accent',
+          'color-info',
+          'color-text-info',
+          'quail-switch-on',
+          'quail-mode-chat',
+          'color-syntax-function',
+        ],
+        (t) => FJORD[t].accent,
+      ],
+      [['color-on-accent'], (t) => FJORD[t].onAccent],
+      [['color-overlay-pressed'], (t) => FJORD[t].sel],
+      [['color-error', 'color-text-error'], (t) => FJORD[t].danger],
+      [['color-on-error'], (t) => FJORD[t].onDanger],
+      [['color-on-info'], (t) => FJORD[t].onAccent],
+      [['color-success', 'color-text-success'], (t) => FJORD[t].ok],
+      [['color-on-success'], (t) => FJORD[t].onOk],
       [['color-warning', 'color-text-warning'], (t) => RISK[t].write],
-      [['color-on-warning'], (t) => COVEY[t].onWarning],
-      [['quail-bubble-user'], (t) => COVEY[t].you],
-      [['quail-switch-on'], (t) => COVEY[t].accent],
-      [['quail-switch-thumb-off'], (t) => COVEY[t].muted],
+      [['color-on-warning'], (t) => FJORD[t].onWarning],
+      [['quail-bubble-user'], (t) => FJORD[t].you],
     ];
     for (const [names, expected] of roles) {
       for (const name of names) {
         expect(token(name), `--${name}`).toEqual({ light: expected('light'), dark: expected('dark') });
       }
     }
+    // The accent's tint is the accent at 14% in the light theme and 20% in the dark, as Covey's was.
+    expect(token('color-accent-muted')).toEqual({ light: `${FJORD.light.accent}24`, dark: `${FJORD.dark.accent}33` });
+    // The tooltip's light fill and words are the surface and ink; the dark tip is a step over the borders.
+    expect(token('quail-tip-fill').light).toBe(FJORD.light.surface);
+    expect(token('quail-tip-ink')).toEqual({ light: FJORD.light.ink, dark: FJORD.dark.ink });
+    expect(token('quail-tip-line').light).toBe(FJORD.light.line);
   });
 
   it('leaves no Astryx grey token that quail reads on the neutral theme', () => {
@@ -272,7 +315,7 @@ describe('the browser stylesheet', () => {
 
     it('read at 4.5:1 for words and 3:1 for a mark, on the page and on the surface, in both themes', () => {
       for (const theme of THEMES) {
-        for (const ground of [COVEY[theme].page, COVEY[theme].surface]) {
+        for (const ground of [FJORD[theme].page, FJORD[theme].surface]) {
           for (const [fg, bg, least] of PAIRS) {
             const under = paintToken(bg, theme, ground);
             const ratio = contrast(paintToken(fg, theme, under), under);
@@ -311,7 +354,7 @@ describe('the browser stylesheet', () => {
       );
       const overlay = (name: string) => declaredAtTop(DESTRUCTIVE, `--${name}`) ?? `var(--${name})`;
       for (const theme of THEMES) {
-        const rest = paint(declaredAtTop(DESTRUCTIVE, 'background-color') ?? '', theme, COVEY[theme].page);
+        const rest = paint(declaredAtTop(DESTRUCTIVE, 'background-color') ?? '', theme, FJORD[theme].page);
         const hovered = paint(overlay('color-overlay-hover'), theme, rest);
         const pressed = paint(overlay('color-overlay-pressed'), theme, rest);
         const words = paint(declaredAtTop(DESTRUCTIVE, 'color') ?? '', theme, rest);
@@ -413,6 +456,18 @@ describe('the browser stylesheet', () => {
     for (const file of views(join(ROOT, 'web', 'src', 'views'))) {
       expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bpix-[lms]\b/);
     }
+  });
+
+  it('rounds at the chosen sizes: pages and the chat 15.4px, cards 12.6px, controls 7px, inner parts 4.2px', () => {
+    const radii: [token: string, px: number][] = [
+      ['radius-page', 15.4],
+      ['radius-chat', 15.4],
+      ['radius-container', 12.6],
+      ['radius-element', 7],
+      ['radius-inner', 4.2],
+      ['quail-bubble-radius', 14],
+    ];
+    for (const [name, px] of radii) expect(lengthPx(`var(--${name})`), name).toBeCloseTo(px, 5);
   });
 
   it("leaves Astryx's controls their own focus outline", () => {
@@ -666,14 +721,16 @@ describe('the browser stylesheet', () => {
   });
 
   it.each(THEMES)('stands the selected sidebar row out from the sidebar more than a hovered one, in %s', (theme) => {
-    const body = token('color-background-body')[theme];
-    const selected = paint(declared('.astryx-side-nav-item[data-selected]', 'background-color') ?? '', theme, body);
-    const hovered = paintToken('color-overlay-hover', theme, body);
-    expect(contrast(selected, body)).toBeGreaterThan(contrast(hovered, body) * 1.05);
+    // The rows sit on the sidebar's own fill, lighter than the chat's page.
+    expect(declaredAtTop('.astryx-app-shell-sidenav', 'background-color')).toBe('var(--quail-sidebar-fill)');
+    const sidebar = token('quail-sidebar-fill')[theme];
+    const selected = paint(declared('.astryx-side-nav-item[data-selected]', 'background-color') ?? '', theme, sidebar);
+    const hovered = paintToken('color-overlay-hover', theme, sidebar);
+    expect(contrast(selected, sidebar)).toBeGreaterThan(contrast(hovered, sidebar) * 1.05);
   });
 
-  it('keeps the theme-color meta on Covey’s page, in the app and in the terminal’s viewer page', () => {
-    expect(THEME_COLOR).toEqual({ light: COVEY.light.page, dark: COVEY.dark.page });
+  it('keeps the theme-color meta on Fjord’s page, in the app and in the terminal’s viewer page', () => {
+    expect(THEME_COLOR).toEqual({ light: FJORD.light.page, dark: FJORD.dark.page });
     // One meta each, which startTheme rewrites to the scheme drawn (applyTheme), so it holds no media variants: it
     // starts on the dark page, quail's look before it followed the system.
     const viewer = readFileSync(join(ROOT, 'web', 'viewer.html'), 'utf8');
@@ -721,7 +778,8 @@ describe('the browser stylesheet', () => {
       for (const css of [FONTS, ASTRYX, CSS]) expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
       const styles = (family: string) =>
         [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
-      expect(styles('Instrument Sans')).toEqual(['italic', 'normal']);
+      // The interface and the messages are the system's SF Pro, so only the serif and the code face ship.
+      expect([...new Set(faces.map((f) => f.family))].sort()).toEqual(['JetBrains Mono', 'Literata']);
       // The serif is never set in italic (a greeting and titles), so only its roman file ships.
       expect(styles('Literata')).toEqual(['normal']);
       expect(styles('JetBrains Mono')).toEqual(['normal']);
@@ -734,7 +792,7 @@ describe('the browser stylesheet', () => {
         expect(bytes.length, file).toBeGreaterThan(8000);
       }
       expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
-      for (const family of ['instrument-sans', 'literata', 'jetbrains-mono']) {
+      for (const family of ['literata', 'jetbrains-mono']) {
         const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
         expect(existsSync(licence), licence).toBe(true);
         expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -742,8 +800,11 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it("points Astryx's font tokens at the three faces, each with a system fallback stack", () => {
-      expect(raw('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
+    it("points Astryx's font tokens at SF Pro, the serif and the code face, each with a system fallback stack", () => {
+      expect(raw('font-family-body')).toBe(SYSTEM_SANS);
+      // The heading and the interface's own name follow the body.
+      expect(resolveVars('var(--font-family-heading)')).toBe(SYSTEM_SANS);
+      expect(resolveVars('var(--font-family-interface)')).toBe(SYSTEM_SANS);
       expect(raw('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
       expect(raw('font-family-display')).toMatch(/^"Literata", .*Georgia, serif$/);
     });
@@ -777,14 +838,10 @@ describe('the browser stylesheet', () => {
       expect(readdirSync(join(ROOT, 'web', 'fonts')).filter((f) => gone.test(f))).toEqual([]);
     });
 
-    it("preloads the body face, the greeting's serif and the chat's face from their stable paths, as fonts the stylesheet can reuse", () => {
+    it("preloads the greeting's serif from its stable path, as a font the stylesheet can reuse", () => {
       const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
-      // The greeting is the first thing on the home page, so its face is fetched with the body's.
-      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
-        '/fonts/instrument-sans-latin-wght-normal.woff2',
-        '/fonts/literata-latin-wght-normal.woff2',
-        '/fonts/schibsted-grotesk-latin-wght-normal.woff2',
-      ]);
+      // The greeting is the first thing on the home page; the interface and the messages need no file.
+      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual(['/fonts/literata-latin-wght-normal.woff2']);
       for (const link of links) {
         expect(link).toContain('as="font"');
         expect(link).toContain('type="font/woff2"');
@@ -852,9 +909,35 @@ describe('the browser stylesheet', () => {
 
   describe('the two-sided transcript', () => {
     it.each(THEMES)("keeps the text at 7:1 on the owner's bubble and on the page (%s)", (theme) => {
-      const text = COVEY[theme].ink;
-      expect(contrast(text, COVEY[theme].you)).toBeGreaterThanOrEqual(7);
-      expect(contrast(text, COVEY[theme].surface)).toBeGreaterThanOrEqual(7);
+      const text = FJORD[theme].ink;
+      expect(contrast(text, FJORD[theme].you)).toBeGreaterThanOrEqual(7);
+      expect(contrast(text, FJORD[theme].surface)).toBeGreaterThanOrEqual(7);
+      expect(contrast(text, FJORD[theme].page)).toBeGreaterThanOrEqual(7);
+    });
+
+    it("fills the owner's bubble with the muted fill and rounds all four of its corners at 14px", () => {
+      expect(declared('.user-bubble', 'background-color')).toBe('var(--quail-bubble-user)');
+      for (const theme of THEMES) expect(token('quail-bubble-user')[theme], theme).toBe(FJORD[theme].fill);
+      // One radius for every corner: the corner on the owner's side is no longer sharp.
+      expect(declared('.user-bubble', 'border-radius')).toBe('var(--quail-bubble-radius)');
+      expect(lengthPx('var(--quail-bubble-radius)')).toBe(14);
+    });
+
+    it("sets both sides of the chat at the message size and line, a touch heavier than the interface's words", () => {
+      expect(lengthPx('var(--quail-message-size)')).toBe(14);
+      expect(themeValue('quail-message-leading')).toBe('1.75');
+      expect(themeValue('quail-message-weight')).toBe('450');
+      // An answer's Markdown reads the message size and line through its own hooks.
+      expect(declared('.assistant', '--quail-md-size')).toBe('var(--quail-message-size)');
+      expect(declared('.assistant', '--quail-md-leading')).toBe('var(--quail-message-leading)');
+      expect(declared('.user-bubble', 'font-size')).toBe('var(--quail-message-size)');
+      expect(declared('.user-bubble', 'line-height')).toBe('var(--quail-message-leading)');
+      // The theme sets every <p> from --text-body-weight, so that is re-pointed as well as the weight itself.
+      for (const selector of ['.assistant', '.user-bubble']) {
+        expect(declared(selector, 'font-weight'), selector).toBe('var(--quail-message-weight)');
+        expect(declared(selector, '--text-body-weight'), selector).toBe('var(--quail-message-weight)');
+      }
+      expect(NEUTRAL_THEME_CSS).toMatch(/:where\(p\)\s*\{[^}]*font-weight:\s*var\(--text-body-weight\)/);
     });
 
     it('never dims the icons or the time under a message: opacity would take them under 3:1 and 4.5:1', () => {
@@ -978,7 +1061,7 @@ describe('the surfaces and the one column', () => {
 
   it('paints the chat fill as the page colour, so no surface on the body drifts from the chat', () => {
     expect(tokenValue('quail-chat-fill')).toBe('var(--color-background-body)');
-    for (const theme of THEMES) expect(token('color-background-body')[theme], theme).toBe(COVEY[theme].page);
+    for (const theme of THEMES) expect(token('color-background-body')[theme], theme).toBe(FJORD[theme].page);
   });
 
   it.each(THEMES)('reads secondary and primary text on the chat fill at 4.5:1, in %s', (theme) => {
@@ -1045,25 +1128,56 @@ describe('the surfaces and the one column', () => {
     expect(declared('.terminal-screen', 'padding')).toBe('var(--spacing-1) var(--spacing-2)');
   });
 
-  it('lifts the suggestion tiles with a shadow', () => {
-    const shadow = declared('.suggestion-chips .astryx-button', 'box-shadow');
-    expect(shadow).toBe('var(--quail-tile-shadow)');
-    // Two layers, as goal 10 asks: a close contact shadow and a wider soft one, each a drop (a y offset under it).
-    const layers = args(`f(${tokenValue('quail-tile-shadow')})`);
-    expect(layers).toHaveLength(2);
-    for (const layer of layers) expect(lengthPx(layer.split(/\s+/)[1]), layer).toBeGreaterThan(0);
-  });
-
-  it.each(THEMES)('raises the composer above the chat, in %s', (theme) => {
+  it.each(THEMES)('stands the composer off the chat by its lighter fill and a hairline, in %s', (theme) => {
     const composer = token('quail-composer-fill')[theme];
     const chat = token('color-background-body')[theme];
     expect(luminance(composer), `${composer} over ${chat}`).toBeGreaterThan(luminance(chat));
-    expect(args(`f(${tokenValue('quail-composer-raise')})`).length).toBeGreaterThanOrEqual(2);
-    expect(declared('.astryx-chat-composer > :has(.composer-text)', 'box-shadow')).toBe('var(--quail-composer-raise)');
     const border = token('quail-composer-border')[theme];
-    expect(composer).not.toBe(chat);
     expect(border, 'the hairline is not the fill').not.toBe(composer);
     expect(contrast(border, composer), `${border} on ${composer}`).toBeGreaterThan(1.05);
+  });
+
+  describe('the depth: outlined, hairlines and no shadows', () => {
+    it('casts no shadow under the composer, a card, the bubbles or a code block', () => {
+      // The composer's box says none, on home too: Astryx rings the box on focus with a box-shadow of its own.
+      const box = '.astryx-chat-composer > :has(.composer-text)';
+      expect(declaredAtTop(box, 'box-shadow')).toBe('none');
+      expect(declared(`.home ${box}`, 'box-shadow')).toBeUndefined();
+      // At rest: a ring that marks a state (the bubble being edited) is not a shadow.
+      for (const selector of [
+        '.suggestion-chips .astryx-button',
+        '.user-bubble',
+        '.assistant',
+        '.code-block',
+        '.command-output',
+        '.command-output .code-block',
+      ]) {
+        expect(declared(selector, 'box-shadow'), selector).toBeUndefined();
+      }
+      // No token is left for the raised composer or the lifted tiles.
+      for (const gone of ['quail-composer-raise', 'quail-tile-shadow']) expect(themeValue(gone), gone).toBeUndefined();
+    });
+
+    it('keeps the shadows of what floats: menus, popovers and tooltips', () => {
+      expect(declaredAtTop('.astryx-popover', 'box-shadow')).toBe('var(--quail-popover-shadow)');
+      expect(declaredAtTop('.menu-lift', 'box-shadow')).toBe('var(--quail-popover-shadow)');
+      expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
+    });
+
+    it("edges the owner's bubble, every code block and home's tiles with a hairline in the border colour", () => {
+      // A tile's fill (Astryx's secondary, --color-neutral) is barely off the page: with its shadow gone, the hairline
+      // is what draws its edge.
+      for (const selector of ['.user-bubble', '.code-block', '.suggestion-chips .astryx-button']) {
+        expect(declaredAtTop(selector, 'border'), selector).toBe('1px solid var(--color-border)');
+      }
+      // The hairline shows against what it edges in both themes, as Fjord's borders do.
+      for (const theme of THEMES) {
+        const line = token('color-border')[theme];
+        for (const fill of ['quail-bubble-user', 'color-background-muted', 'color-background-body']) {
+          expect(contrast(line, token(fill)[theme]), `${theme}: the border on --${fill}`).toBeGreaterThan(1.1);
+        }
+      }
+    });
   });
 
   it("sets the messages in the composer's column", () => {
@@ -1368,25 +1482,22 @@ describe('the stylesheet’s named decisions', () => {
 });
 
 describe('the type: the chat face, tooltips and secondary text', () => {
-  it("sets answers and the owner's words in Schibsted Grotesk", () => {
-    expect(tokenValue('font-family-chat')).toMatch(/^"Schibsted Grotesk", .*sans-serif$/);
+  it("sets answers and the owner's words in the chat face, which is the interface's SF Pro", () => {
+    expect(resolveVars('var(--font-family-chat)')).toBe(SYSTEM_SANS);
     expect(declared('.assistant', 'font-family')).toBe('var(--font-family-chat)');
     expect(declared('.assistant', '--font-family-body')).toBe('var(--font-family-chat)');
     expect(declared('.user-bubble', 'font-family')).toBe('var(--font-family-chat)');
     expect(declared('.user-bubble', '--font-family-body')).toBe('var(--font-family-chat)');
-    expect(FONTS).toMatch(/font-family:\s*"Schibsted Grotesk";/);
-    expect(FONTS).toContain('url("/fonts/schibsted-grotesk-');
-    expect(HTML).toContain('/fonts/schibsted-grotesk-');
-    // Answers read at the reading size now that a sans carries them, not a step up as the serif did.
-    expect(lengthPx(declared('.assistant', '--quail-md-size') ?? '')).toBe(15);
+    // Answers read at the message size: 14px, the interface's size, on a looser line.
+    expect(lengthPx(declared('.assistant', '--quail-md-size') ?? '')).toBe(14);
   });
 
-  it('draws tooltips in the interface face, semibold, at a 6px corner', () => {
+  it('draws tooltips in the interface face, semibold, at the inner corner', () => {
     expect(declared('.astryx-tooltip', 'font-family')).toBe('var(--font-family-interface)');
     expect(declared('.astryx-tooltip', 'font-weight')).toBe('var(--quail-tip-weight)');
     expect(tokenValue('quail-tip-weight')).toBe('600');
     expect(lengthPx(declared('.astryx-tooltip', 'font-size') ?? '')).toBe(12);
-    expect(lengthPx(declared('.astryx-tooltip', 'border-radius') ?? '')).toBe(6);
+    expect(lengthPx(declared('.astryx-tooltip', 'border-radius') ?? '')).toBeCloseTo(4.2, 5);
   });
 
   it('themes tooltips: dark tip in dark mode, light tip in light mode, words readable on each', () => {

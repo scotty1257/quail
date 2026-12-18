@@ -264,9 +264,9 @@
 }
 
 /*
- * Hover popups (every Tooltip): the interface face in semibold (the one thing on the page heavier than 500), 12px, with
- * 6px corners. The tip is dark in dark mode and light in light mode, where a hairline and a soft shadow lift it off
- * the pale page.
+ * Hover popups (every Tooltip): the interface face in semibold (the one thing on the page heavier than 500), 12px, at
+ * the inner corner (4.2px). The tip is dark in dark mode and light in light mode, where a hairline and a soft shadow
+ * lift it off the pale page.
  */
 .astryx-tooltip {
   border: 1px solid var(--quail-tip-line);
@@ -313,7 +313,7 @@
   }
 }
 
-/* Astryx draws a badge as a pill. A Covey tag holds words, so it is round, but at a tag's 6px: nothing is a pill. */
+/* Astryx draws a badge as a pill. A tag holds words, so it is round, but at a tag's 4.2px: nothing is a pill. */
 .astryx-badge {
   border-radius: var(--radius-inner);
 }
@@ -2042,7 +2042,7 @@ button.row-title:disabled {
 }
 
 /*
- * A row's mode, as a small tag at the start of its meta line: round at a tag's 6px, as a badge is, and each
+ * A row's mode, as a small tag at the start of its meta line: round at a tag's 4.2px, as a badge is, and each
  * mode in its own colour (--quail-mode-* in astryx.css) on a tint of it over the surface (--quail-mode-tint), 4.5:1
  * or more in both themes. A mode without a colour of its own is muted.
  */
@@ -2587,7 +2587,8 @@ button.row-title:disabled {
 /*
  * Home's suggestions: one row of chips that wraps, today's briefing first, under the composer. A chip is a secondary
  * button, as Covey draws chips. A chip is never wider than the column: a long prompt
- * on a phone gives way inside it rather than run past the edge.
+ * on a phone gives way inside it rather than run past the edge. Its fill is barely off the page, so it is edged in a
+ * hairline of the border colour, as the depth is outlined, in place of the shadow that lifted it.
  */
 .suggestion-chips {
   display: flex;
@@ -2606,7 +2607,7 @@ button.row-title:disabled {
 
 .suggestion-chips .astryx-button {
   max-width: 100%;
-  box-shadow: var(--quail-tile-shadow);
+  border: 1px solid var(--color-border);
 }
 
 /* == Conversation == */
@@ -2776,20 +2777,23 @@ button.row-title:disabled {
 }
 
 /*
- * The transcript is two-sided: the owner's bubble on the right in Covey's warm you colour, its corner on his side
- * sharp (see --quail-bubble-* in astryx.css), and quail's words on the left with no bubble (see .assistant). The
- * owner's text keeps its line breaks and breaks long words, and is set in the reply's reading type (see .md), so
- * question and answer match.
+ * The transcript is two-sided: the owner's bubble on the right in the muted fill, edged in a hairline of the border
+ * colour and round at every corner (see --quail-bubble-* in astryx.css), and quail's words on the left with no bubble
+ * (see .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the messages' type
+ * (--quail-message-*), so question and answer match.
  */
 .user-bubble {
   --font-family-body: var(--font-family-chat);
   font-family: var(--font-family-chat);
-  --text-body-size: var(--quail-reading-size);
-  --text-body-leading: var(--quail-reading-leading);
-  font-size: var(--quail-reading-size);
-  line-height: var(--quail-reading-leading);
+  --text-body-size: var(--quail-message-size);
+  --text-body-leading: var(--quail-message-leading);
+  --text-body-weight: var(--quail-message-weight);
+  font-size: var(--quail-message-size);
+  font-weight: var(--quail-message-weight);
+  line-height: var(--quail-message-leading);
+  border: 1px solid var(--color-border);
   background-color: var(--quail-bubble-user);
-  border-radius: var(--quail-bubble-radius) var(--quail-bubble-radius) var(--radius-inner) var(--quail-bubble-radius);
+  border-radius: var(--quail-bubble-radius);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2800,23 +2804,26 @@ button.row-title:disabled {
  * words start on the column's edge, where the rows of the turn start, and the row under them tucks under their last
  * line. They never run wider than the column.
  *
- * They are set in the chat face, Schibsted Grotesk, at the reading size and the answer's line (--quail-answer-*),
- * through the Markdown's hooks; the owner's bubble is in the same face, so both sides of the chat read as one voice
+ * They are set in the chat face (--font-family-chat) at the messages' size, line and weight (--quail-message-*),
+ * through the Markdown's hooks; the owner's bubble is in the same type, so both sides of the chat read as one voice
  * and the bubble tells them apart. Code keeps its face (.md code, .code); headings inside an answer take the chat face.
  */
 .assistant {
-  --quail-md-size: var(--quail-answer-size);
-  --quail-md-leading: var(--quail-answer-leading);
+  --quail-md-size: var(--quail-message-size);
+  --quail-md-leading: var(--quail-message-leading);
   /*
-   * The theme's reset sets every <p> (and Astryx's own text) in --font-family-body, so the font-family below never
-   * reached an answer's words. Inside an answer the body and heading faces are the chat's; code keeps
-   * --font-family-code and a code block's label --font-family-interface, both resolved before the answer.
+   * The theme's reset sets every <p> (and Astryx's own text) in --font-family-body and --text-body-weight, so the
+   * font-family and weight below never reached an answer's words. Inside an answer the body and heading faces are the
+   * chat's; code keeps --font-family-code and a code block's label --font-family-interface, both resolved before the
+   * answer.
    */
   --font-family-body: var(--font-family-chat);
   --font-family-heading: var(--font-family-chat);
+  --text-body-weight: var(--quail-message-weight);
   max-width: 100%;
   min-width: 0;
   font-family: var(--font-family-chat);
+  font-weight: var(--quail-message-weight);
   overflow-wrap: anywhere;
 }
 
@@ -3912,10 +3919,14 @@ button.row-title:disabled {
   }
 }
 
-/* Code blocks: a card surface, the code font and Astryx's syntax colours on the Custom Highlight ranges. */
+/*
+ * Code blocks: the code colour edged in a hairline of the border colour (the depth is outlined: no shadow), the code
+ * font and Astryx's syntax colours on the Custom Highlight ranges.
+ */
 .code-block {
   margin-block: var(--spacing-3);
   overflow: hidden;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   background-color: var(--color-background-muted);
 }
@@ -4645,22 +4656,22 @@ button.row-title:disabled {
 }
 
 /*
- * The composer's box sits a step below the page, in a conversation and on home alike: a fill darker than the page
- * (--quail-composer-fill), a hairline in the theme's border colour and a small drop shadow that lifts it off the page.
- * ChatComposer's elevation="none" draws the border inside its padding; this unlayered rule re-colours it, since Astryx
- * paints it the darker control edge. The box has no class of its own, so it is found as the composer's child that
- * holds the message box.
+ * The composer's box stands off the page by its fill and a hairline alone, in a conversation and on home alike: the
+ * surface colour (--quail-composer-fill) edged in the theme's border colour (--quail-composer-border), with no shadow,
+ * as the depth is outlined. ChatComposer's elevation="none" draws the border inside its padding; this unlayered rule
+ * re-colours it, since Astryx paints it the darker control edge. The box has no class of its own, so it is found as
+ * the composer's child that holds the message box.
  *
  * Focus leaves the box as it is: the caret in it says where typing goes, and a ring round the whole composer said it
  * again, louder, every time the page opened. So the rule also wins over Astryx's accent border, inset ring and
- * keyboard outline on focus, keeping the same shadow. The plus, the mic, Send and the chips inside the box still ring
- * themselves.
+ * keyboard outline on focus, taking the ring's box-shadow away. The plus, the mic, Send and the chips inside the box
+ * still ring themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--quail-composer-border);
   outline: none;
   background-color: var(--quail-composer-fill);
-  box-shadow: var(--quail-composer-raise);
+  box-shadow: none;
 }
 
 /* Send is a rounded square, at a field's radius, rather than Astryx's circle. */
@@ -4814,7 +4825,6 @@ button.row-title:disabled {
  */
 .home .astryx-chat-composer > :has(.composer-text) {
   border-radius: var(--quail-composer-radius);
-  box-shadow: var(--quail-composer-raise);
 }
 
 .home .composer-text {
