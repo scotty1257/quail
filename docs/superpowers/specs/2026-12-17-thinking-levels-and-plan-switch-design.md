@@ -37,7 +37,7 @@ send it.
 | Backend | Off | Low / Medium / High |
 | --- | --- | --- |
 | llama-server | `enable_thinking: false` | `thinking_budget_tokens`: 1024 / 4096 / none (the `watchdog.maxTokens` cap still applies) |
-| OpenRouter, model lists `reasoning` | `reasoning: { enabled: false }` | `reasoning: { effort }` (OpenRouter turns effort into a budget for budget-style models) |
+| OpenRouter, model lists `reasoning` | `reasoning: { enabled: false }` (today nothing is sent, so a reasoning model kept reasoning) | `reasoning: { effort }` (OpenRouter turns effort into a budget for budget-style models) |
 | OpenRouter, model always reasons | not offered | as above |
 | OpenRouter, no `reasoning` | only Off | not offered |
 | Ollama, levels (gpt-oss) | not offered | `think: 'low' \| 'medium' \| 'high'` |
@@ -48,15 +48,20 @@ A model that refuses Off (the `no_think` backend error) is remembered as "always
 **Remembered per model.** Choosing a level saves it for that model in config:
 
 ```toml
-[think.models]
+[thinking.models]
 "openrouter/anthropic/claude-sonnet-5.5" = "medium"
 "local/ornith-1.5-35b-a3b" = "low"
 ```
 
 Switching the conversation's model restores that model's saved level. A model with no saved level starts from the
-mode default (`[think] code = true` means `high`, `false` means `off`). `/think on` means `high`.
+mode default: `[think] <mode> = false` means `off`; `true` means `high` on a local model (no budget, as today) and
+`medium` on a hosted one (closest to the provider's own default effort, so the bill doesn't jump). A level the model
+doesn't offer is moved to the nearest one it does. (The table is `[thinking.models]`, not `[think.models]`, because
+`[think]` holds one boolean per mode.)
 
-**Terminal.** `/think off|low|medium|high` (bare `/think` still toggles off ↔ the model's last on level). The status
+**Terminal.** `/think off|low|medium|high` (`on` means the model's starting level when that isn't off, else `high`;
+bare `/think` toggles between off and that level). A level the model doesn't offer is refused with a notice that
+lists the ones it does. The status
 bar shows the level, not just that thinking is on.
 
 **Web and desktop.** A **Thinking** menu next to the model button in the status bar, listing the levels the current
