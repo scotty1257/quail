@@ -111,7 +111,11 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
         );
         return first !== undefined ? String(first).slice(0, 80) : '';
       },
-      run: (args, ctx) => client.callTool(t.name, args as Record<string, unknown>, ctx.signal),
+      run: (args, ctx) =>
+        client.callTool(t.name, args as Record<string, unknown>, ctx.signal, undefined, {
+          cwd: ctx.cwd,
+          seesImages: ctx.canSeeImages ?? false,
+        }),
     });
   });
 }

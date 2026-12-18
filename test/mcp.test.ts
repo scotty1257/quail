@@ -1,12 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
 import { collectMcpTools, mcpToolDefs, mcpToolName } from '../src/mcp/tools';
-import { parseArgs, toOllamaTool } from '../src/tools/registry';
+import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
 const ctx = { cwd: '.', config: DEFAULTS, signal: new AbortController().signal };
@@ -60,7 +60,7 @@ describe('MCP client', () => {
   });
 });
 
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 describe('MCP over streamable HTTP', () => {
@@ -249,6 +249,113 @@ describe('MCP over HTTP: broken and stuck connections', () => {
     expect(calls).toEqual([]);
     c.stop();
     server.close();
+  });
+});
+
+describe('MCP image results', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest')]);
+  const GIF = Buffer.from('GIF89a-rest');
+  let dir: string;
+  let server: Server;
+  let client: McpClient;
+
+  /** Starts a client whose tools/call answers with `content`. */
+  async function clientReplying(content: unknown[]) {
+    server = createServer(async (req, res) => {
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const result =
+        msg.method === 'initialize'
+          ? { serverInfo: { name: 'x' } }
+          : msg.method === 'tools/list'
+            ? { tools: [{ name: 't' }] }
+            : { content };
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    client = new McpClient('img', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` });
+    await client.start(5000);
+  }
+  const part = (data: Buffer | string, mimeType = 'image/png') => ({
+    type: 'image',
+    mimeType,
+    data: typeof data === 'string' ? data : data.toString('base64'),
+  });
+  const saved = () => (existsSync(join(dir, '.quail/images')) ? readdirSync(join(dir, '.quail/images')) : []);
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'quail-mcpimg-'));
+  });
+  afterEach(() => {
+    client.stop();
+    server.closeAllConnections();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('saves an image part, shows it, and keeps it from the model unless it can see', async () => {
+    await clientReplying([{ type: 'text', text: 'chart ready' }, part(PNG)]);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: false });
+    expect(saved()).toHaveLength(1);
+    expect(r.output).toBe(`chart ready\nImage saved to .quail/images/${saved()[0]}, but the model can't see it.`);
+    expect(r.shownImages).toHaveLength(1);
+    expect(r.shownImages?.[0]).toMatchObject({ mime: 'image/png' });
+    expect(readFileSync(r.shownImages?.[0].path ?? '')).toEqual(PNG);
+    expect(r.images).toBeUndefined();
+  });
+
+  it('also sends a png to the model when it can see images', async () => {
+    await clientReplying([part(PNG)]);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    expect(r.output).toBe(`Image saved to .quail/images/${saved()[0]}`);
+    expect(r.images).toEqual([PNG.toString('base64')]);
+  });
+
+  it('shows a gif but never sends it to the model', async () => {
+    await clientReplying([part(GIF, 'image/gif')]);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    expect(r.shownImages).toHaveLength(1);
+    expect(r.images).toBeUndefined();
+    expect(r.output).toMatch(/but the model can't see it/);
+  });
+
+  it('names a part that cannot be saved, saves nothing and does not throw', async () => {
+    const big = Buffer.concat([PNG, Buffer.alloc(21 * 1024 * 1024)]);
+    await clientReplying([part('***not base64***'), part(Buffer.from('just some text'), 'image/png'), part(big)]);
+    const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+    const lines = r.output.split('\n');
+    expect(lines[0]).toBe('[image omitted: bad base64]');
+    expect(lines[1]).toMatch(/^\[image omitted: .*not a png/);
+    expect(lines[2]).toMatch(/^\[image omitted: .*20 MB/);
+    expect(saved()).toEqual([]);
+    expect(r.shownImages).toBeUndefined();
+    expect(r.images).toBeUndefined();
+  });
+
+  it('keeps the old omitted line without a folder', async () => {
+    await clientReplying([part(PNG)]);
+    const r = await client.callTool('t', {}, undefined, 5000);
+    expect(r.output).toBe('[image image/png omitted]');
+    expect(r.shownImages).toBeUndefined();
+  });
+
+  it('asks the session whether the model sees images only when a reply has an image', async () => {
+    const canSeeImages = vi.fn(async () => true);
+    await clientReplying([{ type: 'text', text: 'hi' }]);
+    const [def] = mcpToolDefs(client);
+    await def.run({}, { ...ctx, cwd: dir, canSeeImages });
+    expect(canSeeImages).not.toHaveBeenCalled();
+    client.stop();
+    server.closeAllConnections();
+    server.close();
+    await clientReplying([part(PNG)]);
+    const r = (await mcpToolDefs(client)[0].run({}, { ...ctx, cwd: dir, canSeeImages })) as ToolResult;
+    expect(canSeeImages).toHaveBeenCalledTimes(1);
+    expect(r.images).toEqual([PNG.toString('base64')]);
   });
 });
 

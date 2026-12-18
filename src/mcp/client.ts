@@ -1,4 +1,6 @@
-import type { ToolResult } from '../tools/registry';
+import { relative } from 'node:path';
+import type { ShownImage, ToolResult } from '../tools/registry';
+import { saveToolImage } from '../tools/toolimages';
 import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
 import { StdioTransport } from './stdio';
@@ -65,6 +67,8 @@ interface CallReply {
     text?: string;
     resource?: { uri?: string; text?: string };
     mimeType?: string;
+    /** Base64 bytes of an image part. */
+    data?: string;
     uri?: string;
     name?: string;
   }[];
@@ -306,10 +310,11 @@ export class McpClient {
     args: Record<string, unknown>,
     signal?: AbortSignal,
     timeoutMs = 120_000,
+    images?: CallImageOptions,
   ): Promise<ToolResult> {
     if (!this.alive) return this.downResult();
     const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply;
-    return callResult(r);
+    return callResult(r, images);
   }
 
   /** The error result for a call to a server that isn't running. */
@@ -427,9 +432,48 @@ export class McpClient {
   }
 }
 
+/**
+ * What `callTool` needs to keep a reply's pictures. Without a `cwd` they are only named. `seesImages` is asked for
+ * lazily, so a call with no picture in its reply never pays for the check.
+ */
+export interface CallImageOptions {
+  cwd?: string;
+  seesImages?: boolean | (() => Promise<boolean>);
+}
+
+/** Only these go to the model: backends differ on webp and gif, so those are saved and shown but not sent. */
+const MODEL_IMAGE_MIMES: ShownImage['mime'][] = ['image/png', 'image/jpeg'];
+
+const BASE64 = /^[A-Za-z0-9+/\s]+={0,2}\s*$/;
+
+/** Saves one image part under the session folder; the line for the output, and the picture when it was kept. */
+function keepImagePart(data: string | undefined, cwd: string): { line: string; shown?: ShownImage; bytes?: Buffer } {
+  if (!data || !BASE64.test(data)) return { line: '[image omitted: bad base64]' };
+  const bytes = Buffer.from(data, 'base64');
+  try {
+    const shown = saveToolImage(cwd, bytes);
+    return { line: `Image saved to ${relative(cwd, shown.path)}`, shown, bytes };
+  } catch (e) {
+    return { line: `[image omitted: ${e instanceof Error ? e.message : String(e)}]` };
+  }
+}
+
 /** A tools/call reply as a tool result: text parts joined, other content named, structured content as a fallback. */
-function callResult(r: CallReply): ToolResult {
+async function callResult(r: CallReply, o?: CallImageOptions): Promise<ToolResult> {
+  const shownImages: ShownImage[] = [];
+  const toModel: string[] = [];
+  const saveable = (r.content ?? []).some((c) => c.type === 'image') && o?.cwd !== undefined;
+  const sees = saveable ? (typeof o?.seesImages === 'function' ? await o.seesImages() : !!o?.seesImages) : false;
   const parts = (r.content ?? []).map((c) => {
+    if (c.type === 'image' && o?.cwd !== undefined) {
+      const kept = keepImagePart(c.data, o.cwd);
+      if (!kept.shown || !kept.bytes) return kept.line;
+      shownImages.push(kept.shown);
+      if (!MODEL_IMAGE_MIMES.includes(kept.shown.mime)) return `${kept.line}, but the model can't see it.`;
+      if (!sees) return `${kept.line}, but the model can't see it.`;
+      toModel.push(kept.bytes.toString('base64'));
+      return kept.line;
+    }
     if (c.type === 'text') return c.text ?? '';
     if (c.type === 'resource') return c.resource?.text ?? `[resource ${c.resource?.uri ?? ''}]`;
     if (c.type === 'resource_link') return `[${c.name ?? 'resource'}: ${c.uri ?? ''}]`;
@@ -442,6 +486,8 @@ function callResult(r: CallReply): ToolResult {
     output: output || '(no output)',
     isError: !!r.isError,
     summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines`,
+    ...(shownImages.length ? { shownImages } : {}),
+    ...(toModel.length ? { images: toModel } : {}),
   };
 }
 
