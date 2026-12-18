@@ -1,5 +1,6 @@
 import { shortModel } from '../custom/agents';
-import { type ToolResult, traitsOf, truncate } from '../tools/registry';
+import { readShownImages } from '../interaction/images';
+import { type ShownImage, type ToolResult, traitsOf, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';
 import type { Session } from './session';
@@ -28,6 +29,8 @@ export async function runSubagent(
   let calls = 0;
   let errors = 0;
   let edited = false;
+  // The child's pictures, kept once each by path: the task tool shows them as its own.
+  const shown = new Map<string, ShownImage>();
   const who = child.model !== o.parentModel ? `${name} (${shortModel(child.model)})` : name;
   o.progress(`${who} agent starting…`);
   const input = child.brief ? `${child.brief}\n\nTask: ${o.task}` : o.task;
@@ -41,6 +44,7 @@ export async function runSubagent(
       calls++;
       if (ev.result.isError) errors++;
       if (writesFile(child, ev.name) && !ev.result.isError) edited = true;
+      if (!ev.result.isError) for (const img of readShownImages(ev.result.shownImages) ?? []) shown.set(img.path, img);
     }
   }
   const last = [...child.conversation.view.messages]
@@ -58,6 +62,7 @@ export async function runSubagent(
     summary: `${child.model !== o.parentModel ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
     display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
     ...(edited && { edited: true }),
+    ...(shown.size && { shownImages: [...shown.values()] }),
   };
 }
 

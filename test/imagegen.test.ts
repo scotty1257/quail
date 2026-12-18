@@ -109,6 +109,28 @@ describe('generate_image', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('tells the user what to do when the request times out', async () => {
+    const fetchImpl = (async () => {
+      throw new DOMException('The operation was aborted due to timeout.', 'TimeoutError');
+    }) as unknown as typeof fetch;
+    const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };
+    expect(r.isError).toBe(true);
+    expect(r.output).toBe(
+      'OpenRouter took over 2 minutes to make the picture. Try again, or set imageModel to another model.',
+    );
+  });
+
+  it('rethrows the abort of the session signal', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const fetchImpl = (async () => {
+      throw new DOMException('aborted', 'AbortError');
+    }) as unknown as typeof fetch;
+    await expect(tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, { ...ctx(), signal: abort.signal })).rejects.toThrow(
+      'aborted',
+    );
+  });
+
   it('reports an HTTP error with its status and OpenRouter message', async () => {
     const { fetchImpl } = fakeFetch({ error: { code: 402, message: 'Insufficient credits' } }, 402);
     const r = (await tool(DEFAULTS, fetchImpl).run({ prompt: 'x' }, ctx())) as { isError?: boolean; output: string };

@@ -111,6 +111,11 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
         });
       } catch (e) {
         if (ctx.signal.aborted) throw e;
+        if (e instanceof Error && e.name === 'TimeoutError')
+          return fail(
+            'OpenRouter took over 2 minutes to make the picture. Try again, or set imageModel to another model.',
+            'timed out',
+          );
         return fail(`The image request failed: ${e instanceof Error ? e.message : String(e)}.`, 'request failed');
       }
       if (!res.ok) return fail(`OpenRouter answered ${res.status}: ${await errorMessage(res)}`, `error ${res.status}`);
