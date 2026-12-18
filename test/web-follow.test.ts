@@ -113,6 +113,36 @@ describe('following the end of a conversation', () => {
     expect(view.behindBy).toBe(0);
   });
 
+  it('keeps the end in view as an approval docks and leaves, and a reader who scrolled up where they are', () => {
+    // The dock is part of the scroller's content: a card docking makes it taller, and answered, the card leaves the
+    // dock as its answered line joins the transcript, a little shorter.
+    const view = new View();
+    const changes: boolean[] = [];
+    const follower = new EndFollower(view, (behind) => changes.push(behind));
+    follower.resized();
+    view.setHeight(2320);
+    follower.resized();
+    expect(view.behindBy).toBe(0);
+    view.setHeight(2180);
+    follower.resized();
+    expect(view.behindBy).toBe(0);
+    // Scrolled well up, a card docking moves nothing, and the jump to the latest stays on offer until it is used.
+    follower.readerUp();
+    view.scrollTop -= 400;
+    follower.scrolled();
+    const top = view.scrollTop;
+    view.setHeight(2500);
+    follower.resized();
+    expect(view.scrollTop).toBe(top);
+    view.setHeight(2360);
+    follower.resized();
+    expect(view.scrollTop).toBe(top);
+    expect(changes).toEqual([true]);
+    follower.follow();
+    expect(view.behindBy).toBe(0);
+    expect(changes).toEqual([true, false]);
+  });
+
   it('says the reader is behind only once they are well up from the end, and jumps back on follow', () => {
     const view = new View();
     const changes: boolean[] = [];

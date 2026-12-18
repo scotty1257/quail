@@ -117,9 +117,12 @@ export function Transcript({
   now,
   locale,
   onError,
+  docked,
 }: {
   blocks: Block[];
   onAnswer: SendAnswer;
+  /** The approvals docked on the composer instead, by block id (useApprovalDock): their rows are left out. */
+  docked?: ReadonlySet<string>;
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
   folder?: string;
   lastOutput?: LastOutput;
@@ -157,7 +160,7 @@ export function Transcript({
     models: rememberedModels()?.models,
     lastOutput,
     sentImages,
-  });
+  }).filter((row) => !(row.kind === 'approval' && docked?.has(row.id)));
   const drawing: Drawing = {
     onAnswer,
     folder,

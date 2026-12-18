@@ -6,12 +6,12 @@ import type { Answer } from '../web/src/views/ApprovalCard';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
- * The approval's split buttons in a running page: React's client renderer on a fake document, with a composer that
- * has the focus as the card arrives. The approval is the human gate, so these hold the lead's rulings: the card never
- * takes the focus by itself, keys typed in the composer never answer, a card sends one answer (a double click, a
- * menu item and then a key), and Edit and the note open their forms without answering. Astryx's menu is a stand-in
- * that draws its trigger and, always, its items as buttons in a `role="menu"` list, as if open, so a test presses an
- * item with a click and presses keys on one.
+ * The approval's buttons in a running page: React's client renderer on a fake document, with a composer that has the
+ * focus as the card arrives. The approval is the human gate, so these hold the lead's rulings: the card never takes
+ * the focus by itself, keys typed in the composer never answer, a card sends one answer (a double click, a More item
+ * and then a key), and Edit first and the note open their forms without answering. Astryx's menu is a stand-in that
+ * draws its trigger and, always, its items as buttons in a `role="menu"` list, as if open, so a test presses an item
+ * with a click and presses keys on one.
  */
 
 vi.mock('@astryxdesign/core/DropdownMenu', async () => {
@@ -54,7 +54,7 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
   label: 'rm -rf build',
   risk: 'exec',
   rule: 'run_command(rm -rf build)',
-  choices: ['yes', 'always', 'edit', 'feedback', 'no'],
+  choices: ['yes', 'always', 'project', 'edit', 'feedback', 'no'],
   command: 'rm -rf build',
   ...over,
 });
@@ -110,7 +110,7 @@ async function page(
   const render = (b: Approval, focus = autoFocus) =>
     act(async () => root.render(createElement(ApprovalCard, { block: b, onAnswer, autoFocus: focus })));
   await render(block);
-  /** The card's buttons: the two answers, their chevrons, and Back and the submit in a form. */
+  /** The card's buttons: its answers and the More menu's trigger, and Back and the submit in a form. */
   const buttons = () => container.querySelectorAll('button').filter((b) => b.getAttribute('role') !== 'menuitem');
   /** A button by its accessible name: its aria-label, or its words without the key hint. */
   const button = (name: string) => {
@@ -119,13 +119,16 @@ async function page(
       throw new Error(`no button ${name} in ${buttons().map((b) => b.getAttribute('aria-label') ?? wordsOf(b))}`);
     return found;
   };
-  /** A split button's menu item, by its words. */
+  /** An item in the More menu, by its words. */
   const item = (label: string) => {
     const items = container.querySelectorAll('[role="menuitem"]');
     const found = items.find((i) => i.textContent === label);
     if (!found) throw new Error(`no menu item ${label} in ${items.map((i) => i.textContent)}`);
     return found;
   };
+  /** An answer by its name: a button in the row, or else an item in the More menu. */
+  const choice = (name: string) =>
+    buttons().some((b) => (b.getAttribute('aria-label') ?? wordsOf(b)) === name) ? button(name) : item(name);
   /** Dispatches an event on `node` and returns it, to see whether a listener took it. */
   const fire = async (node: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) => {
     const e = new FakeEvent(type, init);
@@ -141,7 +144,8 @@ async function page(
     render,
     button,
     item,
-    /** The two answer buttons, Run and Don't run, while they show. */
+    choice,
+    /** The row of answer buttons, while it shows. */
     actions: () => container.querySelectorAll('.approval-actions'),
     hints: () => container.querySelectorAll('.approval-key').map((h) => h.textContent),
     focused: () => win.document.activeElement,
@@ -187,11 +191,12 @@ function pending() {
   };
 }
 
-const RUN = 'Run';
-const DONT = "Don't run";
-const ALWAYS = "Run, and don't ask again for rm -rf build this session";
-const EDIT = 'Edit the command first';
-const NOTE = "Don't run, and tell Quail what to do instead";
+const RUN = 'Allow once';
+const DONT = 'No';
+const ALWAYS = 'Always allow';
+const EDIT = 'Edit first';
+const PROJECT = 'Yes, and always allow rm -rf build in this project';
+const NOTE = 'No, tell Quail what to do instead';
 
 describe('the approval card never takes the focus', () => {
   it('leaves the focus in the composer as a card arrives, as the turn moves on, and once it is answered', async () => {
@@ -248,7 +253,7 @@ describe('a card sends one answer', () => {
     expect(p.answers).toEqual(['yes']);
   });
 
-  it('for a click on Run then a quick one on Don’t run, and for the window’s keys during the fold', async () => {
+  it('for a click on Allow once then a quick one on No, and for the window’s keys during the fold', async () => {
     const p = await page(approval());
     const dont = p.button(DONT);
     await p.click(p.button(RUN));
@@ -259,12 +264,21 @@ describe('a card sends one answer', () => {
     expect(p.answers).toEqual(['yes']);
   });
 
-  it('for a menu item and then a key, or a second item', async () => {
+  it('for a More item and then a key, a second item or a button', async () => {
     const p = await page(approval());
-    await p.click(p.item(ALWAYS));
+    await p.click(p.item(PROJECT));
     await p.key('Enter', { ctrlKey: true });
     await p.key('Escape');
-    await p.click(p.item(ALWAYS));
+    await p.click(p.item(PROJECT));
+    await p.click(p.button(ALWAYS));
+    expect(p.answers).toEqual(['project']);
+  });
+
+  it('for Always allow, then a double press', async () => {
+    const p = await page(approval());
+    await p.click(p.button(ALWAYS));
+    await p.click(p.button(ALWAYS));
+    await p.key('Enter', { ctrlKey: true });
     expect(p.answers).toEqual(['always']);
   });
 
@@ -298,7 +312,7 @@ describe('the window’s keys', () => {
     expect(p.answers).toEqual(['no']);
   });
 
-  it('allow once on Ctrl or Cmd+Enter, even with the focus on Don’t run', async () => {
+  it('allow once on Ctrl or Cmd+Enter, even with the focus on No', async () => {
     for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
       const p = await page(approval());
       await p.focus(p.button(DONT));
@@ -309,9 +323,9 @@ describe('the window’s keys', () => {
     }
   });
 
-  it('leave Escape in an open menu to the menu: it closes it and declines nothing; a second, on Run, declines once', async () => {
+  it('leave Escape in an open menu to the menu: it closes it and declines nothing; a second, on Allow once, declines once', async () => {
     const p = await page(approval());
-    await p.focus(p.item(ALWAYS));
+    await p.focus(p.item(PROJECT));
     const inMenu = await p.key('Escape');
     expect(inMenu.defaultPrevented).toBe(false);
     expect(inMenu.stopped).toBe(false);
@@ -361,7 +375,7 @@ describe('answers that need words', () => {
   it('never allow on Ctrl or Cmd+Enter while the Edit or the note form is open; with none open, it allows once', async () => {
     for (const label of [EDIT, NOTE]) {
       const p = await page(approval());
-      await p.click(p.item(label));
+      await p.click(p.choice(label));
       const field = p.field();
       if (!field) throw new Error(`no form for ${label}`);
       for (const at of [field, p.composer]) {
@@ -391,7 +405,7 @@ describe('answers that need words', () => {
   it('keep the key and the menu held on a card without the window keys, and on the way to the engine', async () => {
     const older = await page(approval(), { autoFocus: false });
     const newest = await page(approval({ id: 't:3', decisionId: 'd2', label: 'ls', command: 'ls' }));
-    await older.click(older.item(EDIT));
+    await older.click(older.button(EDIT));
     const field = older.field();
     if (!field) throw new Error('no form');
     await older.focus(field);
@@ -410,7 +424,7 @@ describe('answers that need words', () => {
 
   it('open the Edit form without answering or folding, and send once when it is submitted', async () => {
     const p = await page(approval());
-    await p.click(p.item(EDIT));
+    await p.click(p.button(EDIT));
     expect(p.answers).toEqual([]);
     expect(p.folding()).toBeNull();
     const form = p.form();
@@ -430,7 +444,7 @@ describe('answers that need words', () => {
     for (const { label, words, sent } of cases) {
       const link = pending();
       const p = await page(approval(), { send: link.send });
-      await p.click(p.item(label));
+      await p.click(p.choice(label));
       const field = p.field();
       const form = p.form();
       if (!field || !form) throw new Error(`no form for ${label}`);
@@ -450,7 +464,7 @@ describe('answers that need words', () => {
     }
   });
 
-  it('open the note form from Don’t run’s menu, and Back returns to the buttons with nothing sent', async () => {
+  it('open the note form from the More menu, and Back returns to the buttons with nothing sent', async () => {
     const p = await page(approval());
     await p.click(p.item(NOTE));
     expect(p.answers).toEqual([]);
@@ -535,7 +549,7 @@ describe('an answer given here', () => {
   it('under Reduce Motion, holds the buttons until the engine has the answer, then shows it at once', async () => {
     win.matching.add(REDUCE_MOTION);
     const p = await page(approval());
-    await p.click(p.item(ALWAYS));
+    await p.click(p.button(ALWAYS));
     expect(p.answered()).toBeUndefined();
     expect(p.folding()?.hasAttribute('inert')).toBe(true);
     await p.render(approval({ answer: 'always' }));

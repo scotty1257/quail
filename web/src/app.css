@@ -3871,7 +3871,7 @@ button.row-title:disabled {
 
 /*
  * An approval: a faint box, its edge barely off its fill, with no colour for its risk (the risk class is a hook only).
- * The question, what would run, why quail asks, and the two split buttons, one under another.
+ * The question, what would run, why quail asks, and the row of buttons, one under another.
  */
 .approval {
   display: flex;
@@ -3918,6 +3918,7 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+/* The row of answers, and a form's Back and send: on a narrow screen they wrap onto a second line, the gap kept. */
 .approval-actions,
 .approval-choices {
   display: flex;
@@ -3925,7 +3926,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The key a split button answers to, on the card that owns the window's keys: quiet, after the button's word. */
+/* The key a button answers to, on the card that owns the window's keys: quiet, after the button's word. */
 .approval-key {
   margin-inline-start: var(--spacing-2);
   font-weight: var(--font-weight-normal);
@@ -3975,6 +3976,40 @@ button.row-title:disabled {
   .approval-fold[data-folding] {
     animation: none;
   }
+}
+
+/*
+ * The approval dock: the pending approvals on top of the composer, joined to it, so one stays in view until it is
+ * answered. The dock's column parts its lines by a gap; the stack takes it back under itself, so the newest card's
+ * bottom edge meets the composer. Several stand apart as cards do. The stack takes at most half the window and
+ * scrolls itself past that (ApprovalDock shows the newest), so the composer and some of the transcript stay in view.
+ * It is positioned, so a card's offsetTop is measured from it.
+ */
+.approval-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-block-size: calc(var(--viewport-height, 100dvh) / 2);
+  margin-block-end: calc(-1 * var(--spacing-2));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/*
+ * Where the newest card meets the composer, both corners are small, so the two read as one block, and the card draws
+ * no line of its own along the seam: the composer's top edge is it.
+ */
+.approval-dock > .approval:last-child {
+  border-block-end-width: 0;
+  border-end-start-radius: var(--radius-inner);
+  border-end-end-radius: var(--radius-inner);
+}
+
+/* The composer's box, met by the card. A queued message stands between them, so with one the box keeps its corners. */
+.approval-dock + .composer:not(:has(> .queued)) .astryx-chat-composer > :has(.composer-text) {
+  border-start-start-radius: var(--radius-inner);
+  border-start-end-radius: var(--radius-inner);
 }
 
 /*

@@ -62,7 +62,7 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
 /**
  * What sits over the page and closes on Escape: a dialog (the model picker, the image viewer), a menu (Share,
  * Settings) or anything marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The
- * card's own split buttons are not here, so Escape on one still declines; their open menus are, so Escape closes one.
+ * card's own buttons are not here, so Escape on one still declines; its open More menu is, so Escape closes it.
  */
 const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
 
@@ -135,8 +135,8 @@ export const isAllowKey = (e: { key: string; ctrlKey: boolean; metaKey: boolean 
 
 /**
  * The name of the key that allows once, as the keyboard prints it: ⌘↩ on an Apple keyboard, Ctrl+Enter elsewhere. The
- * card shows it inside its Allow button. approvalKey takes either on any keyboard, so the hint never names a key that
- * doesn't work. `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
+ * card shows it inside its Allow once button. approvalKey takes either on any keyboard, so the hint never names a key
+ * that doesn't work. `platform` is navigator.platform ("MacIntel" on a Mac, in a browser and in the desktop app alike).
  */
 export function allowKeyName(platform: string): string {
   return /^(Mac|iPhone|iPad|iPod)/.test(platform) ? '⌘↩' : 'Ctrl+Enter';
@@ -185,61 +185,83 @@ export function reasonSentence(reason: string): string {
   return `Needs your OK even in auto mode: ${said}${/[.!?]$/.test(said) ? '' : '.'}`;
 }
 
-/** A row in a split button's menu: an answer in words, or the line that sets Edit apart from the grants. */
-export type ApprovalMenuItem = { answer: ButtonAnswer; label: string } | 'divider';
-
-/** One of the card's two split buttons: the answer it gives, and the other answers of its kind under its chevron. */
-export interface SplitAction {
-  answer: 'yes' | 'no';
+/**
+ * One of the card's buttons: the answer it gives and its short name. The name is only a name ("Always allow" for a
+ * grant the terminal words as this session's), so the grant itself is worded as the terminal words it, in `wording`:
+ * the button's tooltip and its accessible description.
+ */
+export interface ApprovalAction {
+  answer: ButtonAnswer;
   label: string;
-  /** The chevron's name, which a screen reader says. */
-  moreLabel: string;
-  /** What the chevron's menu holds, in the frame's order; empty when there is no chevron. */
-  more: ApprovalMenuItem[];
+  /** How the terminal words the answer; left out where it says only "Yes" or "No", which the name already says. */
+  wording?: string;
 }
 
-/** The word on the button that allows once, by tool: a command runs, a plan is approved, anything else is allowed. */
-const ALLOW_WORD: Record<string, string> = { run_command: 'Run', exit_plan: 'Approve' };
-/** The word on the button that declines. */
-const DECLINE_WORD: Record<string, string> = { run_command: "Don't run", exit_plan: 'Keep planning' };
+/** The card's answers: a row of buttons, and the rarer answers in its More menu, in the terminal's words. */
+export interface ApprovalActions {
+  /** Allow once, Always allow, Edit first and No, in that order, each only when the frame offers its answer. */
+  buttons: ApprovalAction[];
+  /** The project rule, then the note; empty when the frame offers neither, and the card then draws no More. */
+  more: { answer: ButtonAnswer; label: string }[];
+}
+
+/** The answers the row holds, in its order, with their short names; the author chose these four. */
+const ROW: readonly (readonly [ButtonAnswer, string])[] = [
+  ['yes', 'Allow once'],
+  ['always', 'Always allow'],
+  ['edit', 'Edit first'],
+  ['no', 'No'],
+];
 
 /**
- * The card's two split buttons, built on approvalButtons so they offer exactly the answers the frame holds: the
- * primary allows once, with the grants (this session, this project) and Edit under its chevron; the secondary
- * declines, with the note under its chevron. A grant reads as the terminal words it, led by the button's own word
- * (`Run, and always allow npm test in this project`). Undefined for a button whose own answer the frame doesn't offer.
+ * A plan's names for its two yeses: it is not a call to allow once or always. Its "always" approves the plan and
+ * switches to auto mode, which "Always allow" would hide; "Yes" approves it and goes on asking.
  */
-export function approvalActions(block: Approval): { allow?: SplitAction; decline?: SplitAction } {
-  const buttons = approvalButtons(block);
-  const offers = (answer: ButtonAnswer) => buttons.some((b) => b.answer === answer);
-  const allowWord = ALLOW_WORD[block.tool] ?? 'Allow';
-  const declineWord = DECLINE_WORD[block.tool] ?? 'Decline';
-  const grants: ApprovalMenuItem[] = buttons
-    .filter((b) => b.answer === 'always' || b.answer === 'project')
-    .map((b) => ({ answer: b.answer, label: b.label.replace(/^Yes, and /, `${allowWord}, and `) }));
-  const edit: ApprovalMenuItem[] = offers('edit') ? [{ answer: 'edit', label: 'Edit the command first' }] : [];
-  const note =
-    block.tool === 'exit_plan'
-      ? 'Keep planning, and tell Quail what to change'
-      : `${declineWord}, and tell Quail what to do instead`;
-  return {
-    allow: offers('yes')
-      ? {
-          answer: 'yes',
-          label: allowWord,
-          moreLabel: `More ways to ${allowWord.toLowerCase()}`,
-          more: [...grants, ...(grants.length && edit.length ? ['divider' as const] : []), ...edit],
-        }
-      : undefined,
-    decline: offers('no')
-      ? {
-          answer: 'no',
-          label: declineWord,
-          moreLabel: 'More ways to decline',
-          more: offers('feedback') ? [{ answer: 'feedback', label: note }] : [],
-        }
-      : undefined,
-  };
+const PLAN_NAMES: Partial<Record<ButtonAnswer, string>> = { yes: 'Approve', always: 'Auto-approve edits' };
+
+/** The answers the More menu holds, in its order. */
+const MORE: readonly ButtonAnswer[] = ['project', 'feedback'];
+
+/**
+ * The card's answers, built on approvalButtons so they are exactly the ones the frame offers, labelled as the terminal
+ * labels them: a row of short-named buttons in a fixed order (Allow once, Always allow, Edit first, No), each carrying
+ * the terminal's wording, and a More menu with the project rule and the note in full.
+ */
+export function approvalActions(block: Approval): ApprovalActions {
+  const offered = new Map(approvalButtons(block).map((b) => [b.answer, b.label]));
+  const names = block.tool === 'exit_plan' ? PLAN_NAMES : {};
+  const buttons = ROW.flatMap(([answer, name]): ApprovalAction[] => {
+    const wording = offered.get(answer);
+    if (wording === undefined) return [];
+    const label = names[answer] ?? name;
+    return [wording === 'Yes' || wording === 'No' ? { answer, label } : { answer, label, wording }];
+  });
+  const more = MORE.flatMap((answer) => {
+    const label = offered.get(answer);
+    return label === undefined ? [] : [{ answer, label }];
+  });
+  return { buttons, more };
+}
+
+/**
+ * The approvals docked on the composer, in the transcript's order: oldest first, so the newest sits nearest the
+ * composer, where the owner types and its key hints show. Every one still waiting is there, and so is one answered
+ * from the dock whose card has not yet drawn its answered line (`kept`, by decision): its buttons fold away where
+ * they were pressed. The transcript draws every other approval, answered, where its call was.
+ */
+export function dockedApprovals(blocks: readonly Block[], kept: ReadonlySet<string>): Approval[] {
+  return blocks.filter(
+    (b): b is Approval => b.kind === 'approval' && (b.answer === undefined || kept.has(b.decisionId)),
+  );
+}
+
+/** `kept` with `decisionId` in it or out of it; the same set when nothing changes, so React draws nothing again. */
+export function keptWith(kept: ReadonlySet<string>, decisionId: string, keep: boolean): ReadonlySet<string> {
+  if (kept.has(decisionId) === keep) return kept;
+  const next = new Set(kept);
+  if (keep) next.add(decisionId);
+  else next.delete(decisionId);
+  return next;
 }
 
 /** How an answered approval reads once its buttons are gone. */

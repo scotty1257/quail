@@ -414,6 +414,29 @@ describe('the browser stylesheet', () => {
     }
   });
 
+  it('joins a docked approval to the composer: no gap between them, and small corners where they meet', () => {
+    // The dock's column parts its lines by a gap; the approvals cancel it under them, so the card meets the composer.
+    expect(lengthPx(declared('.approval-dock', 'margin-block-end') ?? '')).toBe(
+      -lengthPx(declared('.dock', 'gap') ?? ''),
+    );
+    const join = '.approval-dock > .approval:last-child';
+    const small = lengthPx('var(--radius-inner)');
+    expect(small).toBeLessThan(lengthPx('var(--radius-container)'));
+    for (const corner of ['border-end-start-radius', 'border-end-end-radius']) {
+      expect(lengthPx(declared(join, corner) ?? ''), corner).toBe(small);
+    }
+    // The composer's top edge is the seam: the card draws no line of its own along it.
+    expect(declared(join, 'border-block-end-width')).toBe('0');
+    const composer = '.approval-dock + .composer:not(:has(> .queued)) .astryx-chat-composer > :has(.composer-text)';
+    for (const corner of ['border-start-start-radius', 'border-start-end-radius']) {
+      expect(lengthPx(declared(composer, corner) ?? ''), corner).toBe(small);
+    }
+    // Several waiting stand apart from each other, and their stack never takes more than half the window.
+    expect(lengthPx(declared('.approval-dock', 'gap') ?? '')).toBeGreaterThan(0);
+    expect(declared('.approval-dock', 'max-block-size')).toBe('calc(var(--viewport-height, 100dvh) / 2)');
+    expect(declared('.approval-dock', 'overflow-y')).toBe('auto');
+  });
+
   it('folds an answered approval away at once, with no blink first', () => {
     expect(CSS).not.toMatch(/approval-blink|--quail-blink/);
     expect(ASTRYX).not.toContain('--quail-blink');

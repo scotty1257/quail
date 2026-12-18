@@ -86,10 +86,28 @@ describe('the transcript', () => {
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*?>Run<\/span>/);
+    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*?>Allow once<\/span>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
     expect(answered).not.toContain('<button');
     expect(answered).toContain('Allowed');
+  });
+
+  it('leaves out the approvals docked on the composer, and draws the rest where their calls were', () => {
+    const waiting = { ...FIXTURES.approval, id: 'j', decisionId: 'd2', label: 'npm run lint' } as Block;
+    const answered = { ...FIXTURES.approval, answer: 'yes' } as Block;
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks: [FIXTURES.user, answered, FIXTURES.tool, waiting],
+        onAnswer: async () => true,
+        docked: new Set(['j']),
+      }),
+    );
+    expect(count(out, 'data-kind="approval"')).toBe(1);
+    expect(out).toContain('npm test');
+    expect(out).not.toContain('npm run lint');
+    // Nothing is left in its place: no empty row, and the rows around it are drawn as before.
+    expect(out).toContain('src/parser.ts');
+    expect(out).not.toMatch(/<li[^>]*>\s*<\/li>/);
   });
 
   it('keeps the approval card a labelled region: a section with a name', () => {

@@ -121,3 +121,63 @@ describe("an empty conversation's suggestions", () => {
     expect(source).toMatch(/<EmptyConversation[^>]*onPick=\{suggest\}/s);
   });
 });
+
+describe('a pending approval', () => {
+  /** A conversation whose turn asked for approval of each command given, the first `answered` answered. */
+  const asking = (commands: string[], answered = 0) => {
+    let state = asked({ mode: 'code', cwd: '/src/quail' });
+    commands.forEach((command, i) => {
+      state = applyFrame(
+        state,
+        frame(2 + i, {
+          controller: {
+            kind: 'approval.requested',
+            decisionId: `d${i}`,
+            tool: 'run_command',
+            label: command,
+            command,
+            risk: 'exec',
+            choices: ['yes', 'edit', 'feedback', 'no'],
+          },
+        }),
+        0,
+      );
+    });
+    for (let i = 0; i < answered; i++) {
+      state = applyFrame(
+        state,
+        frame(10 + i, { controller: { kind: 'approval.answered', decisionId: `d${i}`, answer: 'yes' } }),
+        0,
+      );
+    }
+    return page(state);
+  };
+  /** The transcript's list, and the dock from its start to the composer. */
+  const transcript = (out: string) => /<ol class="transcript"[^>]*>(.*?)<\/ol>/s.exec(out)?.[1] ?? '';
+  const dock = (out: string) => /<div class="dock">(.*?)<div class="composer"/s.exec(out)?.[1] ?? '';
+  const commands = (html: string) =>
+    [...html.matchAll(/<pre class="approval-preview">([^<]*)<\/pre>/g)].map((m) => m[1]);
+
+  it('docks on top of the composer, directly above it, and is not drawn in the transcript', () => {
+    const out = asking(['npm test']);
+    expect(commands(dock(out))).toEqual(['npm test']);
+    expect(commands(transcript(out))).toEqual([]);
+    // The card is the last thing before the composer, so the two meet.
+    expect(dock(out)).toMatch(/<div class="approval-dock">.*<\/section><\/div>$/s);
+  });
+
+  it('once answered, shows in the transcript where the call was, and leaves the dock', () => {
+    const out = asking(['npm test'], 1);
+    expect(commands(transcript(out))).toEqual(['npm test']);
+    expect(transcript(out)).toContain('Allowed');
+    expect(dock(out)).not.toContain('approval');
+  });
+
+  it('docks every one waiting in order, the newest nearest the composer, which alone names the keys', () => {
+    const out = asking(['npm test', 'npm run lint', 'git push'], 1);
+    expect(commands(dock(out))).toEqual(['npm run lint', 'git push']);
+    expect(commands(transcript(out))).toEqual(['npm test']);
+    const cards = dock(out).split('<section').slice(1);
+    expect(cards.map((c) => c.includes('approval-key'))).toEqual([false, true]);
+  });
+});

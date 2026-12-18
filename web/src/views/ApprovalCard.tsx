@@ -1,12 +1,12 @@
 import { Button } from '@astryxdesign/core/Button';
-import { ButtonGroup } from '@astryxdesign/core/ButtonGroup';
-import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import {
+  type ApprovalAction,
+  type ApprovalActions,
   allowHeld,
   allowKeyName,
   answeredMark,
@@ -16,10 +16,11 @@ import {
   approvalKey,
   approvalQuestion,
   type ButtonAnswer,
+  dockedApprovals,
   holdAllow,
   isAllowKey,
+  keptWith,
   reasonSentence,
-  type SplitAction,
 } from '../approval';
 import { NavArrowDown } from '../icons';
 import { folderName } from './page';
@@ -49,25 +50,32 @@ const platform = (): string => (typeof navigator === 'undefined' ? '' : navigato
 const holdsStill = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Told while a card has sent an answer and not yet drawn its answered line, so the dock keeps it until then. */
+export type KeepCard = (decisionId: string, keep: boolean) => void;
+
 /**
  * An approval the agent waits on, in a faint box: the question, what would run (or the diff, or the plan), why quail
- * asks even in auto mode, and two split buttons holding exactly the answers the engine offered. Enter never allows
- * from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting card (`autoFocus`,
- * which owns those window-wide keys, names them on its buttons, and never moves the focus). A card sends one answer:
- * its buttons fold away, and the answered line shows once the engine's frame says how the decision was answered,
- * never before. Answered in another tab or on the Mac, the buttons give way to the answer at once.
+ * asks even in auto mode, and a row of buttons holding exactly the answers the engine offered, the rarer ones under
+ * More. Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest
+ * waiting card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the
+ * focus). A card sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
+ * how the decision was answered, never before. Answered in another tab or on the Mac, the buttons give way to the
+ * answer at once.
  */
 export function ApprovalCard({
   block,
   onAnswer,
   autoFocus,
   folder,
+  onKeep,
 }: {
   block: Approval;
   onAnswer: SendAnswer;
   autoFocus: boolean;
   /** The conversation's working folder, which the question names when a command runs there. */
   folder?: string;
+  /** The dock's: told while this card's answer, sent from here, has yet to show (see KeepCard). */
+  onKeep?: KeepCard;
 }): ReactNode {
   const [open, setOpen] = useState<'edit' | 'feedback'>();
   const [text, setText] = useState('');
@@ -166,7 +174,15 @@ export function ApprovalCard({
   // An answer given here also waits for its fold, so the line doesn't cut it short.
   const settled = !waiting && (mine === undefined || mine.folded);
   const code = approvalCode(block);
-  const { allow, decline } = approvalActions(block);
+
+  // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
+  // the paint, so the line is never drawn in the dock for a frame first.
+  const keeping = mine !== undefined && !settled;
+  useLayoutEffect(() => {
+    if (!keeping || !onKeep) return;
+    onKeep(decisionId, true);
+    return () => onKeep(decisionId, false);
+  }, [keeping, decisionId, onKeep]);
 
   return (
     // A named section is a region, which a screen reader lists among the page's landmarks.
@@ -215,26 +231,7 @@ export function ApprovalCard({
                 </div>
               </form>
             ) : (
-              <div className="approval-actions">
-                {allow && (
-                  <Split
-                    action={allow}
-                    variant="primary"
-                    keyHint={autoFocus ? allowKeyName(platform()) : undefined}
-                    shortcuts="Control+Enter Meta+Enter"
-                    onChoose={choose}
-                  />
-                )}
-                {decline && (
-                  <Split
-                    action={decline}
-                    variant="secondary"
-                    keyHint={autoFocus ? 'Esc' : undefined}
-                    shortcuts="Escape"
-                    onChoose={choose}
-                  />
-                )}
-              </div>
+              <Actions actions={approvalActions(block)} ownsKeys={autoFocus} onChoose={choose} />
             )}
           </div>
         </div>
@@ -243,56 +240,147 @@ export function ApprovalCard({
   );
 }
 
+/** The keys the card that owns the window's keys answers to, as aria-keyshortcuts names them, by answer. */
+const SHORTCUTS: Partial<Record<ButtonAnswer, string>> = { yes: 'Control+Enter Meta+Enter', no: 'Escape' };
+
+/** The hint each of those keys shows inside its button, as the keyboard prints it. */
+const keyHint = (answer: ButtonAnswer): string | undefined =>
+  answer === 'yes' ? allowKeyName(platform()) : answer === 'no' ? 'Esc' : undefined;
+
 /**
- * One split button: the answer it gives, and a chevron opening the other answers of its kind (SplitAction.more), with
- * none when there are none. On the card that owns the window's keys, the button names its key in a quiet hint, which
- * a screen reader skips: `aria-keyshortcuts` says it instead.
+ * The card's answers: a row of buttons, Allow once first and filled, then More with the rarer answers in the
+ * terminal's words (none when there are none). The row wraps on a narrow screen. On the card that owns the window's
+ * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips: `aria-keyshortcuts` says it.
  */
-function Split({
-  action,
-  variant,
-  keyHint,
-  shortcuts,
+function Actions({
+  actions,
+  ownsKeys,
   onChoose,
 }: {
-  action: SplitAction;
-  variant: 'primary' | 'secondary';
-  keyHint: string | undefined;
-  shortcuts: string;
+  actions: ApprovalActions;
+  ownsKeys: boolean;
   onChoose: (answer: ButtonAnswer) => void;
 }): ReactNode {
-  const items: DropdownMenuOption[] = action.more.map((item) =>
-    item === 'divider'
-      ? { type: 'divider' }
-      : { id: item.answer, label: item.label, onClick: () => onChoose(item.answer) },
-  );
   return (
-    <ButtonGroup label={action.label}>
-      <Button
-        variant={variant}
-        label={action.label}
-        aria-keyshortcuts={keyHint ? shortcuts : undefined}
-        endContent={
-          keyHint && (
-            <span className="approval-key" aria-hidden="true">
-              {keyHint}
-            </span>
-          )
-        }
-        onClick={() => onChoose(action.answer)}
-      />
-      {items.length > 0 && (
+    <div className="approval-actions">
+      {actions.buttons.map((action) => (
+        <ActionButton key={action.answer} action={action} ownsKeys={ownsKeys} onChoose={onChoose} />
+      ))}
+      {actions.more.length > 0 && (
         <DropdownMenu
           placement="below"
-          alignment="start"
-          items={items}
+          alignment="end"
+          items={actions.more.map((item) => ({
+            id: item.answer,
+            label: item.label,
+            onClick: () => onChoose(item.answer),
+          }))}
           renderTrigger={(trigger) => (
-            <IconButton variant={variant} label={action.moreLabel} icon={<Icon icon={NavArrowDown} />} {...trigger} />
+            <Button variant="ghost" label="More answers" endContent={<Icon icon={NavArrowDown} />} {...trigger}>
+              More
+            </Button>
           )}
         />
       )}
-    </ButtonGroup>
+    </div>
   );
+}
+
+/** One answer's button: its short name, with the terminal's wording as its tooltip and accessible description. */
+function ActionButton({
+  action,
+  ownsKeys,
+  onChoose,
+}: {
+  action: ApprovalAction;
+  ownsKeys: boolean;
+  onChoose: (answer: ButtonAnswer) => void;
+}): ReactNode {
+  const hint = ownsKeys ? keyHint(action.answer) : undefined;
+  return (
+    <Button
+      variant={action.answer === 'yes' ? 'primary' : 'secondary'}
+      label={action.label}
+      tooltip={action.wording}
+      aria-keyshortcuts={hint ? SHORTCUTS[action.answer] : undefined}
+      endContent={
+        hint && (
+          <span className="approval-key" aria-hidden="true">
+            {hint}
+          </span>
+        )
+      }
+      onClick={() => onChoose(action.answer)}
+    />
+  );
+}
+
+/** What the dock holds (dockedApprovals), the ids the transcript leaves out for it, and how a card asks to stay. */
+export interface ApprovalDockState {
+  approvals: Approval[];
+  ids: ReadonlySet<string>;
+  keep: KeepCard;
+}
+
+/**
+ * The approvals docked on the composer, from the conversation's blocks: every one waiting, and one answered from the
+ * dock until its fold is over (KeepCard). The conversation hands `approvals` to ApprovalDock and `ids` to the
+ * transcript, which leaves those out.
+ */
+export function useApprovalDock(blocks: readonly Block[]): ApprovalDockState {
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+  const keep = useCallback<KeepCard>((decisionId, on) => setKept((k) => keptWith(k, decisionId, on)), []);
+  const approvals = dockedApprovals(blocks, kept);
+  return { approvals, ids: new Set(approvals.map((b) => b.id)), keep };
+}
+
+/**
+ * The pending approvals, docked on top of the composer and joined to it, so one stays in view until it is answered.
+ * Several stand in the transcript's order, the newest last, nearest the composer: it owns the window's keys, as the
+ * newest card always has. The stack takes at most half the window and scrolls itself past that, so when a new one
+ * arrives the stack shows it from its top: the card the keys answer is the one in view. Nothing when none waits.
+ */
+export function ApprovalDock({
+  approvals,
+  onAnswer,
+  onKeep,
+  folder,
+}: {
+  approvals: readonly Approval[];
+  onAnswer: SendAnswer;
+  onKeep: KeepCard;
+  folder?: string;
+}): ReactNode {
+  const owner = approvals.findLast((b) => b.answer === undefined)?.id;
+  const newest = approvals.at(-1)?.id;
+  const stack = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (newest !== undefined && stack.current) showNewest(stack.current);
+  }, [newest]);
+  if (approvals.length === 0) return null;
+  return (
+    <div className="approval-dock" ref={stack}>
+      {approvals.map((block) => (
+        <ApprovalCard
+          key={block.id}
+          block={block}
+          onAnswer={onAnswer}
+          autoFocus={block.id === owner}
+          folder={folder}
+          onKeep={onKeep}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Scrolls the dock's stack to its newest card's top, or as far as it goes. Its own scroll only: scrollIntoView would
+ * move the transcript too, under the follower (follow.ts). The stack is positioned, so a card's offsetTop is from it.
+ */
+function showNewest(stack: HTMLElement): void {
+  const card = stack.lastElementChild;
+  if (card instanceof HTMLElement) stack.scrollTop = card.offsetTop;
 }
 
 /** How the approval was answered, after its mark (✓ or ✗), which a screen reader skips: the words say it. */

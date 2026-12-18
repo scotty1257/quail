@@ -38,6 +38,7 @@ import { conversationHeading, watchScroll } from '../topbar';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { useTalk } from '../voice/useTalk';
+import { ApprovalDock, useApprovalDock } from './ApprovalCard';
 import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
@@ -62,7 +63,8 @@ import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
  * One conversation: the top bar (its title at the left, Share and the egg in the corner), then the transcript and the
- * composer, whose footer holds the status line and, before Send, the context meter. The transcript follows new
+ * composer, whose footer holds the status line and, before Send, the context meter. A pending approval docks on top
+ * of the composer until it is answered, then shows in the transcript where its call was. The transcript follows new
  * output only while the reader is at the end (follow.ts); scrolled up, it stays put and offers a button to jump to the
  * latest.
  */
@@ -120,6 +122,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
 
   const follow = useFollowEnd();
   const blocks = state?.transcript.blocks ?? [];
+  const dock = useApprovalDock(blocks);
   // Opened from home with its first message on the way: the welcome card would show for a moment and be replaced, so
   // the conversation waits quietly for that message instead, unless the send fails.
   const [firstOnItsWay, setFirstOnItsWay] = useState(() => sendWaitingFor(sessionId));
@@ -342,6 +345,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
               <TalkStatus phase={talk.phase} level={talk.level} onInterrupt={talk.interrupt} />
               {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
               {voice && <VoiceAnnouncer text={talk.announcement} />}
+              {/* Last before the composer, so the card meets it (.approval-dock in app.css). */}
+              <ApprovalDock approvals={dock.approvals} onAnswer={answer} onKeep={dock.keep} folder={state.status.cwd} />
               <Composer
                 connection={connection}
                 controller={composer}
@@ -400,6 +405,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             <Followed attach={follow.attach}>
               <Transcript
                 blocks={blocks}
+                docked={dock.ids}
                 onAnswer={answer}
                 folder={state.status.cwd}
                 lastOutput={state.lastOutput}
