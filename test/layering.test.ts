@@ -71,6 +71,7 @@ describe('module layering', () => {
       'history.ts',
       'host.ts',
       'index.ts',
+      'mockup.ts',
       'model.ts',
       'session.ts',
       'view3d.ts',

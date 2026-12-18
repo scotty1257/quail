@@ -33,6 +33,8 @@ export interface SavedSession {
   summary?: string;
   /** The 3D viewer's scene as saved (JSON text, checked when restored); null or absent when no part was open. */
   view3d?: string | null;
+  /** The mockups as saved (JSON text, checked when restored); null or absent when there were never any. */
+  mockups?: string | null;
   /** What compaction had taken from its front; null when saved before quail kept that. */
   compacted?: CompactedCount | null;
 }
@@ -54,6 +56,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     summary: saved.summary,
     compacted: saved.compacted,
     view3d: saved.view3d,
+    savedMockups: saved.mockups,
   };
 }
 
@@ -101,8 +104,9 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     history: current.history,
     title: current.title,
     rules: current.cliRules,
-    // The same conversation, so the same open part and scene.
+    // The same conversation, so the same open part and scene, and the same mockups.
     viewer3d: current.viewer3d,
+    mockups: current.mockups,
   });
   next.auto = current.auto;
   next.think = current.think;

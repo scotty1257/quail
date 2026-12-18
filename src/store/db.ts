@@ -4,6 +4,7 @@ import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
+import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
@@ -84,6 +85,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'compacted', 'TEXT');
     // The 3D viewer's scene (JSON, checked against sceneSchema when it is read back); NULL when no part was open.
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
+    // The mockups (JSON, checked against mockupStoreSchema when it is read back); NULL when there were never any.
+    addColumn(handle, 'sessions', 'mockups', 'TEXT');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -215,24 +218,26 @@ export interface SessionRow {
  * `kept` is what compaction carried forward (the pinned facts and the summary rendered from them). Without it the
  * saved row has none, which is how a session saved before this was kept looks too. `kept.view3d` is the 3D viewer's
  * scene: undefined keeps the saved one (no part open yet, or a restore still running), null clears it (a restore
- * dropped it as unreadable or missing, and said so once).
+ * dropped it as unreadable or missing, and said so once). `kept.mockups` is the mockup store, saved the same way:
+ * undefined keeps the saved one, null clears it (a restore dropped it as damaged).
  */
 export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept & { view3d?: Scene | null } = {},
+  kept: SavedKept & { view3d?: Scene | null; mockups?: MockupStore | null } = {},
 ) {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
          pinned = excluded.pinned, summary = excluded.summary,
          checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
          compacted = COALESCE(excluded.compacted, sessions.compacted),
-         view3d = COALESCE(excluded.view3d, sessions.view3d)`,
+         view3d = COALESCE(excluded.view3d, sessions.view3d),
+         mockups = COALESCE(excluded.mockups, sessions.mockups)`,
     )
     .run(
       s.id,
@@ -250,6 +255,7 @@ export function saveSession(
       kept.compacted ? JSON.stringify(kept.compacted) : null,
       // '' clears a saved scene a restore dropped (COALESCE keeps it otherwise); NULL leaves the column as it is.
       kept.view3d ? JSON.stringify(kept.view3d) : kept.view3d === null ? '' : null,
+      kept.mockups ? JSON.stringify(kept.mockups) : kept.mockups === null ? '' : null,
     );
 }
 
@@ -304,6 +310,7 @@ type StoredSession = SessionRow & {
   summary?: string | null;
   compacted?: string | null;
   view3d?: string | null;
+  mockups?: string | null;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -313,6 +320,8 @@ export type LoadedSession = SessionRow &
     egress: string | null;
     /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
     view3d: string | null;
+    /** The mockups as saved (JSON text, unchecked: Mockups.restoreSaved checks it); null for none. */
+    mockups: string | null;
   };
 
 /**
@@ -408,6 +417,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     summary: row.summary ?? undefined,
     compacted: parseCompacted(row.compacted),
     view3d: row.view3d || null,
+    mockups: row.mockups || null,
   };
 }
 

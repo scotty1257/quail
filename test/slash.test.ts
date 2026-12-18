@@ -115,6 +115,7 @@ describe('the slash-command registry', () => {
         '/work',
         '/chat',
         '/view3d',
+        '/mockup',
       ].sort(),
     );
     const host = fakeHost({ busy: true });

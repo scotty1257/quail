@@ -302,6 +302,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'path',
     destination: 'Conversation → 3D Viewer',
   }),
+  command('/mockup', {
+    help: 'show the mockups the model made (/mockup), or remove them all (/mockup clear)',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'words',
+    destination: 'Conversation → Mockups',
+  }),
   command('/doctor', {
     help: 'check Ollama, models, config, git, sandbox and terminal',
     category: 'setup',

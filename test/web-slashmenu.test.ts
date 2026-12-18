@@ -98,6 +98,7 @@ describe('the commands the menu offers', () => {
       '/config',
       '/settings',
       '/view3d',
+      '/mockup',
       '/doctor',
     ]);
   });

@@ -136,6 +136,7 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
   '/agents': { group: 'Tools and memory', here: 'List the subagents Quail can hand work to.' },
   '/mcp': { group: 'Tools and memory', here: 'List the MCP servers and their tools.' },
   '/view3d': { group: 'Tools and memory', here: 'Open a 3D part for Quail to look at.' },
+  '/mockup': { group: 'Tools and memory', here: 'List the mockups Quail made, or remove them all.' },
   '/memory': { group: 'Tools and memory', here: 'See, search and edit what Quail remembers.' },
   '/todos': { group: 'Tools and memory', here: 'Show your open todos.' },
   '/settings': { group: 'Settings', here: 'Open Settings: models, approvals, interface and voice.' },

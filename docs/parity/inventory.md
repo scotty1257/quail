@@ -195,6 +195,7 @@ Classifications:
 | slash:/jobs | slash | background commands: /jobs, /jobs kill <n>, /jobs <n> (output) |  |
 | slash:/mcp | slash | MCP servers and their tools |  |
 | slash:/memory | slash | what quail remembers (search · edit · forget · undo · history · profile · people) |  |
+| slash:/mockup | slash | show the mockups the model made (/mockup), or remove them all (/mockup clear) |  |
 | slash:/model | slash | switch model (no argument: pick from a list, hosted ones included); /model save makes it the default |  |
 | slash:/output | slash | the last tool's whole output |  |
 | slash:/perf | slash | cache reuse, prefill and decode for this session |  |
@@ -228,6 +229,7 @@ Classifications:
 | tool:chat:list_dir | tool | list_dir |  |
 | tool:chat:location | tool | location |  |
 | tool:chat:memory | tool | memory |  |
+| tool:chat:mockup | tool | mockup |  |
 | tool:chat:notes | tool | notes |  |
 | tool:chat:now | tool | now |  |
 | tool:chat:places | tool | places |  |
@@ -248,6 +250,7 @@ Classifications:
 | tool:code:grep | tool | grep |  |
 | tool:code:jobs | tool | jobs |  |
 | tool:code:list_dir | tool | list_dir |  |
+| tool:code:mockup | tool | mockup |  |
 | tool:code:plan | tool | plan |  |
 | tool:code:read_file | tool | read_file |  |
 | tool:code:run_command | tool | run_command |  |
@@ -382,6 +385,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/mcp | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/memory | slash | Memory page, and /memory in the composer |
+| slash:/mockup | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/model | slash | The model picker: the status line's model button, or /model for a plain list |
 | slash:/output | slash | /output shows the last tool's full output under the transcript |
 | slash:/perf | slash | Type it in the composer; the hub runs it and shows its output |
@@ -424,6 +428,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:list_dir | tool |  |
 | tool:chat:location | tool |  |
 | tool:chat:memory | tool |  |
+| tool:chat:mockup | tool |  |
 | tool:chat:notes | tool |  |
 | tool:chat:now | tool |  |
 | tool:chat:places | tool |  |
@@ -442,6 +447,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:grep | tool |  |
 | tool:code:jobs | tool |  |
 | tool:code:list_dir | tool |  |
+| tool:code:mockup | tool |  |
 | tool:code:plan | tool |  |
 | tool:code:read_file | tool |  |
 | tool:code:run_command | tool |  |

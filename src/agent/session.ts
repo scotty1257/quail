@@ -22,6 +22,7 @@ import { isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
+import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import { localSampling } from '../models/local';
 import { canSandbox } from '../sandbox';
@@ -142,6 +143,8 @@ export interface SessionInit {
   rules?: Partial<Rules>;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
   viewer3d?: Viewer3d;
+  /** The conversation's mockups, shared the same way as viewer3d. */
+  mockups?: Mockups;
 }
 
 /** What a running turn needs from its caller: a way to cancel it, and a human to approve calls. */
@@ -229,6 +232,8 @@ export class Session {
   egress = new EgressGuard();
   /** The conversation's 3D part and scene (view3d); saved with the session. */
   viewer3d?: Viewer3d;
+  /** The conversation's mockups (the mockup tool); saved with the session. */
+  mockups?: Mockups;
   /** The egress guard's rules for this session's calls, commands and checks (see egresspolicy.ts). */
   private policy = new EgressPolicy(this);
   /** Runs each tool call of a step (src/agent/toolrunner.ts). */
@@ -311,6 +316,7 @@ export class Session {
     this.ephemeral = !!o.ephemeral;
     this.cliRules = o.rules;
     this.viewer3d = o.viewer3d;
+    this.mockups = o.mockups;
     this.settings = loadSettings(o.config, o.cwd, o.rules);
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
@@ -431,7 +437,14 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         messages,
         this.egress.taint ?? '',
-        { pinned, summary, checkpoints: this.history.saved, compacted, view3d: this.viewer3d?.saved },
+        {
+          pinned,
+          summary,
+          checkpoints: this.history.saved,
+          compacted,
+          view3d: this.viewer3d?.saved,
+          mockups: this.mockups?.saved,
+        },
       );
       this.saveFailure = undefined;
       this.saveFailureTold = false;
@@ -876,6 +889,7 @@ export class Session {
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
+      mockups: this.mockups,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
       // Reminders may be appended to a stored tool result, hence startsWith.

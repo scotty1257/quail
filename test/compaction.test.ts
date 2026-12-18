@@ -75,7 +75,8 @@ describe('compaction in the loop', () => {
       host: fake.host,
       grounding: 'off',
       checkpoints: false,
-      context: { default: 6000 },
+      // Sized to the code prompt's fixed part plus a few reads of big.txt: grow it when that prompt grows.
+      context: { default: 6400 },
       watchdog: { requestSec: 0, maxTokens: 1000 },
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },

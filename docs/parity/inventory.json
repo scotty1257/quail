@@ -2207,6 +2207,20 @@
     }
   },
   {
+    "id": "slash:/mockup",
+    "kind": "slash",
+    "label": "show the mockups the model made (/mockup), or remove them all (/mockup clear)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
     "id": "slash:/model",
     "kind": "slash",
     "label": "switch model (no argument: pick from a list, hosted ones included); /model save makes it the default",
@@ -2640,6 +2654,18 @@
     }
   },
   {
+    "id": "tool:chat:mockup",
+    "kind": "tool",
+    "label": "mockup",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:notes",
     "kind": "tool",
     "label": "notes",
@@ -2873,6 +2899,18 @@
     "id": "tool:code:list_dir",
     "kind": "tool",
     "label": "list_dir",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:code:mockup",
+    "kind": "tool",
+    "label": "mockup",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

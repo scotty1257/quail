@@ -16,6 +16,7 @@ import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
 import { mcpTools } from '../mcp';
+import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
 import { projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repo/repomap';
@@ -26,6 +27,7 @@ import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { locationTools } from '../tools/location';
+import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
 import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
@@ -82,6 +84,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
         screenTool(),
         view3dTool,
+        mockupTool,
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -97,6 +100,8 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
         planTool,
         exitPlanTool,
+        // Core, not extra: reached through call_tool, its whole page would be nested in another call's arguments.
+        mockupTool,
         ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
@@ -193,6 +198,47 @@ async function* settleViewer(s: Session): AsyncGenerator<AgentEvent, string[]> {
   return notices;
 }
 
+/**
+ * How to make mockups, for chat and code mode. Fixed text (part of the cached prefix); what exists, what is open and
+ * what the user picked or pointed at come with each message in <context>. Written for small models: several versions
+ * that really differ, one self-contained page each, check before telling.
+ */
+export const MOCKUP_GUIDE = [
+  '- mockup: show the user how a piece of UI could look before anyone builds it.',
+  '  1. When asked for UI, show 2 or 3 versions in one set (name it, like "login form"). Make them differ in layout or structure, not only in colour.',
+  '  2. Each version is one self-contained HTML page: inline CSS, no external URLs. Draw placeholder images with inline SVG or CSS.',
+  '  3. Look at each picture and outline you get back, and fix what is wrong before telling the user.',
+  '  4. Say in one line how the versions differ, then ask which to keep.',
+  '  5. When the user points at an element, change that element.',
+].join('\n');
+
+/** Whether the session has the mockup tool, so the prompt only teaches it when it does. */
+const hasMockup = (s: Session) => s.tools.some((t) => t.name === MOCKUP_TOOL);
+
+/**
+ * The mockups' lines for a message's <context>: the version open in the pane, the owner's picks, points and keeps
+ * since the last message (once), and notices from restoring a saved store. Per message, never in the system prompt,
+ * so showing a mockup doesn't change the cached prefix.
+ */
+function mockupContext(s: Session, notices: string[]): string[] {
+  const mockups = s.mockups;
+  if (!mockups || !hasMockup(s)) return [];
+  const lines: string[] = [];
+  const open = mockups.store.open;
+  if (open) lines.push(`Mockup open in the Mockups pane: ${open.set} ${open.letter}`);
+  lines.push(...mockups.takeOwnerNews());
+  for (const notice of notices) lines.push(`Mockups: ${notice}`);
+  return lines;
+}
+
+/** Shows the person what restoring the saved mockups had to say, once, and returns it for <context>. */
+function* settleMockups(s: Session): Generator<AgentEvent, string[]> {
+  if (!s.mockups || !hasMockup(s)) return [];
+  const notices = s.mockups.takeNotices();
+  for (const text of notices) yield { type: 'notice', text };
+  return notices;
+}
+
 /** In every mode's prompt. Fixed text, so it stays part of the cached prefix. */
 const NO_EMOJIS = 'Never use emojis.';
 
@@ -236,6 +282,7 @@ function chatPrompt(s: Session): string {
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasView3d(s) ? VIEW3D_GUIDE : '',
+    hasMockup(s) ? MOCKUP_GUIDE : '',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
@@ -272,7 +319,7 @@ export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
 }
 
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
-function chatContext(s: Session, viewer: string[] = []): string {
+function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   const todos = listTodos().slice(0, 10);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
@@ -287,7 +334,7 @@ function chatContext(s: Session, viewer: string[] = []): string {
     todos.length
       ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
       : '',
-    ...viewer,
+    ...panes,
     '</context>',
   ]
     .filter(Boolean)
@@ -376,6 +423,7 @@ export function codePrompt(s: Session): string {
     howToWork(docs),
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
+    hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [
@@ -526,6 +574,10 @@ export function createSession(o: {
   viewer3d?: Viewer3d;
   /** The scene a resumed session saved (JSON text), opened again in a new viewer (see Viewer3d.restoreSaved). */
   view3d?: string | null;
+  /** The conversation's mockups, when the conversation already has them (/code, /chat); else new ones. */
+  mockups?: Mockups;
+  /** The mockups a resumed session saved (JSON text), put back in new ones (see Mockups.restoreSaved). */
+  savedMockups?: string | null;
 }): Session {
   const prompt = PROMPTS[o.mode];
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -566,7 +618,7 @@ export function createSession(o: {
       yield* checkpointTurn(s, input);
       return gitStatusBlock(s);
     }
-    const viewer = view3dContext(s, yield* settleViewer(s));
+    const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
       // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.
@@ -575,7 +627,7 @@ export function createSession(o: {
         new Promise((r) => setTimeout(r, 15000)),
       ]);
       const blocks: string[] = [];
-      if (viewer.length) blocks.push(['<context>', ...viewer, '</context>'].join('\n'));
+      if (panes.length) blocks.push(['<context>', ...panes, '</context>'].join('\n'));
       // No profile here: measured against the code fixtures it adds 2.6–6% to a task's prefill, over the 2% budget
       // (docs/performance.md, "The profile in context"). Ask and chat carry it.
       const git = gitStatusBlock(s);
@@ -592,7 +644,7 @@ export function createSession(o: {
     let context: string | undefined;
     if (s.mode === 'chat') {
       s.turn.memories = await memoriesForPrompt(s.config, input);
-      context = chatContext(s, viewer);
+      context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);
       context = ['<context>', `Current time: ${nowString()}`, about ? `About the user:\n${about}` : '', '</context>']
@@ -647,6 +699,7 @@ export function createSession(o: {
     conversation: o.conversation,
     history,
     viewer3d: o.viewer3d ?? newViewer(o.view3d),
+    mockups: o.mockups ?? newMockups(o.savedMockups),
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;
@@ -670,6 +723,13 @@ function newViewer(saved: string | null | undefined): Viewer3d {
   return viewer;
 }
 
+/** Mockups for a conversation that has none yet, with a resumed one's saved store put back. */
+function newMockups(saved: string | null | undefined): Mockups {
+  const mockups = new Mockups();
+  if (saved) mockups.restoreSaved(saved);
+  return mockups;
+}
+
 /**
  * A subagent: a fresh conversation that starts from the parent's frozen prefix — the same system prompt and tool
  * schemas, byte for byte — so its first request reuses what the server already has cached. Its role and allowed
@@ -689,6 +749,7 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
     systemPrompt: () => parent.system().content,
     ephemeral: true,
     viewer3d: parent.viewer3d,
+    mockups: parent.mockups,
     // Its tool calls go into the parent's history, so the parent's /rewind and /undo cover them.
     history: forwardFileHistory(parent.history),
   });

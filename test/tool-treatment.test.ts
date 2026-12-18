@@ -17,6 +17,7 @@ import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { locationTools } from '../src/tools/location';
 import { toolSurface } from '../src/tools/meta';
+import { mockupTool } from '../src/tools/mockup';
 import { memoryTool, notesTool, nowTool, todosTool } from '../src/tools/personal';
 import { exitPlanTool, planTool } from '../src/tools/plan';
 import { defineTool, type Risk, type ToolDef, toOllamaTool } from '../src/tools/registry';
@@ -90,6 +91,7 @@ function builtinTools(): ToolDef[] {
     remindersTool,
     ...locationTools,
     view3dTool,
+    mockupTool,
     screenTool({ session: 'fixed' }),
     skillTool([skill as never]),
     taskTool(BUILTIN_AGENTS),

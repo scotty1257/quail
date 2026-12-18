@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Config } from '../config';
 import type { Source } from '../interaction/citations';
 import type { MapDisplay } from '../interaction/map';
+import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 import { headText, tailText } from '../util/text';
@@ -67,6 +68,8 @@ export interface ToolContext {
   canSeeImages?: () => Promise<boolean>;
   /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
   viewer3d?: Viewer3d;
+  /** The conversation's mockups (the sets the mockup tool shows); kept across /code and /chat. */
+  mockups?: Mockups;
 }
 
 export interface ToolResult {
