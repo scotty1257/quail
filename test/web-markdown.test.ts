@@ -3,9 +3,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { highlight } from '../web/src/highlight';
 import { Markdown, safeHref } from '../web/src/markdown';
-import { copyLabel, tokenRanges } from '../web/src/views/CodeBlock';
+import { codeBlockText, codeLines, copyLabel, tokenRanges } from '../web/src/views/CodeBlock';
 
 const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
+/** The text a browser's textContent would read from static markup: the tags dropped, React's escapes undone. */
+const textOf = (markup: string) =>
+  markup
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
 
 describe('renderMarkdown', () => {
   it('hostile markup is inert', () => {
@@ -84,6 +91,27 @@ describe('renderMarkdown', () => {
     expect(out).toMatch(/<button[^>]*aria-label="Copy code"/);
     expect(out).toMatch(/<code[^>]*>const x = 1 &lt; 2;<\/code>/);
     expect(html('```\nplain\n```')).toContain('<span class="code-lang">text</span>');
+  });
+
+  it('numbers the lines of a block of two or more beside the code, in a column that holds no text', () => {
+    const code = 'const a = 1;\nconst b = a < 2;\n\nconst c = 3;';
+    const out = html(`\`\`\`ts\n${code}\n\`\`\``);
+    expect(out).toContain(`<div class="code-lines" aria-hidden="true">${'<span></span>'.repeat(4)}</div>`);
+    // The numbers are the stylesheet's, so the block's text, which cuts are measured on, is the code alone.
+    expect(textOf(out)).toBe(codeBlockText(code, 'ts'));
+    // The code itself is still one plain text node, for the highlight ranges and a selection.
+    expect(out).toMatch(/<code[^>]*>const a = 1;\nconst b = a &lt; 2;\n\nconst c = 3;<\/code>/);
+    // A one-line block has nothing to number, and a number before a command could be read as part of it.
+    expect(html('```sh\nnpm test\n```')).not.toContain('code-lines');
+  });
+
+  it("counts a block's lines as the page draws them: a newline at the very end starts none", () => {
+    expect(codeLines('')).toBe(0);
+    expect(codeLines('a')).toBe(1);
+    expect(codeLines('a\nb')).toBe(2);
+    expect(codeLines('a\nb\n')).toBe(2);
+    expect(codeLines('a\n\nb')).toBe(3);
+    expect(codeLines('\n')).toBe(1);
   });
 
   it('names the copy button Copied while the tick shows', () => {

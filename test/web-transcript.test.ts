@@ -13,7 +13,7 @@ import { transcriptRows } from '../web/src/rows';
 import { declinedTurns, statsAnswers } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
-import { clickOffersCopy, markAfterClick, rowClass, Transcript } from '../web/src/views/Transcript';
+import { clickOffersCopy, dividerClass, markAfterClick, rowClass, Transcript } from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -238,6 +238,57 @@ describe('the row under a message', () => {
       expect(answer).toContain('share:Done: **all green**.');
       expect(answer).toContain('<time');
     });
+  });
+});
+
+describe("a conversation's exchanges", () => {
+  const now = new Date(2026, 11, 18, 16, 30).getTime();
+  const at = (h: number, m: number) => new Date(2026, 11, 18, h, m).getTime();
+  const draw = (blocks: Block[]) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, now, locale: 'en-US' }));
+  /** The owner's message `n` and quail's turn answering it: a thought, a tool call and the answer. */
+  const exchange = (n: number, when?: number): Block[] => [
+    { ...FIXTURES.user, id: `u${n}`, turnId: `t${n}`, ...(when === undefined ? {} : { at: when }) } as Block,
+    { ...FIXTURES.thinking, id: `c${n}`, turnId: `t${n}`, streaming: false } as Block,
+    tool({ id: `d${n}`, callId: `c${n}`, turnId: `t${n}` }),
+    { ...FIXTURES.assistant, id: `b${n}`, turnId: `t${n}` } as Block,
+  ];
+  // Some ICU versions part the time from AM/PM with a narrow no-break space.
+  const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
+
+  it("sets each of quail's turns in one list item of its own, its thought and steps inside and the owner's outside", () => {
+    const out = draw([...exchange(1), ...exchange(2)]);
+    const [before, first, second] = out.split('<li class="turn-band"><ol class="turn-rows">');
+    expect(count(out, 'class="turn-band"')).toBe(2);
+    expect(before).toContain('data-message="u1"');
+    for (const kind of ['thinking', 'tool', 'assistant']) expect(first).toContain(`data-kind="${kind}"`);
+    expect(first).toContain('data-message="b1"');
+    // The owner's next message is outside the first turn, before the second.
+    expect(first).toContain('data-message="u2"');
+    expect(first.indexOf('data-message="u2"')).toBeGreaterThan(first.lastIndexOf('</ol></li>'));
+    expect(second).toContain('data-message="b2"');
+    expect(second).not.toContain('data-message="u');
+  });
+
+  it('marks each exchange after the first with its time, which a screen reader hears from the message instead', () => {
+    const out = draw([...exchange(1, at(14, 30)), ...exchange(2, at(14, 41)), ...exchange(3)]);
+    const dividers = [...out.matchAll(/<li class="exchange-divider"[^>]*>(.*?)<\/li>/g)];
+    // None before the first exchange, and none for a message with no time: none is made up.
+    expect(dividers).toHaveLength(1);
+    const [divider] = dividers;
+    expect(divider[0]).toContain('aria-hidden="true"');
+    expect(plain(divider[1])).toMatch(/<time dateTime="[^"]+"[^>]*>2:41 PM<\/time>/);
+    expect(out.indexOf(divider[0])).toBeGreaterThan(out.indexOf('data-message="b1"'));
+    expect(out.indexOf(divider[0])).toBeLessThan(out.indexOf('data-message="u2"'));
+    // The message itself still says when it was said, which is what a screen reader hears.
+    const message = out.slice(out.indexOf('data-message="u2"'));
+    expect(plain(message.slice(0, message.indexOf('</li>')))).toContain('>2:41 PM</time>');
+  });
+
+  it('rises the divider with its message when the message arrived live, and holds it still otherwise', () => {
+    const arrived = new Map([['u2', 0]]);
+    expect(dividerClass('u2', arrived)).toBe('exchange-divider rise-message');
+    expect(dividerClass('u3', arrived)).toBe('exchange-divider');
   });
 });
 

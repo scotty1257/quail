@@ -1535,3 +1535,67 @@ describe("the transcript's tail", () => {
     expect(declaredAtTop('[data-astryx-theme]', '--quail-tail-gap', ASTRYX)).toBe('var(--spacing-6)');
   });
 });
+
+describe("quail's turns and its answers", () => {
+  /** The custom properties top-level rules set on `selector`, by name without the dashes. */
+  const ownVars = (selector: string) =>
+    Object.fromEntries(
+      rulesOf(CSS)
+        .filter((r) => r.at.length === 0 && r.selectors.includes(selector))
+        .flatMap((r) => decls(r.body))
+        .filter(([p]) => p.startsWith('--'))
+        .map(([p, v]) => [p.slice(2), v]),
+    );
+  /**
+   * The colours a turn draws with: words at 4.5:1 (the answer, the rows' grey, links and an accent notice, a failure,
+   * a warning notice and a call that left a failed check), and marks at 3:1 (a tool's tick and a plan's done step, the
+   * icons under an answer, and one that is off, such as Retry while a turn runs).
+   */
+  const WORDS = [
+    'color-text-primary',
+    'color-text-secondary',
+    'color-text-accent',
+    'color-text-error',
+    'color-text-warning',
+  ];
+  const MARKS = ['color-text-success', 'color-icon-secondary', 'color-text-disabled', 'color-icon-disabled'];
+
+  it.each(THEMES)("reads every colour a turn draws with on the turn's tint (%s)", (theme) => {
+    const page = paint('var(--quail-chat-fill)', theme, token('color-background-body')[theme]);
+    const fill = declaredAtTop('.turn-band', 'background-color');
+    if (!fill) throw new Error('.turn-band paints no tint');
+    const band = paint(fill, theme, page);
+    expect(contrast(band, page), 'the tint shows').toBeGreaterThan(1.05);
+    // The band's own properties read the theme's colours; the rows inside it read the band's.
+    const outer = Object.fromEntries(Object.entries(ownVars('.turn-band')).map(([n, v]) => [n, paint(v, theme, band)]));
+    const vars = { ...outer, ...ownVars('.turn-rows') };
+    const short = [...WORDS.map((n) => [n, 4.5] as const), ...MARKS.map((n) => [n, 3] as const)].flatMap(
+      ([name, least]) => {
+        const ratio = contrast(paint(`var(--${name})`, theme, band, vars), band);
+        return ratio < least ? [`--${name} ${ratio.toFixed(2)}:1`] : [];
+      },
+    );
+    expect(short).toEqual([]);
+  });
+
+  it('spaces the items of a list in an answer about 0.55em apart', () => {
+    const gap = declaredAtTop('.assistant .md li + li', 'margin-block-start');
+    if (!gap) throw new Error('no gap between list items in an answer');
+    expect(lengthPx(gap) / lengthPx('var(--quail-message-size)')).toBeCloseTo(0.55, 1);
+  });
+
+  it("numbers a code block's lines in the stylesheet, dimmer than its comments and out of any selection", () => {
+    // CodeBlock draws an empty span a line (test/web-markdown.test.ts): the number is generated content, which is in
+    // neither the block's text nor a selection, so Copy and a drag across the block both give the code alone.
+    expect(declared('.code-lines > span::before', 'content')).toMatch(/^counter\(/);
+    expect(declared('.code-lines', 'user-select')).toBe('none');
+    const colour = declared('.code-lines', 'color');
+    if (!colour) throw new Error('.code-lines sets no colour');
+    for (const theme of THEMES) {
+      const muted = token('color-background-muted')[theme];
+      const numbers = contrast(paint(colour, theme, muted), muted);
+      expect(numbers, theme).toBeGreaterThanOrEqual(3);
+      expect(numbers, theme).toBeLessThan(contrast(token('color-syntax-comment')[theme], muted));
+    }
+  });
+});

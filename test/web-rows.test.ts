@@ -12,8 +12,10 @@ import {
   type ToolCallRow,
   type ToolPiece,
   type ToolsRow,
+  type TranscriptPart,
   type TranscriptRow,
   toolHasMore,
+  transcriptParts,
   transcriptRows,
 } from '../web/src/rows';
 import { hasActions } from '../web/src/turnfoot';
@@ -803,5 +805,82 @@ describe("a finished turn's stats", () => {
       'approval',
       'turn-stats',
     ]);
+  });
+});
+
+describe("the transcript's exchanges", () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 18, h, m).getTime();
+  const said = (id: string, turnId: string, when?: number) =>
+    ({ id, kind: 'user', turnId, text: `Message ${id}`, ...(when === undefined ? {} : { at: when }) }) as Block;
+  const of = (block: Block, turnId: string) => ({ ...block, id: `${block.id}-${turnId}`, turnId }) as Block;
+  /** Each part as the page draws it: a message by its id (with its divider's time), a turn by its key and rows. */
+  const shape = (parts: readonly TranscriptPart[]) =>
+    parts.map((p) =>
+      p.kind === 'message'
+        ? p.divider === undefined
+          ? p.row.id
+          : `${new Date(p.divider).getHours()}:${new Date(p.divider).getMinutes()} ${p.row.id}`
+        : { [p.id]: p.rows.map((r) => r.id) },
+    );
+
+  it("sets each of quail's turns apart as one run of rows, its steps, thoughts and approvals included", () => {
+    const blocks = [
+      said('u1', 't1', at(14, 30)),
+      of(thinking, 't1'),
+      of(read, 't1'),
+      of(approval, 't1'),
+      of(answer, 't1'),
+      said('u2', 't2', at(14, 41)),
+      of(answer, 't2'),
+      of(notice, 't2'),
+    ];
+    expect(shape(transcriptParts(rows(blocks)))).toEqual([
+      'u1',
+      { 'turn:u1': ['c-t1', 'd-t1', 'i-t1', 'b-t1'] },
+      '14:41 u2',
+      { 'turn:u2': ['b-t2', 'f-t2'] },
+    ]);
+  });
+
+  it('puts the time before every exchange but the first, and none before a message with no time', () => {
+    const blocks = [
+      said('u1', 't1', at(9, 5)),
+      of(answer, 't1'),
+      said('u2', 't2'),
+      of(answer, 't2'),
+      said('u3', 't3', at(9, 20)),
+    ];
+    expect(shape(transcriptParts(rows(blocks)))).toEqual([
+      'u1',
+      { 'turn:u1': ['b-t1'] },
+      'u2',
+      { 'turn:u2': ['b-t2'] },
+      '9:20 u3',
+    ]);
+  });
+
+  it('gives two messages in a row no turn between them, and a turn of what came before the first message', () => {
+    const blocks = [of(notice, 't0'), said('u1', 't1', at(8, 0)), said('u2', 't2', at(8, 1)), of(answer, 't2')];
+    expect(shape(transcriptParts(rows(blocks)))).toEqual([
+      { 'turn:start': ['f-t0'] },
+      'u1',
+      '8:1 u2',
+      { 'turn:u2': ['b-t2'] },
+    ]);
+  });
+
+  it("keys a turn by the message it answers, so its rows keep their place as the turn's own rows change", () => {
+    // While the turn runs, its first aside is held out of the folded run; once done, it folds in and the turn's first
+    // row is another. The turn keeps its key, so nothing in it is drawn afresh.
+    const reading = (n: number) => tool({ id: `r${n}`, callId: `r${n}`, label: `src/v${n}.ts` });
+    const blocks = [said('u1', 't1'), words('n1', 'Let me look.', ['read_file']), reading(1), reading(2), reading(3)];
+    const live = transcriptParts(rows(blocks, { live: true }));
+    const done = transcriptParts(rows([...blocks, answer]));
+    const turnKeys = (parts: readonly TranscriptPart[]) => parts.flatMap((p) => (p.kind === 'turn' ? [p.id] : []));
+    const firstRow = (parts: readonly TranscriptPart[]) =>
+      parts.flatMap((p) => (p.kind === 'turn' ? [p.rows[0].id] : []));
+    expect(firstRow(live)).not.toEqual(firstRow(done));
+    expect(turnKeys(live)).toEqual(['turn:u1']);
+    expect(turnKeys(done)).toEqual(turnKeys(live));
   });
 });

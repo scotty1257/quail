@@ -66,10 +66,38 @@ export const copyLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy
 export const codeBlockText = (text: string, lang: string | undefined): string => `${lang || 'text'}${text}`;
 
 /**
- * A fenced code block: its language, a copy button and the code coloured through the Custom Highlight API. The
- * button says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the clipboard.
- * `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so the block rises into
- * place once and a block that was already there never does.
+ * How many lines a block of code draws. The code is never wrapped (it scrolls across instead), so each newline starts
+ * a line, except one at the very end: the line after it would be empty, and the browser gives it no height.
+ */
+export function codeLines(text: string): number {
+  if (text === '') return 0;
+  return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n').length;
+}
+
+/**
+ * The line numbers beside a block of two or more lines; a one-line block has nothing to number, and a number before
+ * a command could be read as part of it. Each line is an empty span the stylesheet numbers with a counter, so the
+ * numbers are no text of the page's: the block's text (what a streaming answer's cuts are measured on, see
+ * codeBlockText), Copy and a selection dragged across the block all hold the code alone. They stand outside the
+ * scrolling code, so they stay put as a long line scrolls, and a screen reader skips them.
+ */
+function LineNumbers({ text }: { text: string }): ReactNode {
+  const lines = codeLines(text);
+  if (lines < 2) return null;
+  return (
+    <div className="code-lines" aria-hidden="true">
+      {Array.from({ length: lines }, (_, i) => (
+        <span key={i} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A fenced code block: its language, a copy button, and the code coloured through the Custom Highlight API with its
+ * line numbers beside it. The button says "Copy code", then "Copied" with a tick for a moment after it has written
+ * `text` to the clipboard. `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so
+ * the block rises into place once and a block that was already there never does.
  */
 export function CodeBlock({ text, lang, rise = false }: { text: string; lang?: string; rise?: boolean }): ReactNode {
   const ref = useRef<HTMLElement>(null);
@@ -102,11 +130,14 @@ export function CodeBlock({ text, lang, rise = false }: { text: string; lang?: s
           onClick={copy}
         />
       </div>
-      <pre className="code">
-        <code ref={ref} data-lang={lang || undefined}>
-          {text}
-        </code>
-      </pre>
+      <div className="code-body">
+        <LineNumbers text={text} />
+        <pre className="code">
+          <code ref={ref} data-lang={lang || undefined}>
+            {text}
+          </code>
+        </pre>
+      </div>
     </div>
   );
 }

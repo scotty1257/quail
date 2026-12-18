@@ -51,6 +51,12 @@ const BLOCKS: Block[] = [
   { id: 'a2', kind: 'assistant', turnId: 't2', text: 'Added.', streaming: false, toolCalls: [] },
 ];
 type Message = Extract<Block, { kind: 'user' | 'assistant' }>;
+/** Each message's list item in the transcript's markup, from its tag on: quail's turn is an item of its own around its rows. */
+const messageRows = (html: string) =>
+  html
+    .split('<li ')
+    .slice(1)
+    .filter((row) => /^[^>]*data-message=/.test(row));
 const message = (id: string) => BLOCKS.find((b) => b.id === id) as Message;
 
 describe('the revision buttons under a message', () => {
@@ -101,7 +107,7 @@ describe('the revision buttons under a message', () => {
         actionsFor: (m: Message) => revisionActions(revisionsFor(m, BLOCKS, { busy: false, pending: false }), () => {}),
       }),
     );
-    const rows = html.split('<li ').slice(1);
+    const rows = messageRows(html);
     const named = (row: string) => [...row.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows.map(named)).toEqual([
       ['Copy message', 'Edit message', 'Delete message'],
@@ -181,7 +187,7 @@ describe('the bubble of the message being edited', () => {
     const html = renderToStaticMarkup(
       createElement(Transcript, { blocks: BLOCKS, onAnswer: async () => true, editing: 'u1' }),
     );
-    const rows = html.split('<li ').slice(1);
+    const rows = messageRows(html);
     expect(rows.map((r) => /^[^>]*data-editing=""/.test(r))).toEqual([true, false, false, false]);
   });
 });

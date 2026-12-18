@@ -2769,11 +2769,69 @@ button.row-title:disabled {
 }
 
 /*
- * A turn starts at the owner's message. The rows of one turn are a gap apart; a new turn stands off by as much
- * again, so the eye finds where each exchange begins.
+ * The divider before a later exchange: its time, small and in the secondary colour as a message's own time is, with
+ * a hairline running out from it to either side of the column.
  */
-.transcript > .row-user:not(:first-child) {
+.exchange-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.exchange-divider::before,
+.exchange-divider::after {
+  content: "";
+  flex: 1;
+  border-block-start: 1px solid var(--color-border);
+}
+
+/*
+ * An exchange starts at the owner's message, or at the divider with its time before it. The rows of one exchange are
+ * a gap apart; a new exchange stands off by as much again, so the eye finds where each begins, and its divider sits
+ * nearer the exchange it heads than the one before.
+ */
+.transcript > .exchange-divider,
+.transcript > .row-user:not(:first-child, .exchange-divider + *) {
   margin-block-start: var(--spacing-3);
+}
+
+/*
+ * One of quail's turns: its thoughts, steps, approvals and answer on a faint tint of the text colour, at a card's
+ * corner, padded so no word touches its edge. The owner's message stays on the page beside it, so each side of the
+ * conversation reads as one piece. Its rows keep the transcript's gap between them.
+ *
+ * The tint darkens the light page a step, and two of the colours a turn draws with had nothing to spare there: the
+ * warning's words (a warning notice, a call that left a failed check) read 4.54:1 on the page and 4.17:1 on the tint,
+ * and an icon that is off (Retry while a turn runs) 3.1:1 and 2.87:1. Inside a turn the warning takes a tenth of the
+ * ink and the off icons a little more of the grey, which moves both away from the ground in either theme; on the tint
+ * they read 4.65:1 and 3.2:1, a hair above the page's. The warning goes by way of --quail-turn-warning, read on the
+ * band, since a property can't be set from its own value.
+ */
+.turn-band {
+  --quail-turn-warning: var(--color-text-warning);
+  --color-text-disabled: color-mix(in srgb, var(--color-text-secondary) 76%, transparent);
+  --color-icon-disabled: color-mix(in srgb, var(--color-icon-secondary) 76%, transparent);
+  padding: var(--spacing-4);
+  border-radius: var(--radius-container);
+  background-color: color-mix(in srgb, var(--color-text-primary) 4.5%, transparent);
+}
+
+.turn-rows {
+  --color-text-warning: color-mix(in oklab, var(--quail-turn-warning) 90%, var(--color-text-primary));
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn-rows > li {
+  min-width: 0;
 }
 
 /*
@@ -3965,6 +4023,50 @@ button.row-title:disabled {
   background: none;
 }
 
+/*
+ * The code and its line numbers side by side. The numbers are a column of their own outside the code's scroller, so
+ * they stay put while a long line scrolls; the code takes the rest, and can shrink so it scrolls rather than widening
+ * the block.
+ */
+.code-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+/*
+ * The line numbers: in the code's face, size and line, with the code's own padding above and below, so each number
+ * sits on its line. They start where the language label does and stand the code's padding off it, right-aligned so
+ * the digits of a long block line up. They are a step dimmer than a comment (the disabled grey, 3:1 on the block),
+ * and drawn as counters on empty spans (CodeBlock's LineNumbers), so no number is text a selection or Copy can take.
+ */
+.code-lines {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--spacing-2) var(--spacing-3);
+  padding-inline-start: var(--spacing-3);
+  color: var(--color-text-disabled);
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  counter-reset: code-line;
+  user-select: none;
+}
+
+.code-lines > span::before {
+  content: counter(code-line);
+  counter-increment: code-line;
+}
+
+/*
+ * On a turn's tint the block keeps an edge: in the dark theme its muted fill is within a hair of the tint, and the
+ * block would read as loose text.
+ */
+.turn-band .code-block {
+  border: calc(var(--border-width) / 2) solid var(--color-border);
+}
+
 /* A command's output sits in a card, so the code blocks in it take Covey's code colour too, a step off the card. */
 .command-output {
   margin-block-start: var(--spacing-3);
@@ -4062,6 +4164,11 @@ button.row-title:disabled {
 
 .md li + li {
   margin-block-start: var(--spacing-1);
+}
+
+/* An answer's list items stand about half a line apart, so a list of findings reads as separate points. */
+.assistant .md li + li {
+  margin-block-start: var(--spacing-2);
 }
 
 .md h1,

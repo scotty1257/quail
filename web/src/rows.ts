@@ -221,6 +221,25 @@ export type TranscriptRow =
   | ImagesRow
   | TurnStatsRow;
 
+/**
+ * A piece of the transcript as the page lays it out. An exchange is the owner's message and quail's turn answering
+ * it: the message stands alone, after a divider with its time (`divider`, when it was said) when it starts a later
+ * exchange; the turn is every row after it up to the next message, its thoughts, steps, approvals and notices
+ * included, which the page sets on one tint.
+ */
+export type TranscriptPart =
+  | { kind: 'message'; row: UserRow; divider?: number }
+  | {
+      kind: 'turn';
+      /**
+       * The turn's key: the message it answers (`turn:start` for rows before the first message). A turn's first row
+       * can change while it runs (a held aside folds into its run once the turn ends), and a key taken from it would
+       * draw every row of the turn afresh then, closing what the owner had opened.
+       */
+      id: string;
+      rows: TranscriptRow[];
+    };
+
 /** What the rows are worked out from. */
 export interface RowsInput {
   blocks: Block[];
@@ -278,6 +297,27 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     input,
   };
   return rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
+}
+
+/**
+ * The rows grouped into the owner's messages and quail's turns, in order (see TranscriptPart). Two messages with
+ * nothing between them have no turn between them; a message with no time, from a save that kept none, has no
+ * divider, since none is made up.
+ */
+export function transcriptParts(rows: readonly TranscriptRow[]): TranscriptPart[] {
+  const parts: TranscriptPart[] = [];
+  let messages = 0;
+  for (const row of rows) {
+    if (row.kind === 'user') {
+      const at = messages++ > 0 ? row.block.at : undefined;
+      parts.push(at === undefined ? { kind: 'message', row } : { kind: 'message', row, divider: at });
+      continue;
+    }
+    const last = parts.at(-1);
+    if (last?.kind === 'turn') last.rows.push(row);
+    else parts.push({ kind: 'turn', id: `turn:${last?.row.id ?? 'start'}`, rows: [row] });
+  }
+  return parts;
 }
 
 /** The sources each answer's citations link to, read from the unfolded blocks, where a turn's searches still sit. */

@@ -33,10 +33,13 @@ import {
   type ToolCallRow,
   type ToolPiece,
   type ToolsRow,
+  type TranscriptPart,
   type TranscriptRow,
+  transcriptParts,
   transcriptRows,
   type UserRow,
 } from '../rows';
+import { messageTime } from '../time';
 import type { ReadToolImage } from '../toolimages';
 import {
   type Metric,
@@ -91,8 +94,9 @@ interface Drawing {
 }
 
 /**
- * The conversation's transcript: the rows transcriptRows works out, each drawn as its element. Nothing about which
- * rows there are, or in what order, is decided here.
+ * The conversation's transcript: the rows transcriptRows works out, grouped into the owner's messages and quail's
+ * turns by transcriptParts, each drawn as its element. Nothing about which rows there are, in what order or in which
+ * turn, is decided here.
  */
 export function Transcript({
   blocks,
@@ -166,7 +170,7 @@ export function Transcript({
   };
   return (
     <ol className="transcript" ref={list}>
-      <Rows rows={rows} drawing={drawing} />
+      <Parts parts={transcriptParts(rows)} drawing={drawing} />
     </ol>
   );
 }
@@ -197,6 +201,53 @@ export function useArrivals(ref: RefObject<HTMLElement | null>, text: string, wa
   const drawn = watching === undefined ? undefined : ref.current?.textContent?.length;
   last.current = nextCuts(last.current, { watch: watching, text, drawn, fresh }, Date.now());
   return last.current.cuts;
+}
+
+/**
+ * The transcript's own list items: each of the owner's messages, after its exchange's divider, and each of quail's
+ * turns as one item holding its rows, which the stylesheet sets on a tint. Each is keyed by its message, so a part
+ * that arrives later remounts none before it.
+ */
+function Parts({ parts, drawing }: { parts: readonly TranscriptPart[]; drawing: Drawing }): ReactNode {
+  return parts.map((part) =>
+    part.kind === 'turn' ? (
+      <li key={part.id} className="turn-band">
+        <ol className="turn-rows">
+          <Rows rows={part.rows} drawing={drawing} />
+        </ol>
+      </li>
+    ) : (
+      <Fragment key={part.row.id}>
+        {part.divider !== undefined && <ExchangeDivider at={part.divider} message={part.row.id} drawing={drawing} />}
+        <RowItem row={part.row} drawing={drawing} />
+      </Fragment>
+    ),
+  );
+}
+
+/**
+ * The divider's classes: it rises with its message when the message arrived live, so the two move as one, and
+ * otherwise just appears (see ARRIVES).
+ */
+export function dividerClass(message: string, arrived: Arrivals['arrived']): string {
+  return arrived.has(message) ? 'exchange-divider rise-message' : 'exchange-divider';
+}
+
+/**
+ * The line before a later exchange: when its message was said, centred between two hairlines, as the message's own
+ * time is written. A screen reader skips it: the message's row says the same time right after the message, and a
+ * list item that only repeated it would be one more stop with nothing new.
+ */
+function ExchangeDivider({ at, message, drawing }: { at: number; message: string; drawing: Drawing }): ReactNode {
+  const time = messageTime(at, drawing.row.now ?? Date.now(), drawing.row.locale);
+  if (!time) return null;
+  return (
+    <li className={dividerClass(message, drawing.arrived)} aria-hidden="true">
+      <time dateTime={time.iso} title={time.full}>
+        {time.text}
+      </time>
+    </li>
+  );
 }
 
 /** The list items for some rows, each keyed by its row so a row that arrives later remounts none before it. */
