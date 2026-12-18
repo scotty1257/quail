@@ -134,6 +134,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- `/copy` keeps a four-backtick block that shows a code fence in one piece, instead of cutting it at the inner fence.
+- A mistyped or missing flag on the command line prints one sentence naming the flag and pointing to `quail --help`, and exits with status 2, not a stack trace.
+- `/model` with a name nothing offers (a typo such as `/model orinth`) leaves the model alone and lists what is available, instead of reporting a switch that fails on the next message; `/model save` no longer writes the typo into config.toml.
+- quail web: a task-list checkbox sits on the same line as its text.
+- quail web: searching Memory for something not there says nothing matched, instead of "Nothing remembered yet".
 - quail web and the desktop app: "This conversation was reopened from its last save" is drawn in the accent colour with a dot, not as a warning with ▲, since nothing went wrong.
 - Hosted models (OpenRouter and other providers off this machine) are no longer stopped with "The model hit the 8192-token limit while thinking again". The `watchdog.maxTokens` decode cap now applies to local models only; a hosted model thinks as long as its provider allows. If the provider itself cuts the reply short while it is still thinking, the notice says it hit its output limit.
 - quail web and the desktop app: a folded thought's "Thought for 5 s" sits level with its chevron, as tool rows do, instead of a few pixels below it.
