@@ -147,8 +147,11 @@ function copyAttributes(from: Element, to: Element): void {
  * four ancestors below body, each its tag and first class (`form > div.row > button`), at most 120 characters.
  */
 export function describeElement(el: Element): { tag: string; text: string; path: string } {
-  return { tag: el.localName.slice(0, TAG_CAP), text: textOf(el).slice(0, TEXT_CAP), path: pathOf(el) };
+  return { tag: el.localName.slice(0, TAG_CAP), text: textOf(el).slice(0, TEXT_CAP).trim(), path: pathOf(el) };
 }
+
+/** Elements whose text is not words on the page: code, styles, fallbacks and the head. */
+const UNSEEN_TEXT = new Set(['script', 'style', 'noscript', 'template', 'head']);
 
 function textOf(el: Element): string {
   for (const name of ['aria-label', 'alt', 'placeholder']) {
@@ -157,7 +160,29 @@ function textOf(el: Element): string {
   }
   const value = (el as Partial<HTMLInputElement>).value;
   if (typeof value === 'string' && value.trim() !== '') return value.trim();
-  return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  // A click on the page's edges lands on html (or head): what the owner saw there is the body's words.
+  const from = el.localName === 'html' || el.localName === 'head' ? (el.ownerDocument?.body ?? el) : el;
+  return visibleText(from);
+}
+
+/**
+ * The words under `root`, spaces collapsed, leaving out UNSEEN_TEXT; it stops once it has TEXT_CAP characters, so a
+ * click on a huge page reads no more than it reports. A walk of its own rather than a TreeWalker, so it can skip a
+ * whole subtree and the tests' DOM can run it.
+ */
+function visibleText(root: Node): string {
+  let text = '';
+  const walk = (node: Node): boolean => {
+    if (node.nodeType === 3) {
+      text = `${text}${node.nodeValue ?? ''}`.replace(/\s+/g, ' ');
+      return text.trim().length >= TEXT_CAP;
+    }
+    if (node.nodeType !== 1 || UNSEEN_TEXT.has((node as Element).localName)) return false;
+    for (const child of Array.from(node.childNodes)) if (walk(child)) return true;
+    return false;
+  };
+  walk(root);
+  return text.trim();
 }
 
 function pathOf(el: Element): string {

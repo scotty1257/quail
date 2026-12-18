@@ -5956,6 +5956,11 @@ button.talk-speaking:focus-visible {
   background-color: var(--color-background-muted);
 }
 
+/* The dialog takes focus only so Escape starts inside it; it is not a control, so it draws no ring. */
+.mockup-compare:focus {
+  outline: none;
+}
+
 .mockup-compare-bar {
   display: flex;
   flex: none;

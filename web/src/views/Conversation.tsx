@@ -298,7 +298,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           />
         )}
       </ChatCorner>
-      <div className="conversation" ref={fadeUnderTopBar}>
+      <div className="conversation" ref={fadeUnderTopBar} inert={comparing !== undefined}>
         <ChatLayout
           scrollButton={<ChatLayoutScrollButton isVisible={follow.behind} onClick={follow.jump} />}
           composer={

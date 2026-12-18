@@ -309,6 +309,20 @@ describe('Mockups', () => {
     expect(m.store.picks).toEqual({ 'login form': 'B' });
   });
 
+  it('two points before a turn tell only the last, in the place of the first', () => {
+    const m = new Mockups();
+    m.show({ name: 'login form', html: '<button>Sign in</button>', now: 1 });
+    m.ownerPointed({ set: 'login form', letter: 'A', tag: 'button', text: 'Sign in', path: 'form > button' });
+    m.ownerPicked('login form', 'A');
+    m.ownerPointed({ set: 'login form', letter: 'A', tag: 'form', text: '', path: 'form' });
+    expect(m.takeOwnerNews()).toEqual([
+      'In login form A the user pointed at: form at "form", as the mockup page reports it',
+      'The user picked login form A',
+    ]);
+    m.ownerPointed({ set: 'login form', letter: 'A', tag: 'button', text: 'Sign in', path: 'form > button' });
+    expect(m.takeOwnerNews()).toHaveLength(1);
+  });
+
   it('saved is undefined until used, the store after, and null once a damaged save is dropped', () => {
     const m = new Mockups();
     expect(m.saved).toBeUndefined();

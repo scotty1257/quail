@@ -140,3 +140,25 @@ export function acceptFromFrame(
   if (message?.type === 'pointed' && !pointing) return undefined;
   return message;
 }
+
+/**
+ * Reads one frame's messages for the pane, with the Point gate inside it: a point is taken only while Point is on, and
+ * taking one closes the gate at once, before the page draws again, so a mockup script that posts points in a loop
+ * gets one through per press of Point, not one per message. `setPointing` follows the owner's switch.
+ */
+export function frameReader(frame: () => Window | null): {
+  setPointing(on: boolean): void;
+  read(e: { data: unknown; source: unknown }): FromShell | undefined;
+} {
+  let pointing = false;
+  return {
+    setPointing(on) {
+      pointing = on;
+    },
+    read(e) {
+      const message = acceptFromFrame(e, frame(), pointing);
+      if (message?.type === 'pointed') pointing = false;
+      return message;
+    },
+  };
+}

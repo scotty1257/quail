@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { MockupSummary } from '../src/mockup/limits';
-import { compareLayout, MIN_COMPARE_SCALE, paneScale, scaleLabel, shownVersion } from '../web/src/mockup/layout';
+import {
+  closesCompare,
+  compareLayout,
+  focusBack,
+  MIN_COMPARE_SCALE,
+  paneScale,
+  scaleLabel,
+  shownVersion,
+} from '../web/src/mockup/layout';
 
 describe('the Mockups pane layout', () => {
   it('paneScale: 1280 in 480 → 0.375, 390 in 480 → 1', () => {
@@ -78,5 +86,32 @@ describe('the version the pane shows', () => {
     expect(shown({ set: 'gone', letter: 'A' })).toBe('login form B');
     expect(shown(null, { sets: [], open: null })).toBeUndefined();
     expect(shownVersion(undefined, null)).toBeUndefined();
+  });
+});
+
+describe('Compare keys and focus', () => {
+  const key = (k: string, more: { defaultPrevented?: boolean; isComposing?: boolean } = {}) => ({
+    key: k,
+    defaultPrevented: false,
+    isComposing: false,
+    ...more,
+  });
+
+  it('closesCompare: Escape closes, unless something nearer claimed it or an input method is composing', () => {
+    expect(closesCompare(key('Escape'))).toBe(true);
+    expect(closesCompare(key('Enter'))).toBe(false);
+    expect(closesCompare(key('Escape', { defaultPrevented: true }))).toBe(false);
+    expect(closesCompare(key('Escape', { isComposing: true }))).toBe(false);
+  });
+
+  it('focusBack returns focus to what had it before Compare, if it is still in the page', () => {
+    const calls: string[] = [];
+    const button = { isConnected: true, focus: () => calls.push('focus') };
+    focusBack(button);
+    expect(calls).toEqual(['focus']);
+    focusBack({ ...button, isConnected: false });
+    focusBack(null);
+    focusBack({ isConnected: true });
+    expect(calls).toEqual(['focus']);
   });
 });

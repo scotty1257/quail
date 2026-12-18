@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Letter, MAX_PICTURE_HEIGHT, WIDTHS, type WidthName } from '../../../src/mockup/limits';
 import type { MockupSource } from '../mockup/link';
-import { acceptFromFrame, MOCKUP_FRAME_PATH, type ToShell } from '../mockup/messages';
+import { frameReader, MOCKUP_FRAME_PATH, type ToShell } from '../mockup/messages';
 
 /**
  * How tall a frame is drawn before its shell says how tall the page is, in CSS pixels. As short as can be: the shell
@@ -50,9 +50,13 @@ export function MockupFrame({
   const [loading, setLoading] = useState<Loading>({});
   const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(FIRST_HEIGHT);
-  // Read by the message listener, which is added once per frame.
-  const pointingNow = useRef(pointing);
-  pointingNow.current = pointing;
+  // The listener's reader, one per frame. It holds the Point gate itself and closes it the moment a point arrives, so
+  // a script that posts points in a loop gets one through per press of Point, whatever React has rendered.
+  const reader = useRef<ReturnType<typeof frameReader>>(undefined);
+  reader.current ??= frameReader(() => frame.current?.contentWindow ?? null);
+  useLayoutEffect(() => {
+    reader.current?.setPointing(pointing);
+  }, [pointing]);
   const pointed = useRef(onPointed);
   pointed.current = onPointed;
 
@@ -74,7 +78,7 @@ export function MockupFrame({
   // Before the frame can load: its shell says `ready` once, as soon as its script runs.
   useLayoutEffect(() => {
     const listen = (e: MessageEvent) => {
-      const message = acceptFromFrame(e, frame.current?.contentWindow ?? null, pointingNow.current);
+      const message = reader.current?.read(e);
       if (message?.type === 'ready') setReady(true);
       else if (message?.type === 'shown')
         setHeight(Math.max(1, Math.min(Math.ceil(message.height), MAX_PICTURE_HEIGHT)));

@@ -4,6 +4,7 @@ import { adoptHtml, appendHtml, describeElement, LOADED_EVENTS_SCRIPT, removeUnw
 import {
   acceptFromFrame,
   type FromShell,
+  frameReader,
   MOCKUP_FRAME_PATH,
   readFromShell,
   readToShell,
@@ -107,6 +108,29 @@ describe('readToShell', () => {
       { type: 'ready' },
     ])
       expect(readToShell(m), JSON.stringify(m).slice(0, 80)).toBeUndefined();
+  });
+});
+
+describe('frameReader', () => {
+  const frame = { name: 'frame' } as unknown as Window;
+  const pointed = { data: { type: 'pointed', tag: 'button', text: 'Go', path: 'button' }, source: frame };
+
+  it('takes one point per press of Point: a second in a row is dropped until Point is pressed again', () => {
+    const reader = frameReader(() => frame);
+    expect(reader.read(pointed)).toBeUndefined();
+    reader.setPointing(true);
+    expect(reader.read(pointed)?.type).toBe('pointed');
+    expect(reader.read(pointed)).toBeUndefined();
+    expect(reader.read({ data: { type: 'shown', height: 10 }, source: frame })?.type).toBe('shown');
+    reader.setPointing(true);
+    expect(reader.read(pointed)?.type).toBe('pointed');
+  });
+
+  it('a flood of points from a mockup script while Point is on gives one', () => {
+    const reader = frameReader(() => frame);
+    reader.setPointing(true);
+    const taken = Array.from({ length: 10_000 }, () => reader.read(pointed)).filter(Boolean);
+    expect(taken).toHaveLength(1);
   });
 });
 
@@ -308,6 +332,26 @@ describe('describeElement', () => {
     expect(describeElement(asEl(img))).toEqual({ tag: 'img', text: 'Logo', path: 'div.row > img' });
     expect(describeElement(asEl(input)).text).toBe('Email');
     expect(describeElement(asEl(labelled)).text).toBe('Close');
+  });
+
+  it('reads html and head as body, and leaves out style, script, noscript and template text', () => {
+    const doc = new FakeWindow().document;
+    doc.head.appendChild(h(doc, 'style', {}, 'p{color:red}'));
+    doc.body.appendChild(h(doc, 'script', {}, 'var x = 1;'));
+    doc.body.appendChild(h(doc, 'p', {}, 'Hi'));
+    doc.body.appendChild(h(doc, 'noscript', {}, 'no'));
+    doc.body.appendChild(h(doc, 'template', {}, 'later'));
+    expect(describeElement(asEl(doc.documentElement))).toEqual({ tag: 'html', text: 'Hi', path: '' });
+    expect(describeElement(asEl(doc.head)).text).toBe('Hi');
+    expect(describeElement(asEl(doc.body)).text).toBe('Hi');
+  });
+
+  it('stops collecting text once it has 60 characters', () => {
+    const doc = new FakeWindow().document;
+    const many = Array.from({ length: 500 }, () => h(doc, 'span', {}, 'word '));
+    const div = h(doc, 'div', {}, ...many);
+    doc.body.appendChild(div);
+    expect(describeElement(asEl(div)).text).toBe('word '.repeat(12).trim());
   });
 
   it('names at most four ancestors, and none above body', () => {

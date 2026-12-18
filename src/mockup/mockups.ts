@@ -38,6 +38,8 @@ export class Mockups {
   /** A restore dropped a damaged save: the next save clears it. */
   private dropped = false;
   private news: string[] = [];
+  /** Where in `news` the pending point's line is, so a later point replaces it rather than adding another. */
+  private pointedAt?: number;
   private notices: string[] = [];
 
   get store(): MockupStore {
@@ -126,7 +128,10 @@ export class Mockups {
     if (!at) return;
     const what = [at.tag, at.text ? JSON.stringify(at.text) : '', at.path ? `at ${JSON.stringify(at.path)}` : ''];
     const said = what.filter(Boolean).join(' ') || 'an element';
-    this.news.push(`In ${at.set} ${at.letter} the user pointed at: ${said}, as the mockup page reports it`);
+    const line = `In ${at.set} ${at.letter} the user pointed at: ${said}, as the mockup page reports it`;
+    // Only the latest point matters to the model, and one line per turn bounds what a page posting points can add.
+    if (this.pointedAt === undefined) this.pointedAt = this.news.push(line) - 1;
+    else this.news[this.pointedAt] = line;
   }
 
   /** The owner kept a version as a file; `shownPath` is how the path is shown (relative to the session folder). */
@@ -138,6 +143,7 @@ export class Mockups {
   takeOwnerNews(): string[] {
     const out = this.news;
     this.news = [];
+    this.pointedAt = undefined;
     return out;
   }
 

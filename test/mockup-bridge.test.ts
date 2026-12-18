@@ -191,6 +191,26 @@ describe('the mockups bridge', () => {
     expect(lastUser(fake.requests.at(-1))).not.toContain('The user picked');
   });
 
+  it("a client following one session can't pick, point or open in another", async () => {
+    const { me, pane, sessionId } = await withLoginForm();
+    const other = (await me.result('session.open', { cwd: project, mode: 'chat' })).sessionId as string;
+    const elsewhere = new FakeMockupPane(hub);
+    await elsewhere.attach(other);
+    const before = pane.changes().length;
+
+    const at = { sessionId, set: 'login form', letter: 'A' };
+    const tries = [
+      await elsewhere.call('mockup.pick', at),
+      await elsewhere.call('mockup.open', at),
+      await elsewhere.call('mockup.point', { ...at, tag: 'button', text: 'A', path: 'button' }),
+    ];
+    for (const reply of tries) expect(reply.ok === false && reply.error.code).toBe('notFound');
+    expect(pane.changes()).toHaveLength(before);
+
+    await turn(me, sessionId, 'go on');
+    expect(lastUser(fake.requests.at(-1))).not.toMatch(/The user (picked|pointed)/);
+  });
+
   it('mockup.point with an unknown letter is invalid and changes nothing', async () => {
     const { me, pane, sessionId } = await withLoginForm();
     const before = pane.changes().length;

@@ -4,7 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { WIDTHS } from '../../../src/mockup/limits';
 import { Xmark } from '../icons';
-import { compareLayout } from '../mockup/layout';
+import { closesCompare, compareLayout, focusBack } from '../mockup/layout';
 import type { MockupSource } from '../mockup/link';
 import { MockupFrame } from './MockupFrame';
 import { useMockups, useWidth } from './Mockups';
@@ -25,7 +25,7 @@ export function MockupCompare({
 }): ReactNode {
   const summary = useMockups(source);
   const [measure, available] = useWidth();
-  const close = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const set = summary?.sets.find((s) => s.name === name);
   const gone = summary !== undefined && (!set || set.versions.length < 2);
 
@@ -33,17 +33,23 @@ export function MockupCompare({
     if (gone) onClose();
   }, [gone, onClose]);
 
+  // Read on the way up, after anything nearer the key has had the chance to claim it (closesCompare).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (!closesCompare(e)) return;
+      e.preventDefault();
+      onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // Focus moves into the overlay, so Escape and Tab start from it.
+  // Focus moves to the dialog itself, so a waiting approval card sees Escape pressed inside a dialog and leaves it
+  // to Compare (escapeIsTaken in approval.ts); on close it goes back to the Compare button that opened it.
   useEffect(() => {
-    close.current?.querySelector('button')?.focus();
+    const opener = document.activeElement as HTMLElement | null;
+    root.current?.focus();
+    return () => focusBack(opener);
   }, []);
 
   const widths = set?.versions.map((v) => WIDTHS[v.width]) ?? [];
@@ -51,19 +57,17 @@ export function MockupCompare({
   const rows = set ? chunk(set.versions, perRow) : [];
 
   return (
-    <div className="mockup-compare" role="dialog" aria-label={`Compare ${name}`}>
+    <div className="mockup-compare" role="dialog" aria-label={`Compare ${name}`} tabIndex={-1} ref={root}>
       <div className="mockup-compare-bar">
         <h2 className="mockup-compare-title">{name}</h2>
-        <div ref={close}>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label="Close Compare"
-            tooltip="Close (Esc)"
-            icon={<Icon icon={Xmark} />}
-            onClick={onClose}
-          />
-        </div>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label="Close Compare"
+          tooltip="Close (Esc)"
+          icon={<Icon icon={Xmark} />}
+          onClick={onClose}
+        />
       </div>
       <div className="mockup-compare-body" ref={measure}>
         {rows.map((row) => (
