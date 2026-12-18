@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
+import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
@@ -226,6 +227,8 @@ export type MethodResults = {
   'projects.remove': { removed: true };
   /** The mesh's id and size; its bytes follow as one binary message. */
   'viewer.mesh': { meshId: string; bytes: number };
+  /** The picture's fingerprint, size and kind (sniffed from its bytes); its bytes follow as one binary message. */
+  'image.read': { imageId: string; bytes: number; mime: (typeof SHOWN_IMAGE_MIMES)[number] };
   'viewer.snapshot': { accepted: true };
   'viewer.camera': Empty;
   'viewer.clip': Empty;

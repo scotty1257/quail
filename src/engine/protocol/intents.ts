@@ -121,6 +121,12 @@ export const methodSchemas = {
   'session.live': z.strictObject({}),
   /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */
   'prompt.answer': z.strictObject({ sessionId, promptId: z.string().min(1), value: z.string().nullable() }),
+  /**
+   * Hub (1.11): the bytes of a picture a tool saved for the owner (a tool result's `shownImages`), by its absolute
+   * path. The hub serves only a png, jpeg, webp or gif file below the conversation's `.quail/images`, and answers with
+   * a reply and then one binary message to that client alone, as viewer.mesh does.
+   */
+  'image.read': z.strictObject({ sessionId, path: absolutePath.max(4096) }),
   ...dataMethodSchemas(),
   ...viewerMethodSchemas(),
   ...voiceMethodSchemas(),

@@ -1,8 +1,12 @@
-import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
+import { realTarget, within } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
+import type { ShownImage } from '../tools/registry';
+import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { type DataContext, isDataRequest, serveData } from './data';
 import { type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
@@ -315,6 +319,7 @@ export class SessionHub {
       );
     }
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
+    if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
     // Only the desktop app's own window may attach, with an @mention, what lies outside the folders quail may use.
     await conversation.host.handle(this.renamed(client, frame), client.operator ? {} : { mentionRoots: this.roots });
     if (frame.method === 'session.close') this.dropClosed(sessionId);
@@ -338,6 +343,47 @@ export class SessionHub {
     } catch {
       // As with send: a client that can't take it has gone, and its socket's close detaches it.
     }
+  }
+
+  /**
+   * Answers image.read for a client that follows the conversation, as sendMesh does: the reply, then the picture as
+   * one binary message to that client alone. Only a picture below the conversation's own `.quail/images` is served
+   * (readToolImage), so a page can't use this to read any other file the engine can.
+   */
+  private sendImage(client: Client, host: SessionHost, frame: Extract<RequestFrame, { method: 'image.read' }>): void {
+    const { requestId } = frame;
+    const image = this.imageFor(client, host, frame.params.path);
+    if (!image.ok) {
+      reply(client, requestId, image.error.code, image.error.message);
+      return;
+    }
+    const result: MethodResult<'image.read'> = {
+      imageId: createHash('sha256').update(image.bytes).digest('hex').slice(0, 32),
+      bytes: image.bytes.byteLength,
+      mime: image.mime,
+    };
+    send(client, { kind: 'reply', requestId, ok: true, result });
+    try {
+      client.out.sendBinary?.(image.bytes);
+    } catch {
+      // As with send: a client that can't take it has gone, and its socket's close detaches it.
+    }
+  }
+
+  /** The picture at `path` for this client, or why it can't have it: it takes no binary, or the picture is too big. */
+  private imageFor(client: Client, host: SessionHost, path: string): ImageRead {
+    const maxBytes = client.out.sendBinary ? client.out.maxBinaryBytes : undefined;
+    if (maxBytes === undefined)
+      return refuseImage(
+        'unavailable',
+        "This client can't take pictures. Open the conversation in the Quail app or quail web.",
+      );
+    const cwd = host.info()?.cwd;
+    if (cwd === undefined) return refuseImage('notFound', 'No conversation is open.');
+    const image = readToolImage(cwd, path);
+    if (image.ok && image.bytes.byteLength > maxBytes)
+      return refuseImage('tooLarge', 'That picture is too big to send over this connection.');
+    return image;
   }
 
   /** What a data method may see: only the conversations this client follows, and whether any one is running. */
@@ -690,6 +736,70 @@ type Reopened = { conversation: Conversation } | { refusal: Refusal };
 const NO_SUCH_CONVERSATION: Reopened = {
   refusal: { code: 'notFound', message: 'No conversation has that session id. Check the link.' },
 };
+
+const IMAGE_NOT_FOUND = 'Image not found';
+const NOT_ITS_IMAGE = 'That file is not one of this conversation’s images.';
+const NOT_AN_IMAGE = 'That file is not a png, jpeg, webp or gif image.';
+const IMAGE_TOO_BIG = 'That picture is over 20 MB, the most quail serves.';
+
+type ImageRead = { ok: true; bytes: Buffer; mime: ShownImage['mime'] } | { ok: false; error: Refusal };
+
+const refuseImage = (code: ErrorCode, message: string): ImageRead => ({ ok: false, error: { code, message } });
+
+/**
+ * A picture a tool saved for the owner, read for image.read: the file at `path`, only when it is a regular file below
+ * `<cwd>/.quail/images` once symlinks are followed, at most MAX_TOOL_IMAGE_BYTES, and a png, jpeg, webp or gif by
+ * its bytes (never its name). Fails closed: a folder or path that can't be resolved, an images folder that is a
+ * symlink out of the conversation's folder, and a file that is a symlink out of the images folder are refusals. A
+ * missing file (or images folder) is `Image not found`, which a page shows in the picture's place.
+ */
+function readToolImage(cwd: string, path: string): ImageRead {
+  const root = imageRoot(cwd);
+  if (typeof root !== 'string') return { ok: false, error: root };
+  if (!isAbsolute(path)) return refuseImage('invalid', NOT_ITS_IMAGE);
+  const target = realTarget(resolve(path));
+  if (target === undefined || !within(root, target)) return refuseImage('untrusted', NOT_ITS_IMAGE);
+  let fd: number;
+  try {
+    // O_NOFOLLOW: a symlink put in the file's place since realTarget looked is refused, not followed. O_NONBLOCK: a
+    // FIFO opens at once (and is then refused as not a file) instead of hanging the hub.
+    fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (e) {
+    return errnoOf(e) === 'ENOENT' ? refuseImage('notFound', IMAGE_NOT_FOUND) : refuseImage('untrusted', NOT_ITS_IMAGE);
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) return refuseImage('invalid', NOT_AN_IMAGE);
+    if (info.size > MAX_TOOL_IMAGE_BYTES) return refuseImage('tooLarge', IMAGE_TOO_BIG);
+    const bytes = readFileSync(fd);
+    // Checked again: the file may have grown since fstat.
+    if (bytes.byteLength > MAX_TOOL_IMAGE_BYTES) return refuseImage('tooLarge', IMAGE_TOO_BIG);
+    const mime = imageMime(bytes);
+    return mime ? { ok: true, bytes, mime } : refuseImage('invalid', NOT_AN_IMAGE);
+  } catch {
+    return refuseImage('untrusted', NOT_ITS_IMAGE);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The real path of `<cwd>/.quail/images`, when it is a folder that really is inside the conversation's folder, or why
+ * no picture can be served from it.
+ */
+function imageRoot(cwd: string): string | Refusal {
+  try {
+    const folder = realpathSync.native(cwd);
+    const root = realpathSync.native(join(folder, TOOL_IMAGE_DIR));
+    if (within(folder, root) && statSync(root).isDirectory()) return root;
+    return { code: 'untrusted', message: NOT_ITS_IMAGE };
+  } catch (e) {
+    if (errnoOf(e) === 'ENOENT') return { code: 'notFound', message: IMAGE_NOT_FOUND };
+    return { code: 'untrusted', message: NOT_ITS_IMAGE };
+  }
+}
+
+const errnoOf = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
 function resolvedRoot(root: string): string | undefined {
   try {

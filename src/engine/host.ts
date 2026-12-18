@@ -328,6 +328,7 @@ export class SessionHost {
       frame.method === 'session.live' ||
       frame.method === 'session.attach' ||
       frame.method === 'viewer.mesh' ||
+      frame.method === 'image.read' ||
       isDataRequest(frame) ||
       isVoiceRequest(frame)
     ) {

@@ -181,7 +181,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(57);
+    expect(Object.keys(methodSchemas)).toHaveLength(58);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -192,6 +192,7 @@ describe('request params are checked against their method', () => {
         'sessions.pin',
         'config.set',
         'files.complete',
+        'image.read',
         'viewer.mesh',
         'viewer.snapshot',
         'voice.transcribe.start',
