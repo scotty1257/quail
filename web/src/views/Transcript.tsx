@@ -828,7 +828,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
   );
   if (call.more === undefined) {
     return (
-      <div className={className} data-kind="tool">
+      <div className={className} data-kind="tool" data-tool={call.name}>
         <div className="tool-row" title={call.name}>
           {cells}
           <span className="chevron-slot" aria-hidden="true" />
@@ -837,7 +837,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
     );
   }
   return (
-    <div className={className} data-kind="tool">
+    <div className={className} data-kind="tool" data-tool={call.name}>
       <Collapsible
         chevronPosition="end"
         defaultIsOpen={false}

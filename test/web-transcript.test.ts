@@ -460,7 +460,7 @@ describe('tool rows, plan steps and thinking', () => {
     const out = render([FIXTURES.tool]);
     // The mark leads, so the row starts where the messages do; the slot at the end lines its time up with a row that opens.
     expect(out).toMatch(
-      /<div class="tool tool-done" data-kind="tool"><div class="tool-row" title="read_file"><span class="mark-slot">/,
+      /<div class="tool tool-done" data-kind="tool" data-tool="read_file"><div class="tool-row" title="read_file"><span class="mark-slot">/,
     );
     expect(out).not.toContain('astryx-collapsible');
     expect(out).toMatch(/<span class="chevron-slot" aria-hidden="true"><\/span><\/div><\/div>/);
@@ -480,12 +480,12 @@ describe('tool rows, plan steps and thinking', () => {
     const mark = (glyph: string, word: string) =>
       `<span class="mark-slot"><span aria-hidden="true">${glyph}</span><span class="sr-only">${word}</span></span>`;
     const failed = render([tool({ state: 'error', summary: 'no such file' })]);
-    expect(failed).toMatch(/<div class="tool tool-error" data-kind="tool">/);
+    expect(failed).toMatch(/<div class="tool tool-error" data-kind="tool" data-tool="read_file">/);
     expect(failed).toContain(mark('✗', 'Failed'));
     expect(failed).not.toContain('astryx-status-dot');
     // A warning: the edit was made, but a check after it failed.
     const warned = render([tool({ name: 'edit_file', state: 'warning', summary: 'done · 1 error' })]);
-    expect(warned).toMatch(/<div class="tool tool-warning" data-kind="tool">/);
+    expect(warned).toMatch(/<div class="tool tool-warning" data-kind="tool" data-tool="edit_file">/);
     expect(warned).toContain(mark('▲', 'Check failed'));
     expect(warned).toContain('<span class="tool-cell tool-detail">done · 1 error</span>');
     expect(warned).not.toContain('astryx-status-dot');
@@ -540,7 +540,9 @@ describe('tool rows, plan steps and thinking', () => {
   it('opens a row with the last output, a chevron and the full call', () => {
     const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
     const out = renderWith([FIXTURES.tool], output);
-    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="astryx-collapsible/);
+    expect(out).toMatch(
+      /<div class="tool tool-done" data-kind="tool" data-tool="read_file"><div class="astryx-collapsible/,
+    );
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('chevron-slot');
     // The chevron is at the row's end, so its mark sits on the chat edge as a plain row's does.

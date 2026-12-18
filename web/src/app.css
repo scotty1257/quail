@@ -3195,8 +3195,9 @@ button.row-title:disabled {
 
 /* Tool calls: a group is one column of rows. Every row has the status on the chat edge, a plain verb for what the
    call did, the label it acted on, what it reported, the time, then a chevron-wide slot (the chevron, in a row that
-   opens); the label and detail give way first and end in an ellipsis. What it reported sits right after the label, so
-   a result reads beside its call; only the time is pushed to the far edge, where the times of a group line up. */
+   opens); the label and detail give way first and end in an ellipsis, except a command's, which wraps over the lines
+   it needs. What it reported sits right after the label, so a result reads beside its call; only the time is pushed to
+   the far edge, where the times of a group line up. */
 .tools {
   display: flex;
   flex-direction: column;
@@ -3257,6 +3258,18 @@ button.row-title:disabled {
   background-color: var(--color-background-muted);
   color: var(--color-text-primary);
   font-family: var(--font-family-code);
+}
+
+/*
+ * A command is the one label too important to cut: it wraps over the lines it needs instead of ending in an
+ * ellipsis, and `anywhere` breaks a single long token (a path, a piped command) rather than widening the row past
+ * the pane. The row stretches with it; the time stays at the far edge of its last line. Scoped by the row's
+ * data-tool, as the trouble marks are, since the row's class carries its state, not its tool.
+ */
+.tool[data-tool="run_command"] .tool-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
 }
 
 .tool-detail {
