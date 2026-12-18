@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -49,5 +49,22 @@ describe('saveToolImage', () => {
     expect(big.length).toBe(MAX_TOOL_IMAGE_BYTES + 1);
     expect(() => saveToolImage(cwd, big)).toThrow(/20 MB/);
     expect(existsSync(join(cwd, '.quail'))).toBe(false);
+  });
+
+  it('refuses a symlinked images folder and writes nothing outside', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-img-'));
+    const outside = mkdtempSync(join(tmpdir(), 'quail-out-'));
+    mkdirSync(join(cwd, '.quail'));
+    symlinkSync(outside, join(cwd, '.quail', 'images'));
+    expect(() => saveToolImage(cwd, PNG)).toThrow(/symlink/);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('refuses a symlinked .quail folder and writes nothing outside', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-img-'));
+    const outside = mkdtempSync(join(tmpdir(), 'quail-out-'));
+    symlinkSync(outside, join(cwd, '.quail'));
+    expect(() => saveToolImage(cwd, PNG)).toThrow(/symlink/);
+    expect(readdirSync(outside)).toEqual([]);
   });
 });

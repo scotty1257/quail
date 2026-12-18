@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ShownImage } from './registry';
 
@@ -33,19 +33,48 @@ export function imageMime(data: Buffer): ShownImage['mime'] | undefined {
 const localDate = (d: Date) =>
   [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 
+const SYMLINK_REFUSAL = (name: string) =>
+  `${name} is a symlink, so quail won't save a picture through it. Remove it or make it a plain folder.`;
+
+/** True when `path` is a symlink; false when it is anything else or does not exist. Other errors fail closed. */
+function isSymlink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+/**
+ * The folder pictures go in, made if needed. Fails closed like the hub's imageRoot (which serves from the same
+ * place): a symlinked `.quail` or `.quail/images` would let a cloned repo send pictures outside the project, and the
+ * page would then refuse to show them. The real path must be exactly `<real cwd>/.quail/images`.
+ */
+function ensureImageDir(cwd: string): string {
+  const dir = join(cwd, TOOL_IMAGE_DIR);
+  if (isSymlink(join(cwd, '.quail'))) throw new Error(SYMLINK_REFUSAL('.quail'));
+  if (isSymlink(dir)) throw new Error(SYMLINK_REFUSAL(TOOL_IMAGE_DIR));
+  mkdirSync(dir, { recursive: true });
+  if (realpathSync.native(dir) !== join(realpathSync.native(cwd), TOOL_IMAGE_DIR))
+    throw new Error(
+      `${TOOL_IMAGE_DIR} does not lead to a folder inside the project, so quail won't save pictures there.`,
+    );
+  return dir;
+}
+
 /**
  * Saves a picture a tool made under `<cwd>/.quail/images/` as `YYYY-MM-DD-<8 hex>.<ext>` and says where, for the
  * result's `shownImages`. Throws an Error whose text is for the user when the bytes are not a png, jpeg, webp or gif
- * or are over MAX_TOOL_IMAGE_BYTES; nothing is written then.
+ * or are over MAX_TOOL_IMAGE_BYTES, or when `.quail` or `.quail/images` is a symlink; nothing is written then.
  */
 export function saveToolImage(cwd: string, data: Buffer): ShownImage {
   if (data.length > MAX_TOOL_IMAGE_BYTES)
     throw new Error(`The image is ${(data.length / 1024 / 1024).toFixed(1)} MB; the most quail keeps is 20 MB.`);
   const mime = imageMime(data);
   if (!mime) throw new Error('The data is not a png, jpeg, webp or gif image.');
-  const dir = join(cwd, TOOL_IMAGE_DIR);
-  mkdirSync(dir, { recursive: true });
+  const dir = ensureImageDir(cwd);
   const path = join(dir, `${localDate(new Date())}-${randomBytes(4).toString('hex')}.${EXTENSION[mime]}`);
-  writeFileSync(path, data);
+  writeFileSync(path, data, { flag: 'wx' });
   return { path, mime };
 }
