@@ -1538,13 +1538,7 @@ describe('the type: the chat face, tooltips and secondary text', () => {
 
   it('keeps secondary text at 11px, and the activity line at 12px', () => {
     const size = (selector: string) => lengthPx(declared(selector, 'font-size') ?? '');
-    for (const selector of [
-      '.chat-facts',
-      '.shell-recent-label',
-      '.shell-recent-day',
-      '.message-time',
-      '.context-meter',
-    ]) {
+    for (const selector of ['.shell-recent-label', '.shell-recent-day', '.message-time', '.context-meter']) {
       expect(size(selector), selector).toBe(11);
     }
     expect(size('.activity > .astryx-collapsible-trigger')).toBe(12);

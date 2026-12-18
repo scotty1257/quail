@@ -821,39 +821,31 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The top bar's left says which conversation this is: its title at 14px, then its mode and project in smaller muted
- * type, on one line. The heading takes the room the corner's controls leave and gives way inside it, the title cut
- * with … rather than pushing Share along; the facts keep their words unless they would take half the room.
+ * The top bar's left says which conversation this is, as a path: the project's folder in the secondary colour and a
+ * slash, then the title, on one line at 14px. The heading takes the room the corner's controls leave and gives way
+ * inside it: the line is cut with … at its end rather than pushing Share along, so the folder (one short name) stays.
  * A phone's top bar names the conversation already, so there the corner leaves it out.
  */
 .chat-heading {
   display: flex;
   flex: 1;
-  align-items: baseline;
-  gap: var(--spacing-2);
   min-width: 0;
   margin-inline-end: var(--spacing-2);
 }
 
-.chat-title,
-.chat-facts {
+.chat-title {
   min-width: 0;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.chat-title {
-  margin: 0;
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
 }
 
-.chat-facts {
-  flex: none;
-  max-width: 50%;
+.chat-folder {
   color: var(--color-text-secondary);
-  font-size: var(--quail-secondary-size);
+  font-weight: var(--font-weight-normal);
 }
 
 /*

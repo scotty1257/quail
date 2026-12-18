@@ -279,8 +279,10 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       <ChatCorner>
         {!isMobile && (
           <div className="chat-heading">
-            <h1 className="chat-title">{heading.title}</h1>
-            <span className="chat-facts">{heading.facts}</span>
+            <h1 className="chat-title">
+              {heading.folder && <span className="chat-folder">{`${heading.folder} / `}</span>}
+              {heading.title}
+            </h1>
           </div>
         )}
         {offersChanges && (

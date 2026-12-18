@@ -45,30 +45,39 @@ describe("the conversation's heading", () => {
     expect(conversationHeading({ title: '  Trimmed  ', mode: 'chat' }).title).toBe('Trimmed');
   });
 
-  it("is followed by its mode, and by its project's folder in the modes that work in one", () => {
-    expect(conversationHeading({ mode: 'code', cwd: '/Users/me/source/quail' }).facts).toBe('code, quail');
-    expect(conversationHeading({ mode: 'work', cwd: '/Users/me/notes/' }).facts).toBe('work, notes');
+  it("starts from its project's folder, by its last part, in the modes that work in one", () => {
+    expect(conversationHeading({ mode: 'code', cwd: '/Users/me/source/quail' }).folder).toBe('quail');
+    expect(conversationHeading({ mode: 'work', cwd: '/Users/me/notes/' }).folder).toBe('notes');
     // A chat or a question has no project: the folder it runs in says nothing about it.
-    expect(conversationHeading({ mode: 'chat', cwd: '/Users/me/.local/share/quail/projects' }).facts).toBe('chat');
-    expect(conversationHeading({ mode: 'ask', cwd: '/srv' }).facts).toBe('ask');
-    expect(conversationHeading({ mode: 'code' }).facts).toBe('code');
+    expect(conversationHeading({ mode: 'chat', cwd: '/Users/me/.local/share/quail/projects' }).folder).toBeUndefined();
+    expect(conversationHeading({ mode: 'ask', cwd: '/srv' }).folder).toBeUndefined();
+    expect(conversationHeading({ mode: 'code' }).folder).toBeUndefined();
+  });
+
+  it('leaves the mode out: the composer’s mode chip shows it', () => {
+    expect(conversationHeading({ title: 'Fix it', mode: 'code', cwd: '/src/quail' })).toEqual({
+      folder: 'quail',
+      title: 'Fix it',
+    });
+    expect(conversationHeading({ title: 'Fix it', mode: 'chat' })).toEqual({ title: 'Fix it' });
   });
 });
 
 describe("the conversation's top bar", () => {
-  it('names the conversation at its left, before the corner’s controls, with no egg after them', () => {
+  it('names the conversation at its left as a path, the folder then the title, before the corner’s controls', () => {
     const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
     expect(out).toMatch(
-      /^<div class="chat-heading"><h1 class="chat-title">Bench slower since Tuesday<\/h1><span class="chat-facts">code, quail<\/span><\/div>/,
+      /^<div class="chat-heading"><h1 class="chat-title"><span class="chat-folder">quail \/ <\/span>Bench slower since Tuesday<\/h1><\/div>/,
     );
+    expect(out).not.toContain('chat-facts');
     expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('share-button'));
     expect(out).not.toContain('pixel-egg');
   });
 
-  it('calls an untitled conversation what the sidebar does, before its first message too', () => {
-    expect(corner(page(emptyConversation({ mode: 'chat' })))).toContain(
-      '<h1 class="chat-title">Untitled conversation</h1><span class="chat-facts">chat</span>',
-    );
+  it('shows the title alone where there is no folder, and calls an untitled conversation what the sidebar does', () => {
+    const out = corner(page(emptyConversation({ mode: 'chat' })));
+    expect(out).toContain('<div class="chat-heading"><h1 class="chat-title">Untitled conversation</h1></div>');
+    expect(out).not.toContain('chat-folder');
   });
 });
 
