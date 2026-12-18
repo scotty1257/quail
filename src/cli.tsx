@@ -53,5 +53,5 @@ function startupConfig({ sub, values }: CliArgs): Config {
   return config;
 }
 
-// A command line that could not be read is the user's to fix, so one sentence and exit 2; a real crash keeps its stack.
-main().catch((e) => (e instanceof UsageError ? fail(e.message, 2) : fail((e as Error)?.stack ?? String(e))));
+// A command line that could not be read is the user's to fix, so one sentence and exit 1 (exit 2 means an approval was skipped, in headless); a real crash keeps its stack.
+main().catch((e) => (e instanceof UsageError ? fail(e.message) : fail((e as Error)?.stack ?? String(e))));

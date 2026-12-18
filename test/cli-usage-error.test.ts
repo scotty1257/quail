@@ -38,9 +38,9 @@ describe('a command line quail cannot read', () => {
     [['sessions', '--limit', '5'], '--limit'],
     [['--foo'], '--foo'],
     [['ask', 'what', 'does', 'git', 'push', '--force', 'do'], '--force'],
-  ])('%j names the flag in a sentence and exits 2, without a stack trace', (args, flag) => {
+  ])('%j names the flag in a sentence and exits 1, without a stack trace', (args, flag) => {
     const r = quail(...args);
-    expect(r.status).toBe(2);
+    expect(r.status).toBe(1);
     expect(r.stderr).toContain(`Unknown option ${flag}`);
     expect(r.stderr).toContain('quail --help');
     expect(r.stderr).not.toMatch(/\n\s+at /);
@@ -49,7 +49,7 @@ describe('a command line quail cannot read', () => {
 
   it('says a flag with no value needs one', () => {
     const r = quail('-m');
-    expect(r.status).toBe(2);
+    expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/needs a value/);
     expect(r.stderr).not.toMatch(/\n\s+at /);
   });
