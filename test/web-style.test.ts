@@ -1163,6 +1163,21 @@ describe('the surfaces and the one column', () => {
     expect(lengthPx(declared('.chat-corner', 'gap') ?? '')).toBe(14);
   });
 
+  it("cuts the top bar's folder and title each with its own …, the folder at two fifths of the line", () => {
+    // The folder never grows and stops at two fifths, so a long one leaves the title room to show its start.
+    expect(declared('.chat-title', 'display')).toBe('flex');
+    expect(declared('.chat-folder', 'flex')).toBe('none');
+    expect(declared('.chat-folder', 'max-inline-size')).toBe('calc(100% * 2 / 5)');
+    expect(declared('.chat-slash', 'flex')).toBe('none');
+    for (const part of ['.chat-folder', '.chat-name']) {
+      expect(declared(part, 'min-width'), part).toBe('0');
+      expect(declared(part, 'overflow'), part).toBe('hidden');
+      expect(declared(part, 'text-overflow'), part).toBe('ellipsis');
+    }
+    expect(declared('.chat-title', 'white-space')).toBe('nowrap');
+    expect(declared('.chat-name', 'flex')).toBeUndefined();
+  });
+
   it('starts the conversation title as far off the sidebar as a page title', () => {
     const besideSidebar = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
     const page = declared(`${besideSidebar} .page-frame`, 'margin-inline-start') ?? '';

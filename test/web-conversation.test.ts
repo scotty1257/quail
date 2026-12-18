@@ -65,9 +65,10 @@ describe("the conversation's heading", () => {
 
 describe("the conversation's top bar", () => {
   it('names the conversation at its left as a path, the folder then the title, before the corner’s controls', () => {
+    // The slash is drawn only: a screen reader reads the heading as "quail Bench slower since Tuesday".
     const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
     expect(out).toMatch(
-      /^<div class="chat-heading"><h1 class="chat-title"><span class="chat-folder">quail \/ <\/span>Bench slower since Tuesday<\/h1><\/div>/,
+      /^<div class="chat-heading"><h1 class="chat-title"><span class="chat-folder">quail<\/span> <span class="chat-slash" aria-hidden="true">\/<\/span> <span class="chat-name">Bench slower since Tuesday<\/span><\/h1><\/div>/,
     );
     expect(out).not.toContain('chat-facts');
     expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('share-button'));
@@ -76,8 +77,11 @@ describe("the conversation's top bar", () => {
 
   it('shows the title alone where there is no folder, and calls an untitled conversation what the sidebar does', () => {
     const out = corner(page(emptyConversation({ mode: 'chat' })));
-    expect(out).toContain('<div class="chat-heading"><h1 class="chat-title">Untitled conversation</h1></div>');
+    expect(out).toContain(
+      '<div class="chat-heading"><h1 class="chat-title"><span class="chat-name">Untitled conversation</span></h1></div>',
+    );
     expect(out).not.toContain('chat-folder');
+    expect(out).not.toContain('chat-slash');
   });
 });
 

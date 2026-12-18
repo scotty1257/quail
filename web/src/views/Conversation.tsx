@@ -281,8 +281,15 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         {!isMobile && (
           <div className="chat-heading">
             <h1 className="chat-title">
-              {heading.folder && <span className="chat-folder">{`${heading.folder} / `}</span>}
-              {heading.title}
+              {heading.folder && (
+                <>
+                  <span className="chat-folder">{heading.folder}</span>{' '}
+                  <span className="chat-slash" aria-hidden="true">
+                    /
+                  </span>{' '}
+                </>
+              )}
+              <span className="chat-name">{heading.title}</span>
             </h1>
           </div>
         )}
