@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { approvalFor } from '../src/agent/approval';
 import { DEFAULTS } from '../src/config';
 import { toolsFor } from '../src/modes';
 import { imageGenTool } from '../src/tools/imagegen';
@@ -164,13 +165,38 @@ describe('the generate_image definition', () => {
   });
 
   it('always asks about an image path that is a secret file, and otherwise leaves it to the mode', () => {
-    mkdirSync(join(cwd, '.ssh'));
     const t = imageGenTool(DEFAULTS);
     const outside = mkdtempSync(join(tmpdir(), 'quail-imagegen-out-'));
     writeFileSync(join(outside, '.env'), 'K=1');
     expect(t.alwaysAsk?.({ prompt: 'x', image: join(outside, '.env') }, ctx())).toBeTruthy();
     expect(t.alwaysAsk?.({ prompt: 'x', image: 'a.png' }, ctx())).toBeUndefined();
     expect(t.alwaysAsk?.({ prompt: 'x' }, ctx())).toBeUndefined();
+  });
+});
+
+describe('permission rules on the image to edit', () => {
+  const judge = (rules: { deny?: string[]; ask?: string[] }, image: string | undefined, auto = true) =>
+    approvalFor(imageGenTool(DEFAULTS), { prompt: 'x', image }, 'write', {
+      rules: { allow: [], deny: rules.deny ?? [], ask: rules.ask ?? [] },
+      cwd,
+      ctx: ctx(),
+      auto,
+      allowed: new Set(),
+    });
+
+  it('refuses an image a deny rule on read_file covers, so nothing is sent', () => {
+    expect(judge({ deny: ['read_file(.env*)'] }, '.env.local')).toMatchObject({ ask: false, deny: expect.any(String) });
+  });
+
+  it('asks, even in auto mode, for an image an ask rule on read_file covers', () => {
+    expect(judge({ ask: ['read_file(secrets/**)'] }, 'secrets/a.png')).toMatchObject({ ask: true });
+  });
+
+  it('leaves an image no rule covers to the mode', () => {
+    const rules = { deny: ['read_file(.env*)'], ask: ['read_file(secrets/**)'] };
+    expect(judge(rules, 'pics/a.png')).toEqual({ ask: false });
+    expect(judge(rules, undefined)).toEqual({ ask: false });
+    expect(judge(rules, 'pics/a.png', false)).toEqual({ ask: true });
   });
 });
 

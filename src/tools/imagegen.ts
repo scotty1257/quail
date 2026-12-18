@@ -83,6 +83,9 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
     // The image leaves the machine, so it is read as read_file reads a path: under the same rules, and a secret asks.
     traits: traitsFor({ pathIs: 'file', underReadRules: true, sendsOut: true }),
     label: (a) => a.prompt,
+    // Rules match a call's `path`, which this tool lacks: the image to edit is judged as if it were the path, so a deny
+    // or ask rule on read_file covers the file it sends to OpenRouter (see approvalFor).
+    ruleTarget: (a) => a.image,
     alwaysAsk: (a, ctx) => (a.image ? secretPathReason(resolvePath(ctx.cwd, a.image), ctx.cwd) : undefined),
     async run({ prompt, image }, ctx) {
       const model = config.imageModel;
@@ -124,7 +127,7 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
           shownImages: [saved],
         };
       } catch (e) {
-        return fail(e instanceof Error ? e.message : String(e), 'not an image');
+        return fail(e instanceof Error ? e.message : String(e), 'not saved');
       }
     },
   });
