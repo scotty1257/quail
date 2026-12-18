@@ -94,7 +94,7 @@ describe('/model with a name that is a spelling of a listed one', () => {
     vi.useFakeTimers();
     try {
       const { host, s, said } = setup({ ids: [] });
-      (host as { offeredModels: () => Promise<never> }).offeredModels = () => new Promise(() => {});
+      (host as unknown as { offeredModels: () => Promise<never> }).offeredModels = () => new Promise(() => {});
       const run = runCommand(host, '/model openrouter/slow/model');
       await vi.advanceTimersByTimeAsync(MODEL_NAME_CHECK_MS);
       await run;
