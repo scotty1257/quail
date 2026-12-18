@@ -325,6 +325,13 @@ function thinkLevelsFrom(from: Record<string, unknown>): Pick<StatusLine, 'think
   return pick<ThinkLevel[]>('thinkLevels', (v) => Array.isArray(v) && v.every((l) => THINK_LEVELS.includes(l)));
 }
 
+/** A level a reply names, as status.changed's schema takes it: a switch or one of the named levels. */
+const isThink = (v: unknown): boolean => typeof v === 'boolean' || v === 'low' || v === 'medium' || v === 'high';
+
+/**
+ * The status in an open or attach reply, each field kept only when it is well formed. The level and the levels (1.9)
+ * come here as well as in status frames, so the Thinking menu shows from the start and after a reload.
+ */
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(result[key]) ? { [key]: result[key] as T } : {});
   return {
@@ -332,6 +339,8 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
     ...pick<string>('model', (v) => typeof v === 'string'),
     ...pick<boolean>('auto', (v) => typeof v === 'boolean'),
     ...pick<boolean>('planMode', (v) => typeof v === 'boolean'),
+    ...pick<StatusLine['think']>('think', isThink),
+    ...thinkLevelsFrom(result),
     ...pick<string | null>('title', (v) => typeof v === 'string' || v === null),
     ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
     ...pick<string>('cwd', (v) => typeof v === 'string'),

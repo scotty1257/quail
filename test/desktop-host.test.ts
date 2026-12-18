@@ -1075,6 +1075,21 @@ describe('which thinking levels the status line offers', () => {
     expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'small', thinkLevels: ['off', 'high'] });
   });
 
+  it('says the level and the levels in the open reply and the snapshot, before any /model', async () => {
+    const opened = await openSession(projectDir(), { mode: 'chat', model: LLAMA });
+    expect(opened).toMatchObject({ model: LLAMA, think: false, thinkLevels: ['off', 'low', 'medium', 'high'] });
+    const snap = request('session.snapshot', { sessionId: opened.sessionId });
+    await host.handle(snap);
+    expect(replyFor(snap.requestId)).toMatchObject({
+      ok: true,
+      result: { model: LLAMA, think: false, thinkLevels: ['off', 'low', 'medium', 'high'] },
+    });
+    expect(await run(opened.sessionId, '/think high')).toMatchObject({ ok: true });
+    const again = request('session.snapshot', { sessionId: opened.sessionId });
+    await host.handle(again);
+    expect(replyFor(again.requestId)).toMatchObject({ ok: true, result: { think: 'high' } });
+  });
+
   it('sends status again when only the offered levels changed', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     expect(await run(sessionId, `/model ${ROUTER}`)).toMatchObject({ ok: true });

@@ -34,6 +34,12 @@ export type SessionStatus = ContextFigures & {
   title: string | null;
   auto: boolean;
   planMode: boolean;
+  /**
+   * 1.9: the conversation's thinking level and the levels its model takes, in scale order, as status.changed says
+   * them, so a client draws its Thinking menu from the start rather than after the first change.
+   */
+  think?: boolean | 'low' | 'medium' | 'high';
+  thinkLevels?: ('off' | 'low' | 'medium' | 'high')[];
 };
 
 /** The 3D viewer's scene and the mesh it draws, or nulls when no part is open. */

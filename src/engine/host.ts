@@ -460,6 +460,9 @@ export class SessionHost {
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
+      // 1.9: the Thinking menu from the start; changes arrive as status.changed frames.
+      think: session.think,
+      thinkLevels: levelsOf(session),
       // The context meter's window from the start; the count follows with each request (see ContextFigures).
       ...contextFigures(session),
       // The app posts its own notifications; these say when it should (see the app's NotifyPrefs).
@@ -542,6 +545,9 @@ export class SessionHost {
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
+      // 1.9: so a client that attaches late draws the Thinking menu without waiting for a change.
+      think: session.think,
+      thinkLevels: levelsOf(session),
       ...contextFigures(session),
       busy: held(live),
       pendingDecisions: this.broker.pending(session.id),

@@ -1,5 +1,42 @@
 import { describe, expect, it } from 'vitest';
+import type { Connection } from '../web/src/connection';
+import { Conversations } from '../web/src/store';
 import { thinkButtonLabel, thinkItems, thinkLine } from '../web/src/thinkmenu';
+
+describe('the level and levels from the open and attach replies', () => {
+  const replying = (reply: Record<string, unknown>) =>
+    ({ onEvent: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
+  const levels = ['off', 'low', 'medium', 'high'];
+
+  it('reads them from the open reply, so the menu shows before anything changes', async () => {
+    const conversations = new Conversations(
+      replying({ sessionId: 's1', mode: 'chat', model: 'm', think: 'low', thinkLevels: levels }),
+    );
+    const status = conversations.get(await conversations.open({ cwd: '/srv/notes', mode: 'chat' }))?.status;
+    expect(status).toMatchObject({ think: 'low', thinkLevels: levels });
+  });
+
+  it('reads them from an attach reply, so a reloaded page shows the menu', async () => {
+    const conversations = new Conversations(replying({ mode: 'chat', model: 'm', think: true, thinkLevels: levels }));
+    await conversations.attach('s1');
+    expect(conversations.get('s1')?.status).toMatchObject({ think: true, thinkLevels: levels });
+  });
+
+  it('leaves out a level or a list it cannot name', async () => {
+    for (const [think, thinkLevels] of [
+      ['extreme', ['off', 'extreme']],
+      [1, 'high'],
+      [null, [1]],
+    ]) {
+      const conversations = new Conversations(
+        replying({ sessionId: 's1', mode: 'chat', model: 'm', think, thinkLevels }),
+      );
+      const status = conversations.get(await conversations.open({ cwd: '/srv/notes', mode: 'chat' }))?.status;
+      expect(status?.think, JSON.stringify(think)).toBeUndefined();
+      expect(status?.thinkLevels, JSON.stringify(thinkLevels)).toBeUndefined();
+    }
+  });
+});
 
 describe('thinkItems', () => {
   it('labels the four levels and marks the current one', () => {
