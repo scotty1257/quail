@@ -48,11 +48,10 @@ describe('which transcript rows listen to the page clock', () => {
     expect(calls.every((active) => !active)).toBe(true);
   });
 
-  it('a running tool and a streaming thought each ask for it once', () => {
+  it('a running tool and a streaming thought do not either: their ring and dots are moved by the stylesheet', () => {
+    // The shimmer re-rendered a row every frame; the filled ring is still and the thinking dots are a CSS pulse.
     render([tool('running')]);
-    expect(calls.filter(Boolean)).toHaveLength(1);
-    calls.length = 0;
     render([thought(true)]);
-    expect(calls.filter(Boolean)).toHaveLength(1);
+    expect(calls.filter(Boolean)).toEqual([]);
   });
 });

@@ -92,6 +92,7 @@ export class FakeNode {
   readonly style: Record<string, unknown> & {
     setProperty: (k: string, v: string) => void;
     removeProperty: (k: string) => void;
+    getPropertyValue: (k: string) => string;
   };
   nodeValue: string | null = null;
   value = '';
@@ -110,6 +111,8 @@ export class FakeNode {
       removeProperty: (k: string) => {
         delete style[k];
       },
+      // Astryx's gesture host reads a pressable's touch-action before it writes its own.
+      getPropertyValue: (k: string) => String(style[k] ?? ''),
     });
   }
   get tagName() {
@@ -145,6 +148,14 @@ export class FakeNode {
   set data(v: string) {
     this.nodeValue = v;
   }
+  /** Its data- attributes by their camel-cased names, read only: Astryx finds a segment by its data-value. */
+  get dataset(): Record<string, string> {
+    const data: Record<string, string> = {};
+    for (const [name, value] of this.attributes) {
+      if (name.startsWith('data-')) data[name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = value;
+    }
+    return data;
+  }
   get className() {
     return this.getAttribute('class') ?? '';
   }
@@ -160,6 +171,14 @@ export class FakeNode {
     this.childNodes.splice(at === -1 ? this.childNodes.length : at, 0, child);
     child.parentNode = this;
     return child;
+  }
+  /** Adds `nodes` at the end: Astryx's gesture host appends the style element that holds its touch-action rule. */
+  append(...nodes: FakeNode[]) {
+    for (const n of nodes) this.appendChild(n);
+  }
+  /** Takes this node out of the tree. */
+  remove() {
+    this.parentNode?.removeChild(this);
   }
   /** Replaces every child with `nodes`, in order. */
   replaceChildren(...nodes: FakeNode[]) {
@@ -392,6 +411,10 @@ export class FakeDocument extends FakeNode {
     const node = new FakeNode(COMMENT_NODE, '#comment', this);
     node.nodeValue = text;
     return node;
+  }
+  /** No text is selected: the transcript reads the selection on a click, to tell a drag that selects from a click. */
+  getSelection() {
+    return null;
   }
   /** A copy of `node` (from any document) owned by this one. */
   importNode(node: FakeNode, deep = false) {

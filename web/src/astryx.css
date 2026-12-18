@@ -213,6 +213,8 @@
   --quail-peck-drop: 2px;
   /* An answered approval's buttons fold away over this. */
   --quail-fold: 260ms;
+  /* Live thinking's three dots each brighten and dim over --quail-pulse, a third of it after the one before. */
+  --quail-pulse: 1.2s;
   /*
    * Motion through the conversation. A word fades in over --quail-arrive (ARRIVE_MS in web/src/arrive.ts). The send
    * button dips to --quail-send-dip-scale and back. A step drops --quail-step-drop and overshoots its place by
@@ -266,6 +268,21 @@
   --quail-mode-work: light-dark(#2f6f4a, #9fd1ae);
   --quail-mode-ask: light-dark(#8a5a12, #e3b46a);
   --quail-mode-tint: 12%;
+
+  /*
+   * A tool step's kind, the colour of its ring and icon on the turn's timeline (web/src/steps.ts). Reading is the
+   * success green and editing the plum-pink of the author's design; searching is the blue the terminal draws a
+   * read-only tool in (RISK's safe), running a command is ink, and any other step the rows' grey. The design searched
+   * in the accent and ran in the warning amber, but the accent is 2.9 from its pink in the dark theme (ΔE × 100 in
+   * OKLab), and the amber is the colour of a call that left a failed check. Here every pair is 9.9 or more apart and
+   * 8.8 or more from the error and warning colours, and each reads at 4.3:1 or more on the turn's tint in both themes
+   * (test/web-style.test.ts).
+   */
+  --quail-kind-read: var(--color-text-success);
+  --quail-kind-search: light-dark(#2f5288, #9ab6e0);
+  --quail-kind-run: var(--color-text-primary);
+  --quail-kind-edit: light-dark(#8a3f6e, #dba3c6);
+  --quail-kind-other: var(--color-text-secondary);
 
   /*
    * The type: SF Pro for the interface and the messages, JetBrains Mono for code, and Literata, a serif with an

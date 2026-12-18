@@ -24,8 +24,55 @@ export function toggleDiff(sessionId: string): boolean {
 export function setDiffOpen(sessionId: string, shown: boolean): void {
   if (shown === open.has(sessionId)) return;
   if (shown) open.add(sessionId);
-  else open.delete(sessionId);
+  else {
+    open.delete(sessionId);
+    // A pane closed before it found the file it was asked for must not jump to it the next time it opens.
+    asked.delete(sessionId);
+  }
+  tell();
+}
+
+const tell = () => {
   for (const fn of [...listeners]) fn();
+};
+
+/**
+ * A file the Changes pane is asked to show (a change chip under a turn's steps): its path as the tool named it, and
+ * the scope that holds the turn's change. `seq` tells a second ask for the same file from the first.
+ */
+export interface DiffFocus {
+  path: string;
+  scope: DiffScope;
+  seq: number;
+}
+
+const asked = new Map<string, DiffFocus>();
+let asks = 0;
+
+/** Opens a conversation's changes at one file, in `scope` (see DiffFocus); the pane scrolls to it once it has read. */
+export function showDiffFile(sessionId: string, path: string, scope: DiffScope): void {
+  asks += 1;
+  asked.set(sessionId, { path, scope, seq: asks });
+  if (open.has(sessionId)) tell();
+  else setDiffOpen(sessionId, true);
+}
+
+/** The file a conversation's pane is asked to show, until it has shown it. */
+export const diffFocus = (sessionId: string): DiffFocus | undefined => asked.get(sessionId);
+
+/** The pane has shown the file of ask `seq` (a later ask stays). */
+export function diffFocusShown(sessionId: string, seq: number): void {
+  if (asked.get(sessionId)?.seq !== seq) return;
+  asked.delete(sessionId);
+  tell();
+}
+
+/**
+ * Which of a patch's paths is the file asked for: the same path, or the one either ends with after a slash. A tool
+ * names a file from the conversation's folder (or in full, outside it), and git from the top of its repository.
+ */
+export function matchDiffPath(paths: readonly string[], wanted: string): string | undefined {
+  return paths.find((p) => p === wanted) ?? paths.find((p) => p.endsWith(`/${wanted}`) || wanted.endsWith(`/${p}`));
 }
 
 /** Calls `fn` when any conversation's changes are shown or hidden; returns the way to stop. */

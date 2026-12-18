@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { SPINNER, TWINKLE } from '../src/art/motion';
+import { SPINNER } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import { toolRowVerb } from '../web/src/activity';
@@ -59,6 +59,8 @@ const render = (blocks: Block[]) =>
   renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true }));
 const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+/** The three dots of live thinking: hidden from a screen reader, which hears the words beside them once. */
+const DOTS = '<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
 
 describe('the transcript', () => {
   it.each(Object.entries(FIXTURES))('each block kind renders: %s', (kind, block) => {
@@ -427,18 +429,21 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(steps).toContain('quail census 2026');
   });
 
-  it('names the step at work while the turn runs, twinkling and shimmering like a live thought', () => {
+  it('names the step at work while the turn runs, after three pulsing dots, in still words', () => {
     const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
     const out = draw(running, { live: true });
     expect(out).toContain('activity activity-running');
+    // The words are said once: the dots are hidden from a screen reader, and nothing shimmers a copy of the words.
     expect(out).toContain(
-      `<span class="activity-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span><span class="activity-text"><span class="shimmer"><span class="sr-only">Searching the web: quail census 2026</span>`,
+      `<span class="activity-title">${DOTS}<span class="activity-text">Searching the web: quail census 2026</span></span>`,
     );
+    expect(count(out, 'Searching the web: quail census 2026')).toBe(1);
+    expect(out).not.toMatch(/twinkle|shimmer/);
     expect(out).toContain('aria-expanded="false"');
     // The same blocks with no turn running are a summary, with the cut-off step said.
     const stopped = draw(running, { live: false });
     expect(stopped).toContain('<span class="activity-text">1 step stopped</span>');
-    expect(stopped).not.toMatch(/activity-title[^/]*twinkle/);
+    expect(stopped).not.toContain('thinking-dots');
   });
 
   it("draws the owner's own acts (declined, stopped) like the rest of the line, and only a failure as an error", () => {
@@ -466,10 +471,10 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
       '<span class="activity-title"><span class="activity-text">Waiting for your answer</span></span>',
     );
     // The line itself is still; the step inside it (closed) is the one still running.
-    expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toMatch(/twinkle|shimmer/);
+    expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toContain('thinking-dots');
     const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { live: true });
     expect(allowed).toContain('activity activity-running');
-    expect(allowed).toContain('<span class="sr-only">Reading https://example.org/private</span>');
+    expect(allowed).toContain(`${DOTS}<span class="activity-text">Reading https://example.org/private</span>`);
   });
 
   it('opens a turn that only thought straight to the thought, with no second row to open', () => {
@@ -524,13 +529,15 @@ describe('a run of tool calls (code and work)', () => {
     const out = render([FIXTURES.user, grep, read, failed]);
     expect(line(out)).toContain('Searched once, read 1 file</span>');
     const after = out.slice(out.indexOf('<div class="tool tool-error"'));
-    expect(after).toContain('<span aria-hidden="true">✗</span>');
+    expect(after).toContain('<span class="tool-ring" aria-hidden="true">✗</span>');
     expect(out.indexOf('data-kind="tool-run"')).toBeLessThan(out.indexOf('tool tool-error'));
     // Outside the line: the failed row is not inside what it opens to.
     const opened = out.slice(out.indexOf('<div class="tool-run-calls">'), out.indexOf('<div class="tool tool-error"'));
     expect(count(opened, 'data-kind="tool"')).toBe(2);
     const warned = render([grep, read, run(), tool({ id: 'e1', callId: 'e1', name: 'edit_file', state: 'warning' })]);
-    expect(warned.slice(warned.indexOf('tool tool-warning'))).toContain('<span aria-hidden="true">▲</span>');
+    expect(warned.slice(warned.indexOf('tool tool-warning'))).toContain(
+      '<span class="tool-ring" aria-hidden="true">▲</span>',
+    );
   });
 
   it('folds the asides between the calls into the line, drawn as asides with no row of buttons when opened', () => {
@@ -560,63 +567,92 @@ describe('a run of tool calls (code and work)', () => {
 });
 
 describe('tool rows, plan steps and thinking', () => {
-  it('draws a short tool as a plain row: its status dot on the chat edge, its words, an empty chevron slot at the end', () => {
+  /** A row's mark: the ring with what it holds, then the step's state in words for a screen reader. */
+  const mark = (inside: string, word: string) =>
+    `<span class="mark-slot"><span class="tool-ring" aria-hidden="true">${inside}</span><span class="sr-only">${word}</span></span>`;
+  /** What a row's ring holds. */
+  const ringOf = (out: string) =>
+    out.match(/<span class="tool-ring" aria-hidden="true">(.*?)<\/span><span class="sr-only">/)?.[1];
+
+  it('draws a short tool as a plain row: its ring on the chat edge, its words, an empty chevron slot at the end', () => {
     const out = render([FIXTURES.tool]);
     // The mark leads, so the row starts where the messages do; the slot at the end lines its time up with a row that opens.
     expect(out).toMatch(
-      /<div class="tool tool-done" data-kind="tool" data-tool="read_file"><div class="tool-row" title="read_file"><span class="mark-slot">/,
+      /<div class="tool tool-done" data-kind="tool" data-tool="read_file" data-tool-kind="read"><div class="tool-row" title="read_file"><span class="mark-slot"><span class="tool-ring"/,
     );
     expect(out).not.toContain('astryx-collapsible');
     expect(out).toMatch(/<span class="chevron-slot" aria-hidden="true"><\/span><\/div><\/div>/);
-    expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
-    const running = render([tool({ state: 'running' })]);
-    // Running is the terminal's braille spinner in the muted grey, still named for a screen reader.
-    expect(running).toMatch(
-      new RegExp(
-        `<span class="mark-slot"><span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
-      ),
-    );
-    expect(running).not.toContain('astryx-spinner');
+    expect(out).toMatch(/<span class="sr-only">Done<\/span><\/span><span class="tool-cell tool-verb">/);
+    // The coloured squares are gone: the ring and its icon are the mark.
+    expect(out).not.toContain('astryx-status-dot');
   });
 
-  it('marks a failed call and one that left a failed check by shape, as the terminal does: ✗ and ▲', () => {
-    // A red square differed from the green one by colour alone; the terminal draws ● ▲ ✗.
-    const mark = (glyph: string, word: string) =>
-      `<span class="mark-slot"><span aria-hidden="true">${glyph}</span><span class="sr-only">${word}</span></span>`;
+  it("holds an icon of the step's kind in its ring: a file, a magnifier, a terminal, a pencil, or a plain dot", () => {
+    const icon = (name: string) => ringOf(render([tool({ name })]));
+    for (const name of ['read_file', 'list_dir', 'fetch_url'])
+      expect(icon(name), name).toMatch(/class="iconoir-page tool-icon"/);
+    for (const name of ['grep', 'web_search']) expect(icon(name), name).toMatch(/class="iconoir-search tool-icon"/);
+    expect(icon('run_command')).toMatch(/class="iconoir-terminal tool-icon"/);
+    for (const name of ['edit_file', 'write_file']) {
+      expect(icon(name), name).toMatch(/class="iconoir-edit-pencil tool-icon"/);
+    }
+    // Any other tool, quail's own or an MCP server's, has a neutral dot.
+    expect(icon('memory')).toBe('<span class="tool-dot"></span>');
+    expect(icon('github__create_issue')).toBe('<span class="tool-dot"></span>');
+    // The kind is on the row, where the stylesheet gives its ring and icon the kind's colour.
+    expect(render([tool({ name: 'grep' })])).toContain('data-tool="grep" data-tool-kind="search"');
+  });
+
+  it('fills the ring while a step runs, by its row, with nothing that spins or shimmers', () => {
+    const running = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
+    expect(running).toContain('<div class="tool tool-running" data-kind="tool" data-tool="read_file"');
+    expect(ringOf(running)).toMatch(/class="iconoir-page tool-icon"/);
+    expect(running).toMatch(
+      /<\/svg><\/span><span class="sr-only">Running<\/span><\/span><span class="tool-cell tool-verb">/,
+    );
+    expect(running).not.toMatch(/flow-spinner|shimmer|astryx-spinner|role="progressbar"/);
+  });
+
+  it('says a running step waits while an approval of its turn has no answer, its ring still filled', () => {
+    const running = tool({ name: 'run_command', label: 'npm install', state: 'running', ms: undefined });
+    const asked = { ...FIXTURES.approval, label: 'npm install' } as Block;
+    const draw = (blocks: Block[]) =>
+      renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, live: true }));
+    const waiting = draw([FIXTURES.user, running, asked]);
+    expect(waiting).toContain('<div class="tool tool-running tool-waiting" data-kind="tool" data-tool="run_command"');
+    expect(waiting).toContain('<span class="sr-only">Waiting for your answer</span>');
+    const answered = draw([FIXTURES.user, running, { ...asked, answer: 'yes' } as Block]);
+    expect(answered).not.toContain('tool-waiting');
+    expect(answered).toContain('<span class="sr-only">Running</span>');
+  });
+
+  it('marks a failed call and one that left a failed check by shape, as the terminal does: ✗ and ▲ in the ring', () => {
+    // A red ring would differ from a done one by colour alone; the terminal draws ● ▲ ✗.
     const failed = render([tool({ state: 'error', summary: 'no such file' })]);
-    expect(failed).toMatch(/<div class="tool tool-error" data-kind="tool" data-tool="read_file">/);
+    expect(failed).toMatch(/<div class="tool tool-error" data-kind="tool" data-tool="read_file"/);
     expect(failed).toContain(mark('✗', 'Failed'));
-    expect(failed).not.toContain('astryx-status-dot');
     // A warning: the edit was made, but a check after it failed.
     const warned = render([tool({ name: 'edit_file', state: 'warning', summary: 'done · 1 error' })]);
-    expect(warned).toMatch(/<div class="tool tool-warning" data-kind="tool" data-tool="edit_file">/);
+    expect(warned).toMatch(/<div class="tool tool-warning" data-kind="tool" data-tool="edit_file"/);
     expect(warned).toContain(mark('▲', 'Check failed'));
     expect(warned).toContain('<span class="tool-cell tool-detail">done · 1 error</span>');
-    expect(warned).not.toContain('astryx-status-dot');
-    // A call that worked keeps its success square, named for a screen reader.
-    expect(render([FIXTURES.tool])).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
+    for (const out of [failed, warned]) expect(out).not.toContain('tool-icon');
   });
 
-  it("leads a row with a plain verb, the tool's name in its tooltip: shimmering while it runs, past tense after", () => {
+  it("leads a row with a plain verb, the tool's name in its tooltip: still while it runs, past tense after", () => {
     const out = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
     expect(out).toContain(
-      '<span class="tool-cell tool-verb"><span class="shimmer"><span class="sr-only">Reading</span>',
+      '<span class="tool-cell tool-verb">Reading<span class="sr-only"> (read_file)</span></span><span class="tool-cell tool-label">',
     );
-    const letters = out.match(
-      /<span class="shimmer"><span class="sr-only">Reading<\/span><span aria-hidden="true">(.*?)<\/span><\/span><\/span>/,
-    )?.[1];
-    expect(letters?.replace(/<[^>]+>/g, '')).toBe('Reading');
     expect(out).toContain('reading');
     // The tool's own name is the row's tooltip, not its words; a screen reader hears it after the verb.
     expect(out).toContain('<div class="tool-row" title="read_file">');
-    expect(out).toContain('<span class="sr-only"> (read_file)</span></span><span class="tool-cell tool-label">');
     for (const state of ['done', 'warning', 'error']) {
       const finished = render([tool({ state })]);
       expect(finished).toContain(
         '<span class="tool-cell tool-verb">Read<span class="sr-only"> (read_file)</span></span><span class="tool-cell tool-label">',
       );
       expect(finished).toContain('title="read_file"');
-      expect(finished).not.toMatch(/shimmer|flow-spinner/);
       for (const frame of SPINNER) expect(finished).not.toContain(`>${frame}<`);
     }
     // A row that opens has the name in its tooltip too, and at the head of what it opens to.
@@ -645,7 +681,7 @@ describe('tool rows, plan steps and thinking', () => {
     const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
     const out = renderWith([FIXTURES.tool], output);
     expect(out).toMatch(
-      /<div class="tool tool-done" data-kind="tool" data-tool="read_file"><div class="astryx-collapsible/,
+      /<div class="tool tool-done" data-kind="tool" data-tool="read_file" data-tool-kind="read"><div class="astryx-collapsible/,
     );
     expect(out).toContain('aria-expanded="false"');
     expect(out).not.toContain('chevron-slot');
@@ -678,21 +714,23 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain(step('pending', '○', 'To do', 'c'));
   });
 
-  it('opens a thinking row with the twinkling star and a shimmering "Thinking…" while it streams', () => {
+  it('opens a thinking row with three pulsing dots and a still "Thinking…" while it streams', () => {
     const live = render([FIXTURES.thinking]);
+    // The dots stand where the star stood, in the row's mark slot; the words are said once, with no copy to shimmer.
     expect(live).toContain(
-      `<span class="thinking-title"><span class="mark-slot" aria-hidden="true"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span></span><span class="shimmer"><span class="sr-only">Thinking…</span><span aria-hidden="true">`,
+      `<span class="thinking-title"><span class="mark-slot" aria-hidden="true">${DOTS}</span>Thinking…</span>`,
     );
+    expect(live).not.toMatch(/twinkle|shimmer/);
     expect(count(live, 'Thinking…')).toBe(1);
     expect(live).not.toContain('role="progressbar"');
     expect(live).not.toContain('astryx-spinner');
     expect(live).toContain('aria-expanded="true"');
     expect(live).toContain('Weighing two fixes');
-    // Its chevron is at the row's end, so the star sits on the chat edge as a tool row's mark does.
+    // Its chevron is at the row's end, so the dots sit on the chat edge as a tool row's mark does.
     expect(live).toContain('data-chevron-position="end"');
   });
 
-  it('folds a finished thought to how long it took, with no star and no shimmer', () => {
+  it('folds a finished thought to how long it took, with no dots and no shimmer', () => {
     const title = (ms?: number) => {
       const out = render([{ ...FIXTURES.thinking, streaming: false, ms } as Block]);
       return out.match(
@@ -704,12 +742,12 @@ describe('tool rows, plan steps and thinking', () => {
     // A thought whose frames carried no times says only that it happened.
     expect(title(undefined)).toBe('Thought');
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
-    // The star's box stays, empty, so "Thought" starts where "Thinking…" did: on the tool rows' words.
+    // The dots' box stays, empty, so "Thought" starts where "Thinking…" did: on the tool rows' words.
     expect(done).toContain(
       '<span class="thinking-title"><span class="mark-slot" aria-hidden="true"></span>Thought</span>',
     );
     expect(done).not.toContain('Thinking…');
-    expect(done).not.toMatch(/twinkle|shimmer|role="progressbar"/);
+    expect(done).not.toMatch(/thinking-dots|twinkle|shimmer|role="progressbar"/);
     expect(done).toContain('aria-expanded="false"');
   });
 
@@ -771,6 +809,48 @@ describe('tool rows, plan steps and thinking', () => {
     const blocks = [...Object.values(FIXTURES), withCode, running, FIXTURES.tool];
     expect(badNesting(renderWith(blocks, output))).toEqual([]);
     expect(badNesting(render([{ ...FIXTURES.approval, preview: 'diff', command: 'npm test' } as Block]))).toEqual([]);
+  });
+});
+
+describe('the files a turn changed', () => {
+  const edit = (id: string, label: string, summary: string) =>
+    tool({ id, callId: id, name: 'edit_file', label, summary });
+  const draw = (blocks: Block[], mode = 'code') =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, mode, session: 's1' }));
+  const TURN = [
+    FIXTURES.user,
+    edit('e1', 'src/parser.ts', '+12 -3'),
+    tool({ id: 'r1', callId: 'r1', name: 'run_command', label: 'npm test', summary: '12 passed' }),
+    tool({ id: 'w1', callId: 'w1', name: 'write_file', label: 'test/parser.test.ts', summary: 'created, 1 lines' }),
+    FIXTURES.assistant,
+  ];
+
+  it("are a chip each under the turn's last step, buttons named for a screen reader, the path in the tooltip", () => {
+    const out = draw(TURN);
+    const group = out.slice(out.indexOf('<li class="tools">'), out.indexOf('</li>', out.indexOf('<li class="tools">')));
+    // The chips come after the steps, inside the group, so they read as the turn's outcome.
+    expect(group.indexOf('<ul class="tool-changes" aria-label="Files changed">')).toBeGreaterThan(
+      group.lastIndexOf('data-kind="tool"'),
+    );
+    expect(out).toContain(
+      '<li><button type="button" class="tool-change" title="src/parser.ts" aria-label="parser.ts, 12 lines added, 3 removed, open in Changes">' +
+        '<span class="tool-change-name">parser.ts</span><span class="tool-change-added">+12</span><span class="tool-change-removed">−3</span></button></li>',
+    );
+    expect(out).toContain('aria-label="parser.test.ts, 1 line added, none removed, open in Changes"');
+    expect(count(out, 'class="tool-change"')).toBe(2);
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('shows a file with no counts by its name alone, as a conversation reopened from its save has them', () => {
+    const out = draw([FIXTURES.user, edit('e1', 'src/parser.ts', 'earlier'), FIXTURES.assistant]);
+    expect(out).toContain(
+      '<button type="button" class="tool-change" title="src/parser.ts" aria-label="parser.ts, open in Changes"><span class="tool-change-name">parser.ts</span></button>',
+    );
+  });
+
+  it('are none in chat or ask, which have no Changes pane, and none for a turn that changed nothing', () => {
+    for (const mode of ['chat', 'ask']) expect(draw(TURN, mode), mode).not.toContain('tool-change');
+    expect(draw([FIXTURES.user, FIXTURES.tool, FIXTURES.assistant])).not.toContain('tool-change');
   });
 });
 

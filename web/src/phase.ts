@@ -141,7 +141,7 @@ function hatchOf(
  *
  * Hidden while the last block is an answer receiving text, because the words arriving already say quail is working
  * and the gradient beside them only distracts; and while a chat turn's activity line is running, which already
- * twinkles and names the step: one line moves, not two.
+ * pulses and names the step: one line moves, not two.
  *
  * Held once the answer is complete and the turn has not ended: the line shows only if that lasts BUSY_HOLD_MS.
  */

@@ -162,7 +162,7 @@ describe('the changes pane', () => {
   it('shows each file with its counts, its lines and their numbers', () => {
     const out = renderToStaticMarkup(createElement(DiffBody, { reply: { heading: 'Changes this session', patch } }));
     expect(out).toContain('Changes this session');
-    expect(out).toContain('<details class="diff-file" open="">');
+    expect(out).toContain('<details class="diff-file" open="" data-diff-path="a.txt">');
     expect(out).toContain('a.txt');
     expect(out).toMatch(/\+1<\/span>.*−1<\/span>/s);
     expect(out).toMatch(/class="diff-line diff-del".*-v1/s);

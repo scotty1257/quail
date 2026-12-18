@@ -2,10 +2,20 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MethodResult } from '../../../src/engine/protocol/results';
 import type { Connection } from '../connection';
-import { type DiffFile, type DiffLine, type DiffScope, parsePatch } from '../diffpane';
+import {
+  type DiffFile,
+  type DiffFocus,
+  type DiffLine,
+  type DiffScope,
+  diffFocus,
+  diffFocusShown,
+  matchDiffPath,
+  parsePatch,
+  subscribeDiff,
+} from '../diffpane';
 import { GitCompare, Refresh, Xmark } from '../icons';
 
 /** What session.diff replied. */
@@ -93,8 +103,16 @@ export function DiffPane({
   busy: boolean;
   onClose: () => void;
 }): ReactNode {
-  const [scope, setScope] = useState<DiffScope>('session');
+  const asked = useSyncExternalStore(
+    subscribeDiff,
+    () => diffFocus(sessionId),
+    () => diffFocus(sessionId),
+  );
+  // A pane opened by a change chip starts on the chip's scope, so its first reading is the one the chip wants.
+  const [scope, setScope] = useState<DiffScope>(() => asked?.scope ?? 'session');
   const { loaded, refresh } = useDiffReading({ connection, sessionId, scope, busy });
+  const body = useRef<HTMLDivElement>(null);
+  useAskedFile({ sessionId, asked, loaded, scope, setScope, refresh, body });
 
   return (
     <section className="diff-pane" aria-label="Changes">
@@ -134,7 +152,7 @@ export function DiffPane({
           />
         </span>
       </div>
-      <div className="diff-body" aria-busy={loaded.reading}>
+      <div className="diff-body" aria-busy={loaded.reading} ref={body}>
         {loaded.error ? (
           <p className="diff-note diff-error" role="alert">
             {sentence(loaded.error)} Press Refresh to try again.
@@ -147,6 +165,72 @@ export function DiffPane({
       </div>
     </section>
   );
+}
+
+/**
+ * Shows the file a change chip asked for (see showDiffFile): on the chip's scope, from a reading made after the ask,
+ * so a file a running turn has just changed is there. The pane switches scope, or reads again, then scrolls the file
+ * into view, opens it and gives its heading the focus, and the ask is done. A file the reply does not hold (changed
+ * back since) leaves the pane where it was.
+ */
+function useAskedFile({
+  sessionId,
+  asked,
+  loaded,
+  scope,
+  setScope,
+  refresh,
+  body,
+}: {
+  sessionId: string;
+  asked: DiffFocus | undefined;
+  loaded: Loaded;
+  scope: DiffScope;
+  setScope: (scope: DiffScope) => void;
+  refresh: () => void;
+  body: RefObject<HTMLElement | null>;
+}): void {
+  // The ask being served, and what the pane showed when it came: that reply may be from before the change.
+  const pending = useRef<{ seq: number; stale?: Loaded } | undefined>(undefined);
+  const taken = useRef(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new ask (its seq) starts this; loaded and scope are read as they stand then.
+  useEffect(() => {
+    if (!asked || asked.seq <= taken.current) return;
+    taken.current = asked.seq;
+    if (asked.scope !== scope) {
+      pending.current = { seq: asked.seq };
+      setScope(asked.scope);
+    } else if (loaded.reading) {
+      pending.current = { seq: asked.seq };
+    } else {
+      pending.current = { seq: asked.seq, stale: loaded };
+      refresh();
+    }
+  }, [asked?.seq]);
+
+  useEffect(() => {
+    const ask = pending.current;
+    if (!ask || !asked || asked.seq !== ask.seq) return;
+    if (loaded === ask.stale || loaded.reading || loaded.scope !== asked.scope) return;
+    pending.current = undefined;
+    revealFile(body.current, asked.path);
+    diffFocusShown(sessionId, asked.seq);
+  }, [loaded, asked, sessionId, body]);
+}
+
+/** Scrolls the pane to a file, opens it and focuses its heading, so the keyboard and a screen reader land there too. */
+function revealFile(body: HTMLElement | null, path: string): void {
+  const files = Array.from(body?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? []);
+  const found = matchDiffPath(
+    files.map((f) => f.getAttribute('data-diff-path') ?? ''),
+    path,
+  );
+  const file = files.find((f) => f.getAttribute('data-diff-path') === found);
+  if (!file) return;
+  file.setAttribute('open', '');
+  file.scrollIntoView?.({ block: 'start' });
+  file.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
 }
 
 /** An error message ended as a sentence, so the advice after it reads apart from it. */
@@ -172,7 +256,7 @@ export function DiffBody({ reply }: { reply: DiffReply }): ReactNode {
 /** One file: its path and counts as a summary that folds it, then its lines with the old and new numbers. */
 function FileChanges({ file }: { file: DiffFile }): ReactNode {
   return (
-    <details className="diff-file" open>
+    <details className="diff-file" open data-diff-path={file.path}>
       <summary className="diff-file-head">
         <bdi className="diff-path">{file.path}</bdi>
         {file.oldPath && <span className="diff-from">renamed from {file.oldPath}</span>}

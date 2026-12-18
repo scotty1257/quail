@@ -201,7 +201,8 @@ describe('motion in a conversation the page is watching', () => {
     await p.approval('s', 't1', 'd2');
     const moved = p.moving();
     expect(moved).toHaveLength(3);
-    expect(moved[0]).toBe('step-in: Read (read_file)src/bench.tsread 3 lines4 ms');
+    // The step's state leads its words for a screen reader, after its ring.
+    expect(moved[0]).toBe('step-in: DoneRead (read_file)src/bench.tsread 3 lines4 ms');
     expect(moved[1]).toBe('arrive:  Move it out.');
     expect(moved[2]).toMatch(/^rise-card: Run this command\?npm test/);
   });

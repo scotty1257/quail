@@ -1,6 +1,5 @@
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
-import { StatusDot } from '@astryxdesign/core/StatusDot';
 import {
   type CSSProperties,
   Fragment,
@@ -11,18 +10,16 @@ import {
   useRef,
   useState,
 } from 'react';
-import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnImage, TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
+import { showDiffFile } from '../diffpane';
+import { type AppIcon, EditPencil, Page, Search, Terminal } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
-import { FlowSpinner } from '../pixel/FlowSpinner';
-import { useFrame, useReducedMotion } from '../pixel/frame';
-import { Shimmer } from '../pixel/Shimmer';
-import { Twinkle } from '../pixel/Twinkle';
+import { useReducedMotion } from '../pixel/frame';
 import {
   type ActivityRow,
   type AnswerRow,
@@ -35,10 +32,12 @@ import {
   type ToolsRow,
   type TranscriptPart,
   type TranscriptRow,
+  type TurnChanges,
   transcriptParts,
   transcriptRows,
   type UserRow,
 } from '../rows';
+import type { StepKind } from '../steps';
 import { messageTime } from '../time';
 import type { ReadToolImage } from '../toolimages';
 import {
@@ -90,6 +89,8 @@ interface Drawing {
   watch?: string;
   /** Fetches a tool's saved image (image.read); without it the thumbnails stay placeholders. */
   readImage?: ReadToolImage;
+  /** The conversation shown, whose Changes pane a change chip opens. */
+  session: string;
   row: MessageRow;
   /** The owner's messages whose exchange divider shows their time: their own rows keep it for a screen reader only. */
   dated: ReadonlySet<string>;
@@ -180,6 +181,7 @@ export function Transcript({
     marked,
     editing,
     readImage,
+    session,
     arrived: arrivedHere(arrivals.arrived, fromDock),
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
@@ -411,7 +413,10 @@ const pieceMaps = (maps: readonly TurnMap[], drawing: Drawing) =>
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
 
-/** A run of tool calls: each call's row, or a run folded into one line, each followed by the maps it found. */
+/**
+ * A run of tool calls, drawn as a timeline: each call's row, or a run folded into one line, each followed by the maps
+ * it found, then, under a turn's last steps, the files the turn changed.
+ */
 function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): ReactNode {
   return (
     <li className="tools">
@@ -422,7 +427,40 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
           {pieceImages(p.images, drawing)}
         </Fragment>
       ))}
+      {row.changes && <ChangeChips changes={row.changes} session={drawing.session} />}
     </li>
+  );
+}
+
+/**
+ * The files a turn changed, a chip each: its name, then the lines added and removed in the success and error colours.
+ * Each is a button that opens the conversation's Changes pane at the file, named for a screen reader in words (see
+ * changeLabel) and with the whole path as its tooltip. A file with no counts (a turn reopened from its save) has its
+ * name alone.
+ */
+function ChangeChips({ changes, session }: { changes: TurnChanges; session: string }): ReactNode {
+  return (
+    <ul className="tool-changes" aria-label="Files changed">
+      {changes.files.map((file) => (
+        <li key={file.path}>
+          <button
+            type="button"
+            className="tool-change"
+            title={file.path}
+            aria-label={file.label}
+            onClick={() => showDiffFile(session, file.path, changes.scope)}
+          >
+            <span className="tool-change-name">{file.name}</span>
+            {file.counts && (
+              <>
+                <span className="tool-change-added">+{file.counts.added}</span>
+                <span className="tool-change-removed">−{file.counts.removed}</span>
+              </>
+            )}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -570,18 +608,16 @@ function TurnStatsLine({ view }: { view: StatsView }): ReactNode {
 }
 
 /**
- * A running activity line's words, as a live thought draws its own: the twinkling star, then the step at work with
- * a bright band sweeping across it. Split out so only a running line listens to the page clock.
+ * The mark of live thinking: three small dots that pulse in turn, before the step at work. The stylesheet moves them
+ * (and holds them still under Reduce Motion); a screen reader skips them and hears the words beside them once.
  */
-function LiveActivity({ text }: { text: string }): ReactNode {
-  const frame = useFrame(FRAME_MS);
+function LiveDots(): ReactNode {
   return (
-    <>
-      <Twinkle frame={frame} />
-      <span className="activity-text">
-        <Shimmer text={text} frame={frame} />
-      </span>
-    </>
+    <span className="thinking-dots" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
   );
 }
 
@@ -601,8 +637,8 @@ function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
 
 /**
  * One turn's steps as a single line (chat and ask), a disclosure like a tool row, closed until the owner opens it.
- * While it runs, its words twinkle and shimmer as a live thought's do; opened, it shows the steps as the transcript
- * draws them unfolded (a lone thought as its text).
+ * While it runs, the pulsing dots of live thinking come before the step at work, as a live thought's do; opened, it
+ * shows the steps as the transcript draws them unfolded (a lone thought as its text).
  */
 function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }): ReactNode {
   return (
@@ -612,7 +648,14 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
       defaultIsOpen={false}
       trigger={
         <span className="activity-title">
-          {row.phase === 'running' ? <LiveActivity text={row.title.text} /> : <ActivityTitle title={row.title} />}
+          {row.phase === 'running' ? (
+            <>
+              <LiveDots />
+              <span className="activity-text">{row.title.text}</span>
+            </>
+          ) : (
+            <ActivityTitle title={row.title} />
+          )}
         </span>
       }
     >
@@ -710,24 +753,9 @@ function PlanList({ row }: { row: PlanRow }): ReactNode {
 }
 
 /**
- * A streaming thought's title, as the terminal draws it: the twinkling star in the row's mark slot and its words
- * with a bright band sweeping across them. Split out so only a live thought listens to the page clock.
- */
-function LiveThinking({ text }: { text: string }): ReactNode {
-  const frame = useFrame(FRAME_MS);
-  return (
-    <>
-      <span className="mark-slot" aria-hidden="true">
-        <Twinkle frame={frame} />
-      </span>
-      <Shimmer text={text} frame={frame} />
-    </>
-  );
-}
-
-/**
- * A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. Its
- * chevron is at the row's end, as a tool row's is, so its star sits on the chat edge.
+ * A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. While it
+ * streams, the pulsing dots of live thinking stand in the row's mark slot before its still words. Its chevron is at
+ * the row's end, as a tool row's is, so its mark sits on the chat edge.
  */
 function Thinking({ row }: { row: ThinkingRow }): ReactNode {
   return (
@@ -738,15 +766,11 @@ function Thinking({ row }: { row: ThinkingRow }): ReactNode {
       defaultIsOpen={row.streaming}
       trigger={
         <span className="thinking-title">
-          {row.streaming ? (
-            <LiveThinking text={row.title} />
-          ) : (
-            // An empty mark slot, so the words stay where the live ones were.
-            <>
-              <span className="mark-slot" aria-hidden="true" />
-              {row.title}
-            </>
-          )}
+          {/* Empty once the thought is done, so the words stay where the live ones were. */}
+          <span className="mark-slot" aria-hidden="true">
+            {row.streaming && <LiveDots />}
+          </span>
+          {row.title}
         </span>
       }
     >
@@ -872,9 +896,10 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
 
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
- * ran 1 command") on the rows' grid after an empty mark slot, their time together, then the chevron at the far edge.
- * It is a disclosure like a tool row, closed until the owner opens it, and opened it shows the calls' rows with the
- * asides said between them, each drawn as an aside is (its row of buttons left off, see foldPiece).
+ * ran 1 command") on the rows' grid after a neutral ring on the timeline (its calls are of several kinds, and all
+ * done), their time together, then the chevron at the far edge. It is a disclosure like a tool row, closed until the
+ * owner opens it, and opened it shows the calls' rows with the asides said between them, each drawn as an aside is
+ * (its row of buttons left off, see foldPiece).
  */
 function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }>; drawing: Drawing }): ReactNode {
   return (
@@ -884,7 +909,11 @@ function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }
         defaultIsOpen={false}
         trigger={
           <span className="tool-row">
-            <span className="mark-slot" aria-hidden="true" />
+            <span className="mark-slot" aria-hidden="true">
+              <span className="tool-ring">
+                <KindIcon kind="other" />
+              </span>
+            </span>
             <span className="tool-cell tool-run-words">{piece.words}</span>
             {piece.time && <span className="tool-cell tool-time">{piece.time}</span>}
           </span>
@@ -909,49 +938,67 @@ function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }
 /**
  * How a finished call that did not simply succeed is marked, as the terminal marks it (src/ui/components.tsx): a
  * triangle for one that did its job but left a failed check (an edit that left compiler errors), a cross for one that
- * failed. They differ from a success's square by shape, not only by colour; the stylesheet colours them by the row.
+ * failed. They stand in its ring in place of its kind's icon, so they differ from a done step by shape, not only by
+ * colour; the stylesheet colours the ring by the row.
  */
 const TROUBLE_MARK = {
   warning: { glyph: '▲', word: 'Check failed' },
   error: { glyph: '✗', word: 'Failed' },
 } as const;
 
+/** The icon each kind of step holds in its ring: a file, a magnifier, a terminal, a pencil; any other has a dot. */
+const KIND_ICON: Record<Exclude<StepKind, 'other'>, AppIcon> = {
+  read: Page,
+  search: Search,
+  run: Terminal,
+  edit: EditPencil,
+};
+
+/** A step kind's icon, drawn at the ring's size by the stylesheet. */
+function KindIcon({ kind }: { kind: StepKind }): ReactNode {
+  if (kind === 'other') return <span className="tool-dot" />;
+  const Glyph = KIND_ICON[kind];
+  return <Glyph className="tool-icon" />;
+}
+
+/** What a step's state is called for a screen reader, after its ring. */
+const STATE_WORD = { running: 'Running', done: 'Done' } as const;
+
 /**
- * The status mark of a tool row, each with its word for a screen reader: while it runs, the terminal's braille
- * spinner in the muted text colour; after, the success square, or a warning's or a failure's mark (TROUBLE_MARK).
+ * A step's mark on the turn's timeline: a ring in its kind's colour holding its kind's icon, hollow once the step is
+ * done and filled while it runs or waits (the stylesheet draws both by the row), or a trouble mark in the status
+ * colour (TROUBLE_MARK). The ring is drawn for the eye; a screen reader hears the step's state in words.
  */
-function ToolStatus({ state, frame }: { state: ToolCallRow['state']; frame: number }): ReactNode {
-  if (state === 'warning' || state === 'error') {
-    const { glyph, word } = TROUBLE_MARK[state];
-    return (
-      <span className="mark-slot">
-        <span aria-hidden="true">{glyph}</span>
-        <span className="sr-only">{word}</span>
+function StepMark({ call }: { call: ToolCallRow }): ReactNode {
+  const { state } = call;
+  const trouble = state === 'warning' || state === 'error' ? TROUBLE_MARK[state] : undefined;
+  const word = trouble?.word ?? (call.waiting ? 'Waiting for your answer' : STATE_WORD[state as 'running' | 'done']);
+  return (
+    <span className="mark-slot">
+      <span className="tool-ring" aria-hidden="true">
+        {trouble ? trouble.glyph : <KindIcon kind={call.kind} />}
       </span>
-    );
-  }
-  const mark =
-    state === 'running' ? <FlowSpinner frame={frame} label="Running" /> : <StatusDot variant="success" label="Done" />;
-  return <span className="mark-slot">{mark}</span>;
+      <span className="sr-only">{word}</span>
+    </span>
+  );
 }
 
 /**
- * One tool call, its mark on the chat edge where the messages start. A row with something more to show is a
- * Collapsible whose trigger holds the cells and ends in the chevron; one without is a plain row with the same cells
- * and an empty slot the width of the chevron at its end, so the times of both line up. It leads with a plain
- * verb, and the tool's own name is the row's tooltip and heads what it opens to. A tooltip reaches neither the
- * keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for a screen reader.
- * While it runs, its verb shimmers as the terminal's name does; only a running row listens to the page clock.
+ * One tool call, a step on the turn's timeline, its mark on the chat edge where the messages start. A row with
+ * something more to show is a Collapsible whose trigger holds the cells and ends in the chevron; one without is a
+ * plain row with the same cells and an empty slot the width of the chevron at its end, so the times of both line up.
+ * It leads with a plain verb, and the tool's own name is the row's tooltip and heads what it opens to. A tooltip
+ * reaches neither the keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for
+ * a screen reader. Nothing in it moves while it runs: its filled ring says it is at work, and the busy line under the
+ * turn moves.
  */
 function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): ReactNode {
-  const running = call.state === 'running';
-  const className = `tool tool-${call.state}${arrived ? ' step-in' : ''}`;
-  const frame = useFrame(FRAME_MS, running);
+  const className = `tool tool-${call.state}${call.waiting ? ' tool-waiting' : ''}${arrived ? ' step-in' : ''}`;
   const cells = (
     <>
-      <ToolStatus state={call.state} frame={frame} />
+      <StepMark call={call} />
       <span className="tool-cell tool-verb">
-        {running ? <Shimmer text={call.verb} frame={frame} /> : call.verb}
+        {call.verb}
         {call.sayName && <span className="sr-only"> ({call.name})</span>}
       </span>
       {call.label && <span className="tool-cell tool-label">{call.label}</span>}
@@ -961,7 +1008,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
   );
   if (call.more === undefined) {
     return (
-      <div className={className} data-kind="tool" data-tool={call.name}>
+      <div className={className} data-kind="tool" data-tool={call.name} data-tool-kind={call.kind}>
         <div className="tool-row" title={call.name}>
           {cells}
           <span className="chevron-slot" aria-hidden="true" />
@@ -970,7 +1017,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
     );
   }
   return (
-    <div className={className} data-kind="tool" data-tool={call.name}>
+    <div className={className} data-kind="tool" data-tool={call.name} data-tool-kind={call.kind}>
       <Collapsible
         chevronPosition="end"
         defaultIsOpen={false}

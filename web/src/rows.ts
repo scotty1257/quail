@@ -26,6 +26,9 @@ import {
   turnMaps,
   verbHidesName,
 } from './activity';
+import type { DiffScope } from './diffpane';
+import { isMode, showsProject } from './pickers';
+import { type FileChange, type StepKind, stepKind, turnChanges } from './steps';
 import { declinedTurns, hasActions, type StatsView, statsAnswers, statsView } from './turnfoot';
 
 /**
@@ -123,6 +126,13 @@ export interface ToolCallRow {
   name: string;
   label: string;
   state: ToolBlock['state'];
+  /** What it does, which gives its mark on the turn's timeline an icon and a colour (stepKind). */
+  kind: StepKind;
+  /**
+   * It runs while an approval of its turn has no answer: a command the sandbox stopped, which asks to run again
+   * outside it, or a subagent asking for one of its own calls. Its mark is filled, as a running step's is.
+   */
+  waiting: boolean;
   /** The plain verb it leads with (toolRowVerb). */
   verb: string;
   /** The verb says nothing of the tool, so a screen reader hears its name after it (verbHidesName). */
@@ -156,14 +166,25 @@ export type ToolPiece =
     };
 
 /**
+ * The files a turn changed, under its last group of steps (code and work), and the Changes pane's scope that holds
+ * them: the last turn's for the newest turn, the session's for an earlier one.
+ */
+export interface TurnChanges {
+  files: FileChange[];
+  scope: DiffScope;
+}
+
+/**
  * Tool calls drawn as one group: a run of calls, or the calls of a run between the asides it keeps on their own
- * rows. Its id is its first call's.
+ * rows. Its id is its first call's. The turn's last group carries the files the turn changed, in a mode with a
+ * Changes pane.
  */
 export interface ToolsRow {
   kind: 'tools';
   id: string;
   turnId: string;
   pieces: ToolPiece[];
+  changes?: TurnChanges;
 }
 
 /**
@@ -271,6 +292,8 @@ interface Context {
   lastToolId?: string;
   lastOutput?: LastOutput;
   waiting?: string;
+  /** The turns with an approval that has no answer yet. */
+  asking: ReadonlySet<string>;
   statsAnswers: ReadonlyMap<string, string>;
   /** Each answer's sources, by the answer's id; an answer with none is absent. */
   sources: ReadonlyMap<string, Source[]>;
@@ -283,7 +306,8 @@ interface Context {
  * The transcript's rows, in order. In chat and ask each turn's steps fold into an activity line, with the maps the
  * turn found as rows after it; in code and work every step is a row, and a long run of tool calls, with the asides
  * said between them, folds into one line. A finished turn's stats go in its answer's row, or on a line of their own
- * when it has none.
+ * when it has none. In code and work, which have a Changes pane, a turn's last group of steps carries the files the
+ * turn changed (withChanges).
  */
 export function transcriptRows(input: RowsInput): TranscriptRow[] {
   const { blocks, live } = input;
@@ -294,6 +318,7 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
     lastOutput: input.lastOutput,
     waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
+    asking: new Set(blocks.flatMap((b) => (b.kind === 'approval' && b.answer === undefined ? [b.turnId] : []))),
     statsAnswers: statsAnswers(blocks, asides),
     sources: answerSources(blocks),
     declined: declinedTurns(blocks),
@@ -301,7 +326,28 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
     input,
   };
-  return rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
+  const rows = rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
+  return isMode(input.mode) && showsProject(input.mode) ? withChanges(rows, blocks) : rows;
+}
+
+/**
+ * The rows with each turn's last group of tool steps carrying the files the turn changed (turnChanges), so its chips
+ * sit under the turn's steps however many groups its asides split them into. The newest turn's open the Changes
+ * pane's last turn, which is the changes since that turn started; an earlier turn's change is in the session's.
+ */
+function withChanges(rows: TranscriptRow[], blocks: readonly Block[]): TranscriptRow[] {
+  const newest = blocks.at(-1)?.turnId;
+  const last = new Map<string, number>();
+  rows.forEach((row, i) => {
+    if (row.kind === 'tools') last.set(row.turnId, i);
+  });
+  return rows.map((row, i) => {
+    if (row.kind !== 'tools' || last.get(row.turnId) !== i) return row;
+    const calls = blocks.filter((b): b is ToolBlock => b.kind === 'tool' && b.turnId === row.turnId);
+    const files = turnChanges(calls);
+    if (files.length === 0) return row;
+    return { ...row, changes: { files, scope: row.turnId === newest ? 'turn' : 'session' } };
+  });
 }
 
 /**
@@ -565,6 +611,8 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
     name: block.name,
     label: block.label,
     state: block.state,
+    kind: stepKind(block.name),
+    waiting: block.state === 'running' && ctx.asking.has(block.turnId),
     verb: toolRowVerb(block.name, callPhase(block)),
     sayName: verbHidesName(block.name),
     detail,

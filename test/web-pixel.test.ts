@@ -5,16 +5,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mix } from '../src/art/colour';
 import { EGG_H, EGG_W, eggAngle, eggPixels, SPOT_COUNT } from '../src/art/egg';
-import { SHIMMER_WIDTH, SPECKLE_STEPS, SPINNER, shimmerStep, TWINKLE } from '../src/art/motion';
+import { SHIMMER_WIDTH, SPECKLE_STEPS, shimmerStep } from '../src/art/motion';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE } from '../src/art/sprite';
 import type { EventFrame } from '../web/src/connection';
 import { Egg, eggRgba, speckleFor } from '../web/src/pixel/Egg';
-import { FlowSpinner } from '../web/src/pixel/FlowSpinner';
 import { frameAt, frameSubscriber, subscribeFrame, subscribeReduced } from '../web/src/pixel/frame';
 import { QUAIL_DARK, QUAIL_LIGHT, shades } from '../web/src/pixel/quail';
 import { Shimmer } from '../web/src/pixel/Shimmer';
 import { Sprite } from '../web/src/pixel/Sprite';
-import { Twinkle } from '../web/src/pixel/Twinkle';
 import { applyFrame, emptyConversation, isWorking } from '../web/src/store';
 import { BirdAndEgg } from '../web/src/views/Bird';
 
@@ -212,24 +210,6 @@ describe('the pixel components', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     stop();
     expect(listeners.size).toBe(0);
-  });
-
-  it('Twinkle is the star at its frame, hidden from readers', () => {
-    expect(html(createElement(Twinkle, { frame: 3 }))).toBe(
-      `<span class="twinkle" aria-hidden="true">${TWINKLE[3]}</span>`,
-    );
-    expect(html(createElement(Twinkle, { frame: TWINKLE.length }))).toContain(`>${TWINKLE[0]}<`);
-  });
-
-  it('FlowSpinner is the braille frame, hidden or named', () => {
-    expect(html(createElement(FlowSpinner, { frame: 7 }))).toBe(
-      `<span aria-hidden="true" class="flow-spinner">${SPINNER[7]}</span>`,
-    );
-    expect(html(createElement(FlowSpinner, { frame: 7, label: 'Running' }))).toBe(
-      // Named, its glyph is hidden inside, as Astryx's Spinner hides its drawing: the name alone is announced.
-      `<span role="progressbar" aria-label="Running" class="flow-spinner"><span aria-hidden="true">${SPINNER[7]}</span></span>`,
-    );
-    expect(html(createElement(FlowSpinner, { frame: SPINNER.length }))).toContain(`>${SPINNER[0]}<`);
   });
 });
 

@@ -244,7 +244,7 @@ const often = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${
 const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** The file an edit changed: its label is the path, with "(2 edits)" after it when one call made several. */
-const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, '');
+export const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, '');
 
 /**
  * How each tool quail words is said in a summary, most telling first: what it did, given its calls. Reads, edits and

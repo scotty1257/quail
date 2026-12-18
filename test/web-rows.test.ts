@@ -555,6 +555,94 @@ describe('a tool call row', () => {
   });
 });
 
+describe("a step on a turn's timeline (code and work)", () => {
+  it('carries its kind, which picks its icon and its colour', () => {
+    const kind = (name: string) => onlyCall(rows([tool({ name })])).kind;
+    expect(['read_file', 'grep', 'run_command', 'edit_file', 'memory'].map(kind)).toEqual([
+      'read',
+      'search',
+      'run',
+      'edit',
+      'other',
+    ]);
+  });
+
+  it('waits while it runs and an approval of its turn has no answer: a command the sandbox stopped, a subagent', () => {
+    const running = tool({ name: 'run_command', label: 'npm install', state: 'running', ms: undefined });
+    const asked = { ...approval, id: 'j', label: 'npm install' } as Block;
+    const waiting = (blocks: Block[]) => onlyCall(rows(blocks, { live: true })).waiting;
+    expect(waiting([user, running, asked])).toBe(true);
+    expect(waiting([user, running, { ...asked, answer: 'yes' } as Block])).toBe(false);
+    expect(waiting([user, running])).toBe(false);
+    // A step that is done no longer waits for anything, and neither does one of an earlier turn.
+    expect(waiting([user, tool({ name: 'run_command' }), asked])).toBe(false);
+    const later = { ...asked, turnId: 't2' } as Block;
+    expect(waiting([user, running, { ...user, id: 'a2', turnId: 't2' } as Block, later])).toBe(false);
+  });
+});
+
+describe('the files a turn changed (code and work)', () => {
+  const edit = (id: string, label: string, summary: string, turnId = t) =>
+    tool({ id, callId: id, turnId, name: 'edit_file', label, summary });
+  const groups = (list: readonly TranscriptRow[]) => ofKind(list, 'tools');
+
+  it("go under the turn's last steps, once, however many groups its asides split the steps into", () => {
+    const list = rows([
+      user,
+      edit('e1', 'src/parser.ts', '+10 -2'),
+      words('w1', 'Now the tests.', ['run_command']),
+      tool({ id: 'r1', callId: 'r1', name: 'run_command', label: 'npm test' }),
+      answer,
+    ]);
+    const [first, last] = groups(list);
+    expect(first.changes).toBeUndefined();
+    expect(last.changes?.files.map((f) => [f.path, f.counts])).toEqual([['src/parser.ts', { added: 10, removed: 2 }]]);
+  });
+
+  it('are none for a turn that changed no file, and none in chat or ask, which have no Changes pane', () => {
+    expect(groups(rows([user, read, answer]))[0].changes).toBeUndefined();
+    const blocks = [user, edit('e1', 'src/parser.ts', '+10 -2'), answer];
+    expect(groups(rows(blocks, { mode: 'work' }))[0].changes?.files).toHaveLength(1);
+    for (const mode of ['chat', 'ask']) {
+      const steps = activity(rows(blocks, { mode })).steps;
+      expect(groups(steps).map((g) => g.changes)).toEqual([undefined]);
+    }
+  });
+
+  it("open the newest turn's files in the Changes pane's last turn, and an earlier turn's in the session", () => {
+    const list = rows([
+      user,
+      edit('e1', 'src/parser.ts', '+10 -2'),
+      answer,
+      { ...user, id: 'a2', turnId: 't2' } as Block,
+      edit('e2', 'src/lexer.ts', '+1 -1', 't2'),
+      { ...answer, id: 'b2', turnId: 't2' } as Block,
+    ]);
+    expect(groups(list).map((g) => g.changes?.scope)).toEqual(['session', 'turn']);
+    // A newer turn that changed nothing still makes the earlier one's changes the session's.
+    const quiet = rows([
+      user,
+      edit('e1', 'src/parser.ts', '+10 -2'),
+      answer,
+      { ...user, id: 'a2', turnId: 't2' } as Block,
+    ]);
+    expect(groups(quiet)[0].changes?.scope).toBe('session');
+  });
+
+  it('count the files of a run folded into one line too', () => {
+    const list = rows([
+      user,
+      edit('e1', 'src/a.ts', '+1 -0'),
+      edit('e2', 'src/b.ts', '+2 -0'),
+      edit('e3', 'src/c.ts', '+3 -0'),
+      answer,
+    ]);
+    const [group] = groups(list);
+    expect(group.pieces.map((p) => p.kind)).toEqual(['run']);
+    expect(group.changes?.files.map((f) => f.name)).toEqual(['a.ts', 'b.ts', 'c.ts']);
+  });
+});
+
 describe('thoughts, plans and system lines', () => {
   it('titles a thought "Thinking…" while it streams, how long it took once done', () => {
     const title = (over: Record<string, unknown>) => ofKind(rows([{ ...thinking, ...over } as Block]), 'thinking')[0];

@@ -3122,7 +3122,7 @@ button.row-title:disabled {
   margin-inline-start: var(--spacing-2);
 }
 
-/* A row's mark sits centred in a fixed box, so a spinner, a dot or a star of any width starts the words at one place. */
+/* A row's mark sits centred in a fixed box, so a ring, a tick or the thinking dots start the words at one place. */
 .mark-slot {
   display: inline-flex;
   flex: none;
@@ -3139,12 +3139,11 @@ button.row-title:disabled {
 }
 
 /*
- * The title is the star's mark slot (empty once the thought is done), then the words. While it streams, the words
- * shimmer from their grey to the primary text. A flex row, not inline: Astryx trims the trigger label's line to the cap
- * height, and an inline title sits on that line's baseline with its words below the chevron.
+ * The title is a mark slot holding the thinking dots while the thought streams (empty once it is done), then the
+ * words. A flex row, not inline: Astryx trims the trigger label's line to the cap height, and an inline title sits on
+ * that line's baseline with its words below the chevron.
  */
 .thinking-title {
-  --quail-shimmer-bright: var(--color-text-primary);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -3188,9 +3187,8 @@ button.row-title:disabled {
   min-width: 0;
 }
 
-/* While the turn runs, the words shimmer from their grey to the primary text. */
+/* While the turn runs, the thinking dots come before the step at work. */
 .activity-title {
-  --quail-shimmer-bright: var(--color-text-primary);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -3198,12 +3196,53 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* The star's frames differ in width; a fixed box keeps the words from shuffling sideways as it twinkles. */
-.activity-title .twinkle {
+/*
+ * Live thinking: three small dots that brighten and dim in turn, a third of a cycle apart, in the rows' grey. They
+ * fill the mark slot's width, so the words beside them start where a tool row's do. Under Reduce Motion they hold
+ * still at full strength; the words beside them say quail is thinking either way.
+ */
+.thinking-dots {
+  display: inline-flex;
   flex: none;
-  width: var(--spacing-3);
+  align-items: center;
+  gap: var(--spacing-0-5);
   color: var(--color-text-secondary);
-  text-align: center;
+}
+
+.thinking-dots > span {
+  /* Each dot's place in the turn: 0, 1, 2, each a third of a cycle after the one before. */
+  --quail-pulse-at: 0;
+  width: var(--spacing-1);
+  height: var(--spacing-1);
+  border-radius: 50%;
+  background-color: currentColor;
+  animation: thinking-pulse var(--quail-pulse) ease-in-out infinite;
+  animation-delay: calc(var(--quail-pulse) * var(--quail-pulse-at) / 3);
+}
+
+.thinking-dots > span:nth-child(2) {
+  --quail-pulse-at: 1;
+}
+
+.thinking-dots > span:nth-child(3) {
+  --quail-pulse-at: 2;
+}
+
+@keyframes thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-dots > span {
+    animation: none;
+  }
 }
 
 .activity-text {
@@ -3335,7 +3374,8 @@ button.row-title:disabled {
   font-weight: var(--font-weight-normal);
 }
 
-.tool .astryx-collapsible-trigger > :last-child {
+/* The label span, whichever side the chevron is on: with it at the end, a phone's row ran past the turn's edge. */
+.tool .astryx-collapsible-trigger > :not(.astryx-icon) {
   min-width: 0;
 }
 
@@ -3354,11 +3394,6 @@ button.row-title:disabled {
 .tool-verb {
   flex: none;
   font-weight: var(--font-weight-medium);
-}
-
-/* A running tool's verb shimmers from its muted grey to ink, as a thought does. */
-.tool-running .tool-verb {
-  --quail-shimmer-bright: var(--color-text-primary);
 }
 
 /* What the call acted on (a path, a command, a query), set as inline code is in an answer. */
@@ -3409,6 +3444,225 @@ button.row-title:disabled {
 }
 
 /*
+ * The turn's timeline. Each step's mark is a ring in its kind's colour (the --quail-kind-* tokens) holding its kind's
+ * icon: hollow once the step is done, filled while it runs or waits for an answer, its icon knocked out of the fill in
+ * the page's colour. A failed step and one that left a failed check hold their cross or triangle in the status colour
+ * instead. A folded run, whose calls are of several kinds, and any other kind of step have a neutral ring round a dot.
+ *
+ * The icon sits in the ring rather than in its place: at the rows' small type a bare 10px glyph is a speck beside the
+ * words, and a ring of one size for every kind keeps the column even and gives the line something to join.
+ */
+.tool {
+  --quail-step-ink: var(--quail-kind-other);
+}
+
+.tool[data-tool-kind="read"] {
+  --quail-step-ink: var(--quail-kind-read);
+}
+
+.tool[data-tool-kind="search"] {
+  --quail-step-ink: var(--quail-kind-search);
+}
+
+.tool[data-tool-kind="run"] {
+  --quail-step-ink: var(--quail-kind-run);
+}
+
+.tool[data-tool-kind="edit"] {
+  --quail-step-ink: var(--quail-kind-edit);
+}
+
+.tool-ring {
+  display: inline-flex;
+  box-sizing: border-box;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  border: calc(var(--border-width) * 1.5) solid currentColor;
+  border-radius: 50%;
+  color: var(--quail-step-ink);
+  font-size: calc(var(--spacing-2) + var(--spacing-0-5));
+  line-height: 1;
+}
+
+.tool-error .tool-ring,
+.tool-warning .tool-ring {
+  color: inherit;
+}
+
+.tool-icon {
+  width: calc(var(--spacing-2) + var(--spacing-0-5));
+  height: calc(var(--spacing-2) + var(--spacing-0-5));
+  stroke-width: 2.2;
+}
+
+.tool-dot {
+  width: var(--spacing-1);
+  height: var(--spacing-1);
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.tool-running .tool-ring,
+.tool-waiting .tool-ring {
+  background-color: var(--quail-step-ink);
+}
+
+.tool-running .tool-ring > *,
+.tool-waiting .tool-ring > * {
+  color: var(--quail-chat-fill);
+}
+
+.tool-running .tool-dot,
+.tool-waiting .tool-dot {
+  background-color: var(--quail-chat-fill);
+}
+
+/*
+ * The line that joins a group's steps: a 2px rule down the marks' column, in pieces, so it stops at each ring's edge
+ * instead of being painted over (the turn's tint is see-through, so a ring filled to hide it would show). Each step's
+ * mark slot stretches over its row and draws the piece above its ring (not on the first step) and the piece below it
+ * (not on the last); what stands between two steps (a step's opened output, a map, pictures) draws the piece beside
+ * it. Nothing after the last step has one, so the line ends at the last ring.
+ */
+.tools {
+  /* Where the line runs, down the middle of the marks' column, and its colour: a border a little nearer the grey. */
+  --quail-line-at: calc((var(--spacing-4) - var(--spacing-0-5)) / 2);
+  --quail-line: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
+}
+
+.tools > .tool > .tool-row > .mark-slot,
+.tools > .tool > .astryx-collapsible > .astryx-collapsible-trigger .tool-row > .mark-slot {
+  position: relative;
+  align-self: stretch;
+}
+
+.tools > .tool:not(:first-child) > .tool-row > .mark-slot::before,
+.tools > .tool:not(:first-child) > .astryx-collapsible > .astryx-collapsible-trigger .tool-row > .mark-slot::before {
+  content: "";
+  position: absolute;
+  inset-block: 0 calc(50% + var(--spacing-4) / 2);
+  inset-inline-start: var(--quail-line-at);
+  width: var(--spacing-0-5);
+  background-color: var(--quail-line);
+}
+
+.tools > .tool:has(~ .tool) > .tool-row > .mark-slot::after,
+.tools > .tool:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-trigger .tool-row > .mark-slot::after {
+  content: "";
+  position: absolute;
+  inset-block: calc(50% + var(--spacing-4) / 2) 0;
+  inset-inline-start: var(--quail-line-at);
+  width: var(--spacing-0-5);
+  background-color: var(--quail-line);
+}
+
+.tools > .tool:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content {
+  position: relative;
+}
+
+.tools > .tool:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--quail-line-at);
+  width: var(--spacing-0-5);
+  background-color: var(--quail-line);
+}
+
+/*
+ * A map or pictures stand in under the words, so the line runs beside them; between two steps, the piece beside one
+ * reaches over its margins to the rows above and below.
+ */
+.tools > :is(.map, .tool-images) {
+  position: relative;
+  margin-inline-start: var(--spacing-6);
+}
+
+.tools > :is(.map, .tool-images):has(~ .tool)::before {
+  content: "";
+  position: absolute;
+  inset-block: calc(var(--spacing-2) * -1);
+  inset-inline-start: calc(var(--quail-line-at) - var(--spacing-6));
+  width: var(--spacing-0-5);
+  background-color: var(--quail-line);
+}
+
+/*
+ * The files a turn changed, under its steps on the words' column: a chip each, its name then the lines added and
+ * removed in the success and error colours, in figures of one width. Each is a button that opens the Changes pane at
+ * its file; the chips wrap onto more lines in a narrow window.
+ */
+.tool-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1-5);
+  margin: var(--spacing-1) 0 var(--spacing-1) var(--spacing-6);
+  padding: 0;
+  list-style: none;
+}
+
+.tool-change {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  max-width: 100%;
+  min-block-size: var(--size-element-sm);
+  margin: 0;
+  padding: 0 var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color var(--quail-snap) var(--quail-ease-soft);
+}
+
+.tool-change:hover {
+  border-color: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
+}
+
+.tool-change:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.tool-change-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-change-added {
+  color: var(--color-text-success);
+}
+
+.tool-change-removed {
+  color: var(--color-text-error);
+}
+
+/* Under a finger a chip is a whole target tall, as the message row's buttons are. */
+@media (pointer: coarse) {
+  .tool-change {
+    min-block-size: var(--spacing-10);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-change {
+    transition: none;
+  }
+}
+
+/*
  * A run of three or more calls folded into one line (code and work): what they did, in the verbs' face and weight, then
  * their time at the far edge. Opened, the calls' rows and the asides said between them stand in under the words, as an
  * activity line's steps do.
@@ -3439,6 +3693,11 @@ button.row-title:disabled {
   line-height: var(--quail-code-leading);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A step's opened output stands in under its words, so the timeline's line runs beside it. */
+.tools > [data-kind="tool"] > .astryx-collapsible > .astryx-collapsible-content .tool-more {
+  margin-inline-start: var(--spacing-6);
 }
 
 /*
@@ -3913,10 +4172,6 @@ button.row-title:disabled {
     animation: none;
     transition: none;
   }
-}
-
-.flow-spinner {
-  color: var(--color-text-secondary);
 }
 
 /*

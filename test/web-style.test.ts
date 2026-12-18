@@ -36,6 +36,7 @@ import {
   normalized,
   paint,
   paintToken,
+  REDUCE_MOTION,
   ROOT,
   resolveVars,
   rulesOf,
@@ -45,6 +46,7 @@ import {
   themeValue,
   token,
   tokenValue,
+  toOklab,
 } from './css';
 
 /*
@@ -491,16 +493,24 @@ describe('the browser stylesheet', () => {
     );
   });
 
-  it('draws nothing as a pill but the avatar, the cache dot and the circle standing in for a lab with no mark', () => {
-    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar, the turn stats' cache dot and the
-    // model menu's placeholder mark (a ring where a lab's logo would be) are the only things drawn fully round,
-    // whichever way a rule writes it.
+  it('draws nothing as a pill but the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
+    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar, the dots (the turn stats' cache
+    // dot, live thinking's three, the dot in a neutral step's ring) and the rings (the model menu's placeholder mark
+    // where a lab's logo would be, a tool step's mark on the timeline) are the only things drawn fully round, whichever
+    // way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
     const round = rulesOf(CSS)
       .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
-    expect(round).toEqual(['.shell-avatar', '.turn-stats-dot', '.lab-mark-none']);
+    expect(round).toEqual([
+      '.shell-avatar',
+      '.thinking-dots > span',
+      '.tool-ring',
+      '.tool-dot',
+      '.turn-stats-dot',
+      '.lab-mark-none',
+    ]);
   });
 
   it('rounds every control you press or choose: no pixel steps and no square corners', () => {
@@ -1809,5 +1819,139 @@ describe("quail's turns and its answers", () => {
       expect(numbers, theme).toBeGreaterThanOrEqual(3);
       expect(numbers, theme).toBeLessThan(contrast(token('color-syntax-comment')[theme], code));
     }
+  });
+});
+
+/**
+ * The turn's timeline of tool steps (web/src/views/Transcript.tsx): a ring per step in its kind's colour, the line
+ * that joins them, live thinking's dots and the chips of the files a turn changed.
+ */
+describe("a turn's timeline", () => {
+  const KINDS = ['read', 'search', 'run', 'edit', 'other'] as const;
+  /** The turn's tint over the chat's fill, as the turn's rows stand on it. */
+  const tint = (theme: Theme) => {
+    const page = paint('var(--quail-chat-fill)', theme, token('color-background-body')[theme]);
+    const fill = declaredAtTop('.turn-band', 'background-color');
+    if (!fill) throw new Error('.turn-band paints no tint');
+    return { page, band: paint(fill, theme, page) };
+  };
+  const kind = (name: string, theme: Theme, ground: string) => paint(`var(--quail-kind-${name})`, theme, ground);
+
+  it('colours each kind of step from the theme, the search blue the terminal draws a read-only tool in', () => {
+    expect(themeValue('quail-kind-read')).toBe('var(--color-text-success)');
+    expect(themeValue('quail-kind-search')).toBe(`light-dark(${RISK.light.safe}, ${RISK.dark.safe})`);
+    expect(themeValue('quail-kind-run')).toBe('var(--color-text-primary)');
+    expect(themeValue('quail-kind-other')).toBe('var(--color-text-secondary)');
+    // A step's row picks its kind's colour by its data-tool-kind (stepKind), and any other kind is neutral.
+    expect(declaredAtTop('.tool', '--quail-step-ink')).toBe('var(--quail-kind-other)');
+    for (const name of KINDS.slice(0, 4)) {
+      expect(declaredAtTop(`.tool[data-tool-kind="${name}"]`, '--quail-step-ink')).toBe(`var(--quail-kind-${name})`);
+    }
+    expect(declaredAtTop('.tool-ring', 'color')).toBe('var(--quail-step-ink)');
+  });
+
+  it.each(THEMES)("reads each kind's ring and icon at 3:1 on the turn's tint, hollow and filled (%s)", (theme) => {
+    const { page, band } = tint(theme);
+    // The knockout in a filled ring is the page's colour, as the icon's hole shows the page under the ring.
+    expect(declaredAtTop('.tool-running .tool-ring > *', 'color')).toBe('var(--quail-chat-fill)');
+    const short = KINDS.flatMap((name) => {
+      const ink = kind(name, theme, band);
+      const hollow = contrast(ink, band);
+      const knockout = contrast(page, ink);
+      return [
+        ...(hollow < 3 ? [`${name} on the tint ${hollow.toFixed(2)}:1`] : []),
+        ...(knockout < 3 ? [`${name} knocked out ${knockout.toFixed(2)}:1`] : []),
+      ];
+    });
+    expect(short).toEqual([]);
+  });
+
+  it.each(THEMES)('tells the kinds apart, and from a failure and a warning (%s)', (theme) => {
+    // Distance in OKLab, × 100: 8 or more reads as another colour at a ring's size.
+    const { band } = tint(theme);
+    const distance = (a: string, b: string) => {
+      const [x, y] = [toOklab(a), toOklab(b)];
+      return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+    };
+    const named = Object.fromEntries([
+      ...KINDS.map((name) => [name, kind(name, theme, band)]),
+      ['error', paint('var(--color-text-error)', theme, band)],
+      ['warning', paint('var(--color-text-warning)', theme, band)],
+    ]);
+    // The four kinds with an icon from each other; all five from the status colours. A neutral step is told from the
+    // rest by the dot in its ring, not its grey.
+    const pairs = [
+      ...KINDS.slice(0, 4).flatMap((a, i) => KINDS.slice(i + 1, 4).map((b) => [a, b])),
+      ...KINDS.flatMap((a) => ['error', 'warning'].map((b) => [a, b])),
+    ];
+    const close = pairs.flatMap(([a, b]) => {
+      const d = distance(named[a], named[b]);
+      return d < 8 ? [`${a} and ${b}: ${d.toFixed(1)}`] : [];
+    });
+    expect(pairs).toHaveLength(16);
+    expect(close).toEqual([]);
+  });
+
+  it('draws a step as a ring the mark slot holds, filled while it runs or waits, and the line 2px wide', () => {
+    expect(lengthPx(declaredAtTop('.tool-ring', 'width') ?? '')).toBe(lengthPx('var(--spacing-4)'));
+    expect(declaredAtTop('.tool-ring', 'border-radius')).toBe('50%');
+    for (const state of ['.tool-running', '.tool-waiting']) {
+      expect(declaredAtTop(`${state} .tool-ring`, 'background-color'), state).toBe('var(--quail-step-ink)');
+    }
+    // A failed step and one that left a failed check take the mark slot's status colour.
+    expect(declaredAtTop('.tool-error .tool-ring', 'color')).toBe('inherit');
+    const pieces = rulesOf(CSS).filter((r) =>
+      r.selectors.some((s) => s.startsWith('.tools >') && /::(?:before|after)$/.test(s)),
+    );
+    expect(pieces.length).toBeGreaterThanOrEqual(4);
+    for (const rule of pieces) {
+      const set = Object.fromEntries(decls(rule.body));
+      expect(lengthPx(set.width ?? ''), rule.selectors[0]).toBe(2);
+      expect(set['background-color'], rule.selectors[0]).toBe('var(--quail-line)');
+    }
+    // The line stops at the last step: no piece is drawn below it, and none beside what follows it.
+    expect(pieces.flatMap((r) => r.selectors).filter((s) => s.includes('::after'))).toEqual(
+      expect.arrayContaining(['.tools > .tool:has(~ .tool) > .tool-row > .mark-slot::after']),
+    );
+    for (const selector of pieces.flatMap((r) => r.selectors)) {
+      expect(selector, selector).toMatch(/:has\(~ \.tool\)|:not\(:first-child\)/);
+    }
+  });
+
+  it('pulses the thinking dots in turn, and holds them still under Reduce Motion', () => {
+    expect(declaredAtTop('.thinking-dots > span', 'animation')).toMatch(/^thinking-pulse var\(--quail-pulse\) /);
+    expect(declaredAtTop('.thinking-dots > span', 'animation-delay')).toBe(
+      'calc(var(--quail-pulse) * var(--quail-pulse-at) / 3)',
+    );
+    const places = [1, 2, 3].map((n) =>
+      Number(declaredAtTop(`.thinking-dots > span${n === 1 ? '' : `:nth-child(${n})`}`, '--quail-pulse-at')),
+    );
+    expect(places).toEqual([0, 1, 2]);
+    const still = rulesOf(CSS).filter(
+      (r) => r.at.length === 1 && r.at[0] === REDUCE_MOTION && r.selectors.includes('.thinking-dots > span'),
+    );
+    expect(still.flatMap((r) => decls(r.body))).toContainEqual(['animation', 'none']);
+  });
+
+  it.each(THEMES)("reads a change chip's counts at 4.5:1 on its fill (%s)", (theme) => {
+    const { band } = tint(theme);
+    const fill = paint(declaredAtTop('.tool-change', 'background-color') ?? '', theme, band);
+    for (const part of ['.tool-change-added', '.tool-change-removed']) {
+      const colour = paint(declaredAtTop(part, 'color') ?? '', theme, fill);
+      expect(contrast(colour, fill), part).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(paint('var(--color-text-primary)', theme, fill), fill)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('wraps the chips in a narrow window, rings the one in focus and makes each a target under a finger', () => {
+    expect(declaredAtTop('.tool-changes', 'flex-wrap')).toBe('wrap');
+    expect(declared('.tool-change:focus-visible', 'outline')).toBe(
+      'var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color)',
+    );
+    const coarse = rulesOf(CSS)
+      .filter((r) => r.at.includes('@media (pointer: coarse)') && r.selectors.includes('.tool-change'))
+      .flatMap((r) => decls(r.body))
+      .find(([p]) => p === 'min-block-size')?.[1];
+    expect(lengthPx(coarse ?? '')).toBeGreaterThanOrEqual(40);
   });
 });
