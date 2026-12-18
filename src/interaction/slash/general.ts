@@ -91,9 +91,9 @@ export function cmdThink(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const on = wantedOn(arg, s.think);
+  const on = wantedOn(arg, !!s.think);
   if (on === undefined) return notice('Usage: /think [on|off]', 'warn');
-  if (on === s.think) return notice(`Thinking is already ${s.think ? 'on' : 'off'}`, 'info');
+  if (on === !!s.think) return notice(`Thinking is already ${s.think ? 'on' : 'off'}`, 'info');
   s.think = on;
   notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
 }

@@ -120,7 +120,7 @@ export function barState(
     ...modeParts(s),
     model: s.model,
     loading: ui.modelReady ? undefined : flow(spinner(ui.frame), ui.frame),
-    think: s.think,
+    think: !!s.think,
     web: !isProjectMode(s.mode) && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
     ctxPct: ui.ctxPct,
     tps: ui.tps,

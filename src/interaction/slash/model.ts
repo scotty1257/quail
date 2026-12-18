@@ -1,6 +1,7 @@
 import { saveModelChoice } from '../../config/edit';
 import { makeRoomFor } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
+import { startingLevel, thinkOf } from '../../llm/thinklevels';
 import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
@@ -33,6 +34,7 @@ export async function cmdHeavy(ctx: CommandContext) {
 function switchModel(host: CommandContext['host'], model: string): void {
   const s = host.session();
   s.model = model;
+  s.think = thinkOf(startingLevel(s.config, model, s.mode)); // each model remembers its own level
   host.refresh();
   const r = remoteModel(model);
   if (r && missingKey(r)) {

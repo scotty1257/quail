@@ -102,7 +102,7 @@ describe('router and watchdog in the loop', () => {
   });
 
   it('fixed policy always thinks', async () => {
-    const s = await session({ thinking: { policy: 'fixed' } });
+    const s = await session({ thinking: { policy: 'fixed', models: {} } });
     writeFileSync(join(s.cwd, 'a.txt'), 'a');
     fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done' }];
     await go(s, 'go');

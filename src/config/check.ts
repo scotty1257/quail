@@ -8,6 +8,7 @@ import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from '../voice/tts';
 /** Sections whose keys are free-form (model names, providers, languages), with the type each value must have. */
 const MAPS: Record<string, 'number' | 'string' | 'object' | 'any'> = {
   context: 'number',
+  'thinking.models': 'string',
   keepAlive: 'string',
   'reasoning.replay': 'string',
   lsp: 'string',
@@ -29,6 +30,7 @@ const ENUMS: Record<string, string[]> = {
   'voice.recorder': ['auto', 'sox', 'ffmpeg'],
   'voice.engine': ['kokoro', 'say'],
   'reasoning.replay.*': ['preserve', 'drop'],
+  'thinking.models.*': ['off', 'low', 'medium', 'high'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };
 
@@ -45,6 +47,9 @@ const RANGES: Record<string, [number, number]> = {
 };
 
 /** Numbers that count something, so 2.5 steps is as wrong as -2. */
+/** Map sections where a value outside its enum is dropped (the default applies), not just reported. */
+const DROP_BAD_ENUM = new Set(['thinking.models']);
+
 const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port', 'voice.threads']);
 
 /** Lists that become command-line arguments, so every item must be a string. */
@@ -156,8 +161,10 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
           continue;
         }
         const allowed = ENUMS[`${path}.*`];
-        if (allowed && !allowed.includes(x as string))
+        if (allowed && !allowed.includes(x as string)) {
           issues.push({ path: p, message: `must be one of ${allowed.map((a) => `"${a}"`).join(', ')}` });
+          if (DROP_BAD_ENUM.has(path)) delete v[k];
+        }
       }
       return;
     }

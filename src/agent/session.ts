@@ -20,6 +20,7 @@ import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImage
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
+import { startingLevel, thinkOf } from '../llm/thinklevels';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
@@ -193,7 +194,8 @@ export class Session {
   mode: Mode;
   cwd: string;
   model: string;
-  think: boolean;
+  /** Off, on, or a level; `true` is the provider's default. Set from the model's starting level. */
+  think: Think;
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
@@ -298,7 +300,7 @@ export class Session {
     this.cwd = o.cwd;
     this.model = routeModel(o.config, o.model);
     this.history = o.history ?? openFileHistory({ cwd: o.cwd, conversation: this.id });
-    this.think = o.config.think[o.mode];
+    this.think = thinkOf(startingLevel(o.config, this.model, o.mode));
     this.auto = isProjectMode(o.mode) && o.config.autoApprove;
     this.tools = o.tools;
     // A saved one is loaded (old shapes, dangling tool calls); a mode switch hands its live one over.

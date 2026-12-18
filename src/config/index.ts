@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
 import { remoteContextLength } from '../llm/remotecontext';
+import type { ThinkLevel } from '../llm/thinklevels';
 import type { McpServerConfig } from '../mcp/transport';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
@@ -41,7 +42,11 @@ export interface Config {
   };
   think: Record<Mode, boolean>;
   /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
-  thinking: { policy: 'router' | 'fixed' };
+  thinking: {
+    policy: 'router' | 'fixed';
+    /** The level each model starts at, keyed by the full model id as `Session.model` holds it (`/think` saves here). */
+    models: Record<string, ThinkLevel>;
+  };
   /** Per-request limits: seconds without a new token (a stall), and a decode cap (0 = none). A runaway request is retried once without thinking. */
   watchdog: { requestSec: number; maxTokens: number };
   /** Context window (num_ctx) per model; `default` applies to everything else. */
@@ -271,7 +276,7 @@ export const DEFAULTS: Config = {
   },
   // work thinks like code: it edits files with exact old_string copies, where a step of reasoning pays.
   think: { ask: false, chat: false, code: true, work: true },
-  thinking: { policy: 'router' },
+  thinking: { policy: 'router', models: {} },
   watchdog: { requestSec: 300, maxTokens: 8192 },
   context: { default: 131072 },
   keepAlive: { default: '30m' },
@@ -575,6 +580,10 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # policy = "router"        # think after user messages and failures, not after successful tool calls; "fixed" = always
 #                          # routing is safe by default: quail detects and remembers models whose template re-reads
 #                          # the prompt when thinking switches per step, and keeps thinking fixed for just those
+
+[thinking.models]          # how much each model thinks: "off", "low", "medium" or "high" (/think saves here)
+# "local/ornith-1.5-35b" = "high"
+# "openrouter/anthropic/claude-sonnet-5.5" = "medium"
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)

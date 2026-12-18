@@ -1,7 +1,8 @@
-import type { Config } from '../config';
+import type { Config, Mode } from '../config';
 import type { Think } from './backend';
 import { alwaysThinks, providerKind } from './client';
 import { cachedOpenRouterModel } from './openrouter';
+import { isHosted } from './providers';
 
 /** How much a model thinks: off, or a rising amount. Each backend turns a level into its own request field. */
 export type ThinkLevel = 'off' | 'low' | 'medium' | 'high';
@@ -41,4 +42,35 @@ export function offeredLevels(_config: Config, model: string): ThinkLevel[] {
   }
   if (kind === 'ollama' && model.includes('gpt-oss')) return SCALE.slice(1);
   return ['off', 'high'];
+}
+
+/**
+ * The offered level nearest `level` on the scale; a tie goes to the lower one (less thinking is the cheaper
+ * mistake). An empty `offered` leaves the level as it is.
+ */
+export function clampLevel(level: ThinkLevel, offered: ThinkLevel[]): ThinkLevel {
+  const at = SCALE.indexOf(level);
+  let best = level;
+  let bestGap = Number.POSITIVE_INFINITY;
+  for (const o of offered) {
+    const gap = Math.abs(SCALE.indexOf(o) - at);
+    if (gap < bestGap || (gap === bestGap && SCALE.indexOf(o) < SCALE.indexOf(best))) {
+      best = o;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
+const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
+
+/**
+ * The level a model starts at: the one saved for it under `[thinking.models]`, else the mode's `[think]` switch
+ * (off, or on, which is high for a local model and medium for a hosted one, where high reasoning is slow and dear),
+ * then clamped to what the model offers so a stale save or a model that always reasons never sends a refused level.
+ */
+export function startingLevel(config: Config, model: string, mode: Mode): ThinkLevel {
+  const saved = Object.hasOwn(config.thinking.models, model) ? config.thinking.models[model] : undefined;
+  const fallback: ThinkLevel = config.think[mode] ? (isHosted(model) ? 'medium' : 'high') : 'off';
+  return clampLevel(isLevel(saved) ? saved : fallback, offeredLevels(config, model));
 }

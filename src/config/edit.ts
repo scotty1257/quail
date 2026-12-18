@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
+import type { ThinkLevel } from '../llm/thinklevels';
 import { writePrivateFile } from '../privatefs';
 
 /** A value config.toml can hold: the settings page writes booleans, whole and fractional numbers, and strings. */
@@ -73,7 +74,7 @@ function editTomlValue(
   uncommentTemplate: boolean,
 ): string | undefined {
   const lines = text.split('\n');
-  const line = `${key} = ${tomlLiteral(value)}`;
+  const line = `${tomlKey(key)} = ${tomlLiteral(value)}`;
   if (table === undefined)
     return editRegion(lines, topLevelRegion(lines), key, value, { top: true, uncommentTemplate });
   const region = tableRegion(lines, table);
@@ -86,6 +87,13 @@ function editTomlValue(
 function tomlLiteral(value: TomlScalar): string {
   return typeof value === 'string' ? JSON.stringify(value) : String(value);
 }
+
+/** How a key is written: bare when TOML allows it (`A-Za-z0-9_-`), else a basic string (`"local/ornith:q4"`). */
+function tomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The table header name on a `[name]` line, or undefined for any other line (including `[[array]]`). */
 function headerName(line: string): string | undefined {
@@ -123,15 +131,17 @@ function editRegion(
   value: TomlScalar,
   options: { top: boolean; uncommentTemplate: boolean },
 ): string | undefined {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // The key may be bare or in double quotes (`"code" = …`); both are the same key in TOML.
-  const live = new RegExp(`^\\s*(?:${escaped}|"${escaped}")\\s*=\\s*`);
-  const commented = new RegExp(`^\\s*#\\s*${escaped}\\s*=\\s*`);
+  const written = tomlKey(key);
+  const escaped = escapeRegex(key);
+  const quoted = escapeRegex(JSON.stringify(key));
+  // A bare key may also be in double quotes (`"code" = …`); both are the same key in TOML.
+  const live = new RegExp(`^\\s*(?:${written === key ? `${escaped}|` : ''}${quoted})\\s*=\\s*`);
+  const commented = new RegExp(`^\\s*#\\s*${written === key ? escaped : quoted}\\s*=\\s*`);
   const liveAt = findLine(lines, region, (l) => live.test(l));
   if (liveAt >= 0) return replaceValue(lines, liveAt, live, value);
   const commentedAt = options.uncommentTemplate ? findLine(lines, region, (l) => commented.test(l)) : -1;
-  if (commentedAt >= 0) return uncomment(lines, commentedAt, commented, key, value);
-  lines.splice(insertionPoint(lines, region, options.top), 0, `${key} = ${tomlLiteral(value)}`);
+  if (commentedAt >= 0) return uncomment(lines, commentedAt, commented, written, value);
+  lines.splice(insertionPoint(lines, region, options.top), 0, `${written} = ${tomlLiteral(value)}`);
   return lines.join('\n');
 }
 
@@ -209,12 +219,16 @@ function valueEnd(s: string): number {
   return comment ? comment.index : s.length;
 }
 
-/** True when `text` parses and `key` (in `table`, or at the top level) holds exactly `value`. */
+/** True when `text` parses and `key` (in `table`, a dotted path such as `thinking.models`, or at the top level) holds exactly `value`. */
 function readsBack(text: string, table: string | undefined, key: string, value: TomlScalar): boolean {
   try {
     const parsed = parse(text) as Record<string, unknown>;
-    const scope = table === undefined ? parsed : (parsed[table] as Record<string, unknown> | undefined);
-    return scope?.[key] === value;
+    let scope: unknown = parsed;
+    for (const part of table === undefined ? [] : table.split('.')) {
+      if (typeof scope !== 'object' || scope === null) return false;
+      scope = (scope as Record<string, unknown>)[part];
+    }
+    return typeof scope === 'object' && scope !== null && (scope as Record<string, unknown>)[key] === value;
   } catch {
     return false;
   }
@@ -236,4 +250,12 @@ export function saveModelChoice(path: string, role: string, model: string) {
 export function saveConfigValue(path: string, table: string | undefined, key: string, value: TomlScalar) {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
   writePrivateFile(path, setTomlValue(text, table, key, value));
+}
+
+/**
+ * Remember how much `model` thinks: `[thinking.models] "<model>" = "<level>"`. The key is the full model id, which
+ * has `/`, `:` or `.` in it, so it is written quoted. Same privacy and atomicity as saveConfigValue.
+ */
+export function saveThinkLevel(path: string, model: string, level: ThinkLevel) {
+  saveConfigValue(path, 'thinking.models', model, level);
 }
