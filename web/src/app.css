@@ -114,7 +114,7 @@
 /*
  * The title line: how far under the top of the window the sidebar's name and a page's title both stand, so the two
  * read as one line of type across the sidebar's edge. It is 48px: the main area's 16px padding and the 32px corner
- * egg, which therefore stands on the same line, as does the logo's letter in the collapsed rail.
+ * egg, which therefore stands on the same line, as does the logo's letter in the rail.
  */
 :root {
   --quail-title-line: var(--spacing-12);
@@ -147,7 +147,7 @@
 }
 
 /*
- * Menus and popovers (every Selector's list, every DropdownMenu, the collapsed rail's Recent) cast Covey's deeper
+ * Menus and popovers (every Selector's list, every DropdownMenu, the rail's Recent panel) cast Covey's deeper
  * shadow in place of Astryx's light one, as a box-shadow on the surface itself: a filter on the [popover] layer around
  * it was rasterised again on every frame of the entrance, which read as choppy.
  *
@@ -328,7 +328,7 @@
 }
 
 /*
- * The logo (web/src/logo.ts) by its height: 26px in the sidebar heading and 32px in the collapsed rail and the phone
+ * The logo (web/src/logo.ts) by its height: 26px in the drawer's heading and 32px in the rail and the phone
  * bar. Its width follows from its 859 by 963 frame, or the 1749.15 by 963 one when it spells the name (its Q is
  * smaller there, so the frame is narrower than the letter's and the word's sum). It is a drawing,
  * not pixel art, so any size stays sharp.
@@ -353,7 +353,7 @@
 
 /*
  * How far the 32px logo's tail hangs below the letter's baseline: 160 of its 963 units (web/src/logo.ts). The phone
- * bar's words and the collapsed rail's logo are placed by it, so they stand on the letter's baseline.
+ * bar's words and the rail's logo are placed by it, so they stand on the letter's baseline.
  */
 :root {
   --logo-sm-descent: calc(var(--spacing-8) * 160 / 963);
@@ -386,10 +386,10 @@
 }
 
 /*
- * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above). The
- * 26px logo of the wide sidebar stands 18px under the window's top (the header's 8px padding and the heading's own
- * margin) and the margin under it keeps the header 64px tall, as the folded rail's is, so the icons under it do not
- * jump when the sidebar folds. The collapsed rail's heading is the letter alone.
+ * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above); the
+ * rail's heading is the letter alone. The margins on the 26px logo's heading are the old wide sidebar's (18px clear
+ * above it, a 64px header): only the phone's drawer draws that logo now, and it sets its own margins, below. They go
+ * when --quail-logo-clear leaves astryx.css.
  */
 .shell-heading {
   align-items: flex-end;
@@ -401,18 +401,23 @@
 }
 
 /*
- * The rail itself is 8px wider than Astryx draws it (56px for 48px), so the logo has room at its sides, and the icons
- * under it a little more air too.
+ * The rail, a wide window's whole sidebar, is 60px: 12px wider than Astryx draws it, so the logo has room at its sides
+ * and the 36px icons under it some air. What starts beside it in the Quail app reads its width (.chat-corner,
+ * .page-frame).
  */
+:root {
+  --quail-rail-width: calc(var(--spacing-12) + var(--spacing-3));
+}
+
 .astryx-side-nav:has(.shell-heading > :only-child) {
-  width: calc(var(--spacing-12) + var(--spacing-2));
+  width: var(--quail-rail-width);
 }
 
 /*
- * In the collapsed rail the heading link holds the 32px logo alone. Astryx puts it hard under the header's 8px
+ * In the rail the heading link holds the 32px logo alone. Astryx puts it hard under the header's 8px
  * padding, with the first icon 16px below it, cramped against the top of the window. The margins stand the letter on
- * the title line, as every page's title stands, and keep the header as tall as the wide sidebar's (64px), so the
- * icons under it do not jump when the sidebar folds.
+ * the title line, as every page's title stands, and keep the header 64px tall, the height the Quail app's top row
+ * needs above the icons.
  */
 .shell-heading:has(> :only-child) {
   margin-block: calc(var(--quail-title-line) - var(--spacing-2) - var(--spacing-8) + var(--logo-sm-descent))
@@ -421,8 +426,8 @@
 
 /*
  * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
- * under it. This gives it the 8px the wide sidebar leaves above the heading, and none of the wide sidebar's extra
- * margin: the drawer's header is a bar, and the logo stands centred in it.
+ * under it. This gives it 8px above and below, and no margin of its own: the drawer's header is a bar, and the logo
+ * stands centred in it.
  */
 .astryx-mobile-nav-drawer .shell-heading {
   padding-block: var(--spacing-2);
@@ -442,7 +447,7 @@
 :root[data-title-bar="hidden"] {
   --quail-window-buttons-end: calc(var(--spacing-12) + var(--spacing-8));
   --quail-window-buttons-clear: calc(var(--quail-window-buttons-end) + var(--spacing-3));
-  /* Beside the folded rail: where the top row's words start, after the buttons, the 32px logo and a 12px gap. */
+  /* Beside the rail: where the top row's words start, after the buttons, the 32px logo and a 12px gap. */
   --quail-rail-row-start: calc(var(--quail-window-buttons-clear) + var(--spacing-8) * 859 / 963 + var(--spacing-3));
 }
 
@@ -465,16 +470,15 @@
   -webkit-app-region: no-drag;
 }
 
-/* The wide sidebar's heading, and the drawer's, stand after the buttons; the header's 8px padding is part of the gap. */
+/* The drawer's heading stands after the buttons; the header's 8px padding is part of the gap. */
 :root[data-title-bar="hidden"] .shell-heading:has(.logo-md) {
   margin-inline-start: calc(var(--quail-window-buttons-clear) - var(--spacing-2));
 }
 
 /*
- * The folded rail is narrower than the buttons, so the top row runs across the whole window and the rail starts under
- * it. The rail's header takes the fill Astryx gives the wide sidebar's (it inherits the sidebar's), so it reads as
- * one piece with the rows under it, and no line parts the rail from the main area: the two fills do. The header
- * stays 64px, as tall as the wide sidebar's, so the rows under it don't move when the sidebar folds.
+ * The rail is narrower than the buttons, so the top row runs across the whole window and the rail starts under it.
+ * The rail's header takes the sidebar's fill (it inherits it), so it reads as one piece with the rows under it, and no
+ * line parts the rail from the main area: the two fills do. The header is 64px, so the icons start under the top row.
  */
 :root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :first-child {
   box-sizing: border-box;
@@ -505,9 +509,9 @@
 }
 
 /*
- * A hairline in the border colour parts Recent from the pages, with 8px on each side, in the wide sidebar, the rail
- * and the drawer: a gap alone still read as one list. It is inset by a row's own padding, so it is as wide as the
- * rows' fills. The rail centres its rows, so the line stretches itself. Astryx's reset leaves an hr its border.
+ * A hairline in the border colour parts Recent from the pages in the drawer, and Recent's panel's list from its link
+ * to the Conversations page, with 8px on each side: a gap alone still read as one list. It is inset by a row's own
+ * padding, so it is as wide as the rows' fills. Astryx's reset leaves an hr its border.
  */
 .shell-divider {
   align-self: stretch;
@@ -518,17 +522,31 @@
   background-color: var(--color-border);
 }
 
-/*
- * Recent: in the wide sidebar the class is on its own wrapper; in the rail Astryx puts it on the row's button, which
- * comes before its list. The divider above it carries the space between it and the pages.
- */
+/* Recent in the drawer, on its own wrapper. The divider above it carries the space between it and the pages. */
 .shell-recent {
   min-width: 0;
 }
 
-/* The rail's Recent button is 32px in a row as wide as the rail's inside, which is now 40px: centre it on the icons. */
-button.shell-recent {
-  align-self: center;
+/*
+ * Recent's panel, over the chat beside the rail: a column of the drawer's rows, as wide as a sidebar was, and no
+ * taller than the window leaves under its gutters; a long list scrolls inside it. Astryx paints it, with 8px padding
+ * that keeps the rows' fills off its rounded edge, and places it at the end of Conversations' button, its top on the
+ * button's. The margin moves it past the rail's own padding to 8px off the rail, so it never covers the rail.
+ */
+.shell-recent-panel {
+  display: flex;
+  flex-direction: column;
+  inline-size: calc(var(--spacing-8) * 9);
+  max-block-size: calc(var(--viewport-height, 100dvh) - var(--spacing-8));
+  margin-inline-start: calc((var(--quail-rail-width) - var(--size-element-lg)) / 2 + var(--spacing-2));
+  overflow-y: auto;
+}
+
+/* The panel with no conversations yet says so where the first day label would stand, in the rows' own padding. */
+.shell-recent-empty {
+  margin: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  color: var(--color-text-secondary);
 }
 
 /*
@@ -646,8 +664,8 @@ button.shell-recent {
 }
 
 /*
- * The sidebar's foot: the account (avatar and name) takes the row and the gear sits at its end. In the collapsed rail
- * the two stack, centred on the icons above.
+ * The sidebar's foot: the account (avatar and name) takes the row and the gear sits at its end. In the rail the two
+ * stack, centred on the icons above.
  */
 .shell-foot {
   display: flex;
@@ -697,9 +715,10 @@ button.shell-recent {
   text-align: start;
 }
 
+/* In the rail the avatar alone is the button: 36px with its padding, as the rail's icons are. */
 .shell-foot-rail .shell-account {
   flex: none;
-  padding: var(--spacing-1);
+  padding: var(--spacing-1-5);
 }
 
 /*
@@ -813,11 +832,11 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Beside the folded rail, in the Quail app, the window's buttons and the logo stand at the left of the top row, and a
- * conversation's title starts after them, at --quail-rail-row-start: past the rail's 56px and the main area's 16px.
+ * Beside the rail, in the Quail app, the window's buttons and the logo stand at the left of the top row, and a
+ * conversation's title starts after them, at --quail-rail-row-start: past the rail and the main area's 16px.
  */
 :root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .chat-corner {
-  padding-inline-start: calc(var(--quail-rail-row-start) - var(--spacing-12) - var(--spacing-2) - var(--spacing-4));
+  padding-inline-start: calc(var(--quail-rail-row-start) - var(--quail-rail-width) - var(--spacing-4));
 }
 
 /*
@@ -928,11 +947,11 @@ button.shell-account:focus-visible {
 }
 
 /*
- * Beside the folded rail, in the Quail app, a page starts where a conversation's title does, after the logo on the top
- * row, so its title and everything under it keep one left edge.
+ * Beside the rail, in the Quail app, a page starts where a conversation's title does, after the logo on the top row,
+ * so its title and everything under it keep one left edge.
  */
 :root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-heading > :only-child) .page-frame {
-  margin-inline-start: calc(var(--quail-rail-row-start) - var(--spacing-12) - var(--spacing-2) - var(--spacing-4));
+  margin-inline-start: calc(var(--quail-rail-row-start) - var(--quail-rail-width) - var(--spacing-4));
 }
 
 .page-frame-form {

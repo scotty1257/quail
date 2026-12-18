@@ -1,9 +1,11 @@
-import { AppShell } from '@astryxdesign/core/AppShell';
+import { AppShell, useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { type UsePopoverReturn, usePopover } from '@astryxdesign/core/Popover';
 import {
   SideNav,
+  type SideNavCollapsibleConfig,
   SideNavHeading,
   SideNavItem,
   type SideNavRenderMode,
@@ -12,14 +14,14 @@ import {
   useSideNavRenderMode,
 } from '@astryxdesign/core/SideNav';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useId, useState } from 'react';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
 import {
   Activity,
   type AppIcon,
   Brain,
   ChatPlusIn,
-  ClockRotateRight,
   Folder,
   Laptop,
   LogOut,
@@ -33,7 +35,7 @@ import {
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { renameBlurCancels } from '../sessions';
-import { disclosure, useCollapsible } from '../sidebar';
+import { disclosure, marksPage, type NavPage, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { RisingBanner, saveAndClose, usePending } from './page';
 import { rowMenu } from './Sessions';
@@ -42,19 +44,26 @@ import { rowMenu } from './Sessions';
  * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an element, so Astryx sizes and colours it as it does its own (and a selected row's
  * icon follows the row). Settings and Health are not here: the gear in the sidebar's foot opens them.
  */
-const NAV: [Route['page'], string, AppIcon][] = [
+const NAV: [NavPage, string, AppIcon][] = [
   ['home', 'New', ChatPlusIn],
   ['sessions', 'Conversations', MultiBubble],
   ['projects', 'Projects', Folder],
   ['memory', 'Memory', Brain],
 ];
 
+/**
+ * The sidebar on a wide window: always Astryx's collapsed rail, with no button to widen it. The rail took the wide
+ * sidebar's place so the transcript has the window's width; Recent opens over the chat from Conversations instead
+ * (RecentPanel). The phone's drawer is drawn outside this state, so it lists everything, Recent and all.
+ */
+const RAIL: SideNavCollapsibleConfig = { isCollapsed: true, hasButton: false };
+
 /** The icons of the gear's pages, in its menu. */
 const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = { settings: Settings, health: Activity };
 
 /**
- * The heading logo's size: 26px where the sidebar has room (the wide sidebar and the phone's drawer), 32px in the
- * 48px rail and on the phone's top bar, which stays one slim row.
+ * The heading logo's size: 26px where the sidebar has room (the phone's drawer), 32px in the rail and on the phone's
+ * top bar, which stays one slim row.
  */
 const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize =>
   collapsed || mode === 'topbar' ? 'sm' : 'md';
@@ -62,10 +71,10 @@ const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize 
 /**
  * The sidebar's heading: the logo spelling the name, its Q the logo's letter, linking home. The name is still the
  * link's text, for screen readers; the stylesheet hides it from sight. SideNav draws its header in three places (the
- * wide sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
- * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
- * In the collapsed rail Astryx shows the logo alone, still linking home, with the name as its label, so the logo is
- * the letter alone there. While `working` (the open conversation is busy) the logo's topknot nods.
+ * rail, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so the
+ * title is added there alone. It sits in its own element so one long line truncates instead of widening the bar. In
+ * the rail Astryx shows the logo alone, still linking home, with the name as its label and its tooltip, so the logo
+ * is the letter alone there. While `working` (the open conversation is busy) the logo's topknot nods.
  */
 export function ShellHeading({ title, working = false }: { title?: string; working?: boolean }): ReactNode {
   const mode = useSideNavRenderMode();
@@ -97,6 +106,24 @@ export interface RecentMenu {
   preview: (item: RecentItem) => void;
   /** A delete is running: Delete waits for it. */
   deleting: boolean;
+}
+
+/**
+ * The menu the rows of Recent's panel get: Delete and Preview open a dialog over the page, so the panel closes first
+ * and the dialog has the page and the focus to itself. Rename and pin happen in the row, and the panel stays open.
+ */
+export function closingFirst(menu: RecentMenu, close: () => void): RecentMenu {
+  return {
+    ...menu,
+    remove: (item) => {
+      close();
+      menu.remove(item);
+    },
+    preview: (item) => {
+      close();
+      menu.preview(item);
+    },
+  };
 }
 
 /** The ⋯ button of a conversation's Recent row, found by comparing ids rather than by a selector made of one. */
@@ -176,9 +203,19 @@ function RecentRename({
 /**
  * One conversation's row under Recent: its title, one line long, from where the day labels start, then its ⋯ menu,
  * the Conversations page's own. A conversation not saved yet (just started) has no menu: there is nothing to rename,
- * pin or delete until it is.
+ * pin or delete until it is. Following its link calls `onPick`.
  */
-function RecentRow({ item, currentId, menu }: { item: RecentItem; currentId?: string; menu?: RecentMenu }): ReactNode {
+function RecentRow({
+  item,
+  currentId,
+  menu,
+  onPick,
+}: {
+  item: RecentItem;
+  currentId?: string;
+  menu?: RecentMenu;
+  onPick?: () => void;
+}): ReactNode {
   const [renaming, setRenaming] = useState(false);
   if (renaming && menu) return <RecentRename item={item} rename={menu.rename} onClose={() => setRenaming(false)} />;
   const saved = item.updated !== undefined;
@@ -187,6 +224,7 @@ function RecentRow({ item, currentId, menu }: { item: RecentItem; currentId?: st
       label={item.title}
       href={routePath({ page: 'conversation', id: item.id })}
       isSelected={item.id === currentId}
+      onClick={onPick}
       className="shell-recent-title"
       data-recent={item.id}
       actions={menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => setRenaming(true)} /> : undefined}
@@ -233,18 +271,40 @@ function RecentRowMenu({
   );
 }
 
-/** Recent's conversations, the id of the open one among them, and what their ⋯ menus do. */
+/** Recent's conversations, the id of the open one among them, what their ⋯ menus do, and what picking one does. */
 interface RecentProps {
   recent: RecentItem[];
   currentId?: string;
   menu?: RecentMenu;
+  /** A conversation's link was followed: the panel closes. */
+  onPick?: () => void;
 }
 
 /**
- * Recent in the wide sidebar and the phone's drawer: the pinned conversations under Pinned, then the rest under labels
- * for the day each was last saved (Today, Last 7 days, Older), as Astryx titles a section. No "Recent" heading sits
- * over them: the first label heads the list, and it is also the button that opens and closes the whole list, since
- * Astryx's sections cannot fold.
+ * Recent's rows under their day labels (Pinned, Today, Last 7 days, Older), each group one of Astryx's sections, which
+ * Astryx titles in its quiet section style. With `firstHidden` the first group's own title is kept for a screen reader
+ * alone: the drawer's fold button stands in for it.
+ */
+function RecentGroups({ recent, firstHidden, ...rows }: RecentProps & { firstHidden: boolean }): ReactNode {
+  return recentGroups(recent, Date.now()).map((group, i) => (
+    <SideNavSection
+      key={group.label}
+      title={group.label}
+      isHeaderHidden={firstHidden && i === 0}
+      className="shell-recent-group"
+    >
+      {group.items.map((c) => (
+        <RecentRow key={c.id} item={c} {...rows} />
+      ))}
+    </SideNavSection>
+  ));
+}
+
+/**
+ * Recent in the phone's drawer: the pinned conversations under Pinned, then the rest under labels for the day each
+ * was last saved (Today, Last 7 days, Older), as Astryx titles a section. No "Recent" heading sits over them: the first
+ * label heads the list, and it is also the button that opens and closes the whole list, since Astryx's sections cannot
+ * fold.
  * The button stands in for the first section's own header, which is hidden but still names that group for a screen
  * reader; the button's name adds that the list it folds is the recent conversations. Folded, the label stays and the
  * open conversation's own row stays under it, so the page you are on is never out of sight; nothing else stands in.
@@ -265,19 +325,7 @@ function RecentSection({ recent, currentId, menu }: RecentProps): ReactNode {
         <Chevron className="shell-recent-chevron" aria-hidden />
       </button>
       <div id={listId} hidden={list.isCollapsed}>
-        {!list.isCollapsed &&
-          groups.map((group, i) => (
-            <SideNavSection
-              key={group.label}
-              title={group.label}
-              isHeaderHidden={i === 0}
-              className="shell-recent-group"
-            >
-              {group.items.map((c) => (
-                <RecentRow key={c.id} item={c} currentId={currentId} menu={menu} />
-              ))}
-            </SideNavSection>
-          ))}
+        {!list.isCollapsed && <RecentGroups recent={recent} firstHidden currentId={currentId} menu={menu} />}
       </div>
       {openDay && <p className="shell-recent-day">{openDay}</p>}
       {open && <RecentRow item={open} currentId={currentId} menu={menu} />}
@@ -286,46 +334,129 @@ function RecentSection({ recent, currentId, menu }: RecentProps): ReactNode {
 }
 
 /**
- * Recent in the collapsed rail: Astryx's row with children, whose icon opens the conversations beside the rail. The
- * open conversation's row is out of sight there, so Recent stands in for it as the current page, to the eye and to a
- * screen reader.
+ * Recent under the pages in the phone's drawer, below a line that parts the two: without it Recent ran straight on
+ * from the page buttons. The rail has no room for it, so there it opens over the chat from Conversations
+ * (RecentPanel). The rail state is read from the nav, not stored: the drawer is never the rail.
  */
-function RecentRail({ recent, currentId }: RecentProps): ReactNode {
-  const standsIn = recent.some((c) => c.id === currentId);
+function Recent(props: RecentProps): ReactNode {
+  const isRail = useSideNavCollapse().isCollapsed;
+  if (isRail) return null;
   return (
-    <SideNavItem
-      label="Recent"
-      icon={ClockRotateRight}
-      className="shell-recent"
-      isSelected={standsIn}
-      // Astryx sets aria-current for a selected row only outside the rail; the rail's flyout button needs it too.
-      aria-current={standsIn ? 'page' : undefined}
-    >
-      {recent.map((c) => (
-        <SideNavItem
-          key={c.id}
-          label={c.title}
-          href={routePath({ page: 'conversation', id: c.id })}
-          isSelected={c.id === currentId}
-        />
-      ))}
-    </SideNavItem>
+    <>
+      <hr className="shell-divider" />
+      <RecentSection {...props} />
+    </>
   );
 }
 
 /**
- * The conversations listed under the pages, below a line that parts the two: without it Recent ran straight on from
- * the page buttons. The rail state is read from the nav, not storage: the phone's drawer never shows the rail,
- * whatever the wide window chose.
+ * What Recent's panel lists: the conversations under their day labels, each label shown, with their ⋯ menus, then a
+ * link to the Conversations page, which has all of them, their search and their selection. With none yet it says so,
+ * and still links there. Following any of its links calls `onPick`, which closes the panel.
  */
-function Recent(props: RecentProps): ReactNode {
-  const isRail = useSideNavCollapse().isCollapsed;
+export function RecentList({ current, ...props }: RecentProps & { current: Route['page'] }): ReactNode {
   return (
     <>
+      {props.recent.length > 0 ? (
+        <RecentGroups {...props} firstHidden={false} />
+      ) : (
+        <p className="shell-recent-empty">No conversations yet.</p>
+      )}
       <hr className="shell-divider" />
-      {isRail ? <RecentRail {...props} /> : <RecentSection {...props} />}
+      <SideNavItem
+        label="All conversations"
+        icon={MultiBubble}
+        href={routePath({ page: 'sessions' })}
+        isSelected={current === 'sessions'}
+        onClick={props.onPick}
+      />
     </>
   );
+}
+
+/** What the rail's Conversations button needs of Recent's panel to open it and to say that it does. */
+type PanelTrigger = Pick<UsePopoverReturn, 'toggle' | 'triggerRef' | 'triggerProps'>;
+
+/**
+ * One of the pages, its icon beside its label; in the rail the label names the icon and is its tooltip, and the icon
+ * is Astryx's large row (36px). There Conversations is the button that opens Recent over the chat, and it stands for
+ * the open conversation too, whose own row is out of sight (marksPage). In the drawer, where Recent is listed under
+ * the pages, it links to its page as every other page does.
+ */
+function PageItem({
+  page,
+  label,
+  icon,
+  current,
+  panel,
+}: {
+  page: NavPage;
+  label: string;
+  icon: AppIcon;
+  current: Route['page'];
+  panel?: PanelTrigger;
+}): ReactNode {
+  const isRail = useSideNavCollapse().isCollapsed;
+  const isSelected = marksPage(page, current, isRail);
+  const size = isRail ? 'lg' : 'md';
+  if (isRail && page === 'sessions' && panel) {
+    return (
+      <SideNavItem
+        ref={panel.triggerRef}
+        label={label}
+        icon={icon}
+        size={size}
+        isSelected={isSelected}
+        onClick={panel.toggle}
+        {...panel.triggerProps}
+      />
+    );
+  }
+  return <SideNavItem label={label} icon={icon} size={size} href={routePath({ page })} isSelected={isSelected} />;
+}
+
+/** Where the shell stands, as Recent's panel watches it: the page, the open conversation, and a phone's width. */
+export interface PanelPlace {
+  page: Route['page'];
+  id?: string;
+  isMobile: boolean;
+}
+
+/**
+ * Whether Recent's panel, open while the shell stood at `was`, closes now it stands at `now`. Its own links close it
+ * as they are followed, but a row menu's Continue, Back and Forward reach another page or conversation without one,
+ * and the panel would be left over the new page. A window narrowed to a phone's has no rail: the button the panel
+ * hangs from is gone.
+ */
+export function closesRecentPanel(was: PanelPlace, now: PanelPlace): boolean {
+  if (now.isMobile) return true;
+  return was.page !== now.page || was.id !== now.id;
+}
+
+/**
+ * Recent over the chat, opened from the rail's Conversations: Astryx's popover beside the button, a dialog that takes
+ * the focus to its first row and gives it back to the button when it closes. Escape, a press outside it and following
+ * one of its links close it, and so does whatever closesRecentPanel names. It is drawn outside the rail, so its rows
+ * are whole rows and not the rail's icons.
+ */
+function RecentPanel({
+  popover,
+  menu,
+  ...props
+}: Omit<RecentProps, 'onPick'> & { popover: UsePopoverReturn; current: Route['page'] }): ReactNode {
+  const { isMobile } = useAppShellMobile();
+  const { hide, isOpen } = popover;
+  const place: PanelPlace = { page: props.current, id: props.currentId, isMobile };
+  const last = useRef(place);
+  useEffect(() => {
+    const was = last.current;
+    last.current = place;
+    if (isOpen && closesRecentPanel(was, place)) hide();
+  });
+  return popover.render(<RecentList {...props} menu={menu && closingFirst(menu, hide)} onPick={hide} />, {
+    placement: 'end',
+    alignment: 'start',
+  });
 }
 
 /** The icons an avatar shows when the account has no name to take an initial from. */
@@ -342,8 +473,27 @@ function Avatar({ mark }: { mark: AvatarMark }): ReactNode {
 }
 
 /**
- * The account row: the avatar and the name, opening a menu with Sign out. In the collapsed rail it is the avatar
- * alone, still named. The desktop app has no sign-in, so its account has no menu and the row is plain text.
+ * A rail icon's tooltip, beside the rail as Astryx puts its rows' own. It says what the icon's name says, so it adds
+ * no second description for a screen reader.
+ */
+function RailTip({ label, children }: { label: string; children: ReactNode }): ReactNode {
+  return (
+    <Tooltip content={label} placement="end" hasHoverIndication={false}>
+      {children}
+    </Tooltip>
+  );
+}
+
+/**
+ * Where the foot's menus open: above their button in the drawer, where the foot spans the width, and beside it in the
+ * rail, which is narrower than the menus, so they open over the chat as Recent's panel does, their foot on the
+ * button's.
+ */
+const footMenuPlacement = (isRail: boolean) => (isRail ? 'end' : 'above');
+
+/**
+ * The account row: the avatar and the name, opening a menu with Sign out. In the rail it is the avatar alone, named
+ * and with a tooltip. The desktop app has no sign-in, so its account has no menu and the row is plain text.
  */
 function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boolean; onSignOut?: () => void }) {
   const account = accountFor(client);
@@ -354,22 +504,30 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
     </>
   );
   if (account.menu.length === 0) {
+    if (!isRail) return <div className="shell-account">{inside}</div>;
     return (
-      <div className="shell-account" title={isRail ? account.name : undefined}>
-        {inside}
-        {isRail && <span className="sr-only">{account.name}</span>}
-      </div>
+      <RailTip label={account.name}>
+        <div className="shell-account">
+          {inside}
+          <span className="sr-only">{account.name}</span>
+        </div>
+      </RailTip>
     );
   }
+  const label = `Account: ${account.name}`;
   return (
     <DropdownMenu
-      placement="above"
+      placement={footMenuPlacement(isRail)}
+      alignment={isRail ? 'end' : undefined}
       items={account.menu.map((item) => ({ id: item.id, label: item.label, icon: LogOut, onClick: onSignOut }))}
-      renderTrigger={(trigger) => (
-        <button type="button" className="shell-account" aria-label={`Account: ${account.name}`} {...trigger}>
-          {inside}
-        </button>
-      )}
+      renderTrigger={(trigger) => {
+        const button = (
+          <button type="button" className="shell-account" aria-label={label} {...trigger}>
+            {inside}
+          </button>
+        );
+        return isRail ? <RailTip label={label}>{button}</RailTip> : button;
+      }}
     />
   );
 }
@@ -378,23 +536,27 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
  * The gear: an icon button that opens Settings and Health, which left the page list. Its rows are links, so the
  * page's own link handling opens them without a reload, as it does a sidebar row. On either page the gear is marked
  * as the current page, to the eye and to a screen reader, since no row in the list is; so is that page's row in the
- * menu, once it is open.
+ * menu, once it is open. In the rail it has a tooltip, as every rail icon has.
  */
-function Gear({ current }: { current: Route['page'] }): ReactNode {
+function Gear({ current, isRail }: { current: Route['page']; isRail: boolean }): ReactNode {
   return (
     <DropdownMenu
-      placement="above"
+      placement={footMenuPlacement(isRail)}
       alignment="end"
-      renderTrigger={(trigger) => (
-        <IconButton
-          variant="ghost"
-          className="shell-gear"
-          label={GEAR_LABEL}
-          icon={<Icon icon={Settings} />}
-          aria-current={gearHolds(current) ? 'page' : undefined}
-          {...trigger}
-        />
-      )}
+      renderTrigger={(trigger) => {
+        const button = (
+          <IconButton
+            variant="ghost"
+            size={isRail ? 'lg' : 'md'}
+            className="shell-gear"
+            label={GEAR_LABEL}
+            icon={<Icon icon={Settings} />}
+            aria-current={gearHolds(current) ? 'page' : undefined}
+            {...trigger}
+          />
+        );
+        return isRail ? <RailTip label={GEAR_LABEL}>{button}</RailTip> : button;
+      }}
     >
       {gearItems(current).map((item) => (
         <DropdownMenuItem
@@ -410,8 +572,8 @@ function Gear({ current }: { current: Route['page'] }): ReactNode {
 }
 
 /**
- * The sidebar's foot: the account row and the gear, at the bottom of the wide sidebar and of the phone's drawer, and
- * as two icons in the collapsed rail. The phone's top bar has no room for it and shows neither.
+ * The sidebar's foot: the account row and the gear, at the bottom of the phone's drawer, and as two icons at the foot
+ * of the rail. The phone's top bar has no room for it and shows neither.
  */
 export function ShellFoot({
   current,
@@ -428,39 +590,18 @@ export function ShellFoot({
   return (
     <div className={isRail ? 'shell-foot shell-foot-rail' : 'shell-foot'}>
       <AccountRow client={client} isRail={isRail} onSignOut={onSignOut} />
-      <Gear current={current} />
+      <Gear current={current} isRail={isRail} />
     </div>
   );
 }
 
-/**
- * The frame around every page: Astryx's AppShell with the pages in a sidebar on a desktop window, and on a phone a top
- * bar (the name and the open conversation's title) with the same sidebar in its drawer. AppShell owns the drawer's
- * open state, its Escape key and closing it when a link is followed. On a wide window the sidebar collapses to an icon
- * rail, and Recent folds under its first day label anywhere; this browser remembers both. The phone's drawer never
- * shows the rail.
- * The sidebar's foot holds the account and the gear.
- */
-export function Shell({
-  current,
-  notice,
-  error,
-  recent,
-  currentId,
-  recentMenu,
-  title,
-  working = false,
-  client = 'browser',
-  onSignOut,
-  children,
-}: {
+/** What the shell's nav shows: the open page, Recent's conversations, the phone bar's title and the foot's account. */
+export interface ShellNavProps {
   current: Route['page'];
   /** Where the page runs: the desktop app's account is This Mac, with no Sign out. A browser when left out. */
   client?: Client;
   /** Signs the owner out; the account's menu calls it. */
   onSignOut?: () => void;
-  notice?: string;
-  error?: string;
   /** The conversations listed under the pages, and the id of the open one among them. */
   recent?: RecentItem[];
   currentId?: string;
@@ -470,29 +611,61 @@ export function Shell({
   title?: string;
   /** The open conversation is busy: the heading logo's topknot nods. */
   working?: boolean;
-  children: ReactNode;
-}): ReactNode {
-  const sidebar = useCollapsible('sidebar');
-  const nav = (
+  /** Recent's panel, which the rail's Conversations opens; without it Conversations links to its page. */
+  panel?: PanelTrigger;
+}
+
+/**
+ * The pages, Recent and the foot, in Astryx's SideNav: the icon rail on a wide window (RAIL), and on a phone the top
+ * bar and, in its drawer, the whole list.
+ */
+export function ShellNav({
+  current,
+  client = 'browser',
+  onSignOut,
+  recent,
+  currentId,
+  recentMenu,
+  title,
+  working = false,
+  panel,
+}: ShellNavProps): ReactNode {
+  return (
     <SideNav
       header={<ShellHeading title={title} working={working} />}
       footer={<ShellFoot current={current} client={client} onSignOut={onSignOut} />}
-      collapsible={sidebar}
+      collapsible={RAIL}
     >
       <SideNavSection title="Pages" isHeaderHidden>
         {NAV.map(([page, label, icon]) => (
-          <SideNavItem
-            key={page}
-            label={label}
-            icon={icon}
-            href={routePath({ page } as Route)}
-            isSelected={current === page}
-          />
+          <PageItem key={page} page={page} label={label} icon={icon} current={current} panel={panel} />
         ))}
       </SideNavSection>
       {recent && recent.length > 0 && <Recent recent={recent} currentId={currentId} menu={recentMenu} />}
     </SideNav>
   );
+}
+
+/**
+ * The frame around every page: Astryx's AppShell with the pages in an icon rail on a desktop window, and on a phone a
+ * top bar (the name and the open conversation's title) with the whole sidebar in its drawer. AppShell owns the
+ * drawer's open state, its Escape key and closing it when a link is followed. The rail has no room for Recent, so its
+ * Conversations button opens Recent over the chat (RecentPanel); in the drawer Recent is listed under the pages and
+ * folds under its first day label, which this browser remembers. The rail's foot, and the drawer's, hold the account
+ * and the gear.
+ */
+export function Shell({
+  notice,
+  error,
+  children,
+  ...props
+}: Omit<ShellNavProps, 'panel'> & { notice?: string; error?: string; children: ReactNode }): ReactNode {
+  const panel = usePopover({
+    dialogLabel: 'Recent conversations',
+    closeButtonLabel: 'Close recent conversations',
+    className: 'shell-recent-panel',
+    padding: 2,
+  });
   const banners =
     notice || error ? (
       <>
@@ -501,8 +674,15 @@ export function Shell({
       </>
     ) : undefined;
   return (
-    <AppShell height="fill" sideNav={nav} banner={banners} contentPadding={4}>
+    <AppShell height="fill" sideNav={<ShellNav {...props} panel={panel} />} banner={banners} contentPadding={4}>
       {children}
+      <RecentPanel
+        popover={panel}
+        current={props.current}
+        recent={props.recent ?? []}
+        currentId={props.currentId}
+        menu={props.recentMenu}
+      />
     </AppShell>
   );
 }

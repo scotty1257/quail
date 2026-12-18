@@ -1,11 +1,25 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import type { Route } from './router';
 import { browserStorage } from './theme';
 
+/** The pages the sidebar lists, in the rail and in the phone's drawer. */
+export type NavPage = Extract<Route['page'], 'home' | 'sessions' | 'projects' | 'memory'>;
+
 /**
- * The parts of the sidebar the owner can fold away: the whole sidebar (into an icon rail) and Recent's list, which its
- * first day label folds.
+ * Whether a page's icon or row is marked as the current page. The rail has no room for the open conversation's own
+ * row, so there Conversations stands for it as well as for its own page. In the phone's drawer the conversation's row
+ * under Recent is marked instead, and Conversations only on its page.
  */
-export type SidebarPart = 'sidebar' | 'recent';
+export function marksPage(page: NavPage, current: Route['page'], isRail: boolean): boolean {
+  if (page === current) return true;
+  return isRail && page === 'sessions' && current === 'conversation';
+}
+
+/**
+ * The part of the sidebar the owner can fold away: Recent's list in the phone's drawer, which its first day label
+ * folds. The wide window's sidebar is always the icon rail, so it has nothing to fold.
+ */
+export type SidebarPart = 'recent';
 
 /** A section of the settings page, by the slug of its name: each folds on its own. */
 export type SettingsPart = `settings.${string}`;
@@ -13,9 +27,8 @@ export type SettingsPart = `settings.${string}`;
 /** Anything that folds and is found folded on the next visit. */
 export type FoldablePart = SidebarPart | SettingsPart;
 
-/** Kept in this browser: a narrow window and a wide one want different sidebars, so the server does not hold it. */
+/** Kept in this browser: a phone and a desktop want different sidebars, so the server does not hold it. */
 export function storageKey(part: FoldablePart): string {
-  if (part === 'sidebar') return 'quail.sidebar.collapsed';
   if (part === 'recent') return 'quail.sidebar.recentCollapsed';
   return `quail.${part}.collapsed`;
 }
@@ -82,8 +95,7 @@ export function subscribeSidebar(fn: () => void): () => void {
 }
 
 /**
- * A part's controlled `collapsible` state: the shape Astryx's SideNav takes, and what `disclosure` reads. It
- * re-renders when it changes. The server snapshot is the same state: the app never hydrates, and a test renders what
+ * A part's controlled `collapsible` state, the shape `disclosure` reads. It re-renders when it changes. The server snapshot is the same state: the app never hydrates, and a test renders what
  * it loaded.
  */
 export function useCollapsible(part: FoldablePart): {
@@ -98,8 +110,7 @@ export function useCollapsible(part: FoldablePart): {
 
 /**
  * What makes a button the disclosure for a part: whether it is open, the element it shows and hides (by id), and the
- * click that flips it. Recent's first day label in the wide sidebar is one; the rail's Recent is Astryx's own row
- * instead.
+ * click that flips it. Recent's first day label in the phone's drawer is one, and so is each settings section's title.
  */
 export function disclosure(
   part: { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void },

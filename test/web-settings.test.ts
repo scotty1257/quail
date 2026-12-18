@@ -345,7 +345,7 @@ describe('a folded section', () => {
     loadSidebar(memory({ 'quail.settings.voice.collapsed': 'true' }));
     expect(getCollapsed('settings.voice')).toBe(true);
     expect(getCollapsed('settings.agent')).toBe(false);
-    expect(getCollapsed('sidebar')).toBe(false);
+    expect(getCollapsed('recent')).toBe(false);
   });
 
   it('opens when the owner jumps to it from the section list, and that is remembered', () => {

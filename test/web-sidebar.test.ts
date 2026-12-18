@@ -1,3 +1,4 @@
+import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,24 +11,22 @@ import {
   subscribeSidebar,
   writeCollapsed,
 } from '../web/src/sidebar';
-import { Shell } from '../web/src/views/Shell';
-
-type Collapsible = { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void };
+import { Shell, ShellNav } from '../web/src/views/Shell';
 
 /** What the shell last handed out: SideNav its collapse config, and Recent's first day label its disclosure. */
 const handed = vi.hoisted(() => ({
-  sidebar: undefined as Collapsible | undefined,
+  sidebar: undefined as { isCollapsed?: boolean; hasButton?: boolean } | undefined,
   recentLabel: undefined as { onClick: () => void } | undefined,
 }));
 
-// A pass-through that notes the shell's collapse config, so a test can work the toggle as a click on it would.
+// A pass-through that notes the shell's collapse config, so a test can read what the wide window's sidebar is.
 vi.mock('@astryxdesign/core/SideNav', async (importOriginal) => {
   const real = await importOriginal<typeof import('@astryxdesign/core/SideNav')>();
   const react = await import('react');
   return {
     ...real,
     SideNav: (props: Parameters<typeof real.SideNav>[0]) => {
-      handed.sidebar = props.collapsible as Collapsible;
+      handed.sidebar = props.collapsible as typeof handed.sidebar;
       return react.createElement(real.SideNav, props);
     },
   };
@@ -65,22 +64,22 @@ afterEach(() => {
 
 describe('readCollapsed', () => {
   it('is open unless this browser stored collapsed', () => {
-    expect(readCollapsed('sidebar', memory({ 'quail.sidebar.collapsed': 'true' }))).toBe(true);
     expect(readCollapsed('recent', memory({ 'quail.sidebar.recentCollapsed': 'true' }))).toBe(true);
-    expect(readCollapsed('sidebar', memory({ 'quail.sidebar.collapsed': 'false' }))).toBe(false);
-    expect(readCollapsed('sidebar', memory({ 'quail.sidebar.collapsed': 'yes' }))).toBe(false);
-    expect(readCollapsed('sidebar', memory())).toBe(false);
+    expect(readCollapsed('settings.models', memory({ 'quail.settings.models.collapsed': 'true' }))).toBe(true);
+    expect(readCollapsed('recent', memory({ 'quail.sidebar.recentCollapsed': 'false' }))).toBe(false);
+    expect(readCollapsed('recent', memory({ 'quail.sidebar.recentCollapsed': 'yes' }))).toBe(false);
     expect(readCollapsed('recent', memory())).toBe(false);
+    expect(readCollapsed('settings.models', memory())).toBe(false);
   });
 
-  it('keeps the sidebar and Recent apart', () => {
-    const storage = memory({ 'quail.sidebar.collapsed': 'true' });
-    expect(readCollapsed('sidebar', storage)).toBe(true);
-    expect(readCollapsed('recent', storage)).toBe(false);
+  it('keeps Recent and each settings section apart', () => {
+    const storage = memory({ 'quail.sidebar.recentCollapsed': 'true' });
+    expect(readCollapsed('recent', storage)).toBe(true);
+    expect(readCollapsed('settings.models', storage)).toBe(false);
   });
 
   it('is open when storage is blocked or missing', () => {
-    expect(readCollapsed('sidebar', { getItem: throwing })).toBe(false);
+    expect(readCollapsed('recent', { getItem: throwing })).toBe(false);
     expect(readCollapsed('recent', undefined)).toBe(false);
   });
 });
@@ -88,34 +87,37 @@ describe('readCollapsed', () => {
 describe('writeCollapsed', () => {
   it('round-trips through readCollapsed', () => {
     const storage = memory();
-    writeCollapsed('sidebar', true, storage);
     writeCollapsed('recent', true, storage);
-    expect(storage.values).toEqual({ 'quail.sidebar.collapsed': 'true', 'quail.sidebar.recentCollapsed': 'true' });
-    expect(readCollapsed('sidebar', storage)).toBe(true);
+    writeCollapsed('settings.models', true, storage);
+    expect(storage.values).toEqual({
+      'quail.sidebar.recentCollapsed': 'true',
+      'quail.settings.models.collapsed': 'true',
+    });
     expect(readCollapsed('recent', storage)).toBe(true);
+    expect(readCollapsed('settings.models', storage)).toBe(true);
     writeCollapsed('recent', false, storage);
     expect(readCollapsed('recent', storage)).toBe(false);
-    expect(readCollapsed('sidebar', storage)).toBe(true);
+    expect(readCollapsed('settings.models', storage)).toBe(true);
   });
 
   it('does not throw when storage refuses or is missing', () => {
-    expect(() => writeCollapsed('sidebar', true, { setItem: throwing })).not.toThrow();
-    expect(() => writeCollapsed('sidebar', true, undefined)).not.toThrow();
+    expect(() => writeCollapsed('recent', true, { setItem: throwing })).not.toThrow();
+    expect(() => writeCollapsed('recent', true, undefined)).not.toThrow();
   });
 });
 
 describe("the sidebar's state", () => {
   it('starts open in Node, where there is no stored choice to read', () => {
-    expect(getCollapsed('sidebar')).toBe(false);
     expect(getCollapsed('recent')).toBe(false);
+    expect(getCollapsed('settings.models')).toBe(false);
   });
 
   it('loads what this browser stored', () => {
-    loadSidebar(memory({ 'quail.sidebar.collapsed': 'true' }));
-    expect(getCollapsed('sidebar')).toBe(true);
+    loadSidebar(memory({ 'quail.settings.models.collapsed': 'true' }));
+    expect(getCollapsed('settings.models')).toBe(true);
     expect(getCollapsed('recent')).toBe(false);
     loadSidebar(memory({ 'quail.sidebar.recentCollapsed': 'true' }));
-    expect(getCollapsed('sidebar')).toBe(false);
+    expect(getCollapsed('settings.models')).toBe(false);
     expect(getCollapsed('recent')).toBe(true);
   });
 
@@ -123,22 +125,22 @@ describe("the sidebar's state", () => {
     const storage = memory();
     vi.stubGlobal('localStorage', storage);
     const seen: boolean[] = [];
-    const off = subscribeSidebar(() => seen.push(getCollapsed('sidebar')));
-    setCollapsed('sidebar', true);
-    expect(storage.values['quail.sidebar.collapsed']).toBe('true');
-    expect(getCollapsed('sidebar')).toBe(true);
+    const off = subscribeSidebar(() => seen.push(getCollapsed('recent')));
     setCollapsed('recent', true);
     expect(storage.values['quail.sidebar.recentCollapsed']).toBe('true');
+    expect(getCollapsed('recent')).toBe(true);
+    setCollapsed('settings.models', true);
+    expect(storage.values['quail.settings.models.collapsed']).toBe('true');
     off();
-    setCollapsed('sidebar', false);
+    setCollapsed('recent', false);
     expect(seen).toEqual([true, true]);
-    expect(getCollapsed('sidebar')).toBe(false);
+    expect(getCollapsed('recent')).toBe(false);
   });
 
   it('still changes for this visit when storage refuses', () => {
     vi.stubGlobal('localStorage', { getItem: throwing, setItem: throwing });
-    setCollapsed('sidebar', true);
-    expect(getCollapsed('sidebar')).toBe(true);
+    setCollapsed('recent', true);
+    expect(getCollapsed('recent')).toBe(true);
   });
 });
 
@@ -163,40 +165,41 @@ describe('loading the page', () => {
     vi.stubGlobal('document', {});
     vi.stubGlobal(
       'localStorage',
-      memory({ 'quail.sidebar.collapsed': 'true', 'quail.sidebar.recentCollapsed': 'true' }),
+      memory({ 'quail.settings.models.collapsed': 'true', 'quail.sidebar.recentCollapsed': 'true' }),
     );
     // The module itself, as a fresh page loads it, not this file's pass-through of it.
     const fresh = await vi.importActual<typeof import('../web/src/sidebar')>('../web/src/sidebar');
-    expect(fresh.getCollapsed('sidebar')).toBe(true);
+    expect(fresh.getCollapsed('settings.models')).toBe(true);
     expect(fresh.getCollapsed('recent')).toBe(true);
   });
 });
 
-describe("the shell's toggles", () => {
-  const render = () =>
-    renderToStaticMarkup(
-      createElement(
-        Shell,
-        { current: 'home', recent: [{ id: 'a', title: 'Alpha' }] } as Parameters<typeof Shell>[0],
-        'body',
-      ),
-    );
+describe("the shell's sidebar", () => {
+  const recent = [{ id: 'a', title: 'Alpha' }];
 
-  it('collapsing the sidebar is remembered and shows the rail', () => {
-    const storage = memory();
+  it("keeps a wide window's sidebar folded into the rail, with no toggle and nothing stored", () => {
+    const storage = memory({ 'quail.sidebar.collapsed': 'false' });
     vi.stubGlobal('localStorage', storage);
-    expect(render()).toContain('aria-label="Collapse sidebar"');
-    handed.sidebar?.onCollapsedChange(true);
-    expect(storage.values['quail.sidebar.collapsed']).toBe('true');
-    expect(render()).toContain('aria-label="Expand sidebar"');
+    loadSidebar(storage);
+    renderToStaticMarkup(createElement(Shell, { current: 'home', recent } as Parameters<typeof Shell>[0], 'body'));
+    expect(handed.sidebar).toEqual({ isCollapsed: true, hasButton: false });
+    expect(storage.values).toEqual({ 'quail.sidebar.collapsed': 'false' });
   });
 
-  it('folding Recent from its first day label is remembered and shows it folded', () => {
+  it("folding Recent from its first day label in the phone's drawer is remembered and shows it folded", () => {
     const storage = memory();
     vi.stubGlobal('localStorage', storage);
-    expect(render()).toMatch(/aria-expanded="true"[^>]*>Today<span class="sr-only">, recent conversations/);
+    const drawer = () =>
+      renderToStaticMarkup(
+        createElement(
+          SideNavRenderContext,
+          { value: 'drawer-content' },
+          createElement(ShellNav, { current: 'home', recent }),
+        ),
+      );
+    expect(drawer()).toMatch(/aria-expanded="true"[^>]*>Today<span class="sr-only">, recent conversations/);
     handed.recentLabel?.onClick();
     expect(storage.values['quail.sidebar.recentCollapsed']).toBe('true');
-    expect(render()).toMatch(/aria-expanded="false"[^>]*>Today<span class="sr-only">, recent conversations/);
+    expect(drawer()).toMatch(/aria-expanded="false"[^>]*>Today<span class="sr-only">, recent conversations/);
   });
 });
