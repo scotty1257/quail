@@ -524,6 +524,14 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   1. [x] Electron side: node-pty manager, sender and folder checks, bridge, View ▸ Terminal, quit question, CSP.
   2. [x] The pane: ghostty-web adapter loaded only in the app, Covey theme, Attach to message.
   3. [ ] Tried for real in a packaged Quail.app (node-pty's spawn-helper signed; vim, htop and colours draw right).
+- [ ] **Mockups of UI elements** (2026-12-17, owner request). A `mockup` tool (core in chat and code) shows versions
+  A–C of a UI element as self-contained HTML in a sandboxed frame: a Mockups pane in Quail.app and quail web, the
+  shared viewer window from the terminal; pick, point, Compare, Keep; the model gets an outline and a picture.
+  Spec and plan: docs/superpowers/specs/2026-12-17-mockups-design.md, docs/superpowers/plans/2026-12-17-mockups.md.
+  1. [x] Tool and store; frame shell and headers; bridge and pane; pictures and outline; Keep; terminal window.
+  2. [ ] Tried for real in Quail.app with Ornith-35B (`will-frame-navigate` and `frame-ancestors quail://app`
+     confirmed; pictures match the pane; a three-version set's prompt cost noted) and `quail bench verify` in chat
+     and code mode.
 
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something

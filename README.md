@@ -444,6 +444,34 @@ show me the underside", or type `/view3d bracket.step` yourself.
 - **Rules.** Opening a part is a file read: your read `allow`, `ask` and `deny` rules apply, and a part a deny rule
   covers is never drawn or described. A resumed conversation opens its part again with its view, colours and flags.
 
+### Mockups: `mockup`
+
+In chat and code mode the model has a `mockup` tool for sketching a piece of UI before anyone writes it for real.
+Ask "show me three versions of a settings row with a toggle", and the model makes versions A, B and C of one set,
+says how they differ and asks which to keep.
+
+- **What a mockup is.** One self-contained HTML page per version, with its CSS inline, at phone (390 px), tablet
+  (820 px) or desktop (1280 px) width. It is a sketch to decide with, not your project's code: once you've chosen,
+  ask the model to build it in your stack. A set holds up to three versions; a version is up to 256 KiB, and a
+  conversation keeps up to 2 MiB of mockups (the oldest set goes first) and saves them with the conversation.
+- **The Mockups pane.** In the Quail app and quail web the set appears in a pane beside the conversation. Switch
+  between A, B and C; **Compare** lays the versions side by side over the conversation (Esc closes it); **Use this**
+  tells the model which one you chose; turn on **Point** and click an element ("this button") to tell the model
+  what to change. In the terminal the model's first mockup opens the pane in a browser window, served to this Mac
+  only and shared with the 3D viewer; `/mockup` brings it back and lists the sets, and `/mockup clear` removes them.
+- **The model checks its work.** Each time it shows or looks at a version it gets an outline of the page (headings,
+  buttons, links, labelled fields, images, and anything wider than the page) and, if it can see images, a picture
+  the pane draws, at most 1024 px on its longer side. With no pane open the version is saved but not drawn. Safari
+  won't let quail read the picture, so there the model gets the outline only.
+- **Keep.** **Keep…** saves the version you're looking at as an HTML file in the conversation's folder, by default
+  `mockups/<set>-<letter>.html`. It asks before replacing a file, and refuses paths outside the folder, places that
+  run code later (git hooks, `.envrc`, launch agents and, in a chat in your home folder, any dot folder,
+  `Library` or `bin`) and anything your `write_file` deny rules cover. `/undo` takes it back; in code mode `/rewind`
+  asks before removing a kept file.
+- **Sealed off.** A mockup runs in a sandboxed frame that can't reach quail, the page around it, your cookies or the
+  network: its own scripts run, but fetches, links, forms, nested frames and WebRTC are blocked. Nothing a mockup
+  does can pick, keep or write for you; only the pane's own buttons can.
+
 ### Local API: `quail serve`
 
 `quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory
