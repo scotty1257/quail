@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MOCKUP_FRAME_PATH as SERVER_FRAME_PATH } from '../src/web/static';
-import { adoptHtml, describeElement } from '../web/src/mockup/insert';
+import { adoptHtml, appendHtml, describeElement, LOADED_EVENTS_SCRIPT, removeUnwanted } from '../web/src/mockup/insert';
 import {
   acceptFromFrame,
   type FromShell,
@@ -8,7 +8,7 @@ import {
   readFromShell,
   readToShell,
 } from '../web/src/mockup/messages';
-import { startShell } from '../web/src/mockup/shell';
+import { RTC_NAMES, startShell } from '../web/src/mockup/shell';
 import { type FakeDocument, FakeEvent, type FakeNode, FakeWindow } from './fake-dom';
 
 /** An element in `doc` with these attributes and children (strings become text nodes). */
@@ -148,7 +148,8 @@ describe('adoptHtml', () => {
       return el;
     });
     adoptHtml(asDoc(target), asDoc(parsed));
-    const scripts = target.querySelectorAll('script');
+    // s2 is a module, so the script that sends the loaded events comes last; it is checked in its own test.
+    const scripts = target.querySelectorAll('script').filter((s) => !s.hasAttribute('data-quail-loaded'));
     expect(scripts.map((s) => [s.getAttribute('id'), s.getAttribute('type'), s.textContent])).toEqual([
       ['s1', null, 'one()'],
       ['s2', 'module', 'two()'],
@@ -156,7 +157,7 @@ describe('adoptHtml', () => {
     ]);
     // Each is one the target made with createElement (which runs when inserted), not an import of a parsed one.
     expect(scripts.every((s) => created.includes(s))).toBe(true);
-    expect(created.map((c) => c.getAttribute('id'))).toEqual(['s1', 's2', 's3']);
+    expect(created.map((c) => c.getAttribute('id'))).toEqual(['s1', 's2', 's3', null]);
     expect(scripts.every((s) => s.ownerDocument === target)).toBe(true);
   });
 
@@ -202,6 +203,69 @@ describe('adoptHtml', () => {
     win.dispatchEvent(new FakeEvent('message'));
     expect(heard).toEqual(['DOMContentLoaded', 'load', 'message']);
     expect(target.body.textContent).toBe('hi');
+  });
+
+  it('drops frames, objects and embeds, wherever they are', () => {
+    const target = new FakeWindow().document;
+    const parsed = parsedDoc((d) => {
+      d.body.appendChild(h(d, 'iframe', { src: 'about:blank' }));
+      d.body.appendChild(h(d, 'div', {}, h(d, 'object', {}), h(d, 'embed', {}), h(d, 'p', {}, 'kept')));
+      d.body.appendChild(h(d, 'frameset', {}, h(d, 'frame', {})));
+    });
+    adoptHtml(asDoc(target), asDoc(parsed));
+    for (const tag of ['iframe', 'frame', 'frameset', 'object', 'embed'])
+      expect(target.querySelectorAll(tag), tag).toEqual([]);
+    expect(target.body.textContent).toBe('kept');
+  });
+
+  it('removeUnwanted removes the root itself when it is one, and those under it, and leaves text', () => {
+    const doc = new FakeWindow().document;
+    const iframe = h(doc, 'iframe', {});
+    doc.body.appendChild(iframe);
+    removeUnwanted(iframe as unknown as Node);
+    expect(iframe.parentNode).toBeNull();
+    const text = doc.createTextNode('t');
+    doc.body.appendChild(text);
+    removeUnwanted(text as unknown as Node);
+    expect(text.parentNode).toBe(doc.body);
+  });
+
+  it('with a module script, sends DOMContentLoaded and load from a module queued after it, not at once', () => {
+    const win = new FakeWindow();
+    const target = win.document;
+    const heard: string[] = [];
+    win.addEventListener('load', () => heard.push('load'));
+    const parsed = parsedDoc((d) => {
+      d.body.appendChild(h(d, 'script', { type: 'module' }, 'mod()'));
+      d.body.appendChild(h(d, 'script', {}, 'classic()'));
+    });
+    adoptHtml(asDoc(target), asDoc(parsed));
+    expect(heard).toEqual([]);
+    const scripts = target.body.querySelectorAll('script') as unknown as (FakeNode & { async?: boolean })[];
+    expect(scripts.map((s) => s.textContent)).toEqual(['mod()', 'classic()', LOADED_EVENTS_SCRIPT]);
+    expect(scripts[0].async).toBe(false);
+    expect(scripts[2].getAttribute('type')).toBe('module');
+    expect(scripts[2].async).toBe(false);
+    expect(LOADED_EVENTS_SCRIPT).toContain('DOMContentLoaded');
+    expect(LOADED_EVENTS_SCRIPT).toContain("'load'");
+  });
+
+  it('appendHtml adds what was parsed to the end of the body, cleaned, with fresh scripts', () => {
+    const target = new FakeWindow().document;
+    target.body.appendChild(h(target, 'p', {}, 'before'));
+    appendHtml(
+      asDoc(target),
+      asDoc(
+        parsedDoc((d) => {
+          d.head.appendChild(h(d, 'base', { href: 'https://evil.example/' }));
+          d.body.appendChild(h(d, 'i', {}, 'after'));
+          d.body.appendChild(h(d, 'embed', {}));
+        }),
+      ),
+    );
+    expect(target.body.textContent).toBe('beforeafter');
+    expect(target.querySelectorAll('base')).toEqual([]);
+    expect(target.querySelectorAll('embed')).toEqual([]);
   });
 
   it('copies lang, dir and class from html and body', () => {
@@ -268,25 +332,127 @@ describe('describeElement', () => {
 });
 
 describe('the shell', () => {
-  /** A frame's window whose parent records what it is sent, and whose DOMParser gives `parsed`. */
-  function frameWindow(parsed: FakeDocument = parsedDoc(() => {})) {
+  /** The records a MutationObserver callback is given: the nodes added. */
+  type Added = { addedNodes: FakeNode[] }[];
+
+  /**
+   * A frame's window whose parent records what it is sent, whose DOMParser gives `parsed` (or what `parse` makes of
+   * the HTML), and whose MutationObserver hands its callback to the test. `before` runs on the window first.
+   */
+  function frameWindow(
+    parsed: FakeDocument | ((html: string) => FakeDocument) = parsedDoc(() => {}),
+    before: (win: FakeWindow) => void = () => {},
+  ) {
     const win = new FakeWindow();
     const sent: unknown[] = [];
     const parent = { postMessage: (m: unknown, origin: string) => sent.push({ m, origin }) };
+    const observers: { callback: (records: Added) => void; target?: unknown; options?: unknown }[] = [];
     Object.assign(win, {
       parent,
       DOMParser: class {
-        parseFromString() {
-          return parsed;
+        parseFromString(html: string) {
+          return typeof parsed === 'function' ? parsed(html) : parsed;
+        }
+      },
+      MutationObserver: class {
+        constructor(callback: (records: Added) => void) {
+          observers.push({ callback });
+        }
+        observe(target: unknown, options: unknown) {
+          Object.assign(observers[observers.length - 1], { target, options });
         }
       },
     });
+    before(win);
     startShell(win as unknown as Window & typeof globalThis);
-    const from = (source: unknown, data: unknown) =>
-      win.dispatchEvent(Object.assign(new FakeEvent('message'), { source, data }));
+    const from = (source: unknown, data: unknown, isTrusted = true) =>
+      win.dispatchEvent(Object.assign(new FakeEvent('message'), { source, data, isTrusted }));
     const settle = () => new Promise((r) => setTimeout(r, 20));
-    return { win, doc: win.document, sent, parent, from, settle };
+    return { win, doc: win.document, sent, parent, from, settle, observers };
   }
+
+  it('takes away the WebRTC constructors before any mockup runs, for good', () => {
+    const { win } = frameWindow(undefined, (w) => {
+      for (const name of RTC_NAMES) Object.assign(w, { [name]: class {} });
+    });
+    expect(RTC_NAMES).toEqual(
+      expect.arrayContaining([
+        'RTCPeerConnection',
+        'webkitRTCPeerConnection',
+        'RTCDataChannel',
+        'RTCSessionDescription',
+        'RTCIceCandidate',
+      ]),
+    );
+    for (const name of RTC_NAMES) {
+      const d = Object.getOwnPropertyDescriptor(win, name);
+      expect(d, name).toMatchObject({ value: undefined, writable: false, configurable: false });
+    }
+  });
+
+  it('ignores a message from its parent that the browser did not send (isTrusted false)', () => {
+    const { doc, parent, from } = frameWindow(parsedDoc((d) => d.body.appendChild(h(d, 'p', {}, 'x'))));
+    from(parent, { type: 'show', html: '<p>x</p>', width: 390 }, false);
+    expect(doc.body.textContent).toBe('');
+    from(parent, { type: 'show', html: '<p>x</p>', width: 390 });
+    expect(doc.body.textContent).toBe('x');
+  });
+
+  it('removes a frame or embed a mockup script inserts later, wherever it is put', () => {
+    const { doc, observers } = frameWindow();
+    expect(observers).toHaveLength(1);
+    expect(observers[0].target).toBe(doc.documentElement);
+    expect(observers[0].options).toEqual({ childList: true, subtree: true });
+    const iframe = h(doc, 'iframe', { srcdoc: '<p>x</p>' });
+    const embed = h(doc, 'embed', {});
+    const wrapper = h(doc, 'div', {}, h(doc, 'span', {}, embed), 'kept');
+    const link = h(doc, 'link', { rel: 'dns-prefetch', href: 'https://leak.example' });
+    doc.body.appendChild(iframe);
+    doc.body.appendChild(wrapper);
+    doc.head.appendChild(link);
+    observers[0].callback([{ addedNodes: [iframe] }, { addedNodes: [wrapper] }, { addedNodes: [link] }]);
+    expect(iframe.parentNode).toBeNull();
+    expect(embed.parentNode).toBeNull();
+    expect(link.parentNode).toBeNull();
+    expect(wrapper.parentNode).toBe(doc.body);
+    expect(wrapper.textContent).toBe('kept');
+  });
+
+  it('makes document.open do nothing and document.write add its HTML to the body, scripts running', () => {
+    const shown = parsedDoc((d) => d.body.appendChild(h(d, 'p', {}, 'shown')));
+    const written = parsedDoc((d) => {
+      d.head.appendChild(h(d, 'style', {}, 'p{}'));
+      d.body.appendChild(h(d, 'b', {}, 'written'));
+      d.body.appendChild(h(d, 'script', { id: 'w' }, 'w()'));
+      d.body.appendChild(h(d, 'iframe', {}));
+    });
+    const { win, doc, parent, from, sent } = frameWindow((html) => (html.includes('written') ? written : shown));
+    from(parent, { type: 'show', html: '<p>shown</p>', width: 390 });
+    const made: FakeNode[] = [];
+    const make = doc.createElement.bind(doc);
+    vi.spyOn(doc, 'createElement').mockImplementation((tag: string) => {
+      const el = make(tag);
+      made.push(el);
+      return el;
+    });
+    const d = doc as unknown as Document;
+    expect(d.open()).toBe(d);
+    expect(doc.body.textContent).toBe('shown');
+    d.write('<b>written</b>', '<script id="w">w()</script>');
+    d.writeln('<b>written</b>');
+    expect(doc.body.querySelectorAll('b')).toHaveLength(2);
+    expect(doc.body.querySelectorAll('iframe')).toEqual([]);
+    const scripts = doc.body.querySelectorAll('script');
+    expect(scripts.map((s) => s.getAttribute('id'))).toEqual(['w', 'w']);
+    expect(scripts.every((s) => made.includes(s))).toBe(true);
+    for (const name of ['open', 'write', 'writeln'])
+      expect(Object.getOwnPropertyDescriptor(doc, name), name).toMatchObject({ configurable: false, writable: false });
+    // The shell still hears its parent.
+    from(parent, { type: 'point', on: true });
+    doc.body.querySelector('b')?.dispatchEvent(new FakeEvent('click'));
+    expect((sent.at(-1) as { m: { type: string } }).m.type).toBe('pointed');
+    expect(win).toBeDefined();
+  });
 
   it("posts ready to its parent at start, with target origin '*'", () => {
     const { sent } = frameWindow();

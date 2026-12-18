@@ -168,6 +168,8 @@ describe('the Quail app', () => {
     expect(main).toContain('frameNavigationAllowed(');
     expect(main).toContain('appHeadersFor(');
     expect(main).not.toContain('nodeIntegrationInSubFrames');
+    // WebRTC is outside any page policy: no UDP that does not go through a proxy, so a mockup can't reach a STUN server.
+    expect(main).toContain("contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')");
   });
 });
 

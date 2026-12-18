@@ -26,6 +26,7 @@ const fake = await vi.hoisted(async () => {
       return this.url;
     }
     setWindowOpenHandler() {}
+    setWebRTCIPHandlingPolicy() {}
   }
   class BrowserWindow extends EventEmitter {
     webContents = new Contents();

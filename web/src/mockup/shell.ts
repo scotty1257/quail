@@ -1,8 +1,22 @@
-import { adoptHtml, describeElement } from './insert';
+import { adoptHtml, appendHtml, describeElement, removeUnwanted } from './insert';
 import { type FromShell, readToShell } from './messages';
 
 /** How the element the owner points at is marked: 2 px, in a blue that reads on light and dark mockups. */
 export const POINT_OUTLINE = '2px solid #0a84ff';
+
+/**
+ * The WebRTC constructors the shell takes from the frame's window before any mockup runs. WebRTC is outside the page's
+ * Content-Security-Policy: a peer connection to a STUN or TURN server would carry data out of a frame that otherwise
+ * has no network. A speed bump, with the others: the Quail app also refuses UDP that is not proxied (electron/main.ts),
+ * and nested frames, which would bring fresh constructors, are removed (insert.ts).
+ */
+export const RTC_NAMES = [
+  'RTCPeerConnection',
+  'webkitRTCPeerConnection',
+  'RTCDataChannel',
+  'RTCSessionDescription',
+  'RTCIceCandidate',
+] as const;
 
 /**
  * The frame shell: the script inlined into mockup-frame.html (scripts/web-build.mjs bundles it and calls it with the
@@ -18,6 +32,12 @@ export function startShell(win: Window & typeof globalThis): void {
   // Kept now, before a mockup's script could shadow `parent`.
   const parentWindow = win.parent;
   const doc = win.document;
+  for (const name of RTC_NAMES) fix(win, name, undefined);
+  keepDocument(win);
+  // A frame, embed or refresh a mockup's script adds later goes as soon as it is added.
+  new win.MutationObserver((records) => {
+    for (const record of records) for (const node of record.addedNodes) removeUnwanted(node);
+  }).observe(doc.documentElement, { childList: true, subtree: true });
   const post = (message: FromShell) => parentWindow.postMessage(message, '*');
   let shown = false;
   let pointing = false;
@@ -42,7 +62,8 @@ export function startShell(win: Window & typeof globalThis): void {
   };
 
   win.addEventListener('message', (event) => {
-    if (event.source !== parentWindow) return;
+    // Only what the parent posted: not an event a mockup's script made and dispatched itself.
+    if (!event.isTrusted || event.source !== parentWindow) return;
     const message = readToShell(event.data);
     if (message?.type === 'show' && !shown) {
       shown = true;
@@ -77,6 +98,23 @@ export function startShell(win: Window & typeof globalThis): void {
   win.addEventListener('submit', (event) => event.preventDefault(), true);
 
   post({ type: 'ready' });
+}
+
+/**
+ * Makes document.open do nothing and document.write (and writeln) add its HTML to the end of the body, as appendHtml
+ * does: the real ones would replace the document, and the shell's listeners with it.
+ */
+function keepDocument(win: Window & typeof globalThis): void {
+  const doc = win.document;
+  const write = (...text: string[]) => appendHtml(doc, new win.DOMParser().parseFromString(text.join(''), 'text/html'));
+  fix(doc, 'open', () => doc);
+  fix(doc, 'write', write);
+  fix(doc, 'writeln', (...text: string[]) => write(...text, '\n'));
+}
+
+/** Sets `name` on `target` to `value` so that a mockup's script can neither change nor delete it. */
+function fix(target: object, name: string, value: unknown): void {
+  Object.defineProperty(target, name, { value, writable: false, configurable: false, enumerable: false });
 }
 
 /** The element an event targets, or undefined for anything else (a text node, the window). */

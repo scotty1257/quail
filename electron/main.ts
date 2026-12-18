@@ -467,6 +467,9 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   });
   const contents = win.webContents;
   const id = contents.id;
+  // WebRTC is outside every page policy, the mockup frame's included: with no UDP that does not go through a proxy,
+  // a mockup's script can't reach a STUN or TURN server to carry data out. Nothing in the app uses WebRTC.
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   guardNavigation(contents);
   if (route.page === 'document') showsDocument(win, route.path);
   win.once('ready-to-show', () => win.show());
