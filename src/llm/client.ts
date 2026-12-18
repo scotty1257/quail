@@ -84,6 +84,14 @@ export function backendFor(host: string, model: string): { backend: Backend; id:
   return { backend, id: remote ? remote.id : model, remote };
 }
 
+/** Which kind of server holds `model`, by the same lookup `backendFor` makes: its provider, else Ollama. */
+export function providerKind(model: string): 'llama-server' | 'openrouter' | 'ollama' | 'other' {
+  const remote = remoteModel(model);
+  if (!remote) return 'ollama';
+  if (remote.kind === 'llama-server') return 'llama-server';
+  return remote.provider === 'openrouter' ? 'openrouter' : 'other';
+}
+
 /** Models that rejected a feature this process; we stop sending it. */
 const noThink = new Set<string>();
 /** Models that refused `reasoning: { enabled: false }` (mandatory reasoning): they can't be turned off. */

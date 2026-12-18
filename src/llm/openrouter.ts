@@ -18,6 +18,8 @@ export interface OpenRouterModel {
   completionPrice: number;
   tools: boolean;
   vision: boolean;
+  /** Lists `reasoning` among its supported parameters: it can think, and quail can ask how much. */
+  reasoning: boolean;
 }
 
 const cachePath = () => join(dataDir(), 'openrouter-models.json');
@@ -45,7 +47,22 @@ export function parseCatalog(json: unknown): OpenRouterModel[] {
       completionPrice: Number(m.pricing?.completion ?? 0) * 1e6,
       tools: (m.supported_parameters ?? []).includes('tools'),
       vision: (m.architecture?.input_modalities ?? []).includes('image'),
+      reasoning: (m.supported_parameters ?? []).includes('reasoning'),
     }));
+}
+
+/**
+ * One model from the cached catalogue, read synchronously and never fetched: the engine asks for every status frame.
+ * Undefined when there is no cache, it can't be read, or the model isn't in it. A cache written before `reasoning`
+ * existed lacks the field, which reads as "unknown", not "can't think".
+ */
+export function cachedOpenRouterModel(id: string): OpenRouterModel | undefined {
+  try {
+    const models = JSON.parse(readFileSync(cachePath(), 'utf8')) as OpenRouterModel[];
+    return models.find((m) => m.id === id);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
