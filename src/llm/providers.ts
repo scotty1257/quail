@@ -21,6 +21,11 @@ export interface Provider {
   headers?: Record<string, string>;
   /** Extra fields merged into every request body, e.g. { cache_prompt = true } for llama.cpp's server. */
   body?: Record<string, unknown>;
+  /**
+   * The command that starts this provider's server on this machine, program first (`~` expanded), run when a turn
+   * needs one of its models and nothing answers at baseUrl (src/models/providerstart.ts).
+   */
+  start?: string[];
 }
 
 /** The port quail's own llama-server listens on unless `[local] port` says otherwise. */

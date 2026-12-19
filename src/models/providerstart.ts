@@ -1,0 +1,272 @@
+import { type ChildProcess, execFileSync, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import type { Config } from '../config';
+import { dataDir } from '../paths';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { expandHome, llamaHealth, managedLocal, readModelList } from './llamastart';
+
+/**
+ * Servers quail starts for a provider of the user's own (`[providers.<name>] start`), such as a patched llama.cpp
+ * build for a model Homebrew's can't load. quail starts one when a turn needs its model and nothing answers on the
+ * provider's port, the way it starts `[local]`'s router. The 48 GB Mac holds one large model at a time, so starting
+ * one frees the GPU first: the `[local]` router's loaded model is unloaded and the other servers quail started this
+ * way are stopped. A turn on a `local/…` model stops them again.
+ *
+ * Fails closed: a `start` that isn't a list of strings, a binary that isn't an absolute path (after `~`), or a base
+ * URL that isn't on this machine is never run. A server is stopped only when its process id still runs the binary
+ * quail started; anything else (a reused pid, a `ps` that can't answer) is left alone.
+ */
+
+/** A provider quail can start: its name, the port it listens on, and the command line. */
+export interface StartableProvider {
+  name: string;
+  port: number;
+  argv: string[];
+}
+
+/** A start that failed; the message says what to do. */
+export class ProviderStartError extends Error {}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * The provider `model` names (`<provider>/<id>`) when its `[providers.<name>]` table has a `start` command quail may
+ * run, or undefined. Throws a ProviderStartError for a `start` it won't run, so the turn says what to fix rather than
+ * failing to connect.
+ */
+export function startableProvider(config: Config, model: string): StartableProvider | undefined {
+  const slash = model.indexOf('/');
+  if (slash <= 0) return undefined;
+  const name = model.slice(0, slash);
+  const p = config.providers[name] as { start?: unknown; baseUrl?: string } | undefined;
+  if (!p || p.start === undefined || name === 'local') return undefined;
+  const where = `[providers.${name}] start`;
+  if (!Array.isArray(p.start) || !p.start.length || !p.start.every((a) => typeof a === 'string' && a))
+    throw new ProviderStartError(
+      `${where} must be a list of strings, the program first: ["~/bin/llama-server", "-m", …]`,
+    );
+  const argv = p.start.map((a: string) => expandHome(a));
+  if (!isAbsolute(argv[0]))
+    throw new ProviderStartError(`${where} must start with the program's full path (or ~/…), not ${p.start[0]}`);
+  let url: URL;
+  try {
+    url = new URL(p.baseUrl ?? '');
+  } catch {
+    throw new ProviderStartError(`[providers.${name}] baseUrl isn't a URL, so quail won't start its server`);
+  }
+  const port = Number(url.port);
+  if (!LOOPBACK.has(url.hostname) || url.protocol !== 'http:' || !Number.isInteger(port) || port <= 0)
+    throw new ProviderStartError(
+      `[providers.${name}] baseUrl must be http://127.0.0.1:<port>/v1 for quail to start its server (it is ${p.baseUrl})`,
+    );
+  return { name, port, argv };
+}
+
+/** The file that remembers the servers quail started: provider name → process id and binary. */
+const startedPath = () => join(dataDir(), 'provider-servers.json');
+
+type Started = Record<string, { pid: number; bin: string }>;
+
+function readStarted(): Started {
+  try {
+    const raw = JSON.parse(readFileSync(startedPath(), 'utf8')) as Record<string, unknown>;
+    const out: Started = {};
+    for (const [name, v] of Object.entries(raw)) {
+      const e = v as { pid?: unknown; bin?: unknown };
+      if (Number.isInteger(e?.pid) && (e.pid as number) > 0 && typeof e.bin === 'string')
+        out[name] = { pid: e.pid as number, bin: e.bin };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+const writeStarted = (s: Started) => writePrivateFile(startedPath(), JSON.stringify(s));
+
+/** What `pid` runs, as `ps` reports it, or undefined when it isn't running or `ps` can't say. */
+function processCommand(pid: number): string | undefined {
+  try {
+    return execFileSync('/bin/ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8' }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Options for the tests: a fake spawn and kill, short waits. */
+export interface ProviderStartOptions {
+  spawn?: (bin: string, args: string[], opts: SpawnOptions) => ChildProcess;
+  /** What a pid runs (default: ps). */
+  command?: (pid: number) => string | undefined;
+  kill?: (pid: number) => void;
+  timeoutMs?: number;
+  pollMs?: number;
+  log?: (line: string) => void;
+}
+
+/**
+ * Stop the servers quail started for providers, except `keep`: each is sent SIGTERM when its pid still runs the
+ * binary quail started, and forgotten either way. Returns the names it stopped.
+ */
+export function stopStartedServers(keep?: string, o: ProviderStartOptions = {}): string[] {
+  const started = readStarted();
+  const stopped: string[] = [];
+  let changed = false;
+  for (const [name, { pid, bin }] of Object.entries(started)) {
+    if (name === keep) continue;
+    if ((o.command ?? processCommand)(pid) === bin) {
+      try {
+        (o.kill ?? ((p) => process.kill(p, 'SIGTERM')))(pid);
+        stopped.push(name);
+      } catch {}
+    }
+    delete started[name];
+    changed = true;
+  }
+  if (changed) writeStarted(started);
+  return stopped;
+}
+
+/** Unload whatever quail's `[local]` router has in memory, when it is running. Never throws. */
+async function unloadLocalModels(config: Config): Promise<void> {
+  const local = managedLocal(config, 'local/x');
+  if (!local) return;
+  const list = await readModelList(local.port, 1000);
+  if (!list || !('router' in list)) return;
+  for (const m of list.router.filter((e) => e.status?.value === 'loaded' || e.status?.value === 'loading'))
+    await fetch(`http://127.0.0.1:${local.port}/models/unload`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: m.id }),
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => {});
+}
+
+/** Where a started provider server writes its output, appended run after run. */
+export const providerLogPath = (name: string) => join(dataDir(), `${name}-server.log`);
+
+/**
+ * Make sure the server for `p` answers, starting it when nothing does: first the GPU is freed (the `[local]` router's
+ * model unloaded, the other started servers stopped), then the command runs detached from the home folder, its
+ * output in providerLogPath. Waits until /health says ready (a 503 while the model loads is waited out). Throws a
+ * ProviderStartError naming the log when it stops or doesn't answer in time.
+ */
+export async function ensureProviderServer(
+  config: Config,
+  p: StartableProvider,
+  o: ProviderStartOptions = {},
+): Promise<void> {
+  const health = await llamaHealth(p.port);
+  if (health === 'ok') return;
+  let exit: string | undefined;
+  let logFrom = 0;
+  if (health === 'down') {
+    if (!existsSync(p.argv[0]))
+      throw new ProviderStartError(
+        `[providers.${p.name}] start runs ${p.argv[0]}, which doesn't exist. Build it first.`,
+      );
+    stopStartedServers(p.name, o);
+    await unloadLocalModels(config);
+    const log = providerLogPath(p.name);
+    ensurePrivateDir(dirname(log));
+    logFrom = existsSync(log) ? statSync(log).size : 0;
+    const fd = openSync(log, 'a', 0o600);
+    writeSync(fd, `\n--- quail started ${p.name} ${new Date().toISOString()}: ${p.argv.join(' ')}\n`);
+    o.log?.(`Starting the server for ${p.name} (log: ${log})…`);
+    try {
+      const child = (o.spawn ?? nodeSpawn)(p.argv[0], p.argv.slice(1), {
+        detached: true,
+        cwd: homedir(),
+        stdio: ['ignore', fd, fd],
+      });
+      child.on('error', (e) => {
+        exit = e.message;
+      });
+      child.on('exit', (code, signal) => {
+        exit = signal ? `stopped by ${signal}` : `exit code ${code}`;
+      });
+      child.unref();
+      if (child.pid) writeStarted({ ...readStarted(), [p.name]: { pid: child.pid, bin: p.argv[0] } });
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const started = Date.now();
+  const timeoutMs = o.timeoutMs ?? 300_000;
+  while (Date.now() - started < timeoutMs) {
+    await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
+    if ((await llamaHealth(p.port)) === 'ok') {
+      o.log?.(`${p.name} is ready (${Math.round((Date.now() - started) / 1000)} s)`);
+      return;
+    }
+    if (exit) throw new ProviderStartError(stoppedMessage(p.name, exit, logFrom));
+  }
+  throw new ProviderStartError(
+    `The server for ${p.name} didn't become ready within ${Math.round(timeoutMs / 1000)} s. Its output is in ${providerLogPath(p.name)}.`,
+  );
+}
+
+/** Why the server stopped, with the last lines it wrote this run. */
+function stoppedMessage(name: string, exit: string, from: number): string {
+  const path = providerLogPath(name);
+  let tail: string[] = [];
+  try {
+    tail = readFileSync(path)
+      .subarray(from)
+      .toString('utf8')
+      .split('\n')
+      .filter((l) => l.trim() && !l.startsWith('--- quail started'))
+      .slice(-10);
+  } catch {}
+  const head = `The server for ${name} stopped while starting (${exit}).`;
+  if (!tail.length) return `${head} It wrote nothing to ${path}.`;
+  return [`${head} The last lines of ${path}:`, ...tail.map((l) => `    ${l}`)].join('\n');
+}
+
+/**
+ * Get the server for `model` ready before a turn: a provider with `start` is started when it isn't running, and a
+ * `local/…` model on quail's router stops the provider servers quail started, so the two don't share the GPU. Yields
+ * a line for each thing it does (a start is announced before the wait, which can take a minute). Throws a
+ * ProviderStartError when a start fails.
+ */
+export async function* prepareModelServer(
+  config: Config,
+  model: string,
+  o: ProviderStartOptions = {},
+): AsyncGenerator<string> {
+  if (managedLocal(config, model)) {
+    const stopped = stopStartedServers(undefined, o);
+    if (stopped.length) yield `Stopped the server for ${stopped.join(', ')} to make room for ${model}`;
+    return;
+  }
+  const p = startableProvider(config, model);
+  if (!p || (await llamaHealth(p.port)) === 'ok') return;
+  yield `Starting the server for ${p.name} (log: ${providerLogPath(p.name)})…`;
+  await ensureProviderServer(config, p, o);
+}
+
+/** Whether `pid` is a running process (signal 0 checks without sending anything). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * The model background jobs (grounding, titles, memory) should use: `[models] fast`, unless it runs on quail's
+ * `[local]` router while a server quail started for a provider holds the GPU. Loading the fast model there too would
+ * put two large models in memory and fail both ("Compute error"), so the jobs go to that provider's server instead,
+ * as `<provider>/<provider>`: a llama-server started with `-m` answers whatever model id a request names.
+ */
+export function fastModel(config: Config): string {
+  const fast = config.models.fast;
+  if (!managedLocal(config, fast)) return fast;
+  for (const [name, { pid }] of Object.entries(readStarted()))
+    if (config.providers[name]?.start && alive(pid)) return `${name}/${name}`;
+  return fast;
+}

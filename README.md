@@ -762,6 +762,25 @@ your own config.toml can set `[local]`; a project's `.quail/settings.toml` can't
 replaces the built-in provider, and quail won't start it. `quail doctor` and `quail models` list the folder's models
 and which one is loaded.
 
+**Models that need another llama-server.** A model Homebrew's llama.cpp can't load (a new architecture, a patched
+build) can run on a server of its own, which quail starts too. Give its provider a `start` command:
+
+```toml
+[providers.quokka]
+kind    = "llama-server"
+baseUrl = "http://127.0.0.1:8091/v1"
+start   = ["~/source/llama.cpp-quokka/build/bin/llama-server", "-m", "~/models/quokka/Quokka-Q4_K_M.gguf",
+           "--alias", "quokka", "--port", "8091", "--jinja", "-c", "32768", "-ngl", "99", "-np", "1"]
+```
+
+When a turn uses `quokka/quokka` and nothing answers on that port, quail runs the command in the background (from
+your home folder, output in `~/.local/share/quail/quokka-server.log`) and waits up to 300 s for it. If it stops during a
+turn, quail starts it again. The 48 GB Mac holds one large model at a time, so quail first unloads the model in its
+own `[local]` server and stops any other server it started this way; a turn on a `local/…` model stops them again. While such a server runs, background jobs (grounding, titles, memory) whose `[models] fast` is a `local/…` model go
+to it instead, so a second large model never loads beside it. A
+server you started yourself is used as it is and never stopped. The program must be a full path (or `~/…`) and
+`baseUrl` must be on 127.0.0.1, or quail says so instead of running it.
+
 **Downloading models.** `quail pull <owner/repo> [quant]` downloads a GGUF from Hugging Face into its own folder in
 `[local] models`, named after the repo and the quant: `quail pull ornith-ai/Ornith-1.5-9B-GGUF` gives
 `~/models/ornith-1.5-9b-q4_k_m/`, ready as `local/ornith-1.5-9b-q4_k_m`. It picks Q4_K_M unless you name another

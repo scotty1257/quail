@@ -204,6 +204,13 @@ async function checkModel(config: Config, model: string) {
     return;
   }
   const remote = remoteModel(model);
+  const { prepareModelServer } = await import('../models/providerstart');
+  try {
+    for await (const line of prepareModelServer(config, model))
+      process.stderr.write(chalk.hex(theme.faint)(`  ${line}\n`));
+  } catch (e) {
+    fail((e as Error).message);
+  }
   if (remote) {
     if (missingKey(remote)) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);
     return;

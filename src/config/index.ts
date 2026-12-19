@@ -704,6 +704,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # [providers.mlx]                  # any other OpenAI-compatible server: MLX, vLLM, LM Studio… (use as mlx/<model>)
 # baseUrl = "http://localhost:8081/v1"
 # body = { cache_prompt = true }   # extra request fields
+# start = ["~/llama.cpp/build/bin/llama-server", "-m", "~/models/x.gguf", "--port", "8081"]  # quail starts it when it's down
 # [providers.local]                # your own server in place of quail's [local] one (quail won't start it)
 # kind = "llama-server"
 # baseUrl = "http://gpu-box.lan:8080/v1"

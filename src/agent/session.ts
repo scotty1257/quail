@@ -1061,6 +1061,9 @@ export class Session {
     this.turn = {};
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     await this.learnContextWindows();
+    // A provider with a start command is started now, and a local/… model stops what quail started for one.
+    const { prepareModelServer } = await import('../models/providerstart');
+    for await (const text of prepareModelServer(this.config, this.model)) yield { type: 'notice', text };
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
