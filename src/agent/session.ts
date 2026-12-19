@@ -107,7 +107,7 @@ import {
 } from './request';
 import { restartableServer } from './restart';
 import { titleFrom, touchedPlan } from './revise';
-import { type Salvaged, salvageCutOff } from './salvage';
+import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { withSpokenContext } from './spoken';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -1162,7 +1162,7 @@ export class Session {
           if ((yield* this.finishStep(assistant, state, opts)) === 'done') {
             // An event, not a history message: the stored answer is what the model wrote, and the prefix stays put.
             if (answered.hitLimit && assistant?.content.trim())
-              yield { type: 'notice', text: this.cutOffAnswerNotice(), ends: true };
+              yield { type: 'notice', text: this.cutOffAnswerNotice(answered.stop), ends: true };
             return;
           }
           continue;
@@ -1247,7 +1247,9 @@ export class Session {
     opts: TurnOptions,
   ): AsyncGenerator<
     AgentEvent,
-    { reply?: Message; cutOffAt?: number; salvaged?: Salvaged; hitLimit?: boolean } | 'retry' | 'stop'
+    | { reply?: Message; cutOffAt?: LengthStop; salvaged?: Salvaged; hitLimit?: boolean; stop?: LengthStop }
+    | 'retry'
+    | 'stop'
   > {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
@@ -1273,9 +1275,10 @@ export class Session {
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
-    let cutOffAt: number | undefined;
+    let cutOffAt: LengthStop | undefined;
     let salvaged: Salvaged | undefined;
     let hitLimit = false;
+    let stop: LengthStop | undefined;
     let failed: StepFailure | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
@@ -1319,19 +1322,19 @@ export class Session {
             break;
           }
           reply = m;
-          // A reply that hit the decode cap while writing tool calls: only its last call can be cut off (see
-          // ToolRunner.cutOff). The cap is the number the model is told about, so it is only known when one is set.
-          const hitCap = ev.stats.metrics.doneReason === 'length' && cap > 0;
+          hitLimit = ev.stats.metrics.doneReason === 'length';
+          // What the reply ran into: the decode cap, or the context window when the conversation filled it first.
+          stop = hitLimit ? lengthStop(ev.stats.metrics, cap, numCtx(this.config, this.model)) : undefined;
+          // A reply stopped while writing tool calls: only its last call can be cut off (see ToolRunner.cutOff).
           // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
-          cutOffAt = hitCap && m.tool_calls?.length && !ev.stats.recoveredCalls ? cap : undefined;
+          cutOffAt = stop && m.tool_calls?.length && !ev.stats.recoveredCalls ? stop : undefined;
           // A cut-off write_file keeps its complete lines: its arguments become the salvaged ones before it is stored.
           if (cutOffAt !== undefined)
             salvaged = salvageCutOff(m.tool_calls ?? [], ev.stats.cutOffArguments, {
               cwd: this.cwd,
               byName: state.byName,
-              limit: cap,
+              stop: cutOffAt,
             });
-          hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('', ev.args);
         else {
@@ -1391,7 +1394,7 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetried = false;
-    return { reply, cutOffAt, salvaged, hitLimit };
+    return { reply, cutOffAt, salvaged, hitLimit, stop };
   }
 
   /**
@@ -1679,8 +1682,13 @@ export class Session {
    * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
    * headless run has no one to say it, so it is told which setting lets the run take more steps.
    */
-  /** Why an answer stops mid-sentence: the decode cap (`watchdog.maxTokens`) or a limit the server set. */
-  private cutOffAnswerNotice(): string {
+  /**
+   * Why an answer stops mid-sentence: the context window filling up, the decode cap (`watchdog.maxTokens`) or a
+   * limit the server set.
+   */
+  private cutOffAnswerNotice(stop: LengthStop | undefined): string {
+    if (stop?.by === 'window')
+      return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. Run /compact, then say "continue" to get the rest; or raise [context] default in config.toml.`;
     const cap = this.config.watchdog.maxTokens;
     const limit = cap > 0 ? `the ${cap}-token limit (watchdog.maxTokens in config.toml)` : "the server's token limit";
     return `The answer stopped at ${limit} and may be cut off. Say "continue" to get the rest.`;
@@ -1877,15 +1885,15 @@ export class Session {
   }
 
   /**
-   * Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. `cutOffAt` is the token
-   * limit when the reply ran out of tokens, in which case its last call is the one that was cut off; `salvaged` says
+   * Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. `cutOffAt` is what
+   * stopped a reply that ran out of tokens, in which case its last call is the one that was cut off; `salvaged` says
    * that call is a write_file whose complete lines run as a normal call (see salvage.ts).
    */
   private async *runToolCalls(
     calls: ToolCall[],
     state: TurnState,
     opts: TurnOptions,
-    cutOffAt?: number,
+    cutOffAt?: LengthStop,
     salvaged?: Salvaged,
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     state.stepFailed = false;

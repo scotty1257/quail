@@ -20,6 +20,9 @@ export type Reply = {
    * arguments past it are cut off and the reply ends for length.
    */
   honorMaxTokens?: boolean;
+  /** FakeOpenAI: the prompt and reply token counts to report, in place of 4 characters a token and 10. */
+  promptTokens?: number;
+  decodeTokens?: number;
   /**
    * FakeOpenAI: stream the last tool call's arguments as this raw text instead of its JSON (a call whose arguments a
    * reply cut off at its token limit never finished).

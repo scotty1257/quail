@@ -180,8 +180,9 @@ export class FakeOpenAI {
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
           common++;
         this.lastPrompt = prompt;
-        const promptTokens = Math.ceil(prompt.length / 4);
-        const cached = Math.floor(common / 4);
+        const promptTokens = r.promptTokens ?? Math.ceil(prompt.length / 4);
+        const cached = Math.min(Math.floor(common / 4), promptTokens);
+        const decodeTokens = r.decodeTokens ?? 10;
         if (this.flavor === 'llama')
           send({
             choices: [{ delta: {}, finish_reason: finish }],
@@ -189,7 +190,7 @@ export class FakeOpenAI {
               cache_n: cached,
               prompt_n: promptTokens - cached,
               prompt_ms: promptTokens - cached,
-              predicted_n: 10,
+              predicted_n: decodeTokens,
               predicted_ms: 100,
             },
           });
@@ -198,7 +199,7 @@ export class FakeOpenAI {
           choices: [],
           usage: {
             prompt_tokens: promptTokens,
-            completion_tokens: 10,
+            completion_tokens: decodeTokens,
             ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
           },
         });

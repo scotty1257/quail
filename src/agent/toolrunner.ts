@@ -25,7 +25,7 @@ import type { FileHistory } from './filehistory';
 import { isUiPath } from './finishnudges';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
-import { type Salvaged, salvageNote, salvageNotice } from './salvage';
+import { type LengthStop, type Salvaged, salvageNote, salvageNotice, stoppedAt, stopRemedy } from './salvage';
 import { projectPath, stuckNote } from './stuck';
 import {
   admitCall,
@@ -120,12 +120,12 @@ export class ToolRunner {
   constructor(private host: ToolRunnerHost) {}
 
   /**
-   * The last call of a reply that hit its token limit mid-arguments. Its arguments never finished, so they are not
+   * The last call of a reply that stopped for length mid-arguments (`stop`: the cap or the context window). Its arguments never finished, so they are not
    * parsed (the backend hands over `{}`), and running it would fail with "path is required", which is wrong and sends
    * the model back to the same long call. Instead it gets a result that says it was cut off, so the model writes the
-   * content in parts, and the human is told which setting raises the limit.
+   * content in parts, and the human is told what keeps it from happening again.
    */
-  *cutOff(call: ToolCall, limit: number, state: TurnState): Generator<AgentEvent> {
+  *cutOff(call: ToolCall, stop: LengthStop, state: TurnState): Generator<AgentEvent> {
     const name = call.function.name;
     const answer = new CallAnswer(
       randomUUID(),
@@ -136,14 +136,15 @@ export class ToolRunner {
       state.outcomes,
     );
     const rest = name === 'write_file' ? 'write_file and append: true' : 'edit_file';
-    const text = `This call was cut off: your reply reached its ${limit}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with ${rest}.`;
+    const reached = stop.by === 'cap' ? `reached its ${stop.tokens}-token limit` : stoppedAt(stop);
+    const text = `This call was cut off: your reply ${reached} before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with ${rest}.`;
     state.stepFailed = true;
     answer.outcome({ ok: false });
     answer.answer(text);
     yield answer.end({ output: text, isError: true, summary: 'cut off at the token limit' });
     yield {
       type: 'notice',
-      text: `The model's reply hit the ${limit}-token limit in the middle of a ${name} call, so it wasn't run. Raise watchdog.maxTokens if this keeps happening.`,
+      text: `The model's reply ${stoppedAt(stop)} in the middle of a ${name} call, so it wasn't run. ${stopRemedy(stop)}`,
     };
   }
 

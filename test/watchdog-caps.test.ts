@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { lengthStop } from '../src/agent/salvage';
 import { type AgentEvent, decodeCap } from '../src/agent/session';
 import { repeatsExactly, Watchdog } from '../src/agent/watchdog';
 import { type Config, DEFAULTS } from '../src/config';
@@ -165,5 +166,110 @@ describe('the decode cap', () => {
   it('keeps 8192 tokens of a large window for the reply, so compaction starts where it did', async () => {
     const s = await session({ context: 131072 });
     expect(s.contextBudget).toBe(131072 - 8192);
+  });
+});
+
+/** `n` numbered lines, each ending in a newline. */
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}\n`).join('');
+/** A write_file of 40 lines whose arguments stopped just after line 31 began, with the server's counts. */
+const cutWrite = (promptTokens: number, decodeTokens: number) => {
+  const raw = JSON.stringify({ path: 'big.txt', content: lines(40) });
+  return {
+    tool_calls: [{ function: { name: 'write_file', arguments: {} } }],
+    cutArguments: raw.slice(0, raw.indexOf('line 31') + 7),
+    doneReason: 'length',
+    promptTokens,
+    decodeTokens,
+  };
+};
+/** Everything the model was sent, as one string: its tool results survive a compaction in the summary request. */
+const sent = () => JSON.stringify(chats().map((r) => r.messages));
+const ok = { content: 'ok' };
+
+describe('a reply stopped for length', () => {
+  it('names the cap when the reply generated that many tokens', () => {
+    expect(lengthStop({ promptTokens: 20_000, decodeTokens: 32768 }, 32768, 131072)).toEqual({
+      by: 'cap',
+      tokens: 32768,
+    });
+    // Prompt and reply far inside the window: a count a little short of the cap is still the cap.
+    expect(lengthStop({ promptTokens: 20_000, decodeTokens: 32700 }, 32768, 131072)).toEqual({
+      by: 'cap',
+      tokens: 32768,
+    });
+  });
+
+  it('names the context window when the conversation filled it first', () => {
+    expect(lengthStop({ promptTokens: 125_000, decodeTokens: 6_072 }, 32768, 131072)).toEqual({
+      by: 'window',
+      tokens: 131072,
+    });
+    expect(lengthStop({ promptTokens: 125_000, decodeTokens: 6_072 }, 0, 131072)).toEqual({
+      by: 'window',
+      tokens: 131072,
+    });
+    expect(lengthStop({ promptTokens: 1_000, decodeTokens: 10 }, 0, 131072)).toBeUndefined();
+  });
+
+  it('says the window filled, and what helps, when a write_file is salvaged', async () => {
+    const s = await session();
+    llama.script = [cutWrite(130_000, 1_000), ok, ok, ok];
+    const evs = await run(s, 'make big.txt');
+    expect(readFileSync(join(s.cwd, 'big.txt'), 'utf8')).toBe(lines(30));
+    const notice = notices(evs).find((t) => t.includes('big.txt'));
+    expect(notice).toContain(
+      "The model's reply filled the 131072-token context window in the middle of writing big.txt",
+    );
+    expect(notice).toContain('Run /compact, or raise [context] default in config.toml.');
+    expect(notice).not.toContain('watchdog.maxTokens');
+    expect(sent()).toContain('Your reply filled the 131072-token context window. Lines 1–30 of big.txt were written.');
+  });
+
+  it('still names the cap and watchdog.maxTokens when the reply reached it', async () => {
+    const s = await session();
+    llama.script = [cutWrite(20_000, 32768), ok];
+    const evs = await run(s, 'make big.txt');
+    const notice = notices(evs).find((t) => t.includes('big.txt'));
+    expect(notice).toContain("The model's reply hit the 32768-token limit in the middle of writing big.txt");
+    expect(notice).toContain('Raise watchdog.maxTokens');
+    expect(sent()).toContain('Your reply hit the 32768-token limit. Lines 1–30 of big.txt were written.');
+  });
+
+  it('says the window filled when a call that cannot be salvaged was cut off', async () => {
+    const s = await session();
+    llama.script = [
+      {
+        tool_calls: [{ function: { name: 'edit_file', arguments: {} } }],
+        cutArguments: '{"path":"a.txt","old_string":"x',
+        doneReason: 'length',
+        promptTokens: 130_000,
+        decodeTokens: 1_000,
+      },
+      ok,
+      ok,
+      ok,
+    ];
+    const evs = await run(s, 'edit a.txt');
+    expect(notices(evs)).toContain(
+      "The model's reply filled the 131072-token context window in the middle of a edit_file call, so it wasn't run. Run /compact, or raise [context] default in config.toml.",
+    );
+    expect(sent()).toContain('your reply filled the 131072-token context window before the arguments were complete');
+  });
+
+  it('words an answer cut off by the window and by the cap differently', async () => {
+    const full = await session();
+    llama.script = [
+      { content: 'The answer goes on and', doneReason: 'length', promptTokens: 130_000, decodeTokens: 1_000 },
+    ];
+    expect(notices(await run(full, 'explain'))).toContain(
+      'The answer stopped because the conversation filled the 131072-token context window, and may be cut off. Run /compact, then say "continue" to get the rest; or raise [context] default in config.toml.',
+    );
+    const capped = await session();
+    llama.script = [
+      { content: 'The answer goes on and', doneReason: 'length', promptTokens: 2_000, decodeTokens: 32768 },
+    ];
+    expect(notices(await run(capped, 'explain'))).toContain(
+      'The answer stopped at the 32768-token limit (watchdog.maxTokens in config.toml) and may be cut off. Say "continue" to get the rest.',
+    );
   });
 });

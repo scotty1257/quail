@@ -23,12 +23,46 @@ export interface SalvagedWrite {
   append?: true;
 }
 
-/** A salvaged write the session runs in place of the cut-off call, and the token limit the reply hit. */
+/** A salvaged write the session runs in place of the cut-off call, and what stopped the reply. */
 export interface Salvaged {
   path: string;
   lines: number;
   append: boolean;
-  limit: number;
+  stop: LengthStop;
+}
+
+/**
+ * What ended a reply for length: the decode cap (watchdog.maxTokens) or the context window filling up. The cap is
+ * larger than the room compaction keeps free for a reply (see Session.replyRoom), so a long reply late in a
+ * conversation can run into the window first, and then raising the cap would not help.
+ */
+export type LengthStop = { by: 'cap' | 'window'; tokens: number };
+
+/**
+ * Which limit a reply that stopped for length ran into, from the server's counts. It is the cap when the reply
+ * generated that many tokens, or when prompt and reply stayed clearly inside the window (a server count off by a
+ * little); the window when they filled at least 95% of it. Undefined with no cap and room left: the cause is unknown.
+ */
+export function lengthStop(
+  m: { promptTokens: number; decodeTokens: number },
+  cap: number,
+  window: number,
+): LengthStop | undefined {
+  if (cap > 0 && m.decodeTokens >= cap) return { by: 'cap', tokens: cap };
+  if (m.promptTokens + m.decodeTokens >= window * 0.95) return { by: 'window', tokens: window };
+  return cap > 0 ? { by: 'cap', tokens: cap } : undefined;
+}
+
+/** What the reply ran into, as the end of "Your reply …": "hit the 32768-token limit". */
+export function stoppedAt(s: LengthStop): string {
+  return s.by === 'cap' ? `hit the ${s.tokens}-token limit` : `filled the ${s.tokens}-token context window`;
+}
+
+/** What the human can do so a reply isn't stopped again: the setting or command for that limit. */
+export function stopRemedy(s: LengthStop): string {
+  return s.by === 'cap'
+    ? 'Raise watchdog.maxTokens if this keeps happening.'
+    : 'Run /compact, or raise [context] default in config.toml.';
 }
 
 /** A JSON string value from `i` (just past its opening quote), decoded; `complete` is false when the text ran out. */
@@ -150,7 +184,7 @@ function mightOverwrite(path: string, earlier: ToolCall[], cwd: string): boolean
 }
 
 /**
- * The salvage of a reply cut off at its token limit (`limit`), when its last call is a write_file that can be
+ * The salvage of a reply cut off for length (`stop`), when its last call is a write_file that can be
  * salvaged: that call's arguments are replaced, in place, with the salvaged ones, so the reply is stored, shown and
  * run as the write that will happen. Call it before the reply is stored. `raw` is the call's unfinished argument
  * text (Stats.cutOffArguments). Undefined, and the calls untouched, when nothing can be salvaged.
@@ -158,7 +192,7 @@ function mightOverwrite(path: string, earlier: ToolCall[], cwd: string): boolean
 export function salvageCutOff(
   calls: ToolCall[],
   raw: string | undefined,
-  o: { cwd: string; byName: Map<string, ToolDef>; limit: number },
+  o: { cwd: string; byName: Map<string, ToolDef>; stop: LengthStop },
 ): Salvaged | undefined {
   const last = calls.at(-1);
   if (!last || raw === undefined || !o.byName.has('write_file')) return undefined;
@@ -167,19 +201,19 @@ export function salvageCutOff(
   if (!s) return undefined;
   if (!s.append && mightOverwrite(s.path, calls.slice(0, -1), o.cwd)) return undefined;
   last.function.arguments = { path: s.path, content: s.content, ...(s.append ? { append: true } : {}) };
-  return { path: s.path, lines: s.lines, append: !!s.append, limit: o.limit };
+  return { path: s.path, lines: s.lines, append: !!s.append, stop: o.stop };
 }
 
 /** The line a salvaged write's result ends with: what was written and where the model picks up. */
 export function salvageNote(s: Salvaged, wrote: boolean): string {
-  const hit = `Your reply hit the ${s.limit}-token limit.`;
+  const hit = `Your reply ${stoppedAt(s.stop)}.`;
   if (!wrote) return `${hit} Only the first ${s.lines} lines of this write_file call arrived.`;
   if (s.append)
     return `${hit} The first ${s.lines} lines of this part were added to ${s.path}. Continue from the line after them with write_file and append: true.`;
   return `${hit} Lines 1–${s.lines} of ${s.path} were written. Continue from line ${s.lines + 1} with write_file and append: true.`;
 }
 
-/** The human's notice for a salvaged write: why the model's file arrives in parts, and the setting that raises the limit. */
+/** The human's notice for a salvaged write: why the model's file arrives in parts, and what keeps it from happening. */
 export function salvageNotice(s: Salvaged): string {
-  return `The model's reply hit the ${s.limit}-token limit in the middle of writing ${s.path}: its ${s.lines} complete lines go through as a write_file call, and the model is asked to write the rest. Raise watchdog.maxTokens if this keeps happening.`;
+  return `The model's reply ${stoppedAt(s.stop)} in the middle of writing ${s.path}: its ${s.lines} complete lines go through as a write_file call, and the model is asked to write the rest. ${stopRemedy(s.stop)}`;
 }
