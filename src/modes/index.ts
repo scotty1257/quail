@@ -15,6 +15,7 @@ import type { Config, Mode } from '../config';
 import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
+import { isHosted } from '../llm/providers';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
@@ -374,10 +375,24 @@ function gitSnapshot(cwd: string): { branch: string; text: string; changes: numb
 const deniedInPrompt = (rules: Rules, cwd: string) =>
   rules.deny.length ? (file: string) => decide(rules, 'read_file', { path: file }, cwd) === 'deny' : undefined;
 
+/** Code mode's two rules for a failing run, worded the same in both prompt styles. */
+const DEBUG_RULES = [
+  'When a test or command fails, read the first error and the code at the line it names before you run anything else.',
+  'Long output is saved to a file named in the result. Read that file instead of running the command again with other filters.',
+];
+
+/** The worked edit_file call both prompt styles carry: a model copies its shape. */
+const EDIT_EXAMPLE = [
+  'Example edit_file call:',
+  '{"path": "src/math.js", "old_string": "  return a - b;", "new_string": "  return a + b;"}',
+];
+
 /**
- * Code mode's working rules, the same for every project so they stay in the shared prompt prefix. Written for 2–9B
- * models: one short instruction per line, the rules that decided live-bench tasks first (copy old_string exactly, run
- * the tests, fix the code not the tests, only report a pass the output shows), and one worked edit_file call to copy.
+ * Code mode's working rules for small local models, the same for every project so they stay in the shared prompt
+ * prefix. Written for 2–9B models: one short instruction per line, the rules that decided live-bench tasks first (copy
+ * old_string exactly, run the tests, fix the code not the tests, only report a pass the output shows), and one worked
+ * edit_file call to copy. The debugging lines under 3 come from glm-flash re-running `npm test | grep` 201 times
+ * instead of reading the saved output.
  */
 function howToWork(docs: boolean): string {
   return [
@@ -386,20 +401,64 @@ function howToWork(docs: boolean): string {
     ...(docs ? ['   Look up library APIs with api_docs before you use them. Never guess a signature.'] : []),
     '2. Change a file with edit_file. Copy old_string exactly from read_file, without the line numbers.',
     '3. Run the tests (command in Environment) before you finish. If they fail, fix the code and run them again.',
+    ...DEBUG_RULES.map((rule) => `   ${rule}`),
     '4. Fix the code, not the tests, unless the user asks you to change tests.',
     '5. Only say the tests pass if the last test output shows they pass.',
     '6. Change only the lines that need it. Never write placeholders like "// ... existing code ...".',
     '7. Create new files with write_file. Never use it to rewrite an existing file.',
     "8. If a tool call fails, read the error and change the call. Don't repeat it.",
-    '9. For a task with 3 or more steps, write a plan with the plan tool first.',
+    '9. For a task with several separate parts, write a plan with the plan tool first.',
     '10. For questions about the code, answer from what you read and cite path:line.',
     '11. Do the work yourself with your tools. Never tell the user to run steps; they approve each edit and command in a dialog.',
     '12. Never ask the user to paste an API key, password or token. Never read shell startup files (~/.zshrc) for one. Code reads secrets from environment variables, like process.env.NVIDIA_API_KEY.',
     '13. Finish with a short summary of what you changed.',
     `14. ${NO_EMOJIS}`,
-    'Example edit_file call:',
-    '{"path": "src/math.js", "old_string": "  return a - b;", "new_string": "  return a + b;"}',
+    ...EDIT_EXAMPLE,
   ].join('\n');
+}
+
+/**
+ * The same facts as howToWork, for strong hosted models: a few short paragraphs (one sentence per source line) that
+ * say what matters and leave judgement to the model, such as when to ask, how much to verify and how small to keep a
+ * change. A numbered checklist steers a small model well but makes a frontier model rigid.
+ */
+function howToWorkProse(docs: boolean): string {
+  const paragraphs = [
+    [
+      'Understand the code before you change it.',
+      'Read what is relevant with the repo map, grep, code_nav and read_file rather than assuming what a file says.',
+      ...(docs ? ['Look up library APIs with api_docs instead of guessing a signature.'] : []),
+      'If the request is ambiguous in a way that changes what you would build, ask one short question; otherwise make a reasonable choice and say what you chose.',
+    ],
+    [
+      'Change existing files with edit_file, copying old_string exactly from read_file output, without the line numbers.',
+      'Keep each change to what the task needs, and write the real code, never placeholders like "// ... existing code ...".',
+      'Use write_file to create new files, not to rewrite existing ones.',
+      "If a tool call fails, read the error and change the call; don't repeat it.",
+      'For a task with several separate parts, write a plan with the plan tool first and keep it up to date.',
+    ],
+    [
+      'Check your work before you finish.',
+      'Run the tests (the command is in Environment), and when they fail, fix the code, not the tests, unless the user asked you to change tests.',
+      ...DEBUG_RULES,
+      'Only say something passes when the latest output shows it, and say plainly what you could not verify.',
+    ],
+    [
+      'Do the work yourself with your tools: the user approves each edit and command in a dialog, so never hand them steps to run.',
+      'When asked about the code, answer from what you read and cite path:line.',
+      'Never ask the user to paste an API key, password or token, and never read shell startup files such as ~/.zshrc to find one; code reads secrets from environment variables, like process.env.NVIDIA_API_KEY.',
+    ],
+    ['Finish with a short summary of what you changed and anything left open.', NO_EMOJIS],
+  ].map((sentences) => sentences.join(' '));
+  // The worked edit_file call follows the paragraph on editing.
+  return ['## How to work', ...paragraphs.slice(0, 2), EDIT_EXAMPLE.join('\n'), ...paragraphs.slice(2)].join('\n\n');
+}
+
+/** Which way code mode's rules are written for `model`: prompts.style, or under auto prose for a hosted model. */
+export function promptStyle(config: Config, model: string): 'checklist' | 'prose' {
+  const style = config.prompts?.style ?? 'auto';
+  if (style !== 'auto') return style;
+  return isHosted(model) ? 'prose' : 'checklist';
 }
 
 /**
@@ -415,7 +474,11 @@ function projectCommands(cwd: string): string[] {
   ];
 }
 
-export function codePrompt(s: Session): string {
+/**
+ * Code mode's system prompt. `style` defaults to the session's current model; createSession passes the one it pinned
+ * for the conversation, so /model mid-conversation leaves the prompt as it was.
+ */
+export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): string {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
   const denied = deniedInPrompt(s.settings.rules, cwd);
@@ -430,7 +493,7 @@ export function codePrompt(s: Session): string {
 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
-    howToWork(docs),
+    style === 'prose' ? howToWorkProse(docs) : howToWork(docs),
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
@@ -597,11 +660,15 @@ export function createSession(o: {
   // Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt (new date, instructions)
   // once, but within a conversation the text never changes.
   let cached: { id: string; text: string } | undefined;
+  // The rules' style is pinned on the conversation's first build, even while the repo map is still settling: a /model
+  // switch before then must not turn a checklist prompt into a prose one (or back) between two builds.
+  let style: { id: string; value: 'checklist' | 'prose' } | undefined;
   const systemPrompt =
     o.mode === 'code'
       ? (s: Session) => {
           if (cached && cached.id === s.id) return cached.text;
-          const p = prompt(s);
+          if (style?.id !== s.id) style = { id: s.id, value: promptStyle(s.config, s.model) };
+          const p = codePrompt(s, style.value);
           if (repoIndexSettled(s.cwd)) cached = { id: s.id, text: p }; // don't freeze the regex fallback while the tree-sitter map is still building
           return p;
         }

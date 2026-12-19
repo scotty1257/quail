@@ -717,6 +717,20 @@
     }
   },
   {
+    "id": "config:prompts.style",
+    "kind": "config",
+    "label": "prompts.style",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:sandbox",
     "kind": "config",
     "label": "sandbox",

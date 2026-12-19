@@ -24,6 +24,7 @@ const ENUMS: Record<string, string[]> = {
   'web.provider': ['auto', 'tinyfish', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
   'checks.auto': ['off', 'build', 'test'],
   'tools.surface': ['core', 'all'],
+  'prompts.style': ['auto', 'checklist', 'prose'],
   'ui.notifyStyle': ['bell', 'system', 'both'],
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],

@@ -179,6 +179,12 @@ export interface Config {
   tools: { surface: 'core' | 'all'; maxOutputTokens: number };
   /** Guard rails for file edits. */
   edits: { maxRewriteLines: number };
+  /**
+   * How code mode's working rules are written. checklist: one short numbered rule per line, for small local models.
+   * prose: a few paragraphs that leave judgement to the model, for strong hosted ones. auto picks by the model that
+   * starts the conversation (hosted gets prose); a conversation keeps its choice so its cached prefix stays the same.
+   */
+  prompts: { style: 'auto' | 'checklist' | 'prose' };
   /** Active performance profile (see `quail profile`); empty = none. */
   profile: string;
   /**
@@ -355,6 +361,7 @@ export const DEFAULTS: Config = {
   apiDocs: { paths: [], auto: true },
   tools: { surface: 'core', maxOutputTokens: 4000 },
   edits: { maxRewriteLines: 40 },
+  prompts: { style: 'auto' },
   profile: '',
   memory: { capture: 'auto', remote: '' },
   providers: DEFAULT_PROVIDERS,
@@ -677,6 +684,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [edits]
 # maxRewriteLines = 40             # write_file may not overwrite an existing file longer than this (0 = no limit)
+
+[prompts]
+# style = "auto"                   # code mode's rules: "checklist" (small local models), "prose" (hosted), or "auto"
 
 [lsp]                              # language servers are auto-detected; override per extension or server id
 # cs = "csharp-ls"                 # C#: Roslyn diagnostics from a resident server (dotnet tool install -g csharp-ls)

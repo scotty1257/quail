@@ -234,6 +234,15 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'prompts.style',
+    section: 'Agent',
+    label: "Code mode's rules",
+    help: 'checklist suits small local models, prose suits hosted ones; auto picks by the model.',
+    kind: 'choice',
+    choices: ['auto', 'checklist', 'prose'],
+    applies: 'restart',
+  },
+  {
     key: 'web.provider',
     section: 'Web',
     label: 'Search provider',
