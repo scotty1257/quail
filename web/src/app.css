@@ -5209,6 +5209,19 @@ button.row-title:disabled {
 }
 
 /*
+ * Joined to a docked card (the join's own guard, with the approval dock's rules), the box is the card's opaque
+ * surface: glass under an opaque card read as two colours once the transcript scrolled under the pair.
+ */
+.dock:not(:has(> .composer > .queued, .attachment-drawer))
+  > .approval-dock
+  + .composer
+  .astryx-chat-composer
+  > :has(.composer-text) {
+  background-color: var(--quail-composer-fill);
+  backdrop-filter: none;
+}
+
+/*
  * Jump to latest: a pill centred above the composer and anything docked on it, shown while the reader is up in the
  * transcript (follow.behind). Astryx puts its wrapper in the dock's flow, a 44px row that stood between the last
  * line and the floating composer at the end; here it floats over the transcript from the top of the dock's sticky box
@@ -5506,8 +5519,8 @@ button.row-title:disabled {
  * Mode, model and thinking are small icons, each the size of a small icon button, so the three sit in a row of one
  * height; their names and tooltips carry the values. The mode carries the accent, one of the few places quail's plum
  * shows: its picture in the accent on the accent's muted fill. The model and thinking are ghost buttons, their
- * pictures muted as the composer's other buttons are. The mode, and a model with no menu to open, are pictures a
- * keyboard reaches for their tooltips; the ring stands off them.
+ * pictures muted as the composer's other buttons are. The mode is a picture a keyboard reaches for its tooltip; the
+ * ring stands off them.
  */
 .mode-icon,
 .status-icon {
@@ -5526,8 +5539,7 @@ button.row-title:disabled {
   color: var(--color-icon-accent);
 }
 
-.mode-icon:focus-visible,
-span.status-icon:focus-visible {
+.mode-icon:focus-visible {
   outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
   outline-offset: var(--focus-outline-offset);
 }
@@ -5535,48 +5547,47 @@ span.status-icon:focus-visible {
 /*
  * A phone with its keyboard up has a few hundred pixels for the conversation: the composer with its status row took
  * about 200px of 420 at 390px wide, which cut a docked card's Allow once off, and at 360px tall none of the dock
- * showed. While the visual viewport is short (trackViewport marks the page), under a finger, the status row and the
- * key caps fold away and the footer joins the message's row: the box is one row, the plus before the message and the meter, the mic and
- * Send (or Stop) after it, each kept at the row's foot as the message grows. Astryx's footer has no class: it is the
- * box's part that holds Send, and its first group holds the plus. A mouse never meets an on-screen keyboard, so a
- * short window on a Mac keeps its footer.
+ * showed. While the keyboard is up (trackViewport marks the page; keyboardFold says when), the status row and the key
+ * caps fold away and the footer joins the message's row: the box is one row, the plus before the message and the
+ * meter, the mic and Send (or Stop) after it, each kept at the row's foot as the message grows. Astryx's footer has
+ * no class: it is the box's part that holds Send, and its first group holds the plus.
  */
-@media (pointer: coarse) {
-  :root[data-short-viewport] .dock .status,
-  :root[data-short-viewport] .dock .composer-keys {
-    display: none;
-  }
+:root[data-keyboard-up] .dock .status,
+:root[data-keyboard-up] .dock .composer-keys {
+  display: none;
+}
 
-  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) {
-    flex-direction: row;
-    align-items: flex-end;
-  }
+:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) {
+  flex-direction: row;
+  align-items: flex-end;
+}
 
-  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.composer-text) {
-    flex: 1;
-    min-width: 0;
-  }
+:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :has(.composer-text) {
+  flex: 1;
+  min-width: 0;
+}
 
-  /*
-   * An empty field is one line (its rows) whatever its placeholder says: the approval's ran to three lines beside
-   * the plus and Send. The card above says what to do; typed words still grow the field.
-   */
-  :root[data-short-viewport] .dock .composer-text:placeholder-shown {
-    field-sizing: fixed;
-  }
+/*
+ * An empty field is one line (its rows) whatever its placeholder says: the approval's ran to three lines beside the
+ * plus and Send. The folded placeholders fit the line on a 375px phone (FOLDED_PLACEHOLDER_ROOM); a longer one is
+ * cut at the line, never scrolled to with a thumb, and typed words still grow the field.
+ */
+:root[data-keyboard-up] .dock .composer-text:placeholder-shown {
+  field-sizing: fixed;
+  overflow: hidden;
+}
 
-  :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
-    display: contents;
-  }
+:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
+  display: contents;
+}
 
-  :root[data-short-viewport]
-    .dock
-    .astryx-chat-composer
-    > :has(.composer-text)
-    > :has(.astryx-chat-send-button)
-    > :first-child {
-    order: -1;
-  }
+:root[data-keyboard-up]
+  .dock
+  .astryx-chat-composer
+  > :has(.composer-text)
+  > :has(.astryx-chat-send-button)
+  > :first-child {
+  order: -1;
 }
 
 /*

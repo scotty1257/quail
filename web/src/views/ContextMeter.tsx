@@ -1,8 +1,9 @@
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { memo, type ReactNode } from 'react';
+import { keepPressOffTheBox } from '../composer';
 import { contextMeter } from '../context';
-import { RING_BOX, RING_RADIUS, RING_WIDTH, ringColour, tickLine } from '../contextring';
+import { RING_BOX, RING_RADIUS, RING_TRACK_WIDTH, RING_WIDTH, ringColour, tickLine } from '../contextring';
 import { METER_PALETTE } from '../pixel/meter';
 import { useTheme } from '../theme';
 
@@ -33,6 +34,7 @@ export const ContextMeter = memo(function ContextMeter({
   return (
     // Above: the composer sits at the foot of the window, with no room below it.
     <Tooltip content={view.tip} placement="above" alignment="end" hasHoverIndication={false}>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click only stops at it (keepPressOffTheBox); a key does nothing here. */}
       <div
         className="context-meter"
         role="img"
@@ -40,6 +42,8 @@ export const ContextMeter = memo(function ContextMeter({
         // Focusable so a keyboard reaches the tooltip, the only place the count shows.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: see above; it has no action, only a value to read.
         tabIndex={0}
+        // A tap opens the tooltip and leaves the message box, and a phone's keyboard, alone.
+        onClick={keepPressOffTheBox}
       >
         {view.limit !== undefined && view.fill !== undefined ? (
           <ContextRing used={view.used} limit={view.limit} fill={view.fill} tick={view.tick} />
@@ -54,9 +58,9 @@ export const ContextMeter = memo(function ContextMeter({
 });
 
 /**
- * The ring: the track all the way round, then the fill from twelve o'clock in its colour step, then the tick. The
- * fill is a dash of a circle measured as 100 long (pathLength), turned to start at the top. It is decoration here:
- * the element around it says the count to a screen reader.
+ * The ring: the thin track all the way round, then the fill at full width from twelve o'clock in its colour step,
+ * then the tick. The fill is a dash of a circle measured as 100 long (pathLength), turned to start at the top. It is
+ * decoration here: the element around it says the count to a screen reader.
  */
 function ContextRing({
   used,
@@ -71,13 +75,14 @@ function ContextRing({
 }): ReactNode {
   const theme = useTheme();
   const middle = RING_BOX / 2;
-  const circle = { cx: middle, cy: middle, r: RING_RADIUS, fill: 'none', strokeWidth: RING_WIDTH };
+  const circle = { cx: middle, cy: middle, r: RING_RADIUS, fill: 'none' };
   const line = tick === undefined ? undefined : tickLine(tick);
   return (
     <svg className="context-ring" viewBox={`0 0 ${RING_BOX} ${RING_BOX}`} aria-hidden="true" focusable="false">
-      <circle {...circle} stroke={METER_PALETTE[theme].track} />
+      <circle {...circle} stroke={METER_PALETTE[theme].track} strokeWidth={RING_TRACK_WIDTH} />
       <circle
         {...circle}
+        strokeWidth={RING_WIDTH}
         stroke={ringColour(used, limit, theme)}
         pathLength={100}
         strokeDasharray={`${(fill * 100).toFixed(2)} 100`}

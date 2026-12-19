@@ -200,10 +200,11 @@ export function followEnd(
 }
 
 /**
- * Whether a press on Jump to latest should give the message box the keyboard: when it came from a key (a click with
- * no presses counted). The pill goes inert as the page reaches the end, which would drop a keyboard's focus to the
- * page. A tap or a click leaves the focus where it was, so a phone does not raise its keyboard.
+ * Whether a press on Jump to latest gives the message box the focus: a key's (Enter or Space, a click with no presses
+ * counted) or a mouse's. The pill goes inert as the page reaches the end, which would drop the focus it holds to the
+ * page; in the box it is where the reader goes next. A finger's or a pen's press (`pointerType`, from the press that
+ * started the click) leaves the focus where it was, so a phone does not raise its keyboard over the lines it jumped to.
  */
-export function focusAfterJump(press: { detail: number }): boolean {
-  return press.detail === 0;
+export function focusAfterJump(press: { detail: number; pointerType: string }): boolean {
+  return press.detail === 0 || (press.pointerType !== 'touch' && press.pointerType !== 'pen');
 }

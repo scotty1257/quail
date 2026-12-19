@@ -3,22 +3,69 @@ export function viewportHeight(height: number | undefined): string | undefined {
   return height === undefined ? undefined : `${height}px`;
 }
 
+/** What the page reads of the window to tell whether an on-screen keyboard is up. */
+export interface ViewportReading {
+  /** The layout viewport's height (window.innerHeight), which a phone's keyboard does not shrink. */
+  layoutHeight: number;
+  /** The visual viewport's height, which the keyboard does shrink, and so does zooming in. */
+  visualHeight: number;
+  /** The visual viewport's scale: 1 at rest, more while pinch-zoomed in. */
+  scale: number;
+  /** Whether the pointer is a finger (`pointer: coarse`): a mouse never meets an on-screen keyboard. */
+  coarse: boolean;
+}
+
 /**
- * The visual viewport height, in CSS pixels, under which the page counts as short: a phone with its keyboard up (a
- * 390×844 phone shows about 420px then, the smallest about 360px), where the composer folds its status row away so a
- * docked approval keeps its buttons in view. A laptop's window, or a phone with its keyboard down, is taller.
+ * How much shorter than the layout viewport the visual one must be for a keyboard to be the likely cause. A phone's
+ * keyboard takes about 300px; a toolbar that hides as the page scrolls takes well under 100.
+ */
+export const KEYBOARD_GAP_PX = 150;
+
+/**
+ * The visual viewport height, in CSS pixels, under which the composer folds while a keyboard is up: a phone has a few
+ * hundred pixels left then (a 390×844 phone about 420, the smallest about 360), where the status row would cut a
+ * docked approval's buttons off. A tablet with its keyboard up still has room for it.
  */
 export const SHORT_VIEWPORT_PX = 560;
 
-/** Whether a visual viewport this tall is short (SHORT_VIEWPORT_PX); a browser that reports no height is not. */
-export function isShortViewport(height: number | undefined): boolean {
-  return height !== undefined && height < SHORT_VIEWPORT_PX;
+/** Past rounding, the visual viewport's scale when pinch-zoomed in. */
+const ZOOMED_SCALE = 1.01;
+
+/**
+ * Whether the composer folds for an on-screen keyboard: under a finger, at rest (not zoomed in, which shrinks the
+ * visual viewport as a keyboard does), with the visual viewport clearly shorter than the layout one and short on its
+ * own. A short window without a keyboard (a phone on its side, a small phone's browser) has the two the same height,
+ * so it keeps its status row.
+ */
+export function keyboardFold(v: ViewportReading): boolean {
+  return (
+    v.coarse &&
+    v.scale < ZOOMED_SCALE &&
+    v.layoutHeight - v.visualHeight > KEYBOARD_GAP_PX &&
+    v.visualHeight < SHORT_VIEWPORT_PX
+  );
+}
+
+let folded = false;
+const watchers = new Set<() => void>();
+
+/** Whether the composer is folded for a keyboard now (keyboardFold), as trackViewport last read it. */
+export function isKeyboardFold(): boolean {
+  return folded;
+}
+
+/** Calls `fn` each time the fold changes, for useSyncExternalStore; returns a function that stops it. */
+export function watchKeyboardFold(fn: () => void): () => void {
+  watchers.add(fn);
+  return () => {
+    watchers.delete(fn);
+  };
 }
 
 /**
  * Keeps --viewport-height at the visual viewport's height, so the composer stays above a phone's on-screen keyboard
- * (100dvh does not shrink for it), and marks the page data-short-viewport while that height is short
- * (isShortViewport), which a media query can't tell: iOS shrinks the visual viewport for the keyboard, not the layout
+ * (100dvh does not shrink for it), and marks the page data-keyboard-up while the composer folds for it
+ * (keyboardFold), which a media query can't tell: iOS shrinks the visual viewport for the keyboard, not the layout
  * one. Returns a function that stops tracking; does nothing where visualViewport is missing. It sets a custom property
  * through the CSSOM, which the CSP (style-src 'self') allows.
  */
@@ -29,7 +76,16 @@ export function trackViewport(): () => void {
     const height = viewportHeight(viewport.height);
     const root = document.documentElement;
     if (height) root.style.setProperty('--viewport-height', height);
-    root.toggleAttribute('data-short-viewport', isShortViewport(viewport.height));
+    const fold = keyboardFold({
+      layoutHeight: window.innerHeight,
+      visualHeight: viewport.height,
+      scale: viewport.scale,
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+    });
+    root.toggleAttribute('data-keyboard-up', fold);
+    if (fold === folded) return;
+    folded = fold;
+    for (const fn of watchers) fn();
   };
   update();
   viewport.addEventListener('resize', update);

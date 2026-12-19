@@ -108,7 +108,7 @@ describe('a work conversation in the page', () => {
 
   it("names the mode in the status line's icon, with the auto switch code mode has", () => {
     const status = { mode: 'work' as const, model: 'm', auto: false, planMode: false, busy: false };
-    const line = html(createElement(StatusBar, { status, onToggleAuto: () => {} }));
+    const line = html(createElement(StatusBar, { status, modelButton: { current: null }, onToggleAuto: () => {} }));
     expect(line).toMatch(/class="mode-icon" role="img" aria-label="Mode: work"/);
     expect(line).toContain('iconoir-page');
     expect(line).toMatch(/<input[^>]*type="checkbox" role="switch"/);

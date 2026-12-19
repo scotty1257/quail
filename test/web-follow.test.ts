@@ -266,13 +266,19 @@ describe('followEnd on the page', () => {
 });
 
 describe('the jump to the latest line, pressed', () => {
-  it('gives the message box the keyboard when the press came from a key, which leaves the pill inert behind it', () => {
-    // A keyboard's Enter or Space is a click with no presses counted.
-    expect(focusAfterJump({ detail: 0 })).toBe(true);
+  it('gives the message box the focus after a key, which leaves the pill inert behind it', () => {
+    // A keyboard's Enter or Space is a click with no presses counted, whatever pressed the pill before.
+    expect(focusAfterJump({ detail: 0, pointerType: '' })).toBe(true);
+    expect(focusAfterJump({ detail: 0, pointerType: 'touch' })).toBe(true);
   });
 
-  it('leaves the focus alone after a tap or a click, so a phone keeps its keyboard down', () => {
-    expect(focusAfterJump({ detail: 1 })).toBe(false);
-    expect(focusAfterJump({ detail: 2 })).toBe(false);
+  it('gives it the focus after a click too, so the focus is not left on the pill as it goes inert', () => {
+    expect(focusAfterJump({ detail: 1, pointerType: 'mouse' })).toBe(true);
+    expect(focusAfterJump({ detail: 2, pointerType: 'mouse' })).toBe(true);
+  });
+
+  it('leaves the focus alone after a tap or a pen, so a phone keeps its keyboard down', () => {
+    expect(focusAfterJump({ detail: 1, pointerType: 'touch' })).toBe(false);
+    expect(focusAfterJump({ detail: 1, pointerType: 'pen' })).toBe(false);
   });
 });

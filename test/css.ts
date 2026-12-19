@@ -306,6 +306,28 @@ export function paint(colour: string, theme: Theme, ground: string, vars: Record
 export const paintToken = (name: string, theme: Theme, ground: string) => paint(`var(--${name})`, theme, ground);
 
 /**
+ * The wide grounds that scroll under a conversation's floating composer, each the opaque colour it paints in a theme:
+ * the page and quail's tinted turn on it, a card (the surface), code, the muted fill of chips, the owner's bubble, the
+ * selected fill, and the plum accent, solid and as its tint over the page. Wide enough to fill the box after its 16px
+ * blur; a thin mark (a link, a hairline) blurs into the ground it sits on. Images are not among them: a screenshot can
+ * be any colour at all.
+ */
+export function composerGrounds(theme: Theme): Record<string, string> {
+  const page = token('color-background-body')[theme];
+  return {
+    page,
+    turn: paint('color-mix(in srgb, var(--color-text-primary) 4.5%, transparent)', theme, page),
+    surface: token('color-background-surface')[theme],
+    code: token('quail-code-fill')[theme],
+    fill: token('color-background-muted')[theme],
+    bubble: token('quail-bubble-user')[theme],
+    selected: token('color-overlay-pressed')[theme],
+    accent: token('color-accent')[theme],
+    'accent tint': paint('var(--color-accent-muted)', theme, page),
+  };
+}
+
+/**
  * A length in CSS pixels (1rem and 1em are 16px): a number with a unit, a var() to a token or to one of `vars` (a
  * rule's own custom properties), or calc(), min() or max() over those with + - * /. Anything else throws.
  */

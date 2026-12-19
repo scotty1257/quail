@@ -164,9 +164,11 @@
    * A conversation's composer floats over the transcript, which scrolls under it: the surface, translucent, over a
    * 16px blur of what is behind, with the one soft shadow the outlined depth allows. The author asked for 62%; the
    * placeholder's muted words then read 3.3:1 over the plum accent in the light theme and 2.8:1 in the dark, so the
-   * share is the least that keeps every word in the field at 4.5:1 over anything wide that scrolls under it
-   * (test/web-style.test.ts measures both themes). Under Reduce Transparency, or without backdrop-filter, the box is
-   * the opaque surface (app.css).
+   * share is the least that keeps every word in the field at 4.5:1 over the grounds measured, in both themes: the page,
+   * quail's tinted turn, a card, code, the muted fill, the owner's bubble, the selected fill and the accent, solid and
+   * as its tint (composerGrounds in test/css.ts). An image is not among them: a white screenshot under the dark glass
+   * leaves the placeholder at 3.7:1. Under Reduce Transparency, or without backdrop-filter, the box is the opaque
+   * surface (app.css).
    */
   --quail-composer-glass: color-mix(in srgb, var(--quail-composer-fill) 83%, transparent);
   --quail-composer-blur: 1rem;
@@ -363,7 +365,8 @@
   --quail-tip-fill: light-dark(#f4f8f8, #2e3f3f);
   --quail-tip-ink: light-dark(#182424, #e0ecec);
   --quail-tip-line: light-dark(#c3d3d3, #3d4e4e);
-  --quail-tip-shadow: light-dark(0 4px 14px rgb(24 36 36 / 14%), 0 4px 14px rgb(0 0 0 / 35%));
+  /* Only the colour is light-dark(): around a whole shadow, Chromium computes box-shadow to none. */
+  --quail-tip-shadow: 0 4px 14px light-dark(rgb(24 36 36 / 14%), rgb(0 0 0 / 35%));
   /* The phone drawer's logo: 26px tall, centred in the drawer's 48px header. */
   --quail-logo-md: 1.625rem;
   /*

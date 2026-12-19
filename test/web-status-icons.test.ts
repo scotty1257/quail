@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { modeLabel, modelButtonTip, modelLabel, thinkTip } from '../web/src/statusline';
+import { modelTip } from '../web/src/modelpicker';
+import { modeLabel, modelLabel, thinkTip } from '../web/src/statusline';
 import type { StatusLine } from '../web/src/store';
 import { THINK_BUSY_TIP } from '../web/src/thinkmenu';
 import { StatusBar } from '../web/src/views/StatusBar';
@@ -49,12 +50,10 @@ describe("the status line's names", () => {
     expect(modelLabel('Ornith 1.5 35B-A3B')).toBe('Model: Ornith 1.5 35B-A3B');
   });
 
-  it('tip the model with its name, the id it is routed on and what the button does, or why it waits', () => {
-    expect(modelButtonTip('Ornith 1.5 35B-A3B', 'ornith-1.5-35b-a3b', { busy: false })).toBe(
-      'Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Change the model (/model)',
-    );
-    expect(modelButtonTip('A', 'local/a', { busy: true })).toBe(
-      'Model: A · local/a · Wait for quail to finish, or stop the turn, to change the model.',
+  it('tip the model with the id it is routed on and what the button does, or why it waits, as home does', () => {
+    expect(modelTip('ornith-1.5-35b-a3b', { busy: false })).toBe('ornith-1.5-35b-a3b · Change the model (/model)');
+    expect(modelTip('local/a', { busy: true })).toBe(
+      'local/a · Wait for quail to finish, or stop the turn, to change the model.',
     );
   });
 
@@ -102,14 +101,18 @@ describe('the status line', () => {
     expect(model).toMatch(/<svg[^>]*class="[^"]*iconoir-cpu\b/);
     // An icon, not a chip: the name is not drawn as words.
     expect(out).not.toContain('>Ornith 1.5 35B-A3B<');
-    expect(tips(out)).toContain('Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Change the model (/model)');
+    // The tooltip describes the button to a screen reader, so it says what the name does not: the name is read once.
+    expect(tips(out)).toContain('ornith-1.5-35b-a3b · Change the model (/model)');
+    expect(tips(out).join(' ')).not.toContain('Model: Ornith');
+    const described = /aria-describedby="([^"]*)"/.exec(model)?.[1];
+    expect(out).toMatch(new RegExp(`<span id="${described}"[^>]*>ornith-1\\.5-35b-a3b · Change the model`));
   });
 
   it('turns the model button off while a turn runs, and says why', () => {
     const out = bar({ busy: true });
     expect(control(out, 'Model: Ornith 1.5 35B-A3B')).toMatch(/^<button[^>]*(disabled|aria-disabled="true")/);
     expect(tips(out)).toContain(
-      'Model: Ornith 1.5 35B-A3B · ornith-1.5-35b-a3b · Wait for quail to finish, or stop the turn, to change the model.',
+      'ornith-1.5-35b-a3b · Wait for quail to finish, or stop the turn, to change the model.',
     );
   });
 
@@ -132,11 +135,5 @@ describe('the status line', () => {
     expect(places).toEqual([...places].sort((a, b) => a - b));
     // No chips are left in the line.
     for (const chip of ['composer-pick', 'mode-badge']) expect(out).not.toContain(chip);
-  });
-
-  it('names the model in an icon with its tip where there is no menu to open', () => {
-    const out = renderToStaticMarkup(createElement(StatusBar, { status: status() }));
-    expect(control(out, 'Model: Ornith 1.5 35B-A3B')).toMatch(/^<span class="status-icon" role="img"/);
-    expect(out).not.toContain('<button');
   });
 });

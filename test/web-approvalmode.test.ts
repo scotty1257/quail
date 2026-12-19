@@ -49,6 +49,7 @@ describe('the Plan first switch', () => {
     renderToStaticMarkup(
       createElement(StatusBar, {
         status: { mode, model: 'm', auto: false, planMode: false, busy: false } as never,
+        modelButton: { current: null },
         onToggleAuto: () => {},
         onTogglePlan: () => {},
         ...over,

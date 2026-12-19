@@ -3,11 +3,14 @@ import type { Theme } from './theme';
 
 /**
  * The context ring's drawing, in its own units: a box RING_BOX square, the ring's centre line RING_RADIUS from the
- * middle and RING_WIDTH wide, so the ring fills the box less a unit at each side for the tick to reach past it.
+ * middle and its fill RING_WIDTH wide, so the ring fills the box less a unit at each side for the tick to reach past
+ * it. The track under the fill is a third as wide (RING_TRACK_WIDTH): the steps and the grey track can be as light as
+ * each other, so the filled share is told by where the line thickens, not by its colour alone.
  */
 export const RING_BOX = 20;
 export const RING_RADIUS = 7;
 export const RING_WIDTH = 3;
+export const RING_TRACK_WIDTH = 1;
 
 /**
  * The least share of the ring drawn once anything is used: a short conversation's share of a large window (a few

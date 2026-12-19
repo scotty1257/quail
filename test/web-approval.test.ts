@@ -777,6 +777,6 @@ describe('a long pick list, such as every OpenRouter model', () => {
       }),
     );
     expect(html).toMatch(/<button[^>]*aria-label="Model: Qwen 3 Coder"/);
-    expect(html).toContain('Model: Qwen 3 Coder · openrouter/qwen/qwen3-coder · Change the model (/model)');
+    expect(html).toContain('openrouter/qwen/qwen3-coder · Change the model (/model)');
   });
 });

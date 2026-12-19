@@ -14,6 +14,9 @@ const DOCUMENT_NODE = 9;
 
 type Listener = { fn: (e: FakeEvent) => void; capture: boolean };
 
+/** The elements `:disabled` can match: the form controls a `disabled` attribute turns off. */
+const FORM_CONTROLS = new Set(['button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option']);
+
 /** An event as the fake tree dispatches it: the fields React's synthetic events read, and propagation control. */
 export class FakeEvent {
   target: FakeNode | FakeWindow | null = null;
@@ -281,14 +284,16 @@ export class FakeNode {
   /**
    * Whether this element matches a selector list of simple compounds: a tag, `*`, `.class`, `#id`, `[attr]`,
    * `[attr="value"]`, and `:not(…)` of one such compound (Astryx asks `[contenteditable]:not([contenteditable="false"])`
-   * of the target of every key), and `:focus-visible` alone, which the focused element matches: the fake's focus is
-   * a keyboard's (Astryx asks it of a button as it takes the focus). Any other combinator or pseudo-class is an error,
-   * so a test never passes on a selector it misread.
+   * of the target of every key), `:focus-visible` alone, which the focused element matches: the fake's focus is
+   * a keyboard's (Astryx asks it of a button as it takes the focus), and `:disabled` as a compound of its own, a form
+   * control with the attribute (Astryx asks it of what a pointer presses). Any other combinator or pseudo-class is an
+   * error, so a test never passes on a selector it misread.
    */
   matches(selectors: string): boolean {
     if (this.nodeType !== ELEMENT_NODE) return false;
     if (selectors === ':focus-visible') return this.ownerDocument?.activeElement === this;
     return selectors.split(',').some((compound) => {
+      if (compound.trim() === ':disabled') return FORM_CONTROLS.has(this.localName) && this.hasAttribute('disabled');
       const negated: string[] = [];
       const positive = compound.trim().replace(/:not\(([^()]*)\)/g, (_, inner: string) => {
         negated.push(inner);

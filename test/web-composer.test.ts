@@ -6,6 +6,7 @@ import {
   composerHints,
   composerKey,
   composerPlaceholder,
+  FOLDED_PLACEHOLDER_ROOM,
   hintsDescription,
   holdFocus,
   mentionAt,
@@ -109,21 +110,34 @@ describe('a queued message recalled to the composer', () => {
 
 describe('the placeholder', () => {
   it('names Quail and nothing else while idle: the keys are caps beside it (composerHints)', () => {
-    expect(composerPlaceholder({ busy: false, files: true })).toBe('Message Quail');
-    expect(composerPlaceholder({ busy: false, files: false })).toBe('Message Quail');
-    expect(composerPlaceholder({ busy: true, files: true })).toBe('Quail is working. Type to queue a message');
+    expect(composerPlaceholder({ busy: false })).toBe('Message Quail');
+    expect(composerPlaceholder({ busy: true })).toBe('Quail is working. Type to queue a message');
   });
 
   it('points at the card while an approval waits, and says a message typed meanwhile is queued', () => {
-    const waiting = composerPlaceholder({ busy: true, files: true, approvalWaiting: true });
+    const waiting = composerPlaceholder({ busy: true, approvalWaiting: true });
     expect(waiting).toBe('Answer the card above, or type to queue a message.');
-    expect(composerPlaceholder({ busy: true, files: true, approvalWaiting: false })).toBe(
+    expect(composerPlaceholder({ busy: true, approvalWaiting: false })).toBe(
       'Quail is working. Type to queue a message',
     );
   });
 
   it('says the conversation is opening while home holds the box', () => {
-    expect(composerPlaceholder({ busy: false, files: false, held: true })).toBe('Opening the conversation…');
+    expect(composerPlaceholder({ busy: false, held: true })).toBe('Opening the conversation…');
+  });
+
+  it('is one short sentence while the keyboard folds the box to one line, so it is never cut mid-sentence', () => {
+    const folded = (o: Partial<Parameters<typeof composerPlaceholder>[0]>) =>
+      composerPlaceholder({ busy: false, folded: true, ...o });
+    expect(folded({ busy: true, approvalWaiting: true })).toBe('Answer the card.');
+    expect(folded({ busy: true })).toBe('Quail is working.');
+    expect(folded({})).toBe('Message Quail');
+    // Home's box is in no dock, so it never folds: its hint is the same either way.
+    expect(folded({ held: true })).toBe('Opening the conversation…');
+    for (const o of [{ busy: true, approvalWaiting: true }, { busy: true }, {}]) {
+      expect(folded(o).length, folded(o)).toBeLessThanOrEqual(FOLDED_PLACEHOLDER_ROOM);
+      expect(folded(o), 'a whole sentence, or the name alone').toMatch(/^[A-Z][^.]*\.?$/);
+    }
   });
 });
 

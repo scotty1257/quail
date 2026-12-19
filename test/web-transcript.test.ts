@@ -934,6 +934,7 @@ describe('the status bar', () => {
           contextUsed: 12000,
           contextLimit: 32768,
         },
+        modelButton: { current: null },
       }),
     );
     for (const text of ['Mode: code', 'Model: Ornith', 'auto', 'plan']) expect(out).toContain(text);
@@ -942,7 +943,10 @@ describe('the status bar', () => {
 
   it('wears the mode as an icon the stylesheet tints purple', () => {
     const out = renderToStaticMarkup(
-      createElement(StatusBar, { status: { mode: 'ask', model: 'm', auto: false } as never }),
+      createElement(StatusBar, {
+        status: { mode: 'ask', model: 'm', auto: false } as never,
+        modelButton: { current: null },
+      }),
     );
     expect(out).toMatch(/<span class="mode-icon" role="img" aria-label="Mode: ask"/);
   });
@@ -950,6 +954,7 @@ describe('the status bar', () => {
   const withAuto = (o: { auto: boolean; approvalWaiting?: boolean; onToggleAuto?: () => void }) =>
     createElement(StatusBar, {
       status: { mode: 'code', model: 'm', auto: o.auto, planMode: false, busy: true },
+      modelButton: { current: null },
       approvalWaiting: o.approvalWaiting,
       onToggleAuto: o.onToggleAuto ?? (() => {}),
     });

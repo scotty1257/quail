@@ -15,6 +15,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { type Attachment, dataUrl, imageRoom } from '../attachment';
 import {
@@ -41,6 +42,7 @@ import {
   roomAround,
   scrollToShow,
 } from '../slashmenu';
+import { isKeyboardFold, watchKeyboardFold } from '../viewport';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
 import { MicButton, VoiceAnnouncer } from './Voice';
@@ -388,7 +390,9 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
-  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held, approvalWaiting });
+  // A phone's keyboard folds the box to one line (keyboardFold), which the short placeholders fit.
+  const folded = useSyncExternalStore(watchKeyboardFold, isKeyboardFold, () => false);
+  const placeholder = composerPlaceholder({ busy, held, approvalWaiting, folded });
   const hints = composerHints({ busy, files: sessionId !== undefined, held, approvalWaiting, text });
   const hintsId = useId();
   const picker = useRef<HTMLInputElement>(null);

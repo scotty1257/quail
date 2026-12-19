@@ -447,7 +447,9 @@ describe("the status line's model button", () => {
   it('names the model by its short name, with the full id in its tooltip', () => {
     const html = bar(false, 'smoke/Ornith-1.5-35B-A3B');
     expect(html).toMatch(/<button[^>]*aria-label="Model: Ornith 1\.5 35B-A3B"/);
-    expect(html).toContain('Model: Ornith 1.5 35B-A3B · smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
+    expect(html).toContain('smoke/Ornith-1.5-35B-A3B · Change the model (/model)');
+    // The name is the button's own: its tooltip, which describes it to a screen reader, does not say it again.
+    expect(html).not.toContain('Model: Ornith 1.5 35B-A3B · ');
     // The id is in the tooltip only, not on the button.
     expect(html.match(/smoke\/Ornith/g)).toHaveLength(1);
   });

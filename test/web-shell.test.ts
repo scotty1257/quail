@@ -4,7 +4,16 @@ import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar, marksPage, type NavPage } from '../web/src/sidebar';
-import { isShortViewport, SHORT_VIEWPORT_PX, trackViewport, viewportHeight } from '../web/src/viewport';
+import {
+  isKeyboardFold,
+  KEYBOARD_GAP_PX,
+  keyboardFold,
+  SHORT_VIEWPORT_PX,
+  trackViewport,
+  type ViewportReading,
+  viewportHeight,
+  watchKeyboardFold,
+} from '../web/src/viewport';
 import {
   closesRecentPanel,
   closingFirst,
@@ -707,20 +716,53 @@ describe('the visual viewport', () => {
     expect(viewportHeight(612.5)).toBe('612.5px');
   });
 
-  it("is short with a phone's keyboard up, and not on a laptop or a phone with its keyboard down", () => {
-    // A 390×844 phone with its keyboard up shows about 420px; the smallest shows 360px. A laptop's window is taller.
-    for (const height of [360, 420, 500]) expect(isShortViewport(height), `${height}`).toBe(true);
-    for (const height of [700, 800, 844]) expect(isShortViewport(height), `${height}`).toBe(false);
-    expect(isShortViewport(SHORT_VIEWPORT_PX)).toBe(false);
-    expect(isShortViewport(SHORT_VIEWPORT_PX - 1)).toBe(true);
-    // A browser that reports no height is not taken for a short one.
-    expect(isShortViewport(undefined)).toBe(false);
+  /** A phone at rest under a finger, its layout viewport `layout` tall and its visual one `visual`. */
+  const phone = (layout: number, visual: number, over: Partial<ViewportReading> = {}): ViewportReading => ({
+    layoutHeight: layout,
+    visualHeight: visual,
+    scale: 1,
+    coarse: true,
+    ...over,
   });
 
-  it('marks the page short while the visual viewport is, and follows it as the keyboard comes and goes', () => {
+  it("folds the composer with a phone's keyboard up, upright or on its side", () => {
+    // A 390×844 phone with its keyboard up shows about 420px of 844; the smallest, 360 of 667.
+    expect(keyboardFold(phone(844, 420))).toBe(true);
+    expect(keyboardFold(phone(667, 360))).toBe(true);
+    // On its side the keyboard leaves about 190px of 390.
+    expect(keyboardFold(phone(390, 190))).toBe(true);
+  });
+
+  it('keeps it unfolded in a short window with no keyboard: a phone on its side, a small phone in Safari', () => {
+    // Short, but the visual viewport is the whole layout one: nothing has taken the room.
+    expect(keyboardFold(phone(330, 330))).toBe(false);
+    expect(keyboardFold(phone(548, 548))).toBe(false);
+    // A toolbar that hides as the page scrolls is not a keyboard.
+    expect(keyboardFold(phone(548, 548 - 80))).toBe(false);
+    expect(keyboardFold(phone(500, 500 - KEYBOARD_GAP_PX))).toBe(false);
+    expect(keyboardFold(phone(500, 500 - KEYBOARD_GAP_PX - 1))).toBe(true);
+  });
+
+  it('keeps it unfolded while pinch-zoomed in, which shrinks the visual viewport as a keyboard does', () => {
+    expect(keyboardFold(phone(844, 422, { scale: 2 }))).toBe(false);
+    expect(keyboardFold(phone(844, 420, { scale: 1.5 }))).toBe(false);
+    // Rounding at rest is not a zoom.
+    expect(keyboardFold(phone(844, 420, { scale: 1.000_000_1 }))).toBe(true);
+  });
+
+  it('keeps it unfolded under a mouse, and on a tablet whose keyboard leaves room for the status row', () => {
+    expect(keyboardFold(phone(844, 420, { coarse: false }))).toBe(false);
+    // An iPad upright with its keyboard up still shows about 780px.
+    expect(keyboardFold(phone(1180, 780))).toBe(false);
+    expect(keyboardFold(phone(1180, SHORT_VIEWPORT_PX - 1))).toBe(true);
+    expect(keyboardFold(phone(1180, SHORT_VIEWPORT_PX))).toBe(false);
+  });
+
+  it('marks the page while the keyboard is up, and follows it as the keyboard comes and goes', () => {
     const listeners: (() => void)[] = [];
     const view = {
-      height: 800,
+      height: 844,
+      scale: 1,
       addEventListener: (_: string, fn: () => void) => listeners.push(fn),
       removeEventListener() {},
     };
@@ -730,20 +772,46 @@ describe('the visual viewport', () => {
       style: { setProperty: (name: string, value: string) => props.set(name, value) },
       toggleAttribute: (name: string, on: boolean) => marks.set(name, on),
     };
-    vi.stubGlobal('window', { visualViewport: view });
+    const media = { coarse: true };
+    vi.stubGlobal('window', {
+      visualViewport: view,
+      innerHeight: 844,
+      matchMedia: (query: string) => ({ matches: query === '(pointer: coarse)' && media.coarse }),
+    });
     vi.stubGlobal('document', { documentElement: root });
+    const changes = vi.fn();
+    const stop = watchKeyboardFold(changes);
+    const move = (height: number, scale = 1) => {
+      Object.assign(view, { height, scale });
+      for (const fn of listeners) fn();
+    };
     try {
       trackViewport();
-      expect(props.get('--viewport-height')).toBe('800px');
-      expect(marks.get('data-short-viewport')).toBe(false);
-      view.height = 420;
-      for (const fn of listeners) fn();
+      expect(props.get('--viewport-height')).toBe('844px');
+      expect(marks.get('data-keyboard-up')).toBe(false);
+      move(420);
       expect(props.get('--viewport-height')).toBe('420px');
-      expect(marks.get('data-short-viewport')).toBe(true);
-      view.height = 844;
-      for (const fn of listeners) fn();
-      expect(marks.get('data-short-viewport')).toBe(false);
+      expect(marks.get('data-keyboard-up')).toBe(true);
+      expect(isKeyboardFold()).toBe(true);
+      expect(changes).toHaveBeenCalledTimes(1);
+      // Zooming in with the keyboard up unfolds it; at rest again it folds.
+      move(300, 1.4);
+      expect(marks.get('data-keyboard-up')).toBe(false);
+      move(420);
+      expect(marks.get('data-keyboard-up')).toBe(true);
+      move(844);
+      expect(marks.get('data-keyboard-up')).toBe(false);
+      expect(isKeyboardFold()).toBe(false);
+      expect(changes).toHaveBeenCalledTimes(4);
+      // The same size again changes nothing.
+      move(844);
+      expect(changes).toHaveBeenCalledTimes(4);
+      // A mouse never folds it.
+      media.coarse = false;
+      move(420);
+      expect(marks.get('data-keyboard-up')).toBe(false);
     } finally {
+      stop();
       vi.unstubAllGlobals();
     }
   });

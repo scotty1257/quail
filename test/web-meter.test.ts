@@ -10,6 +10,7 @@ import {
   RING_BOX,
   RING_LEAST,
   RING_RADIUS,
+  RING_TRACK_WIDTH,
   RING_WIDTH,
   ringColour,
   ringFill,
@@ -20,7 +21,7 @@ import { cellColour, litCells, METER_CELLS, METER_PALETTE } from '../web/src/pix
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
 import { ContextMeter } from '../web/src/views/ContextMeter';
 import { Conversation } from '../web/src/views/Conversation';
-import { contrast as contrastOf, declared, paint, token } from './css';
+import { composerGrounds, contrast as contrastOf, declared, paint } from './css';
 
 type Theme = 'dark' | 'light';
 const THEMES: Theme[] = ['light', 'dark'];
@@ -134,15 +135,17 @@ describe("the meter's colours", () => {
   });
 
   it.each(THEMES)("stand 3:1 from the composer's glass the ring sits on, every step and the track, in %s", (theme) => {
-    // The glass over the page: the ground of the composer's footer in a conversation.
-    const glass = paint('var(--quail-composer-glass)', theme, token('color-background-body')[theme]);
-    for (const [i, colour] of ramp(theme).entries()) {
-      expect(contrastOf(colour, glass), `step ${i} ${colour}`).toBeGreaterThanOrEqual(3);
+    // The glass over each ground that scrolls under the composer, the worst of them included.
+    for (const [name, ground] of Object.entries(composerGrounds(theme))) {
+      const glass = paint('var(--quail-composer-glass)', theme, ground);
+      for (const [i, colour] of ramp(theme).entries()) {
+        expect(contrastOf(colour, glass), `step ${i} ${colour} over ${name}`).toBeGreaterThanOrEqual(3);
+      }
+      expect(contrastOf(METER_PALETTE[theme].track, glass), `track over ${name}`).toBeGreaterThanOrEqual(3);
+      // The tick, in the ink, reaches past the ring on both sides, where it stands off the glass.
+      const ink = paint('var(--color-text-primary)', theme, glass);
+      expect(contrastOf(ink, glass), `tick over ${name}`).toBeGreaterThanOrEqual(3);
     }
-    expect(contrastOf(METER_PALETTE[theme].track, glass), 'track').toBeGreaterThanOrEqual(3);
-    // The tick, in the ink, reaches past the ring on both sides, where it stands off the glass.
-    const ink = paint('var(--color-text-primary)', theme, glass);
-    expect(contrastOf(ink, glass)).toBeGreaterThanOrEqual(3);
   });
 
   it('are the same for a cell outside the bar as for its nearest end', () => {
@@ -393,10 +396,21 @@ describe('the context meter', () => {
     expect(fill).toContain(`transform="rotate(-90 ${RING_BOX / 2} ${RING_BOX / 2})"`);
     for (const circle of circles) {
       expect(circle).toContain(`r="${RING_RADIUS}"`);
-      expect(circle).toContain(`stroke-width="${RING_WIDTH}"`);
       expect(circle).toContain('fill="none"');
     }
     expect(out).not.toContain('style=');
+  });
+
+  it('tells how full it is by shape as well as colour: a thin track all the way round, the fill at full width', () => {
+    // The steps and the grey track are as light as each other in places (1.03:1 in the light theme), so the fill is
+    // three times the track's width: the filled share stands out where the line thickens.
+    expect(RING_TRACK_WIDTH).toBeGreaterThan(0);
+    expect(RING_TRACK_WIDTH * 3).toBeLessThanOrEqual(RING_WIDTH);
+    const [track, fill] = [...meter({ used: 46_000, limit: 131_072 }).matchAll(/<circle [^>]*>/g)].map((m) => m[0]);
+    expect(track).toContain(`stroke-width="${RING_TRACK_WIDTH}"`);
+    expect(fill).toContain(`stroke-width="${RING_WIDTH}"`);
+    // On the same centre line, so the track runs through the middle of the fill.
+    for (const circle of [track, fill]) expect(circle).toContain(`r="${RING_RADIUS}"`);
   });
 
   it('ticks the ring where compaction starts, and leaves the tick out when the engine named no point', () => {

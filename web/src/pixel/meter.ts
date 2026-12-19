@@ -16,13 +16,15 @@ export interface MeterPalette {
 }
 
 /**
- * Each stop is saturated and at least 3:1 from what is behind the meter, the composer's glass (test/web-meter.test.ts
- * computes it for every step). On a light page that rules out a bright yellow, so the middle of the light ramp is a
- * deep gold. A straight green-to-red blend passes through brown, which is why the ramp names the hues between.
+ * Each step and the track are saturated (the track aside) and at least 3:1 from what is behind the ring, the
+ * composer's glass over whatever scrolls under it: the glass over the solid plum accent is the worst ground, and sets
+ * the middle of the light ramp and both tracks (test/web-meter.test.ts computes every step). On a light page that
+ * rules out a bright yellow, so the middle of the light ramp is a deep gold. A straight green-to-red blend passes
+ * through brown, which is why the ramp names the hues between.
  */
 export const METER_PALETTE: Record<Theme, MeterPalette> = {
-  light: { ramp: ['#128a3a', '#5b8a00', '#b07a00', '#d2560a', '#c81e1e'], track: '#848484' },
-  dark: { ramp: ['#30d158', '#b4e33d', '#ffd23f', '#ff9f43', '#ff5252'], track: '#777777' },
+  light: { ramp: ['#128a3a', '#588600', '#a57300', '#c8520a', '#c81e1e'], track: '#7b7b7b' },
+  dark: { ramp: ['#30d158', '#b4e33d', '#ffd23f', '#ff9f43', '#ff5252'], track: '#878787' },
 };
 
 /**

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +5,7 @@ import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
 import { conversationHeading, watchScroll } from '../web/src/topbar';
 import { Conversation } from '../web/src/views/Conversation';
+import { ASTRYX_CORE, decls } from './css';
 
 const connection = {
   onEvent: () => () => {},
@@ -191,28 +190,45 @@ describe('a pending approval', () => {
 });
 
 describe('the floating composer', () => {
+  /** The classes of each element open where `needle` starts in `markup`, outermost first. */
+  const ancestors = (markup: string, needle: string): string[][] => {
+    const open: string[][] = [];
+    const before = markup.slice(0, markup.indexOf(needle));
+    for (const [, close, tag, attrs, self] of before.matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>/g)) {
+      if (close) open.pop();
+      else if (!self && !['input', 'br', 'img', 'hr', 'meta', 'link', 'source', 'wbr'].includes(tag)) {
+        open.push(/class="([^"]*)"/.exec(attrs)?.[1].split(' ') ?? []);
+      }
+    }
+    return open;
+  };
+  /** What Astryx's stylesheet sets on an element of these classes at rest: their plain rules, no states. */
+  const styled = (classes: string[] = []) =>
+    Object.fromEntries(
+      classes.flatMap((name) =>
+        [...ASTRYX_CORE.matchAll(new RegExp(`\\.${name}(?::not\\(#\\\\#\\))*\\{([^}]*)\\}`, 'g'))].flatMap((m) =>
+          decls(m[1]),
+        ),
+      ),
+    );
+
   it('lets the transcript scroll under it and still brings the last line above it', () => {
-    // Given no scrollRef, ChatLayout scrolls itself and keeps its dock (the composer and what docks on it) in the
-    // flow after the messages, stuck to the bottom: the lines scroll under the composer while the reader is up in
-    // them, and at the end the dock's own height is the room that leaves the last line above it. With a scrollRef
-    // the dock would be fixed, out of the flow, and the room a measured padding instead.
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Conversation.tsx'), 'utf8');
-    const layout = /<ChatLayout\b(?:(?!>\s*\{).)*/s.exec(source)?.[0] ?? '';
-    expect(layout).toContain('composer=');
-    expect(layout).not.toContain('scrollRef');
-    const astryx = readFileSync(
-      join(__dirname, '..', 'node_modules', '@astryxdesign', 'core', 'dist', 'Chat', 'ChatLayout.js'),
-      'utf8',
-    );
-    expect(astryx).toContain('isSelfScrolling = !externalScrollRef');
-    expect(astryx).toContain('isSelfScrolling ? styles.dockContainerSticky : styles.dockContainerFixed');
-    // The sticky style compiles to one atomic class, which Astryx's stylesheet makes sticky.
-    const sticky = /dockContainerSticky: \{\s*\w+: "(x\w+)"/.exec(astryx)?.[1];
-    const core = readFileSync(
-      join(__dirname, '..', 'node_modules', '@astryxdesign', 'core', 'dist', 'astryx.css'),
-      'utf8',
-    );
-    expect(core).toMatch(new RegExp(`\\.${sticky}[^{]*\\{position:sticky\\}`));
+    // ChatLayout scrolls itself and keeps its dock (the composer and what docks on it) in the flow after the
+    // messages, stuck to the bottom: the lines scroll under the composer while the reader is up in them, and at the
+    // end the dock's own height is the room that leaves the last line above it. Fixed, out of the flow, the room would
+    // be a measured padding instead.
+    const out = page(asked({ mode: 'code' }));
+    const around = ancestors(out, '<div class="dock"');
+    const layout = around.findIndex((classes) => classes.includes('astryx-chat-layout'));
+    expect(layout).toBeGreaterThan(-1);
+    expect(styled(around[layout])).toMatchObject({ 'overflow-y': 'auto' });
+    // The dock's holder, the layout's child, is the first box between them that is placed at all.
+    const holder = around.slice(layout + 1).find((classes) => styled(classes).position);
+    expect(holder).toBe(around[layout + 1]);
+    expect(styled(holder)).toMatchObject({ position: 'sticky', bottom: '0' });
+    // After the messages, in the same scroller.
+    expect(out.indexOf('class="transcript"')).toBeLessThan(out.indexOf('<div class="dock"'));
+    expect(ancestors(out, 'class="transcript"')).toContainEqual(around[layout]);
   });
 });
 

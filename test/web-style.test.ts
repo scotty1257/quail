@@ -21,6 +21,7 @@ import {
   ASTRYX_CORE,
   args,
   CSS,
+  composerGrounds,
   composite,
   contrast,
   coveySets,
@@ -1422,25 +1423,8 @@ describe('the surfaces and the one column', () => {
       if (!m) throw new Error(`--quail-composer-glass is not the surface mixed with transparent`);
       return Number(m[1]);
     };
-    /**
-     * What can scroll under the box, wide enough to fill the field after a 16px blur: the page and quail's tinted
-     * turn on it, cards, code, the chips' and the owner's fill, the selected fill, and the plum accent, solid and as
-     * its tint. Thin marks (a link, a hairline) blur into the ground they sit on.
-     */
-    const under = (theme: Theme): Record<string, string> => {
-      const page = token('color-background-body')[theme];
-      return {
-        page,
-        turn: paint('color-mix(in srgb, var(--color-text-primary) 4.5%, transparent)', theme, page),
-        surface: token('color-background-surface')[theme],
-        code: token('quail-code-fill')[theme],
-        fill: token('color-background-muted')[theme],
-        bubble: token('quail-bubble-user')[theme],
-        selected: token('color-overlay-pressed')[theme],
-        accent: token('color-accent')[theme],
-        'accent tint': paint('var(--color-accent-muted)', theme, page),
-      };
-    };
+    /** What can scroll under the box: the grounds composerGrounds names. */
+    const under = composerGrounds;
     /** The words in the field: what is typed, and the placeholder and key hints in the muted colour. */
     const words = (theme: Theme) => ({
       typed: paint(declared('.composer-text', 'color') ?? '', theme, '#000000'),
@@ -1473,7 +1457,7 @@ describe('the surfaces and the one column', () => {
     });
 
     it.each(THEMES)(
-      'keeps the words in the field at 4.5:1 over anything wide that scrolls under it, in %s',
+      'keeps the words in the field at 4.5:1 over the grounds that scroll under it (composerGrounds), in %s',
       (theme) => {
         for (const [name, ground] of Object.entries(under(theme))) {
           const glass = paint('var(--quail-composer-glass)', theme, ground);
@@ -1483,6 +1467,27 @@ describe('the surfaces and the one column', () => {
         }
       },
     );
+
+    it('is the opaque surface while a docked card joins it, so the two read as one block over what scrolls under', () => {
+      // The join's own guard: with a queued message or an image between them, the box keeps its glass.
+      const joined =
+        '.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer .astryx-chat-composer > :has(.composer-text)';
+      const rule = rulesOf(CSS).find(
+        (r) =>
+          r.at.length === 0 && r.selectors.includes(joined) && decls(r.body).some(([p]) => p === 'background-color'),
+      );
+      expect(Object.fromEntries(decls(rule?.body ?? ''))).toMatchObject({
+        'background-color': 'var(--quail-composer-fill)',
+        'backdrop-filter': 'none',
+      });
+      // After the glass, so it wins; and the colour of the card it meets.
+      const glass = rulesOf(CSS).find((r) => r.at.length === 0 && r.selectors.includes(box));
+      expect(rule?.offset ?? 0).toBeGreaterThan(glass?.offset ?? Number.POSITIVE_INFINITY);
+      expect(declared('.approval', 'background-color')).toBe('var(--color-background-surface)');
+      for (const theme of THEMES) {
+        expect(token('quail-composer-fill')[theme]).toBe(token('color-background-surface')[theme]);
+      }
+    });
 
     it("is the author's 62% of the surface, raised only as far as the muted words in the field need", () => {
       // At 62% the placeholder fell to 3.3:1 over the plum accent in the light theme and 2.8:1 in the dark.
@@ -1494,31 +1499,36 @@ describe('the surfaces and the one column', () => {
 
     it("folds its status row away while a phone's keyboard is up, so a docked approval keeps its buttons in view", () => {
       // At 390×420 the composer with its footer and switches was about 200px, which cut off a docked card's Allow
-      // once; at 390×360 none of the dock showed. trackViewport marks the page short; under a finger the status row
-      // (mode, model, thinking, auto and plan) goes while it is, and the footer's plus, meter and Send join the
-      // message on its one row: the plus before it, the rest after.
-      const short = ':root[data-short-viewport] .dock .astryx-chat-composer';
-      const body = `${short} > :has(.composer-text)`;
+      // once; at 390×360 none of the dock showed. trackViewport marks the page while the keyboard is up (keyboardFold,
+      // which a short window with no keyboard does not meet); the status row (mode, model, thinking, auto and plan)
+      // goes while it is, and the footer's plus, meter and Send join the message on its one row: the plus before it,
+      // the rest after.
+      const up = ':root[data-keyboard-up] .dock';
+      const body = `${up} .astryx-chat-composer > :has(.composer-text)`;
       const footer = `${body} > :has(.astryx-chat-send-button)`;
       const folded = (selector: string) =>
         Object.fromEntries(
           rulesOf(CSS)
-            .filter((r) => r.at.join(' ') === '@media (pointer: coarse)' && r.selectors.includes(selector))
+            .filter((r) => r.at.length === 0 && r.selectors.includes(selector))
             .flatMap((r) => decls(r.body)),
         );
-      expect(folded(':root[data-short-viewport] .dock .status')).toMatchObject({ display: 'none' });
+      expect(folded(`${up} .status`)).toMatchObject({ display: 'none' });
       // An empty field is one line whatever its placeholder: the approval's ran to three lines beside the plus and
-      // Send, and pushed the card's buttons under the top bar at 390×360. The card says what to do.
-      expect(folded(':root[data-short-viewport] .dock .composer-text:placeholder-shown')).toMatchObject({
+      // Send, and pushed the card's buttons under the top bar at 390×360. A placeholder longer than the line is cut
+      // there, never scrolled to with a thumb; the folded ones fit (composerPlaceholder).
+      expect(folded(`${up} .composer-text:placeholder-shown`)).toMatchObject({
         'field-sizing': 'fixed',
+        overflow: 'hidden',
       });
       // The key caps would crowd the one row, and with the keyboard up the owner is already typing.
-      expect(folded(':root[data-short-viewport] .dock .composer-keys')).toMatchObject({ display: 'none' });
+      expect(folded(`${up} .composer-keys`)).toMatchObject({ display: 'none' });
       expect(folded(body)).toMatchObject({ 'flex-direction': 'row', 'align-items': 'flex-end' });
       expect(folded(`${body} > :has(.composer-text)`)).toMatchObject({ flex: '1', 'min-width': '0' });
       // The footer's two groups take their places in the row: the plus's first, Send's last.
       expect(folded(footer)).toMatchObject({ display: 'contents' });
       expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
+      // The page is marked only while the keyboard is up: the mark is the fold's one switch.
+      expect(CSS).not.toContain('data-short-viewport');
     });
 
     it('keeps the plus beside the status line on a phone, the line wrapping in its own room', () => {
@@ -1917,7 +1927,47 @@ describe('the type: the chat face, tooltips and secondary text', () => {
     // Light mode has the tip stand off the page with a hairline and a soft shadow; dark mode needs neither.
     expect(declared('.astryx-tooltip', 'border')).toBe('1px solid var(--quail-tip-line)');
     expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
-    expect(tokenValue('quail-tip-shadow')).toMatch(/^light-dark\(0 \d+px \d+px/);
+    // One soft shadow, cast down, whose colour alone is each theme's.
+    const [x, y, blur, ...colour] = (tokenValue('quail-tip-shadow') ?? '').split(' ');
+    expect(lengthPx(x)).toBe(0);
+    expect(lengthPx(y)).toBeGreaterThan(0);
+    expect(lengthPx(blur)).toBeGreaterThan(0);
+    for (const half of Object.values(lightDark(colour.join(' ')))) expect(half).toMatch(/^rgb\(\d+ \d+ \d+ \/ \d+%\)$/);
+  });
+
+  it('writes light-dark() around a colour, never a whole shadow: Chromium computes such a property to nothing', () => {
+    // light-dark() takes two colours. `light-dark(0 4px 14px a, 0 4px 14px b)` parses as no colour, and a box-shadow
+    // given it was none: the tooltips cast no shadow in either theme.
+    const calls = (css: string) => {
+      const found: string[] = [];
+      for (let at = css.indexOf('light-dark('); at >= 0; at = css.indexOf('light-dark(', at + 1)) {
+        let depth = 0;
+        let end = at + 'light-dark'.length;
+        for (; end < css.length; end++) {
+          if (css[end] === '(') depth++;
+          else if (css[end] === ')' && --depth === 0) break;
+        }
+        found.push(normalized(css.slice(at, end + 1)));
+      }
+      return found;
+    };
+    /** Whether a value is one value, with no space outside its brackets: a colour, not a shadow or a list. */
+    const single = (value: string) => {
+      let depth = 0;
+      for (const ch of value) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        else if (ch === ' ' && depth === 0) return false;
+      }
+      return true;
+    };
+    const all = [...calls(CSS), ...calls(ASTRYX)];
+    expect(all.length).toBeGreaterThan(10);
+    for (const call of all) {
+      const halves = args(call);
+      expect(halves, call).toHaveLength(2);
+      for (const half of halves) expect(single(half), call).toBe(true);
+    }
   });
 
   it('keeps secondary text at 11px, and the activity line at 12px', () => {

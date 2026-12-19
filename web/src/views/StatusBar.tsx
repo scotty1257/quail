@@ -4,15 +4,16 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ReactNode, RefObject } from 'react';
+import { keepPressOffTheBox } from '../composer';
 import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Cpu, Page } from '../icons';
 import { modelName } from '../modelname';
-import { rememberedModels } from '../modelpicker';
+import { modelTip, rememberedModels } from '../modelpicker';
 import type { Mode } from '../pickers';
-import { modeLabel, modelButtonTip, modelLabel } from '../statusline';
+import { modeLabel, modelLabel } from '../statusline';
 import type { StatusLine, ThinkLevel } from '../store';
 import { ThinkMenu } from './ThinkMenu';
 
-/** Each mode's mark in the status line, the same pictures the mode picker on Home uses for them. */
+/** Each mode's mark in the status line: Iconoir's pictures of a chat, code, a page and a question. */
 const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: Page, ask: ChatBubbleQuestion };
 
 /**
@@ -35,35 +36,28 @@ export function StatusBar({
   onToggleAuto?: () => void;
   /** Turns plan mode on or off; the switch shows in code mode only, the one mode that has it. */
   onTogglePlan?: () => void;
-  /**
-   * The model button's ref, for the model menu that opens at it and owns its toggle (ModelPicker); without it, the
-   * model shows only as a label.
-   */
-  modelButton?: RefObject<HTMLButtonElement | null>;
+  /** The model button's ref, for the model menu that opens at it and owns its toggle (ModelPicker). */
+  modelButton: RefObject<HTMLButtonElement | null>;
   /** Sets the thinking level; without it, or when the model offers no levels, there is no Thinking menu. */
   onPickThink?: (level: ThinkLevel) => void;
 }): ReactNode {
-  // The short name, from the catalogue the page last read when it holds this model; the id is in the tooltip.
+  // The short name, from the catalogue the page last read when it holds this model, names the button. Its tooltip,
+  // which describes it to a screen reader too, says the rest: the id it is routed on and what a press does.
   const name = modelName(status.model, rememberedModels()?.models);
-  const tip = modelButtonTip(name, status.model, { busy: status.busy });
   return (
     <div className="status">
-      <StatusIcon className="mode-icon" icon={MODE_ICONS[status.mode]} label={modeLabel(status.mode)} />
-      {modelButton ? (
-        <IconButton
-          ref={modelButton}
-          className="status-icon"
-          variant="ghost"
-          size="sm"
-          label={modelLabel(name)}
-          icon={<Icon icon={Cpu} />}
-          // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
-          isDisabled={status.busy}
-          tooltip={tip}
-        />
-      ) : (
-        <StatusIcon className="status-icon" icon={Cpu} label={modelLabel(name)} tip={tip} />
-      )}
+      <ModeIcon icon={MODE_ICONS[status.mode]} label={modeLabel(status.mode)} />
+      <IconButton
+        ref={modelButton}
+        className="status-icon"
+        variant="ghost"
+        size="sm"
+        label={modelLabel(name)}
+        icon={<Icon icon={Cpu} />}
+        // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
+        isDisabled={status.busy}
+        tooltip={modelTip(status.model, { busy: status.busy })}
+      />
       {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
         <AutoSwitch on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
@@ -80,26 +74,18 @@ export function StatusBar({
 }
 
 /**
- * A value the status line shows as an icon with nothing to press: one picture named by its value ("Mode: code"),
- * focusable so a keyboard reaches its tooltip, the only place the value is written. The tooltip defaults to the name,
- * and Astryx gives a trigger no description when the two match, so the value is read once.
+ * The mode, an icon with nothing to press: one picture named by its value ("Mode: code"), focusable so a keyboard
+ * reaches its tooltip, the only place the value is written. The tooltip is the name, and Astryx gives a trigger no
+ * description when the two match, so the value is read once. A tap opens the tooltip and leaves the message box, and
+ * a phone's keyboard, alone (keepPressOffTheBox).
  */
-function StatusIcon({
-  className,
-  icon,
-  label,
-  tip = label,
-}: {
-  className: string;
-  icon: AppIcon;
-  label: string;
-  tip?: string;
-}): ReactNode {
+function ModeIcon({ icon, label }: { icon: AppIcon; label: string }): ReactNode {
   return (
     // Above: the composer sits at the foot of the window, with no room below it.
-    <Tooltip content={tip} placement="above" hasHoverIndication={false}>
+    <Tooltip content={label} placement="above" hasHoverIndication={false}>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: it has no action, only a value the tooltip shows. */}
-      <span className={className} role="img" aria-label={label} tabIndex={0}>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click only stops at it (keepPressOffTheBox); a key does nothing here. */}
+      <span className="mode-icon" role="img" aria-label={label} tabIndex={0} onClick={keepPressOffTheBox}>
         <Icon icon={icon} size="sm" />
       </span>
     </Tooltip>
