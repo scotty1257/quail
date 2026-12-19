@@ -4,7 +4,7 @@ import { CALL_TOOL } from '../tools/meta';
 import { builtinTool, parseArgs, type Risk, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
-import type { RepeatedCalls } from './repeats';
+import { RepeatedCalls } from './repeats';
 import { unwrapCall } from './request';
 
 /** What a stored tool result keeps for the transcript only (see StoredMessage): never sent to the model. */
@@ -149,7 +149,8 @@ export function resolveToolName(name: string, byName: Map<string, ToolDef>): { n
 
 /**
  * The checks that need no I/O, in order: the tool exists (call_tool unwrapped), its arguments parse, this agent may
- * use it, and it isn't the same call made over and over. Pure, so the refusals' wording has a direct test.
+ * use it, and it isn't the same call made over and over. No I/O (a same-output stop only tells the repeat guard it
+ * stopped one), so the refusals' wording has a direct test.
  */
 export function admitCall(
   call: ToolCall,
@@ -215,6 +216,18 @@ export function admitCall(
         strike: 'kept repeating the same call',
       },
     };
+  if (repeats.sameOutput(name)) {
+    repeats.excuse(name);
+    return {
+      name,
+      refusal: {
+        history: `Your last ${RepeatedCalls.SAME_OUTPUT} ${name} calls all returned the same output, so another variation won't show anything new. Use the output you have: change the code, try a different approach, or tell the user what is blocking you.`,
+        shown: { notice: `Stopped a ${name} call that kept giving the same output` },
+        refused: 'repeated',
+        strike: 'kept getting the same output',
+      },
+    };
+  }
   return { name, tool, args, label, ...calledAs, ...(repairs.length ? { repairs } : {}) };
 }
 

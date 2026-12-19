@@ -7,6 +7,10 @@
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
  * clearing each other's counts forever. So each exact call also has a per-turn total, which never resets, except for
  * calls that re-read what changes (a screen look after each click), which a change resets.
+ *
+ * A model can also loop without repeating a call exactly: on 2026-12-19 glm-flash ran `npm test | grep -A<n>` 201
+ * times, changing n each time and getting the same output back. So each tool also keeps a streak of runs in a row
+ * that returned the same output; another tool changing the project (an edit) ends it.
  */
 export class RepeatedCalls {
   private runs = new Map<string, number>();
@@ -23,6 +27,33 @@ export class RepeatedCalls {
   /** Runs of one exact call in a turn before it's stopped however much changed in between. */
   static readonly PER_TURN = 6;
 
+  /** Runs of one tool in a row with the same output, whatever their arguments, before the next one is stopped. */
+  static readonly SAME_OUTPUT = 3;
+
+  /**
+   * The shortest output the same-output streak counts. Short answers repeat in normal work: three different
+   * `mkdir`/`touch` commands all print "(no output)", three greps can all find "No matches.".
+   */
+  static readonly SAME_OUTPUT_MIN_CHARS = 80;
+
+  /** Per tool: the output of its latest run (whitespace-normalised) and how many runs in a row returned it. */
+  private outputs = new Map<string, { text: string; runs: number }>();
+
+  /** Should the next call of this tool be stopped because its last runs, whatever they asked, all said the same. */
+  sameOutput(name: string): boolean {
+    return (this.outputs.get(name)?.runs ?? 0) >= RepeatedCalls.SAME_OUTPUT;
+  }
+
+  /**
+   * After one call was stopped for sameOutput: let the next try run, and stop the one after only if it says the same
+   * again. The stop matches any arguments, and a shell-only agent or a model that edits with sed has no other tool to
+   * end the streak, so a stop that lasted would lock it out of the shell for the rest of the turn.
+   */
+  excuse(name: string) {
+    const last = this.outputs.get(name);
+    if (last) last.runs = RepeatedCalls.SAME_OUTPUT - 1;
+  }
+
   /** Should this call be stopped as a repeat: twice with nothing changed, or too often this turn. */
   stuck(name: string, args: unknown): boolean {
     const k = key(name, args);
@@ -38,9 +69,19 @@ export class RepeatedCalls {
    * `rereads`: it reads what other calls change (ToolDef.rereads), so its per-turn total starts again after a change.
    * `progressed`: its own answer moved on (new output from a running job), so even this exact call starts counting
    * again; it also counts as a change for the others. `idle`: that progress was only "still running", with no new
-   * output; too many of those in a row are stopped (MAX_IDLE).
+   * output; too many of those in a row are stopped (MAX_IDLE). `output`: what the call returned, for the same-output
+   * streak; progress from a running job is left to the idle guard.
    */
-  ran(name: string, args: unknown, changed: boolean, rereads = false, progressed = false, idle = false) {
+  ran(
+    name: string,
+    args: unknown,
+    changed: boolean,
+    rereads = false,
+    progressed = false,
+    idle = false,
+    output?: string,
+  ) {
+    this.trackOutput(name, changed, progressed, output);
     const k = key(name, args);
     if (progressed && idle) this.idle.set(k, (this.idle.get(k) ?? 0) + 1);
     else if (progressed) this.idle.delete(k);
@@ -53,6 +94,22 @@ export class RepeatedCalls {
     this.runs.set(k, n);
     this.totals.set(k, (this.totals.get(k) ?? 0) + 1);
     if (rereads) this.rereaders.add(k);
+  }
+
+  private trackOutput(name: string, changed: boolean, progressed: boolean, output: string | undefined) {
+    // A change by another tool (an edit) may make the same command say something new, so every other streak ends.
+    if (changed) for (const other of this.outputs.keys()) if (other !== name) this.outputs.delete(other);
+    if (progressed || output === undefined) {
+      this.outputs.delete(name);
+      return;
+    }
+    const text = output.replace(/\s+/g, ' ').trim();
+    if (text.length < RepeatedCalls.SAME_OUTPUT_MIN_CHARS) {
+      this.outputs.delete(name);
+      return;
+    }
+    const last = this.outputs.get(name);
+    this.outputs.set(name, { text, runs: last?.text === text ? last.runs + 1 : 1 });
   }
 }
 
