@@ -1956,12 +1956,20 @@ describe('the pixel art and the logo', () => {
     expect(lengthPx(declared('.logo-md', '--logo-size') ?? '')).toBe(26);
     expect(lengthPx(declared('.logo-sm', '--logo-size') ?? '')).toBe(32);
     expect(declared('.astryx-mobile-nav-drawer .shell-heading:has(.logo-md)', 'align-items')).toBe('center');
-    // Only the drawer draws the 26px logo, and no rule moves its heading off the bar's middle.
-    const headings = rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes('.shell-heading:has(.logo-md)')));
-    for (const r of headings) {
-      const moves = decls(r.body).filter(([p]) => p.startsWith('margin-block'));
-      expect(moves, r.selectors.join(',')).toEqual([]);
-    }
+    // The drawer undoes the full sidebar's margins, so its logo stays on the bar's middle.
+    expect(declared('.astryx-mobile-nav-drawer .shell-heading:has(.logo-md)', 'margin-block')).toBe('0');
+  });
+
+  it("stands the desktop app's full-sidebar logo 18px under the window's top, in a 64px header", () => {
+    const clear = lengthPx('var(--quail-logo-clear)');
+    expect(clear).toBe(18);
+    // The header's own 8px padding is part of the clear space; the heading's margins make up the rest.
+    const line = lengthPx(declared(':root', '--quail-title-line') ?? '');
+    const vars = { 'quail-title-line': `${line}px` };
+    const above = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-start') ?? '', vars);
+    expect(lengthPx('var(--spacing-2)') + above).toBe(clear);
+    const below = lengthPx(declared('.shell-heading:has(.logo-md)', 'margin-block-end') ?? '', vars);
+    expect(2 * lengthPx('var(--spacing-2)') + above + 26 + below).toBe(line + lengthPx('var(--spacing-4)'));
   });
 
   it("hides the sidebar's name from sight, as screen-reader text, since the logo spells it", () => {

@@ -59,6 +59,16 @@ const NAV: [NavPage, string, AppIcon][] = [
  */
 const RAIL: SideNavCollapsibleConfig = { isCollapsed: true, hasButton: false };
 
+/**
+ * The sidebar on a wide window of the desktop app: the full sidebar, each page named beside its icon and Recent listed
+ * under them, as it was before the rail. On the Mac's own app the owner wanted the list in sight over the transcript's
+ * extra width; a browser keeps the rail. It does not fold, so there is no choice to store.
+ */
+const WIDE: SideNavCollapsibleConfig = { isCollapsed: false, hasButton: false };
+
+/** The wide window's sidebar for where the page runs: the full sidebar in the desktop app, the rail in a browser. */
+export const sidebarFor = (client: Client): SideNavCollapsibleConfig => (client === 'desktop' ? WIDE : RAIL);
+
 /** The icons of the gear's pages, in its menu. */
 const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = { settings: Settings, health: Activity };
 
@@ -646,7 +656,7 @@ export function ShellNav({
     <SideNav
       header={<ShellHeading title={title} working={working} />}
       footer={<ShellFoot current={current} client={client} onSignOut={onSignOut} />}
-      collapsible={RAIL}
+      collapsible={sidebarFor(client)}
     >
       <SideNavSection title="Pages" isHeaderHidden>
         {NAV.map(([page, label, icon]) => (

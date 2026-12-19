@@ -387,10 +387,17 @@
 
 /*
  * The sidebar heading is the logo spelling the name (its name text is screen-reader text, with .sr-only above): the
- * 26px logo in the phone's drawer. The rail's heading is the letter alone.
+ * 26px logo in the desktop app's full sidebar and the phone's drawer. The rail's heading is the letter alone. In the
+ * full sidebar the logo stands 18px under the window's top (the header's 8px padding and the heading's own margin),
+ * and the margin under it keeps the header 64px tall, the height the Quail app's top row needs above the rows.
  */
 .shell-heading {
   align-items: flex-end;
+}
+
+.shell-heading:has(.logo-md) {
+  margin-block-start: calc(var(--quail-logo-clear) - var(--spacing-2));
+  margin-block-end: calc(var(--quail-title-line) - var(--quail-logo-clear) + var(--spacing-2) - var(--quail-logo-md));
 }
 
 /*
@@ -430,6 +437,7 @@
 
 .astryx-mobile-nav-drawer .shell-heading:has(.logo-md) {
   align-items: center;
+  margin-block: 0;
 }
 
 /*

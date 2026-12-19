@@ -186,6 +186,35 @@ describe('the app shell', () => {
     });
   });
 
+  describe('on a wide window in the desktop app, the full sidebar', () => {
+    const recent = [{ id: 'a', title: 'Alpha', updated: NOW }];
+    const html = () => render({ current: 'conversation', client: 'desktop', recent, currentId: 'a' });
+
+    it('names each page beside its icon, Conversations linking to its page, with no rail and no button to fold it', () => {
+      const out = html();
+      expect(out).not.toMatch(/astryx-side-nav-collapsed|aria-label="(Collapse|Expand)/i);
+      expect(conversationsButton(out)).toBeUndefined();
+      const items = navItems(out);
+      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/memory']);
+      for (const label of ['New', 'Conversations', 'Projects', 'Memory']) expect(out, label).toContain(`>${label}<`);
+    });
+
+    it("lists Recent under the pages, the open conversation's row marked", () => {
+      const out = html();
+      expect(recentLabel(out)).toBeDefined();
+      const row = navItems(out).find((i) => i.href === '/c/a');
+      expect(row?.tag).toMatch(/aria-current="page"/);
+    });
+
+    it('shows the logo spelling the name, as the drawer does', () => {
+      expect(html()).toMatch(/class="[^"]*\blogo-md\b/);
+    });
+
+    it('keeps the icon rail in a browser', () => {
+      expect(conversationsButton(render({ current: 'home', recent }))).toBeDefined();
+    });
+  });
+
   describe("in the phone's drawer", () => {
     it('lists the four pages as links with their labels, the open one marked', () => {
       const html = drawer({ current: 'sessions' });
@@ -648,12 +677,13 @@ describe("the sidebar's foot", () => {
     // Each tooltip says what the icon's name says, so it adds no second description.
     expect(tips(html)).toEqual(['Account: Owner', 'Settings and Health']);
     expect(row).not.toContain('aria-describedby');
-    // The app's row is not a button, so the name is kept for a screen reader, and shows on hover.
+  });
+
+  it("writes This Mac beside its icon in the desktop app's full sidebar, with no tooltips", () => {
     const mac = foot(render({ current: 'home', client: 'desktop' }));
-    expect(mac).toMatch(/<span class="sr-only">This Mac<\/span>/);
-    expect(mac).not.toContain('shell-account-name');
-    expect(mac).not.toContain('title=');
-    expect(tips(mac)).toEqual(['This Mac', 'Settings and Health']);
+    expect(mac).toMatch(/^<div class="shell-foot"/);
+    expect(mac).toMatch(/<span class="shell-account-name">This Mac<\/span>/);
+    expect(tips(mac)).toEqual([]);
   });
 
   it('has no tooltips in the drawer, where each name is written beside its icon or the screen is touched', () => {
