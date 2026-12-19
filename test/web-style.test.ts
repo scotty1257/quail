@@ -2168,6 +2168,63 @@ describe("a turn's timeline", () => {
     }
   });
 
+  it("keeps a wide window's step on one line: its call and its result draw nothing of their own", () => {
+    for (const group of ['.tool-call', '.tool-result']) expect(declaredAtTop(group, 'display'), group).toBe('contents');
+  });
+
+  describe("a step on a phone, where the result outranks the time (the shell's narrow layout)", () => {
+    const PHONE = '.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))';
+    const ROW = `${PHONE} .tool[data-kind="tool"] .tool-row`;
+    const MARK = `${ROW} > .mark-slot`;
+    const at = (selector: string, property: string) => declaredAtTop(selector, property) ?? '';
+
+    it('wraps the result under the call, whole and at the words’ column, rather than cutting it', () => {
+      // The row wraps; its mark stands in the start padding, so a second line starts where the words do.
+      expect(at(ROW, 'flex-wrap')).toBe('wrap');
+      expect(at(MARK, 'position')).toBe('absolute');
+      expect(lengthPx(at(ROW, 'padding-inline-start'))).toBe(
+        lengthPx(at('.mark-slot', 'width')) + lengthPx(at('.tool-row', 'gap')),
+      );
+      // The call leads the first line, so it never wraps alone, and gives way inside (its label cut or wrapped). The
+      // result is one piece, its detail and time together, that grows to the line's end, and is cut only when it is
+      // longer than a whole line.
+      for (const group of ['.tool-call', '.tool-result']) {
+        expect(at(`${PHONE} ${group}`, 'display'), group).toBe('flex');
+        expect(at(`${PHONE} ${group}`, 'min-width'), group).toBe('0');
+      }
+      expect(at(`${PHONE} .tool-call`, 'flex')).toBe('0 1 auto');
+      expect(at(`${PHONE} .tool-result`, 'flex')).toBe('1 1 auto');
+      // A row that does not open keeps its time off the chevron's column by its end padding, not its empty slot.
+      expect(at(`${PHONE} .tool[data-kind="tool"] > .tool-row > .chevron-slot`, 'display')).toBe('none');
+      expect(lengthPx(at(`${PHONE} .tool[data-kind="tool"] > .tool-row`, 'padding-inline-end'))).toBe(
+        lengthPx(at('.chevron-slot', 'width')) +
+          lengthPx(at('.tool .astryx-collapsible-trigger > .astryx-icon', 'margin-inline-start')),
+      );
+    });
+
+    it("keeps a one-line row a wide window's height, its ring on the first line, where the timeline meets it", () => {
+      const row = lengthPx('var(--size-element-sm)');
+      const ring = lengthPx(at('.tool-ring', 'height'));
+      // Whatever the row's line height, its padding keeps one line the height of a wide window's row.
+      for (const line of [17, 21]) {
+        const padding = lengthPx(at(ROW, 'padding-block').replace('1lh', `${line}px`));
+        expect(2 * padding + line, `a ${line}px line`).toBe(row);
+      }
+      // The ring sits where a wide window centres it in a one-line row, and the pieces of the line stop at it.
+      const top = lengthPx(at(MARK, 'padding-block-start'));
+      expect(top + ring / 2).toBe(row / 2);
+      const before = rulesOf(CSS).find((r) => r.selectors.some((s) => s.startsWith(PHONE) && s.endsWith('::before')));
+      const after = rulesOf(CSS).find((r) => r.selectors.some((s) => s.startsWith(PHONE) && s.endsWith('::after')));
+      const set = (rule?: { body: string }) => Object.fromEntries(decls(rule?.body ?? ''));
+      expect(set(before)['inset-block']).toBe('0 auto');
+      expect(lengthPx(set(before)['block-size'] ?? '')).toBe(top);
+      expect(lengthPx(set(after)['inset-block-start'] ?? '')).toBe(top + ring);
+      // Each piece is still drawn only between two steps.
+      for (const rule of [before, after])
+        expect(rule?.selectors.join()).toMatch(/:has\(~ \.tool\)|:not\(:first-child\)/);
+    });
+  });
+
   it('pulses the thinking dots in turn, and holds them still under Reduce Motion', () => {
     expect(declaredAtTop('.thinking-dots > span', 'animation')).toMatch(/^thinking-pulse var\(--quail-pulse\) /);
     expect(declaredAtTop('.thinking-dots > span', 'animation-delay')).toBe(

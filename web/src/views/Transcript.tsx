@@ -995,19 +995,27 @@ function StepMark({ call }: { call: ToolCallRow }): ReactNode {
  * reaches neither the keyboard nor touch, and a plain row takes no focus, so the name is also said after the verb for
  * a screen reader. Nothing in it moves while it runs: its filled ring says it is at work, and the busy line under the
  * turn moves.
+ *
+ * The cells come in two groups: the call (the verb and what it acted on) and its result (what it reported and its
+ * time). A wide window lays the cells out as one line and the groups draw nothing; on a phone the result goes under
+ * the call when the two don't fit, whole, rather than being cut to make room for the time (app.css).
  */
 function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): ReactNode {
   const className = `tool tool-${call.state}${call.waiting ? ' tool-waiting' : ''}${arrived ? ' step-in' : ''}`;
   const cells = (
     <>
       <StepMark call={call} />
-      <span className="tool-cell tool-verb">
-        {call.verb}
-        {call.sayName && <span className="sr-only"> ({call.name})</span>}
+      <span className="tool-call">
+        <span className="tool-cell tool-verb">
+          {call.verb}
+          {call.sayName && <span className="sr-only"> ({call.name})</span>}
+        </span>
+        {call.label && <span className="tool-cell tool-label">{call.label}</span>}
       </span>
-      {call.label && <span className="tool-cell tool-label">{call.label}</span>}
-      <span className="tool-cell tool-detail">{call.detail}</span>
-      {call.time && <span className="tool-cell tool-time">{call.time}</span>}
+      <span className="tool-result">
+        <span className="tool-cell tool-detail">{call.detail}</span>
+        {call.time && <span className="tool-cell tool-time">{call.time}</span>}
+      </span>
     </>
   );
   if (call.more === undefined) {

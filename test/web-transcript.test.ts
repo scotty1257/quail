@@ -597,7 +597,7 @@ describe('tool rows, plan steps and thinking', () => {
   /** What a row's ring holds. */
   const ringOf = (out: string) =>
     out.match(
-      /<span class="tool-ring" aria-hidden="true">(.*?)<\/span>(?=<span class="sr-only">|<\/span><span class="tool-cell)/,
+      /<span class="tool-ring" aria-hidden="true">(.*?)<\/span>(?=<span class="sr-only">|<\/span><span class="tool-call")/,
     )?.[1];
 
   it('draws a short tool as a plain row: its ring on the chat edge, its words, an empty chevron slot at the end', () => {
@@ -608,9 +608,37 @@ describe('tool rows, plan steps and thinking', () => {
     );
     expect(out).not.toContain('astryx-collapsible');
     expect(out).toMatch(/<span class="chevron-slot" aria-hidden="true"><\/span><\/div><\/div>/);
-    expect(out).toMatch(/<span class="sr-only">Done<\/span><\/span><span class="tool-cell tool-verb">/);
+    expect(out).toMatch(
+      /<span class="sr-only">Done<\/span><\/span><span class="tool-call"><span class="tool-cell tool-verb">/,
+    );
     // The coloured squares are gone: the ring and its icon are the mark.
     expect(out).not.toContain('astryx-status-dot');
+  });
+
+  it('groups a step into its call and its result, so a phone can put the result under the call whole', () => {
+    // The verb and the label are the call; what it reported and its time are the result, which wraps as one piece.
+    const failed = render([
+      tool({ name: 'run_command', label: 'npx vitest run', state: 'error', summary: '2 of 20 failed', ms: 14_000 }),
+    ]);
+    expect(failed).toContain(
+      '<span class="tool-call"><span class="tool-cell tool-verb">Ran<span class="sr-only"> (run_command)</span></span>' +
+        '<span class="tool-cell tool-label">npx vitest run</span></span>' +
+        '<span class="tool-result"><span class="tool-cell tool-detail">2 of 20 failed</span>' +
+        '<span class="tool-cell tool-time">14.0 s</span></span>',
+    );
+    // A running step has no time yet: its progress is the result alone.
+    const running = render([
+      tool({
+        name: 'run_command',
+        label: 'npm run check',
+        state: 'running',
+        ms: undefined,
+        progress: 'vitest 212 of 412',
+      }),
+    ]);
+    expect(running).toContain(
+      '<span class="tool-result"><span class="tool-cell tool-detail">vitest 212 of 412</span></span>',
+    );
   });
 
   it("holds an icon of the step's kind in its ring: a file, a magnifier, a terminal, a pencil, or a plain dot", () => {
@@ -634,7 +662,9 @@ describe('tool rows, plan steps and thinking', () => {
     expect(running).toContain('<div class="tool tool-running" data-kind="tool" data-tool="read_file"');
     expect(ringOf(running)).toMatch(/class="iconoir-page tool-icon"/);
     // Its verb says it is under way ("Reading"): a state word before it said so twice ("Running Reading").
-    expect(running).toMatch(/<\/svg><\/span><\/span><span class="tool-cell tool-verb">Reading</);
+    expect(running).toMatch(
+      /<\/svg><\/span><\/span><span class="tool-call"><span class="tool-cell tool-verb">Reading</,
+    );
     expect(running).not.toMatch(/flow-spinner|shimmer|astryx-spinner|role="progressbar"/);
   });
 
@@ -651,7 +681,7 @@ describe('tool rows, plan steps and thinking', () => {
     // A screen reader hears "Running npm install", not "Running Running npm install".
     expect(answered).not.toContain('<span class="sr-only">Running</span>');
     expect(answered).toContain(
-      '</span><span class="tool-cell tool-verb">Running<span class="sr-only"> (run_command)</span>',
+      '<span class="tool-call"><span class="tool-cell tool-verb">Running<span class="sr-only"> (run_command)</span>',
     );
   });
 

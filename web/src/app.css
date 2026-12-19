@@ -3367,6 +3367,15 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/*
+ * A step's two groups of cells, the call (its verb and label) and its result (its detail and time), draw nothing
+ * here: their cells are the row's own. A phone lays them out as two pieces (below, after the timeline).
+ */
+.tool-call,
+.tool-result {
+  display: contents;
+}
+
 /* The verb a row leads with ("Read", "Ran"), in the interface's face, as the activity line words a turn. */
 .tool-verb {
   flex: none;
@@ -3564,6 +3573,97 @@ button.row-title:disabled {
   inset-inline-start: calc(var(--quail-line-at) - var(--spacing-6));
   width: var(--spacing-0-5);
   background-color: var(--quail-line);
+}
+
+/*
+ * A step on a phone (the shell's narrow layout, with no sidebar beside the chat). Its call, result and time don't fit
+ * one line there, and the cells gave way in proportion, so the result was cut first: "2 of 20 failed" read "2 o…", a
+ * run's progress "vitest 212 of …" and an edit's counts "+3…", while the time stayed whole. Here the result outranks
+ * the time: the call holds the first line (its label cut, or a command wrapped over the lines it needs, as on a wide
+ * window), and the result, its detail and time together, follows on that line when it fits whole and goes under it
+ * at the words' column when it doesn't, the time still at the far edge. A wide window's rows are as they were.
+ *
+ * So the second line starts at the words' column, the mark slot stands in the row's start padding over the whole row,
+ * with its ring on the first line, beside the verb, and the timeline's pieces stop at the ring there. The padding
+ * keeps a one-line row the height it has on a wide window. A row that does not open keeps its time clear of the
+ * chevron's column by its end padding: its empty chevron slot would wrap onto a line of its own.
+ */
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] .tool-row {
+  position: relative;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 0;
+  padding-block: calc((var(--size-element-sm) - 1lh) / 2);
+  padding-inline-start: var(--spacing-6);
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row {
+  padding-inline-end: calc(var(--spacing-4) + var(--spacing-2));
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row > .chevron-slot {
+  display: none;
+}
+
+/* A row that opens keeps its chevron on the first line too, centred on it as the ring is. */
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tool[data-kind="tool"]
+  > .astryx-collapsible
+  > .astryx-collapsible-trigger {
+  align-items: flex-start;
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tool[data-kind="tool"]
+  > .astryx-collapsible
+  > .astryx-collapsible-trigger
+  > .astryx-icon {
+  block-size: var(--size-element-sm);
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] .tool-row > .mark-slot {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  align-items: flex-start;
+  padding-block-start: calc((var(--size-element-sm) - var(--spacing-4)) / 2);
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tools
+  > .tool[data-kind="tool"]:not(:first-child)
+  .tool-row
+  > .mark-slot::before {
+  inset-block: 0 auto;
+  block-size: calc((var(--size-element-sm) - var(--spacing-4)) / 2);
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tools
+  > .tool[data-kind="tool"]:has(~ .tool)
+  .tool-row
+  > .mark-slot::after {
+  inset-block-start: calc((var(--size-element-sm) + var(--spacing-4)) / 2);
+}
+
+/*
+ * The call is the first line's first piece, so it never wraps on its own; the result fills what is left of its line,
+ * which puts the time at the far edge, and only a detail longer than the whole line is cut.
+ */
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-call,
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-result {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-call {
+  flex: 0 1 auto;
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-result {
+  flex: 1 1 auto;
 }
 
 /*
