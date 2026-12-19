@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EndFollower, followEnd } from '../web/src/follow';
+import { EndFollower, focusAfterJump, followEnd } from '../web/src/follow';
 
 /** A transcript's scroller as the follower sees it: a column of content in a window, clamped as a browser clamps. */
 class View {
@@ -262,5 +262,17 @@ describe('followEnd on the page', () => {
     p.handle.stop();
     expect(p.listeners.size).toBe(0);
     expect(p.docListeners.size).toBe(0);
+  });
+});
+
+describe('the jump to the latest line, pressed', () => {
+  it('gives the message box the keyboard when the press came from a key, which leaves the pill inert behind it', () => {
+    // A keyboard's Enter or Space is a click with no presses counted.
+    expect(focusAfterJump({ detail: 0 })).toBe(true);
+  });
+
+  it('leaves the focus alone after a tap or a click, so a phone keeps its keyboard down', () => {
+    expect(focusAfterJump({ detail: 1 })).toBe(false);
+    expect(focusAfterJump({ detail: 2 })).toBe(false);
   });
 });

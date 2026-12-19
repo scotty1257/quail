@@ -222,3 +222,23 @@ describe('the floating composer', () => {
     expect(core).toMatch(new RegExp(`\\.${sticky}[^{]*\\{position:sticky\\}`));
   });
 });
+
+describe('the jump to the latest line', () => {
+  /** The jump's own markup: its wrapper, up to the end of its pill. */
+  const jump = (out: string) =>
+    /<div class="[^"]*\bjump-latest\b[^"]*">.*?<\/button><\/div><\/div>/.exec(out)?.[0] ?? '';
+
+  it('is a pill named "Jump to latest", which Astryx keeps out of reach while the reader is at the end', () => {
+    const out = jump(page(asked({ mode: 'code' })));
+    expect(out).toContain('aria-label="Jump to latest"');
+    expect(out).toContain('>Jump to latest<');
+    // A page starts at the end, following: the pill is inert, so neither a press nor Tab reaches it.
+    expect(out).toMatch(/<div inert="" class="astryx-chat-layout-scroll-button/);
+  });
+
+  it('comes before the dock in the page, so Tab reaches it on the way to the composer', () => {
+    const out = page(asked({ mode: 'code' }));
+    expect(out.indexOf('jump-latest')).toBeGreaterThan(-1);
+    expect(out.indexOf('jump-latest')).toBeLessThan(out.indexOf('<div class="dock"'));
+  });
+});

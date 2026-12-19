@@ -5216,6 +5216,31 @@ button.row-title:disabled {
   box-shadow: var(--quail-composer-shadow);
 }
 
+/*
+ * Jump to latest: a pill centred above the composer and anything docked on it, shown while the reader is up in the
+ * transcript (follow.behind). Astryx puts its wrapper in the dock's flow, a 44px row that stood between the last
+ * line and the floating composer at the end; here it floats over the transcript from the top of the dock's sticky box
+ * instead, so the dock is only as tall as what it holds. The row is as wide as the column, so only the pill takes a
+ * press, and only while it shows (Astryx's own rule). The pill rises into place as Astryx fades it in; under Reduce
+ * Motion it does not move, and Astryx shows it at once.
+ */
+.jump-latest {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  pointer-events: none;
+}
+
+.jump-latest > .astryx-chat-layout-scroll-button[inert] {
+  transform: translateY(var(--spacing-2));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jump-latest > .astryx-chat-layout-scroll-button[inert] {
+    transform: none;
+  }
+}
+
 /* Without the blur, or for a reader who asked for less transparency, the box is the opaque surface. */
 @media (prefers-reduced-transparency: reduce) {
   .dock .astryx-chat-composer > :has(.composer-text) {

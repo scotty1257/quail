@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 
-import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { useComposerController } from '../composing';
@@ -14,7 +14,7 @@ import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor, suggest } from '../draft';
-import { type FollowHandle, followEnd } from '../follow';
+import { type FollowHandle, focusAfterJump, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
@@ -325,7 +325,16 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       </ChatCorner>
       <div className="conversation" ref={fadeUnderTopBar} inert={comparing !== undefined}>
         <ChatLayout
-          scrollButton={<ChatLayoutScrollButton isVisible={follow.behind} onClick={follow.jump} />}
+          scrollButton={
+            // A pill with its words, centred over the composer and anything docked on it (app.css floats it).
+            <ChatLayoutScrollButton
+              className="jump-latest"
+              label="Jump to latest"
+              isVisible={follow.behind}
+              onClick={follow.jump}
+              onClickCapture={keepKeyboardInDock}
+            />
+          }
           composer={
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
             <div className="dock" onKeyDown={revisions.onDockKeyDown}>
@@ -521,6 +530,15 @@ function fadeUnderTopBar(conversation: HTMLDivElement | null): (() => void) | un
   const scroller = conversation?.firstElementChild;
   if (!conversation || !(scroller instanceof HTMLElement)) return undefined;
   return watchScroll(conversation, scroller);
+}
+
+/**
+ * Jump to latest pressed from a key gives the message box the keyboard (focusAfterJump), since the pill goes inert at
+ * the end and would drop the focus to the page. It hears the press on the pill's row before the pill's own click.
+ */
+function keepKeyboardInDock(e: MouseEvent<HTMLDivElement>): void {
+  if (!focusAfterJump(e)) return;
+  e.currentTarget.closest('.conversation')?.querySelector<HTMLElement>('.dock .composer-text')?.focus();
 }
 
 /** Following the end of the transcript (follow.ts): whether the reader is behind it, the jump back, and the hookup. */

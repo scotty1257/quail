@@ -1534,6 +1534,25 @@ describe('the surfaces and the one column', () => {
       expect(declared('.composer-key kbd', 'background-color')).toBeUndefined();
     });
 
+    it('floats the jump to the latest line over the transcript, centred above the dock, not in its flow', () => {
+      // Astryx's wrapper is a 44px row in the dock's flow, which left a band between the last line and the composer
+      // at the end. Out of the flow, the dock is only as tall as what it holds; the dock's sticky box places it.
+      expect(declared('.jump-latest', 'position')).toBe('absolute');
+      expect(declared('.jump-latest', 'bottom')).toBe('100%');
+      expect(declared('.jump-latest', 'inset-inline')).toBe('0');
+      // The row is as wide as the column: only the pill takes a press, and only while it shows (Astryx's own rule).
+      expect(declared('.jump-latest', 'pointer-events')).toBe('none');
+    });
+
+    it('raises the pill into place as it fades in, and only fades it under Reduce Motion', () => {
+      const hidden = '.jump-latest > .astryx-chat-layout-scroll-button[inert]';
+      expect(declaredAtTop(hidden, 'transform')).toBe('translateY(var(--spacing-2))');
+      const reduced = rulesOf(CSS).filter(
+        (r) => r.at.join(' ') === '@media (prefers-reduced-motion: reduce)' && r.selectors.includes(hidden),
+      );
+      expect(reduced.flatMap((r) => decls(r.body))).toContainEqual(['transform', 'none']);
+    });
+
     it('falls back to the opaque surface under Reduce Transparency and where backdrop-filter is unsupported', () => {
       const fallbacks = ['@media (prefers-reduced-transparency: reduce)', '@supports not (backdrop-filter: blur(1px))'];
       for (const at of fallbacks) {
