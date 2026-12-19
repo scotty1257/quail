@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,6 +146,39 @@ describe('the project map in the first message', () => {
     await go(s, 'five');
     expect(lastSent()).toContain('Files changed this session: none, the file list sent before is current again');
     await go(s, 'six');
+    expect(lastSent()).not.toContain('Files changed this session');
+  });
+
+  /** Puts a `git` first on PATH that fails `ls-files` (as a timed-out listing does) and runs the real one otherwise. */
+  function failingListing() {
+    const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+    const bin = mkdtempSync(join(tmpdir(), 'quail-pmap-bin-'));
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = ls-files ] && exit 128\nexec ${real} "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  }
+
+  it('sends no changes while the files cannot be listed, and measures from the list sent once they can', async () => {
+    const s = await session({ 'a.js': 'x\n', 'b.js': 'y\n' });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
+    await go(s, 'one');
+    expect(lastSent()).toMatch(/## Files\na\.js\nb\.js/);
+    failingListing();
+    writeFileSync(join(s.cwd, 'new.js'), 'n\n');
+    await go(s, 'two');
+    expect(lastSent()).not.toContain('Files changed this session');
+    vi.unstubAllEnvs();
+    await go(s, 'three');
+    expect(lastSent()).toContain('Files changed this session:\n+ new.js\n</project_files>');
+  });
+
+  it('says the list could not be read when the first listing fails, and sends no changes after it', async () => {
+    const s = await session({ 'a.js': 'x\n' });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
+    failingListing();
+    await go(s, 'one');
+    expect(lastSent()).toContain('## Files\n(the file list could not be read: use list_dir and grep)');
+    vi.unstubAllEnvs();
+    await go(s, 'two');
     expect(lastSent()).not.toContain('Files changed this session');
   });
 

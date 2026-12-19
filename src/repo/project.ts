@@ -8,6 +8,11 @@ import { readdirSync } from 'node:fs';
 const SH_MAX_BUFFER = 256 * 1024 * 1024;
 
 export function sh(cwd: string, cmd: string, args: string[], trim = true): string {
+  return run(cwd, cmd, args, trim) ?? '';
+}
+
+/** A command's output, or undefined when it failed, timed out (3 s) or could not start. */
+function run(cwd: string, cmd: string, args: string[], trim: boolean): string | undefined {
   try {
     const out = execFileSync(cmd, args, {
       cwd,
@@ -18,7 +23,7 @@ export function sh(cwd: string, cmd: string, args: string[], trim = true): strin
     });
     return trim ? out.trim() : out;
   } catch {
-    return '';
+    return undefined;
   }
 }
 
@@ -33,18 +38,24 @@ export function insideGitWorkTree(cwd: string): boolean {
  * which is no file at all (#252).
  */
 export function projectFiles(cwd: string): string[] {
-  let files = sh(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false)
-    .split('\0')
-    .filter(Boolean);
-  // Inside a repository an empty or failed listing stays empty: the walk below can't tell ignored files from the rest.
-  if (!files.length && !insideGitWorkTree(cwd)) {
-    try {
-      files = readdirSync(cwd, { recursive: true, encoding: 'utf8' })
-        .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
-        .slice(0, 2000);
-    } catch {
-      return [];
-    }
+  return listProjectFiles(cwd) ?? [];
+}
+
+/**
+ * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
+ * failed or timed out inside a repository, or the walk of a folder outside one failed. A caller comparing two lists
+ * (code mode's "Files changed this session") must not read a failed listing as every file deleted.
+ */
+export function listProjectFiles(cwd: string): string[] | undefined {
+  const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
+  if (listed !== undefined) return listed.split('\0').filter(Boolean);
+  // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
+  if (insideGitWorkTree(cwd)) return undefined;
+  try {
+    return readdirSync(cwd, { recursive: true, encoding: 'utf8' })
+      .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
+      .slice(0, 2000);
+  } catch {
+    return undefined;
   }
-  return files;
 }

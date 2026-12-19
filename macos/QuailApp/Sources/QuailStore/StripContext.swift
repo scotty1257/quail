@@ -21,6 +21,8 @@ func stripContext(_ content: String) -> String {
 
 private let leadingBlockPatterns = [
     #"^<conversation_summary>[\s\S]*?</conversation_summary>\n\n"#,
+    // Code mode's project files and map, or the files changed since (LEADING_PROJECT_FILES in src/interaction/strip.ts).
+    #"^<project_files>\n[\s\S]*?\n</project_files>\n\n"#,
     #"^<context>[\s\S]*?</context>\n\n"#,
     #"^<web_results[\s\S]*?</web_results>\n[^\n]*\n\n"#,
     #"^<git_status>[\s\S]*?</git_status>\n\n"#,

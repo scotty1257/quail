@@ -19,7 +19,7 @@ import { isHosted } from '../llm/providers';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
-import { projectFiles, sh } from '../repo/project';
+import { listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
@@ -506,8 +506,8 @@ export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): 
     .join('\n\n');
 }
 
-/** The project's files (or `files`) as the model may see them: without those a deny rule covers (deniedInPrompt). */
-function visibleFiles(s: Session, files = projectFiles(s.cwd)): string[] {
+/** `files` as the model may see them: without those a deny rule covers (deniedInPrompt). */
+function visibleFiles(s: Session, files: string[]): string[] {
   const denied = deniedInPrompt(s.settings.rules, s.cwd);
   return denied ? files.filter((f) => !denied(f)) : files;
 }
@@ -515,16 +515,18 @@ function visibleFiles(s: Session, files = projectFiles(s.cwd)): string[] {
 /**
  * Code mode's <project_files> block: the Environment, the trusted project instructions, the file list and the repo
  * map, as the system prompt carried them before they moved out of it. `files` is the list it was built from, which
- * later "Files changed this session" lines are measured against. The map is the tree-sitter one once the index has
+ * later "Files changed this session" lines are measured against, or undefined when the files could not be listed
+ * (listProjectFiles): the block then says so, and no changes are measured until a block with a list goes out. The map is the tree-sitter one once the index has
  * settled, else the regex fallback (repoMapText). Several thousand tokens: it is sent once per conversation, and again
  * only when compaction or a cut took the message that carried it.
  */
-export function projectFilesBlock(s: Session): { text: string; files: string[] } {
+export function projectFilesBlock(s: Session): { text: string; files: string[] | undefined } {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
   const denied = deniedInPrompt(s.settings.rules, cwd);
-  const files = visibleFiles(s);
-  const map = repoMapText(cwd, files, denied);
+  const listed = listProjectFiles(cwd);
+  const files = listed && visibleFiles(s, listed);
+  const map = repoMapText(cwd, files ?? [], denied);
   // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
   const instructions = trustedInstructions(cwd)
     .filter((f) => !denied?.(f.path))
@@ -547,7 +549,9 @@ export function projectFilesBlock(s: Session): { text: string; files: string[] }
         : []),
     ].join('\n'),
     instructions && `## Project instructions\n${instructions}`,
-    `## Files\n${repoMap([...files]) || '(empty directory)'}`,
+    files
+      ? `## Files\n${repoMap([...files]) || '(empty directory)'}`
+      : '## Files\n(the file list could not be read: use list_dir and grep)',
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
   ];
   return { text: `<project_files>\n${sections.filter(Boolean).join('\n\n')}\n</project_files>`, files };
@@ -722,7 +726,7 @@ export function createSession(o: {
       : prompt;
   // The <project_files> block this session last sent, and the files it listed. The conversation's projectFiles memo
   // says whether a message still carries it.
-  let shownProject: { block: string; files: ReadonlySet<string> } | undefined;
+  let shownProject: { block: string; files?: ReadonlySet<string> } | undefined;
 
   /**
    * Code mode's project block for this turn: the whole block when no message in the conversation carries it (the
@@ -735,14 +739,17 @@ export function createSession(o: {
     const told = s.conversation.view.told;
     if (!shownProject || told.projectFiles?.text !== shownProject.block) {
       const built = projectFilesBlock(s);
-      shownProject = { block: built.text, files: new Set(built.files) };
+      shownProject = { block: built.text, files: built.files && new Set(built.files) };
       // Told once the message carrying it is in the conversation (a hook may still block it).
       s.turnTells.projectFiles = built.text;
       s.turnTells.projectChanges = ''; // the list just sent is current
       return built.text;
     }
+    // A listing that failed (git timed out) says nothing about what changed: read as such, every file was deleted.
+    const listed = listProjectFiles(s.cwd);
+    if (!shownProject.files || !listed) return;
     // Measured against the list as the rules show it now, so a file a newly added deny rule hides is not "deleted".
-    const changes = filesChanged(new Set(visibleFiles(s, [...shownProject.files])), visibleFiles(s));
+    const changes = filesChanged(new Set(visibleFiles(s, [...shownProject.files])), visibleFiles(s, listed));
     if (changes === (told.projectChanges?.text ?? '')) return;
     s.turnTells.projectChanges = changes;
     const list = changes ? `\n${changes}` : ' none, the file list sent before is current again';

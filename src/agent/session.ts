@@ -392,9 +392,8 @@ export class Session {
   }
 
   /**
-   * What /context measures. Before the first turn the prefix is only estimated, not frozen: freezing it here
-   * would fix the system prompt before code mode's beforeTurn has waited for the tree-sitter repo map, so every
-   * request would carry the regex fallback (and a cache prefix built from it). See docs/performance.md.
+   * What /context measures. Before the first turn the prefix is only estimated, not frozen, so looking has no effect
+   * on what the first turn sends (code mode's project files and map ride in that turn's message, not the prefix).
    */
   contextSnapshot() {
     const prefix = this.prefix ?? this.buildPrefix().prefix;
@@ -1127,8 +1126,7 @@ export class Session {
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
-    // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
-    // code mode's beforeTurn waits for.
+    // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
 
     try {

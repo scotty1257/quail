@@ -153,6 +153,18 @@ struct ReducerRuleTests {
     }
 }
 
+struct StripContextTests {
+    // Code mode sends the project's files and map at the start of a conversation's first message, and later the files
+    // changed since: replayed, the owner's message must show only what they typed, as the terminal does.
+    @Test func theProjectFilesBlockIsNotShownAsTheOwnersWords() {
+        let first = "<project_files>\n## Environment\n- Working directory: /p\n\n## Files\na.js\n</project_files>\n\n"
+            + "<git_status>\nbranch: main\nworking tree clean\n</git_status>\n\nfix the bug"
+        #expect(stripContext(first) == "fix the bug")
+        let later = "<project_files>\nFiles changed this session:\n+ src/new.js\n</project_files>\n\nand the test"
+        #expect(stripContext(later) == "and the test")
+    }
+}
+
 /// The protocol's own accessors are internal, so the tests read the public cases directly.
 private extension JSONValue {
     var asObject: [String: JSONValue]? {
