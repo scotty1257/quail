@@ -629,6 +629,28 @@ describe('the files a turn changed (code and work)', () => {
     expect(groups(quiet)[0].changes?.scope).toBe('session');
   });
 
+  it('look through the blocks once for every turn together, not once for each turn', () => {
+    // A long conversation: each turn's message and one edit. The block's kind is read through a counter.
+    const turns = 300;
+    let reads = 0;
+    const counted = (block: Block): Block => {
+      const { kind, ...rest } = block;
+      const get = () => {
+        reads++;
+        return kind;
+      };
+      return Object.defineProperty(rest, 'kind', { get, enumerable: true }) as Block;
+    };
+    const blocks = Array.from({ length: turns }, (_, n) => [
+      counted({ ...user, id: `u${n}`, turnId: `t${n}` } as Block),
+      counted(edit(`e${n}`, `src/f${n}.ts`, '+1 -0', `t${n}`)),
+    ]).flat();
+    const list = rows(blocks);
+    expect(groups(list).filter((g) => g.changes)).toHaveLength(turns);
+    // Every other step reads a block's kind a few times; a pass over every block for each turn reads it 600 times.
+    expect(reads / blocks.length).toBeLessThan(50);
+  });
+
   it('count the files of a run folded into one line too', () => {
     const list = rows([
       user,

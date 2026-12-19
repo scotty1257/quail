@@ -1841,6 +1841,8 @@ describe("a turn's timeline", () => {
     expect(themeValue('quail-kind-read')).toBe('var(--color-text-success)');
     expect(themeValue('quail-kind-search')).toBe(`light-dark(${RISK.light.safe}, ${RISK.dark.safe})`);
     expect(themeValue('quail-kind-run')).toBe('var(--color-text-primary)');
+    // The plum-pink of the author's design, which nothing else in the theme is: the distances below were measured on it.
+    expect(themeValue('quail-kind-edit')).toBe('light-dark(#8a3f6e, #dba3c6)');
     expect(themeValue('quail-kind-other')).toBe('var(--color-text-secondary)');
     // A step's row picks its kind's colour by its data-tool-kind (stepKind), and any other kind is neutral.
     expect(declaredAtTop('.tool', '--quail-step-ink')).toBe('var(--quail-kind-other)');
@@ -1941,6 +1943,18 @@ describe("a turn's timeline", () => {
       expect(contrast(colour, fill), part).toBeGreaterThanOrEqual(4.5);
     }
     expect(contrast(paint('var(--color-text-primary)', theme, fill), fill)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("draws the line and a hovered chip's edge in one token of the theme's, a border nearer the grey", () => {
+    expect(themeValue('quail-line')).toBe('color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%)');
+    expect(declaredAtTop('.tools', '--quail-line')).toBeUndefined();
+    expect(declaredAtTop('.tool-change:hover', 'border-color')).toBe('var(--quail-line)');
+  });
+
+  it("indents the chips under the steps' words on the side the text starts, so a right-to-left page mirrors them", () => {
+    expect(declaredAtTop('.tool-changes', 'margin')).toBeUndefined();
+    expect(declaredAtTop('.tool-changes', 'margin-inline-start')).toBe('var(--spacing-6)');
+    expect(declaredAtTop('.tool-changes', 'margin-block')).toBe('var(--spacing-1)');
   });
 
   it('wraps the chips in a narrow window, rings the one in focus and makes each a target under a finger', () => {

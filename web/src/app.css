@@ -3528,9 +3528,8 @@ button.row-title:disabled {
  * it. Nothing after the last step has one, so the line ends at the last ring.
  */
 .tools {
-  /* Where the line runs, down the middle of the marks' column, and its colour: a border a little nearer the grey. */
+  /* Where the line runs, down the middle of the marks' column; its colour is the theme's --quail-line. */
   --quail-line-at: calc((var(--spacing-4) - var(--spacing-0-5)) / 2);
-  --quail-line: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
 }
 
 .tools > .tool > .tool-row > .mark-slot,
@@ -3599,7 +3598,8 @@ button.row-title:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-1-5);
-  margin: var(--spacing-1) 0 var(--spacing-1) var(--spacing-6);
+  margin-block: var(--spacing-1);
+  margin-inline-start: var(--spacing-6);
   padding: 0;
   list-style: none;
 }
@@ -3624,7 +3624,7 @@ button.row-title:disabled {
 }
 
 .tool-change:hover {
-  border-color: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
+  border-color: var(--quail-line);
 }
 
 .tool-change:focus-visible {
@@ -6692,6 +6692,11 @@ button.talk-speaking:focus-visible {
 
 .diff-error {
   color: var(--color-text-error);
+}
+
+/* The answer to a change chip whose file isn't there: in the body's ink, so it reads apart from the heading under it. */
+.diff-missing {
+  color: var(--color-text-primary);
 }
 
 .diff-file {

@@ -283,6 +283,8 @@
   --quail-kind-run: var(--color-text-primary);
   --quail-kind-edit: light-dark(#8a3f6e, #dba3c6);
   --quail-kind-other: var(--color-text-secondary);
+  /* The timeline's line between the rings, and a change chip's edge under the pointer: a border nearer the grey. */
+  --quail-line: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 45%);
 
   /*
    * The type: SF Pro for the interface and the messages, JetBrains Mono for code, and Literata, a serif with an

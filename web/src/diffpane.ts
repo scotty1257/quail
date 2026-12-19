@@ -68,11 +68,46 @@ export function diffFocusShown(sessionId: string, seq: number): void {
 }
 
 /**
- * Which of a patch's paths is the file asked for: the same path, or the one either ends with after a slash. A tool
- * names a file from the conversation's folder (or in full, outside it), and git from the top of its repository.
+ * Which of a patch's paths is the file asked for: the same path, else the one that shares the most whole parts of its
+ * end with it, where one ends with the other after a slash. Checkpoints name a file from the conversation's folder and
+ * git from the top of its repository, which can be above it; the engine names it from the folder it was started in,
+ * which can be above it too. A path still in full or from the home folder (see inFolder) is outside the project, and
+ * matches nothing: its name alone would find a project file of the same name.
  */
 export function matchDiffPath(paths: readonly string[], wanted: string): string | undefined {
-  return paths.find((p) => p === wanted) ?? paths.find((p) => p.endsWith(`/${wanted}`) || wanted.endsWith(`/${p}`));
+  if (paths.includes(wanted)) return wanted;
+  if (wanted.startsWith('/') || wanted.startsWith('~/')) return undefined;
+  let best: string | undefined;
+  let shared = 0;
+  for (const p of paths) {
+    const parts = sharedEnd(p, wanted);
+    if (parts > shared) [best, shared] = [p, parts];
+  }
+  return best;
+}
+
+/** How many parts the shorter path has, when the longer one ends with all of it after a slash; else 0. */
+function sharedEnd(a: string, b: string): number {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return long.endsWith(`/${short}`) ? short.split('/').length : 0;
+}
+
+/**
+ * A changed file's path from the conversation's `folder`, when the engine named it in full or from the home folder
+ * (src/tools/sensitive.ts's displayPath does for a file outside the folder the engine started in); else the path as it
+ * is. The page doesn't know the home folder, so `~/app/a.ts` is taken as in `/home/me/app` when the folder ends in the
+ * parts after the `~`, the most of them that do.
+ */
+export function inFolder(path: string, folder: string | undefined): string {
+  if (!folder) return path;
+  const root = folder.replace(/\/+$/, '');
+  if (path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+  if (!path.startsWith('~/')) return path;
+  const parts = path.slice(2).split('/');
+  for (let at = parts.length - 1; at > 0; at--) {
+    if (root.endsWith(`/${parts.slice(0, at).join('/')}`)) return parts.slice(at).join('/');
+  }
+  return path;
 }
 
 /** Calls `fn` when any conversation's changes are shown or hidden; returns the way to stop. */

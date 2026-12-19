@@ -61,6 +61,21 @@ describe('the files a turn changed', () => {
       ['src/parser.ts', 'parser.ts', { added: 12, removed: 3 }],
       ['test/parser.test.ts', 'parser.test.ts', { added: 30, removed: 0 }],
     ]);
+    // The test file is new this turn; the parser was there before it.
+    expect(files.map((f) => f.created)).toEqual([undefined, true]);
+  });
+
+  it('marks a file created only when the write that created it was its first change of the turn', () => {
+    const [rewritten] = turnChanges([
+      call('edit_file', 'src/a.ts', '+1 -1'),
+      call('write_file', 'src/a.ts', 'created, 3 lines'),
+    ]);
+    expect(rewritten.created).toBeUndefined();
+    const [made] = turnChanges([
+      call('write_file', 'src/a.ts', 'created, 3 lines · check failed', { state: 'warning' }),
+      call('edit_file', 'src/a.ts', '+1 -1'),
+    ]);
+    expect(made).toMatchObject({ created: true, counts: { added: 4, removed: 1 } });
   });
 
   it('leaves out a call that changed nothing: one that failed, was declined or is still running', () => {
@@ -72,6 +87,16 @@ describe('the files a turn changed', () => {
       call('edit_file', 'src/d.ts', '+1 -1', { state: 'warning' }),
     ]);
     expect(files.map((f) => f.path)).toEqual(['src/d.ts']);
+  });
+
+  it('leaves out an edit sent again that was already in the file, which a local model does', () => {
+    // src/tools/edit.ts answers it "already applied" and changes nothing.
+    expect(turnChanges([call('edit_file', 'src/a.ts', 'already applied')])).toEqual([]);
+    const [file] = turnChanges([
+      call('edit_file', 'src/a.ts', '+4 -1'),
+      call('edit_file', 'src/a.ts', 'already applied'),
+    ]);
+    expect(file.counts).toEqual({ added: 4, removed: 1 });
   });
 
   it('names a file by as much of its path as tells it from another changed file of the same name', () => {

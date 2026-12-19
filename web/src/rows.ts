@@ -150,7 +150,8 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
 
 /**
  * A piece of a run of tool calls: one call, or (code and work) a run folded into one line (foldRun), whose words and
- * time are its calls' and which opens to its steps, the asides among them included. Each carries the maps of its
+ * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
+ * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the maps of its
  * calls, and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
@@ -158,6 +159,7 @@ export type ToolPiece =
   | {
       kind: 'run';
       id: string;
+      stepKind: StepKind;
       words: string;
       time: string;
       steps: RunStepRow[];
@@ -341,13 +343,25 @@ function withChanges(rows: TranscriptRow[], blocks: readonly Block[]): Transcrip
   rows.forEach((row, i) => {
     if (row.kind === 'tools') last.set(row.turnId, i);
   });
+  const calls = callsByTurn(blocks);
   return rows.map((row, i) => {
     if (row.kind !== 'tools' || last.get(row.turnId) !== i) return row;
-    const calls = blocks.filter((b): b is ToolBlock => b.kind === 'tool' && b.turnId === row.turnId);
-    const files = turnChanges(calls);
+    const files = turnChanges(calls.get(row.turnId) ?? []);
     if (files.length === 0) return row;
     return { ...row, changes: { files, scope: row.turnId === newest ? 'turn' : 'session' } };
   });
+}
+
+/** Each turn's tool calls, in order, from one pass over the blocks: this runs on every render of a long transcript. */
+function callsByTurn(blocks: readonly Block[]): Map<string, ToolBlock[]> {
+  const byTurn = new Map<string, ToolBlock[]>();
+  for (const b of blocks) {
+    if (b.kind !== 'tool' || b.turnId === undefined) continue;
+    const list = byTurn.get(b.turnId);
+    if (list) list.push(b);
+    else byTurn.set(b.turnId, [b]);
+  }
+  return byTurn;
 }
 
 /**
@@ -583,6 +597,7 @@ function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[], images: Turn
   return {
     kind: 'run',
     id: `run-${calls[0].id}`,
+    stepKind: oneKind(calls.map((c) => stepKind(c.name))),
     words: deedsSentence(calls),
     time: runTime(calls),
     steps: steps.map(
@@ -595,6 +610,9 @@ function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[], images: Turn
     images,
   };
 }
+
+/** The kind all of `kinds` are, or `other` when they differ. */
+const oneKind = (kinds: StepKind[]): StepKind => (kinds.every((k) => k === kinds[0]) ? kinds[0] : 'other');
 
 /** The time of a run of calls together, from those whose time is known; '' when none is. */
 function runTime(calls: ToolBlock[]): string {

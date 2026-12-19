@@ -2,7 +2,15 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { type DiffScope, diffFocus, diffOpen, matchDiffPath, setDiffOpen, showDiffFile } from '../web/src/diffpane';
+import {
+  type DiffScope,
+  diffFocus,
+  diffOpen,
+  inFolder,
+  matchDiffPath,
+  setDiffOpen,
+  showDiffFile,
+} from '../web/src/diffpane';
 import type { DiffReply } from '../web/src/views/Diff';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -60,13 +68,21 @@ const edit = (id: string, turnId: string, label: string): Block => ({
 });
 const said = (id: string, turnId: string, text: string): Block => ({ id, kind: 'user', turnId, text }) as Block;
 
-/** An engine that answers session.diff when the test says, recording the scope of each ask. */
+/** An engine that answers session.diff when the test says, or fails it, recording the scope of each ask. */
 function fakeEngine() {
-  const asked: { scope: DiffScope; answer: (reply: DiffReply) => Promise<void> }[] = [];
+  const asked: {
+    scope: DiffScope;
+    answer: (reply: DiffReply) => Promise<void>;
+    fail: (error: Error) => Promise<void>;
+  }[] = [];
   const connection = {
     request: (_method: string, params: { scope: DiffScope }) =>
-      new Promise((resolve) => {
-        asked.push({ scope: params.scope, answer: (reply) => act(async () => resolve(reply)) });
+      new Promise((resolve, reject) => {
+        asked.push({
+          scope: params.scope,
+          answer: (reply) => act(async () => resolve(reply)),
+          fail: (error) => act(async () => reject(error)),
+        });
       }),
   };
   return { asked, connection };
@@ -94,6 +110,21 @@ describe('a change chip', () => {
     expect(diffFocus('s1')).toMatchObject({ path: 'src/lexer.ts', scope: 'turn' });
     await click(chips[0]);
     expect(diffFocus('s1')).toMatchObject({ path: 'src/parser.ts', scope: 'session' });
+  });
+
+  it("asks for a file the engine named in full by its path from the conversation's folder", async () => {
+    const blocks = [said('u1', 't1', 'Fix it'), edit('e1', 't1', '/home/me/app/src/parser.ts')];
+    const page = await mount(
+      createElement(Transcript, {
+        blocks,
+        onAnswer: async () => true,
+        mode: 'code',
+        session: 's1',
+        folder: '/home/me/app',
+      }),
+    );
+    await click(page.querySelectorAll('button.tool-change')[0]);
+    expect(diffFocus('s1')).toMatchObject({ path: 'src/parser.ts' });
   });
 });
 
@@ -142,6 +173,94 @@ describe('the Changes pane asked for a file', () => {
     expect(focused()).toBe(node.querySelector('[data-diff-path="src/lexer.ts"]')?.querySelector('summary'));
   });
 
+  /** The file's heading in the pane, which the focus goes to. */
+  const heading = (node: FakeNode, path: string) =>
+    node.querySelector(`[data-diff-path="${path}"]`)?.querySelector('summary');
+  /** A text box outside the pane, where the owner went on typing. */
+  const elsewhere = () => {
+    const box = win.document.createElement('textarea');
+    win.document.body.appendChild(box);
+    return box;
+  };
+
+  it('drops the ask when the reading fails, so a later reading does not take the focus', async () => {
+    showDiffFile('s1', 'src/lexer.ts', 'turn');
+    const engine = fakeEngine();
+    const node = await pane(engine.connection);
+    await engine.asked[0].fail(new Error('The checkpoints could not be read'));
+    expect(diffFocus('s1')).toBeUndefined();
+    // The next reading, Refresh's or a turn's end's, may come long after: the owner is elsewhere by then.
+    const refresh = node.querySelector('[aria-label="Refresh the changes"]');
+    if (!refresh) throw new Error('no Refresh button');
+    await click(refresh);
+    await engine.asked[1].answer({ heading: 'Changes since the start of “x”', patch: patch('src/lexer.ts') });
+    expect(focused()).not.toBe(heading(node, 'src/lexer.ts'));
+  });
+
+  it('scrolls to the file but leaves the focus alone when it moved out of the pane before the reply came', async () => {
+    showDiffFile('s1', 'src/lexer.ts', 'turn');
+    const engine = fakeEngine();
+    const node = await pane(engine.connection);
+    const box = elsewhere();
+    box.focus();
+    await engine.asked[0].answer({ heading: 'Changes since the start of “x”', patch: patch('src/lexer.ts') });
+    const file = node.querySelector('[data-diff-path="src/lexer.ts"]');
+    expect(file?.scrolledIntoView).toBe(1);
+    expect(focused()).toBe(box);
+    expect(diffFocus('s1')).toBeUndefined();
+    box.parentNode?.removeChild(box);
+  });
+
+  it('takes the focus when it is still on the chip that asked, or in the pane', async () => {
+    const blocks = [said('u1', 't1', 'Fix it'), edit('e1', 't1', 'src/lexer.ts')];
+    const page = await mount(
+      createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'code', session: 's1' }),
+    );
+    const chip = page.querySelectorAll('button.tool-change')[0];
+    chip.focus();
+    await click(chip);
+    const engine = fakeEngine();
+    const node = await pane(engine.connection);
+    const both = { heading: 'Changes since the start of “x”', patch: patch('src/lexer.ts', 'src/b.ts') };
+    await engine.asked[0].answer(both);
+    expect(focused()).toBe(heading(node, 'src/lexer.ts'));
+    // Asked for another file while the focus is in the pane (on the first file's heading), it moves the focus too.
+    await act(async () => showDiffFile('s1', 'src/b.ts', 'turn'));
+    await engine.asked[1].answer(both);
+    expect(focused()).toBe(heading(node, 'src/b.ts'));
+  });
+
+  it('drops the ask when the owner switches the scope back before the reply comes', async () => {
+    const engine = fakeEngine();
+    const node = await pane(engine.connection);
+    await engine.asked[0].answer({ heading: 'Changes this session', patch: patch('src/lexer.ts') });
+    await act(async () => showDiffFile('s1', 'src/lexer.ts', 'turn'));
+    expect(engine.asked.map((a) => a.scope)).toEqual(['session', 'turn']);
+    const session = node.querySelectorAll('[role="radio"]').find((b) => b.textContent === 'This session');
+    if (!session) throw new Error('no This session segment');
+    await click(session);
+    expect(diffFocus('s1')).toBeUndefined();
+    await engine.asked[2].answer({ heading: 'Changes this session', patch: patch('src/lexer.ts') });
+    expect(focused()).not.toBe(heading(node, 'src/lexer.ts'));
+  });
+
+  it("says in the pane when the file isn't in the changes it read, naming them", async () => {
+    showDiffFile('s1', 'src/parser.ts', 'turn');
+    const engine = fakeEngine();
+    const node = await pane(engine.connection);
+    await engine.asked[0].answer({ heading: 'Changes since the start of “x”', patch: patch('src/lexer.ts') });
+    expect(node.querySelector('.diff-missing')?.textContent).toBe("parser.ts isn't in the last turn's changes.");
+    expect(diffFocus('s1')).toBeUndefined();
+    // The note is about that reading: the next one, the same file still missing or not, says afresh.
+    await act(async () => showDiffFile('s1', 'src/parser.ts', 'session'));
+    await engine.asked[1].answer({ heading: 'Changes this session', patch: patch('src/parser.ts') });
+    expect(node.querySelector('.diff-missing')).toBeNull();
+    expect(focused()).toBe(heading(node, 'src/parser.ts'));
+    await act(async () => showDiffFile('s1', 'src/gone.ts', 'session'));
+    await engine.asked[2].answer({ heading: 'Changes this session', patch: patch('src/parser.ts') });
+    expect(node.querySelector('.diff-missing')?.textContent).toBe("gone.ts isn't in this session's changes.");
+  });
+
   it('forgets the ask when the pane is closed, so it does not jump to the file the next time it opens', () => {
     showDiffFile('s1', 'src/lexer.ts', 'turn');
     setDiffOpen('s1', false);
@@ -154,9 +273,38 @@ describe("finding a chip's file in the patch", () => {
     const paths = ['web/src/views/Diff.tsx', 'src/parser.ts', 'README.md'];
     expect(matchDiffPath(paths, 'src/parser.ts')).toBe('src/parser.ts');
     expect(matchDiffPath(paths, 'src/views/Diff.tsx')).toBe('web/src/views/Diff.tsx');
-    expect(matchDiffPath(paths, '/home/me/app/README.md')).toBe('README.md');
+    // A label longer than the patch's path: the engine named it from a folder above the project's.
+    expect(matchDiffPath(paths, 'work/app/src/parser.ts')).toBe('src/parser.ts');
     // A name that only shares the end of a word is no match.
     expect(matchDiffPath(paths, 'ME.md')).toBeUndefined();
     expect(matchDiffPath(paths, 'src/lexer.ts')).toBeUndefined();
+  });
+
+  it('prefers the path that shares the most of its end with the one asked for', () => {
+    expect(matchDiffPath(['index.ts', 'src/index.ts'], 'work/app/src/index.ts')).toBe('src/index.ts');
+    expect(matchDiffPath(['src/index.ts', 'index.ts'], 'work/app/src/index.ts')).toBe('src/index.ts');
+  });
+
+  it("takes no project file for a path outside the project, though it ends in the file's name", () => {
+    expect(matchDiffPath(['README.md', 'src/a.ts'], '/home/me/notes/README.md')).toBeUndefined();
+    expect(matchDiffPath(['README.md', 'src/a.ts'], '~/notes/src/a.ts')).toBeUndefined();
+  });
+});
+
+describe("a chip's file, named from the conversation's folder", () => {
+  it('is the path inside the folder for a file in it named in full', () => {
+    expect(inFolder('/home/me/app/README.md', '/home/me/app')).toBe('README.md');
+    expect(inFolder('/home/me/app/src/a.ts', '/home/me/app/')).toBe('src/a.ts');
+    // The engine names a file under the home folder from it, and the folder is in full.
+    expect(inFolder('~/app/src/a.ts', '/home/me/app')).toBe('src/a.ts');
+    expect(inFolder('~/work/app/src/a.ts', '/home/me/work/app')).toBe('src/a.ts');
+  });
+
+  it('stays as it is for a file outside the folder, one already named from it, or an unknown folder', () => {
+    expect(inFolder('/home/me/application/a.ts', '/home/me/app')).toBe('/home/me/application/a.ts');
+    expect(inFolder('~/notes/a.ts', '/home/me/app')).toBe('~/notes/a.ts');
+    expect(inFolder('/home/me/app', '/home/me/app')).toBe('/home/me/app');
+    expect(inFolder('src/a.ts', '/home/me/app')).toBe('src/a.ts');
+    expect(inFolder('/home/me/app/a.ts', undefined)).toBe('/home/me/app/a.ts');
   });
 });

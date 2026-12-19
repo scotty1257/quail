@@ -50,22 +50,31 @@ const SGR = /\x1b\[[0-9;]*m/g;
  * keep what a tool said (src/interaction/replay.ts).
  */
 export function editCounts(summary: string | undefined): LineCounts | undefined {
-  const plain = summary?.replace(SGR, '').split(' · ')[0].trim() ?? '';
+  const plain = editSaid(summary);
   const changed = /^\+(\d+) -(\d+)$/.exec(plain);
   if (changed) return { added: Number(changed[1]), removed: Number(changed[2]) };
-  const created = /^created, (\d+) lines?$/.exec(plain);
+  const created = CREATED.exec(plain);
   return created ? { added: Number(created[1]), removed: 0 } : undefined;
 }
 
+/** What an edit's summary says of the change itself: without the terminal's colours or a failed check's note. */
+const editSaid = (summary: string | undefined): string => summary?.replace(SGR, '').split(' · ')[0].trim() ?? '';
+
+/** write_file's summary for a file that wasn't there. */
+const CREATED = /^created, (\d+) lines?$/;
+
 /**
  * A file a turn changed. `name` is what its chip shows: the file's name, or as much of its path as tells it from
- * another changed file of the same name. `counts` are the lines its edits reported, summed, and undefined when any of
- * them reported none. `label` names the chip for a screen reader (changeLabel).
+ * another changed file of the same name. `counts` are the lines its edits reported, summed call by call, and undefined
+ * when any of them reported none. Summed, not net: a line one edit added and the next removed counts in both, where
+ * the Changes pane, comparing the files, counts neither. `created` is set when the turn's first change to it was the
+ * write that created it. `label` names the chip for a screen reader (changeLabel).
  */
 export interface FileChange {
   path: string;
   name: string;
   counts?: LineCounts;
+  created?: true;
   label: string;
 }
 
@@ -73,15 +82,18 @@ const EDITS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 
 /**
  * The files a turn's calls changed, in the order first changed, each once. Only quail's own file tools say which file
- * they changed and by how much; a call that failed, was declined or still runs changed nothing yet, and one that left
- * a failed check (a warning) made its change. What a command or a subagent changed is the Changes pane's to show.
+ * they changed and by how much; a call that failed, was declined or still runs changed nothing yet, nor did an edit
+ * sent again that was already in the file ("already applied", src/tools/edit.ts). One that left a failed check (a
+ * warning) made its change. What a command or a subagent changed is the Changes pane's to show.
  */
 export function turnChanges(calls: readonly ToolBlock[]): FileChange[] {
   // Each file's counts so far; undefined once one of its calls reported none.
   const files = new Map<string, LineCounts | undefined>();
+  const created = new Set<string>();
   for (const call of calls) {
-    if (!EDITS.has(call.name) || (call.state !== 'done' && call.state !== 'warning')) continue;
+    if (!changedAFile(call)) continue;
     const path = editedPath(call.label);
+    if (!files.has(path) && CREATED.test(editSaid(call.summary))) created.add(path);
     const before = files.has(path) ? files.get(path) : { added: 0, removed: 0 };
     const counts = editCounts(call.summary);
     files.set(path, before && counts ? sum(before, counts) : undefined);
@@ -90,9 +102,17 @@ export function turnChanges(calls: readonly ToolBlock[]): FileChange[] {
   return paths.map((path) => {
     const counts = files.get(path);
     const name = shortName(path, paths);
-    return { path, name, ...(counts ? { counts } : {}), label: changeLabel(name, counts) };
+    const made = created.has(path) ? { created: true as const } : {};
+    return { path, name, ...(counts ? { counts } : {}), ...made, label: changeLabel(name, counts) };
   });
 }
+
+/** Whether a call is a finished edit or write that changed its file. */
+const changedAFile = (call: ToolBlock): boolean =>
+  EDITS.has(call.name) && (call.state === 'done' || call.state === 'warning') && call.summary !== ALREADY_APPLIED;
+
+/** edit_file's summary for an edit already in the file, which it leaves as it was. */
+const ALREADY_APPLIED = 'already applied';
 
 const sum = (a: LineCounts, b: LineCounts): LineCounts => ({
   added: a.added + b.added,

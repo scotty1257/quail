@@ -14,6 +14,7 @@ import { declinedTurns, statsAnswers } from '../web/src/turnfoot';
 import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
 import { clickOffersCopy, dividerClass, markAfterClick, rowClass, Transcript } from '../web/src/views/Transcript';
+import { declaredAtTop } from './css';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -505,7 +506,7 @@ describe('a run of tool calls (code and work)', () => {
   const run = (over: Record<string, unknown> = {}) =>
     tool({ id: 'c1', callId: 'c1', name: 'run_command', label: 'npm test', summary: '12 passed', ms: 4200, ...over });
   /** The run's line, from its wrapper to the end of its trigger. */
-  const line = (html: string) => html.match(/<div class="tool" data-kind="tool-run">.*?<\/button>/)?.[0] ?? '';
+  const line = (html: string) => html.match(/<div class="tool" data-kind="tool-run"[^>]*>.*?<\/button>/)?.[0] ?? '';
 
   it('folds three or more into one line that says what they did, closed, opening to their rows', () => {
     const out = render([FIXTURES.user, grep, read, run(), FIXTURES.assistant]);
@@ -522,6 +523,29 @@ describe('a run of tool calls (code and work)', () => {
     expect(count(opened, 'data-kind="tool"')).toBe(3);
     expect(count(out, 'data-kind="tool"')).toBe(3);
     expect(badNesting(out)).toEqual([]);
+  });
+
+  it("lets the line's words shrink on a phone, though its chevron, not its words, is the trigger's last child", () => {
+    const trigger = line(render([FIXTURES.user, grep, read, run(), FIXTURES.assistant]));
+    // The trigger ends in the chevron's icon, after the span that holds the row's words.
+    expect(trigger).toMatch(
+      /<\/span><span aria-hidden="true" class="astryx-icon[^"]*"[^>]*><svg[^>]*>.*<\/svg><\/span><\/button>$/,
+    );
+    // So `> :last-child` held the chevron to its width and let the words run past the turn's edge.
+    expect(declaredAtTop('.tool .astryx-collapsible-trigger > :not(.astryx-icon)', 'min-width')).toBe('0');
+  });
+
+  it("gives the line's ring its calls' kind when all of them are one kind, and the neutral dot when they are mixed", () => {
+    const reads = ['a.ts', 'b.ts', 'c.ts'].map((label, n) =>
+      tool({ id: `r${n}`, callId: `r${n}`, name: 'read_file', label, summary: '3 lines' }),
+    );
+    const one = line(render([FIXTURES.user, ...reads, FIXTURES.assistant]));
+    expect(one).toContain('data-tool-kind="read"');
+    expect(one).toContain('<span class="tool-ring"><svg');
+    expect(one).toContain('iconoir-page');
+    const mixed = line(render([FIXTURES.user, grep, read, run(), FIXTURES.assistant]));
+    expect(mixed).toContain('data-tool-kind="other"');
+    expect(mixed).toContain('<span class="tool-ring"><span class="tool-dot"></span></span>');
   });
 
   it('keeps a failed call on its own row with its ✗, after the line, and one that left a failed check with its ▲', () => {
@@ -572,7 +596,9 @@ describe('tool rows, plan steps and thinking', () => {
     `<span class="mark-slot"><span class="tool-ring" aria-hidden="true">${inside}</span><span class="sr-only">${word}</span></span>`;
   /** What a row's ring holds. */
   const ringOf = (out: string) =>
-    out.match(/<span class="tool-ring" aria-hidden="true">(.*?)<\/span><span class="sr-only">/)?.[1];
+    out.match(
+      /<span class="tool-ring" aria-hidden="true">(.*?)<\/span>(?=<span class="sr-only">|<\/span><span class="tool-cell)/,
+    )?.[1];
 
   it('draws a short tool as a plain row: its ring on the chat edge, its words, an empty chevron slot at the end', () => {
     const out = render([FIXTURES.tool]);
@@ -607,9 +633,8 @@ describe('tool rows, plan steps and thinking', () => {
     const running = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
     expect(running).toContain('<div class="tool tool-running" data-kind="tool" data-tool="read_file"');
     expect(ringOf(running)).toMatch(/class="iconoir-page tool-icon"/);
-    expect(running).toMatch(
-      /<\/svg><\/span><span class="sr-only">Running<\/span><\/span><span class="tool-cell tool-verb">/,
-    );
+    // Its verb says it is under way ("Reading"): a state word before it said so twice ("Running Reading").
+    expect(running).toMatch(/<\/svg><\/span><\/span><span class="tool-cell tool-verb">Reading</);
     expect(running).not.toMatch(/flow-spinner|shimmer|astryx-spinner|role="progressbar"/);
   });
 
@@ -623,7 +648,11 @@ describe('tool rows, plan steps and thinking', () => {
     expect(waiting).toContain('<span class="sr-only">Waiting for your answer</span>');
     const answered = draw([FIXTURES.user, running, { ...asked, answer: 'yes' } as Block]);
     expect(answered).not.toContain('tool-waiting');
-    expect(answered).toContain('<span class="sr-only">Running</span>');
+    // A screen reader hears "Running npm install", not "Running Running npm install".
+    expect(answered).not.toContain('<span class="sr-only">Running</span>');
+    expect(answered).toContain(
+      '</span><span class="tool-cell tool-verb">Running<span class="sr-only"> (run_command)</span>',
+    );
   });
 
   it('marks a failed call and one that left a failed check by shape, as the terminal does: ✗ and ▲ in the ring', () => {
@@ -821,7 +850,7 @@ describe('the files a turn changed', () => {
     FIXTURES.user,
     edit('e1', 'src/parser.ts', '+12 -3'),
     tool({ id: 'r1', callId: 'r1', name: 'run_command', label: 'npm test', summary: '12 passed' }),
-    tool({ id: 'w1', callId: 'w1', name: 'write_file', label: 'test/parser.test.ts', summary: 'created, 1 lines' }),
+    tool({ id: 'w1', callId: 'w1', name: 'write_file', label: 'test/parser.test.ts', summary: 'created, 1 line' }),
     FIXTURES.assistant,
   ];
 
@@ -836,7 +865,11 @@ describe('the files a turn changed', () => {
       '<li><button type="button" class="tool-change" title="src/parser.ts" aria-label="parser.ts, 12 lines added, 3 removed, open in Changes">' +
         '<span class="tool-change-name">parser.ts</span><span class="tool-change-added">+12</span><span class="tool-change-removed">−3</span></button></li>',
     );
-    expect(out).toContain('aria-label="parser.test.ts, 1 line added, none removed, open in Changes"');
+    // A file the turn created has nothing removed to show: its chip has no "−0".
+    expect(out).toContain(
+      '<button type="button" class="tool-change" title="test/parser.test.ts" aria-label="parser.test.ts, 1 line added, none removed, open in Changes">' +
+        '<span class="tool-change-name">parser.test.ts</span><span class="tool-change-added">+1</span></button>',
+    );
     expect(count(out, 'class="tool-change"')).toBe(2);
     expect(badNesting(out)).toEqual([]);
   });

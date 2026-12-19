@@ -15,7 +15,7 @@ import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnImage, TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
-import { showDiffFile } from '../diffpane';
+import { inFolder, showDiffFile } from '../diffpane';
 import { type AppIcon, EditPencil, Page, Search, Terminal } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
@@ -427,18 +427,21 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
           {pieceImages(p.images, drawing)}
         </Fragment>
       ))}
-      {row.changes && <ChangeChips changes={row.changes} session={drawing.session} />}
+      {row.changes && <ChangeChips changes={row.changes} session={drawing.session} folder={drawing.folder} />}
     </li>
   );
 }
 
 /**
  * The files a turn changed, a chip each: its name, then the lines added and removed in the success and error colours.
- * Each is a button that opens the conversation's Changes pane at the file, named for a screen reader in words (see
- * changeLabel) and with the whole path as its tooltip. A file with no counts (a turn reopened from its save) has its
- * name alone.
+ * The counts are each call's summed (see FileChange), so a line added and then removed counts in both where the pane
+ * counts neither. A file the turn created, with nothing removed since, shows its added lines alone, not "−0". Each is
+ * a button that opens the conversation's Changes pane at the file (asked for by its path from the conversation's
+ * `folder`, inFolder), named for a screen reader in words (see changeLabel) and with the whole path as its tooltip. A
+ * file with no counts (a turn reopened from its save) has its name alone.
  */
-function ChangeChips({ changes, session }: { changes: TurnChanges; session: string }): ReactNode {
+function ChangeChips(props: { changes: TurnChanges; session: string; folder?: string }): ReactNode {
+  const { changes, session, folder } = props;
   return (
     <ul className="tool-changes" aria-label="Files changed">
       {changes.files.map((file) => (
@@ -448,13 +451,15 @@ function ChangeChips({ changes, session }: { changes: TurnChanges; session: stri
             className="tool-change"
             title={file.path}
             aria-label={file.label}
-            onClick={() => showDiffFile(session, file.path, changes.scope)}
+            onClick={() => showDiffFile(session, inFolder(file.path, folder), changes.scope)}
           >
             <span className="tool-change-name">{file.name}</span>
             {file.counts && (
               <>
                 <span className="tool-change-added">+{file.counts.added}</span>
-                <span className="tool-change-removed">−{file.counts.removed}</span>
+                {!(file.created && file.counts.removed === 0) && (
+                  <span className="tool-change-removed">−{file.counts.removed}</span>
+                )}
               </>
             )}
           </button>
@@ -896,14 +901,14 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
 
 /**
  * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
- * ran 1 command") on the rows' grid after a neutral ring on the timeline (its calls are of several kinds, and all
- * done), their time together, then the chevron at the far edge. It is a disclosure like a tool row, closed until the
+ * ran 1 command") on the rows' grid after its ring on the timeline, in its calls' kind when they are all one kind and
+ * neutral when they are mixed, their time together, then the chevron at the far edge. It is a disclosure like a tool row, closed until the
  * owner opens it, and opened it shows the calls' rows with the asides said between them, each drawn as an aside is
  * (its row of buttons left off, see foldPiece).
  */
 function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }>; drawing: Drawing }): ReactNode {
   return (
-    <div className="tool" data-kind="tool-run">
+    <div className="tool" data-kind="tool-run" data-tool-kind={piece.stepKind}>
       <Collapsible
         chevronPosition="end"
         defaultIsOpen={false}
@@ -911,7 +916,7 @@ function ToolRun({ piece, drawing }: { piece: Extract<ToolPiece, { kind: 'run' }
           <span className="tool-row">
             <span className="mark-slot" aria-hidden="true">
               <span className="tool-ring">
-                <KindIcon kind="other" />
+                <KindIcon kind={piece.stepKind} />
               </span>
             </span>
             <span className="tool-cell tool-run-words">{piece.words}</span>
@@ -962,23 +967,22 @@ function KindIcon({ kind }: { kind: StepKind }): ReactNode {
 }
 
 /** What a step's state is called for a screen reader, after its ring. */
-const STATE_WORD = { running: 'Running', done: 'Done' } as const;
-
 /**
  * A step's mark on the turn's timeline: a ring in its kind's colour holding its kind's icon, hollow once the step is
  * done and filled while it runs or waits (the stylesheet draws both by the row), or a trouble mark in the status
- * colour (TROUBLE_MARK). The ring is drawn for the eye; a screen reader hears the step's state in words.
+ * colour (TROUBLE_MARK). The ring is drawn for the eye; a screen reader hears the step's state in words, except while
+ * it runs, when its verb says so ("Running npm install", "Reading a.ts", toolRowVerb).
  */
 function StepMark({ call }: { call: ToolCallRow }): ReactNode {
   const { state } = call;
   const trouble = state === 'warning' || state === 'error' ? TROUBLE_MARK[state] : undefined;
-  const word = trouble?.word ?? (call.waiting ? 'Waiting for your answer' : STATE_WORD[state as 'running' | 'done']);
+  const word = trouble?.word ?? (call.waiting ? 'Waiting for your answer' : state === 'done' ? 'Done' : undefined);
   return (
     <span className="mark-slot">
       <span className="tool-ring" aria-hidden="true">
         {trouble ? trouble.glyph : <KindIcon kind={call.kind} />}
       </span>
-      <span className="sr-only">{word}</span>
+      {word && <span className="sr-only">{word}</span>}
     </span>
   );
 }

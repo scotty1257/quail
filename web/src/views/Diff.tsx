@@ -111,11 +111,11 @@ export function DiffPane({
   // A pane opened by a change chip starts on the chip's scope, so its first reading is the one the chip wants.
   const [scope, setScope] = useState<DiffScope>(() => asked?.scope ?? 'session');
   const { loaded, refresh } = useDiffReading({ connection, sessionId, scope, busy });
-  const body = useRef<HTMLDivElement>(null);
-  useAskedFile({ sessionId, asked, loaded, scope, setScope, refresh, body });
+  const pane = useRef<HTMLElement>(null);
+  const missing = useAskedFile({ sessionId, asked, loaded, scope, setScope, refresh, pane });
 
   return (
-    <section className="diff-pane" aria-label="Changes">
+    <section className="diff-pane" aria-label="Changes" ref={pane}>
       <div className="diff-bar">
         <span className="diff-where">
           <Icon icon={GitCompare} />
@@ -152,7 +152,12 @@ export function DiffPane({
           />
         </span>
       </div>
-      <div className="diff-body" aria-busy={loaded.reading} ref={body}>
+      <div className="diff-body" aria-busy={loaded.reading}>
+        {missing && (
+          <p className="diff-note diff-missing" role="status">
+            {missing}
+          </p>
+        )}
         {loaded.error ? (
           <p className="diff-note diff-error" role="alert">
             {sentence(loaded.error)} Press Refresh to try again.
@@ -167,11 +172,28 @@ export function DiffPane({
   );
 }
 
+/** An ask the pane is serving (see useAskedFile). */
+interface PendingAsk {
+  seq: number;
+  scope: DiffScope;
+  /** What the pane showed when the ask came, which may be from before the change: not the ask's reading. */
+  stale?: Loaded;
+  /** Whether the pane has been on the ask's scope since, so a switch away after that is the owner's. */
+  onScope: boolean;
+  /** The chip that asked, when it had the focus: the pane may take the focus from it. */
+  from?: Element;
+}
+
 /**
  * Shows the file a change chip asked for (see showDiffFile): on the chip's scope, from a reading made after the ask,
  * so a file a running turn has just changed is there. The pane switches scope, or reads again, then scrolls the file
- * into view, opens it and gives its heading the focus, and the ask is done. A file the reply does not hold (changed
- * back since) leaves the pane where it was.
+ * into view and opens it, and the ask is done. One reading serves it, whatever its end: a failed one, or the owner
+ * switching the scope away first, drops it too, since a later reading (Refresh, a turn's end) can come long after.
+ *
+ * The file's heading takes the focus, so the keyboard and a screen reader land there, only while the focus is still
+ * on the chip, on nothing, or in the pane: a slow reading (the engine waits for a turn's checkpoint) must not pull it
+ * from the composer, where the next Space would fold the file. A reply without the file (an untracked file git
+ * leaves out, a file outside the project, a cut patch) gives the line it returns, until the next reply.
  */
 function useAskedFile({
   sessionId,
@@ -180,7 +202,7 @@ function useAskedFile({
   scope,
   setScope,
   refresh,
-  body,
+  pane,
 }: {
   sessionId: string;
   asked: DiffFocus | undefined;
@@ -188,49 +210,94 @@ function useAskedFile({
   scope: DiffScope;
   setScope: (scope: DiffScope) => void;
   refresh: () => void;
-  body: RefObject<HTMLElement | null>;
-}): void {
-  // The ask being served, and what the pane showed when it came: that reply may be from before the change.
-  const pending = useRef<{ seq: number; stale?: Loaded } | undefined>(undefined);
+  pane: RefObject<HTMLElement | null>;
+}): string | undefined {
+  const pending = useRef<PendingAsk | undefined>(undefined);
   const taken = useRef(0);
+  const [missing, setMissing] = useState<{ note: string; reply: DiffReply }>();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new ask (its seq) starts this; loaded and scope are read as they stand then.
   useEffect(() => {
     if (!asked || asked.seq <= taken.current) return;
     taken.current = asked.seq;
-    if (asked.scope !== scope) {
-      pending.current = { seq: asked.seq };
-      setScope(asked.scope);
-    } else if (loaded.reading) {
-      pending.current = { seq: asked.seq };
-    } else {
-      pending.current = { seq: asked.seq, stale: loaded };
-      refresh();
-    }
+    const onScope = asked.scope === scope;
+    // A reading already under way on the scope started after the change it was asked about, or near enough.
+    const stale = onScope && loaded.reading ? undefined : loaded;
+    pending.current = { seq: asked.seq, scope: asked.scope, stale, onScope, from: askingChip() };
+    if (!onScope) setScope(asked.scope);
+    else if (stale) refresh();
   }, [asked?.seq]);
 
   useEffect(() => {
     const ask = pending.current;
-    if (!ask || !asked || asked.seq !== ask.seq) return;
-    if (loaded === ask.stale || loaded.reading || loaded.scope !== asked.scope) return;
-    pending.current = undefined;
-    revealFile(body.current, asked.path);
-    diffFocusShown(sessionId, asked.seq);
-  }, [loaded, asked, sessionId, body]);
+    if (!ask || asked?.seq !== ask.seq) return;
+    const done = () => {
+      pending.current = undefined;
+      diffFocusShown(sessionId, ask.seq);
+    };
+    if (scope !== ask.scope) {
+      if (ask.onScope) done();
+      return;
+    }
+    ask.onScope = true;
+    if (loaded === ask.stale || loaded.reading) return;
+    if (loaded.error) {
+      done();
+      return;
+    }
+    if (!loaded.reply || loaded.scope !== ask.scope) return;
+    const shown = revealFile(pane.current, asked.path, ask.from);
+    setMissing(shown ? undefined : { note: notInChanges(asked.path, ask.scope), reply: loaded.reply });
+    done();
+  }, [loaded, asked, scope, sessionId, pane]);
+
+  return missing && missing.reply === loaded.reply ? missing.note : undefined;
 }
 
-/** Scrolls the pane to a file, opens it and focuses its heading, so the keyboard and a screen reader land there too. */
-function revealFile(body: HTMLElement | null, path: string): void {
-  const files = Array.from(body?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? []);
+/** The change chip that has the focus as its ask is taken, if one does (a click focuses it, except in Safari). */
+function askingChip(): Element | undefined {
+  const at = document.activeElement;
+  return at?.closest('.tool-change') ? at : undefined;
+}
+
+/** Whether the pane may move the focus: it is still on the chip that asked, on nothing, or already in the pane. */
+function mayTakeFocus(pane: HTMLElement, from: Element | undefined): boolean {
+  const at = document.activeElement;
+  return !at || at === document.body || at === from || pane.contains(at);
+}
+
+/**
+ * Scrolls the pane to a file and opens it, and gives its heading the focus when mayTakeFocus; false when the reply
+ * holds no such file, and then the pane goes back to its top, where the line saying so is.
+ */
+function revealFile(pane: HTMLElement | null, path: string, from: Element | undefined): boolean {
+  if (!pane) return false;
+  const files = Array.from(pane.querySelectorAll<HTMLElement>('[data-diff-path]'));
   const found = matchDiffPath(
     files.map((f) => f.getAttribute('data-diff-path') ?? ''),
     path,
   );
   const file = files.find((f) => f.getAttribute('data-diff-path') === found);
-  if (!file) return;
+  if (!file) {
+    const body = pane.querySelector<HTMLElement>('.diff-body');
+    if (body) body.scrollTop = 0;
+    return false;
+  }
   file.setAttribute('open', '');
   file.scrollIntoView?.({ block: 'start' });
-  file.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+  if (mayTakeFocus(pane, from)) file.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+  return true;
+}
+
+const SCOPE_CHANGES: Record<DiffScope, string> = {
+  session: "this session's changes",
+  turn: "the last turn's changes",
+};
+
+/** The pane's line for a file the chip asked for that its reply doesn't hold, by the file's name and the scope's. */
+function notInChanges(path: string, scope: DiffScope): string {
+  const name = path.split('/').at(-1) || path;
+  return `${name} isn't in ${SCOPE_CHANGES[scope]}.`;
 }
 
 /** An error message ended as a sentence, so the advice after it reads apart from it. */
