@@ -16,6 +16,7 @@ import { defineTool, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
+import { summarizeTestOutput } from './testoutput';
 
 // ── stopping commands ───────────────────────────────────────────────────────
 
@@ -280,6 +281,9 @@ export const jobsTool = defineTool({
 const LEFTOVER_NOTE =
   'quail stopped a process this command left running in the background. To keep a server running, call run_command again with background=true';
 
+/** Ends a summarised test run's output; the session's line naming the saved file comes after the result. */
+const SUMMARISED_NOTE = '[test output summarised: the full output is in the saved file named below]';
+
 export const runCommandTool = defineTool({
   name: 'run_command',
   description:
@@ -371,24 +375,31 @@ export const runCommandTool = defineTool({
         const leftover = !run.stoppedFor && !!pgid && stopProcessGroup(pgid);
         const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
-        let body = out.trim() || '(no output)';
-        if (leftover) body += `\n[note: ${LEFTOVER_NOTE}]`;
+        const full = out.trim() || '(no output)';
+        // A long failing test run gives the model each failure's error and frame, not pages of stack traces; the
+        // session saves the whole output and names the file. Only the command's own output is summarised: the notes
+        // and hints below still read all of it and still reach the model.
+        const summary = summarizeTestOutput(out);
+        const body = summary ? `${summary}\n${SUMMARISED_NOTE}` : full;
+        let notes = '';
+        if (leftover) notes += `\n[note: ${LEFTOVER_NOTE}]`;
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
         const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command) : undefined;
-        if (blocked) body += blockNote(blocked, offlineNote, code !== 0);
-        body += hintsFor(out);
+        if (blocked) notes += blockNote(blocked, offlineNote, code !== 0);
+        notes += hintsFor(out);
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
-        if (server) body += `\n[hint: ${server}]`;
+        if (server) notes += `\n[hint: ${server}]`;
         // The command's own `&` kept the output pipe open, so the wait was for the timeout, not for the command.
-        if (run.stoppedFor === 'timeout' && hasBackgroundAmpersand(command)) body += `\n[hint: ${AMPERSAND_HINT}]`;
+        if (run.stoppedFor === 'timeout' && hasBackgroundAmpersand(command)) notes += `\n[hint: ${AMPERSAND_HINT}]`;
         const cd = code === 0 && !stopped ? cdHint(command) : undefined;
-        if (cd) body += `\n[hint: ${cd}]`;
-        if (offlineNote && code !== 0) body += offlineNote;
+        if (cd) notes += `\n[hint: ${cd}]`;
+        if (offlineNote && code !== 0) notes += offlineNote;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({
-          output: `${body}\n${status}`,
+          output: `${body}${notes}\n${status}`,
+          ...(summary && { fullOutput: `${full}${notes}\n${status}` }),
           isError: !!stopped || code !== 0 || !!blocked,
           summary: `${stopped || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,

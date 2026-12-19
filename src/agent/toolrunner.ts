@@ -5,7 +5,7 @@ import type { Config, HookEvent, Mode } from '../config';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { targetPath } from '../tools/edit';
-import { capOutput, scratchRoot } from '../tools/output';
+import { capOutput, capSummarised, scratchRoot } from '../tools/output';
 import {
   type PlanStep,
   parseArgs,
@@ -287,7 +287,9 @@ export class ToolRunner {
         stopAfter = r.stop;
       }
       this.host.egress.note(callTaint(name, args, this.host.policy.taintContext(tool)));
-      if (!result.isError) this.host.egress.note(outputTaint(name, result.output, this.host.cwd, tool));
+      // The whole output, not a summary of it: the model can read the rest from the scratch file.
+      if (!result.isError)
+        this.host.egress.note(outputTaint(name, result.fullOutput ?? result.output, this.host.cwd, tool));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
       state.repeats.ran(
         name,
@@ -341,14 +343,18 @@ export class ToolRunner {
       // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
       await endCall();
     }
-    // Every tool result has a token cap; the full output goes to a scratch file the model can read.
-    const capped = capOutput(result.output, {
+    // Every tool result has a token cap; the full output goes to a scratch file the model can read. A summarised
+    // result (a failing test run) saves the output it summarised, and the clients never get that copy.
+    const { fullOutput, ...shown } = result;
+    result = shown;
+    const cap = {
       tool: name,
       maxTokens: tool.maxOutputTokens ?? this.host.config.tools.maxOutputTokens,
       model: this.host.model,
       scratchDir: join(scratchRoot(), this.host.id),
       hint: tool.outputHint,
-    });
+    };
+    const capped = fullOutput ? capSummarised(result.output, fullOutput, cap) : capOutput(result.output, cap);
     if (capped.capped)
       result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
     const stuck =

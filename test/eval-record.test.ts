@@ -14,7 +14,7 @@ import {
   type Task,
   toolCallsOf,
 } from '../src/eval';
-import { condenseTestOutput } from '../src/eval/task';
+import { condenseTestOutput } from '../src/tools/testoutput';
 import { FakeOllama } from './fake-ollama';
 
 const ollama = new FakeOllama();

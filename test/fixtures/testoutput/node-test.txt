@@ -1,0 +1,87 @@
+▶ math
+  ✔ passes 0 with a fairly long name to make the output long enough (0.502917ms)
+  ✔ passes 1 with a fairly long name to make the output long enough (0.049958ms)
+  ✔ passes 2 with a fairly long name to make the output long enough (0.023042ms)
+  ✔ passes 3 with a fairly long name to make the output long enough (0.093625ms)
+  ✔ passes 4 with a fairly long name to make the output long enough (0.093708ms)
+  ✔ passes 5 with a fairly long name to make the output long enough (0.0345ms)
+  ✔ passes 6 with a fairly long name to make the output long enough (0.102083ms)
+  ✔ passes 7 with a fairly long name to make the output long enough (0.09575ms)
+  ✔ passes 8 with a fairly long name to make the output long enough (0.056667ms)
+  ✔ passes 9 with a fairly long name to make the output long enough (0.056792ms)
+  ✔ passes 10 with a fairly long name to make the output long enough (0.026333ms)
+  ✔ passes 11 with a fairly long name to make the output long enough (0.016875ms)
+  ✔ passes 12 with a fairly long name to make the output long enough (0.011542ms)
+  ✔ passes 13 with a fairly long name to make the output long enough (0.011167ms)
+  ✔ passes 14 with a fairly long name to make the output long enough (0.011292ms)
+  ✔ passes 15 with a fairly long name to make the output long enough (0.010541ms)
+  ✔ passes 16 with a fairly long name to make the output long enough (0.012125ms)
+  ✔ passes 17 with a fairly long name to make the output long enough (0.011292ms)
+  ✔ passes 18 with a fairly long name to make the output long enough (0.010125ms)
+  ✔ passes 19 with a fairly long name to make the output long enough (0.01025ms)
+  ✔ passes 20 with a fairly long name to make the output long enough (0.010792ms)
+  ✔ passes 21 with a fairly long name to make the output long enough (0.012083ms)
+  ✔ passes 22 with a fairly long name to make the output long enough (0.573166ms)
+  ✔ passes 23 with a fairly long name to make the output long enough (0.032125ms)
+  ✔ passes 24 with a fairly long name to make the output long enough (0.010667ms)
+  ✔ passes 25 with a fairly long name to make the output long enough (0.007833ms)
+  ✔ passes 26 with a fairly long name to make the output long enough (0.005292ms)
+  ✔ passes 27 with a fairly long name to make the output long enough (0.005291ms)
+  ✔ passes 28 with a fairly long name to make the output long enough (0.004625ms)
+  ✔ passes 29 with a fairly long name to make the output long enough (0.004625ms)
+  ✔ passes 30 with a fairly long name to make the output long enough (0.030375ms)
+  ✔ passes 31 with a fairly long name to make the output long enough (0.051625ms)
+  ✔ passes 32 with a fairly long name to make the output long enough (0.013042ms)
+  ✔ passes 33 with a fairly long name to make the output long enough (0.008875ms)
+  ✔ passes 34 with a fairly long name to make the output long enough (0.007041ms)
+  ✔ passes 35 with a fairly long name to make the output long enough (0.006458ms)
+  ✔ passes 36 with a fairly long name to make the output long enough (0.006375ms)
+  ✔ passes 37 with a fairly long name to make the output long enough (0.006083ms)
+  ✔ passes 38 with a fairly long name to make the output long enough (0.038ms)
+  ✔ passes 39 with a fairly long name to make the output long enough (0.012209ms)
+  ✖ adds two numbers (0.67075ms)
+  ✖ parses a value (0.079333ms)
+✖ math (4.559041ms)
+ℹ tests 42
+ℹ suites 1
+ℹ pass 40
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 73.83025
+
+✖ failing tests:
+
+test at math.test.js:6:3
+✖ adds two numbers (0.67075ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  -1 !== 5
+  
+      at TestContext.<anonymous> (file:///Users/dev/shop/math.test.js:6:43)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: -1,
+    expected: 5,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at math.test.js:7:3
+✖ parses a value (0.079333ms)
+  TypeError [Error]: Cannot read properties of undefined (reading 'toUpperCase')
+      at parse (file:///Users/dev/shop/math.js:2:54)
+      at TestContext.<anonymous> (file:///Users/dev/shop/math.test.js:7:47)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1019:7)

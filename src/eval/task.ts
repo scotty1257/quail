@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { condenseOutput } from '../agent/checks';
+import { condenseTestOutput } from '../tools/testoutput';
 import type { TaskQuality } from './quality';
 
 /**
@@ -93,29 +93,6 @@ export function runCheck(task: Task, o: { answer: string; dir: string }): Hidden
     ...(last && !pass && last.exitCode !== 0 && { output: condenseTestOutput(last.output) }),
     ...(threw !== undefined && { threw }),
   };
-}
-
-/** A stack frame inside Node itself: never where a test failed. */
-const NODE_FRAME = /^\s*at .*\(node:[^)]*\)\s*$|^\s*at node:/;
-
-/**
- * Cut test output down to why it failed, within `max` characters: node:test's `✖ failing tests:` section without
- * Node's own stack frames, or unittest's FAIL/ERROR blocks and summary. Other output keeps its diagnostic lines and
- * tail (`condenseOutput`).
- */
-export function condenseTestOutput(output: string, max = 3000): string {
-  const node = output.indexOf('✖ failing tests:');
-  const unittest = output.search(/^(FAIL|ERROR): /m);
-  let text = output;
-  if (node >= 0) text = output.slice(node);
-  else if (unittest >= 0) text = output.slice(unittest);
-  text = text
-    .split('\n')
-    .filter((l) => !NODE_FRAME.test(l))
-    .join('\n')
-    .trim();
-  const short = condenseOutput(text, max);
-  return short.length <= max ? short : short.slice(-max);
 }
 
 export const PKG = '{"type":"module","scripts":{"test":"node --test"}}\n';

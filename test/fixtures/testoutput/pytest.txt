@@ -1,0 +1,92 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.4, pytest-8.2.2, pluggy-1.5.0 -- /Users/dev/inventory/.venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /Users/dev/inventory
+configfile: pyproject.toml
+collecting ... collected 48 items
+
+tests/test_stock.py::test_stock_level_case_00_is_counted_correctly PASSED              [  2%]
+tests/test_stock.py::test_stock_level_case_01_is_counted_correctly PASSED              [  4%]
+tests/test_stock.py::test_stock_level_case_02_is_counted_correctly PASSED              [  6%]
+tests/test_stock.py::test_stock_level_case_03_is_counted_correctly PASSED              [  8%]
+tests/test_stock.py::test_stock_level_case_04_is_counted_correctly PASSED              [ 10%]
+tests/test_stock.py::test_stock_level_case_05_is_counted_correctly PASSED              [ 12%]
+tests/test_stock.py::test_stock_level_case_06_is_counted_correctly PASSED              [ 14%]
+tests/test_stock.py::test_stock_level_case_07_is_counted_correctly PASSED              [ 16%]
+tests/test_stock.py::test_stock_level_case_08_is_counted_correctly PASSED              [ 18%]
+tests/test_stock.py::test_stock_level_case_09_is_counted_correctly PASSED              [ 20%]
+tests/test_stock.py::test_stock_level_case_10_is_counted_correctly PASSED              [ 22%]
+tests/test_stock.py::test_stock_level_case_11_is_counted_correctly PASSED              [ 25%]
+tests/test_stock.py::test_stock_level_case_12_is_counted_correctly PASSED              [ 27%]
+tests/test_stock.py::test_stock_level_case_13_is_counted_correctly PASSED              [ 29%]
+tests/test_stock.py::test_stock_level_case_14_is_counted_correctly PASSED              [ 31%]
+tests/test_stock.py::test_stock_level_case_15_is_counted_correctly PASSED              [ 33%]
+tests/test_stock.py::test_stock_level_case_16_is_counted_correctly PASSED              [ 35%]
+tests/test_stock.py::test_stock_level_case_17_is_counted_correctly PASSED              [ 37%]
+tests/test_stock.py::test_stock_level_case_18_is_counted_correctly PASSED              [ 39%]
+tests/test_stock.py::test_stock_level_case_19_is_counted_correctly PASSED              [ 41%]
+tests/test_stock.py::test_stock_level_case_20_is_counted_correctly PASSED              [ 43%]
+tests/test_stock.py::test_stock_level_case_21_is_counted_correctly PASSED              [ 45%]
+tests/test_stock.py::test_stock_level_case_22_is_counted_correctly PASSED              [ 47%]
+tests/test_stock.py::test_stock_level_case_23_is_counted_correctly PASSED              [ 50%]
+tests/test_stock.py::test_stock_level_case_24_is_counted_correctly PASSED              [ 52%]
+tests/test_stock.py::test_stock_level_case_25_is_counted_correctly PASSED              [ 54%]
+tests/test_stock.py::test_stock_level_case_26_is_counted_correctly PASSED              [ 56%]
+tests/test_stock.py::test_stock_level_case_27_is_counted_correctly PASSED              [ 58%]
+tests/test_stock.py::test_stock_level_case_28_is_counted_correctly PASSED              [ 60%]
+tests/test_stock.py::test_stock_level_case_29_is_counted_correctly PASSED              [ 62%]
+tests/test_stock.py::test_stock_level_case_30_is_counted_correctly PASSED              [ 64%]
+tests/test_stock.py::test_stock_level_case_31_is_counted_correctly PASSED              [ 66%]
+tests/test_stock.py::test_stock_level_case_32_is_counted_correctly PASSED              [ 68%]
+tests/test_stock.py::test_stock_level_case_33_is_counted_correctly PASSED              [ 70%]
+tests/test_stock.py::test_stock_level_case_34_is_counted_correctly PASSED              [ 72%]
+tests/test_stock.py::test_stock_level_case_35_is_counted_correctly PASSED              [ 75%]
+tests/test_stock.py::test_stock_level_case_36_is_counted_correctly PASSED              [ 77%]
+tests/test_stock.py::test_stock_level_case_37_is_counted_correctly PASSED              [ 79%]
+tests/test_stock.py::test_stock_level_case_38_is_counted_correctly PASSED              [ 81%]
+tests/test_stock.py::test_stock_level_case_39_is_counted_correctly PASSED              [ 83%]
+tests/test_stock.py::test_stock_level_case_40_is_counted_correctly PASSED              [ 85%]
+tests/test_stock.py::test_stock_level_case_41_is_counted_correctly PASSED              [ 87%]
+tests/test_stock.py::test_stock_level_case_42_is_counted_correctly PASSED              [ 89%]
+tests/test_stock.py::test_stock_level_case_43_is_counted_correctly PASSED              [ 91%]
+tests/test_stock.py::test_stock_level_case_44_is_counted_correctly PASSED              [ 93%]
+tests/test_stock.py::test_stock_level_case_45_is_counted_correctly PASSED              [ 95%]
+tests/test_orders.py::test_order_total FAILED                             [ 97%]
+tests/test_orders.py::test_parse_order_file FAILED                        [100%]
+
+=================================== FAILURES ===================================
+_______________________________ test_order_total _______________________________
+
+    def test_order_total():
+        order = Order(lines=[Line(sku="A1", qty=2, price=Decimal("2.50"))])
+>       assert order.total() == Decimal("5.00")
+E       AssertionError: assert Decimal('2.50') == Decimal('5.00')
+E        +  where Decimal('2.50') = total()
+E        +    where total = Order(lines=[Line(sku='A1', qty=2, price=Decimal('2.50'))]).total
+
+tests/test_orders.py:14: AssertionError
+____________________________ test_parse_order_file _____________________________
+
+tmp_path = PosixPath('/private/var/folders/x1/T/pytest-of-dev/pytest-7/test_parse_order_file0')
+
+    def test_parse_order_file(tmp_path):
+        p = tmp_path / "order.csv"
+        p.write_text("sku,qty\nA1,two\n")
+>       order = parse_order(p)
+
+tests/test_orders.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+inventory/orders.py:33: in parse_order
+    lines.append(Line(sku=row["sku"], qty=int(row["qty"]), price=PRICES[row["sku"]]))
+/Users/dev/.pyenv/versions/3.12.4/lib/python3.12/csv.py:115: in __next__
+    d = dict(zip(self.fieldnames, row))
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   raise ValueError(f"invalid literal for int() with base 10: {s!r}")
+E   ValueError: invalid literal for int() with base 10: 'two'
+
+inventory/orders.py:33: ValueError
+=========================== short test summary info ============================
+FAILED tests/test_orders.py::test_order_total - AssertionError: assert Decimal('2.50') == Decimal('5.00')
+FAILED tests/test_orders.py::test_parse_order_file - ValueError: invalid literal for int() with base 10: 'two'
+========================= 2 failed, 46 passed in 0.41s =========================

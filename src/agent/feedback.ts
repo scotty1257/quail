@@ -10,7 +10,7 @@ import { resolvePath } from '../pathutil';
 import type { Offline } from '../sandbox';
 import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
-import { condenseOutput } from './checks';
+import { condenseOutput } from '../tools/testoutput';
 import type { AgentEvent } from './events';
 
 /**

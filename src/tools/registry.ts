@@ -105,6 +105,11 @@ export interface ToolResult {
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
   sandboxBlocked?: { path?: string; launch?: string };
+  /**
+   * run_command: the whole result when `output` holds a summary of it (a long failing test run). The session saves it
+   * to the scratch file the result then names, and drops it; the model sees only `output`.
+   */
+  fullOutput?: string;
   /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
   /**

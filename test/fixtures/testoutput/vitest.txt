@@ -1,0 +1,86 @@
+
+ RUN  v5.1.0 /Users/dev/shop
+
+ ✓ test/cart.test.ts > cart > passes case 0 with a reasonably long name for output 1ms
+ ✓ test/cart.test.ts > cart > passes case 1 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 2 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 3 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 4 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 5 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 6 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 7 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 8 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 9 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 10 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 11 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 12 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 13 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 14 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 15 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 16 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 17 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 18 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 19 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 20 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 21 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 22 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 23 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 24 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 25 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 26 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 27 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 28 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 29 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 30 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 31 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 32 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 33 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 34 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 35 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 36 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 37 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 38 with a reasonably long name for output 0ms
+ ✓ test/cart.test.ts > cart > passes case 39 with a reasonably long name for output 0ms
+ × test/cart.test.ts > cart > counts items 3ms
+   → expected 3 to be 2 // Object.is equality
+ × test/cart.test.ts > cart > reads the name 0ms
+   → Cannot read properties of undefined (reading 'first')
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/cart.test.ts > cart > counts items
+AssertionError: expected 3 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 3
+
+ ❯ test/cart.test.ts:5:52
+      3| describe('cart', () => {
+      4|   for (let i = 0; i < 40; i++) it(`passes case ${i} with a reasonably …
+      5|   it('counts items', () => { expect(count([1, 2])).toBe(2); });
+       |                                                    ^
+      6|   it('reads the name', () => { expect(name(undefined)).toBe('a'); });
+      7| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test/cart.test.ts > cart > reads the name
+TypeError: Cannot read properties of undefined (reading 'first')
+ ❯ name src/cart.ts:2:57
+      1| export const count = (xs: number[]) => xs.length + 1;
+      2| export function name(u?: { first: string }) { return u!.first.trim(); }
+       |                                                         ^
+      3|
+ ❯ test/cart.test.ts:6:39
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 40 passed (42)
+   Start at  11:26:26
+   Duration  134ms (transform 47%, tests 24%, import 23%, worker 6%)
+

@@ -1,0 +1,81 @@
+   Compiling ledger v0.3.0 (/Users/dev/ledger)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.92s
+     Running unittests src/lib.rs (target/debug/deps/ledger-5f1c2a9e8b7d6c4a)
+
+running 52 tests
+test entries::tests::balances_entry_00_against_the_opening_total ... ok
+test entries::tests::balances_entry_01_against_the_opening_total ... ok
+test entries::tests::balances_entry_02_against_the_opening_total ... ok
+test entries::tests::balances_entry_03_against_the_opening_total ... ok
+test entries::tests::balances_entry_04_against_the_opening_total ... ok
+test entries::tests::balances_entry_05_against_the_opening_total ... ok
+test entries::tests::balances_entry_06_against_the_opening_total ... ok
+test entries::tests::balances_entry_07_against_the_opening_total ... ok
+test entries::tests::balances_entry_08_against_the_opening_total ... ok
+test entries::tests::balances_entry_09_against_the_opening_total ... ok
+test entries::tests::balances_entry_10_against_the_opening_total ... ok
+test entries::tests::balances_entry_11_against_the_opening_total ... ok
+test entries::tests::balances_entry_12_against_the_opening_total ... ok
+test entries::tests::balances_entry_13_against_the_opening_total ... ok
+test entries::tests::balances_entry_14_against_the_opening_total ... ok
+test entries::tests::balances_entry_15_against_the_opening_total ... ok
+test entries::tests::balances_entry_16_against_the_opening_total ... ok
+test entries::tests::balances_entry_17_against_the_opening_total ... ok
+test entries::tests::balances_entry_18_against_the_opening_total ... ok
+test entries::tests::balances_entry_19_against_the_opening_total ... ok
+test entries::tests::balances_entry_20_against_the_opening_total ... ok
+test entries::tests::balances_entry_21_against_the_opening_total ... ok
+test entries::tests::balances_entry_22_against_the_opening_total ... ok
+test entries::tests::balances_entry_23_against_the_opening_total ... ok
+test entries::tests::balances_entry_24_against_the_opening_total ... ok
+test entries::tests::balances_entry_25_against_the_opening_total ... ok
+test entries::tests::balances_entry_26_against_the_opening_total ... ok
+test entries::tests::balances_entry_27_against_the_opening_total ... ok
+test entries::tests::balances_entry_28_against_the_opening_total ... ok
+test entries::tests::balances_entry_29_against_the_opening_total ... ok
+test entries::tests::balances_entry_30_against_the_opening_total ... ok
+test entries::tests::balances_entry_31_against_the_opening_total ... ok
+test entries::tests::balances_entry_32_against_the_opening_total ... ok
+test entries::tests::balances_entry_33_against_the_opening_total ... ok
+test entries::tests::balances_entry_34_against_the_opening_total ... ok
+test entries::tests::balances_entry_35_against_the_opening_total ... ok
+test entries::tests::balances_entry_36_against_the_opening_total ... ok
+test entries::tests::balances_entry_37_against_the_opening_total ... ok
+test entries::tests::balances_entry_38_against_the_opening_total ... ok
+test entries::tests::balances_entry_39_against_the_opening_total ... ok
+test entries::tests::balances_entry_40_against_the_opening_total ... ok
+test entries::tests::balances_entry_41_against_the_opening_total ... ok
+test entries::tests::balances_entry_42_against_the_opening_total ... ok
+test entries::tests::balances_entry_43_against_the_opening_total ... ok
+test entries::tests::balances_entry_44_against_the_opening_total ... ok
+test entries::tests::balances_entry_45_against_the_opening_total ... ok
+test entries::tests::balances_entry_46_against_the_opening_total ... ok
+test entries::tests::balances_entry_47_against_the_opening_total ... ok
+test entries::tests::balances_entry_48_against_the_opening_total ... ok
+test entries::tests::balances_entry_49_against_the_opening_total ... ok
+test parse::tests::reads_amounts ... FAILED
+test entries::tests::rejects_negative ... FAILED
+
+failures:
+
+---- parse::tests::reads_amounts stdout ----
+
+thread 'parse::tests::reads_amounts' panicked at src/parse.rs:41:9:
+assertion `left == right` failed
+  left: Some(1250)
+ right: Some(12500)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- entries::tests::rejects_negative stdout ----
+
+thread 'entries::tests::rejects_negative' panicked at src/entries.rs:88:14:
+called `Result::unwrap()` on an `Err` value: Negative(-5)
+
+
+failures:
+    entries::tests::rejects_negative
+    parse::tests::reads_amounts
+
+test result: FAILED. 50 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`

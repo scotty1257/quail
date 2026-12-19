@@ -107,6 +107,22 @@ export function capOutput(raw: string, o: CapOptions): Capped {
 }
 
 /**
+ * A result its tool already shortened (run_command's summary of a long failing test run): `full` goes to the scratch
+ * file like any capped output, and the line naming it ends the text. When the file can't be written, the model gets
+ * `full` through the usual cap instead, so a summary never stands in for output nobody can read.
+ */
+export function capSummarised(short: string, full: string, o: CapOptions): Capped {
+  const text = normalizeText(full);
+  const file = save(text, o);
+  if (!file) return capOutput(full, o);
+  const lines = text.split('\n').length;
+  const bytes = Buffer.byteLength(text);
+  const shown = capOutput(short, { ...o, tool: `${o.tool}-summary` }).text;
+  const marker = `[Full output (${lines.toLocaleString()} lines, ${bytes.toLocaleString()} bytes): ${file}. To see it: read_file ${file}, or grep it.]`;
+  return { text: `${shown}\n${marker}`, capped: true, file, lines, bytes };
+}
+
+/**
  * The next free number in `dir`: one past the highest NNN- prefix there. A counter held in memory restarted at 1 in
  * every process, so after a resume a new output replaced the file an earlier one pointed to (#301).
  */

@@ -4,7 +4,8 @@ import { delimiter, join } from 'node:path';
 /**
  * Compiler and test feedback without configuration: when `[checks] verify` isn't set, detect the
  * project's build (and, with `checks.auto = "test"`, its tests) so every turn that edits code ends
- * with real diagnostics the model has to fix. Output is condensed to the lines that matter.
+ * with real diagnostics the model has to fix. Output is condensed to the lines that matter (condenseOutput, in
+ * src/tools/testoutput.ts).
  */
 
 export type AutoChecks = 'off' | 'build' | 'test';
@@ -109,38 +110,4 @@ export function autoVerify(cwd: string, mode: AutoChecks): string {
   const test = mode === 'test' ? detectTest(cwd) : undefined;
   // npm test usually builds/type-checks too, but a fast type-check first gives cleaner errors.
   return [build, test].filter(Boolean).join(' && ');
-}
-
-const IMPORTANT =
-  /\b(error|errors|failed|failure|fail|panic|panicked|exception|traceback|assert|expected|undefined|cannot|not found|unresolved|mismatch)\b|✗|✘|×|FAIL|ERR!|^\s*at\s|-->|^E\s/i;
-const NOISE =
-  /^\s*$|^npm (WARN|notice)|^\s*Compiling |^\s*Checking |^\s*Downloaded |^\s*Finished |^\s*Running |^\s*Determining projects|^\s*Restored /;
-
-/**
- * Keep what a model needs from long build/test output: the diagnostic lines with a little context,
- * deduplicated, plus the tail (where summaries live). Short output passes through untouched.
- */
-export function condenseOutput(output: string, max = 6000): string {
-  if (output.length <= max) return output;
-  const lines = output.split('\n').filter((l) => !NOISE.test(l));
-  const keep = new Set<number>();
-  lines.forEach((l, i) => {
-    if (IMPORTANT.test(l)) for (let k = i - 1; k <= i + 3; k++) if (k >= 0 && k < lines.length) keep.add(k);
-  });
-  const tailStart = Math.max(0, lines.length - 15);
-  for (let i = tailStart; i < lines.length; i++) keep.add(i);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  let last = -2;
-  for (const i of [...keep].sort((a, b) => a - b)) {
-    const l = lines[i].length > 400 ? `${lines[i].slice(0, 400)}…` : lines[i];
-    if (seen.has(l) && !/^\s*$/.test(l)) continue;
-    seen.add(l);
-    if (i !== last + 1) out.push('⋮');
-    out.push(l);
-    last = i;
-  }
-  let text = out.join('\n');
-  if (text.length > max) text = `${text.slice(0, Math.floor(max * 0.7))}\n⋮\n${text.slice(-Math.floor(max * 0.28))}`;
-  return text;
 }

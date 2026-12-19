@@ -1,7 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { condenseOutput } from '../src/agent/checks';
 import { ApiIndex } from '../src/apidocs/apiindex';
 import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
 import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
@@ -11,6 +10,7 @@ import type { LspClient } from '../src/lsp/client';
 import { buildRepoIndex, tagFile } from '../src/repo/repomap';
 import { codeNavTool, locate, withWarmup } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
+import { condenseOutput } from '../src/tools/testoutput';
 import { tempDir, toolCtx } from './helpers';
 
 describe('repo map (tree-sitter)', () => {
