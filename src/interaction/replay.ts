@@ -29,17 +29,24 @@ export function replayedCall(
   raw: NonNullable<Message['tool_calls']>[number],
   byName: Map<string, ToolDef>,
 ): { name: string; label: string; risk: Risk; args: Record<string, unknown> } {
-  const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
-  const unwrapped =
-    raw.function.name === 'call_tool' && typeof a?.name === 'string'
-      ? { name: a.name, args: (a.arguments ?? {}) as Record<string, unknown> }
-      : { name: raw.function.name, args: raw.function.arguments };
+  const unwrapped = unwrappedCall(raw);
   const tool = byName.get(unwrapped.name);
   let label = '';
   try {
     label = tool?.label?.(unwrapped.args as never) ?? '';
   } catch {}
   return { name: unwrapped.name, label, risk: replayedRisk(tool, unwrapped.args), args: unwrapped.args };
+}
+
+/** A stored call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
+function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
+  name: string;
+  args: Record<string, unknown>;
+} {
+  const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
+  return raw.function.name === 'call_tool' && typeof a?.name === 'string'
+    ? { name: a.name, args: (a.arguments ?? {}) as Record<string, unknown> }
+    : { name: raw.function.name, args: raw.function.arguments };
 }
 
 /**
@@ -59,15 +66,18 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
- * it was repaired, reads as interrupted too. Every other call ends as "earlier", with no output, because what a tool
- * printed is not kept, and with the map a place result found, the sources a search found and the pictures a tool
- * made. A call whose result is missing ends as "earlier" too.
+ * it was repaired, reads as interrupted too. An edit or a write ends as its saved result says it did (replayedEdit), so
+ * a reopened transcript names only the files its turns changed. Every other call ends as "earlier", with no output,
+ * because what a tool printed is not kept, and with the map a place result found, the sources a search found and the
+ * pictures a tool made. A call whose result is missing ends as "earlier" too.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
-  return storedResults(messages, index).map((result): ToolResult => {
+  const calls = messages[index]?.tool_calls ?? [];
+  return storedResults(messages, index).map((result, k): ToolResult => {
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted' };
+    if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const map = result ? shownMap(result) : undefined;
     const sources = result ? shownSources(result) : undefined;
     const images = result ? shownImages(result) : undefined;
@@ -79,6 +89,32 @@ export function replayedResults(messages: readonly Message[], index: number): To
       ...(images ? { shownImages: images } : {}),
     };
   });
+}
+
+const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
+
+/**
+ * The quail tool a stored call ran: the one its result names first ("(ran as edit_file)", for a call made under
+ * another harness's name, see asAnswered), else the call's own.
+ */
+function ranTool(raw: NonNullable<Message['tool_calls']>[number], result: string): string {
+  return /^\(ran as (\S+)\)\n/.exec(result)?.[1] ?? unwrappedCall(raw).name;
+}
+
+/**
+ * How an edit_file or write_file call ends when reopened, read from the first words of its saved result, which are the
+ * tools' own (src/tools/edit.ts) and have been since quail's first version: "Edited", "Created" or "Wrote" for a call
+ * that changed its file, which ends as "earlier"; "This change is already in" for an edit sent again, which ends
+ * "already applied" as it did live; and anything else (not found, no match, a refused rewrite, a failed write, a
+ * hook's refusal) for one that changed nothing, which ends failed. The lines it changed are not kept: "Edited" names
+ * none, and "Created" and "Wrote" give the file's length, not what changed.
+ */
+function replayedEdit(content: string): ToolResult {
+  // The note ToolRunner puts first when the owner changed the call before approving it.
+  const said = asAnswered(content).replace(/^\[The user edited this call before running it: .*\]\n/, '');
+  if (/^(?:Edited|Created|Wrote) /.test(said)) return { output: '', summary: 'earlier' };
+  if (said.startsWith('This change is already in ')) return { output: '', summary: 'already applied' };
+  return { output: '', isError: true, summary: 'earlier' };
 }
 
 /**

@@ -211,3 +211,68 @@ describe('a reopened call that never ran: declined, or interrupted', () => {
     });
   });
 });
+
+describe('a reopened edit: whether it changed its file', () => {
+  type Call = { function: { name: string; arguments: Record<string, unknown> } };
+  const edit: Call = {
+    function: { name: 'edit_file', arguments: { path: 'src/a.ts', old_string: 'x', new_string: 'y' } },
+  };
+  const write: Call = { function: { name: 'write_file', arguments: { path: 'src/b.ts', content: 'b\n' } } };
+  /** A turn of calls, each followed by its saved result, in order, as the session writes them. */
+  const turn = (...pairs: [Call, string][]): Message[] => [
+    { role: 'user', content: 'fix it' },
+    { role: 'assistant', content: '', tool_calls: pairs.map(([call]) => call) },
+    ...pairs.map(([call, content]) => ({ role: 'tool', content, tool_name: call.function.name }) as Message),
+    { role: 'assistant', content: 'Done.' },
+  ];
+  const ends = (messages: Message[]) =>
+    replayFrames(messages, []).flatMap((f) =>
+      'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event.result] : [],
+    );
+
+  it('ends as "earlier" when the saved result says the file was edited, created or written', () => {
+    const changed = turn(
+      [edit, 'Edited src/a.ts.\n\n   3 | y'],
+      [write, 'Created src/b.ts (2 lines).'],
+      [write, 'Wrote src/b.ts (2 lines).'],
+    );
+    expect(ends(changed)).toEqual([
+      { output: '', summary: 'earlier' },
+      { output: '', summary: 'earlier' },
+      { output: '', summary: 'earlier' },
+    ]);
+    // The owner changed the call before approving it: the result says so first.
+    const ownersEdit = '[The user edited this call before running it: {"new_string":"z"}]\nEdited src/a.ts.';
+    expect(ends(turn([edit, ownersEdit]))).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+
+  it('ends as a live failed edit ends when the saved result says it changed nothing', () => {
+    const failed = turn(
+      [edit, 'File not found: src/a.ts. Use write_file to create it.'],
+      [edit, 'No match for old_string in src/a.ts.'],
+      [write, "Couldn't write src/b.ts: EACCES"],
+    );
+    expect(ends(failed)).toEqual(Array(3).fill({ output: '', isError: true, summary: 'earlier' }));
+    // Called by another harness's name, it is known by the tool its result says quail ran.
+    const bash: Call = { function: { name: 'Edit', arguments: { path: 'src/a.ts' } } };
+    expect(ends(turn([bash, '(ran as edit_file)\nFile not found: src/a.ts.']))).toEqual([
+      { output: '', isError: true, summary: 'earlier' },
+    ]);
+    const blocks = replay(framesOf(replayFrames(failed, []))).blocks;
+    expect(blocks.filter((b) => b.kind === 'tool').map((b) => b.kind === 'tool' && b.state)).toEqual([
+      'error',
+      'error',
+      'error',
+    ]);
+  });
+
+  it('says "already applied" for an edit sent again, as it said live, so it is not counted as a change', () => {
+    const again = turn([edit, "This change is already in src/a.ts (line 3). Don't send it again; continue."]);
+    expect(ends(again)).toEqual([{ output: '', summary: 'already applied' }]);
+  });
+
+  it("leaves every other tool's call as it was", () => {
+    const run: Call = { function: { name: 'run_command', arguments: { command: 'npm test' } } };
+    expect(ends(turn([run, 'exit 1\n1 failed']))).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+});
