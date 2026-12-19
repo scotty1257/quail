@@ -947,8 +947,12 @@ export const writeFileTool = defineTool({
     const lines = a.content.split('\n').length;
     return {
       output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).`,
+      // The diff's count, not `lines`, which counts one more for a file that ends in a newline: quail web's chip for
+      // the file reads this, and it should agree with the Changes pane.
       summary:
-        before === null ? `created, ${lines} lines` : `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
+        before === null
+          ? `created, ${d.added} line${d.added === 1 ? '' : 's'}`
+          : `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
       display: d.text,
     };
   },

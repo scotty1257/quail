@@ -298,6 +298,14 @@ describe('edit_file for small models', () => {
       expect(readFileSync(join(d, 'new.txt'), 'utf8')).toBe('a\nb\n');
     });
 
+    it("counts a new file's lines as its diff does, so its chip agrees with the Changes pane", async () => {
+      const d = tempDir('write-count');
+      // A file ending in a newline has as many lines as newlines; one without counts its last line too.
+      expect((await write(d, { path: 'a.txt', content: 'a\nb\n' })).summary).toBe('created, 2 lines');
+      expect((await write(d, { path: 'b.txt', content: 'a\nb' })).summary).toBe('created, 2 lines');
+      expect((await write(d, { path: 'c.txt', content: 'one\n' })).summary).toBe('created, 1 line');
+    });
+
     it('keeps LF over an existing LF file', async () => {
       const d = tempDir('write-lf');
       writeFileSync(join(d, 'a.txt'), 'a\nb\n');
