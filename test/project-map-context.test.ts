@@ -1,0 +1,203 @@
+import { mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Conversation } from '../src/agent/conversation';
+import type { StoredMessage } from '../src/agent/request';
+import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { stripContext } from '../src/interaction/strip';
+import { FakeOllama } from './fake-ollama';
+
+/**
+ * Code mode's project block: the Environment, the project's instructions, its file list and repo map ride in the
+ * first user message of a conversation instead of the system prompt, so the prompt (and the server's cache of it) is
+ * the same in every project.
+ */
+describe('the project map in the first message', () => {
+  const fake = new FakeOllama();
+  beforeAll(async () => {
+    process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-pmap-'));
+    process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+    await fake.start();
+  });
+  afterAll(() => fake.close());
+  beforeEach(() => {
+    fake.reset();
+    vi.stubEnv('SHELL', '/bin/zsh');
+  });
+
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = {
+    content: JSON.stringify({ task: 'two questions', constraints: [], decisions: [], files: [], progress: 'asked' }),
+  };
+
+  /** A code session in a new temp project holding `files`. */
+  async function session(files: Record<string, string> = { 'app.js': 'export function startApp() {}\n' }) {
+    const { createSession } = await import('../src/modes');
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-pmap-proj-')));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(cwd, name, '..'), { recursive: true });
+      writeFileSync(join(cwd, name), text);
+    }
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      watchdog: { requestSec: 0, maxTokens: 1000 },
+      // Small enough that a compaction keeps only the newest turn.
+      context: { default: 6400 },
+      compaction: { trigger: 0.99, target: 0.3, cooldownSteps: 3 }, // only the explicit calls here
+      checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+      models: { ...DEFAULTS.models, code: 'small', fast: 'small', heavy: '' },
+    };
+    const s = createSession({ config, mode: 'code', cwd, model: 'small', skills: false });
+    s.think = false;
+    return s;
+  }
+  type S = Awaited<ReturnType<typeof session>>;
+  const go = async (s: S, text: string) => {
+    const evs: AgentEvent[] = [];
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
+      evs.push(e);
+    return evs;
+  };
+  /** The newest message of the last request to the model. */
+  const lastSent = () =>
+    fake.requests
+      .filter((r) => !isCompaction(r))
+      .at(-1)!
+      .messages.at(-1)!.content;
+  const systemSent = () => fake.requests.at(-1)!.messages[0].content;
+
+  it('leaves two projects with byte-identical system prompts', async () => {
+    const a = await session({ 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }), 'a.js': 'x\n' });
+    const b = await session({ 'main.py': 'def main():\n    pass\n' });
+    await go(a, 'hello');
+    const first = systemSent();
+    await go(b, 'hello');
+    expect(systemSent()).toBe(first);
+    expect(first).not.toContain(a.cwd);
+    expect(first).not.toContain('## Files');
+  });
+
+  it('says in the system prompt where the files and repo map are', async () => {
+    const s = await session();
+    expect(s.contextSnapshot().system).toContain(
+      "The project's files and repo map come with the first message in <project_files>.",
+    );
+  });
+
+  it('sends <project_files> with the first message only', async () => {
+    const s = await session({ 'src/app.js': 'export function startApp() {}\n' });
+    await go(s, 'first question');
+    const first = lastSent();
+    expect(first).toMatch(/^<project_files>\n## Environment\n- Working directory: /);
+    expect(first).toContain(`- Working directory: ${s.cwd}`);
+    expect(first).toMatch(/## Files\n[\s\S]*src\/app\.js/);
+    expect(first).toContain('startApp');
+    expect(first).toMatch(/<\/project_files>\n\n[\s\S]*first question$/);
+    await go(s, 'second question');
+    expect(lastSent()).not.toContain('<project_files>');
+    // The owner sees what they typed, not the block.
+    expect(stripContext(s.conversation.view.messages[0].content)).toBe('first question');
+  });
+
+  it('sends it again after a compaction summarised the first message away, with the prompt unchanged', async () => {
+    const s = await session();
+    fake.responder = (r) => (isCompaction(r) ? facts : undefined);
+    const filler = ' padding'.repeat(200);
+    await go(s, `first question${filler}`);
+    await go(s, `second question${filler}`);
+    const system = systemSent();
+    expect(await s.compact()).toBe('compacted');
+    expect(s.conversation.view.messages.some((m) => m.content.includes('<project_files>'))).toBe(false);
+    await go(s, 'third question');
+    expect(lastSent()).toMatch(/<project_files>\n## Environment/);
+    expect(systemSent()).toBe(system);
+  });
+
+  it('sends it again after /clear', async () => {
+    const s = await session();
+    await go(s, 'one');
+    s.clear();
+    await go(s, 'a new start');
+    expect(lastSent()).toMatch(/^<project_files>/);
+  });
+
+  it('names a file created or deleted since the list was sent, once', async () => {
+    const s = await session({ 'src/app.js': 'x\n', 'old.txt': 'o\n' });
+    await go(s, 'one');
+    writeFileSync(join(s.cwd, 'src', 'new.js'), 'n\n');
+    await go(s, 'two');
+    expect(lastSent()).toContain('Files changed this session:\n+ src/new.js');
+    expect(lastSent()).not.toContain('## Files');
+    await go(s, 'three');
+    expect(lastSent()).not.toContain('Files changed this session');
+    unlinkSync(join(s.cwd, 'old.txt'));
+    await go(s, 'four');
+    expect(lastSent()).toContain('Files changed this session:\n+ src/new.js\n- old.txt');
+    // Back as the list had it: the model hears that once, not the old changes again.
+    unlinkSync(join(s.cwd, 'src', 'new.js'));
+    writeFileSync(join(s.cwd, 'old.txt'), 'o\n');
+    await go(s, 'five');
+    expect(lastSent()).toContain('Files changed this session: none, the file list sent before is current again');
+    await go(s, 'six');
+    expect(lastSent()).not.toContain('Files changed this session');
+  });
+
+  it('leaves out files a deny rule covers, in the list, the map and the changes', async () => {
+    const s = await session({
+      'app.ts': 'export function startApp() {}\n',
+      'secrets/keys.ts': "export function loadLiveKey() { return 'sk-live-123'; }\n",
+    });
+    s.settings.rules.deny.push('read_file(secrets/**)');
+    await go(s, 'one');
+    expect(lastSent()).toContain('startApp');
+    expect(lastSent()).not.toMatch(/keys\.ts|loadLiveKey/);
+    writeFileSync(join(s.cwd, 'secrets', 'more.ts'), 'x\n');
+    await go(s, 'two');
+    expect(lastSent()).not.toContain('more.ts');
+    // A file a rule hides after the list went out is not reported as deleted.
+    s.settings.rules.deny.push('read_file(app.ts)');
+    await go(s, 'three');
+    expect(lastSent()).not.toContain('Files changed this session');
+  });
+
+  it("starts a subagent's first message with the parent's block, so it shares the parent's cached prefix", async () => {
+    const s = await session();
+    s.auto = true;
+    fake.script = [
+      { tool_calls: [{ function: { name: 'task', arguments: { agent: 'general', task: 'look at app.js' } } }] },
+      { content: 'looked' },
+      { content: '{"conclusion":"fine","evidence":[],"files":[]}' },
+      { content: 'done' },
+    ];
+    await go(s, 'check app.js');
+    const parentFirst = fake.requests[0].messages[1].content;
+    const block = parentFirst.slice(0, parentFirst.indexOf('</project_files>\n\n') + '</project_files>\n\n'.length);
+    const child = fake.requests.find((r) => r.messages[1]?.content.includes('[subagent: general]'))!;
+    expect(child.messages[0]).toEqual(fake.requests[0].messages[0]);
+    expect(child.messages[1].content.startsWith(block)).toBe(true);
+  });
+});
+
+describe('the project-files memo across a rewrite', () => {
+  const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
+  const assistant = (content: string): StoredMessage => ({ role: 'assistant', content });
+
+  it('survives a rewrite that keeps the message carrying it, and goes with the message', () => {
+    const block = '<project_files>\nmap\n</project_files>';
+    const c = Conversation.load();
+    c.apply({ kind: 'append', messages: [user(`${block}\n\nq`)], told: { projectFiles: block, git: 'g' } });
+    c.apply({ kind: 'append', messages: [assistant('a'), user('q2'), assistant('a2')] });
+    // Trimming old output rewrites other messages: the map is still there, so it isn't sent again.
+    c.apply({ kind: 'rewrite', map: (ms) => ms.map((m) => (m.role === 'assistant' ? { ...m, content: 'x' } : m)) });
+    expect(c.view.told.projectFiles?.text).toBe(block);
+    expect(c.view.told.git).toBeUndefined();
+    c.apply({ kind: 'cut', count: 0 });
+    expect(c.view.told.projectFiles).toBeUndefined();
+  });
+});

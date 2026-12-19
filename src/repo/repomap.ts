@@ -107,29 +107,36 @@ interface FileTags {
 }
 
 let ts: TS | undefined;
-let initFailed = false;
-const languages = new Map<string, import('@vscode/tree-sitter-wasm').Language | null>();
+type Language = import('@vscode/tree-sitter-wasm').Language;
 
-async function init(): Promise<TS | undefined> {
-  if (ts || initFailed) return ts;
-  try {
-    const mod = require('@vscode/tree-sitter-wasm') as TS;
-    await mod.Parser.init();
-    ts = mod;
-  } catch {
-    initFailed = true;
-  }
-  return ts;
+/**
+ * Tree-sitter and each grammar load once per process, and callers that arrive while one loads share it. Loading
+ * tree-sitter twice at once (two folders' maps starting together) left the first grammar parsing nothing.
+ */
+let loading: Promise<TS | undefined> | undefined;
+const languages = new Map<string, Promise<Language | undefined>>();
+
+function init(): Promise<TS | undefined> {
+  loading ??= (async () => {
+    try {
+      const mod = require('@vscode/tree-sitter-wasm') as TS;
+      await mod.Parser.init();
+      ts = mod;
+    } catch {}
+    return ts;
+  })();
+  return loading;
 }
 
-async function language(name: string) {
-  if (languages.has(name)) return languages.get(name) ?? undefined;
-  let lang = null;
-  try {
-    lang = await ts!.Language.load(require.resolve(`@vscode/tree-sitter-wasm/wasm/tree-sitter-${name}.wasm`));
-  } catch {}
-  languages.set(name, lang);
-  return lang ?? undefined;
+function language(name: string): Promise<Language | undefined> {
+  let lang = languages.get(name);
+  if (!lang) {
+    lang = ts!.Language.load(require.resolve(`@vscode/tree-sitter-wasm/wasm/tree-sitter-${name}.wasm`)).catch(
+      () => undefined,
+    );
+    languages.set(name, lang);
+  }
+  return lang;
 }
 
 function nameOf(n: Node): string | undefined {
@@ -317,7 +324,8 @@ function renderMap(ranked: RankedFile[], budget: number): string {
   return blocks.join('\n');
 }
 
-// One index per directory per process: the map goes in the system prompt, which must stay byte-stable.
+// One index per directory per process: a subagent's first message repeats its parent's map byte for byte, and a
+// map built once is not worth parsing the repository again for.
 const indexes = new Map<string, Promise<RepoIndex | undefined>>();
 const ready = new Map<string, RepoIndex | undefined>();
 
@@ -331,11 +339,9 @@ export function prepareRepoIndex(cwd: string, files: () => string[]): Promise<Re
   return p;
 }
 
-export const repoIndexSettled = (cwd: string) => ready.has(cwd);
-
 /**
  * The tree-sitter map when ready, otherwise the regex map, without the files `hidden` names (those a deny rule
- * covers). `hidden` must give the same answer for the whole session, since the map goes in the system prompt.
+ * covers). The map goes in code mode's <project_files> block (projectFilesBlock in src/modes).
  */
 export function repoMapText(cwd: string, files: string[], hidden?: (file: string) => boolean): string {
   const idx = ready.get(cwd);

@@ -73,6 +73,7 @@ function withoutAdded(content: string, record: boolean): string {
         if (record) summaries.push(summaryText(block));
         return '';
       })
+      .replace(LEADING_PROJECT_FILES, '')
       .replace(/^<context>[\s\S]*?<\/context>\n\n/, '')
       .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
       .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
@@ -93,6 +94,12 @@ function summaryText(block: string): string {
  * looks for it to know whether any message still carries the summary.
  */
 export const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+
+/**
+ * Code mode's <project_files> block in front of a message (projectFilesBlock in src/modes): the project's files and
+ * map, or the files changed since. Context the harness sends again when it is gone, never part of what was said.
+ */
+export const LEADING_PROJECT_FILES = /^<project_files>\n[\s\S]*?\n<\/project_files>\n\n/;
 
 /** The line a harness message is known by: its first, once a compaction summary in front of it is set aside. */
 export function harnessNoteLine(content: string): string {

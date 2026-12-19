@@ -730,8 +730,11 @@ describe('subagents', () => {
     expect(child.messages[0]).toEqual(fake.requests[0].messages[0]);
     expect(child.tools).toEqual(fake.requests[0].tools);
     expect(child.messages.length).toBe(2); // system + brief/task only: no parent history
+    // The parent's project block, then the brief: the shared prefix runs on through the block.
+    const block = fake.requests[0].messages[1].content.split('</project_files>\n\n')[0];
+    expect(child.messages[1].content.startsWith(`${block}</project_files>\n\n`)).toBe(true);
     expect(child.messages[1].content).toMatch(
-      /^\[subagent: explore\][\s\S]*code exploration agent[\s\S]*Tools you may use here: read_file[\s\S]*Task: find the answer$/,
+      /<\/project_files>\n\n\[subagent: explore\][\s\S]*code exploration agent[\s\S]*Tools you may use here: read_file[\s\S]*Task: find the answer$/,
     );
     // A write tool exists in the shared list but is refused for this agent.
     expect(fake.requests[2].messages.at(-1)!.content).toMatch(/write_file isn't available to this agent/);
@@ -834,7 +837,7 @@ describe('git status per turn', () => {
     writeFileSync(join(s.cwd, 'new.txt'), 'n');
     await collect(s.run('three', { signal: sig(), approve: yes }));
     const users = s.conversation.view.messages.filter((m) => m.role === 'user').map((m) => m.content);
-    expect(users[0]).toMatch(/^<git_status>\nbranch: main/);
+    expect(users[0]).toMatch(/^<project_files>\n[\s\S]*<\/project_files>\n\n<git_status>\nbranch: main/);
     expect(users[1]).toBe('two');
     expect(users[2]).toMatch(/new\.txt/);
     expect(s.system().content).not.toMatch(/uncommitted/);

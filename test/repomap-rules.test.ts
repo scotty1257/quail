@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { codePrompt, createSession } from '../src/modes';
+import { createSession, projectFilesBlock } from '../src/modes';
 import { prepareRepoIndex } from '../src/repo/repomap';
 
-/** A code-mode project with one ordinary file and one under secrets/, and its system prompt once the map is built. */
+/** A code-mode project with one ordinary file and one under secrets/, and its project block once the map is built. */
 async function promptWith(rules: { deny?: string[]; ask?: string[] }, treeSitter: boolean) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-map-rules-')));
   mkdirSync(join(cwd, 'secrets'));
@@ -15,7 +15,7 @@ async function promptWith(rules: { deny?: string[]; ask?: string[] }, treeSitter
   const config = { ...structuredClone(DEFAULTS), checkpoints: false };
   const s = createSession({ config, mode: 'code', cwd, model: 'small', rules });
   if (treeSitter) await prepareRepoIndex(cwd, () => ['app.ts', 'secrets/keys.ts']);
-  return codePrompt(s);
+  return projectFilesBlock(s).text;
 }
 
 describe("code mode's repo map and deny rules", () => {
@@ -26,7 +26,7 @@ describe("code mode's repo map and deny rules", () => {
     expect(p).not.toContain('keys.ts');
   });
 
-  it('keeps files an ask rule covers: nobody can be asked while the prompt is built', async () => {
+  it('keeps files an ask rule covers: nobody can be asked while the block is built', async () => {
     const p = await promptWith({ ask: ['read_file(secrets/**)'] }, true);
     expect(p).toContain('loadLiveKey');
   });

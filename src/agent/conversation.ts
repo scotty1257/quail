@@ -18,12 +18,21 @@ import { INTERRUPTED_BY_USER } from './toolcall';
  *   recorder compares `lineage` to tell an intended rewrite from a broken prefix.
  * - A memo ("the model has been told this git status / reminder") is recorded only with the bytes that carry it, and
  *   forgotten whenever `lineage` bumps, since the bytes may be gone. Never on an append: that would resend every step.
+ *   The one exception is `projectFiles`, whose text is the whole block as sent: it is kept while a message still holds
+ *   that block, because resending several thousand tokens after every trim of old tool output costs more than a
+ *   search through the messages.
  * - `position` names the same message across compaction, so checkpoints, /edit numbers and the page's buttons hold.
  * - At most one message carries the summary; this module places it.
  */
 
-/** What a conversation has told the model once and need not repeat while the bytes that told it are still there. */
-export type Memo = 'reminder' | 'git';
+/**
+ * What a conversation has told the model once and need not repeat while the bytes that told it are still there.
+ * `projectFiles` is code mode's <project_files> block, `projectChanges` the files created or deleted since it.
+ */
+export type Memo = 'reminder' | 'git' | 'projectFiles' | 'projectChanges';
+
+/** No memos: a new conversation, or one whose sent bytes changed. */
+const NO_MEMOS = { reminder: undefined, git: undefined, projectFiles: undefined, projectChanges: undefined };
 
 /** The conversation as saved: what saveSession writes and loadSessionById gives back, field for field. */
 export interface SavedConversation {
@@ -182,7 +191,7 @@ export class Conversation {
       away,
       turns,
       known,
-      told: { reminder: undefined, git: undefined },
+      told: { ...NO_MEMOS },
       generation: ++generations,
       lineage: ++lineages,
     });
@@ -268,7 +277,7 @@ export class Conversation {
       ...next,
       generation: ++generations,
       // The bytes that carried a memo may be gone, so the next message carries them again.
-      ...(rewrites ? { lineage: ++lineages, told: { reminder: undefined, git: undefined } } : {}),
+      ...(rewrites ? { lineage: ++lineages, told: { ...NO_MEMOS, projectFiles: stillCarried(next) } } : {}),
     };
     this.current = viewOf(this.state);
     return { ok: true, view: this.current, dropped: [...dropped] };
@@ -328,6 +337,12 @@ function recordTold(told: State['told'], tells: Tells | undefined, at: number): 
   return next;
 }
 
+/** The project-files memo when a message still holds the block it names (see the module comment). */
+function stillCarried(s: State): State['told']['projectFiles'] {
+  const memo = s.told.projectFiles;
+  return memo && s.messages.some((m) => m.role === 'user' && m.content.includes(memo.text)) ? memo : undefined;
+}
+
 /** Messages are frozen as they enter, so code that changes one in place (and so a sent byte) fails loudly. */
 function freezeAll(messages: StoredMessage[]): readonly StoredMessage[] {
   for (const m of messages) Object.freeze(m);
@@ -338,6 +353,8 @@ function viewOf(s: State): View {
   const told = Object.freeze({
     reminder: s.told.reminder && Object.freeze({ ...s.told.reminder }),
     git: s.told.git && Object.freeze({ ...s.told.git }),
+    projectFiles: s.told.projectFiles && Object.freeze({ ...s.told.projectFiles }),
+    projectChanges: s.told.projectChanges && Object.freeze({ ...s.told.projectChanges }),
   });
   return Object.freeze({
     generation: s.generation,

@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
+import { LEADING_PROJECT_FILES } from '../interaction/strip';
 import { estimateTokens } from '../llm/tokens';
 import { isHarnessMessage } from './kind';
 import { type ReasoningReplay, unwrapCall } from './request';
@@ -141,7 +142,8 @@ function clip(text: string, max: number): string {
 /**
  * Turns about to be dropped, as plain text for a standalone summary request: who said what, the calls made and their
  * output cut short (an output's gist is what matters once its turn is gone), the whole cut to about `maxTokens`.
- * The summary the first message carries is left out: the instruction passes the pinned facts on as they are.
+ * The summary the first message carries is left out: the instruction passes the pinned facts on as they are. So is
+ * code mode's project block, which is sent again by itself and would otherwise fill the user's clip.
  */
 export function renderTurns(messages: readonly Message[], maxTokens: number, tokens: (t: string) => number): string {
   const lines = messages.flatMap((m) => {
@@ -153,7 +155,7 @@ export function renderTurns(messages: readonly Message[], maxTokens: number, tok
       });
       return [...(m.content.trim() ? [`Assistant: ${clip(m.content.trim(), 4000)}`] : []), ...calls];
     }
-    const text = m.content.replace(LEADING_SUMMARY, '').trim();
+    const text = m.content.replace(LEADING_SUMMARY, '').replace(LEADING_PROJECT_FILES, '').trim();
     if (!text) return [];
     return [`${m.role === 'user' ? (isHarnessMessage(m) ? 'quail' : 'User') : 'System'}: ${clip(text, 4000)}`];
   });

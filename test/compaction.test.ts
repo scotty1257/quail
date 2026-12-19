@@ -383,7 +383,7 @@ describe('compaction in the loop', () => {
       fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
       await go(s, `first question${filler}`);
       await go(s, `second question${filler}`);
-      expect(s.conversation.view.messages[0].content).toMatch(/^<git_status>/);
+      expect(s.conversation.view.messages[0].content).toMatch(/<\/project_files>\n\n<git_status>/);
       expect(s.conversation.view.messages[2].content).not.toMatch(/<git_status>/);
       return s;
     }
@@ -398,7 +398,7 @@ describe('compaction in the loop', () => {
       expect(evs).toContainEqual({ type: 'notice', text: expect.stringMatching(/hook blocked this message/) });
       expect(s.conversation.view.told.git).toBeUndefined();
       await go(s, 'first question');
-      expect(lastSent()).toMatch(/^<git_status>\nbranch: main/);
+      expect(lastSent()).toMatch(/<\/project_files>\n\n<git_status>\nbranch: main/);
     });
 
     it('sends it again after a compaction summarised that message away', async () => {

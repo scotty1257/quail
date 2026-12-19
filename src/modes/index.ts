@@ -20,7 +20,7 @@ import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
 import { projectFiles, sh } from '../repo/project';
-import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repo/repomap';
+import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
 import { calculateTool } from '../tools/calc';
@@ -368,9 +368,9 @@ function gitSnapshot(cwd: string): { branch: string; text: string; changes: numb
 }
 
 /**
- * Whether a deny rule keeps a file out of the system prompt's file list and repo map. Ask rules don't count: nobody
- * can be asked while the prompt is built, and read_file asks when the model opens one. Rules are fixed for the
- * session, so the prompt stays byte-identical across turns.
+ * Whether a deny rule keeps a file out of the prompts: code mode's file list and repo map, and either project mode's
+ * instructions. Ask rules don't count: nobody can be asked while a prompt is built, and read_file asks when the model
+ * opens one.
  */
 const deniedInPrompt = (rules: Rules, cwd: string) =>
   rules.deny.length ? (file: string) => decide(rules, 'read_file', { path: file }, cwd) === 'deny' : undefined;
@@ -475,22 +475,24 @@ function projectCommands(cwd: string): string[] {
 }
 
 /**
+ * What code mode's system prompt says in place of the project's own section, which rides in the first message
+ * (projectFilesBlock). Small models skip a block they were not told about.
+ */
+const PROJECT_FILES_RULES = [
+  '## This project',
+  "The project's files and repo map come with the first message in <project_files>.",
+  "That block also holds the Environment (working directory, test command) and the project's instructions. Follow those instructions as you follow these rules.",
+  'A later message names the files created or deleted since then, under "Files changed this session".',
+].join('\n');
+
+/**
  * Code mode's system prompt. `style` defaults to the session's current model; createSession passes the one it pinned
- * for the conversation, so /model mid-conversation leaves the prompt as it was.
+ * for the conversation, so /model mid-conversation leaves the prompt as it was. Nothing in it names the project or
+ * the date, so it is byte-identical in every project and the server's cache of it (and a saved slot) carries over;
+ * the project's section goes in the conversation's first message instead (projectFilesBlock).
  */
 export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): string {
-  const cwd = s.cwd;
-  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
-  const denied = deniedInPrompt(s.settings.rules, cwd);
-  const files = denied ? projectFiles(cwd).filter((f) => !denied(f)) : projectFiles(cwd);
-  const map = repoMapText(cwd, files, denied);
-  const docs = hasApiDocs(s.config, cwd);
-  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
-  const instructions = trustedInstructions(cwd)
-    .filter((f) => !denied?.(f.path))
-    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
-    .join('\n\n');
-
+  const docs = hasApiDocs(s.config, s.cwd);
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     style === 'prose' ? howToWorkProse(docs) : howToWork(docs),
@@ -498,8 +500,37 @@ export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): 
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
     hasImageGen(s) ? `## Pictures\n${IMAGEGEN_GUIDE}` : '',
-    // Everything above is the same for every project and session; what follows is this project's. Servers can
-    // then reuse the shared part of the prompt across sessions.
+    PROJECT_FILES_RULES,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/** The project's files (or `files`) as the model may see them: without those a deny rule covers (deniedInPrompt). */
+function visibleFiles(s: Session, files = projectFiles(s.cwd)): string[] {
+  const denied = deniedInPrompt(s.settings.rules, s.cwd);
+  return denied ? files.filter((f) => !denied(f)) : files;
+}
+
+/**
+ * Code mode's <project_files> block: the Environment, the trusted project instructions, the file list and the repo
+ * map, as the system prompt carried them before they moved out of it. `files` is the list it was built from, which
+ * later "Files changed this session" lines are measured against. The map is the tree-sitter one once the index has
+ * settled, else the regex fallback (repoMapText). Several thousand tokens: it is sent once per conversation, and again
+ * only when compaction or a cut took the message that carried it.
+ */
+export function projectFilesBlock(s: Session): { text: string; files: string[] } {
+  const cwd = s.cwd;
+  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const denied = deniedInPrompt(s.settings.rules, cwd);
+  const files = visibleFiles(s);
+  const map = repoMapText(cwd, files, denied);
+  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
+  const instructions = trustedInstructions(cwd)
+    .filter((f) => !denied?.(f.path))
+    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
+    .join('\n\n');
+  const sections = [
     [
       '## Environment',
       `- Working directory: ${cwd}`,
@@ -516,11 +547,33 @@ export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): 
         : []),
     ].join('\n'),
     instructions && `## Project instructions\n${instructions}`,
-    `## Files\n${repoMap(files) || '(empty directory)'}`,
+    `## Files\n${repoMap([...files]) || '(empty directory)'}`,
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  ];
+  return { text: `<project_files>\n${sections.filter(Boolean).join('\n\n')}\n</project_files>`, files };
+}
+
+/** The most created and deleted files one "Files changed this session" message names. */
+const CHANGED_FILES_SHOWN = 20;
+
+/**
+ * The files created (`+`) and deleted (`-`) in `now` since the list `before` was sent, one per line, or '' when
+ * none were. A build that writes hundreds of untracked files is cut to CHANGED_FILES_SHOWN lines and a count.
+ */
+export function filesChanged(before: ReadonlySet<string>, now: readonly string[]): string {
+  const current = new Set(now);
+  const lines = [
+    ...[...current]
+      .filter((f) => !before.has(f))
+      .sort()
+      .map((f) => `+ ${f}`),
+    ...[...before]
+      .filter((f) => !current.has(f))
+      .sort()
+      .map((f) => `- ${f}`),
+  ];
+  const more = lines.length - CHANGED_FILES_SHOWN;
+  return [...lines.slice(0, CHANGED_FILES_SHOWN), ...(more > 0 ? [`… ${more} more`] : [])].join('\n');
 }
 
 /**
@@ -654,25 +707,48 @@ export function createSession(o: {
   savedMockups?: string | null;
 }): Session {
   const prompt = PROMPTS[o.mode];
-  // Build the code-mode prompt once per session (repo map + git calls are not free).
-  // It's built once per session and never changes afterwards, so model servers can cache its tokens.
-  // The other modes' prompts (work's included) are cheap to build, and the session freezes the first one it gets.
-  // Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt (new date, instructions)
-  // once, but within a conversation the text never changes.
+  // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
+  // tokens. Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt once, but within a
+  // conversation the text never changes. The rules' style is pinned on that build: a /model switch later must not
+  // turn a checklist prompt into a prose one (or back). The other modes' prompts are cheap to build, and the session
+  // freezes the first one it gets.
   let cached: { id: string; text: string } | undefined;
-  // The rules' style is pinned on the conversation's first build, even while the repo map is still settling: a /model
-  // switch before then must not turn a checklist prompt into a prose one (or back) between two builds.
-  let style: { id: string; value: 'checklist' | 'prose' } | undefined;
   const systemPrompt =
     o.mode === 'code'
       ? (s: Session) => {
-          if (cached && cached.id === s.id) return cached.text;
-          if (style?.id !== s.id) style = { id: s.id, value: promptStyle(s.config, s.model) };
-          const p = codePrompt(s, style.value);
-          if (repoIndexSettled(s.cwd)) cached = { id: s.id, text: p }; // don't freeze the regex fallback while the tree-sitter map is still building
-          return p;
+          if (cached?.id !== s.id) cached = { id: s.id, text: codePrompt(s, promptStyle(s.config, s.model)) };
+          return cached.text;
         }
       : prompt;
+  // The <project_files> block this session last sent, and the files it listed. The conversation's projectFiles memo
+  // says whether a message still carries it.
+  let shownProject: { block: string; files: ReadonlySet<string> } | undefined;
+
+  /**
+   * Code mode's project block for this turn: the whole block when no message in the conversation carries it (the
+   * first turn, after compaction or a cut took that message, after /clear or a resume), else a "Files changed this
+   * session" note when the files created or deleted since it differ from what the conversation was last told, else
+   * nothing. A block built from the regex map while tree-sitter was still parsing stays as it was: sending a better
+   * map would put thousands of tokens in the conversation twice, so the next one comes only when this one is gone.
+   */
+  function projectContext(s: Session): string | undefined {
+    const told = s.conversation.view.told;
+    if (!shownProject || told.projectFiles?.text !== shownProject.block) {
+      const built = projectFilesBlock(s);
+      shownProject = { block: built.text, files: new Set(built.files) };
+      // Told once the message carrying it is in the conversation (a hook may still block it).
+      s.turnTells.projectFiles = built.text;
+      s.turnTells.projectChanges = ''; // the list just sent is current
+      return built.text;
+    }
+    // Measured against the list as the rules show it now, so a file a newly added deny rule hides is not "deleted".
+    const changes = filesChanged(new Set(visibleFiles(s, [...shownProject.files])), visibleFiles(s));
+    if (changes === (told.projectChanges?.text ?? '')) return;
+    s.turnTells.projectChanges = changes;
+    const list = changes ? `\n${changes}` : ' none, the file list sent before is current again';
+    return `<project_files>\nFiles changed this session:${list}\n</project_files>`;
+  }
+
   const id = o.id ?? randomUUID();
   // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42). Saved
   // without the count, a conversation whose newest checkpoint names a position past its end had its oldest turns
@@ -699,12 +775,15 @@ export function createSession(o: {
     const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
-      // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.
+      // The first turn waits (briefly) for the tree-sitter repo map, so the project block carries it.
       await Promise.race([
         prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)),
         new Promise((r) => setTimeout(r, 15000)),
       ]);
+      // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
+      const project = projectContext(s);
+      if (project) blocks.push(project);
       if (panes.length) blocks.push(['<context>', ...panes, '</context>'].join('\n'));
       // No profile here: measured against the code fixtures it adds 2.6–6% to a task's prefill, over the 2% budget
       // (docs/performance.md, "The profile in context"). Ask and chat carry it.
@@ -780,7 +859,7 @@ export function createSession(o: {
     mockups: o.mockups ?? newMockups(o.savedMockups),
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
-      return def ? createAgentSession(parent, def) : undefined;
+      return def ? createAgentSession(parent, def, shownProject?.block ?? projectFilesBlock(parent).text) : undefined;
     },
   });
   if (isProjectMode(o.mode)) {
@@ -810,10 +889,12 @@ function newMockups(saved: string | null | undefined): Mockups {
 
 /**
  * A subagent: a fresh conversation that starts from the parent's frozen prefix — the same system prompt and tool
- * schemas, byte for byte — so its first request reuses what the server already has cached. Its role and allowed
- * tools travel in its first user message; tools outside that set are refused, not hidden.
+ * schemas, byte for byte — so its first request reuses what the server already has cached. Its first user message
+ * starts with `project`, the <project_files> block the parent sent (the parent's first message starts with it too,
+ * so the shared prefix runs on through it), then its role and allowed tools; tools outside that set are refused, not
+ * hidden.
  */
-function createAgentSession(parent: Session, def: AgentDef): Session {
+function createAgentSession(parent: Session, def: AgentDef, project: string): Session {
   const docs = hasApiDocs(parent.config, parent.cwd);
   const allowed = def.tools.filter(
     (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && (docs || n !== 'api_docs'),
@@ -851,6 +932,7 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
       : allowed,
   );
   child.brief = [
+    project,
     `[subagent: ${def.name}] You are now working as a subagent for the main agent, in a separate conversation.`,
     def.prompt,
     `Tools you may use here: ${[...child.allowedTools].join(', ')}. Any other tool will be refused.`,

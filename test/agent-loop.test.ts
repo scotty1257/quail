@@ -438,19 +438,19 @@ describe('thinking-toggle detector', () => {
 });
 
 describe('/context before the first turn', () => {
-  it('estimates the prefix without freezing it, so the first turn still builds it after beforeTurn', async () => {
+  it('estimates the prefix without freezing it, and the first message lists the files as they are then', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'early.ts'), 'export const a = 1;\n');
     const preview = s.contextSnapshot();
-    expect(preview.system).toContain('early.ts');
+    expect(preview.system).not.toContain('early.ts'); // the files ride in the first message's <project_files>
     expect(preview.tools.length).toBeGreaterThan(0);
-    // A file that appears between /context and the first message is in the prompt the first turn sends.
+    // A file that appears between /context and the first message is in the list the first turn sends.
     writeFileSync(join(s.cwd, 'later.ts'), 'export const b = 2;\n');
     fake.script = [{ content: 'done' }];
     await collect(s.run('hi', { signal: sig(), approve: yes }));
-    const system = fake.requests.at(-1)?.messages.find((m) => m.role === 'system')?.content ?? '';
-    expect(system).toContain('later.ts');
-    expect(s.contextSnapshot().system).toBe(system);
+    const sent = fake.requests.at(-1)?.messages ?? [];
+    expect(sent.find((m) => m.role === 'user')?.content).toMatch(/^<project_files>[\s\S]*later\.ts/);
+    expect(s.contextSnapshot().system).toBe(sent.find((m) => m.role === 'system')?.content);
   });
 });
 

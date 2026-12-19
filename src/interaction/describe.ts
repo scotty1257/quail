@@ -74,7 +74,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** The blocks quail puts in front of what the owner typed (stripContext removes each when it is whole). */
-const LEADING_BLOCK = /^<(?:conversation_summary|context|web_results|git_status|api_reference|hook_context)[\s>]/;
+const LEADING_BLOCK =
+  /^<(?:conversation_summary|project_files|context|web_results|git_status|api_reference|hook_context)[\s>]/;
 
 /**
  * What the owner typed at the start of a message, given its first DESCRIPTION_READ_CHARS. When the message was `cut`
