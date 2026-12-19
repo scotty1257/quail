@@ -6,7 +6,7 @@ import type { Config, LocalServer } from '../config';
 import { llamaLogPath } from '../llm/llamalog';
 import { isRouterList } from '../llm/llamaserver';
 import { localBaseUrl } from '../llm/providers';
-import { configPath, dataDir } from '../paths';
+import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { mtpModelIds, NO_FLASH_ATTN_CTX, noFlashAttnModelIds, qwen4ModelIds } from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
@@ -120,6 +120,17 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
   }
 }
 
+/** Whether `[local] args` set `--slot-save-path` themselves: then the files are theirs, not quail's to manage. */
+export const choosesSlotSavePath = (args: string[]) => args.some((a) => /^--slot-save-path(=|$)/.test(a));
+
+/**
+ * Whether quail starts its llama-server with its own slot folder (slotsDir), where src/llm/slotcache.ts saves and
+ * restores prompt caches: `[local] slotCache` on, and `[local] args` not choosing a folder of their own.
+ */
+export function ownsSlotFolder(local: Pick<LocalServer, 'slotCache' | 'args'>): boolean {
+  return local.slotCache && !choosesSlotSavePath(local.args);
+}
+
 /**
  * The arguments quail starts llama-server with: router mode on the models folder, bound to this machine only, then
  * `[local] args`. `--models-max 1` keeps one model in memory: on the 48 GB Mac the 35B leaves no room for a second,
@@ -128,7 +139,8 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
  * `--parallel 1 --jinja --n-gpu-layers 99`, plus `--ctx-size` and `--flash-attn` from the preset; `--host` and
  * `--port` stay its own (each model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model
  * the vision projector in its folder by itself (src/models/local.ts). `preset` is the `--models-preset` file from
- * writeModelsPreset, when there is one.
+ * writeModelsPreset, when there is one. With `[local] slotCache`, `--slot-save-path` (which the router passes on to
+ * each model's server) lets a session save and restore its prompt cache (src/llm/slotcache.ts).
  */
 export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
   return [
@@ -141,6 +153,7 @@ export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
     '--port',
     String(local.port),
     ...(preset ? ['--models-preset', preset] : []),
+    ...(ownsSlotFolder(local) ? ['--slot-save-path', slotsDir()] : []),
     ...local.args,
   ];
 }
@@ -312,6 +325,8 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const logPath = llamaLogPath();
   ensurePrivateDir(dirname(logPath));
   const run: Run = { logFrom: existsSync(logPath) ? statSync(logPath).size : 0 };
+  // Created private here, not by the server: its files hold the text of conversations.
+  if (ownsSlotFolder(local)) ensurePrivateDir(slotsDir());
   const argv = llamaServerArgv(local, writeModelsPreset(local));
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);

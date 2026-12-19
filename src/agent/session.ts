@@ -27,6 +27,7 @@ import {
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { hostedModel, isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
+import { prefixBytes, type SessionSlot, sessionSlot } from '../llm/slotcache';
 import {
   clampLevel,
   LLAMA_THINK_BUDGET,
@@ -356,6 +357,12 @@ export class Session {
    */
   private prefix?: FrozenPrefix;
   private prefixDate = '';
+  /**
+   * The prompt cache saved on disk for this prefix (src/llm/slotcache.ts): undefined until the conversation's first
+   * request decides, null when it doesn't apply (a hosted model, a subagent, a resumed conversation, `[local]
+   * slotCache` off).
+   */
+  private slotCache?: SessionSlot | null;
 
   /** A subagent may only run these (by name); everything else is refused. Undefined = no restriction. */
   allowedTools?: Set<string>;
@@ -364,6 +371,8 @@ export class Session {
 
   /** Start from another session's frozen prefix (a subagent sharing its parent's cached system prompt and tools). */
   inheritPrefix(from: Session) {
+    // The parent's slot holds its conversation: a restore would replace it, a save would store the wrong one.
+    this.slotCache = null;
     this.prefix = from.frozenPrefix;
     this.surface = from.surface;
     this.prefixDate = from.prefixDate;
@@ -507,6 +516,7 @@ export class Session {
     this.lastPromptTokens = 0;
     this.prefix = undefined;
     this.surface = undefined;
+    this.slotCache = undefined;
     this.id = randomUUID();
     this.history.newConversation(this.id);
     this.title = null;
@@ -1265,6 +1275,13 @@ export class Session {
     const { temperature, ...sampling } = localSampling(this.config, this.model, !!stepThink) ?? {
       temperature: this.config.temperature[this.mode],
     };
+    // Only before a new conversation's first request: with one server slot, a restore replaces what the slot holds,
+    // and a resumed conversation may still be warm there, its whole history and not just the prefix.
+    if (this.slotCache === undefined) {
+      const resumed = this.conversation.view.messages.some((m) => m.role === 'assistant');
+      this.slotCache = resumed ? null : (sessionSlot(this.config, this.model) ?? null);
+      await this.slotCache?.restore(prefixBytes(this.frozenPrefix), opts.signal);
+    }
     yield this.requestEvent(req);
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
@@ -1392,6 +1409,8 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetried = false;
+    // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
+    if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop };
   }
 

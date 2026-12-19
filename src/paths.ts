@@ -51,6 +51,12 @@ export const profilesDir = () => process.env.QUAIL_PROFILES_DIR || join(configDi
 /** The SQLite database: QUAIL_DB when set (`:memory:` works), else quail.db in the data directory. */
 export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
 
+/** Caches quail can rebuild, kept apart from the user's data so they can be deleted whole. */
+export const cacheDir = () => join(dataDir(), 'cache');
+
+/** llama-server's saved prompt caches (`--slot-save-path`, src/llm/slotcache.ts). */
+export const slotsDir = () => join(cacheDir(), 'slots');
+
 /** Input history shared by every session. */
 export const historyPath = () => join(dataDir(), 'history.jsonl');
 

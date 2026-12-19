@@ -17,6 +17,7 @@ import {
   managedLocal,
   modelsPresetIni,
 } from '../src/models/llamastart';
+import { slotsDir } from '../src/paths';
 import { gguf } from './gguf-builder';
 
 const servers: Server[] = [];
@@ -79,6 +80,8 @@ describe('the [local] llama-server command line', () => {
       '127.0.0.1',
       '--port',
       '8090',
+      '--slot-save-path',
+      slotsDir(),
       ...['-np', '1', '--jinja', '-ngl', '99'],
     ]);
   });
@@ -93,7 +96,7 @@ describe('the [local] llama-server command line', () => {
   it('passes a models preset before [local] args when given one', () => {
     const argv = llamaServerArgv({ ...DEFAULTS.local, models: '/m', port: 8090 }, '/data/llama-models.ini');
     expect(argv.slice(8, 10)).toEqual(['--models-preset', '/data/llama-models.ini']);
-    expect(argv.slice(10)).toEqual(DEFAULTS.local.args);
+    expect(argv.slice(12)).toEqual(DEFAULTS.local.args);
   });
 
   it('writes an MTP section per model id, leaving out ids that could break the INI', () => {

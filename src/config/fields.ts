@@ -114,6 +114,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'local.slotCache',
+    section: 'Local server',
+    label: 'Keep the prompt cache on disk',
+    help: 'A new session loads the system prompt and tools from disk instead of re-reading them. Takes effect when quail next starts llama-server.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
     key: 'autoApprove',
     section: 'Approvals',
     label: 'Start code and work mode in auto mode',

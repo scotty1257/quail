@@ -95,6 +95,7 @@ Classifications:
 | config:imageModel | config | imageModel |  |
 | config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
+| config:local.slotCache | config | local.slotCache |  |
 | config:local.start | config | local.start |  |
 | config:location | config | location |  |
 | config:maxSteps | config | maxSteps |  |
@@ -315,6 +316,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:escalation | config | Settings page, generated from config.fields |
 | config:grounding | config | Settings page, generated from config.fields |
 | config:imageModel | config | Settings page, generated from config.fields |
+| config:local.slotCache | config | Settings page, generated from config.fields |
 | config:location | config | Settings page, generated from config.fields |
 | config:maxSteps | config | Settings page, generated from config.fields |
 | config:memory.capture | config | Settings page, generated from config.fields |

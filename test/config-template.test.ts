@@ -42,7 +42,7 @@ describe('the default models', () => {
     const table = CONFIG_TEMPLATE.slice(CONFIG_TEMPLATE.indexOf('\n[local]') + 1);
     const lines = table
       .split('\n')
-      .slice(1, 5)
+      .slice(1, 6)
       .map((l) => l.replace(/^# /, '').replace(/\s+#.*$/, ''));
     expect(parse(lines.join('\n'))).toEqual(DEFAULTS.local);
   });

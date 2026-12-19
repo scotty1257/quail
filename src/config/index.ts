@@ -222,6 +222,11 @@ export interface LocalServer {
   port: number;
   args: string[];
   start: boolean;
+  /**
+   * Save each mode's prompt cache to disk after a session's first reply and restore it before the next session's
+   * first request, so a new session skips re-reading the system prompt and tools (src/llm/slotcache.ts).
+   */
+  slotCache: boolean;
 }
 
 export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
@@ -315,6 +320,7 @@ export const DEFAULTS: Config = {
     // window where Metal can't run it (src/models/llamastart.ts). A flag here would win over the preset.
     args: ['-np', '1', '--jinja', '-ngl', '99'],
     start: true,
+    slotCache: true,
   },
   warmup: true,
   telemetry: true,
@@ -589,6 +595,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # port = 8080                 # on 127.0.0.1
 # args = ["-np", "1", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model (-c or -fa here wins over quail's per-model choice)
 # start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
+# slotCache = true            # save each mode's prompt cache to disk so a new session skips re-reading it (keeps 4 files)
 
 [think]
 # ask = false

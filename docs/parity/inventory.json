@@ -564,6 +564,20 @@
     }
   },
   {
+    "id": "config:local.slotCache",
+    "kind": "config",
+    "label": "local.slotCache",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:local.start",
     "kind": "config",
     "label": "local.start",

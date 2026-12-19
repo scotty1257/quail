@@ -1,5 +1,7 @@
+import { existsSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import type { Reply } from './fake-ollama';
 
 /**
@@ -51,6 +53,15 @@ export class FakeOpenAI {
    * gives each entry.
    */
   singleModel?: string;
+  /**
+   * Router: the `--slot-save-path` every model's server lists in its arguments. Slot saves write a small file there and
+   * restores need one, as llama-server's do.
+   */
+  slotSavePath?: string;
+  /** Every POST /slots/<id>?action=… in order: the slot, the action, the body and how many chats came before it. */
+  slotActions: { slot: string; action: string; body: Record<string, unknown>; chatsBefore: number }[] = [];
+  /** Answer every slot action with this status and message (the server's 400 or 501), instead of doing it. */
+  slotError?: { status: number; message: string };
   private server?: Server;
   private lastPrompt = '';
   /** Router: the loads that end by count (loadPolls), by model id: the lists still to show each one as loading. */
@@ -228,7 +239,13 @@ export class FakeOpenAI {
           status: {
             value: m.status,
             ...(m.failed ? { failed: true, exit_code: 1 } : {}),
-            args: ['llama-server', '--port', '0', ...(m.path ? ['--model', m.path] : [])],
+            args: [
+              'llama-server',
+              '--port',
+              '0',
+              ...(this.slotSavePath ? ['--slot-save-path', this.slotSavePath] : []),
+              ...(m.path ? ['--model', m.path] : []),
+            ],
           },
           architecture: { input_modalities: m.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
         })),
@@ -261,6 +278,8 @@ export class FakeOpenAI {
       else finish();
       return json(200, { success: true });
     }
+    const slot = /^\/slots\/(\d+)$/.exec(url.pathname);
+    if (slot) return this.slotAnswer(slot[1], url, body, error, json);
     if (url.pathname === '/props' && !url.searchParams.get('model'))
       return json(200, { role: 'router', max_instances: 1, default_generation_settings: { params: null, n_ctx: 0 } });
     const named = url.pathname === '/props' ? url.searchParams.get('model') : body.model;
@@ -281,8 +300,36 @@ export class FakeOpenAI {
     return undefined;
   }
 
+  /** A slot action through the router: it needs the model named in the body, as llama.cpp 1.2.0's does. */
+  private slotAnswer(
+    slot: string,
+    url: URL,
+    body: Record<string, unknown>,
+    error: (status: number, message: string) => void,
+    json: (status: number, j: unknown) => void,
+  ) {
+    const action = url.searchParams.get('action') ?? '';
+    this.slotActions.push({ slot, action, body, chatsBefore: this.requests.length });
+    if (typeof body.model !== 'string') return error(400, 'model name is missing from the request');
+    if (this.slotError) return error(this.slotError.status, this.slotError.message);
+    if (!this.slotSavePath) return error(501, 'This server does not support slots action.');
+    const path = join(this.slotSavePath, String(body.filename));
+    if (action === 'save') {
+      writeFileSync(path, 'kv');
+      return json(200, { id_slot: Number(slot), filename: body.filename, n_saved: 42 });
+    }
+    if (action === 'restore') {
+      if (!existsSync(path))
+        return error(400, 'Unable to restore slot: No available space in KV cache or invalid slot save file');
+      return json(200, { id_slot: Number(slot), filename: body.filename, n_restored: 42 });
+    }
+    return error(400, 'Invalid action');
+  }
+
   reset() {
     this.script = [];
+    this.slotActions = [];
+    this.slotError = undefined;
     this.requests = [];
     this.headers = [];
     this.aborted = 0;

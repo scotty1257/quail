@@ -532,7 +532,7 @@ describe('localModelId', () => {
 });
 
 describe('routerAfterPull', () => {
-  const local = { models: '/m', port: 8080, args: [], start: true };
+  const local = { models: '/m', port: 8080, args: [], start: true, slotCache: false };
   const ours = { pid: 42, command: 'llama-server --models-dir /m --models-max 1 --host 127.0.0.1 --port 8080' };
   const deps = (list: Awaited<ReturnType<RouterDeps['readList']>>, extra: Partial<RouterDeps> = {}): RouterDeps => ({
     readList: async () => list,
