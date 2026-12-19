@@ -16,6 +16,7 @@
       "!!.claude",
       "!!bench",
       "!!test/fixtures/desktop",
+      "!!test/fixtures/eval-real",
       "!package-lock.json"
     ]
   },

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { condenseTestOutput } from '../tools/testoutput';
 import type { TaskQuality } from './quality';
 
@@ -20,6 +21,14 @@ export interface Task {
   check: (o: { answer: string; dir: string }) => boolean;
   /** What diff-quality scoring needs. Tasks without it get no clean score. */
   quality?: TaskQuality;
+  /**
+   * The run's step limit, 15 when not given. The small tasks finish well inside 15; the v07-real tasks are modelled on
+   * sessions that needed dozens of steps (search a big repo, write a long file in parts), so a tight limit would
+   * measure the limit rather than the model.
+   */
+  maxSteps?: number;
+  /** The run's wall-clock limit in seconds, 240 when not given; long tasks on local hardware need more. */
+  timeoutSec?: number;
 }
 
 /** One test command a check ran: what it was, how it exited (null when killed by the timeout) and what it printed. */
@@ -59,6 +68,17 @@ export const nodeTest = (dir: string) => runTests(dir, 'node', ['--test', '--tes
  * that finds no tests fails too, so deleting the tests doesn't pass.
  */
 export const pythonTest = (dir: string) => runTests(dir, 'python3', ['-B', '-m', 'unittest']);
+
+/**
+ * Whether the C++ test file `test` builds and passes in `dir`. It is compiled with every `.cpp` file there that isn't
+ * a test (`test_*.cpp`), as C++17 with warnings as errors, into a binary named after the test, which must exit 0.
+ */
+export function cppTest(dir: string, test: string): boolean {
+  const sources = readdirSync(dir).filter((f) => f.endsWith('.cpp') && !f.startsWith('test_'));
+  const bin = test.replace(/\.cpp$/, '');
+  const flags = ['-std=c++17', '-Wall', '-Wextra', '-Werror'];
+  return runTests(dir, 'clang++', [...flags, '-o', bin, test, ...sources.sort()]) && runTests(dir, `./${bin}`, []);
+}
 
 /**
  * The hidden check's verdict as `--record` saves it. With tests, the last test command it ran and, when the check

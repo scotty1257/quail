@@ -195,7 +195,8 @@ export interface TaskResult {
 
 /**
  * The tasks for `--suite`: eval's own suites by name, and the named task lists passed in (`live` for the live coding
- * tasks of `quail bench live`, `v06` and `v06-small`). They're passed in because they build on this module.
+ * tasks of `quail bench live`, `v06`, `v06-small` and `v07-real`). They're passed in because they build on this
+ * module.
  */
 export function selectTasks(suites: string[] | undefined, named: Record<string, Task[]>): Task[] {
   if (!suites?.length) return TASKS;
@@ -239,7 +240,7 @@ export function clearScratchTables(): void {
   db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
 }
 
-/** What ended a run's turn: the model answered, it hit the step limit, the 240 s timeout fired, or a request failed. */
+/** What ended a run's turn: the model answered, it hit the step limit, the time limit fired, or a request failed. */
 export type RunEnd = 'finished' | 'step-limit' | 'timeout' | 'error';
 
 /** `--record`: everything needed to read a run back and sort its failure, one JSON file per (model, task, run). */
@@ -347,6 +348,11 @@ export function scoreRun(
   return { clean: isClean(checks), checks };
 }
 
+/** How long a task may run: its own step and time limits, or the 15 steps and 240 s every task used to share. */
+export function taskLimits(task: Pick<Task, 'maxSteps' | 'timeoutSec'>): { maxSteps: number; timeoutMs: number } {
+  return { maxSteps: task.maxSteps ?? 15, timeoutMs: (task.timeoutSec ?? 240) * 1000 };
+}
+
 async function runTask(
   config: Config,
   model: string,
@@ -362,13 +368,14 @@ async function runTask(
   task.setup?.();
 
   const mode = suiteMode[task.suite];
-  const cfg: Config = { ...config, maxSteps: 15, escalateAfter: 0, grounding: 'off', checkpoints: false };
+  const { maxSteps, timeoutMs } = taskLimits(task);
+  const cfg: Config = { ...config, maxSteps, escalateAfter: 0, grounding: 'off', checkpoints: false };
   const s = createSession({ config: cfg, mode, cwd: dir, model, skills: false });
   s.auto = true;
   s.seed = run;
   s.think = mode === 'code' ? config.think.code : false;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 240_000);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   const started = Date.now();
   let answer = '';
   let tokens = 0;
