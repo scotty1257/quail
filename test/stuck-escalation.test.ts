@@ -33,6 +33,13 @@ describe('the first error of a same-output streak', () => {
     expect(r.firstError('run_command')).toBe('FAIL test/app.test.js');
   });
 
+  it('skips a line that only says there were no errors', () => {
+    const r = new RepeatedCalls();
+    const out = `Found 0 errors. Watching for file changes.\n${'x'.repeat(80)}\nTypeError: total is undefined`;
+    r.ran('run_command', { command: 'x' }, true, false, false, false, out);
+    expect(r.firstError('run_command')).toBe('TypeError: total is undefined');
+  });
+
   it('is cut to 200 characters', () => {
     const r = new RepeatedCalls();
     r.ran('run_command', { command: 'x' }, true, false, false, false, `Error: ${'x'.repeat(400)}`);

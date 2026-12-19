@@ -55,6 +55,9 @@ beforeEach(() => {
   vi.stubEnv('SNAKE_SCORES', undefined);
 });
 
+/** How long one task's check may take: it compiles and runs real tests. */
+const CHECK_TIMEOUT = 60_000;
+
 describe('taskLimits', () => {
   it('keeps the old 15 steps and 240 s for a task that sets neither', () => {
     expect(taskLimits({})).toEqual({ maxSteps: 15, timeoutMs: 240_000 });
@@ -87,15 +90,22 @@ describe('the v07-real suite', () => {
     },
   );
 
-  it.each(REAL_TASKS.map((t) => [t.id, t] as const))('%s fails its check as the task starts', (_id, t) => {
-    expect(checkPasses(t, t.files ?? {})).toBe(false);
-  });
+  // The checks run real test commands, and clang++ alone takes several seconds when an eval or another check shares
+  // the machine: the default 5 s timed out there.
+  it.each(REAL_TASKS.map((t) => [t.id, t] as const))(
+    '%s fails its check as the task starts',
+    (_id, t) => {
+      expect(checkPasses(t, t.files ?? {})).toBe(false);
+    },
+    CHECK_TIMEOUT,
+  );
 
   it.each(REAL_TASKS.map((t) => [t.id, t] as const))(
     '%s passes its check, hidden tests included, with the reference solution',
     (_id, t) => {
       expect(checkPasses(t, solved(t))).toBe(true);
     },
+    CHECK_TIMEOUT,
   );
 });
 

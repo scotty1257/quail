@@ -127,8 +127,11 @@ export class RepeatedCalls {
 /** What a line that reports a failure looks like, in the test runners' and interpreters' output quail sees. */
 const ERROR_LINE = /error|Error|FAIL|✕|●|Traceback|assert/;
 
+/** A summary line that names errors only to say there were none (tsc's "Found 0 errors", "no failures"). */
+const NO_ERRORS = /\b(?:0|no) (?:errors?|failures?|failed)\b/i;
+
 function firstErrorLine(output: string): string | undefined {
-  const line = output.split('\n').find((l) => ERROR_LINE.test(l));
+  const line = output.split('\n').find((l) => ERROR_LINE.test(l) && !NO_ERRORS.test(l));
   return line?.trim().slice(0, 200);
 }
 
