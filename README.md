@@ -728,7 +728,7 @@ The `[local]` table says which folder and how to run it:
 [local]
 models = "~/models"      # ~ is expanded; a relative folder is under your home folder
 port   = 8080            # on 127.0.0.1
-args   = ["-c", "131072", "-np", "1", "--jinja", "-ngl", "99"]   # for every model
+args   = ["-np", "1", "--jinja", "-ngl", "99"]   # for every model
 start  = true
 ```
 
@@ -741,8 +741,10 @@ every role at the same model unless you mean to switch.
 Flash attention is on for every model except those whose architecture Metal has no flash-attention kernel for
 (Inkling-2-Mini's `inkling2_loop`): there it would run on the CPU and be several times slower, so quail reads each
 GGUF's header and turns it off for just those models, through the preset file `~/.local/share/quail/llama-models.ini`.
-It can't go in `args`, because a flag there wins over the preset for every model. Put `-fa` in `[local] args` to
-choose for all models yourself.
+Every model gets a 128k window (`ctx-size = 131072`) there too, except those without flash attention, which get 64k:
+without it the attention for a 128k window doesn't fit beside the model in GPU memory. Neither can go in `args`,
+because a flag there wins over the preset for every model. Put `-fa` or `-c` in `[local] args` to choose for all
+models yourself.
 
 Qwen4 models (a GGUF whose architecture starts with `qwen4`, such as Unsloth's Qwen4-35B-A3B) run with Unsloth's
 recommended settings. The same preset file loads them with `--load-mode mmap --lazy-mode on -ot

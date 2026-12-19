@@ -4,6 +4,7 @@ import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, se
 import { remoteContextLength } from '../llm/remotecontext';
 import type { ThinkLevel } from '../llm/thinklevels';
 import type { McpServerConfig } from '../mcp/transport';
+import { localContextWindow } from '../models/local';
 import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
@@ -296,10 +297,11 @@ export const DEFAULTS: Config = {
   local: {
     models: '~/models',
     port: DEFAULT_LOCAL_PORT,
-    // The setup measured on the 48 GB Mac (docs/performance.md): a 128k window, one slot so the whole cache serves
-    // the one conversation, the model's own chat template (tool calls need it), all layers on the GPU. Flash attention
-    // isn't here: the models preset turns it on per model, and off where Metal can't run it (src/models/llamastart.ts).
-    args: ['-c', '131072', '-np', '1', '--jinja', '-ngl', '99'],
+    // The setup measured on the 48 GB Mac (docs/performance.md): one slot so the whole cache serves the one
+    // conversation, the model's own chat template (tool calls need it), all layers on the GPU. The 128k window and
+    // flash attention aren't here: the models preset sets them per model, with flash attention off and a smaller
+    // window where Metal can't run it (src/models/llamastart.ts). A flag here would win over the preset.
+    args: ['-np', '1', '--jinja', '-ngl', '99'],
     start: true,
   },
   warmup: true,
@@ -522,10 +524,15 @@ export const requestCtx = (c: Config, model: string): number | undefined =>
 export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
 /**
  * The model's context window: its own `[context]` entry, else the window a hosted model's provider reported
- * (src/llm/remotecontext.ts), else `[context].default`. Local models never get a provider's number.
+ * (src/llm/remotecontext.ts), else the smaller window quail's llama-server gives a model that runs without flash
+ * attention (src/models/local.ts), else `[context].default`. Local models never get a provider's number.
  */
 export const numCtx = (c: Config, model: string) =>
-  c.context[model] ?? remoteContextLength(model) ?? c.context.default ?? DEFAULTS.context.default;
+  c.context[model] ??
+  remoteContextLength(model) ??
+  localContextWindow(c, model) ??
+  c.context.default ??
+  DEFAULTS.context.default;
 export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =>
   c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? DEFAULTS.reasoning.replay.default;
 export const keepAlive = (c: Config, model: string) =>
@@ -566,7 +573,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [local]                       # quail's own llama-server for local/… models (only this file can set it)
 # models = "~/models"         # the GGUF folder: local/<name> is a file's name without .gguf, or its folder's name
 # port = 8080                 # on 127.0.0.1
-# args = ["-c", "131072", "-np", "1", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model
+# args = ["-np", "1", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model (-c or -fa here wins over quail's per-model choice)
 # start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
 
 [think]

@@ -4,6 +4,8 @@ import type { Config, LocalServer } from '../config';
 import { loadFailureMessage } from '../llm/llamalog';
 import { ggufArchitecture, hasMtpLayers } from './gguf';
 import {
+  choosesCtxSize,
+  choosesFlashAttn,
   LlamaStartError,
   llamaLogPath,
   type ModelListEntry,
@@ -157,6 +159,56 @@ export function mtpModelIds(dir: string): string[] {
  * 25 at 4096 depth); on gives 243 and 20 (66 and 8.6 at 4096 depth).
  */
 export const NO_FLASH_ATTN_ARCHS: ReadonlySet<string> = new Set(['inkling2_loop']);
+
+/**
+ * The context window quail's llama-server gives a model in NO_FLASH_ATTN_ARCHS. Without flash attention llama.cpp
+ * sizes the attention scores for the whole window, and on the 48 GB Mac Inkling-2-Mini UD-Q4_K_XL (17.6 GB) ran out of
+ * GPU memory at 131072 (Metal "Insufficient Memory", every reply a "Compute error"); 98304 and 65536 load and answer,
+ * and 65536 leaves room for whatever else the Mac runs. Flash attention on fits 131072 but is far slower: llama-bench,
+ * llama.cpp 1.2.0, pp512 273 against 560 t/s and tg 6.8 against 32 t/s at 8192 depth.
+ */
+export const NO_FLASH_ATTN_CTX = 65536;
+
+/** Architecture per GGUF path and modification time, so numCtx can ask several times a step without rereading. */
+const archMemo = new Map<string, string | undefined>();
+
+function cachedArchitecture(path: string): string | undefined {
+  let key: string;
+  try {
+    key = `${path}\0${statSync(path).mtimeMs}`;
+  } catch {
+    return undefined;
+  }
+  if (!archMemo.has(key)) archMemo.set(key, ggufArchitecture(path));
+  return archMemo.get(key);
+}
+
+/** The GGUF `local/<id>` names in `dir`: the first model file in the folder `<id>`, or `<id>.gguf` at the top. */
+function modelPathFor(dir: string, id: string): string | undefined {
+  if (!id || id.includes('/') || id.startsWith('.')) return undefined;
+  const folder = join(dir, id);
+  try {
+    if (statSync(folder).isDirectory()) {
+      const first = modelGgufs(folder)[0];
+      return first ? join(folder, first) : undefined;
+    }
+  } catch {}
+  const file = `${folder}.gguf`;
+  return existsSync(file) ? file : undefined;
+}
+
+/**
+ * The context window quail's own llama-server gives `model` when it is not the usual one: NO_FLASH_ATTN_CTX for a
+ * model that runs with flash attention off (modelsPresetIni), so the context meter and compaction work to the window
+ * the server really has. Undefined for every other model, and when `[local] args` choose flash attention or the window
+ * themselves (then the preset sets neither).
+ */
+export function localContextWindow(config: Config, model: string): number | undefined {
+  const local = managedLocal(config, model);
+  if (!local || choosesCtxSize(local.args) || choosesFlashAttn(local.args)) return undefined;
+  const path = modelPathFor(modelsFolderPath(local), model.slice('local/'.length));
+  return path && NO_FLASH_ATTN_ARCHS.has(cachedArchitecture(path) ?? '') ? NO_FLASH_ATTN_CTX : undefined;
+}
 
 /**
  * The ids of the models in the folder whose architecture is in NO_FLASH_ATTN_ARCHS, which must run with flash

@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, type LocalServer } from '../src/config';
+import { DEFAULTS, type LocalServer, loadConfig, numCtx } from '../src/config';
 import { localProvider } from '../src/llm/providers';
 import {
   ensureLlamaServer,
@@ -79,13 +79,15 @@ describe('the [local] llama-server command line', () => {
       '127.0.0.1',
       '--port',
       '8090',
-      ...['-c', '131072', '-np', '1', '--jinja', '-ngl', '99'],
+      ...['-np', '1', '--jinja', '-ngl', '99'],
     ]);
   });
 
-  it('leaves flash attention out of the default args, so the preset can turn it off per model', () => {
+  it('leaves flash attention and the window out of the default args, so the preset can set them per model', () => {
     expect(DEFAULTS.local.args).not.toContain('-fa');
     expect(DEFAULTS.local.args).not.toContain('--flash-attn');
+    expect(DEFAULTS.local.args).not.toContain('-c');
+    expect(DEFAULTS.local.args).not.toContain('--ctx-size');
   });
 
   it('passes a models preset before [local] args when given one', () => {
@@ -129,6 +131,20 @@ describe('the [local] llama-server command line', () => {
     expect(modelsPresetIni({ flashAttn: true, mtpIds: [], noFlashAttnIds: [], qwen4Ids: [] })).toBe(
       '[*]\nflash-attn = on\n',
     );
+  });
+
+  it('gives every model the window and a model without flash attention a window that fits the GPU', () => {
+    const ini = (ctxSize: number, flashAttn = true) =>
+      modelsPresetIni({ flashAttn, ctxSize, mtpIds: [], noFlashAttnIds: ['inkling'], qwen4Ids: [] });
+    expect(ini(131072)).toBe(
+      '[*]\nflash-attn = on\nctx-size = 131072\n\n[inkling]\nflash-attn = off\nctx-size = 65536\n',
+    );
+    // A smaller window for everyone stays the smaller one.
+    expect(ini(32768)).toBe(
+      '[*]\nflash-attn = on\nctx-size = 32768\n\n[inkling]\nflash-attn = off\nctx-size = 32768\n',
+    );
+    // Flash attention chosen in [local] args: no model is turned off, so none needs the smaller window.
+    expect(ini(131072, false)).toBe('[*]\nctx-size = 131072\n');
   });
 
   it('finds the binary on PATH', () => {
@@ -285,10 +301,10 @@ describe('starting llama-server', () => {
       expect(path.startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
       expect(presetOf(args)).toBe(
         [
-          '[*]\nflash-attn = on\n',
+          '[*]\nflash-attn = on\nctx-size = 131072\n',
           '[Ornith-Q4]\nspec-type = draft-mtp\n',
           '[qwen-mtp]\nspec-type = draft-mtp\n',
-          '[inkling]\nflash-attn = off\n',
+          '[inkling]\nflash-attn = off\nctx-size = 65536\n',
         ].join('\n'),
       );
       expect(statSync(path).mode & 0o777).toBe(0o600);
@@ -297,26 +313,50 @@ describe('starting llama-server', () => {
 
     it('leaves the MTP sections out when [local] args choose --spec-type themselves', async () => {
       const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, '--spec-type', 'ngram-simple']));
-      expect(presetOf(args)).toBe('[*]\nflash-attn = on\n\n[inkling]\nflash-attn = off\n');
+      expect(presetOf(args)).toBe(
+        '[*]\nflash-attn = on\nctx-size = 131072\n\n[inkling]\nflash-attn = off\nctx-size = 65536\n',
+      );
+    });
+
+    it('leaves the window keys out when [local] args choose it themselves', async () => {
+      for (const c of [['-c', '32768'], ['--ctx-size', '32768'], ['-c=32768'], ['--ctx-size=32768']]) {
+        const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, ...c]));
+        expect(presetOf(args)).not.toContain('ctx-size');
+      }
     });
 
     it('leaves the flash attention keys out when [local] args choose it themselves', async () => {
       for (const fa of [['-fa', 'off'], ['--flash-attn', 'on'], ['-fa=on'], ['--flash-attn=auto']]) {
         const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, ...fa]));
-        expect(presetOf(args)).toBe('[Ornith-Q4]\nspec-type = draft-mtp\n\n[qwen-mtp]\nspec-type = draft-mtp\n');
+        expect(presetOf(args)).toBe(
+          '[*]\nctx-size = 131072\n\n[Ornith-Q4]\nspec-type = draft-mtp\n\n[qwen-mtp]\nspec-type = draft-mtp\n',
+        );
       }
     });
 
     it('passes no preset when the args choose both and so leave quail nothing to write', async () => {
       const args = await start(
-        mtpLocal(await freePort(), [...DEFAULTS.local.args, '-fa', 'on', '--spec-type', 'none']),
+        mtpLocal(await freePort(), [...DEFAULTS.local.args, '-fa', 'on', '--spec-type', 'none', '-c', '65536']),
       );
       expect(args).not.toContain('--models-preset');
     });
 
     it('still turns flash attention on when no model has MTP layers', async () => {
       const args = await start(local(await freePort()));
-      expect(presetOf(args)).toBe('[*]\nflash-attn = on\n');
+      expect(presetOf(args)).toBe('[*]\nflash-attn = on\nctx-size = 131072\n');
+    });
+
+    it("budgets a model without flash attention to the server's smaller window", () => {
+      const l = mtpLocal(8080);
+      const config = { ...loadConfig(), local: l };
+      expect(numCtx(config, 'local/inkling')).toBe(65536);
+      expect(numCtx(config, 'local/flint')).toBe(131072);
+      expect(numCtx(config, 'local/qwen-mtp')).toBe(131072);
+      expect(numCtx({ ...config, context: { ...config.context, 'local/inkling': 40000 } }, 'local/inkling')).toBe(
+        40000,
+      );
+      expect(numCtx({ ...config, local: { ...l, args: [...l.args, '-c', '131072'] } }, 'local/inkling')).toBe(131072);
+      expect(numCtx({ ...config, local: { ...l, args: [...l.args, '-fa', 'on'] } }, 'local/inkling')).toBe(131072);
     });
   });
 });

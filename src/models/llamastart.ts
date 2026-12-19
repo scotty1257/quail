@@ -8,7 +8,7 @@ import { isRouterList } from '../llm/llamaserver';
 import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
-import { mtpModelIds, noFlashAttnModelIds, qwen4ModelIds } from './local';
+import { mtpModelIds, NO_FLASH_ATTN_CTX, noFlashAttnModelIds, qwen4ModelIds } from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
 
 /**
@@ -123,9 +123,9 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
 /**
  * The arguments quail starts llama-server with: router mode on the models folder, bound to this machine only, then
  * `[local] args`. `--models-max 1` keeps one model in memory: on the 48 GB Mac the 35B leaves no room for a second,
- * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-c`, `-np`,
+ * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-np`,
  * `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
- * `--ctx-size 131072 --parallel 1 --jinja --n-gpu-layers 99`, plus `--flash-attn` from the preset; `--host` and
+ * `--parallel 1 --jinja --n-gpu-layers 99`, plus `--ctx-size` and `--flash-attn` from the preset; `--host` and
  * `--port` stay its own (each model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model
  * the vision projector in its folder by itself (src/models/local.ts). `preset` is the `--models-preset` file from
  * writeModelsPreset, when there is one.
@@ -153,10 +153,22 @@ const INI_UNSAFE = /[[\]=;#\r\n]/;
 
 const iniSafe = (id: string) => Boolean(id) && id === id.trim() && !INI_UNSAFE.test(id);
 
+/**
+ * The context window quail's llama-server gives every model, through the preset's `[*]` section rather than `-c` in
+ * `[local] args`: a flag on the router's command line would win over a model's own `ctx-size` (NO_FLASH_ATTN_CTX).
+ * The 128k window is the setup measured on the 48 GB Mac (docs/performance.md).
+ */
+export const LOCAL_CTX_SIZE = 131072;
+
 /** What the models preset sets: the global flash attention switch and the models that get their own keys. */
 export interface ModelsPreset {
   /** Write `flash-attn = on` for every model (`[*]`) and `off` for each of `noFlashAttnIds`. */
   flashAttn: boolean;
+  /**
+   * Write `ctx-size = <ctxSize>` for every model (`[*]`), and the smaller NO_FLASH_ATTN_CTX for each of
+   * `noFlashAttnIds` that runs with flash attention off. Undefined when `[local] args` choose the window themselves.
+   */
+  ctxSize?: number;
   /** Models with MTP layers, which get `spec-type = draft-mtp`. */
   mtpIds: string[];
   /** Models whose architecture Metal has no flash-attention kernel for (NO_FLASH_ATTN_ARCHS, src/models/local.ts). */
@@ -176,16 +188,27 @@ export interface ModelsPreset {
  * 20–23 tok/s and Ornith-1.5-35B-A3B from 85 to 88–108, prefill unchanged; draft length 2 was slower and 4 no better,
  * so llama.cpp's default of 3 stays.
  */
-export function modelsPresetIni({ flashAttn, mtpIds, noFlashAttnIds, qwen4Ids }: ModelsPreset): string | undefined {
+export function modelsPresetIni({
+  flashAttn,
+  ctxSize,
+  mtpIds,
+  noFlashAttnIds,
+  qwen4Ids,
+}: ModelsPreset): string | undefined {
   const keys = new Map<string, string[]>();
   const add = (id: string, line: string) => {
     if (iniSafe(id)) keys.set(id, [...(keys.get(id) ?? []), line]);
   };
   for (const id of mtpIds) add(id, 'spec-type = draft-mtp');
-  if (flashAttn) for (const id of noFlashAttnIds) add(id, 'flash-attn = off');
+  if (flashAttn)
+    for (const id of noFlashAttnIds) {
+      add(id, 'flash-attn = off');
+      if (ctxSize) add(id, `ctx-size = ${Math.min(ctxSize, NO_FLASH_ATTN_CTX)}`);
+    }
   for (const id of qwen4Ids) for (const line of QWEN4_PRESET_LINES) add(id, line);
   const sections = [...keys].map(([id, lines]) => `[${id}]\n${lines.join('\n')}\n`);
-  if (flashAttn) sections.unshift('[*]\nflash-attn = on\n');
+  const all = [...(flashAttn ? ['flash-attn = on'] : []), ...(ctxSize ? [`ctx-size = ${ctxSize}`] : [])];
+  if (all.length) sections.unshift(`[*]\n${all.join('\n')}\n`);
   return sections.length ? sections.join('\n') : undefined;
 }
 
@@ -193,17 +216,22 @@ export function modelsPresetIni({ flashAttn, mtpIds, noFlashAttnIds, qwen4Ids }:
 const choosesSpecType = (args: string[]) => args.some((a) => /^--?spec-type(=|$)/.test(a));
 
 /** Whether `[local] args` set flash attention themselves (`-fa x`, `--flash-attn x`, or either with `=x`). */
-const choosesFlashAttn = (args: string[]) => args.some((a) => /^(-fa|--flash-attn)(=|$)/.test(a));
+export const choosesFlashAttn = (args: string[]) => args.some((a) => /^(-fa|--flash-attn)(=|$)/.test(a));
+
+/** Whether `[local] args` set the context window themselves (`-c x`, `--ctx-size x`, or either with `=x`). */
+export const choosesCtxSize = (args: string[]) => args.some((a) => /^(-c|--ctx-size)(=|$)/.test(a));
 
 /**
  * Write the models preset for the folder into the data folder and return its path; undefined when there is nothing to
- * write. Where `[local] args` choose `--spec-type` or flash attention themselves, their choice wins over quail's.
+ * write. Where `[local] args` choose `--spec-type`, flash attention or the context window themselves, their choice
+ * wins over quail's.
  */
 function writeModelsPreset(local: LocalServer): string | undefined {
   const dir = modelsFolderPath(local);
   const flashAttn = !choosesFlashAttn(local.args);
   const ini = modelsPresetIni({
     flashAttn,
+    ctxSize: choosesCtxSize(local.args) ? undefined : LOCAL_CTX_SIZE,
     mtpIds: choosesSpecType(local.args) ? [] : mtpModelIds(dir),
     noFlashAttnIds: flashAttn ? noFlashAttnModelIds(dir) : [],
     qwen4Ids: qwen4ModelIds(dir),
