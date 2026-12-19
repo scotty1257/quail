@@ -127,6 +127,8 @@ async function turn(
     checkpoints: false,
     sandbox: false,
     escalateAfter: opts.escalateAfter ?? 3,
+    // These tests are about the handover; a consult (the default) is test/consult.test.ts's.
+    escalation: 'handover',
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false, stuckNudge: !!opts.stuckNudge },
     models: { ...DEFAULTS.models, code: 'fake/small', chat: 'fake/small', heavy: 'fake/heavy', fast: 'fake/small' },
   };

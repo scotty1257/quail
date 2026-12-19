@@ -25,6 +25,7 @@ export type StepType =
   | 'resume' // the parent's first call after a subagent returned
   | 'retry' // watchdog or empty-reply retry
   | 'report' // a subagent's structured final report
+  | 'consult' // a stuck turn asking the heavy model for advice (escalation = "consult")
   | 'replay'; // bench forced replay
 
 export interface TelemetryRecord {

@@ -32,6 +32,7 @@ export function routeThinking(o: {
       return false;
     case 'compaction':
     case 'report':
+    case 'consult':
     case 'replay':
       return false;
   }

@@ -39,6 +39,8 @@ function config(patch: Partial<Config> = {}): Config {
     checkpoints: false,
     sandbox: false,
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+    // These tests are about the handover; a consult (the default) is test/consult.test.ts's.
+    escalation: 'handover',
     ...patch,
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
   };

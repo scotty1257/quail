@@ -26,7 +26,7 @@ import {
   type Stats,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
-import { isHosted, missingKey, remoteModel } from '../llm/providers';
+import { hostedModel, isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
 import { clampLevel, levelOf, offeredLevels, startingLevel, thinkOf } from '../llm/thinklevels';
 import { estimateTokens } from '../llm/tokens';
@@ -77,7 +77,8 @@ import {
   renderTurns,
   withDigests,
 } from './compaction';
-import { continuation, standalone } from './continuation';
+import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
+import { continuation, standalone, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo } from './conversation';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
@@ -1719,18 +1720,24 @@ export class Session {
   }
 
   /**
-   * Hand the turn to the heavy model if a strike asked for it. Runs only between steps, once every tool call of the
-   * step has its result: the summary made to fit the heavy model's window is a continuation of the history, and a
-   * strict OpenAI-style server rejects one that ends on an unanswered tool call.
+   * Act on a strike that asked for the heavy model, between steps: with `escalation = "consult"` the first one this
+   * turn asks it for advice and the turn carries on; a later one (or `"handover"`) hands it the turn.
    */
-  private async *handOver(state: TurnState, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    const reason = state.pendingEscalation;
-    state.pendingEscalation = undefined;
-    if (reason === undefined) return;
+  private async *escalate(state: TurnState, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (state.pendingEscalation === undefined) return;
+    if (this.config.escalation === 'handover' || state.consulted) yield* this.handOver(state, signal);
+    else yield* this.consult(state, signal);
+  }
+
+  /**
+   * The heavy model a stuck turn may turn to, or undefined. A handover and a consult both send it the conversation,
+   * so both pass these checks: a heavy model is set and is another model, the move is not from a hosted model to a
+   * local one (mayEscalateTo), the model is installed or its API key is set, and the conversation may leave for it
+   * (sendsOutTo). That last refusal is said once a turn.
+   */
+  private async *escalationTarget(state: TurnState): AsyncGenerator<AgentEvent, string | undefined> {
     const heavy = this.config.models.heavy;
-    if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy)) return;
-    // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
-    if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
+    if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy) || state.heavyRefused) return;
     const remote = remoteModel(heavy);
     const installed = remote
       ? !missingKey(remote)
@@ -1739,6 +1746,92 @@ export class Session {
           () => false,
         );
     if (!installed) return;
+    const out = this.sendsOutTo(heavy);
+    if (out) {
+      state.heavyRefused = true;
+      yield {
+        type: 'notice',
+        text: `Didn't send this conversation to ${heavy}: it ${out.taint}, and ${heavy} runs at ${out.provider}. Set [permissions] askNetworkAfterSecrets = false to allow it, or /clear to start fresh.`,
+      };
+      return;
+    }
+    return heavy;
+  }
+
+  /**
+   * What stops the conversation going to `heavy`: it read a secret or a file outside the project (the egress guard,
+   * `[permissions] askNetworkAfterSecrets`) and `heavy` runs at a provider that hasn't had it yet. A hosted session
+   * model at the same provider has already sent it everything, so that move sends nothing new out.
+   */
+  private sendsOutTo(heavy: string): { taint: string; provider: string } | undefined {
+    const to = hostedModel(heavy);
+    if (!to || hostedModel(this.model)?.provider === to.provider) return;
+    const taint = this.policy.egressTaint();
+    return taint ? { taint, provider: to.provider } : undefined;
+  }
+
+  /**
+   * Ask the heavy model for advice on a stuck turn and add it as a harness message; the turn stays on this session's
+   * model. The request stands apart from the conversation (consult.ts), so the frozen prefix is untouched. A local
+   * heavy model gets the GPU to itself, as for a handover, and the session's model has it back afterwards. Once a
+   * turn: the strikes start again, and the next escalation hands over.
+   */
+  private async *consult(state: TurnState, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    const reason = state.pendingEscalation;
+    state.pendingEscalation = undefined;
+    if (reason === undefined) return;
+    const heavy = yield* this.escalationTarget(state);
+    if (!heavy) return;
+    state.consulted = true;
+    state.strikes = 0;
+    yield { type: 'notice', text: `Asked ${heavy} for advice (${reason}).`, tone: 'info' };
+    const tokens = (t: string) => estimateTokens(t, { model: heavy });
+    const budget = Math.min(CONSULT_TOKENS, Math.floor(this.budgetFor(heavy) / 2));
+    const messages = consultMessages(this.conversation.view.messages, reason, budget, tokens);
+    const local = !remoteModel(heavy);
+    if (local) await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
+    const prevStep = this.nextStep;
+    this.nextStep = 'consult';
+    let advice: string | undefined;
+    let failure: string | undefined;
+    try {
+      advice = await standaloneText(
+        { config: this.config, model: heavy, recorder: this.recorder, stallSec: this.config.watchdog.requestSec },
+        messages,
+        { maxTokens: 2048, signal },
+      );
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      failure = (e as Error).message;
+    } finally {
+      this.nextStep = prevStep;
+      if (local) await makeRoomFor(this.config.host, this.model);
+    }
+    // A failed request (a bad key, the server down) is not the same as an empty answer: say what went wrong.
+    if (failure !== undefined) {
+      yield { type: 'notice', text: `Couldn't get advice from ${heavy}: ${failure}. The turn carries on as it was.` };
+      return;
+    }
+    if (!advice?.trim()) {
+      yield { type: 'notice', text: `${heavy} gave no advice, so the turn carries on as it was.` };
+      return;
+    }
+    this.add({ role: 'user', kind: 'harness', content: adviceMessage(heavy, advice) });
+  }
+
+  /**
+   * Hand the turn to the heavy model if a strike asked for it. Runs only between steps, once every tool call of the
+   * step has its result: the summary made to fit the heavy model's window is a continuation of the history, and a
+   * strict OpenAI-style server rejects one that ends on an unanswered tool call.
+   */
+  private async *handOver(state: TurnState, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    const reason = state.pendingEscalation;
+    state.pendingEscalation = undefined;
+    if (reason === undefined) return;
+    const heavy = yield* this.escalationTarget(state);
+    if (!heavy) return;
+    // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
+    if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
     if (!(yield* this.makeRoomOn(heavy, signal))) {
       state.refusedHandover = this.promptEstimate(heavy);
       state.strikes = 0; // try again only after as many fresh failures, not on every one
@@ -1792,7 +1885,7 @@ export class Session {
       if ((yield* this.runner.run(call, state, opts, salvage)) === 'stop') return 'stop';
     }
     if (cut) yield* this.runner.cutOff(calls[calls.length - 1], cutOffAt, state);
-    yield* this.handOver(state, opts.signal);
+    yield* this.escalate(state, opts.signal);
   }
 
   /** What the tool-call runner reads from this session, live, and the session's steps it calls back into. */

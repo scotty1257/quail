@@ -21,6 +21,8 @@ async function session(checks: Partial<Checks> = {}) {
     checkpoints: false,
     sandbox: false,
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false, ...checks },
+    // These tests are about the handover; a consult (the default) is test/consult.test.ts's.
+    escalation: 'handover',
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
   };
   const s = createSession({ config, mode: 'code', cwd: mkdtempSync(join(tmpdir(), 'quail-proj-')), model: 'small' });

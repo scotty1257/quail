@@ -121,7 +121,35 @@ export class RequestRecorder {
     outcomes?: ToolOutcome[],
     reloadCause?: TelemetryRecord['reloadCause'],
   ): SentRequest | undefined {
-    const c = this.ctx();
+    return this.recordFor(
+      this.ctx(),
+      msgs,
+      tools,
+      stats,
+      assistant,
+      byName,
+      step,
+      think,
+      watchdog,
+      outcomes,
+      reloadCause,
+    );
+  }
+
+  /** record() with the session facts given: a standalone request names the model it went to. */
+  private recordFor(
+    c: RecorderContext,
+    msgs: Message[],
+    tools: Tool[],
+    stats: Stats,
+    assistant: Message,
+    byName: Map<string, ToolDef>,
+    step: number,
+    think?: Think,
+    watchdog?: TelemetryRecord['watchdog'],
+    outcomes?: ToolOutcome[],
+    reloadCause?: TelemetryRecord['reloadCause'],
+  ): SentRequest | undefined {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
     const ser = msgs.slice(1).map((m) => JSON.stringify(m));
@@ -175,15 +203,32 @@ export class RequestRecorder {
    * other, so a prefix break there would be noise. On a one-slot server it also evicts the conversation's cache, so
    * the next request is rightly counted as read in full.
    */
-  recordStandalone(msgs: Message[], stats: Stats) {
+  recordStandalone(msgs: Message[], stats: Stats, model?: string) {
     this.cancelled = true;
-    this.record(msgs, [], stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+    // A standalone request may go to another model (a consult goes to the heavy one): its record names that model.
+    const c = this.ctx();
+    this.recordFor(
+      model ? { ...c, model } : c,
+      msgs,
+      [],
+      stats,
+      { role: 'assistant', content: '' },
+      new Map(),
+      -1,
+      false,
+    );
     this.cancelled = true;
   }
 
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
-  trip(step: number, think: Think | undefined, watchdog: NonNullable<TelemetryRecord['watchdog']>, wallMs: number) {
-    const c = this.ctx();
+  trip(
+    step: number,
+    think: Think | undefined,
+    watchdog: NonNullable<TelemetryRecord['watchdog']>,
+    wallMs: number,
+    model?: string,
+  ) {
+    const c = model ? { ...this.ctx(), model } : this.ctx();
     const { backend } = backendFor(c.host, c.model);
     const r: TelemetryRecord = {
       ...fromMetrics(

@@ -64,6 +64,11 @@ export interface Config {
   imageModel: string;
   /** Hand a struggling turn to the heavy model after this many failures (0 = never). */
   escalateAfter: number;
+  /**
+   * What a stuck turn gets from the heavy model: 'consult' asks it for advice in a request of its own and the turn
+   * carries on with the session's model; 'handover' gives it the rest of the turn.
+   */
+  escalation: 'consult' | 'handover';
   /** Ground ask/chat answers in a web search: off | auto (factual questions) | always. */
   grounding: 'off' | 'auto' | 'always';
   /** Snapshot the project before each code-mode or work-mode turn so /rewind can restore it. */
@@ -296,6 +301,7 @@ export const DEFAULTS: Config = {
   maxSteps: 30,
   imageModel: 'google/gemini-3.1-flash-image',
   escalateAfter: 3,
+  escalation: 'consult',
   grounding: 'auto',
   checkpoints: true,
   sandbox: true,
@@ -554,7 +560,8 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApproveNetwork = true
 # maxSteps = 30
 # imageModel = "google/gemini-3.1-flash-image"   # the OpenRouter model generate_image draws with (needs OPENROUTER_API_KEY)
-# escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
+# escalateAfter = 3        # failures before a turn turns to the heavy model (0 = never)
+# escalation = "consult"   # consult (ask the heavy model for advice, then carry on) | handover (it takes the turn)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
 # checkpoints = true       # snapshot the project each code or work turn (/rewind)
 # checkpointDays = 30      # delete checkpoints of projects untouched this long (0 = never)

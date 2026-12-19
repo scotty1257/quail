@@ -81,6 +81,8 @@ describe('compaction in the loop', () => {
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
       models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+      // The repeated reads escalate; a handover to the default heavy model doesn't fit this window, so none happens.
+      escalation: 'handover',
       ...patch,
     };
     const s = createSession({ config, mode: 'code', cwd, model: 'small' });

@@ -50,6 +50,8 @@ function config(heavy: string): Config {
     checkpoints: false,
     sandbox: false,
     escalateAfter: 2,
+    // These tests are about the handover; a consult (the default) is test/consult.test.ts's.
+    escalation: 'handover',
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     models: { ...DEFAULTS.models, code: 'hosted/m1', chat: 'hosted/m1', heavy, fast: 'hosted/m1' },
   };

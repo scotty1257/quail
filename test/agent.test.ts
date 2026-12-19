@@ -32,6 +32,8 @@ async function session(mode: 'code' | 'chat', patch: Partial<Config> = {}) {
     host,
     grounding: 'off',
     checkpoints: false,
+    // These tests are about the handover; a consult (the default) is test/consult.test.ts's.
+    escalation: 'handover',
     ...patch,
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
   };

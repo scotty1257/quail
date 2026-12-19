@@ -1392,7 +1392,11 @@ describe('how full the context is', () => {
 
   it('follows a turn handed to the heavy model, and back when the turn ends', async () => {
     // The real hand-over: two tool calls fail on the first model, so the turn moves to the heavy one for its last step.
-    host = hostWith(WINDOWS, { escalateAfter: 2, models: { ...testConfig().models, heavy: 'big' } });
+    host = hostWith(WINDOWS, {
+      escalateAfter: 2,
+      escalation: 'handover',
+      models: { ...testConfig().models, heavy: 'big' },
+    });
     const { sessionId } = await openSession(projectDir(), { mode: 'code' });
     fake.script = [
       call('read_file', { path: 'missing1.txt' }),

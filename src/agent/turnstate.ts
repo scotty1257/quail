@@ -28,6 +28,13 @@ export class TurnState {
   strikes = 0;
   /** The turn moved to the heavy model (once per turn). */
   escalated = false;
+  /** The heavy model was asked for advice this turn (escalation = "consult", once per turn; the next one hands over). */
+  consulted = false;
+  /**
+   * The heavy model was refused this turn because the conversation read a secret and it runs elsewhere: said once,
+   * and not asked again, since the taint stays for the rest of the conversation.
+   */
+  heavyRefused = false;
   /** Something in the current step failed; a clean step resets the strikes. */
   stepFailed = false;
   /** Automatic `verify` checks that failed this turn (capped by checks.maxRounds). */

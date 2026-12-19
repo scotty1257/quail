@@ -496,6 +496,20 @@
     }
   },
   {
+    "id": "config:escalation",
+    "kind": "config",
+    "label": "escalation",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:grounding",
     "kind": "config",
     "label": "grounding",

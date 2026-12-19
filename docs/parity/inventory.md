@@ -90,6 +90,7 @@ Classifications:
 | config:checkpointDays | config | checkpointDays |  |
 | config:checkpoints | config | checkpoints |  |
 | config:escalateAfter | config | escalateAfter |  |
+| config:escalation | config | escalation |  |
 | config:grounding | config | grounding |  |
 | config:imageModel | config | imageModel |  |
 | config:local.models | config | local.models |  |
@@ -311,6 +312,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:checkpointDays | config | Settings page, generated from config.fields |
 | config:checkpoints | config | Settings page, generated from config.fields |
 | config:escalateAfter | config | Settings page, generated from config.fields |
+| config:escalation | config | Settings page, generated from config.fields |
 | config:grounding | config | Settings page, generated from config.fields |
 | config:imageModel | config | Settings page, generated from config.fields |
 | config:location | config | Settings page, generated from config.fields |

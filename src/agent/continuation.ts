@@ -61,10 +61,22 @@ export async function standalone(
   return jsonReply(s, { messages, replayThinking: false, standalone: true }, o);
 }
 
+/**
+ * A standalone request answered in plain text (a consult's advice), on `s.model`, which may be another model than the
+ * session's: its telemetry names the model it went to. Undefined when it never finished, as for continuation().
+ */
+export async function standaloneText(
+  s: RequestSource,
+  messages: Message[],
+  o: Omit<JsonRequestOptions, 'format'>,
+): Promise<string | undefined> {
+  return jsonReply(s, { messages, replayThinking: false, standalone: true }, o);
+}
+
 async function jsonReply(
   s: RequestSource,
   req: { messages: Message[]; tools?: Tool[]; replayThinking: boolean; standalone?: boolean },
-  o: JsonRequestOptions,
+  o: Omit<JsonRequestOptions, 'format'> & { format?: object },
 ): Promise<string | undefined> {
   const { messages, tools, replayThinking } = req;
   const watch = new Watchdog(s.stallSec, o.signal);
@@ -89,14 +101,14 @@ async function jsonReply(
         continue;
       }
       raw = ev.stats.metrics.doneReason === 'length' ? undefined : ev.message.content;
-      if (req.standalone) s.recorder.recordStandalone(messages, ev.stats);
+      if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model);
       else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }
   } catch (e) {
     // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
     if (e instanceof BackendError && e.kind === 'truncated' && !o.signal?.aborted) return undefined;
     if (!watch.tripped || o.signal?.aborted) throw e;
-    s.recorder.trip(-1, false, watch.tripped, Date.now() - started);
+    s.recorder.trip(-1, false, watch.tripped, Date.now() - started, s.model);
   } finally {
     watch.stop();
   }
