@@ -1,0 +1,62 @@
+[
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-persist-todos",
+    "suite": "code",
+    "pass": true,
+    "seconds": 49.867,
+    "tokens": 2994,
+    "run": 0,
+    "seed": 0
+  },
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-toml-subset",
+    "suite": "code",
+    "pass": false,
+    "seconds": 254.141,
+    "tokens": 18761,
+    "run": 0,
+    "seed": 0
+  },
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-snake-features",
+    "suite": "code",
+    "pass": true,
+    "seconds": 137.054,
+    "tokens": 8837,
+    "run": 0,
+    "seed": 0
+  },
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-big-repo-wrap",
+    "suite": "code",
+    "pass": true,
+    "seconds": 67.144,
+    "tokens": 4145,
+    "run": 0,
+    "seed": 0
+  },
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-buried-trace",
+    "suite": "code",
+    "pass": true,
+    "seconds": 23.328,
+    "tokens": 1453,
+    "run": 0,
+    "seed": 0
+  },
+  {
+    "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+    "task": "real-cpp-header",
+    "suite": "code",
+    "pass": true,
+    "seconds": 138.632,
+    "tokens": 2494,
+    "run": 0,
+    "seed": 0
+  }
+]

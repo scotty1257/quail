@@ -1,0 +1,65 @@
+{
+ "version": 1,
+ "label": "slot-restore2",
+ "createdAt": "2026-12-19T20:30:50.450Z",
+ "machine": {
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M5 Pro",
+  "cores": 18,
+  "memGB": 48
+ },
+ "backend": "llama-server",
+ "model": "local/qwen4-35b-a3b-ud-iq4_xs",
+ "templateHash": "529011739d28",
+ "settings": {
+  "reasoning": "drop",
+  "think": true,
+  "numCtx": 131072,
+  "keepAlive": "30m"
+ },
+ "live": {
+  "tasks": [
+   {
+    "task": "fix-missing-await",
+    "pass": true,
+    "wallMs": 18546,
+    "requests": 4,
+    "promptTokens": 19138,
+    "cachedTokens": 13641,
+    "prefillMs": 10620,
+    "decodeMs": 4434,
+    "reasoningTokens": 11,
+    "decodeTokens": 282,
+    "reloads": 0,
+    "prefixBreaks": 0,
+    "watchdogTrips": 0,
+    "parseFailures": 0,
+    "draftProposed": 240,
+    "draftAccepted": 199
+   }
+  ],
+  "totals": {
+   "wallMs": 18546,
+   "prefillMs": 10620,
+   "prefillShare": 0.5726302167583306,
+   "reuse": 0.7127704044309751,
+   "toolReuse": null,
+   "userReuse": null,
+   "reloads": 0,
+   "fullReprocesses": null,
+   "prefixMisses": null,
+   "requests": 4,
+   "pass": 1,
+   "total": 1,
+   "reasoningTokens": 11,
+   "decodeMs": 4434,
+   "parseFailures": 0,
+   "watchdogTrips": 0,
+   "prefixBreaks": 0,
+   "decodeTokens": 282,
+   "draftProposed": 240,
+   "draftAccepted": 199
+  }
+ }
+}

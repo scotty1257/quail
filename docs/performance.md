@@ -81,7 +81,7 @@ RESULTS_PHASE2
 - **Thinking router** (`thinking.policy`): think after user messages, failures, checks and subagent results; not
   after a successful tool call. A template that re-renders history when the flag flips is detected from the cache
   numbers and left on fixed thinking.
-- **Watchdog:** a stall limit (300 s without a token), a decode cap (8,192) and a loop detector; a runaway is
+- **Watchdog:** a stall limit (300 s without a token), a decode cap (32,768 since 2026-12-19, was 8,192) and a loop detector; a runaway is
   cancelled and retried once without thinking.
 - **Tool-call validation:** structured errors with the tool's signature; parse failures tracked per model
   (`quail stats`). Both baseline and current runs: 0 parse failures on `ornith`.
@@ -155,6 +155,45 @@ it adds to user messages:
   database, so it has no profile to send).
 - **Ask: 400 characters, chat: up to 1,500.** Both send a fresh `<context>` block every turn already; the profile
   goes inside it.
+
+## Harness improvements (2026-12-19)
+
+Measured on the code model the author uses, `local/qwen4-35b-a3b-ud-iq4_xs` on llama-server (llama.cpp 1.2.0), thinking
+low. Results are in `bench/results/v07-real/` and `bench/results/harness-2026-12-19/`.
+
+**v07-real, 6 tasks built from real failed sessions, 3 runs each.** Baseline at 23ec4ca3 (the same-output stop only);
+after at d82d24f4 (write_file append, test summaries, idempotent plan, prompt style, cut-off salvage, immediate
+escalation, consult, 32k cap, plan reminder every fourth step, project block out of the system prompt).
+
+| | Baseline | After |
+|---|---|---|
+| pass@1 | 78% (14/18) | 89% (16/18) |
+| pass^3 | 67% | 83% |
+| Seconds per task | 163 | 99 |
+| Steps per task | 16.7 | 13.3 |
+| `plan` calls (18 runs) | 48 | 9 |
+| `edit_file` / `write_file` calls | 119 / 31 | 99 / 24 |
+
+`quail eval compare` calls the pass-rate change "no clear change" (+11 points, 95% interval −3 to +25): 18 runs are
+too few to separate it from noise. The time and step reductions are consistent across tasks. real-toml-subset went
+0/3 → 1/3 and real-snake-features 2/3 → 3/3; the TOML failures that remain are wrong parsing (dotted keys, tables)
+caught by hidden tests, not harness loops. One after-run's timing overlaps 3 minutes of model swaps caused by a
+`bench verify` against the same server.
+
+**Nudges, one run each against the after-run's seed 0 (5/6):** `finishGate` 5/6, `tryIt` 5/6, `continueOnAnnounce`
+4/6, `stuckNudge` 4/6 (and one task took 646 s). None helped, so all four stay off.
+
+**`--ctx-checkpoints 32`, forced replay of the 13 fixtures (73 requests):** prefill 112.1 s against 114.0 s for the
+default, wall 117.5 s against 125.1 s, the same 79% from cache. Within noise: the preset is unchanged.
+
+**Saved prompt cache (`[local] slotCache`), live `fix-missing-await` after a cold server start:** the first request
+reads 205 new tokens (0.39 s) instead of 4,462 (4.4 s); the restore of the 421 MB slot file (3 context checkpoints
+and the MTP draft state included) takes about 0.25 s. The second request still re-reads about 4,800 tokens in every
+run, cache on or off: thinking switches off after a successful tool call and this template re-renders history when
+it does. quail learns that per model, in its data folder, and every bench run started with a fresh one.
+
+Two runs on a fresh server hung for 13–16 minutes with the server showing no progress, and the watchdog didn't cut
+them off; six more runs (three with the cache, three without) didn't reproduce it.
 
 ## Open questions from the plan, answered here
 
