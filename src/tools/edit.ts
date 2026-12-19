@@ -895,27 +895,45 @@ export const editFileTool = defineTool({
   },
 });
 
+/** How many lines `text` holds: a final newline ends the last line rather than starting another. */
+const lineCount = (text: string) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
+
+/**
+ * The file's text with `added` at the end, in the file's own line endings (a CRLF file stays CRLF). A file that
+ * doesn't end with a line break gets one first: a model writing a file in parts sends whole lines, and gluing its next
+ * part onto the last line would break the code there.
+ */
+function appended(before: string, added: string): string {
+  if (before === '') return added; // a new file is written as given, as a plain write does
+  const eol = lineEnd(before);
+  return before + (before.endsWith('\n') ? '' : eol) + asLineEnds(added, eol);
+}
+
 export const writeFileTool = defineTool({
   name: 'write_file',
   description:
-    'Create a new file (or replace a very small one). To change an existing file use edit_file — rewriting whole files corrupts them.',
+    'Create a new file (or replace a very small one). To change an existing file use edit_file — rewriting whole files corrupts them. With append: true, adds content to the end, for writing a long new file in parts.',
   schema: z.object({
     path: z.string().describe('File path'),
     content: z.string().describe('Full file content'),
+    append: z.boolean().optional().describe('Add content to the end of the file instead of replacing it'),
   }),
   risk: 'write',
   traits: traitsFor({ writesPath: 'whole', planMode: 'hidden', labelPath: true }),
   label: (a) => rel(a.path),
+  // An append asks exactly as a plain write does: it changes the same file, so the same path rules apply.
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const file = await load(targetPath(ctx.cwd, a.path), a.path);
     if (file.state === 'unusable') return;
-    return renderDiff(a.path, file.state === 'text' ? file.text : '', a.content, 40).text;
+    const before = file.state === 'text' ? file.text : '';
+    return renderDiff(a.path, before, a.append ? appended(before, a.content) : a.content, 40).text;
   },
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    if (a.append) return appendTo(ctx, abs, a.path, a.content, file);
     const before = file.state === 'text' ? file.text : null;
     const limit = ctx.config.edits.maxRewriteLines;
     if (before !== null && limit > 0) {
@@ -957,3 +975,42 @@ export const writeFileTool = defineTool({
     };
   },
 });
+
+/**
+ * write_file with append: adds `content` to the end of the file, creating it when it is missing. Not held to
+ * edits.maxRewriteLines, which guards against a rewrite losing what was there: an append keeps every existing line.
+ */
+async function appendTo(
+  ctx: ToolContext,
+  abs: string,
+  path: string,
+  content: string,
+  file: Exclude<Loaded, { state: 'unusable' }>,
+) {
+  const before = file.state === 'text' ? file.text : '';
+  const lazy = lazyPlaceholder(content, before);
+  if (lazy)
+    return {
+      output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
+      isError: true,
+      summary: 'placeholder rejected',
+    };
+  // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
+  const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
+  const failed =
+    file.state === 'text'
+      ? await commit(ctx, abs, path, file.bytes, encode(after, file.bom))
+      : await commit(ctx, abs, path, null, encode(after, false));
+  if (failed) return failed;
+  const d = renderDiff(path, before, after, 40);
+  const added = lineCount(after) - lineCount(before);
+  const total = lineCount(after);
+  return {
+    output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).`,
+    summary:
+      file.state === 'text'
+        ? `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`
+        : `created, ${d.added} line${d.added === 1 ? '' : 's'}`,
+    display: d.text,
+  };
+}

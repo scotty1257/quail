@@ -230,13 +230,15 @@ describe('a reopened edit: whether it changed its file', () => {
       'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event.result] : [],
     );
 
-  it('ends as "earlier" when the saved result says the file was edited, created or written', () => {
+  it('ends as "earlier" when the saved result says the file was edited, created, written or appended to', () => {
     const changed = turn(
       [edit, 'Edited src/a.ts.\n\n   3 | y'],
       [write, 'Created src/b.ts (2 lines).'],
       [write, 'Wrote src/b.ts (2 lines).'],
+      [write, 'Appended 3 lines to src/b.ts (now 5 lines).'],
     );
     expect(ends(changed)).toEqual([
+      { output: '', summary: 'earlier' },
       { output: '', summary: 'earlier' },
       { output: '', summary: 'earlier' },
       { output: '', summary: 'earlier' },
