@@ -2497,19 +2497,6 @@ button.row-title:disabled {
 }
 
 /*
- * In an empty conversation the bird is centred, so the bubble has only half the column less half the bird to fit in:
- * on a phone it narrows to that and its line wraps.
- */
-.empty-conversation {
-  container-type: inline-size;
-}
-
-.empty-conversation .chirp {
-  max-inline-size: min(calc(var(--spacing-8) * 6), calc(50cqi - var(--quail-pixel) * 20 - var(--spacing-1)));
-  text-align: start;
-}
-
-/*
  * The tail: a square turned on its corner, half out of the bubble's left edge, wearing two of its borders. It keeps
  * its place near the top, level with the bill, when a long line wraps and the bubble grows downward.
  */
@@ -2709,46 +2696,51 @@ button.row-title:disabled {
   padding-inline: 0;
 }
 
-/* The empty conversation: bird, name, facts and prompts in one centred column. */
+/*
+ * The empty conversation: one line in the display face over the composer, the two centred together in the page, as
+ * a start screen is. The layout is a column of the messages and the dock: while the welcome shows, the messages stop
+ * growing and the column centres both. The first block takes the welcome away, and the dock is at the foot again,
+ * floating over the transcript.
+ */
+.conversation:has(.empty-conversation) > .astryx-chat-layout {
+  justify-content: center;
+}
+
+.conversation:has(.empty-conversation) > .astryx-chat-layout > :first-child {
+  flex-grow: 0;
+}
+
+/* Astryx gives its empty state 200px to centre in, which stood the line 100px off the box: it sits on the box. */
+.conversation:has(.empty-conversation) > .astryx-chat-layout > :first-child > :has(> .empty-conversation) {
+  min-block-size: 0;
+}
+
 .empty-conversation {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-2);
   width: 100%;
   min-width: 0;
   text-align: center;
 }
 
-.empty-folder {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /*
-   * Right to left puts the ellipsis at the start, so the project's own name stays; the bdi keeps the text itself left
-   * to right.
-   */
-  direction: rtl;
+.empty-line {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-optical-sizing: auto;
+  font-size: var(--quail-title-size);
+  font-weight: var(--quail-weight-display);
+  line-height: var(--quail-display-leading);
+  letter-spacing: var(--quail-tracking-display);
+  overflow-wrap: anywhere;
+  /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
+  text-wrap: balance;
 }
 
-/* A suggested prompt's icon: small and quiet before the words, so the rows read as a list. */
+/* A suggested prompt's icon: small and quiet before the words of home's chips. */
 .suggestion-icon {
   flex: none;
   width: var(--spacing-4);
   height: var(--spacing-4);
   color: var(--color-text-secondary);
-}
-
-/* The rows size to the longest prompt; the text inside stays left-aligned. */
-.suggestions {
-  max-width: 100%;
-  text-align: start;
-}
-
-/* In an empty conversation the block centres under the header, a step further down than its lines. */
-.empty-conversation > .suggestions {
-  margin-block-start: var(--spacing-4);
 }
 
 /* What sits above the composer: the error line and a command's question. */

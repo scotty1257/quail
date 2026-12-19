@@ -1,8 +1,4 @@
 import { Button } from '@astryxdesign/core/Button';
-import { List, ListItem } from '@astryxdesign/core/List';
-import { Text } from '@astryxdesign/core/Text';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
-
 import type { ReactNode } from 'react';
 import {
   type AppIcon,
@@ -17,9 +13,6 @@ import {
   PageSearch,
   TextBox,
 } from '../icons';
-import { modelName } from '../modelname';
-import { rememberedModels } from '../modelpicker';
-import { HomeBird } from './HomeBird';
 
 /**
  * Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. They are prompts
@@ -73,85 +66,27 @@ export function suggestionsFor(mode?: string): string[] {
   return mode === 'work' ? WORK_SUGGESTIONS : SUGGESTIONS;
 }
 
-/** The line over the prompts: what to ask for, which in work mode is writing, editing and research. */
+/**
+ * An empty conversation's one line, by its mode: what quail is ready for, as a short question in its voice (plain,
+ * sentence case, the serif's own apostrophe), short enough for one line of the display face on a phone.
+ */
 export function emptyLine(mode?: string): string {
-  return mode === 'work'
-    ? 'Ask Quail to write, edit or research something, or type / for commands.'
-    : 'Ask Quail something, or type / for commands.';
+  if (mode === 'code') return 'What are we building?';
+  if (mode === 'work') return 'What are we writing?';
+  if (mode === 'ask') return 'What would you like to know?';
+  return 'What’s on your mind?';
 }
 
 /**
- * What an empty conversation shows: the bird (its egg spins in the corner of the chat area), the version, then mode
- * and model, then the folder (each left out when unknown; the folder is cut from the start because its end says
- * which project), a line saying what to do, and the suggested prompts (both follow the mode). The terminal's header
- * card, redrawn for a browser. The model is named as the model buttons name it, with the id it is routed on in its
- * tooltip.
+ * What an empty conversation shows over its composer: one line in the display face (emptyLine), the two centred
+ * together in the page (app.css) until the first message moves the composer to its place at the foot. The bird and
+ * the suggested prompts are home's; the mode, model and folder are in the status line and the top bar already.
  */
-export function EmptyConversation({
-  version,
-  mode,
-  model,
-  cwd,
-  onPick,
-}: {
-  version?: string;
-  mode?: string;
-  model?: string;
-  cwd?: string;
-  onPick: (text: string) => void;
-}): ReactNode {
+export function EmptyConversation({ mode }: { mode?: string }): ReactNode {
   return (
     <div className="empty-conversation">
-      <HomeBird />
-      <Text type="large">{version ? `Quail v${version}` : 'Quail'}</Text>
-      {(mode || model) && (
-        <Text type="supporting">
-          {mode}
-          {mode && model && ' · '}
-          {/* Words alone, so Astryx makes them a tab stop: the keyboard reaches the tooltip too. */}
-          {model && <Tooltip content={model}>{modelName(model, rememberedModels()?.models)}</Tooltip>}
-        </Text>
-      )}
-      {cwd && (
-        <Text type="supporting" className="empty-folder">
-          <bdi>{cwd}</bdi>
-        </Text>
-      )}
-      <Text type="supporting">{emptyLine(mode)}</Text>
-      <Suggestions mode={mode} onPick={onPick} />
+      <p className="empty-line">{emptyLine(mode)}</p>
     </div>
-  );
-}
-
-/**
- * A mode's suggested prompts as list rows, each led by a small muted icon. Choosing one hands its text to `onPick`;
- * nothing is sent. The icons are decoration: a row is named by its words.
- */
-export function Suggestions({
-  onPick,
-  disabled,
-  mode,
-}: {
-  onPick: (text: string) => void;
-  disabled?: boolean;
-  /** The conversation's mode. */
-  mode?: string;
-}): ReactNode {
-  return (
-    <List aria-label="Suggested prompts" className="suggestions">
-      {suggestionsFor(mode).map((text) => {
-        const Glyph = suggestionIcon(text);
-        return (
-          <ListItem
-            key={text}
-            label={text}
-            startContent={<Glyph className="suggestion-icon" aria-hidden />}
-            isDisabled={disabled}
-            onClick={() => onPick(text)}
-          />
-        );
-      })}
-    </List>
   );
 }
 

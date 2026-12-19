@@ -1553,6 +1553,23 @@ describe('the surfaces and the one column', () => {
       expect(reduced.flatMap((r) => decls(r.body))).toContainEqual(['transform', 'none']);
     });
 
+    it('stands in the middle of an empty conversation under its one line, and floats at the foot once it starts', () => {
+      // The layout is a column of the messages and the dock; the messages stop growing, and the two centre together.
+      const empty = '.conversation:has(.empty-conversation) > .astryx-chat-layout';
+      expect(declared(empty, 'justify-content')).toBe('center');
+      // Only while the welcome shows: the first block takes it away, and the dock is at the foot again.
+      expect(declared(`${empty} > :first-child`, 'flex-grow')).toBe('0');
+      // Astryx gives its empty state 200px to centre in, which left the line 100px over the box: the line sits on it.
+      expect(declared(`${empty} > :first-child > :has(> .empty-conversation)`, 'min-block-size')).toBe('0');
+    });
+
+    it("sets the empty conversation's line in the display face, at the title size, centred", () => {
+      expect(declared('.empty-line', 'font-family')).toBe('var(--font-family-display)');
+      expect(declared('.empty-line', 'font-size')).toBe('var(--quail-title-size)');
+      expect(declared('.empty-line', 'color')).toBe('var(--color-text-primary)');
+      expect(declared('.empty-conversation', 'text-align')).toBe('center');
+    });
+
     it('falls back to the opaque surface under Reduce Transparency and where backdrop-filter is unsupported', () => {
       const fallbacks = ['@media (prefers-reduced-transparency: reduce)', '@supports not (backdrop-filter: blur(1px))'];
       for (const at of fallbacks) {

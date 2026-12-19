@@ -128,13 +128,6 @@ describe('the fade under the top bar', () => {
   });
 });
 
-describe("an empty conversation's suggestions", () => {
-  it('fill the box as suggestions, so a … in one is selected for typing over', () => {
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Conversation.tsx'), 'utf8');
-    expect(source).toMatch(/<EmptyConversation[^>]*onPick=\{suggest\}/s);
-  });
-});
-
 describe('a pending approval', () => {
   /** A conversation whose turn asked for approval of each command given, the first `answered` answered. */
   const asking = (commands: string[], answered = 0) => {

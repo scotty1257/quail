@@ -13,7 +13,7 @@ import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
-import { sendWaitingFor, suggest } from '../draft';
+import { sendWaitingFor } from '../draft';
 import { type FollowHandle, focusAfterJump, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
@@ -413,15 +413,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           emptyState={
             <>
               {/* A reopened conversation's history is on its way until it has caught up: no welcome card meanwhile. */}
-              {!firstOnItsWay && state.caughtUp && (
-                <EmptyConversation
-                  version={connection.engineVersion}
-                  mode={state.status.mode}
-                  model={state.status.model || undefined}
-                  cwd={state.status.cwd}
-                  onPick={suggest}
-                />
-              )}
+              {!firstOnItsWay && state.caughtUp && <EmptyConversation mode={state.status.mode} />}
               {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
               {tail}
             </>

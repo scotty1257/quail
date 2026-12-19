@@ -8,7 +8,7 @@ import { ChatBubble } from '../web/src/icons';
 import {
   CODE_SUGGESTIONS,
   SUGGESTIONS,
-  Suggestions,
+  SuggestionChips,
   suggestionIcon,
   suggestionsFor,
   WORK_SUGGESTIONS,
@@ -113,15 +113,15 @@ describe("the suggested prompts' icons", () => {
     for (const text of lists.flat()) expect(suggestionIcon(text), text).not.toBe(ChatBubble);
   });
 
-  it('draws one muted icon before each row, hidden from readers, so the row is still named by its words', () => {
+  it("draws one muted icon before each of home's chips, hidden from readers, so a chip is still named by its words", () => {
     for (const mode of [undefined, 'code', 'work']) {
-      const out = html(createElement(Suggestions, { mode, onPick: () => {} }));
+      const out = html(createElement(SuggestionChips, { mode, onPick: () => {}, onBriefing: () => {} }));
       const rows = out.match(/<li\b.*?<\/li>/g) ?? [];
-      expect(rows).toHaveLength(suggestionsFor(mode).length);
+      // Today's briefing, then the mode's prompts.
+      expect(rows).toHaveLength(suggestionsFor(mode).length + 1);
       for (const row of rows) {
         expect(row.match(/<svg\b/g), row).toHaveLength(1);
         expect(row).toMatch(/<svg[^>]*class="[^"]*\bsuggestion-icon\b[^"]*"[^>]*aria-hidden="true"/);
-        expect(row.indexOf('<svg')).toBeLessThan(row.search(/<span[^>]*>[^<]+<\/span>/));
       }
     }
   });

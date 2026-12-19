@@ -8,13 +8,7 @@ import type { Connection, EventFrame } from '../web/src/connection';
 import { commandAction } from '../web/src/desktop';
 import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';
 import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
-import {
-  CODE_SUGGESTIONS,
-  EmptyConversation,
-  SUGGESTIONS,
-  Suggestions,
-  WORK_SUGGESTIONS,
-} from '../web/src/views/Brand';
+import { CODE_SUGGESTIONS, EmptyConversation, emptyLine, SUGGESTIONS, WORK_SUGGESTIONS } from '../web/src/views/Brand';
 import { folderChoices, HomePage } from '../web/src/views/Home';
 import {
   chosenFolderStart,
@@ -150,28 +144,18 @@ describe('a work conversation in the page', () => {
 });
 
 describe('an empty work conversation', () => {
-  const facts = { version: '0.4.0', mode: 'work', model: 'ornith', cwd: '/srv/notes' };
-  const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
-
-  it('names the mode and says what work mode is for: writing, editing and research', () => {
-    expect(card).toMatch(/>work · <span[^>]*>Ornith<\/span>/);
-    expect(card).toContain('Ask Quail to write, edit or research something, or type / for commands.');
+  it('asks what we are writing: work mode is for writing, editing and research', () => {
+    const card = html(createElement(EmptyConversation, { mode: 'work' }));
+    expect(card).toContain('>What are we writing?<');
+    expect(emptyLine('work')).not.toBe(emptyLine('code'));
   });
 
-  it('suggests prompts about documents and research, not about code', () => {
-    for (const text of WORK_SUGGESTIONS) expect(card).toContain(text);
-    expect(card).not.toContain('failing test');
+  it('leaves its prompts to home, which suggests documents and research, not code', () => {
+    expect(html(createElement(EmptyConversation, { mode: 'work' }))).not.toContain('summarise the documents');
     expect(WORK_SUGGESTIONS).toHaveLength(CODE_SUGGESTIONS.length);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/document|notes/);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/research/);
-  });
-
-  it('leaves the other modes their prompts and their line', () => {
-    for (const mode of ['chat', 'code', 'ask', undefined]) {
-      const other = html(createElement(EmptyConversation, { mode, onPick: () => {} }));
-      expect(other, mode).toContain('Ask Quail something, or type / for commands.');
-      for (const text of mode === 'code' ? CODE_SUGGESTIONS : SUGGESTIONS) expect(other, mode).toContain(text);
-    }
+    expect(WORK_SUGGESTIONS.join(' ')).not.toContain('failing test');
   });
 
   it('keeps every work prompt as short as the general ones, which fit a phone on one line', () => {
@@ -180,10 +164,6 @@ describe('an empty work conversation', () => {
   });
 
   it("home's prompts follow the Mode picker to Work", () => {
-    const labels = (out: string) =>
-      [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
-    expect(labels(html(createElement(Suggestions, { mode: 'work', onPick: () => {} })))).toEqual(WORK_SUGGESTIONS);
-    expect(labels(html(createElement(Suggestions, { mode: 'code', onPick: () => {} })))).toEqual(CODE_SUGGESTIONS);
     const home = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'work' }));
     for (const text of WORK_SUGGESTIONS) expect(home).toContain(text);
   });

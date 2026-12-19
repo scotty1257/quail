@@ -6,9 +6,9 @@ import { applyFrame, type Conversations, emptyConversation, withPhase } from '..
 import {
   CODE_SUGGESTIONS,
   EmptyConversation,
+  emptyLine,
   SUGGESTIONS,
   SuggestionChips,
-  Suggestions,
   suggestionsFor,
   WORK_SUGGESTIONS,
 } from '../web/src/views/Brand';
@@ -19,51 +19,25 @@ const count = (out: string, needle: string | RegExp) =>
   typeof needle === 'string' ? out.split(needle).length - 1 : (out.match(needle) ?? []).length;
 
 describe('the empty conversation', () => {
-  const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
-  const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
-
-  it('holds the large quail alone (the egg is in the corner of the chat area), and no wordmark or ground strip', () => {
-    // The start screens share one bird: the quail drawn for this size, which chirps when it is pointed at.
-    expect(count(card, 'pixel-quail')).toBe(1);
-    expect(card).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);
-    expect(card).toMatch(/<button type="button" class="home-bird-button" aria-label="Say hello to the quail">/);
-    expect(card).not.toContain('pixel-sprite');
-    expect(card).not.toContain('pixel-egg');
-    expect(card).not.toContain('bird-and-egg');
-    for (const gone of ['pixel-wordmark', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
-  });
-
-  it('shows the version, mode and model, the folder, the line and the prompts', () => {
-    expect(card).toContain('Quail v0.4.0');
-    // The model by its short name, as the model buttons name it, with the id it is routed on in its tooltip.
-    expect(card).toMatch(/>code · <span tabindex="0"[^>]*>Qwen 3 Coder<\/span>/);
-    expect(card).toMatch(/<span id="[^"]+" hidden="" data-astryx-tooltip-description="">qwen3-coder<\/span>/);
-    expect(card).toContain('<bdi>/srv/projects/parser</bdi>');
-    expect(card).toContain('Ask Quail something, or type / for commands.');
-    for (const text of CODE_SUGGESTIONS) expect(card).toContain(text);
+  it('is one short line in the display face, and nothing else: no bird, facts or prompts', () => {
+    const card = html(createElement(EmptyConversation, { mode: 'code' }));
+    expect(card).toBe('<div class="empty-conversation"><p class="empty-line">What are we building?</p></div>');
     expect(badNesting(card)).toEqual([]);
   });
 
-  it('leaves out what it does not know', () => {
-    const bare = html(createElement(EmptyConversation, { onPick: () => {} }));
-    expect(bare).toContain('>Quail<');
-    expect(bare).not.toContain('Quail v');
-    expect(bare).not.toContain('·');
-    expect(bare).not.toContain('<bdi>');
-    const modeOnly = html(createElement(EmptyConversation, { mode: 'ask', onPick: () => {} }));
-    expect(modeOnly).toContain('ask');
-    expect(modeOnly).not.toContain('·');
+  it("says what each mode is for, in quail's voice: a question, sentence case, the serif's own apostrophe", () => {
+    expect(emptyLine('code')).toBe('What are we building?');
+    expect(emptyLine('work')).toBe('What are we writing?');
+    expect(emptyLine('ask')).toBe('What would you like to know?');
+    for (const mode of ['chat', undefined]) expect(emptyLine(mode), mode).toBe('What’s on your mind?');
+    // Short enough for one line of the display face on a phone.
+    for (const mode of ['code', 'work', 'ask', 'chat']) expect(emptyLine(mode).length, mode).toBeLessThanOrEqual(28);
   });
 });
 
 describe('the suggestions', () => {
-  it('are the general prompts in order, as buttons in a labelled list', () => {
-    const out = html(createElement(Suggestions, { onPick: () => {} }));
-    expect(out).toMatch(/<ul aria-label="Suggested prompts"/);
-    const labels = [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
-    expect(labels).toEqual(SUGGESTIONS);
+  it('are the general prompts in order', () => {
     expect(SUGGESTIONS).toEqual(['what did we work on last week?', 'search the web for … and cite what you find']);
-    expect(out).not.toContain('aria-disabled');
   });
 
   it('are prompts in every mode, never a command: Recent and Conversations reopen a conversation', () => {
@@ -86,11 +60,6 @@ describe('the suggestions', () => {
     expect(CODE_SUGGESTIONS).not.toContain('search the web for … and cite what you find');
     // Chat has no files, so fixing a failing test is Code's alone.
     expect(SUGGESTIONS).not.toContain('find the failing test here and fix it');
-  });
-
-  it('can be disabled all at once', () => {
-    const out = html(createElement(Suggestions, { onPick: () => {}, disabled: true }));
-    expect(count(out, '<button type="button" aria-disabled="true"')).toBe(SUGGESTIONS.length);
   });
 });
 
@@ -166,35 +135,33 @@ describe('the conversation page', () => {
     return html(createElement(Conversation, { connection, conversations, sessionId: 's' }));
   };
 
-  it('greets an empty conversation with the bird, a line and the prompts', () => {
+  it("greets an empty conversation with its mode's line over the composer, and no bird, version or prompts", () => {
     const out = page(emptyConversation({ mode: 'ask' }));
-    expect(count(out, 'pixel-quail')).toBe(1);
-    expect(count(out, 'pixel-egg')).toBe(0);
-    expect(out).toContain('Quail v');
-    expect(out).toContain('ask');
-    expect(out).toContain('Ask Quail something, or type / for commands.');
-    for (const text of SUGGESTIONS) expect(out).toContain(text);
+    expect(out).toContain('<p class="empty-line">What would you like to know?</p>');
+    // The line comes first, then the composer: the stylesheet centres the two together.
+    expect(out.indexOf('empty-line')).toBeLessThan(out.indexOf('<div class="dock"'));
+    for (const gone of ['pixel-quail', 'pixel-egg', 'Quail v', 'Suggested prompts', ...SUGGESTIONS]) {
+      expect(out, gone).not.toContain(gone);
+    }
     expect(out).not.toContain('<main');
     expect(badNesting(out)).toEqual([]);
   });
 
   it('shows no welcome while a reopened conversation has not caught up with its history', () => {
     const out = page(emptyConversation({ mode: 'ask' }), false);
-    expect(count(out, 'pixel-quail')).toBe(0);
-    expect(out).not.toContain('Ask Quail something');
+    expect(out).not.toContain('empty-conversation');
   });
 
   it('keeps the busy line, beside the welcome, before the first block arrives', () => {
     const out = page(emptyConversation({ busy: true }));
     expect(out).toContain('class="busy-line" role="status"');
-    expect(count(out, 'pixel-quail')).toBe(1);
+    expect(count(out, 'empty-line')).toBe(1);
   });
 
   it('drops the welcome once a command has printed something', () => {
     const out = page({ ...emptyConversation(), outputs: ['The help text'] });
     expect(out).toContain('The help text');
-    expect(out).not.toContain('pixel-quail');
-    expect(out).not.toContain('Ask Quail something');
+    expect(out).not.toContain('empty-conversation');
   });
 
   describe('the top row', () => {
