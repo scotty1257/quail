@@ -662,6 +662,8 @@ A passing run can still be a messy one, so on coding tasks quail also checks eac
 
 `--suite v06` runs 24 coding tasks: the 10 live tasks, 8 in a small JS/TS app with its own conventions, and 6 in Python using `unittest`. Each is checked by hidden tests the model never sees. `--suite v06-small` is a 14-task subset for 4B models. The suites need Node 22.18 or 23.6 or later (TypeScript runs through Node's type stripping), plus `python3` for the Python tasks; nothing gets installed. quail checks both before it starts. A suite's task list is frozen, because results only compare over the same tasks.
 
+`--suite v07-real` runs 6 harder coding tasks drawn from sessions where a local model really failed: a TOML parser too long for one reply, persisting a todo list without touching the real file in tests, four game features asked for at once, a fix buried in a 164-file project, a traceback whose cause is three frames down, and a C++ class declared in a header. Each task allows 40 steps and 15 minutes. It needs `clang++` for the C++ task. Use it to check whether a change to quail helps, since the local models pass the older suites every time.
+
 ## Config
 
 `~/.config/quail/config.toml`. Every key is optional. `/settings` (or `quail settings` from the shell) changes the common ones with the arrow keys: enter or space toggles a switch or steps through the choices, ←/→ steps either way, and enter edits a name or a number. Each change is saved to the file at once, with your comments kept, and the page says whether it applies now or the next time quail starts. Settings that would change the model's prompt or tool list wait for the next start, so a running session keeps its cache.
@@ -697,6 +699,7 @@ Other settings worth knowing:
 | `maxSteps` | `30` | Model steps in one turn before quail stops; say "continue" to keep going |
 | `warmup` | `true` | Load the model in the background at startup, so the first answer doesn't wait for it |
 | `checks.lspDiagnostics` | `true` | Check each edited file with its language server and return the errors with the edit result |
+| `prompts.style` | `"auto"` | Code mode's working rules: `"checklist"`, the numbered rules written for small local models, or `"prose"`, a few paragraphs for strong models; `"auto"` gives hosted models prose and local ones the checklist. Chosen once per conversation |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
 | `imageModel` | `"google/gemini-3.1-flash-image"` | The OpenRouter model `generate_image` uses |
@@ -999,6 +1002,8 @@ code = "llama/ornith"
 - A successful edit echoes the changed lines, so the next edit doesn't need another read.
 - Placeholders such as `// ... existing code ...` are rejected.
 - `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default).
+- `write_file` with `append: true` adds to the end of a file, so a long new file can be written in parts. It asks for approval exactly as a plain write does.
+- A long failing test run (vitest, jest, node:test, pytest, unittest or cargo) reaches the model as each failing test's name, first error and first stack frame in your project. The full output is saved to a file named in the result.
 - Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
 
 ## Desktop app
