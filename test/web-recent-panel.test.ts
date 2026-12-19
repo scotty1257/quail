@@ -248,6 +248,15 @@ describe("the rail's foot menus", () => {
     expect((await openMenu('Account: Owner'))?.className).toContain('shell-rail-menu');
   });
 
+  it('sit straight in the popover surface that app.css moves off the rail and edges', async () => {
+    // app.css reaches the surface as `[popover] > .astryx-popover:has(> .shell-rail-menu)`.
+    for (const label of ['Settings and Health', 'Account: Owner']) {
+      const surface = (await openMenu(label))?.parentNode as FakeNode | undefined;
+      expect(surface?.getAttribute('class'), label).toContain('astryx-popover');
+      expect((surface?.parentNode as FakeNode | undefined)?.hasAttribute('popover'), label).toBe(true);
+    }
+  });
+
   it("open above their button in the phone's drawer, where nothing is beside them", async () => {
     win.matching.add(PHONE);
     const { button, press } = await page();

@@ -541,11 +541,14 @@
 }
 
 /*
- * The account's and the gear's menus in the rail open beside their button, as Recent's panel does, and stand as far
- * off the rail. Astryx already stands a DropdownMenu 4px off its button; the margin adds the rest.
+ * The account's and the gear's menus in the rail open beside their button, as Recent's panel does, stand as far off
+ * the rail, and are edged in the same hairline. Astryx already stands a DropdownMenu 4px off its button; the margin
+ * adds the rest. Both go on the menu's surface, the popover that holds .shell-rail-menu: on the menu itself the
+ * margin only pushed the rows in and left the surface over the rail's last 8px.
  */
-.shell-rail-menu {
+[popover] > .astryx-popover:has(> .shell-rail-menu) {
   margin-inline-start: calc(var(--quail-rail-clear) - var(--spacing-1));
+  border: 1px solid var(--color-border);
 }
 
 /* The panel with no conversations yet says so where the first day label would stand, in the rows' own padding. */
@@ -3328,7 +3331,7 @@ button.row-title:disabled {
    call did, the label it acted on, what it reported, the time, then a chevron-wide slot (the chevron, in a row that
    opens); the label and detail give way first and end in an ellipsis, except a command's, which wraps over the lines
    it needs. What it reported sits right after the label, so a result reads beside its call; only the time is pushed to
-   the far edge, where the times of a group line up. */
+   the far edge, where the times of a group line up. A phone puts the result under the call instead (below). */
 .tools {
   display: flex;
   flex-direction: column;
@@ -3386,7 +3389,7 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-/* What the call acted on (a path, a command, a query), set as inline code is in an answer. */
+/* What the call acted on (a path, a command, a query), in the code face on a muted fill. */
 .tool-label {
   flex: 0 1 auto;
   padding: 0 var(--spacing-1);
@@ -3399,8 +3402,9 @@ button.row-title:disabled {
 /*
  * A command is the one label too important to cut: it wraps over the lines it needs instead of ending in an
  * ellipsis, and `anywhere` breaks a single long token (a path, a piped command) rather than widening the row past
- * the pane. The row stretches with it; the time stays at the far edge of its last line. Scoped by the row's
- * data-tool, as the trouble marks are, since the row's class carries its state, not its tool.
+ * the pane. The row stretches with it; on a wide window the time stays at the far edge of its last line, and on a
+ * phone it goes under the command with the result. Scoped by the row's data-tool, as the trouble marks are, since the
+ * row's class carries its state, not its tool.
  */
 .tool[data-tool="run_command"] .tool-label {
   white-space: normal;
@@ -3625,7 +3629,18 @@ button.row-title:disabled {
   block-size: var(--size-element-sm);
 }
 
-.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] .tool-row > .mark-slot {
+/*
+ * The slot's selectors follow the row's two shapes, as the timeline's own rules for it do, so each outranks the rule it
+ * overrides rather than tying it and winning by its place in the sheet. They don't start from .tools, which would
+ * leave out the steps in a fold (.tool-run-calls).
+ */
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool[data-kind="tool"] > .tool-row > .mark-slot,
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tool[data-kind="tool"]
+  > .astryx-collapsible
+  > .astryx-collapsible-trigger
+  .tool-row
+  > .mark-slot {
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
@@ -3668,6 +3683,24 @@ button.row-title:disabled {
 
 .astryx-app-shell:not(:has(.astryx-app-shell-sidenav)) .tool-result {
   flex: 1 1 auto;
+}
+
+/*
+ * A step with nothing to report (its detail cell is empty) has only its time to place, and a line of its own for the
+ * time made the row half as tall again for nothing. Such a row stays on one line, as on a wide window: the call gives
+ * way and the time keeps its place at the far edge.
+ */
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tool[data-kind="tool"]
+  .tool-row:has(> .tool-result > .tool-detail:empty) {
+  flex-wrap: nowrap;
+}
+
+.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))
+  .tool[data-kind="tool"]
+  .tool-row:has(> .tool-result > .tool-detail:empty)
+  > .tool-result {
+  flex: 1 0 auto;
 }
 
 /*

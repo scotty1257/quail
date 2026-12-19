@@ -641,6 +641,16 @@ describe('tool rows, plan steps and thinking', () => {
     );
   });
 
+  it('leaves the detail cell empty when a step reported nothing, which keeps its time on the call’s line on a phone', () => {
+    // app.css keeps such a row from wrapping with `:has(> .tool-result > .tool-detail:empty)`: no text, not a space.
+    for (const summary of ['', undefined]) {
+      expect(render([tool({ label: 'src/parser.ts', summary, ms: 300 })]), String(summary)).toContain(
+        '<span class="tool-result"><span class="tool-cell tool-detail"></span>' +
+          '<span class="tool-cell tool-time">300 ms</span></span>',
+      );
+    }
+  });
+
   it("holds an icon of the step's kind in its ring: a file, a magnifier, a terminal, a pencil, or a plain dot", () => {
     const icon = (name: string) => ringOf(render([tool({ name })]));
     for (const name of ['read_file', 'list_dir', 'fetch_url'])

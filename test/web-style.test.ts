@@ -21,6 +21,8 @@ import {
   ASTRYX_CORE,
   args,
   CSS,
+  cascaded,
+  compareSpecificity,
   composerGrounds,
   composite,
   contrast,
@@ -32,15 +34,18 @@ import {
   lengthPx,
   lightDark,
   luminance,
+  matchesPath,
   NEUTRAL_THEME_CSS,
   naming,
   normalized,
+  type PathElement,
   paint,
   paintToken,
   REDUCE_MOTION,
   ROOT,
   resolveVars,
   rulesOf,
+  specificity,
   stripComments,
   THEMES,
   type Theme,
@@ -60,6 +65,8 @@ import {
 const FONTS = stripComments(readFileSync(join(ROOT, 'web', 'src', 'fonts.css'), 'utf8'));
 const MAIN = readFileSync(join(ROOT, 'web', 'src', 'main.tsx'), 'utf8');
 const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
+/** The surface of the account's and the gear's menus in the rail: the Astryx popover that holds .shell-rail-menu. */
+const RAIL_MENU = '[popover] > .astryx-popover:has(> .shell-rail-menu)';
 
 /** Every .tsx file under `dir`. */
 const views = (dir: string) => filesUnder(dir, (n) => n.endsWith('.tsx'));
@@ -162,6 +169,46 @@ describe("the stylesheet tests' own reader", () => {
     expect(paint('var(--no-such-token, #abcdef)', 'light', '#ffffff')).toBe('#abcdef');
     expect(() => lightDark('#ffffff')).toThrow(/light-dark/);
     expect(() => paint('rgb(0 0 0)', 'light', '#ffffff')).toThrow(/paint/);
+  });
+
+  it('ranks selectors as the cascade does: :is, :not and :has by their most specific argument, :where by none', () => {
+    expect(specificity('.a .b > .c')).toEqual([0, 3, 0]);
+    expect(specificity('#x div.a[data-k="v"]::before')).toEqual([1, 2, 2]);
+    expect(specificity('.a:not(:has(.b))')).toEqual([0, 2, 0]);
+    expect(specificity('.a:has(> .b > .c:empty)')).toEqual([0, 4, 0]);
+    expect(specificity('.a:has(~ .b)')).toEqual([0, 2, 0]);
+    expect(specificity(':is(.a, #b) :where(#c, .d) li:first-child')).toEqual([1, 1, 1]);
+    expect(compareSpecificity([0, 7, 0], [0, 6, 1])).toBeGreaterThan(0);
+    expect(compareSpecificity([0, 6, 0], [0, 6, 0])).toBe(0);
+  });
+
+  it('finds the declaration that wins on an element, and whether it wins by specificity or by order alone', () => {
+    const sheet = [
+      '.x .b { color: red }',
+      '.a > .b { color: blue }',
+      '.a > .b::before { color: green }',
+      '.a:not(:first-child) .b { color: white }',
+      '.c .b { color: black }',
+    ].join('\n');
+    const at = (path: PathElement[], pseudo = '') => cascaded(path, 'color', pseudo, sheet);
+    const b = { classes: ['b'] };
+    // `.a > .b` and `.c .b` tie at 0,2,0: the later one wins, by order alone.
+    expect(at([{ classes: ['c'] }, { classes: ['a'] }, b])).toEqual({
+      value: 'black',
+      selector: '.c .b',
+      bySpecificity: false,
+    });
+    expect(at([{ classes: ['a'] }, b])).toMatchObject({ value: 'blue', bySpecificity: true });
+    // A child combinator needs the parent; a descendant one any ancestor; a pseudo-class only what the path holds.
+    expect(at([{ classes: ['a'] }, { classes: [] }, b])).toBeUndefined();
+    expect(at([{ classes: ['x'] }, { classes: [] }, b])).toMatchObject({ value: 'red' });
+    expect(at([{ classes: ['a'], holds: [':not(:first-child)'] }, b])).toMatchObject({ value: 'white' });
+    expect(at([{ classes: ['a'] }, b], '::before')).toMatchObject({ value: 'green', bySpecificity: true });
+    expect(matchesPath('.a ~ .b', [{ classes: ['a'] }, b])).toBe(false);
+    expect(matchesPath('.t[data-kind="tool"] .b', [{ classes: ['t'], attrs: { 'data-kind': 'tool' } }, b])).toBe(true);
+    expect(matchesPath('.t[data-kind="tool"] .b', [{ classes: ['t'], attrs: { 'data-kind': 'tool-run' } }, b])).toBe(
+      false,
+    );
   });
 });
 
@@ -1240,8 +1287,9 @@ describe('the surfaces and the one column', () => {
     const iconEnd = (rail + lengthPx('var(--size-element-lg)')) / 2;
     const panel = lengthPx(declared('.shell-recent-panel', 'margin-inline-start') ?? '', vars);
     // A DropdownMenu stands 4px off its button already (Astryx's offset); the margin adds the rest.
-    const menu =
-      lengthPx('var(--spacing-1)') + lengthPx(declared('.shell-rail-menu', 'margin-inline-start') ?? '', vars);
+    // The margin is the menu's surface's, the popover that holds it: on the menu itself it pushed only the rows in.
+    const menu = lengthPx('var(--spacing-1)') + lengthPx(declared(RAIL_MENU, 'margin-inline-start') ?? '', vars);
+    expect(declared('.shell-rail-menu', 'margin-inline-start')).toBeUndefined();
     expect(rail).toBe(60);
     expect(iconEnd + panel).toBe(rail + 8);
     expect(iconEnd + menu).toBe(rail + 8);
@@ -1394,21 +1442,25 @@ describe('the surfaces and the one column', () => {
       },
     );
 
-    it.each(THEMES)("draws the edge of Recent's panel over the page and quail's turn (%s)", (theme) => {
+    it.each(THEMES)("draws the edge of what the rail opens over the page and quail's turn (%s)", (theme) => {
       const page = token('color-background-body')[theme];
       const band = paint(declaredAtTop('.turn-band', 'background-color') ?? '', theme, page);
-      const line = declaredAtTop('.shell-recent-panel', 'border')?.match(/^1px solid (.+)$/)?.[1];
-      if (!line) throw new Error("Recent's panel draws no hairline");
-      // The panel is a popover: its surface, one step off the dark page, and the menus' shadow, which barely shows there.
-      const surface = token('color-background-popover')[theme];
-      for (const [ground, colour] of [
-        ['its own surface', surface],
-        ['the page', page],
-        ['the tint', band],
-      ]) {
-        expect(contrast(paint(line, theme, colour), colour), `${theme}: the panel's edge on ${ground}`).toBeGreaterThan(
-          1.1,
-        );
+      // Recent's panel, and the surface that holds the account's and the gear's menus, which open beside it alike.
+      for (const surfaceOf of ['.shell-recent-panel', RAIL_MENU]) {
+        const line = declaredAtTop(surfaceOf, 'border')?.match(/^1px solid (.+)$/)?.[1];
+        if (!line) throw new Error(`${surfaceOf} draws no hairline`);
+        // Each is a popover: its surface, one step off the dark page, and the menus' shadow, which barely shows there.
+        const surface = token('color-background-popover')[theme];
+        for (const [ground, colour] of [
+          ['its own surface', surface],
+          ['the page', page],
+          ['the tint', band],
+        ]) {
+          expect(
+            contrast(paint(line, theme, colour), colour),
+            `${theme}: ${surfaceOf}'s edge on ${ground}`,
+          ).toBeGreaterThan(1.1);
+        }
       }
     });
 
@@ -1418,7 +1470,7 @@ describe('the surfaces and the one column', () => {
       expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
     });
 
-    it("edges the owner's bubble, code, home's tiles and Recent's panel with a hairline in the border colour", () => {
+    it("edges the owner's bubble, code, home's tiles and what the rail opens with a hairline in the border colour", () => {
       // A tile's fill (Astryx's secondary, --color-neutral: the muted fill) is barely off the light page (1.06:1): with
       // its shadow gone, the hairline is what draws its edge.
       for (const selector of [
@@ -1427,6 +1479,7 @@ describe('the surfaces and the one column', () => {
         '.md :not(pre) > code',
         '.suggestion-chips .astryx-button',
         '.shell-recent-panel',
+        RAIL_MENU,
       ]) {
         expect(declaredAtTop(selector, 'border'), selector).toBe('1px solid var(--color-border)');
       }
@@ -2242,13 +2295,43 @@ describe("a turn's timeline", () => {
   describe("a step on a phone, where the result outranks the time (the shell's narrow layout)", () => {
     const PHONE = '.astryx-app-shell:not(:has(.astryx-app-shell-sidenav))';
     const ROW = `${PHONE} .tool[data-kind="tool"] .tool-row`;
-    const MARK = `${ROW} > .mark-slot`;
     const at = (selector: string, property: string) => declaredAtTop(selector, property) ?? '';
+
+    // A step's mark slot on a phone, in each shape of row: plain, one that opens, and one in a fold, a middle step.
+    const phone = { classes: ['astryx-app-shell'], holds: [':not(:has(.astryx-app-shell-sidenav))'] };
+    const wide = { classes: ['astryx-app-shell'], holds: [':has(.astryx-app-shell-sidenav)'] };
+    const step = {
+      classes: ['tool', 'tool-done'],
+      attrs: { 'data-kind': 'tool' },
+      holds: [':not(:first-child)', ':has(~ .tool)'],
+    };
+    const opens = [{ classes: ['astryx-collapsible'] }, { classes: ['astryx-collapsible-trigger'] }];
+    const fold = [
+      { classes: ['tool', 'tool-done'], attrs: { 'data-kind': 'tool-run' } },
+      { classes: ['astryx-collapsible'] },
+      { classes: ['astryx-collapsible-content'] },
+      { classes: [] },
+      { classes: ['tool-run-calls'] },
+    ];
+    const slotIn = (shell: PathElement, ...rows: PathElement[]) => [
+      shell,
+      { classes: ['tools'] },
+      ...rows,
+      { classes: ['tool-row'] },
+      { classes: ['mark-slot'] },
+    ];
+    const SHAPES: Record<string, PathElement[]> = {
+      'a row': slotIn(phone, step),
+      'a row that opens': slotIn(phone, step, ...opens),
+      'a row in a fold': slotIn(phone, ...fold, step),
+      'a row in a fold that opens': slotIn(phone, ...fold, step, ...opens),
+    };
+    const MARK = SHAPES['a row'];
 
     it('wraps the result under the call, whole and at the words’ column, rather than cutting it', () => {
       // The row wraps; its mark stands in the start padding, so a second line starts where the words do.
       expect(at(ROW, 'flex-wrap')).toBe('wrap');
-      expect(at(MARK, 'position')).toBe('absolute');
+      expect(cascaded(MARK, 'position')?.value).toBe('absolute');
       expect(lengthPx(at(ROW, 'padding-inline-start'))).toBe(
         lengthPx(at('.mark-slot', 'width')) + lengthPx(at('.tool-row', 'gap')),
       );
@@ -2278,7 +2361,7 @@ describe("a turn's timeline", () => {
         expect(2 * padding + line, `a ${line}px line`).toBe(row);
       }
       // The ring sits where a wide window centres it in a one-line row, and the pieces of the line stop at it.
-      const top = lengthPx(at(MARK, 'padding-block-start'));
+      const top = lengthPx(cascaded(MARK, 'padding-block-start')?.value ?? '');
       expect(top + ring / 2).toBe(row / 2);
       const before = rulesOf(CSS).find((r) => r.selectors.some((s) => s.startsWith(PHONE) && s.endsWith('::before')));
       const after = rulesOf(CSS).find((r) => r.selectors.some((s) => s.startsWith(PHONE) && s.endsWith('::after')));
@@ -2289,6 +2372,48 @@ describe("a turn's timeline", () => {
       // Each piece is still drawn only between two steps.
       for (const rule of [before, after])
         expect(rule?.selectors.join()).toMatch(/:has\(~ \.tool\)|:not\(:first-child\)/);
+    });
+
+    it.each(Object.keys(SHAPES))(
+      "places the mark by rules that outrank a wide window's, not by order (%s)",
+      (shape) => {
+        const path = SHAPES[shape];
+        // The slot and the timeline's pieces in it: each phone rule must win on specificity, so that neither moving a
+        // rule nor adding one of the same weight above it brings back the wide window's slot.
+        const placing: [string, string[]][] = [
+          ['', ['position', 'inset-block', 'inset-inline-start', 'align-items', 'padding-block-start']],
+          ['::before', ['inset-block', 'block-size']],
+          ['::after', ['inset-block-start']],
+        ];
+        for (const [pseudo, properties] of placing) {
+          // A fold draws no timeline between its steps, so its slot has no pieces to place.
+          if (pseudo && shape.includes('fold')) continue;
+          for (const property of properties) {
+            const won = cascaded(path, property, pseudo);
+            expect(won?.selector.startsWith(PHONE), `${property}${pseudo}: ${won?.selector}`).toBe(true);
+            expect(won?.bySpecificity, `${property}${pseudo}: ${won?.selector}`).toBe(true);
+          }
+        }
+        expect(cascaded(path, 'position')?.value).toBe('absolute');
+        // A wide window keeps its own slot: the shell with a sidebar matches no phone rule.
+        const besideSidebar = [wide, ...path.slice(1)];
+        expect(cascaded(besideSidebar, 'position')?.selector.startsWith(PHONE)).toBe(
+          shape.includes('fold') ? undefined : false,
+        );
+      },
+    );
+
+    it('keeps a step with nothing to report on one line, its time at the far edge, so only a result wraps under', () => {
+      const row = (holds: string[]) => [phone, { classes: ['tools'] }, step, { classes: ['tool-row'], holds }];
+      const empty = row([':has(> .tool-result > .tool-detail:empty)']);
+      const full = row([]);
+      // A row whose detail cell is empty doesn't wrap, and its result (the time alone) doesn't give way: the call does.
+      expect(cascaded(empty, 'flex-wrap')?.value).toBe('nowrap');
+      expect(cascaded([...empty, { classes: ['tool-result'] }], 'flex')?.value).toBe('1 0 auto');
+      expect(cascaded([...empty, { classes: ['tool-call'] }], 'flex')?.value).toBe('0 1 auto');
+      // A row with a result still wraps it whole under the call.
+      expect(cascaded(full, 'flex-wrap')?.value).toBe('wrap');
+      expect(cascaded([...full, { classes: ['tool-result'] }], 'flex')?.value).toBe('1 1 auto');
     });
   });
 

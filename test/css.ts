@@ -138,6 +138,183 @@ export function declaredAtTop(selector: string, property: string, css = CSS): st
     .at(-1);
 }
 
+/** A selector's specificity: its ids, its classes, attributes and pseudo-classes, and its types and pseudo-elements. */
+export type Specificity = [number, number, number];
+
+/** The index just past the name that starts at `from`: `-?[\w-]+`, as the sheets write class and pseudo names. */
+const nameEnd = (text: string, from: number) => from + (/^[\w-]*/.exec(text.slice(from))?.[0].length ?? 0);
+
+/** The index of the bracket that closes the one at `from`, counting the nested ones between. */
+function closingBracket(text: string, from: number): number {
+  const open = text[from];
+  const close = open === '(' ? ')' : ']';
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close && --depth === 0) return i;
+  }
+  throw new Error(`no closing ${close} in ${text}`);
+}
+
+/**
+ * The specificity of one complex selector, as the cascade ranks it (Selectors level 4): `:is`, `:not` and `:has`
+ * count their most specific argument (a relative one, `> .a`, counted without its combinator), `:where` counts
+ * nothing, and any other pseudo-class counts as a class with its arguments ignored. Written for the narrow CSS the
+ * sheets use: no namespaces and no `:nth-child(… of S)`.
+ */
+export function specificity(selector: string): Specificity {
+  const total: Specificity = [0, 0, 0];
+  let i = 0;
+  while (i < selector.length) {
+    const ch = selector[i];
+    if (ch === '#' || ch === '.') {
+      total[ch === '#' ? 0 : 1]++;
+      i = nameEnd(selector, i + 1);
+    } else if (ch === '[') {
+      total[1]++;
+      i = closingBracket(selector, i) + 1;
+    } else if (selector.startsWith('::', i)) {
+      total[2]++;
+      i = nameEnd(selector, i + 2);
+      if (selector[i] === '(') i = closingBracket(selector, i) + 1;
+    } else if (ch === ':') {
+      const name = selector.slice(i + 1, nameEnd(selector, i + 1)).toLowerCase();
+      i = nameEnd(selector, i + 1);
+      if (selector[i] !== '(') {
+        total[['before', 'after', 'first-line', 'first-letter'].includes(name) ? 2 : 1]++;
+        continue;
+      }
+      const close = closingBracket(selector, i);
+      const inner = selector.slice(i + 1, close);
+      i = close + 1;
+      if (name === 'where') continue;
+      if (!['is', 'not', 'has'].includes(name)) {
+        total[1]++;
+        continue;
+      }
+      const most = splitTopLevel(inner)
+        .map((arg) => specificity(arg.replace(/^[>~+]\s*/, '')))
+        .reduce((a, b) => (compareSpecificity(a, b) >= 0 ? a : b));
+      for (const k of [0, 1, 2]) total[k] += most[k];
+    } else if (/[a-zA-Z]/.test(ch)) {
+      total[2]++;
+      i = nameEnd(selector, i);
+    } else {
+      i++; // whitespace, a combinator or `*`, none of which counts
+    }
+  }
+  return total;
+}
+
+/** Above zero when `a` outranks `b` in the cascade by specificity alone, below zero when `b` does, zero on a tie. */
+export function compareSpecificity(a: Specificity, b: Specificity): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/**
+ * One element on a path down a page, root first, as a selector sees it: its classes, its attributes, and the
+ * pseudo-classes taken to hold for it, written as the sheet writes them (`:not(:first-child)`).
+ */
+export interface PathElement {
+  classes: string[];
+  attrs?: Record<string, string>;
+  holds?: string[];
+}
+
+/** A complex selector's compounds, each with the combinator that joins it to the one before (' ', '>', '~' or '+'). */
+function compoundsOf(selector: string): { compound: string; combinator: string }[] {
+  const out = [{ compound: '', combinator: '' }];
+  let depth = 0;
+  let joining: string | undefined;
+  for (const ch of selector.trim()) {
+    if (depth === 0 && /[\s>~+]/.test(ch)) {
+      joining = /\s/.test(ch) ? (joining ?? ' ') : ch;
+      continue;
+    }
+    if (joining !== undefined) out.push({ compound: '', combinator: joining });
+    joining = undefined;
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    out[out.length - 1].compound += ch;
+  }
+  return out;
+}
+
+/** A compound's simple selectors: `.a[b="c"]:not(.d)` → ['.a', '[b="c"]', ':not(.d)']. */
+function simplesOf(compound: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < compound.length; ) {
+    let end = compound[i] === '[' ? closingBracket(compound, i) + 1 : nameEnd(compound, i + 1);
+    if (compound[end] === '(') end = closingBracket(compound, end) + 1;
+    out.push(compound.slice(i, end));
+    i = end;
+  }
+  return out;
+}
+
+/** Whether one simple selector holds for `element`; a type, an id or a pseudo-class it doesn't list does not. */
+function simpleHolds(simple: string, element: PathElement): boolean {
+  if (simple.startsWith('.')) return element.classes.includes(simple.slice(1));
+  const attribute = /^\[([\w-]+)="([^"]*)"\]$/.exec(simple);
+  if (attribute) return element.attrs?.[attribute[1]] === attribute[2];
+  if (simple.startsWith(':')) return element.holds?.includes(simple) ?? false;
+  return simple === '*';
+}
+
+/**
+ * Whether `selector` matches the last element of `path`. It reads descendant and child combinators over the path; a
+ * sibling combinator never matches, since a path holds no siblings (a pseudo-class like `:has(~ .tool)` stands for
+ * them, in `holds`). The selector is taken without a pseudo-element.
+ */
+export function matchesPath(selector: string, path: PathElement[]): boolean {
+  const compounds = compoundsOf(selector);
+  const fits = (c: number, e: number) => simplesOf(compounds[c].compound).every((s) => simpleHolds(s, path[e]));
+  const from = (c: number, e: number): boolean => {
+    if (e < 0 || !fits(c, e)) return false;
+    if (c === 0) return true;
+    const { combinator } = compounds[c];
+    if (combinator === '>') return from(c - 1, e - 1);
+    if (combinator !== ' ') return false;
+    for (let up = e - 1; up >= 0; up--) if (from(c - 1, up)) return true;
+    return false;
+  };
+  return from(compounds.length - 1, path.length - 1);
+}
+
+/** The declaration that wins the cascade for a property, and whether it wins by specificity rather than by order. */
+export interface Cascaded {
+  value: string;
+  selector: string;
+  bySpecificity: boolean;
+}
+
+/**
+ * The declaration of `property` that wins the cascade on the last element of `path`, or on its `pseudo` element
+ * (`::before`), among app.css's rules in no at-rule: the most specific selector, then the latest in the sheet.
+ * `bySpecificity` is false when another rule's declaration ties it and it wins by its place in the sheet alone, which
+ * a move of either rule would undo.
+ */
+export function cascaded(path: PathElement[], property: string, pseudo = '', css = CSS): Cascaded | undefined {
+  const pseudoOf = (selector: string) => /::[\w-]+$/.exec(selector)?.[0] ?? '';
+  const candidates = rulesOf(css)
+    .filter((rule) => rule.at.length === 0)
+    .flatMap((rule) => {
+      const value = decls(rule.body)
+        .filter(([p]) => p === property)
+        .at(-1)?.[1];
+      if (value === undefined) return [];
+      return rule.selectors
+        .filter((s) => pseudoOf(s) === pseudo && matchesPath(s.slice(0, s.length - pseudo.length), path))
+        .map((selector) => ({ selector, value, rank: specificity(selector), offset: rule.offset }));
+    })
+    .sort((a, b) => compareSpecificity(a.rank, b.rank) || a.offset - b.offset);
+  const winner = candidates.at(-1);
+  if (!winner) return undefined;
+  const rival = candidates.filter((c) => c.offset !== winner.offset).at(-1);
+  const bySpecificity = !rival || compareSpecificity(winner.rank, rival.rank) > 0;
+  return { value: winner.value, selector: winner.selector, bySpecificity };
+}
+
 /** A token as astryx.css writes it in the `[data-astryx-theme]` block, its whitespace collapsed. */
 export function themeValue(name: string): string | undefined {
   const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
