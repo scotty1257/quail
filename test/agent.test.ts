@@ -506,7 +506,9 @@ describe('plan tool', () => {
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     expect(evs.filter((e) => e.type === 'plan').length).toBe(2);
     expect(s.plan.map((p) => p.status)).toEqual(['done', 'in_progress', 'pending']);
-    expect(fake.requests[2].messages.at(-1)!.content).toMatch(/<reminder>[\s\S]*\[x\] 1\. read/);
+    // The call's own result shows the plan; the reminder waits a few steps (test/plan-reminder.test.ts).
+    expect(fake.requests[2].messages.at(-1)!.content).toMatch(/^\[x\] 1\. read/);
+    expect(fake.requests[2].messages.at(-1)!.content).not.toMatch(/<reminder>/);
     // Reminders are written into the history once, so every request extends the previous one byte for byte
     // (model servers can reuse their cached prefix).
     for (let i = 1; i < fake.requests.length; i++) {

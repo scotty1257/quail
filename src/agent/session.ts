@@ -40,7 +40,7 @@ import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
-import { exitPlanTool, numberedSteps, renderPlan, stepsFromText } from '../tools/plan';
+import { exitPlanTool, numberedSteps, planTool, renderPlan, stepsFromText } from '../tools/plan';
 import {
   type PlanStep,
   type Risk,
@@ -921,14 +921,17 @@ export class Session {
     return this.tools.filter((t) => traitsOf(t).planMode !== 'only');
   }
 
-  /** Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. */
-  private reminder(): string {
+  /**
+   * Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. The plan is left
+   * out while `showPlan` is false (just after a plan call, whose result shows it); the other parts always go.
+   */
+  private reminder(showPlan: boolean): string {
     const parts: string[] = [];
     if (this.planMode)
       parts.push(
         "PLAN MODE (read-only): investigate with the read and search tools — don't change files or run commands that change anything. When you understand the task, call exit_plan with a short numbered plan. If the user only asked a question, just answer it.",
       );
-    else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
+    else if (showPlan && this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
     // Not a subagent: it shares its parent's folder, and a notice taken there is used up in a conversation that never
     // started the job, so the parent would not hear that its server died (#194). It is told after the task instead.
@@ -1137,7 +1140,7 @@ export class Session {
         if (this.sideRequestHold > 0) this.sideRequestHold--;
 
         state.partial = '';
-        this.writeReminder();
+        this.writeReminder(state.planReminderDue(step));
         const answered = yield* this.requestStep(state, step, opts);
         if (answered === 'stop') return;
         if (answered === 'retry') continue;
@@ -1156,6 +1159,7 @@ export class Session {
         const callable = this.callable();
         const ranTask = callsRunAgent(calls, callable);
         if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt, answered.salvaged)) === 'stop') return;
+        if (calls.some((c) => c.function.name === planTool.name)) state.planCalledAt = step;
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
@@ -1199,9 +1203,13 @@ export class Session {
    * tool result and its reply, and every harness-message path (/retry, titles, resume) would have to know it, for
    * no cache gain. Only after a failed request whose retry sees a changed reminder does an already-sent message
    * change, and then only that last message is read again.
+   *
+   * The plan waits PLAN_REMINDER_GAP steps after a plan call (`showPlan`). While it waits the reminder is empty (or
+   * lacks the plan), which forgets the last one like any change, so the plan is written once when the wait ends and
+   * then follows the repeat rule above.
    */
-  private writeReminder() {
-    const note = this.reminder();
+  private writeReminder(showPlan: boolean) {
+    const note = this.reminder(showPlan);
     const { messages, told } = this.conversation.view;
     if (!messages.length) return;
     const last = told.reminder;

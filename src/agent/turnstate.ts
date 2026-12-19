@@ -5,6 +5,12 @@ import { RepeatedCalls } from './repeats';
 import { StuckWatch } from './stuck';
 
 /**
+ * Model steps the plan reminder waits after a call to the plan tool. That call's own result shows the plan, so
+ * sending it again on the next few steps only lengthens the requests a local model has to read.
+ */
+export const PLAN_REMINDER_GAP = 4;
+
+/**
  * What one user turn keeps across its steps: the retries it has already spent (each kind is allowed once), failure
  * strikes towards the heavy model, and the rounds of automatic checks and Stop hooks. It lives for one call of
  * Session.run(); the session's own fields hold only what outlasts a turn.
@@ -62,6 +68,8 @@ export class TurnState {
   fullContextNoticed = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
+  /** The step whose tool calls last included the plan tool this turn; undefined until one does. */
+  planCalledAt?: number;
 
   /** @param byName every tool callable by name this turn. */
   constructor(readonly byName: Map<string, ToolDef>) {}
@@ -74,6 +82,11 @@ export class TurnState {
     this.stepFailed = true;
     this.strikes++;
     return !this.escalated && !!escalateAfter && (now || this.strikes >= escalateAfter);
+  }
+
+  /** The open plan may ride in step `step`'s reminder: no plan call this turn, or PLAN_REMINDER_GAP steps since it. */
+  planReminderDue(step: number): boolean {
+    return this.planCalledAt === undefined || step - this.planCalledAt >= PLAN_REMINDER_GAP;
   }
 
   /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */
