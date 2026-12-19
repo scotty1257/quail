@@ -129,6 +129,7 @@ export function pruneSlotFiles(dir: string, keep = SLOT_FILES_KEPT): void {
  */
 export class SessionSlot {
   private file?: string;
+  private prefix?: string;
   private restored = false;
   private saved = false;
 
@@ -145,6 +146,7 @@ export class SessionSlot {
 
   /** Restore the slot saved for this prefix, when there is one. Call once, before the session's first request. */
   async restore(prefix: string, signal: AbortSignal): Promise<void> {
+    this.prefix = prefix;
     try {
       const slot = await routerSlot(this.root, this.id, signal);
       if (!slot) return;
@@ -172,9 +174,15 @@ export class SessionSlot {
    * already holds this prefix). Keeps the SLOT_FILES_KEPT newest files.
    */
   async save(signal: AbortSignal): Promise<void> {
-    if (this.saved || this.restored || !this.file) return;
+    if (this.saved || this.restored || this.prefix === undefined) return;
     this.saved = true;
     try {
+      // The restore can run before the server is up (quail starts it for the first request), so name the file now.
+      if (!this.file) {
+        const slot = await routerSlot(this.root, this.id, signal);
+        if (!slot) return;
+        this.file = slotFile(this.prefix, slot.identity);
+      }
       const r = await slotAction(this.root, 'save', { model: this.id, filename: this.file }, signal, SAVE_TIMEOUT_MS);
       const path = join(slotsDir(), this.file);
       if (existsSync(path)) chmodSync(path, 0o600); // the server writes it 0644: it holds the conversation's text

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { llamaLogPath } from '../src/llm/llamalog';
@@ -85,6 +85,28 @@ describe('the prompt cache on disk', () => {
       filename: expect.stringMatching(/^[0-9a-f]{64}\.bin$/),
     });
     expect(existsSync(join(slotsDir(), String(save.body.filename)))).toBe(true);
+  });
+
+  it('still saves when the server was not up yet at the restore (quail starts it for the first request)', async () => {
+    const real = globalThis.fetch;
+    let refused = false;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (!refused && String(input).endsWith('/v1/models')) {
+        refused = true;
+        return Promise.reject(new TypeError('fetch failed'));
+      }
+      return real(input, init);
+    });
+    try {
+      const s = await session();
+      llama.script = [{ content: 'one' }];
+      await run(s, 'hi');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(refused).toBe(true);
+    expect(actions()).toEqual(['save']);
+    expect(existsSync(join(slotsDir(), String(llama.slotActions[0].body.filename)))).toBe(true);
   });
 
   it("restores the saved slot before the next session's first request, and doesn't save it again", async () => {
