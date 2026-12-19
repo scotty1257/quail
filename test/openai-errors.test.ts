@@ -65,7 +65,7 @@ describe('OpenAI-compatible error replies', () => {
       JSON.stringify({ error: { code: 500, message: 'model name=nb failed to load', type: 'server_error' } }),
     );
     expect(err.message).toMatch(
-      /^llama-server couldn't load nb: error loading model architecture: unknown model architecture: 'nb4'\. This llama\.cpp is too old/,
+      /^llama-server couldn't load nb: error loading model architecture: unknown model architecture: 'nb4'\. This llama\.cpp doesn't support the model's 'nb4' architecture/,
     );
   });
 

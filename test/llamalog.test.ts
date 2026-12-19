@@ -57,6 +57,13 @@ describe('loadFailureHint', () => {
     expect(loadFailureHint('invalid magic characters')).toMatch(/download it again from \/model/);
     expect(loadFailureHint('something new')).toBeUndefined();
   });
+
+  it('names the architecture and says an upgrade may not be enough', () => {
+    const hint = loadFailureHint("error loading model architecture: unknown model architecture: 'quokka'");
+    expect(hint).toMatch(/'quokka' architecture/);
+    expect(hint).toMatch(/model card/);
+    expect(hint).not.toMatch(/too old/);
+  });
 });
 
 describe('explainRouterError', () => {

@@ -138,6 +138,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: pages with a title (Conversations, Projects, Memory, Settings, Health) stand 32px from the sidebar instead of 16px. The sidebar's Recent heading is gone: small, quiet day labels (Today, Last 7 days, Older) head the list, the first one folds it, and folded, the open conversation keeps its own day label. An empty Projects page says why it is empty before the button. Memory's Undo last change, Rebuild profile and Export are in one ⋯ menu at the end of the title's line, and a line under the title says while an undo or a rebuild runs.
 
 ### Fixed
+- When llama-server can't load a model because it doesn't know the model's architecture, the error names the architecture and no longer just says to upgrade llama.cpp: a new architecture may be in no release yet, so if the newest one can't load it either, it points you to the model card for the llama.cpp build the model needs.
 - A reopened conversation shows an edit that failed, such as one whose text wasn't found, as failed instead of done, in the terminal, quail web and the desktop app.
 - A new file's line count under `write_file` matches its diff; it said one more for a file that ends in a newline.
 - `/copy` keeps a four-backtick block that shows a code fence in one piece, instead of cutting it at the inner fence.

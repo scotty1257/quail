@@ -51,8 +51,13 @@ export function loadFailureCause(log: string, id: string): string | undefined {
 
 /** What to do about a load that failed for `cause`, or undefined when there is nothing better than reading the log. */
 export function loadFailureHint(cause: string): string | undefined {
-  if (/unknown model architecture/i.test(cause))
-    return 'This llama.cpp is too old for the model: run brew upgrade llama.cpp, then pkill llama-server so quail starts the new one.';
+  // A new architecture may be in no llama.cpp release yet (Matilda-Quokka's 'quokka' needs a patched build), so an
+  // upgrade is only the first thing to try.
+  const unknownArch = /unknown model architecture:?\s*(?:'([^']+)')?/i.exec(cause);
+  if (unknownArch) {
+    const arch = unknownArch[1] ? `'${unknownArch[1]}' architecture` : 'architecture';
+    return `This llama.cpp doesn't support the model's ${arch}: run brew upgrade llama.cpp, then pkill llama-server so quail starts the new one. If the newest release can't load it either, the model card says which llama.cpp build it needs.`;
+  }
   if (/insufficient memory|out of memory|failed to allocate/i.test(cause))
     return "The model and its context don't fit in GPU memory: choose a smaller quant, or a smaller -c in [local] args.";
   if (/invalid magic|not within the file bounds|unexpectedly reached end of file|failed to read/i.test(cause))
