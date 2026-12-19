@@ -1373,16 +1373,61 @@ describe('the surfaces and the one column', () => {
       for (const gone of ['quail-composer-raise', 'quail-tile-shadow']) expect(themeValue(gone), gone).toBeUndefined();
     });
 
+    it.each(THEMES)(
+      "stands inline code off quail's tinted turn by its edge, where its fill all but vanishes (%s)",
+      (theme) => {
+        const page = paint('var(--quail-chat-fill)', theme, token('color-background-body')[theme]);
+        const band = paint(declaredAtTop('.turn-band', 'background-color') ?? '', theme, page);
+        const code = '.md :not(pre) > code';
+        const fill = paint(declared(code, 'background-color') ?? '', theme, band);
+        // The edge is the hairline where there is one, and otherwise only the fill shows where the box ends.
+        const line = declared(code, 'border')?.match(/^1px solid (.+)$/)?.[1];
+        const edge = line ? paint(line, theme, band) : fill;
+        for (const [ground, colour] of [
+          ['the tint', band],
+          ['the page', page],
+        ]) {
+          expect(contrast(edge, colour), `${theme}: inline code's edge on ${ground}`).toBeGreaterThan(1.1);
+        }
+        // What the hairline is for: on the dark tint the code colour is within 1.05:1 of it.
+        if (theme === 'dark') expect(contrast(fill, band)).toBeLessThan(1.05);
+      },
+    );
+
+    it.each(THEMES)("draws the edge of Recent's panel over the page and quail's turn (%s)", (theme) => {
+      const page = token('color-background-body')[theme];
+      const band = paint(declaredAtTop('.turn-band', 'background-color') ?? '', theme, page);
+      const line = declaredAtTop('.shell-recent-panel', 'border')?.match(/^1px solid (.+)$/)?.[1];
+      if (!line) throw new Error("Recent's panel draws no hairline");
+      // The panel is a popover: its surface, one step off the dark page, and the menus' shadow, which barely shows there.
+      const surface = token('color-background-popover')[theme];
+      for (const [ground, colour] of [
+        ['its own surface', surface],
+        ['the page', page],
+        ['the tint', band],
+      ]) {
+        expect(contrast(paint(line, theme, colour), colour), `${theme}: the panel's edge on ${ground}`).toBeGreaterThan(
+          1.1,
+        );
+      }
+    });
+
     it('keeps the shadows of what floats: menus, popovers and tooltips', () => {
       expect(declaredAtTop('.astryx-popover', 'box-shadow')).toBe('var(--quail-popover-shadow)');
       expect(declaredAtTop('.menu-lift', 'box-shadow')).toBe('var(--quail-popover-shadow)');
       expect(declared('.astryx-tooltip', 'box-shadow')).toBe('var(--quail-tip-shadow)');
     });
 
-    it("edges the owner's bubble, every code block and home's tiles with a hairline in the border colour", () => {
+    it("edges the owner's bubble, code, home's tiles and Recent's panel with a hairline in the border colour", () => {
       // A tile's fill (Astryx's secondary, --color-neutral: the muted fill) is barely off the light page (1.06:1): with
       // its shadow gone, the hairline is what draws its edge.
-      for (const selector of ['.user-bubble', '.code-block', '.suggestion-chips .astryx-button']) {
+      for (const selector of [
+        '.user-bubble',
+        '.code-block',
+        '.md :not(pre) > code',
+        '.suggestion-chips .astryx-button',
+        '.shell-recent-panel',
+      ]) {
         expect(declaredAtTop(selector, 'border'), selector).toBe('1px solid var(--color-border)');
       }
       // The hairline shows against what it edges in both themes, as Fjord's borders do.

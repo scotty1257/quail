@@ -526,6 +526,9 @@
  * taller than the window leaves under its gutters; a long list scrolls inside it. Astryx paints it, with 8px padding
  * that keeps the rows' fills off its rounded edge, and places it flush at the end of Conversations' button, its top
  * on the button's. The margin stands it clear of the rail (--quail-rail-clear).
+ *
+ * It casts the popover shadow every menu does, which barely shows on the dark page, and its surface is one step off
+ * that page there: a hairline in the border colour draws its edge, in both themes, as it does a code block's.
  */
 .shell-recent-panel {
   display: flex;
@@ -534,6 +537,7 @@
   max-block-size: calc(var(--viewport-height, 100dvh) - var(--spacing-8));
   margin-inline-start: var(--quail-rail-clear);
   overflow-y: auto;
+  border: 1px solid var(--color-border);
 }
 
 /*
@@ -4685,8 +4689,13 @@ button.row-title:disabled {
   text-decoration: underline;
 }
 
+/*
+ * Inline code: the code colour, edged in a hairline of the border colour as a code block is. In the dark theme the
+ * code colour is all but the turn's tint (1.02:1), so without the edge its padding read as stray spaces round a word.
+ */
 .md :not(pre) > code {
   padding: var(--spacing-0-5) var(--spacing-1);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-inner);
   background-color: var(--quail-code-fill);
   font-family: var(--font-family-code);
