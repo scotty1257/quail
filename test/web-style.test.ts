@@ -1507,6 +1507,11 @@ describe('the surfaces and the one column', () => {
             .flatMap((r) => decls(r.body)),
         );
       expect(folded(':root[data-short-viewport] .dock .status')).toMatchObject({ display: 'none' });
+      // An empty field is one line whatever its placeholder: the approval's ran to three lines beside the plus and
+      // Send, and pushed the card's buttons under the top bar at 390×360. The card says what to do.
+      expect(folded(':root[data-short-viewport] .dock .composer-text:placeholder-shown')).toMatchObject({
+        'field-sizing': 'fixed',
+      });
       // The key caps would crowd the one row, and with the keyboard up the owner is already typing.
       expect(folded(':root[data-short-viewport] .dock .composer-keys')).toMatchObject({ display: 'none' });
       expect(folded(body)).toMatchObject({ 'flex-direction': 'row', 'align-items': 'flex-end' });
@@ -1514,6 +1519,17 @@ describe('the surfaces and the one column', () => {
       // The footer's two groups take their places in the row: the plus's first, Send's last.
       expect(folded(footer)).toMatchObject({ display: 'contents' });
       expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
+    });
+
+    it('keeps the plus beside the status line on a phone, the line wrapping in its own room', () => {
+      // The line's widest (every icon and both switches on one row) is wider than a phone's footer: as an automatic
+      // basis it wrapped under the plus and left the plus alone on a row. From nothing, it takes what the plus leaves.
+      expect(declared('.status', 'flex')).toBe('1 1 0');
+      expect(declared('.status', 'min-width')).toBe('0');
+      // Where it wraps, the plus stays level with its first row and Send with its last, as the box's corners are.
+      const footer = '.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button)';
+      expect(declared(footer, 'align-items')).toBe('flex-end');
+      expect(declared(`${footer} > :has(> .status)`, 'align-items')).toBe('flex-start');
     });
 
     it("draws the key caps as the placeholder's muted words, which a press goes through to the field", () => {

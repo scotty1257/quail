@@ -5475,13 +5475,31 @@ button.row-title:disabled {
   flex: none;
 }
 
-/* The status line under the box: mode, model and thinking as icons, then the auto and plan switches, wrapping. */
+/*
+ * The status line under the box: mode, model and thinking as icons, then the auto and plan switches, wrapping. Its
+ * widest is wider than a phone's footer, so it grows from nothing beside the plus and wraps in the room the plus
+ * leaves, rather than wrapping under the plus as a whole and leaving the plus alone on a row.
+ */
 .status {
   display: flex;
+  flex: 1 1 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-2);
   min-width: 0;
+}
+
+/*
+ * Where the line wraps (a phone), the plus stays level with its first row and Send with its last, at the box's
+ * corners, rather than both floating in the middle of the rows. Astryx's footer and its two groups have no class: the
+ * footer is the box's part that holds Send, and the plus's group is the one that holds the line.
+ */
+.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
+  align-items: flex-end;
+}
+
+.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) > :has(> .status) {
+  align-items: flex-start;
 }
 
 /*
@@ -5537,6 +5555,14 @@ span.status-icon:focus-visible {
   :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.composer-text) {
     flex: 1;
     min-width: 0;
+  }
+
+  /*
+   * An empty field is one line (its rows) whatever its placeholder says: the approval's ran to three lines beside
+   * the plus and Send. The card above says what to do; typed words still grow the field.
+   */
+  :root[data-short-viewport] .dock .composer-text:placeholder-shown {
+    field-sizing: fixed;
   }
 
   :root[data-short-viewport] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
