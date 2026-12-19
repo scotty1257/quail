@@ -5,7 +5,7 @@ import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
 import { conversationHeading, watchScroll } from '../web/src/topbar';
 import { Conversation } from '../web/src/views/Conversation';
-import { ASTRYX_CORE, decls } from './css';
+import { ASTRYX_CORE, declared, decls } from './css';
 
 const connection = {
   onEvent: () => () => {},
@@ -229,6 +229,15 @@ describe('the floating composer', () => {
     // After the messages, in the same scroller.
     expect(out.indexOf('class="transcript"')).toBeLessThan(out.indexOf('<div class="dock"'));
     expect(ancestors(out, 'class="transcript"')).toContainEqual(around[layout]);
+  });
+
+  it("holds the transcript in .chat-messages, whose items keep the dock's room under them, and the dock outside it", () => {
+    // app.css gives every item in .chat-messages the dock's measured height as scroll-margin, so focus scrolls an
+    // item clear of the floating composer. The dock's own controls are outside it: they are always in view.
+    const out = page(asked({ mode: 'code' }));
+    expect(ancestors(out, 'class="transcript"').some((classes) => classes.includes('chat-messages'))).toBe(true);
+    expect(ancestors(out, '<div class="dock"').some((classes) => classes.includes('chat-messages'))).toBe(false);
+    expect(declared('.conversation .chat-messages *', 'scroll-margin-block-end')).toContain('var(--quail-dock-height');
   });
 });
 

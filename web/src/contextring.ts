@@ -2,15 +2,25 @@ import { cellColour, litCells } from './pixel/meter';
 import type { Theme } from './theme';
 
 /**
- * The context ring's drawing, in its own units: a box RING_BOX square, the ring's centre line RING_RADIUS from the
- * middle and its fill RING_WIDTH wide, so the ring fills the box less a unit at each side for the tick to reach past
- * it. The track under the fill is a third as wide (RING_TRACK_WIDTH): the steps and the grey track can be as light as
- * each other, so the filled share is told by where the line thickens, not by its colour alone.
+ * The context ring's drawing, in its own units (a CSS pixel each, at the ring's 20px): a box RING_BOX square, the
+ * ring's centre line RING_RADIUS from the middle and its fill RING_WIDTH wide, so the ring fills the box less a unit
+ * and a half at each side. The track under the fill is a third as wide (RING_TRACK_WIDTH): the steps and the grey
+ * track can be as light as each other, so the filled share is told by where the line thickens, not by its colour
+ * alone.
  */
 export const RING_BOX = 20;
 export const RING_RADIUS = 7;
 export const RING_WIDTH = 3;
 export const RING_TRACK_WIDTH = 1;
+
+/**
+ * The summarise tick: a line RING_TICK_WIDTH wide across the ring's band, in a cut through the fill and the track
+ * RING_TICK_GAP wider on each side. The cut shows the composer's glass, which the ink stands 3:1 off, so the tick
+ * reads over every step of the fill, the dark theme's pale yellow included, without reaching past the ring: at 20px a
+ * tick that stuck out read as a stray minus beside it.
+ */
+export const RING_TICK_WIDTH = 1.5;
+export const RING_TICK_GAP = 1;
 
 /**
  * The least share of the ring drawn once anything is used: a short conversation's share of a large window (a few
@@ -51,19 +61,33 @@ export interface RingLine {
 }
 
 /**
- * The tick across the ring `share` of the way round, clockwise from twelve as the fill runs: a short line from inside
- * the ring to just inside the box's edge, so it shows past the ring on both sides whatever colour the fill under it
- * is. Rounded to hundredths, as an SVG attribute needs no more.
+ * The tick across the ring `share` of the way round, clockwise from twelve as the fill runs: a short line across the
+ * ring's band, from its inner edge to its outer one, and no further. Rounded to hundredths, as an SVG attribute needs
+ * no more.
  */
 export function tickLine(share: number): RingLine {
+  return radialLine(share, RING_RADIUS - RING_WIDTH / 2, RING_RADIUS + RING_WIDTH / 2);
+}
+
+/**
+ * The cut the tick sits in, as a line for the ring's mask to stroke RING_TICK_WIDTH + 2 × RING_TICK_GAP wide: the
+ * tick's own line, run half a unit past the band at each end so no antialiased sliver of the fill is left at its
+ * edges. Nothing is drawn past the band: the mask only takes the ring away.
+ */
+export function tickCut(share: number): RingLine {
+  return radialLine(share, RING_RADIUS - RING_WIDTH / 2 - 0.5, RING_RADIUS + RING_WIDTH / 2 + 0.5);
+}
+
+/** A line along the radius `share` of the way round from twelve, from `inner` to `outer` from the middle. */
+function radialLine(share: number, inner: number, outer: number): RingLine {
   const angle = share * 2 * Math.PI;
   const at = (r: number) => ({
     x: round(RING_BOX / 2 + r * Math.sin(angle)),
     y: round(RING_BOX / 2 - r * Math.cos(angle)),
   });
-  const inner = at(RING_RADIUS - RING_WIDTH / 2 - 1);
-  const outer = at(RING_BOX / 2 - 0.25);
-  return { x1: inner.x, y1: inner.y, x2: outer.x, y2: outer.y };
+  const from = at(inner);
+  const to = at(outer);
+  return { x1: from.x, y1: from.y, x2: to.x, y2: to.y };
 }
 
 /** Hundredths, with no "-0" for a point on an axis. */

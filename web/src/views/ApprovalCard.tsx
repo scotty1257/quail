@@ -259,7 +259,8 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
 /**
  * The card's answers: a row of buttons, Allow once first and filled, then More with the rarer answers in the
  * terminal's words (none when there are none). The row wraps on a narrow screen. On the card that owns the window's
- * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips: `aria-keyshortcuts` says it.
+ * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips (`aria-keyshortcuts` says it) and a
+ * touch screen hides (the stylesheet's `pointer: coarse`): a phone's keyboard has no ⌘ or Esc.
  *
  * Under the row, a line says what Always allow grants, in the tooltip's words. Only a touch screen shows it (the
  * stylesheet's `pointer: coarse`): there a tap acts at once, and Astryx opens no tooltip on a tap that acts, so the

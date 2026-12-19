@@ -91,3 +91,32 @@ export function trackViewport(): () => void {
   viewport.addEventListener('resize', update);
   return () => viewport.removeEventListener('resize', update);
 }
+
+/**
+ * The part of the conversation's scroller that floats the dock: ChatLayout keeps the dock in a child of its own,
+ * stuck to the scroller's foot (position: sticky). Undefined when `dock` is not under `scroller`.
+ */
+export function floatingDock(scroller: Node, dock: Node): Node | undefined {
+  for (let n: Node | null = dock; n; n = n.parentNode) if (n.parentNode === scroller) return n;
+  return undefined;
+}
+
+/**
+ * Keeps --quail-dock-height on `conversation` at the height of `box`, the floating dock (floatingDock), so what the
+ * keyboard focuses in the transcript is scrolled clear of the composer and any card docked on it (app.css gives the
+ * transcript's items that much scroll-margin at their end). The dock floats over the transcript, so an item under it
+ * counted as in view, and Tab left its focus ring hidden there. Returns a function that stops measuring and drops the
+ * property; does nothing where ResizeObserver is missing. It sets a custom property through the CSSOM, which the CSP
+ * (style-src 'self') allows.
+ */
+export function trackDockHeight(conversation: HTMLElement, box: Element): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+  const write = () => conversation.style.setProperty('--quail-dock-height', `${box.getBoundingClientRect().height}px`);
+  const observer = new ResizeObserver(write);
+  observer.observe(box);
+  write();
+  return () => {
+    observer.disconnect();
+    conversation.style.removeProperty('--quail-dock-height');
+  };
+}

@@ -1020,19 +1020,22 @@ describe('the status bar', () => {
   it('turns auto mode on and off through the page, which asks the engine', () => {
     let toggles = 0;
     type Node = { type: unknown; props: Record<string, unknown> };
-    /** The elements a tree holds, the status line's own parts drawn (they hold no state), Astryx's left as they are. */
+    /**
+     * The elements a tree holds, the status line drawn (it holds no state) and the rest left as they are: a switch
+     * takes an id for its full name (useId), which only a render can give.
+     */
     const nodes = (node: unknown): Node[] => {
       if (Array.isArray(node)) return node.flatMap(nodes);
       if (!node || typeof node !== 'object' || !('props' in node)) return [];
       const el = node as Node;
-      const drawn = typeof el.type === 'function' && ['StatusBar', 'AutoSwitch'].includes(el.type.name);
+      const drawn = typeof el.type === 'function' && el.type.name === 'StatusBar';
       return [el, ...nodes(drawn ? (el.type as (p: unknown) => unknown)(el.props) : el.props.children)];
     };
     const toggle = nodes(withAuto({ auto: false, onToggleAuto: () => toggles++ })).find(
-      (n) => n.props.label === 'Auto-approve',
+      (n) => (n.props.words as { name?: string } | undefined)?.name === 'Auto-approve',
     );
     if (!toggle) throw new Error('no Auto-approve switch');
-    (toggle.props.onChange as (on: boolean) => void)(true);
+    (toggle.props.onToggle as () => void)();
     expect(toggles).toBe(1);
   });
 

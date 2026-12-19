@@ -1095,9 +1095,10 @@ button.shell-account:focus-visible {
  * The context meter (issue #175): in the composer's footer just before Send, a small ring that fills as the
  * conversation uses the model's window, in a box the size of the status line's icon buttons, so the footer's icons
  * stand in one row. Its colours (the steps of the fill and the track) are in web/src/pixel/meter.ts, its drawing in
- * web/src/contextring.ts. The tick where quail summarises is the page's ink, which stands off the track and the glass;
- * it reaches past the ring on both sides, so it shows whatever step of the fill it crosses. Without a window it is
- * the short count instead, in figures of one width. Nothing here moves: the meter changes once per reply.
+ * web/src/contextring.ts. The tick where quail summarises is the page's ink, which stands off the glass, across the
+ * ring's band in a cut through the fill (contextring.ts), so it shows on every step of the fill without reaching past
+ * the ring. Without a window it is the short count instead, in figures of one width. Nothing here moves: the meter
+ * changes once per reply.
  *
  * Astryx holds Send, and the meter with it, in a group that never shrinks: this group gives up width first, so the
  * status line wraps only once the group is down to its parts.
@@ -1139,7 +1140,6 @@ button.shell-account:focus-visible {
 
 .context-ring-tick {
   stroke: var(--color-text-primary);
-  stroke-width: 1.5;
 }
 
 .context-count {
@@ -2701,6 +2701,25 @@ button.row-title:disabled {
  */
 .conversation > .astryx-chat-layout > * > :has(.dock) {
   padding-inline: 0;
+}
+
+/*
+ * The dock floats over the transcript's end, so an item under it counts as in view and Tab left its focus ring hidden
+ * there (Copy code, a chip). Each item keeps the dock's height (--quail-dock-height, measured by trackDockHeight) and
+ * a step for the ring as scroll-margin at its end, so focus scrolls it clear of the composer and any card docked on
+ * it. The margin is the items', not scroll-padding on the scroller: with that, the message box taking the focus
+ * scrolled the transcript, as the box sits in the padding's band.
+ */
+.conversation .chat-messages * {
+  scroll-margin-block-end: calc(var(--quail-dock-height, var(--spacing-0)) + var(--spacing-3));
+}
+
+/*
+ * The floating dock stands above the fade under the top bar: on a short window (a phone with its keyboard up) a
+ * docked card can reach the bar, and its question went faint under the fade.
+ */
+.conversation > .astryx-chat-layout > :has(.dock) {
+  z-index: 2;
 }
 
 /*
@@ -4355,7 +4374,11 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The key a button answers to, on the card that owns the window's keys: quiet, after the button's word. */
+/*
+ * The key a button answers to, on the card that owns the window's keys: quiet, after the button's word. Under a
+ * finger there is no key to press (a phone's keyboard has no ⌘ or Esc), and the hints widened Allow once and No so
+ * the row took a third line on a phone: they show only where a keyboard may be.
+ */
 .approval-key {
   margin-inline-start: var(--spacing-2);
   font-weight: var(--font-weight-normal);
@@ -4374,6 +4397,10 @@ button.row-title:disabled {
 }
 
 @media (pointer: coarse) {
+  .approval-key {
+    display: none;
+  }
+
   .approval-grant {
     display: block;
   }
@@ -4442,6 +4469,33 @@ button.row-title:disabled {
 }
 
 /*
+ * Docked, a card belongs to the composer's floating block, so it is edged as the composer's box is: with the card's
+ * own faint edge beside the box's hairline, the light theme's pair read as two whites, one outlined and one not.
+ */
+.approval-dock > .approval {
+  border-color: var(--quail-composer-border);
+}
+
+/*
+ * With a phone's keyboard up (trackViewport marks the page) the dock's half of the window is about 210px at 390×420
+ * and 180 at 360 tall, and the card ran 238px: its held buttons sat over the command, under the question. Folded
+ * there, the card shows its question, the command's first line and its buttons with no scroll, the buttons never over
+ * a line of the preview: the grant line goes (it is the tooltip's words, read with the keyboard down), the card's
+ * padding and gaps and the preview's padding tighten a step, and the preview holds two lines at most, giving up the
+ * second, never the first, when the dock needs the room. The newest card gives way to the dock's cap (it may shrink;
+ * an older card above it scrolls away instead), and inside it only the preview does: the question, the reason and
+ * the buttons keep their height. The fold's margins follow the tighter padding and gap (below), as they do at rest.
+ */
+:root[data-keyboard-up] .approval-dock > .approval {
+  gap: var(--spacing-2);
+  padding: var(--spacing-3);
+}
+
+:root[data-keyboard-up] .approval-dock > .approval:last-child {
+  min-block-size: 0;
+}
+
+/*
  * The newest card joins the composer's box when the box is the next thing under it. A queued message or an attached
  * image (the drawer, before the box) stands between them otherwise, and then each keeps its corners and the gap.
  * The dock's column parts its lines by a gap; joined, the stack takes it back under itself, so the card meets the box.
@@ -4489,6 +4543,24 @@ button.row-title:disabled {
 /* In the dock the preview takes at most a quarter of the window, so on a laptop the whole card fits the dock's half. */
 .approval-dock .approval-preview {
   max-height: min(calc(var(--spacing-8) * 8), calc(var(--viewport-height, 100dvh) / 4));
+}
+
+/* The keyboard's tighter card (above), from its buttons down: the fold, the preview and the grant line. */
+:root[data-keyboard-up] .approval-dock .approval-grant {
+  display: none;
+}
+
+:root[data-keyboard-up] .approval-dock .approval-fold {
+  margin-block-start: calc(-1 * var(--spacing-2));
+  margin-block-end: calc(-1 * var(--spacing-3));
+  padding-block-start: var(--spacing-2);
+  padding-block-end: var(--spacing-3);
+}
+
+:root[data-keyboard-up] .approval-dock .approval-preview {
+  min-height: calc(var(--spacing-2) * 2 + var(--quail-code-size) * var(--quail-code-leading));
+  max-height: calc(var(--spacing-2) * 2 + var(--quail-code-size) * var(--quail-code-leading) * 2);
+  padding: var(--spacing-2);
 }
 
 /*
@@ -5335,16 +5407,24 @@ button.row-title:disabled {
  * re-colours it, since Astryx paints it the darker control edge. The box has no class of its own, so it is found as
  * the composer's child that holds the message box.
  *
- * Focus leaves the box as it is: the caret in it says where typing goes, and a ring round the whole composer said it
- * again, louder, every time the page opened. So the rule also wins over Astryx's accent border, inset ring and
- * keyboard outline on focus, taking the ring's box-shadow away. The plus, the mic, Send and the chips inside the box
- * still ring themselves.
+ * A ring round the whole composer on focus said where typing goes too loudly, every time the page opened, so the
+ * rule also wins over Astryx's accent border, inset ring and keyboard outline on focus, taking the ring's box-shadow
+ * away. The plus, the mic, Send and the chips inside the box still ring themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--quail-composer-border);
   outline: none;
   background-color: var(--quail-composer-fill);
   box-shadow: none;
+}
+
+/*
+ * With the focus in the message box, the box's hairline turns the accent: the caret alone was all that showed where
+ * the keyboard was. It is the edge the box already has, so nothing moves or grows, and the accent stands 3:1 off the
+ * glass and off the page in both themes. Only the field's own focus: the buttons in the box ring themselves.
+ */
+.astryx-chat-composer > :has(.composer-text:focus-visible) {
+  border-color: var(--color-accent);
 }
 
 /*
@@ -5417,6 +5497,20 @@ button.row-title:disabled {
 .astryx-chat-send-button {
   --_button-radius: var(--radius-element);
   border-radius: var(--radius-element);
+}
+
+/*
+ * Send with nothing to send: Astryx fades the whole button to half, its focus ring with it, so Tab landed on a ring
+ * barely there. The fade is the fill's and the arrow's instead, at the same half, and the ring a keyboard brings is
+ * drawn at full strength.
+ */
+.astryx-chat-send-button[aria-disabled="true"] {
+  opacity: 1;
+  background-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+
+.astryx-chat-send-button[aria-disabled="true"] > * {
+  opacity: 0.5;
 }
 
 /*

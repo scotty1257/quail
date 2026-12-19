@@ -10,11 +10,14 @@ import {
   RING_BOX,
   RING_LEAST,
   RING_RADIUS,
+  RING_TICK_GAP,
+  RING_TICK_WIDTH,
   RING_TRACK_WIDTH,
   RING_WIDTH,
   ringColour,
   ringFill,
   ringTick,
+  tickCut,
   tickLine,
 } from '../web/src/contextring';
 import { cellColour, litCells, METER_CELLS, METER_PALETTE } from '../web/src/pixel/meter';
@@ -142,7 +145,7 @@ describe("the meter's colours", () => {
         expect(contrastOf(colour, glass), `step ${i} ${colour} over ${name}`).toBeGreaterThanOrEqual(3);
       }
       expect(contrastOf(METER_PALETTE[theme].track, glass), `track over ${name}`).toBeGreaterThanOrEqual(3);
-      // The tick, in the ink, reaches past the ring on both sides, where it stands off the glass.
+      // The tick, in the ink, sits in a cut through the ring, where the glass shows: it stands off that.
       const ink = paint('var(--color-text-primary)', theme, glass);
       expect(contrastOf(ink, glass), `tick over ${name}`).toBeGreaterThanOrEqual(3);
     }
@@ -202,14 +205,14 @@ describe('where compaction starts on the ring', () => {
     expect(ringTick(95_846, 0)).toBeUndefined();
   });
 
-  it('crosses the ring as a short line from inside it to outside it, at its place round from the top', () => {
+  it('crosses the ring as a short line within its band, at its place round from the top', () => {
     const at = (share: number) => tickLine(share);
     const radius = (x: number, y: number) => Math.hypot(x - RING_BOX / 2, y - RING_BOX / 2);
-    for (const share of [0, 0.25, 0.5, 0.731]) {
+    // At 20px a tick that reached past the ring on both sides read as a stray minus beside it: it stays in the band.
+    for (const share of [0, 0.125, 0.25, 0.5, 0.731]) {
       const { x1, y1, x2, y2 } = at(share);
-      expect(radius(x1, y1), `${share}`).toBeLessThan(RING_RADIUS - RING_WIDTH / 2);
-      expect(radius(x2, y2), `${share}`).toBeGreaterThan(RING_RADIUS + RING_WIDTH / 2 - 0.01);
-      expect(radius(x2, y2), `${share}`).toBeLessThanOrEqual(RING_BOX / 2);
+      expect(radius(x1, y1), `${share}`).toBeCloseTo(RING_RADIUS - RING_WIDTH / 2, 1);
+      expect(radius(x2, y2), `${share}`).toBeCloseTo(RING_RADIUS + RING_WIDTH / 2, 1);
     }
     // At the top, at three o'clock and at the bottom: clockwise from twelve, as the fill runs.
     expect(at(0)).toMatchObject({ x1: 10, x2: 10 });
@@ -217,6 +220,23 @@ describe('where compaction starts on the ring', () => {
     expect(at(0.25)).toMatchObject({ y1: 10, y2: 10 });
     expect(at(0.25).x2).toBeGreaterThan(at(0.25).x1);
     expect(at(0.5).y2).toBeGreaterThan(at(0.5).y1);
+  });
+
+  it('sits in a cut through the ring as wide as the tick and a gap on each side, along the same line', () => {
+    const radius = (x: number, y: number) => Math.hypot(x - RING_BOX / 2, y - RING_BOX / 2);
+    for (const share of [0, 0.25, 0.731]) {
+      const tick = tickLine(share);
+      const cut = tickCut(share);
+      // The cut covers the whole band, a little past it, so no sliver of the fill is left beside the tick.
+      expect(radius(cut.x1, cut.y1)).toBeLessThan(radius(tick.x1, tick.y1));
+      expect(radius(cut.x2, cut.y2)).toBeGreaterThan(radius(tick.x2, tick.y2));
+      expect(radius(cut.x2, cut.y2)).toBeLessThan(RING_BOX / 2);
+      // On the same line through the middle as the tick.
+      const cross = (tick.x2 - tick.x1) * (cut.y2 - cut.y1) - (tick.y2 - tick.y1) * (cut.x2 - cut.x1);
+      expect(Math.abs(cross)).toBeLessThan(0.05);
+    }
+    expect(RING_TICK_GAP).toBeGreaterThanOrEqual(1);
+    expect(RING_TICK_WIDTH).toBeLessThan(RING_WIDTH);
   });
 });
 
@@ -420,7 +440,30 @@ describe('the context meter', () => {
     expect(tick).toHaveLength(1);
     const { x1, y1, x2, y2 } = tickLine(95_846 / 131_072);
     expect(tick?.[0]).toContain(`x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"`);
+    expect(tick?.[0]).toContain(`stroke-width="${RING_TICK_WIDTH}"`);
     expect(meter({ used: 46_000, limit: 131_072 })).not.toContain('<line');
+    expect(meter({ used: 46_000, limit: 131_072 })).not.toContain('<mask');
+  });
+
+  it('cuts the track and the fill where the tick crosses them, so the tick shows on every step of the fill', () => {
+    // The dark theme's middle steps are as pale as its ink (#ffd23f): drawn on the fill, the tick was lost there.
+    const out = meter({ used: 100_000, limit: 131_072, compactAt: 95_846 });
+    const mask = out.match(/<mask id="([^"]+)" mask[Uu]nits="userSpaceOnUse"[^>]*>(.*?)<\/mask>/);
+    expect(mask, out).not.toBeNull();
+    const [, id, inside] = mask ?? [];
+    // Everything shows but the cut: a white box, then the cut's line in black, the tick's width and a gap each side.
+    expect(inside).toMatch(new RegExp(`^<rect width="${RING_BOX}" height="${RING_BOX}" fill="white"></rect>`));
+    const cut = tickCut(95_846 / 131_072);
+    expect(inside).toContain(
+      `<line x1="${cut.x1}" y1="${cut.y1}" x2="${cut.x2}" y2="${cut.y2}" stroke="black" stroke-width="${RING_TICK_WIDTH + 2 * RING_TICK_GAP}"></line>`,
+    );
+    // The track and the fill are in the masked group; the tick, after it, is not.
+    const group = out.match(
+      /<g mask="url\(#([^)]+)\)">(?:<circle [^>]*><\/circle>){2}<\/g><line class="context-ring-tick"/,
+    );
+    expect(group?.[1]).toBe(id);
+    // An id a url() names as written: no colon or other character a fragment would need escaped.
+    expect(id).toMatch(/^[\w-]+$/);
   });
 
   it('says the compaction note in its name once the engine is due to compact', () => {

@@ -3,7 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import type { ReactNode, RefObject } from 'react';
+import { type ReactNode, type RefObject, useId } from 'react';
 import { keepPressOffTheBox } from '../composer';
 import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Cpu, Page } from '../icons';
 import { modelName } from '../modelname';
@@ -19,7 +19,8 @@ const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: 
 /**
  * The line under the composer, as in the terminal: mode, model and thinking as small icons, each named and tipped
  * with its current value, then the auto and plan switches. How full the context is has its own meter before Send
- * (ContextMeter).
+ * (ContextMeter). On a phone (`short`) the switches show a word each, so the line takes two rows of the footer
+ * rather than three.
  */
 export function StatusBar({
   status,
@@ -28,6 +29,7 @@ export function StatusBar({
   onTogglePlan,
   modelButton,
   onPickThink,
+  short = false,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
@@ -40,6 +42,11 @@ export function StatusBar({
   modelButton: RefObject<HTMLButtonElement | null>;
   /** Sets the thinking level; without it, or when the model offers no levels, there is no Thinking menu. */
   onPickThink?: (level: ThinkLevel) => void;
+  /**
+   * A phone's footer: the switches show "Auto" and "Plan", their full names still what a screen reader hears. At
+   * 390px the full words put each switch on a row of its own, three rows in all, and the composer took 195px.
+   */
+  short?: boolean;
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model, names the button. Its tooltip,
   // which describes it to a screen reader too, says the rest: the id it is routed on and what a press does.
@@ -60,12 +67,24 @@ export function StatusBar({
       />
       {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
-        <AutoSwitch on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
+        <StatusSwitch
+          words={AUTO_SWITCH}
+          short={short}
+          on={status.auto}
+          waiting={approvalWaiting}
+          onToggle={onToggleAuto}
+        />
       ) : (
         status.auto && <Badge variant="neutral" label="auto" />
       )}
       {onTogglePlan && status.mode === 'code' ? (
-        <PlanSwitch on={status.planMode} waiting={approvalWaiting} onToggle={onTogglePlan} />
+        <StatusSwitch
+          words={PLAN_SWITCH}
+          short={short}
+          on={status.planMode}
+          waiting={approvalWaiting}
+          onToggle={onTogglePlan}
+        />
       ) : (
         status.planMode && <Badge variant="neutral" label="plan" />
       )}
@@ -92,41 +111,57 @@ function ModeIcon({ icon, label }: { icon: AppIcon; label: string }): ReactNode 
   );
 }
 
-/**
- * Auto mode as Covey's pixel switch, labelled with what it does: the terminal's shift+tab. The switch shows the
- * engine's state, so a press asks the engine and the switch moves when its answer comes back. While an approval waits
- * it is off and says why: switching auto on then would answer that card by the back door.
- */
-function AutoSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; onToggle: () => void }): ReactNode {
-  const toggle = (
-    <Switch
-      className="auto-switch"
-      label="Auto-approve"
-      labelPosition="start"
-      size="sm"
-      value={on}
-      isDisabled={waiting}
-      disabledMessage="Answer the waiting approval first"
-      onChange={onToggle}
-    />
-  );
-  if (waiting) return toggle;
-  return (
-    <Tooltip content="Approve edits and commands without asking" hasHoverIndication={false}>
-      {toggle}
-    </Tooltip>
-  );
+/** A switch's words: its name, the word a phone shows for it, and its tooltip. */
+interface SwitchWords {
+  name: string;
+  short: string;
+  tip: string;
 }
 
 /**
- * Plan mode as a switch beside Auto-approve, the terminal's `/plan`: the model plans and asks before it edits. Like
- * the auto switch it shows the engine's state, and it is off while an approval waits so the card is answered first.
+ * Auto mode, labelled with what it does: the terminal's shift+tab. A phone shows "Auto", which its name begins with,
+ * so a voice command that says the word it sees still finds it.
  */
-function PlanSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; onToggle: () => void }): ReactNode {
+export const AUTO_SWITCH: SwitchWords = {
+  name: 'Auto-approve',
+  short: 'Auto',
+  tip: 'Approve edits and commands without asking',
+};
+
+/** Plan mode, beside Auto-approve, the terminal's `/plan`: the model plans and asks before it edits. */
+export const PLAN_SWITCH: SwitchWords = {
+  name: 'Plan first',
+  short: 'Plan',
+  tip: 'Plan the change before editing anything',
+};
+
+/**
+ * One of the status line's switches, as Covey's pixel switch with its label before it. The switch shows the engine's
+ * state, so a press asks the engine and the switch moves when its answer comes back. While an approval waits it is
+ * off and says why: switching auto or plan mode then would answer that card by the back door.
+ *
+ * Short (a phone), it shows the short word and keeps the full name for a screen reader: the input is named by a
+ * hidden copy of it (aria-labelledby, which a hidden element may serve), and the tooltip is the same either way.
+ */
+function StatusSwitch({
+  words,
+  short,
+  on,
+  waiting,
+  onToggle,
+}: {
+  words: SwitchWords;
+  short: boolean;
+  on: boolean;
+  waiting: boolean;
+  onToggle: () => void;
+}): ReactNode {
+  const nameId = useId();
   const toggle = (
     <Switch
       className="auto-switch"
-      label="Plan first"
+      label={short ? words.short : words.name}
+      aria-labelledby={short ? nameId : undefined}
       labelPosition="start"
       size="sm"
       value={on}
@@ -135,10 +170,20 @@ function PlanSwitch({ on, waiting, onToggle }: { on: boolean; waiting: boolean; 
       onChange={onToggle}
     />
   );
-  if (waiting) return toggle;
   return (
-    <Tooltip content="Plan the change before editing anything" hasHoverIndication={false}>
-      {toggle}
-    </Tooltip>
+    <>
+      {short && (
+        <span id={nameId} hidden>
+          {words.name}
+        </span>
+      )}
+      {waiting ? (
+        toggle
+      ) : (
+        <Tooltip content={words.tip} hasHoverIndication={false}>
+          {toggle}
+        </Tooltip>
+      )}
+    </>
   );
 }

@@ -1,9 +1,19 @@
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { memo, type ReactNode } from 'react';
+import { memo, type ReactNode, useId } from 'react';
 import { keepPressOffTheBox } from '../composer';
 import { contextMeter } from '../context';
-import { RING_BOX, RING_RADIUS, RING_TRACK_WIDTH, RING_WIDTH, ringColour, tickLine } from '../contextring';
+import {
+  RING_BOX,
+  RING_RADIUS,
+  RING_TICK_GAP,
+  RING_TICK_WIDTH,
+  RING_TRACK_WIDTH,
+  RING_WIDTH,
+  ringColour,
+  tickCut,
+  tickLine,
+} from '../contextring';
 import { METER_PALETTE } from '../pixel/meter';
 import { useTheme } from '../theme';
 
@@ -59,8 +69,9 @@ export const ContextMeter = memo(function ContextMeter({
 
 /**
  * The ring: the thin track all the way round, then the fill at full width from twelve o'clock in its colour step,
- * then the tick. The fill is a dash of a circle measured as 100 long (pathLength), turned to start at the top. It is
- * decoration here: the element around it says the count to a screen reader.
+ * then the tick. The fill is a dash of a circle measured as 100 long (pathLength), turned to start at the top. The
+ * tick sits in a cut through the track and the fill (a mask, so the cut shows the glass behind the ring, whatever it
+ * is), inside the ring's band. It is decoration here: the element around it says the count to a screen reader.
  */
 function ContextRing({
   used,
@@ -74,21 +85,32 @@ function ContextRing({
   tick?: number;
 }): ReactNode {
   const theme = useTheme();
+  // An id a url() reference can name as written: React's ids carry characters a fragment would need escaped.
+  const cutId = `context-ring-cut-${useId().replace(/[^\w-]/g, '')}`;
   const middle = RING_BOX / 2;
   const circle = { cx: middle, cy: middle, r: RING_RADIUS, fill: 'none' };
   const line = tick === undefined ? undefined : tickLine(tick);
+  const cut = tick === undefined ? undefined : tickCut(tick);
   return (
     <svg className="context-ring" viewBox={`0 0 ${RING_BOX} ${RING_BOX}`} aria-hidden="true" focusable="false">
-      <circle {...circle} stroke={METER_PALETTE[theme].track} strokeWidth={RING_TRACK_WIDTH} />
-      <circle
-        {...circle}
-        strokeWidth={RING_WIDTH}
-        stroke={ringColour(used, limit, theme)}
-        pathLength={100}
-        strokeDasharray={`${(fill * 100).toFixed(2)} 100`}
-        transform={`rotate(-90 ${middle} ${middle})`}
-      />
-      {line && <line className="context-ring-tick" {...line} />}
+      {cut && (
+        <mask id={cutId} maskUnits="userSpaceOnUse" x="0" y="0" width={RING_BOX} height={RING_BOX}>
+          <rect width={RING_BOX} height={RING_BOX} fill="white" />
+          <line {...cut} stroke="black" strokeWidth={RING_TICK_WIDTH + 2 * RING_TICK_GAP} />
+        </mask>
+      )}
+      <g mask={cut && `url(#${cutId})`}>
+        <circle {...circle} stroke={METER_PALETTE[theme].track} strokeWidth={RING_TRACK_WIDTH} />
+        <circle
+          {...circle}
+          strokeWidth={RING_WIDTH}
+          stroke={ringColour(used, limit, theme)}
+          pathLength={100}
+          strokeDasharray={`${(fill * 100).toFixed(2)} 100`}
+          transform={`rotate(-90 ${middle} ${middle})`}
+        />
+      </g>
+      {line && <line className="context-ring-tick" {...line} strokeWidth={RING_TICK_WIDTH} />}
     </svg>
   );
 }

@@ -35,6 +35,7 @@ import {
 import { thinkLine } from '../thinkmenu';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
+import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { useTalk } from '../voice/useTalk';
@@ -208,7 +209,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     [sessionId, mode],
   );
   const closeDiff = useCallback(() => setDiffOpen(sessionId, false), [sessionId]);
-  // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
+  // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice, and
+  // its footer is narrow (StatusBar's short switches).
   const { isMobile } = useAppShellMobile();
 
   // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
@@ -329,7 +331,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           scrollButton={<JumpToLatest behind={follow.behind} onJump={follow.jump} />}
           composer={
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
-            <div className="dock" onKeyDown={revisions.onDockKeyDown}>
+            <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
               <ErrorLine text={error} onDismiss={() => setError(undefined)} />
               {state.prompt && (
                 <PromptDialog
@@ -397,6 +399,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     }
                     onToggleAuto={() => void takeStep({ kind: 'auto', on: !state.status.auto })}
                     onTogglePlan={() => void takeStep({ kind: 'plan', on: !state.status.planMode })}
+                    // A phone's footer holds the switches' short words, so the line takes two rows, not three.
+                    short={isMobile}
                   />
                 }
               />
@@ -516,6 +520,18 @@ function fadeUnderTopBar(conversation: HTMLDivElement | null): (() => void) | un
   return watchScroll(conversation, scroller);
 }
 
+/**
+ * Measures the dock as it floats over the transcript (trackDockHeight), so a focused item is scrolled clear of it.
+ * A ref callback on the dock: the scroller is `.conversation`'s first child, as for fadeUnderTopBar.
+ */
+function measureDock(dock: HTMLDivElement | null): (() => void) | undefined {
+  const conversation = dock?.closest('.conversation');
+  const scroller = conversation?.firstElementChild;
+  const box = dock && scroller ? floatingDock(scroller, dock) : undefined;
+  if (!(conversation instanceof HTMLElement) || !(box instanceof Element)) return undefined;
+  return trackDockHeight(conversation, box);
+}
+
 /** Following the end of the transcript (follow.ts): whether the reader is behind it, the jump back, and the hookup. */
 function useFollowEnd() {
   const [behind, setBehind] = useState(false);
@@ -534,7 +550,8 @@ function useFollowEnd() {
 }
 
 /**
- * The conversation's content, whose end quail follows itself (follow.ts). It does not hand ChatLayout its contentRef:
+ * The conversation's content (`.chat-messages`, whose items keep the dock's room under them when focused: app.css),
+ * whose end quail follows itself (follow.ts). It does not hand ChatLayout its contentRef:
  * that would start Astryx's own follower, whose spring falls behind bursty output and which stops for good when a
  * folding row and new output land together. The scroller is ChatLayout's root, attached by the time effects run.
  */
@@ -552,7 +569,11 @@ function Followed({
     if (!scroller || !content.current) return undefined;
     return attach(scroller, content.current);
   }, [layout, attach]);
-  return <div ref={content}>{children}</div>;
+  return (
+    <div ref={content} className="chat-messages">
+      {children}
+    </div>
+  );
 }
 
 /** Copy, save and open: what a command can only ask the page to do. */

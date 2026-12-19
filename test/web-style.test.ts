@@ -523,6 +523,87 @@ describe('the browser stylesheet', () => {
     );
   });
 
+  describe("a docked card with a phone's keyboard up", () => {
+    const up = ':root[data-keyboard-up] .approval-dock';
+    /** What the top-level rules for `selector`, as written, set, merged in sheet order. */
+    const folded = (selector: string) =>
+      Object.fromEntries(
+        rulesOf(CSS)
+          .filter((r) => r.at.length === 0 && r.selectors.includes(selector))
+          .flatMap((r) => decls(r.body)),
+      );
+    /** The dock's cap in a window `height` tall: half the visual viewport, which the keyboard shrinks. */
+    const cap = (height: number) =>
+      lengthPx(declared('.approval-dock', 'max-block-size') ?? '', { 'viewport-height': `${height}px` });
+    /** One line of the preview: the code size at the code leading. */
+    const line = lengthPx('calc(var(--quail-code-size) * var(--quail-code-leading))');
+    // Measured in Chromium at 390px and 375px: the question's line, a button's height, and the row of answers,
+    // which wraps once at a phone's width (Allow once and Always allow; Edit first, No and More) once the key hints
+    // are gone. The card's top hairline: its bottom one is the composer's edge.
+    const QUESTION = 24;
+    const BUTTON = 32;
+    const ROWS = 2;
+    const EDGE = 1;
+
+    /** The card's height with its preview `preview` tall, under the keyboard's rules. */
+    const cardWith = (preview: number) => {
+      const card = folded(`${up} > .approval`);
+      const rowGap = lengthPx(declared('.approval-actions', 'gap') ?? '');
+      // The grant line, under a finger, is the tooltip's words: two lines at a phone's width, if it showed.
+      expect(folded(`${up} .approval-grant`)).toMatchObject({ display: 'none' });
+      return (
+        EDGE +
+        lengthPx(card.padding) * 2 +
+        QUESTION +
+        lengthPx(card.gap) * 2 +
+        preview +
+        BUTTON * ROWS +
+        rowGap * (ROWS - 1)
+      );
+    };
+
+    it("shows the question, the command's first line and Allow once with no scroll, at 390×420 and 360 tall", () => {
+      // The card ran 238px in the dock's 210 at 390×420, and its held buttons sat over the command.
+      const preview = folded(`${up} .approval-preview`);
+      const padding = lengthPx(preview.padding) * 2;
+      // The preview gives up its second line, never its first, as the dock needs the room.
+      expect(lengthPx(preview['min-height'])).toBeCloseTo(padding + line, 3);
+      expect(lengthPx(preview['max-height'])).toBeCloseTo(padding + 2 * line, 3);
+      for (const height of [420, 360]) {
+        expect(cardWith(lengthPx(preview['min-height'])), `${height} tall`).toBeLessThanOrEqual(cap(height));
+      }
+      // At 390×420 both lines show.
+      expect(cardWith(lengthPx(preview['max-height']))).toBeLessThanOrEqual(cap(420));
+    });
+
+    it('lets the newest card shrink to the dock, its preview alone giving way, and never holds the buttons over it', () => {
+      // The newest card gives way to the dock's cap; inside it, only the preview, whose overflow scrolls, can shrink
+      // (the question, the reason and the buttons keep their content's height).
+      expect(folded(`${up} > .approval:last-child`)).toMatchObject({ 'min-block-size': '0' });
+      expect(declared('.approval-preview', 'overflow')).toBe('auto');
+      // The buttons' fold carries the tighter padding under it and the tighter gap over it, so held on the dock's
+      // edge it sits where it stands in place, under the preview's last line, not over it.
+      const card = folded(`${up} > .approval`);
+      const fold = folded(`${up} .approval-fold`);
+      expect(fold['padding-block-end']).toBe(card.padding);
+      expect(fold['margin-block-end']).toBe(`calc(-1 * ${card.padding})`);
+      expect(fold['padding-block-start']).toBe(card.gap);
+      expect(fold['margin-block-start']).toBe(`calc(-1 * ${card.gap})`);
+    });
+  });
+
+  it("edges a docked card as the composer's box is edged, so the two read as one block in both themes", () => {
+    // The card's own edge is barely off its fill (above); beside the box's hairline the light theme's pair read as
+    // two whites, one outlined and one not.
+    const box = '.astryx-chat-composer > :has(.composer-text)';
+    expect(declared('.approval-dock > .approval', 'border-color')).toBe(declared(box, 'border-color'));
+    for (const theme of THEMES) {
+      const page = token('color-background-body')[theme];
+      const edge = paint(declared('.approval-dock > .approval', 'border-color') ?? '', theme, page);
+      expect(edge, theme).toBe(paint(declared(box, 'border-color') ?? '', theme, page));
+    }
+  });
+
   it('says what Always allow grants under the row only under a finger, in small secondary text', () => {
     expect(declaredAtTop('.approval-grant', 'display')).toBe('none');
     const coarse = rulesOf(CSS).filter(
@@ -531,6 +612,15 @@ describe('the browser stylesheet', () => {
     expect(coarse.flatMap((r) => decls(r.body))).toContainEqual(['display', 'block']);
     expect(declared('.approval-grant', 'color')).toBe('var(--color-text-secondary)');
     expect(declared('.approval-grant', 'font-size')).toBe('var(--font-size-sm)');
+  });
+
+  it('names the keys on Allow once and No only where a keyboard may be, not under a finger', () => {
+    // A phone's keyboard has no ⌘ or Esc, and the hints widened the two buttons so the row took a third line.
+    const coarse = rulesOf(CSS).filter(
+      (r) => r.selectors.includes('.approval-key') && r.at.includes('@media (pointer: coarse)'),
+    );
+    expect(coarse.flatMap((r) => decls(r.body))).toContainEqual(['display', 'none']);
+    expect(declaredAtTop('.approval-key', 'display')).toBeUndefined();
   });
 
   it('folds an answered approval away at once, with no blink first', () => {
@@ -1627,6 +1717,70 @@ describe('the surfaces and the one column', () => {
       expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
       // The page is marked only while the keyboard is up: the mark is the fold's one switch.
       expect(CSS).not.toContain('data-short-viewport');
+    });
+
+    it.each(THEMES)(
+      "turns the box's hairline the accent while the field has the focus, 3:1 on the glass and the page, in %s",
+      (theme) => {
+        // The caret alone showed where the keyboard was. The edge the box already has changes, so nothing moves.
+        const focused = '.astryx-chat-composer > :has(.composer-text:focus-visible)';
+        const edge = declared(focused, 'border-color') ?? '';
+        expect(edge).not.toBe(declared('.astryx-chat-composer > :has(.composer-text)', 'border-color'));
+        const page = token('color-background-body')[theme];
+        expect(contrast(paint(edge, theme, page), page), 'on the page').toBeGreaterThanOrEqual(3);
+        const grounds = { ...under(theme), opaque: token('quail-composer-fill')[theme] };
+        for (const [name, ground] of Object.entries(grounds)) {
+          const glass = name === 'opaque' ? ground : paint('var(--quail-composer-glass)', theme, ground);
+          expect(contrast(paint(edge, theme, glass), glass), `on the glass over ${name}`).toBeGreaterThanOrEqual(3);
+        }
+      },
+    );
+
+    it.each(THEMES)("draws a keyboard's ring on Send at full strength with nothing to send, in %s", (theme) => {
+      // Astryx halves a disabled button, its ring with it: Tab landed on Send with a ring at half strength.
+      expect(ASTRYX_CORE).toMatch(/:is\(\[aria-disabled="true"\]\)(?::not\(#\\#\))*\{opacity:\.5\}/);
+      const off = '.astryx-chat-send-button[aria-disabled="true"]';
+      expect(declared(off, 'opacity')).toBe('1');
+      // The half is the fill's and the arrow's instead: the fill looks as Astryx's half did.
+      expect(declared(`${off} > *`, 'opacity')).toBe('0.5');
+      for (const [name, ground] of Object.entries(under(theme))) {
+        const glass = paint('var(--quail-composer-glass)', theme, ground);
+        const accent = paint('var(--color-accent)', theme, glass);
+        const half = composite(`${accent}80`, glass);
+        const fill = paint(declared(off, 'background-color') ?? '', theme, glass);
+        for (const i of [1, 3, 5]) {
+          const channel = (hex: string) => Number.parseInt(hex.slice(i, i + 2), 16);
+          expect(Math.abs(channel(fill) - channel(half)), `${name}`).toBeLessThanOrEqual(1);
+        }
+        // The ring, in the accent at full strength, stands off the glass round it.
+        expect(contrast(paint('var(--focus-outline-color)', theme, glass), glass), name).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it("keeps an item Tab reaches in the transcript clear of the floating dock and its ring's room", () => {
+      // The dock floats over the transcript's end: Copy code under the composer counted as in view, and its ring was
+      // hidden. Each item keeps the dock's measured height (trackDockHeight) and room for a ring under it.
+      const margin = declared('.conversation .chat-messages *', 'scroll-margin-block-end') ?? '';
+      const room = lengthPx(margin, { 'quail-dock-height': '0px' });
+      const ring = lengthPx('var(--focus-outline-width)') + lengthPx('var(--focus-outline-offset)');
+      expect(room).toBeGreaterThanOrEqual(ring);
+      expect(lengthPx(margin, { 'quail-dock-height': '355.5px' })).toBe(355.5 + room);
+      // Before the dock is measured, no room: the margin falls back to nothing, not a guess.
+      expect(margin).toContain('var(--quail-dock-height, var(--spacing-0))');
+      expect(lengthPx('var(--spacing-0)')).toBe(0);
+      // Not scroll-padding on the scroller: the message box sits in the padding's band, and taking the focus it
+      // scrolled the transcript (310px, measured, with the reader 100px down).
+      const padded = rulesOf(CSS).filter(
+        (r) =>
+          r.selectors.some((sel) => sel.includes('astryx-chat-layout')) &&
+          decls(r.body).some(([p]) => p.startsWith('scroll-padding')),
+      );
+      expect(padded).toEqual([]);
+    });
+
+    it('stands the floating dock above the fade under the top bar, which a tall card on a short phone reaches', () => {
+      const dock = Number(declared('.conversation > .astryx-chat-layout > :has(.dock)', 'z-index'));
+      expect(dock).toBeGreaterThan(Number(declared('.conversation::before', 'z-index')));
     });
 
     it('keeps the plus beside the status line on a phone, the line wrapping in its own room', () => {
