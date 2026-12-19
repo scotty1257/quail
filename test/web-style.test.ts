@@ -10,6 +10,7 @@ import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
 import { DARK_PALETTE, FJORD, LIGHT_PALETTE, RISK } from '../src/art/palette';
 import { ARRIVE_MS } from '../web/src/arrive';
+import { KEYBOARD_FOCUS } from '../web/src/composer';
 import { LAB_MARKS, markFill } from '../web/src/labmarks';
 import { LOGO_BASELINE, LOGO_HEIGHT, LOGO_WIDTH, wordmarkWidth } from '../web/src/logo';
 import { Markdown } from '../web/src/markdown';
@@ -535,52 +536,69 @@ describe('the browser stylesheet', () => {
     /** The dock's cap in a window `height` tall: half the visual viewport, which the keyboard shrinks. */
     const cap = (height: number) =>
       lengthPx(declared('.approval-dock', 'max-block-size') ?? '', { 'viewport-height': `${height}px` });
+    /** A docked card's own cap under the keyboard, in a window `height` tall. */
+    const cardCap = (height: number) =>
+      lengthPx(folded(`${up} > .approval`)['max-block-size'] ?? '', { 'viewport-height': `${height}px` });
     /** One line of the preview: the code size at the code leading. */
     const line = lengthPx('calc(var(--quail-code-size) * var(--quail-code-leading))');
-    // Measured in Chromium at 390px and 375px: the question's line, a button's height, and the row of answers,
+    // Measured in Chromium at 390px and 375px: a line of the question, a button's height, and the row of answers,
     // which wraps once at a phone's width (Allow once and Always allow; Edit first, No and More) once the key hints
     // are gone. The card's top hairline: its bottom one is the composer's edge.
-    const QUESTION = 24;
+    const QUESTION_LINE = 24;
     const BUTTON = 32;
     const ROWS = 2;
     const EDGE = 1;
 
-    /** The card's height with its preview `preview` tall, under the keyboard's rules. */
-    const cardWith = (preview: number) => {
+    /**
+     * The card's height under the keyboard's rules with its question `lines` long and its preview `preview` tall.
+     * The reason and the grant line are not counted: the keyboard's rules hide them (checked below).
+     */
+    const cardWith = (lines: number, preview: number) => {
       const card = folded(`${up} > .approval`);
       const rowGap = lengthPx(declared('.approval-actions', 'gap') ?? '');
-      // The grant line, under a finger, is the tooltip's words: two lines at a phone's width, if it showed.
-      expect(folded(`${up} .approval-grant`)).toMatchObject({ display: 'none' });
       return (
         EDGE +
         lengthPx(card.padding) * 2 +
-        QUESTION +
+        QUESTION_LINE * lines +
         lengthPx(card.gap) * 2 +
         preview +
         BUTTON * ROWS +
         rowGap * (ROWS - 1)
       );
     };
+    const preview = () => folded(`${up} .approval-preview`);
 
-    it("shows the question, the command's first line and Allow once with no scroll, at 390×420 and 360 tall", () => {
-      // The card ran 238px in the dock's 210 at 390×420, and its held buttons sat over the command.
-      const preview = folded(`${up} .approval-preview`);
-      const padding = lengthPx(preview.padding) * 2;
-      // The preview gives up its second line, never its first, as the dock needs the room.
-      expect(lengthPx(preview['min-height'])).toBeCloseTo(padding + line, 3);
-      expect(lengthPx(preview['max-height'])).toBeCloseTo(padding + 2 * line, 3);
-      for (const height of [420, 360]) {
-        expect(cardWith(lengthPx(preview['min-height'])), `${height} tall`).toBeLessThanOrEqual(cap(height));
-      }
-      // At 390×420 both lines show.
-      expect(cardWith(lengthPx(preview['max-height']))).toBeLessThanOrEqual(cap(420));
+    it("hides the reason and the grant line, which take two lines each at a phone's width", () => {
+      // The grant line is the tooltip's words; the reason says why quail asks in auto mode. Either pushed the held
+      // buttons over the command at 375×360. Both show again with the keyboard down.
+      expect(folded(`${up} .approval-reason`)).toMatchObject({ display: 'none' });
+      expect(folded(`${up} .approval-grant`)).toMatchObject({ display: 'none' });
     });
 
-    it('lets the newest card shrink to the dock, its preview alone giving way, and never holds the buttons over it', () => {
-      // The newest card gives way to the dock's cap; inside it, only the preview, whose overflow scrolls, can shrink
-      // (the question, the reason and the buttons keep their content's height).
-      expect(folded(`${up} > .approval:last-child`)).toMatchObject({ 'min-block-size': '0' });
+    it("shows the question, the command's first line and Allow once with no scroll where they fit the dock", () => {
+      // The card ran 238px in the dock's 210 at 390×420, and its held buttons sat over the command.
+      const { padding, 'min-height': least, 'max-height': most } = preview();
+      const room = lengthPx(padding) * 2;
+      // The preview gives up its second line, never its first, as the card needs the room.
+      expect(lengthPx(least)).toBeCloseTo(room + line, 3);
+      expect(lengthPx(most)).toBeCloseTo(room + 2 * line, 3);
+      // 390×420: a question of one or two lines, the preview giving way to the second.
+      expect(cardWith(1, lengthPx(most))).toBeLessThanOrEqual(cap(420));
+      expect(cardWith(2, lengthPx(least))).toBeLessThanOrEqual(cap(420));
+      // 375×360: a question of one line. A longer one leaves no room for the command's first line there: the buttons
+      // cover part of it, which is the limit of a 180px dock.
+      expect(cardWith(1, lengthPx(least))).toBeLessThanOrEqual(cap(360));
+      expect(cardWith(2, lengthPx(least))).toBeGreaterThan(cap(360));
+    });
+
+    it('holds each card to the dock, so the preview alone gives way inside it, to one line at the least', () => {
+      // A card as tall as the dock at most: inside it the preview, which scrolls, is the one part that may shrink;
+      // the question and the buttons keep their content's height.
+      for (const height of [420, 360]) expect(cardCap(height), `${height} tall`).toBe(cap(height));
       expect(declared('.approval-preview', 'overflow')).toBe('auto');
+      for (const part of ['.approval-question', '.approval-fold', '.approval-actions']) {
+        expect(declared(part, 'overflow'), part).toBeUndefined();
+      }
       // The buttons' fold carries the tighter padding under it and the tighter gap over it, so held on the dock's
       // edge it sits where it stands in place, under the preview's last line, not over it.
       const card = folded(`${up} > .approval`);
@@ -589,6 +607,27 @@ describe('the browser stylesheet', () => {
       expect(fold['margin-block-end']).toBe(`calc(-1 * ${card.padding})`);
       expect(fold['padding-block-start']).toBe(card.gap);
       expect(fold['margin-block-start']).toBe(`calc(-1 * ${card.gap})`);
+    });
+
+    it('never squashes the newest of two docked cards: the dock scrolls the older one away instead', () => {
+      // With two docked, a newest card allowed to shrink as a flex item took all the shrink, since the older one
+      // could not: a 26px box with its question, preview and buttons spilling over the transcript. No docked card
+      // may shrink below its content: each keeps its automatic minimum, at most the dock's height.
+      const squashing = rulesOf(CSS).filter(
+        (r) =>
+          r.selectors.some((sel) => /\.approval-dock\s*>\s*\.approval\b/.test(sel)) &&
+          decls(r.body).some(([p, v]) => /^min-(block-size|height)$/.test(p) && lengthPx(v) === 0),
+      );
+      expect(squashing.map((r) => r.selectors.join(', '))).toEqual([]);
+      // The dock shows the newest card from its top (showNewest); held to the dock's height, it is in view whole.
+      const older = cardWith(1, lengthPx(preview()['max-height']));
+      for (const height of [420, 360]) {
+        const newest = Math.min(cardWith(1, lengthPx(preview()['max-height'])), cardCap(height));
+        const gap = lengthPx(declared('.approval-dock', 'gap') ?? '');
+        expect(older + gap + newest, `${height} tall: the dock scrolls`).toBeGreaterThan(cap(height));
+        expect(newest, `${height} tall`).toBeLessThanOrEqual(cap(height));
+        expect(cardWith(1, lengthPx(preview()['min-height'])), `${height} tall`).toBeLessThanOrEqual(newest);
+      }
     });
   });
 
@@ -1720,12 +1759,12 @@ describe('the surfaces and the one column', () => {
     });
 
     it.each(THEMES)(
-      "turns the box's hairline the accent while the field has the focus, 3:1 on the glass and the page, in %s",
+      "turns the box's hairline the accent only when Tab put the focus in it, 3:1 on the glass and the page, in %s",
       (theme) => {
-        // The caret alone showed where the keyboard was. The edge the box already has changes, so nothing moves.
-        const focused = '.astryx-chat-composer > :has(.composer-text:focus-visible)';
-        const edge = declared(focused, 'border-color') ?? '';
-        expect(edge).not.toBe(declared('.astryx-chat-composer > :has(.composer-text)', 'border-color'));
+        // Tab landed in the box with only the caret to say so. The edge the box already has changes: nothing moves.
+        const tabbed = `.astryx-chat-composer > :has(.composer-text[${KEYBOARD_FOCUS}])`;
+        const edge = declared(tabbed, 'border-color') ?? '';
+        expect(edge).toBe('var(--color-accent)');
         const page = token('color-background-body')[theme];
         expect(contrast(paint(edge, theme, page), page), 'on the page').toBeGreaterThanOrEqual(3);
         const grounds = { ...under(theme), opaque: token('quail-composer-fill')[theme] };
@@ -1735,6 +1774,17 @@ describe('the surfaces and the one column', () => {
         }
       },
     );
+
+    it('keeps the hairline at rest for any other focus: a page opening with the box focused, a click, a tap', () => {
+      // A textarea matches :focus-visible on every focus, so a rule on it ringed the composer on each open (6989497b
+      // took that away). No rule changes the box's edge for the field's focus as such: only markKeyboardFocus's mark.
+      const onFocus = rulesOf(CSS).filter(
+        (r) =>
+          r.selectors.some((sel) => /composer-text:focus|composer[^,]*:focus-within/.test(sel)) &&
+          decls(r.body).some(([p]) => p.startsWith('border') || p === 'box-shadow' || p.startsWith('outline')),
+      );
+      expect(onFocus.map((r) => r.selectors.join(', '))).toEqual([]);
+    });
 
     it.each(THEMES)("draws a keyboard's ring on Send at full strength with nothing to send, in %s", (theme) => {
       // Astryx halves a disabled button, its ring with it: Tab landed on Send with a ring at half strength.
@@ -1761,13 +1811,11 @@ describe('the surfaces and the one column', () => {
       // The dock floats over the transcript's end: Copy code under the composer counted as in view, and its ring was
       // hidden. Each item keeps the dock's measured height (trackDockHeight) and room for a ring under it.
       const margin = declared('.conversation .chat-messages *', 'scroll-margin-block-end') ?? '';
-      const room = lengthPx(margin, { 'quail-dock-height': '0px' });
+      // Before the dock is measured, no room for it: the margin falls back to nothing, not a guess.
+      const room = lengthPx(margin);
       const ring = lengthPx('var(--focus-outline-width)') + lengthPx('var(--focus-outline-offset)');
       expect(room).toBeGreaterThanOrEqual(ring);
-      expect(lengthPx(margin, { 'quail-dock-height': '355.5px' })).toBe(355.5 + room);
-      // Before the dock is measured, no room: the margin falls back to nothing, not a guess.
-      expect(margin).toContain('var(--quail-dock-height, var(--spacing-0))');
-      expect(lengthPx('var(--spacing-0)')).toBe(0);
+      expect(lengthPx(margin, { 'quail-dock-height': '356px' })).toBe(356 + room);
       // Not scroll-padding on the scroller: the message box sits in the padding's band, and taking the focus it
       // scrolled the transcript (310px, measured, with the reader 100px down).
       const padded = rulesOf(CSS).filter(
@@ -1778,9 +1826,19 @@ describe('the surfaces and the one column', () => {
       expect(padded).toEqual([]);
     });
 
-    it('stands the floating dock above the fade under the top bar, which a tall card on a short phone reaches', () => {
+    it('stands the floating dock above the fade under the top bar, and the whole conversation under Compare', () => {
+      // A tall card on a short phone reaches the bar, and its question went faint under the fade.
       const dock = Number(declared('.conversation > .astryx-chat-layout > :has(.dock)', 'z-index'));
       expect(dock).toBeGreaterThan(Number(declared('.conversation::before', 'z-index')));
+      // The dock's z-index counts only inside the conversation, which stacks on its own: in the chat area it is one
+      // layer at z-index 0, under Compare, which covers the area while the conversation is inert. Without that, the
+      // dock stood over Compare and took the taps meant for its controls.
+      expect(declared('.conversation', 'isolation')).toBe('isolate');
+      expect(declared('.conversation', 'z-index')).toBeUndefined();
+      expect(declared('.mockup-compare', 'position')).toBe('absolute');
+      expect(Number(declared('.mockup-compare', 'z-index'))).toBeGreaterThan(0);
+      expect(declared('.chat-area', 'position')).toBe('relative');
+      expect(declared('.chat-area', 'isolation')).toBeUndefined();
     });
 
     it('keeps the plus beside the status line on a phone, the line wrapping in its own room', () => {

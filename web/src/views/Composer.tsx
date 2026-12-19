@@ -27,6 +27,7 @@ import {
   hintsDescription,
   holdFocus,
   insertSpoken,
+  markKeyboardFocus,
 } from '../composer';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
@@ -446,6 +447,8 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when the hold ends.
   useEffect(() => composer.connect({ focus: () => area.current?.focus() }), [composer, sessionId, held]);
   useEffect(() => () => composer.dispose(), [composer]);
+  // The box's edge turns the accent only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
+  useEffect(() => (area.current ? markKeyboardFocus(area.current) : undefined), []);
 
   // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view, with its group's
   // heading when it is the group's first row. The menu scrolls itself (scrollToShow): scrollIntoView would scroll the

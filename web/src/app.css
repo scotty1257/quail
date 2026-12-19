@@ -2643,8 +2643,13 @@ button.row-title:disabled {
  * scroller reached into. When the scroller was the column itself, with no inset, an overlay scrollbar (the Mac's
  * default) was drawn on top of the ends of full lines, code blocks and the owner's bubbles.
  */
+/*
+ * The conversation stacks on its own (isolation): the dock stands above the fade under the top bar inside it, and
+ * the whole of it stays under Compare (.mockup-compare), which covers the chat area while the conversation is inert.
+ */
 .conversation {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -2716,7 +2721,8 @@ button.row-title:disabled {
 
 /*
  * The floating dock stands above the fade under the top bar: on a short window (a phone with its keyboard up) a
- * docked card can reach the bar, and its question went faint under the fade.
+ * docked card can reach the bar, and its question went faint under the fade. Only inside the conversation, which
+ * stacks on its own (above): over Compare, the dock's controls took the taps meant for Compare's.
  */
 .conversation > .astryx-chat-layout > :has(.dock) {
   z-index: 2;
@@ -4479,20 +4485,20 @@ button.row-title:disabled {
 /*
  * With a phone's keyboard up (trackViewport marks the page) the dock's half of the window is about 210px at 390×420
  * and 180 at 360 tall, and the card ran 238px: its held buttons sat over the command, under the question. Folded
- * there, the card shows its question, the command's first line and its buttons with no scroll, the buttons never over
- * a line of the preview: the grant line goes (it is the tooltip's words, read with the keyboard down), the card's
- * padding and gaps and the preview's padding tighten a step, and the preview holds two lines at most, giving up the
- * second, never the first, when the dock needs the room. The newest card gives way to the dock's cap (it may shrink;
- * an older card above it scrolls away instead), and inside it only the preview does: the question, the reason and
- * the buttons keep their height. The fold's margins follow the tighter padding and gap (below), as they do at rest.
+ * there, the card's padding and gaps tighten a step, the grant line and the reason go (the grant line is the
+ * tooltip's words; the reason says why quail asks even in auto mode: both show again with the keyboard down), and the
+ * preview holds two lines at most (below).
+ *
+ * Each card is also held to the dock's height, so inside it the preview gives way to the rest, to one line at the
+ * least: the question, which may wrap, and the buttons keep their height (the preview alone scrolls, so it alone can
+ * shrink). A card never shrinks past that: with two docked, the dock scrolls the older one away and shows the newest
+ * whole (showNewest). Letting the newest card shrink as a flex item squashed it to a sliver with its question and
+ * buttons spilling over the transcript, since the older one above it could not shrink at all.
  */
 :root[data-keyboard-up] .approval-dock > .approval {
   gap: var(--spacing-2);
+  max-block-size: calc(var(--viewport-height, 100dvh) / 2);
   padding: var(--spacing-3);
-}
-
-:root[data-keyboard-up] .approval-dock > .approval:last-child {
-  min-block-size: 0;
 }
 
 /*
@@ -4545,7 +4551,8 @@ button.row-title:disabled {
   max-height: min(calc(var(--spacing-8) * 8), calc(var(--viewport-height, 100dvh) / 4));
 }
 
-/* The keyboard's tighter card (above), from its buttons down: the fold, the preview and the grant line. */
+/* The keyboard's tighter card (above), from its preview down: the reason, the grant line, the fold and the preview. */
+:root[data-keyboard-up] .approval-dock .approval-reason,
 :root[data-keyboard-up] .approval-dock .approval-grant {
   display: none;
 }
@@ -5409,7 +5416,8 @@ button.row-title:disabled {
  *
  * A ring round the whole composer on focus said where typing goes too loudly, every time the page opened, so the
  * rule also wins over Astryx's accent border, inset ring and keyboard outline on focus, taking the ring's box-shadow
- * away. The plus, the mic, Send and the chips inside the box still ring themselves.
+ * away; only Tab into the box turns its edge the accent (below). The plus, the mic, Send and the chips inside the box
+ * still ring themselves.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--quail-composer-border);
@@ -5419,11 +5427,13 @@ button.row-title:disabled {
 }
 
 /*
- * With the focus in the message box, the box's hairline turns the accent: the caret alone was all that showed where
- * the keyboard was. It is the edge the box already has, so nothing moves or grows, and the accent stands 3:1 off the
- * glass and off the page in both themes. Only the field's own focus: the buttons in the box ring themselves.
+ * Tabbed into, the message box's hairline turns the accent: Tab and Shift+Tab landed in it with only the caret to say
+ * so. Only from the keyboard (markKeyboardFocus marks the field): a page opens with the box focused, and a press or a
+ * tap focuses it, and the edge at rest says enough then; a textarea matches :focus-visible on any focus, so that
+ * cannot tell them apart. It is the edge the box already has, so nothing moves or grows, and the accent stands 3:1
+ * off the glass and off the page in both themes. The buttons in the box ring themselves.
  */
-.astryx-chat-composer > :has(.composer-text:focus-visible) {
+.astryx-chat-composer > :has(.composer-text[data-keyboard-focus]) {
   border-color: var(--color-accent);
 }
 

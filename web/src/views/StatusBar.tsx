@@ -122,14 +122,14 @@ interface SwitchWords {
  * Auto mode, labelled with what it does: the terminal's shift+tab. A phone shows "Auto", which its name begins with,
  * so a voice command that says the word it sees still finds it.
  */
-export const AUTO_SWITCH: SwitchWords = {
+const AUTO_SWITCH: SwitchWords = {
   name: 'Auto-approve',
   short: 'Auto',
   tip: 'Approve edits and commands without asking',
 };
 
 /** Plan mode, beside Auto-approve, the terminal's `/plan`: the model plans and asks before it edits. */
-export const PLAN_SWITCH: SwitchWords = {
+const PLAN_SWITCH: SwitchWords = {
   name: 'Plan first',
   short: 'Plan',
   tip: 'Plan the change before editing anything',

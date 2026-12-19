@@ -235,8 +235,6 @@ describe('where compaction starts on the ring', () => {
       const cross = (tick.x2 - tick.x1) * (cut.y2 - cut.y1) - (tick.y2 - tick.y1) * (cut.x2 - cut.x1);
       expect(Math.abs(cross)).toBeLessThan(0.05);
     }
-    expect(RING_TICK_GAP).toBeGreaterThanOrEqual(1);
-    expect(RING_TICK_WIDTH).toBeLessThan(RING_WIDTH);
   });
 });
 

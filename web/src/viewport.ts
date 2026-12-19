@@ -108,10 +108,19 @@ export function floatingDock(scroller: Node, dock: Node): Node | undefined {
  * counted as in view, and Tab left its focus ring hidden there. Returns a function that stops measuring and drops the
  * property; does nothing where ResizeObserver is missing. It sets a custom property through the CSSOM, which the CSP
  * (style-src 'self') allows.
+ *
+ * The height is written in whole pixels and only when it changes: the property is inherited by the whole transcript,
+ * so each write restyles it, and the dock resizes on every frame of a card's fold and every new line in the box.
  */
 export function trackDockHeight(conversation: HTMLElement, box: Element): () => void {
   if (typeof ResizeObserver === 'undefined') return () => {};
-  const write = () => conversation.style.setProperty('--quail-dock-height', `${box.getBoundingClientRect().height}px`);
+  let written: number | undefined;
+  const write = () => {
+    const height = Math.round(box.getBoundingClientRect().height);
+    if (height === written) return;
+    written = height;
+    conversation.style.setProperty('--quail-dock-height', `${height}px`);
+  };
   const observer = new ResizeObserver(write);
   observer.observe(box);
   write();

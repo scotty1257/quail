@@ -26,13 +26,21 @@ class FakeObserver {
   }
 }
 
-/** An element whose style takes custom properties, as the CSSOM's does. */
+/** An element whose style takes custom properties, as the CSSOM's does, counting the writes. */
 const styled = () => {
   const props = new Map<string, string>();
-  return {
+  const el = {
     props,
-    style: { setProperty: (k: string, v: string) => props.set(k, v), removeProperty: (k: string) => props.delete(k) },
+    writes: 0,
+    style: {
+      setProperty: (k: string, v: string) => {
+        el.writes++;
+        props.set(k, v);
+      },
+      removeProperty: (k: string) => props.delete(k),
+    },
   };
+  return el;
 };
 
 afterEach(() => {
@@ -65,9 +73,29 @@ describe("the dock's height for the transcript", () => {
     expect(conversation.props.get('--quail-dock-height')).toBe('112px');
     expect(FakeObserver.last?.watched).toEqual([box]);
     // A card docks on the composer: the floating part is taller, and so is the room an item keeps under it.
-    height = 355.5;
+    height = 356;
     FakeObserver.last?.fire();
-    expect(conversation.props.get('--quail-dock-height')).toBe('355.5px');
+    expect(conversation.props.get('--quail-dock-height')).toBe('356px');
+  });
+
+  it('is written in whole pixels, and only when they change, since each write restyles the whole transcript', () => {
+    // The dock resizes on every frame of a card's fold and every new line in the box; the property is inherited
+    // by every item in the transcript.
+    vi.stubGlobal('ResizeObserver', FakeObserver);
+    const conversation = styled();
+    let height = 355.6;
+    const box = { getBoundingClientRect: () => ({ height }) } as unknown as Element;
+    trackDockHeight(conversation as unknown as HTMLElement, box);
+    expect(conversation.props.get('--quail-dock-height')).toBe('356px');
+    for (const frame of [355.8, 356.2, 356.4]) {
+      height = frame;
+      FakeObserver.last?.fire();
+    }
+    expect(conversation.writes).toBe(1);
+    height = 380.7;
+    FakeObserver.last?.fire();
+    expect(conversation.props.get('--quail-dock-height')).toBe('381px');
+    expect(conversation.writes).toBe(2);
   });
 
   it('stops measuring and leaves no stale height behind when the dock goes', () => {

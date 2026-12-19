@@ -123,6 +123,43 @@ export function keepPressOffTheBox(e: { stopPropagation: () => void }): void {
   e.stopPropagation();
 }
 
+/** The attribute markKeyboardFocus sets on the message box while the keyboard put the focus there. */
+export const KEYBOARD_FOCUS = 'data-keyboard-focus';
+
+/**
+ * Marks `field` (KEYBOARD_FOCUS) while it has a focus Tab or Shift+Tab gave it, so the stylesheet edges the box in the
+ * accent then and only then. A textarea matches :focus-visible on any focus, and the page opens with the box focused,
+ * so that ringed the composer on every open, click and tap. The mark goes with the focus or at the next press of a
+ * pointer, which is the owner reaching for the mouse or the screen. Returns a function that stops watching.
+ */
+export function markKeyboardFocus(field: HTMLElement): () => void {
+  const doc = field.ownerDocument;
+  // Whether the last key or press was Tab: the focus a Tab gives comes in its keydown's default action.
+  let tabbed = false;
+  const onKey = (e: KeyboardEvent) => {
+    tabbed = e.key === 'Tab';
+  };
+  const onPress = () => {
+    tabbed = false;
+    field.removeAttribute(KEYBOARD_FOCUS);
+  };
+  const onFocus = () => {
+    if (tabbed) field.setAttribute(KEYBOARD_FOCUS, '');
+  };
+  const onBlur = () => field.removeAttribute(KEYBOARD_FOCUS);
+  doc.addEventListener('keydown', onKey, true);
+  doc.addEventListener('pointerdown', onPress, true);
+  field.addEventListener('focus', onFocus);
+  field.addEventListener('blur', onBlur);
+  return () => {
+    doc.removeEventListener('keydown', onKey, true);
+    doc.removeEventListener('pointerdown', onPress, true);
+    field.removeEventListener('focus', onFocus);
+    field.removeEventListener('blur', onBlur);
+    field.removeAttribute(KEYBOARD_FOCUS);
+  };
+}
+
 /**
  * The composer's hint. Idle, it names Quail and nothing else: the keys that open a menu are caps at the field's end
  * (composerHints). While a turn runs, the hint says a message will wait its turn, and while an approval waits it
