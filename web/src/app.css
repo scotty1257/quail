@@ -4168,6 +4168,16 @@ button.row-title:disabled {
   height: calc(var(--quail-pixel) * 16);
 }
 
+/*
+ * In a turn the egg stands on the timeline's column: centred on the marks' slot, which it overhangs by an equal part
+ * on each side, so its word starts at the grid's gap after the slot, where the steps' words do. It was 6px right of
+ * the rings and its word 12px right of the steps'.
+ */
+.turn-tail .egg-busy,
+.turn-tail .hatch-egg {
+  margin-inline: calc((var(--spacing-4) - var(--quail-pixel) * 14) / 2);
+}
+
 .hatch-egg canvas {
   position: absolute;
   display: block;

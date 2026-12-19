@@ -1985,6 +1985,28 @@ describe("the transcript's tail", () => {
     expect(declaredAtTop('.hatch-hold', 'margin-block-start')).toBe('var(--quail-tail-gap)');
     expect(declaredAtTop('[data-astryx-theme]', '--quail-tail-gap', ASTRYX)).toBe('var(--spacing-6)');
   });
+
+  it("stands the egg on a turn's timeline: centred on the rings' column, its word where the steps' words start", () => {
+    // The rows' grid: a mark slot as wide as a ring, the gap, then the words.
+    const slot = lengthPx(declaredAtTop('.mark-slot', 'width') ?? '');
+    const words = slot + lengthPx(declaredAtTop('.tool-row', 'gap') ?? '');
+    expect(words).toBe(lengthPx('var(--spacing-6)'));
+    // The busy egg is a .pixel-egg canvas; the hatch's is a box of its own, as wide.
+    for (const [egg, box, line] of [
+      ['.egg-busy', '.pixel-egg', '.busy-line'],
+      ['.hatch-egg', '.hatch-egg', '.done-line'],
+    ]) {
+      const vars = { 'quail-pixel': declaredAtTop(egg, '--quail-pixel') ?? '' };
+      const width = lengthPx(declaredAtTop(box, 'width') ?? '', vars);
+      // In a turn the egg's margins take its overhang off both sides, so it takes up the slot's width and no more.
+      const margin = lengthPx(declaredAtTop(`.turn-tail ${egg}`, 'margin-inline') ?? '', vars);
+      expect(margin, egg).toBeLessThan(0);
+      expect(width + 2 * margin, egg).toBe(slot);
+      // Its centre is the ring's, and its word follows at the rows' gap.
+      expect(margin + width / 2, egg).toBe(slot / 2);
+      expect(width + 2 * margin + lengthPx(declaredAtTop(line, 'gap') ?? ''), line).toBe(words);
+    }
+  });
 });
 
 describe("quail's turns and its answers", () => {
