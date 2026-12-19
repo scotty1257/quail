@@ -58,15 +58,30 @@ export function numberedSteps(text: string): PlanStep[] {
     .map((i) => ({ text: i.text, status: 'pending' }));
 }
 
+/** True when the new steps, trimmed, are the plan's steps in the same order. */
+function sameSteps(plan: PlanStep[], steps: string[]): boolean {
+  return plan.length === steps.length && plan.every((s, i) => s.text === steps[i]);
+}
+
+/**
+ * The line that tells the model its call changed nothing, so it moves on instead of sending it again: a start on the
+ * step already in progress, or the same steps with no start or done.
+ */
+function repeatNote(startedAgain: number | undefined, sameStepsOnly: boolean): string {
+  if (startedAgain) return `Step ${startedAgain} is already in progress.\n`;
+  return sameStepsOnly ? 'Plan unchanged.\n' : '';
+}
+
 /**
  * A plan the harness keeps outside the model's head. Small models lose the thread after a few
  * tool calls; quail re-shows the plan on every step and the model just ticks steps off. start=N also ticks every
- * earlier step, because models often skip the done calls when they move on.
+ * earlier step, because models often skip the done calls when they move on. The calls are idempotent: local models
+ * often resend the plan they already wrote, or start the step they are on, and neither should reset their progress.
  */
 export const planTool = defineTool({
   name: 'plan',
   description:
-    'Track a multi-step task. First call with steps (one short line each) to write the plan. Then call with start=N when you begin step N and done=N when it is finished. Use it for any task with 3+ steps.',
+    'Track a multi-step task. First call with steps (one short line each) to write the plan. Then call with start=N when you begin step N and done=N when it is finished. Use it when the task has several separate parts.',
   schema: z.object({
     steps: z.array(z.string()).optional().describe('The full list of steps (replaces the plan)'),
     start: z.number().optional().describe('Step number you are starting now'),
@@ -80,8 +95,9 @@ export const planTool = defineTool({
       : [a.done && `✓ ${a.done}`, a.start && `→ ${a.start}`].filter(Boolean).join(' '),
   async run({ steps, start, done }, ctx) {
     let plan = [...(ctx.plan ?? [])].map((s) => ({ ...s }));
-    if (steps?.length)
-      plan = steps.map((text) => ({ text: String(text).trim(), status: 'pending' as const })).filter((s) => s.text);
+    const newSteps = (steps ?? []).map((text) => String(text).trim()).filter(Boolean);
+    const unchanged = newSteps.length > 0 && sameSteps(plan, newSteps);
+    if (newSteps.length && !unchanged) plan = newSteps.map((text) => ({ text, status: 'pending' as const }));
     if (!plan.length)
       return { output: 'There is no plan yet. Call plan with steps first.', isError: true, summary: 'no plan' };
     const bad = [done, start].find((n) => n !== undefined && (n < 1 || n > plan.length));
@@ -91,6 +107,7 @@ export const planTool = defineTool({
         isError: true,
         summary: 'no such step',
       };
+    const alreadyStarted = !!start && !done && plan[start - 1].status === 'in_progress';
     if (done) plan[done - 1].status = 'done';
     if (start) {
       // Local models often start step N without ever calling done for the steps before it. Moving on means those are
@@ -109,8 +126,9 @@ export const planTool = defineTool({
     ctx.setPlan?.(plan);
     const p = planProgress(plan);
     const finished = p.done === p.total;
+    const note = repeatNote(alreadyStarted ? start : undefined, unchanged && !start && !done);
     return {
-      output: `${renderPlan(plan)}\n${finished ? 'All steps done — verify the result and summarize for the user.' : `Next: step ${p.current ?? plan.findIndex((s) => s.status !== 'done') + 1}.`}`,
+      output: `${note}${renderPlan(plan)}\n${finished ? 'All steps done — verify the result and summarize for the user.' : `Next: step ${p.current ?? plan.findIndex((s) => s.status !== 'done') + 1}.`}`,
       summary: `${p.done}/${p.total} done`,
       display: renderPlan(plan),
     };

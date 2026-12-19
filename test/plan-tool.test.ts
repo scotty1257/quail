@@ -61,3 +61,75 @@ describe('plan tool done', () => {
     expect(r.statuses).toEqual(['in_progress', 'pending', 'done']);
   });
 });
+
+/** A plan context that keeps what the tool sets, so a test can make several calls in a row. */
+function planSession() {
+  const ctx = {
+    cwd: '/',
+    config: DEFAULTS,
+    signal: new AbortController().signal,
+    plan: undefined as PlanStep[] | undefined,
+    setPlan: (p: PlanStep[]) => {
+      ctx.plan = p;
+    },
+  };
+  const call = async (args: { steps?: string[]; start?: number; done?: number }) =>
+    (await planTool.run(args, ctx)) as Result;
+  return { ctx, call };
+}
+
+describe('plan tool sent the same plan again', () => {
+  it('the same steps again leave the plan as it is', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'] });
+    await call({ start: 1 });
+    const r = await call({ steps: ['A', 'B'] });
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['in_progress', 'pending']);
+    expect(r.output.startsWith('Plan unchanged.')).toBe(true);
+    expect(r.isError).toBeFalsy();
+  });
+
+  it('compares the steps after trimming them', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'] });
+    await call({ done: 1 });
+    const r = await call({ steps: [' A ', 'B\n'] });
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['done', 'in_progress']);
+    expect(r.output.startsWith('Plan unchanged.')).toBe(true);
+  });
+
+  it('different steps still replace the plan', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'] });
+    await call({ start: 2 });
+    const r = await call({ steps: ['A', 'C'] });
+    expect(ctx.plan?.map((s) => s.text)).toEqual(['A', 'C']);
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['pending', 'pending']);
+    expect(r.output).not.toContain('Plan unchanged.');
+  });
+
+  it('the same steps with start still move to that step', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'] });
+    await call({ start: 1 });
+    await call({ steps: ['A', 'B'], start: 2 });
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['done', 'in_progress']);
+  });
+
+  it('start on the step already in progress says so', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'] });
+    await call({ start: 1 });
+    const r = await call({ start: 1 });
+    expect(r.isError).toBeFalsy();
+    expect(r.output.startsWith('Step 1 is already in progress.')).toBe(true);
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['in_progress', 'pending']);
+  });
+});
+
+describe('plan tool description', () => {
+  it('says when to use it without a step count', () => {
+    expect(planTool.description).not.toContain('3+ steps');
+    expect(planTool.description).toContain('Use it when the task has several separate parts.');
+  });
+});
