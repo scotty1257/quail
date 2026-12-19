@@ -106,10 +106,11 @@ export type BackendEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
   /**
-   * The server is still generating but sent nothing to show (a tool call's arguments streaming in). It exists for
-   * the turn watchdog, which would otherwise take a long, healthy call for a stalled request.
+   * The server is still generating but sent nothing to show (a tool call's arguments streaming in, as `args`). It
+   * exists for the turn watchdog, which would otherwise take a long, healthy call for a stalled request, and which
+   * reads `args` for a call that keeps writing the same thing.
    */
-  | { type: 'progress' }
+  | { type: 'progress'; args?: string }
   | {
       type: 'done';
       content: string;

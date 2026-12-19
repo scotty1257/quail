@@ -180,7 +180,7 @@ describe('a session on a hosted model', () => {
     });
     const s = await session('acme/wide');
     expect(s.numCtx).toBe(400000);
-    expect(s.contextBudget).toBe(400000 - DEFAULTS.watchdog.maxTokens);
+    expect(s.contextBudget).toBe(400000 - 8192);
   });
 
   it('learns the heavy model’s window at the start of a turn', async () => {
@@ -198,7 +198,7 @@ describe('a session on a hosted model', () => {
     for await (const _ of s.run('hello', { signal: new AbortController().signal, approve: async () => 'yes' })) {
     }
     expect(asked).toEqual(['https://api.acme.example/v1/models']);
-    expect(s.budgetFor('acme/heavy')).toBe(300000 - DEFAULTS.watchdog.maxTokens);
+    expect(s.budgetFor('acme/heavy')).toBe(300000 - 8192);
     expect(s.numCtx).toBe(131072);
   });
 });

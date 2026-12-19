@@ -467,15 +467,19 @@ export class OpenAIBackend implements Backend {
           yield { type: 'text', text: s.text };
         }
       }
+      let args = '';
       for (const tc of d.tool_calls ?? []) {
         const i = deltaSlot(tc, calls);
         calls[i] ??= { name: '', args: '' };
         if (tc.id) calls[i].id = tc.id;
         // Some servers repeat the whole name on every delta, so only append a name that isn't already the call's name.
         if (tc.function?.name && calls[i].name !== tc.function.name) calls[i].name += tc.function.name;
-        if (tc.function?.arguments) calls[i].args += tc.function.arguments;
+        if (tc.function?.arguments) {
+          calls[i].args += tc.function.arguments;
+          args += tc.function.arguments;
+        }
       }
-      if (d.tool_calls?.length) yield { type: 'progress' };
+      if (d.tool_calls?.length) yield { type: 'progress', args };
     };
 
     const reader = res.body!.getReader();

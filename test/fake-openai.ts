@@ -134,10 +134,15 @@ export class FakeOpenAI {
           send({ choices: [{ delta: { content: w } }] });
         }
         const calls = r.tool_calls ?? [];
+        let room = r.honorMaxTokens && body.max_tokens ? body.max_tokens * 4 : Number.POSITIVE_INFINITY;
+        let hitLimit = false;
         for (const [i, tc] of calls.entries()) {
           const cut = i === calls.length - 1 ? r.cutArguments : undefined;
-          const args = cut ?? JSON.stringify(tc.function.arguments);
-          const n = r.toolDelayMs ? 8 : 2;
+          const whole = cut ?? JSON.stringify(tc.function.arguments);
+          const args = whole.slice(0, room);
+          room -= args.length;
+          hitLimit ||= args.length < whole.length;
+          const n = r.argChunk ? Math.max(1, Math.ceil(args.length / r.argChunk)) : r.toolDelayMs ? 8 : 2;
           const size = Math.ceil(args.length / n);
           for (let k = 0; k < n; k++) {
             if (k && r.toolDelayMs) await new Promise((ok) => setTimeout(ok, r.toolDelayMs));
@@ -167,7 +172,9 @@ export class FakeOpenAI {
         const finish =
           r.sseEnd === 'no-finish' || r.sseEnd === 'done-no-newline'
             ? null
-            : (r.doneReason ?? (this.flavor === 'llama' && r.tool_calls ? 'tool_calls' : 'stop'));
+            : hitLimit
+              ? 'length'
+              : (r.doneReason ?? (this.flavor === 'llama' && r.tool_calls ? 'tool_calls' : 'stop'));
         const prompt = FakeOpenAI.render(body);
         let common = 0;
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])

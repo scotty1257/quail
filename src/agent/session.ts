@@ -3,7 +3,6 @@ import type { Message, Tool, ToolCall } from 'ollama';
 import { todayString } from '../clock';
 import {
   type Config,
-  DEFAULTS,
   type HookEvent,
   isProjectMode,
   keepAlive,
@@ -28,7 +27,15 @@ import {
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { hostedModel, isHosted, missingKey, remoteModel } from '../llm/providers';
 import { learnRemoteContext, wantsRemoteContext } from '../llm/remotecontext';
-import { clampLevel, levelOf, offeredLevels, startingLevel, thinkOf } from '../llm/thinklevels';
+import {
+  clampLevel,
+  LLAMA_THINK_BUDGET,
+  levelOf,
+  offeredLevels,
+  startingLevel,
+  type ThinkLevel,
+  thinkOf,
+} from '../llm/thinklevels';
 import { estimateTokens } from '../llm/tokens';
 import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
@@ -545,10 +552,14 @@ export class Session {
     clearTimeout(timer);
   }
 
-  /** Tokens of a num_ctx window kept free for the reply. */
+  /**
+   * Tokens of a num_ctx window kept free for the reply: the decode cap, but at most REPLY_ROOM and a quarter of the
+   * window. The cap is set high so a long file fits in one reply when there is room; reserving all of it would move
+   * compaction of a 131072 window from about 96k tokens to 77k for the rare reply that long.
+   */
   private replyRoom(ctx: number): number {
-    // A decode cap of 0 means no cap; the reply still needs room, as much as the default cap allows.
-    return Math.min(this.config.watchdog.maxTokens || DEFAULTS.watchdog.maxTokens, Math.floor(ctx * 0.25));
+    // A decode cap of 0 means no cap; the reply still needs room.
+    return Math.min(this.config.watchdog.maxTokens || REPLY_ROOM, REPLY_ROOM, Math.floor(ctx * 0.25));
   }
 
   /**
@@ -1258,7 +1269,7 @@ export class Session {
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
     const limits = this.config.watchdog;
-    const cap = decodeCap(limits, this.model);
+    const cap = decodeCap(limits, this.model, levelOf(stepThink));
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
@@ -1322,7 +1333,7 @@ export class Session {
             });
           hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
-        } else if (ev.type === 'progress') watch.progress('');
+        } else if (ev.type === 'progress') watch.progress('', ev.args);
         else {
           if (ev.type === 'text') state.partial += ev.text;
           watch.progress(ev.text);
@@ -1997,13 +2008,19 @@ export class Session {
   }
 }
 
+/** The most of a window kept free for the reply (see replyRoom): the decode cap's default before it rose to 32768. */
+const REPLY_ROOM = 8192;
+
 /**
- * The decode cap for a turn step to `model`, 0 for none. watchdog.maxTokens guards the local model, where a runaway
- * think costs minutes of the Mac's decode time. A hosted model reasons long on purpose and fast: the cap only cut
- * its thinking short, so it goes without one and the provider's own output limit applies.
+ * The decode cap for a turn step to `model` thinking at `think` (the level sent for that step), 0 for none.
+ * watchdog.maxTokens guards the local model, where a runaway costs minutes of the Mac's decode time; at low and
+ * medium llama-server also spends up to its reasoning budget before the reply, so the cap grows by that much and the
+ * reply keeps its full room. A hosted model reasons long on purpose and fast: the cap only cut its thinking short, so
+ * it goes without one and the provider's own output limit applies.
  */
-export function decodeCap(limits: Config['watchdog'], model: string): number {
-  return isHosted(model) ? 0 : limits.maxTokens;
+export function decodeCap(limits: Config['watchdog'], model: string, think: ThinkLevel = 'off'): number {
+  if (isHosted(model) || limits.maxTokens <= 0) return 0;
+  return think === 'low' || think === 'medium' ? limits.maxTokens + LLAMA_THINK_BUDGET[think] : limits.maxTokens;
 }
 
 /** The history with old pictures pruned (pruneImages), or the same messages when none had to go. */

@@ -291,7 +291,7 @@ export const DEFAULTS: Config = {
   // work thinks like code: it edits files with exact old_string copies, where a step of reasoning pays.
   think: { ask: false, chat: false, code: true, work: true },
   thinking: { policy: 'router', models: {} },
-  watchdog: { requestSec: 300, maxTokens: 8192 },
+  watchdog: { requestSec: 300, maxTokens: 32768 },
   context: { default: 131072 },
   keepAlive: { default: '30m' },
   // work sits between code (exact edits) and chat (prose): low enough to copy old_string exactly.
@@ -612,7 +612,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)
-# maxTokens = 8192         # decode cap per request to a local model (0 = off); hosted models have none
+# maxTokens = 32768        # decode cap per request to a local model (0 = off), room for a long file in one reply;
+#                          # the loop detector, not this cap, is what stops a reply that repeats itself. Hosted
+#                          # models have none
 
 [context]                      # num_ctx per model
 # default = 131072

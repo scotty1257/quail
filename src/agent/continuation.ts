@@ -97,7 +97,8 @@ async function jsonReply(
       signal: watch.signal,
     })) {
       if (ev.type !== 'done') {
-        watch.progress(ev.type === 'progress' ? '' : ev.text);
+        if (ev.type === 'progress') watch.progress('', ev.args);
+        else watch.progress(ev.text);
         continue;
       }
       raw = ev.stats.metrics.doneReason === 'length' ? undefined : ev.message.content;

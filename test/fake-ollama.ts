@@ -13,6 +13,13 @@ export type Reply = {
   delayMs?: number;
   /** FakeOpenAI: stream each tool call's arguments in 8 pieces, this far apart (a long call being generated). */
   toolDelayMs?: number;
+  /** FakeOpenAI: stream each tool call's arguments in pieces this many characters long (a token is about 4). */
+  argChunk?: number;
+  /**
+   * FakeOpenAI: honour the request's max_tokens, counting 4 characters a token as the prompt count does: tool-call
+   * arguments past it are cut off and the reply ends for length.
+   */
+  honorMaxTokens?: boolean;
   /**
    * FakeOpenAI: stream the last tool call's arguments as this raw text instead of its JSON (a call whose arguments a
    * reply cut off at its token limit never finished).

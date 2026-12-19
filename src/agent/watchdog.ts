@@ -6,7 +6,8 @@ export type Trip = NonNullable<TelemetryRecord['watchdog']>;
 
 /**
  * One model request's watchdog. Its stall timer restarts with every streamed chunk, so a long but healthy generation
- * is never cut off while a server that stops answering is; the streamed text is also checked for a runaway loop.
+ * is never cut off while a server that stops answering is; the streamed text and tool-call arguments are also checked
+ * for a runaway loop.
  * Pass `signal` (the caller's signal combined with the watchdog's) to the request, and call `stop` when it ends.
  */
 export class Watchdog {
@@ -17,6 +18,8 @@ export class Watchdog {
   private timer?: ReturnType<typeof setTimeout>;
   private streamed = '';
   private checkedAt = 0;
+  private args = '';
+  private argsCheckedAt = 0;
 
   /** `stallSec` ≤ 0 turns the stall timer off. */
   constructor(
@@ -29,14 +32,22 @@ export class Watchdog {
 
   /**
    * A chunk of the reply arrived: restart the stall timer, and cancel a reply that keeps repeating itself. `text` is
-   * '' for a chunk with nothing to show (a tool call's arguments streaming in), which still counts as progress.
+   * the text or thinking that arrived, '' for a chunk with nothing to show, which still counts as progress. `args` is
+   * tool-call argument text: it gets the stricter test of repeatsExactly, because a file the model writes may
+   * legitimately say the same thing many times where prose would not.
    */
-  progress(text: string) {
+  progress(text: string, args = '') {
     this.arm();
     this.streamed += text;
-    if (this.streamed.length - this.checkedAt <= 400) return;
-    this.checkedAt = this.streamed.length;
-    if (isLooping(this.streamed)) this.trip('loop');
+    this.args += args;
+    if (this.streamed.length - this.checkedAt > 400) {
+      this.checkedAt = this.streamed.length;
+      if (isLooping(this.streamed)) this.trip('loop');
+    }
+    if (this.args.length - this.argsCheckedAt > 400) {
+      this.argsCheckedAt = this.args.length;
+      if (repeatsExactly(this.args)) this.trip('loop');
+    }
   }
 
   /** The request ended (answered, failed or cancelled). */
@@ -54,4 +65,28 @@ export class Watchdog {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.trip('timeout'), this.stallSec * 1000);
   }
+}
+
+/**
+ * Whether the last `run` characters of `text` are one block of at most a quarter of that length, repeated exactly:
+ * a tool call writing the same thing over and over. isLooping is too eager for file content: streamed as write_file
+ * arguments, it tripped on 3 of about 1,300 text files in quail's own tree (pixel art whose blank rows repeat, JSON
+ * records sharing long fields). This test tripped on none of those nor of 21,595 files under node_modules, even at
+ * 2,000 characters; only degenerate data (a long all-zero table, identical records) repeats that exactly. At 8,000
+ * characters, about 2,000 tokens, a runaway call is cut long before the 32,768-token decode cap.
+ */
+export function repeatsExactly(text: string, run = 8000): boolean {
+  if (text.length < run) return false;
+  return smallestPeriod(text.slice(-run)) * 4 <= run;
+}
+
+/** The length of the shortest block that `s` repeats (all of `s` when nothing repeats), by the KMP prefix function. */
+function smallestPeriod(s: string): number {
+  const prefix = new Int32Array(s.length);
+  for (let i = 1, k = 0; i < s.length; i++) {
+    while (k && s.charCodeAt(i) !== s.charCodeAt(k)) k = prefix[k - 1];
+    if (s.charCodeAt(i) === s.charCodeAt(k)) k++;
+    prefix[i] = k;
+  }
+  return s.length - prefix[s.length - 1];
 }

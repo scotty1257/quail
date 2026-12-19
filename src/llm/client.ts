@@ -34,8 +34,11 @@ export interface Stats {
 export type StreamEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
-  /** Generation goes on with nothing to show (tool-call arguments streaming): keeps the watchdog from tripping. */
-  | { type: 'progress' }
+  /**
+   * Generation goes on with nothing to show (tool-call arguments streaming, as `args`): keeps the watchdog from
+   * tripping on a stall, and lets it see a call that repeats itself.
+   */
+  | { type: 'progress'; args?: string }
   | { type: 'done'; message: Message; stats: Stats };
 
 export interface ChatOptions {
