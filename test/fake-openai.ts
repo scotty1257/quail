@@ -133,8 +133,10 @@ export class FakeOpenAI {
           if (res.destroyed) return;
           send({ choices: [{ delta: { content: w } }] });
         }
-        for (const [i, tc] of (r.tool_calls ?? []).entries()) {
-          const args = JSON.stringify(tc.function.arguments);
+        const calls = r.tool_calls ?? [];
+        for (const [i, tc] of calls.entries()) {
+          const cut = i === calls.length - 1 ? r.cutArguments : undefined;
+          const args = cut ?? JSON.stringify(tc.function.arguments);
           const n = r.toolDelayMs ? 8 : 2;
           const size = Math.ceil(args.length / n);
           for (let k = 0; k < n; k++) {

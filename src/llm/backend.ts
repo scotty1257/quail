@@ -110,7 +110,18 @@ export type BackendEvent =
    * the turn watchdog, which would otherwise take a long, healthy call for a stalled request.
    */
   | { type: 'progress' }
-  | { type: 'done'; content: string; thinking: string; toolCalls: ToolCall[]; metrics: RequestMetrics };
+  | {
+      type: 'done';
+      content: string;
+      thinking: string;
+      toolCalls: ToolCall[];
+      metrics: RequestMetrics;
+      /**
+       * The raw argument text of the last tool call, set only when the reply ended for length: the call's arguments
+       * never finished, and a cut-off write_file can be salvaged from them (src/agent/salvage.ts).
+       */
+      cutOffArguments?: string;
+    };
 
 export type BackendErrorKind =
   | 'unavailable' // can't connect

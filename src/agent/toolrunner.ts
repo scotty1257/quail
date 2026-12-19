@@ -25,6 +25,7 @@ import type { FileHistory } from './filehistory';
 import { isUiPath } from './finishnudges';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
+import { type Salvaged, salvageNote, salvageNotice } from './salvage';
 import { projectPath, stuckNote } from './stuck';
 import {
   admitCall,
@@ -134,7 +135,8 @@ export class ToolRunner {
       },
       state.outcomes,
     );
-    const text = `This call was cut off: your reply reached its ${limit}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with edit_file.`;
+    const rest = name === 'write_file' ? 'write_file and append: true' : 'edit_file';
+    const text = `This call was cut off: your reply reached its ${limit}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with ${rest}.`;
     state.stepFailed = true;
     answer.outcome({ ok: false });
     answer.answer(text);
@@ -148,9 +150,16 @@ export class ToolRunner {
   /**
    * One tool call, from the model's request to the result in history: admission (exists, parses, allowed, not a
    * repeat), exit_plan, plan mode, permissions, the PreToolUse hook, the user's approval, the run itself, checks
-   * after an edit, the PostToolUse hook and the output cap.
+   * after an edit, the PostToolUse hook and the output cap. `salvaged` marks a write_file salvaged from a reply cut
+   * off at its token limit: it runs exactly as the model's own call would, and its result says where to pick up.
    */
-  async *run(call: ToolCall, state: TurnState, opts: CallOptions): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+  async *run(
+    call: ToolCall,
+    state: TurnState,
+    opts: CallOptions,
+    salvaged?: Salvaged,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    if (salvaged) yield { type: 'notice', text: salvageNotice(salvaged) };
     const admitted = admitCall(call, state.byName, this.host.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
     const write = (content: string, images?: string[], shown?: ShownBeside) => {
@@ -372,6 +381,7 @@ export class ToolRunner {
     // A failed call has no places, sources or pictures to show, whatever it attached.
     if (result.isError && (result.map || result.sources || result.shownImages))
       result = { ...result, map: undefined, sources: undefined, shownImages: undefined };
+    if (salvaged) result = { ...result, output: `${result.output}\n\n${salvageNote(salvaged, !result.isError)}` };
     answer.answer(editedNote + result.output, result.images, {
       map: result.map,
       sources: result.sources,

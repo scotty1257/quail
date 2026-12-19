@@ -525,9 +525,10 @@ export class OpenAIBackend implements Backend {
       yield { type: 'text', text: tail.text };
     }
 
-    const toolCalls: ToolCall[] = calls
-      .filter((c) => c?.name)
-      .map((c) => ({ function: { name: c.name, arguments: callArguments(c.args) } }));
+    const named = calls.filter((c) => c?.name);
+    const toolCalls: ToolCall[] = named.map((c) => ({ function: { name: c.name, arguments: callArguments(c.args) } }));
+    // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.
+    const cutOff = finish === 'length' && named.length ? { cutOffArguments: named[named.length - 1].args } : {};
 
     const wallMs = Date.now() - started;
     const decodeTokens = timings?.predicted_n ?? usage.completion_tokens ?? 0;
@@ -551,6 +552,7 @@ export class OpenAIBackend implements Backend {
         content,
         thinking,
         toolCalls,
+        ...cutOff,
         metrics: {
           ...base,
           promptTokens: cached + evaluated,
@@ -574,6 +576,7 @@ export class OpenAIBackend implements Backend {
       content,
       thinking,
       toolCalls,
+      ...cutOff,
       metrics: {
         ...base,
         promptTokens,

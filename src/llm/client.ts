@@ -27,6 +27,8 @@ export interface Stats {
   metrics: RequestMetrics;
   /** Tool calls that had to be recovered from the reply text (the model didn't use the native field). */
   recoveredCalls: number;
+  /** The last tool call's raw, unfinished arguments, when the reply ended for length (see BackendEvent 'done'). */
+  cutOffArguments?: string;
 }
 
 export type StreamEvent =
@@ -175,6 +177,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
           seconds: m.wallMs / 1000,
           metrics: m,
           recoveredCalls: recovered,
+          ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
         },
       };
     }

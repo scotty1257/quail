@@ -99,6 +99,7 @@ import {
 } from './request';
 import { restartableServer } from './restart';
 import { titleFrom, touchedPlan } from './revise';
+import { type Salvaged, salvageCutOff } from './salvage';
 import { withSpokenContext } from './spoken';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -1154,7 +1155,7 @@ export class Session {
 
         const callable = this.callable();
         const ranTask = callsRunAgent(calls, callable);
-        if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt)) === 'stop') return;
+        if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt, answered.salvaged)) === 'stop') return;
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
@@ -1224,7 +1225,10 @@ export class Session {
     state: TurnState,
     step: number,
     opts: TurnOptions,
-  ): AsyncGenerator<AgentEvent, { reply?: Message; cutOffAt?: number; hitLimit?: boolean } | 'retry' | 'stop'> {
+  ): AsyncGenerator<
+    AgentEvent,
+    { reply?: Message; cutOffAt?: number; salvaged?: Salvaged; hitLimit?: boolean } | 'retry' | 'stop'
+  > {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
     const stepThink = state.noThinkOnce
@@ -1250,6 +1254,7 @@ export class Session {
     const started = Date.now();
     let reply: Message | undefined;
     let cutOffAt: number | undefined;
+    let salvaged: Salvaged | undefined;
     let hitLimit = false;
     let failed: StepFailure | undefined;
     try {
@@ -1299,6 +1304,13 @@ export class Session {
           const hitCap = ev.stats.metrics.doneReason === 'length' && cap > 0;
           // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
           cutOffAt = hitCap && m.tool_calls?.length && !ev.stats.recoveredCalls ? cap : undefined;
+          // A cut-off write_file keeps its complete lines: its arguments become the salvaged ones before it is stored.
+          if (cutOffAt !== undefined)
+            salvaged = salvageCutOff(m.tool_calls ?? [], ev.stats.cutOffArguments, {
+              cwd: this.cwd,
+              byName: state.byName,
+              limit: cap,
+            });
           hitLimit = ev.stats.metrics.doneReason === 'length';
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');
@@ -1359,7 +1371,7 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetried = false;
-    return { reply, cutOffAt, hitLimit };
+    return { reply, cutOffAt, salvaged, hitLimit };
   }
 
   /**
@@ -1754,18 +1766,24 @@ export class Session {
 
   /**
    * Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. `cutOffAt` is the token
-   * limit when the reply ran out of tokens, in which case its last call is the one that was cut off.
+   * limit when the reply ran out of tokens, in which case its last call is the one that was cut off; `salvaged` says
+   * that call is a write_file whose complete lines run as a normal call (see salvage.ts).
    */
   private async *runToolCalls(
     calls: ToolCall[],
     state: TurnState,
     opts: TurnOptions,
     cutOffAt?: number,
+    salvaged?: Salvaged,
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     state.stepFailed = false;
-    const runnable = cutOffAt === undefined ? calls : calls.slice(0, -1);
-    for (const call of runnable) if ((yield* this.runner.run(call, state, opts)) === 'stop') return 'stop';
-    if (cutOffAt !== undefined) yield* this.runner.cutOff(calls[calls.length - 1], cutOffAt, state);
+    const cut = cutOffAt !== undefined && !salvaged;
+    const runnable = cut ? calls.slice(0, -1) : calls;
+    for (const call of runnable) {
+      const salvage = call === calls[calls.length - 1] ? salvaged : undefined;
+      if ((yield* this.runner.run(call, state, opts, salvage)) === 'stop') return 'stop';
+    }
+    if (cut) yield* this.runner.cutOff(calls[calls.length - 1], cutOffAt, state);
     yield* this.handOver(state, opts.signal);
   }
 

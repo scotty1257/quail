@@ -390,7 +390,8 @@ describe('a reply cut off at the token limit', () => {
     const evs = await collect(s.run('make big.txt', { signal: sig(), approve: yes }));
     expect(existsSync(join(s.cwd, 'big.txt'))).toBe(false);
     expect(fake.requests[1].messages.at(-1)!.content).toContain('cut off');
-    expect(fake.requests[1].messages.at(-1)!.content).toContain('edit_file');
+    // Ollama hands over parsed calls, so nothing is salvaged: the model is told to write the file in parts.
+    expect(fake.requests[1].messages.at(-1)!.content).toContain('write_file and append: true');
     const notice = evs.find((e) => e.type === 'notice' && /token limit/.test(e.text));
     expect(notice).toMatchObject({ type: 'notice', text: expect.stringContaining('watchdog.maxTokens') });
   });
