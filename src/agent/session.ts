@@ -1691,11 +1691,11 @@ export class Session {
   }
 
   /**
-   * Count a failure towards escalation. Enough of them in a row mark the turn for the heavy model; handOver moves it
-   * once the step is done.
+   * Count a failure towards escalation. Enough of them in a row, or one with `now` (a loop quail stopped), mark the
+   * turn for the heavy model; handOver moves it once the step is done.
    */
-  private strike(state: TurnState, reason: string) {
-    if (state.strike(this.escalateAfter)) state.pendingEscalation = reason;
+  private strike(state: TurnState, reason: string, now = false) {
+    if (state.strike(this.escalateAfter, now)) state.pendingEscalation = reason;
   }
 
   /**
@@ -1826,7 +1826,7 @@ export class Session {
       sandboxesProjectCommands: () => s.sandboxesProjectCommands(),
       add: (message) => s.add(message),
       pruneImages: () => s.conversation.apply({ kind: 'rewrite', map: withoutOldImages }),
-      strike: (state, reason) => s.strike(state, reason),
+      strike: (state, reason, now) => s.strike(state, reason, now),
       markEdited: () => {
         s.turn.edited = true;
       },

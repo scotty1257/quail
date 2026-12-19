@@ -93,8 +93,8 @@ export interface ToolRunnerHost {
   add(message: StoredMessage): void;
   /** Drop old pictures once a few have collected (a rewrite, not a prefix break). */
   pruneImages(): void;
-  /** Count a failure towards escalation. */
-  strike(state: TurnState, reason: string): void;
+  /** Count a failure towards escalation; `now` asks for the heavy model at once (a stopped loop). */
+  strike(state: TurnState, reason: string, now?: boolean): void;
   /** This turn changed files: the automatic check runs at its end. */
   markEdited(): void;
   /** Run a subagent (the task tool) to completion and return its report. */
@@ -181,7 +181,7 @@ export class ToolRunner {
         yield { type: 'notice', text: refusal.shown.notice };
         answer.outcome({ ok: false, refused: refusal.refused });
       } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
-      if (refusal.strike) this.host.strike(state, refusal.strike);
+      if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
       else state.stepFailed = true;
       return;
     }
@@ -381,7 +381,9 @@ export class ToolRunner {
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (traits.touchesPlan && !result.isError) yield { type: 'plan', steps: this.host.plan };
     if (opts.signal.aborted || stopAfter) return 'stop';
-    if (result.isError)
+    // Edits that keep failing the same tests are a loop the nudge alone may not break: the heavy model takes over now.
+    if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
+    else if (result.isError)
       this.host.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
   }
 

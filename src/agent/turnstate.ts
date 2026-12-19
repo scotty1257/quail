@@ -66,11 +66,14 @@ export class TurnState {
   /** @param byName every tool callable by name this turn. */
   constructor(readonly byName: Map<string, ToolDef>) {}
 
-  /** Count a failure in this step. True when it is the strike that should escalate (`escalateAfter` 0 = never). */
-  strike(escalateAfter: number): boolean {
+  /**
+   * Count a failure in this step. True when it is the strike that should escalate: the one that reaches
+   * `escalateAfter`, or any with `now` (a loop quail stopped). `escalateAfter` 0 means never, `now` included.
+   */
+  strike(escalateAfter: number, now = false): boolean {
     this.stepFailed = true;
     this.strikes++;
-    return !this.escalated && !!escalateAfter && this.strikes >= escalateAfter;
+    return !this.escalated && !!escalateAfter && (now || this.strikes >= escalateAfter);
   }
 
   /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */

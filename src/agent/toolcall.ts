@@ -60,6 +60,11 @@ export interface Refusal {
   refused: Refused;
   /** Counts towards escalating to the heavy model, with this reason; without one the step still counts as failed. */
   strike?: string;
+  /**
+   * The strike asks for the heavy model now, not after escalateAfter of them: a model stopped for looping won't get
+   * out on its own, and every strike it waits for is another step spent in the loop. escalateAfter 0 still means never.
+   */
+  escalate?: true;
 }
 
 /**
@@ -214,21 +219,37 @@ export function admitCall(
         shown: { notice: `Stopped a repeated ${name} call` },
         refused: 'repeated',
         strike: 'kept repeating the same call',
+        escalate: true,
       },
     };
   if (repeats.sameOutput(name)) {
+    const error = repeats.firstError(name);
+    const canRead = byName.has('read_file') && (!allowedTools || allowedTools.has('read_file'));
     repeats.excuse(name);
     return {
       name,
       refusal: {
-        history: `Your last ${RepeatedCalls.SAME_OUTPUT} ${name} calls all returned the same output, so another variation won't show anything new. Use the output you have: change the code, try a different approach, or tell the user what is blocking you.`,
+        history: [
+          `Your last ${RepeatedCalls.SAME_OUTPUT} ${name} calls all returned the same output, so another variation won't show anything new. Use the output you have: change the code, try a different approach, or tell the user what is blocking you.`,
+          ...(error ? [readTheError(error, canRead)] : []),
+        ].join(' '),
         shown: { notice: `Stopped a ${name} call that kept giving the same output` },
         refused: 'repeated',
         strike: 'kept getting the same output',
+        escalate: true,
       },
     };
   }
   return { name, tool, args, label, ...calledAs, ...(repairs.length ? { repairs } : {}) };
+}
+
+/**
+ * The same-output stop's pointer at the error the model kept getting back: it varied the command instead of reading
+ * the code the error names. read_file is named only when this agent has it (a shell-only agent reads with the shell).
+ */
+function readTheError(error: string, hasReadFile: boolean): string {
+  const line = error.replace(/\.+$/, '');
+  return `The output's first error is: ${line}. Read the code it points at${hasReadFile ? ' with read_file' : ''}.`;
 }
 
 /**

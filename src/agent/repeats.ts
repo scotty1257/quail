@@ -36,12 +36,23 @@ export class RepeatedCalls {
    */
   static readonly SAME_OUTPUT_MIN_CHARS = 80;
 
-  /** Per tool: the output of its latest run (whitespace-normalised) and how many runs in a row returned it. */
-  private outputs = new Map<string, { text: string; runs: number }>();
+  /**
+   * Per tool: the output of its latest run (whitespace-normalised), how many runs in a row returned it, and its first
+   * line that looks like an error.
+   */
+  private outputs = new Map<string, { text: string; runs: number; error?: string }>();
 
   /** Should the next call of this tool be stopped because its last runs, whatever they asked, all said the same. */
   sameOutput(name: string): boolean {
     return (this.outputs.get(name)?.runs ?? 0) >= RepeatedCalls.SAME_OUTPUT;
+  }
+
+  /**
+   * The first line of the streak's output that looks like an error, trimmed to 200 characters, for the same-output
+   * stop to name. A model rerunning a command with a different `| grep` each time never read the error it kept getting.
+   */
+  firstError(name: string): string | undefined {
+    return this.outputs.get(name)?.error;
   }
 
   /**
@@ -109,8 +120,16 @@ export class RepeatedCalls {
       return;
     }
     const last = this.outputs.get(name);
-    this.outputs.set(name, { text, runs: last?.text === text ? last.runs + 1 : 1 });
+    this.outputs.set(name, { text, runs: last?.text === text ? last.runs + 1 : 1, error: firstErrorLine(output) });
   }
+}
+
+/** What a line that reports a failure looks like, in the test runners' and interpreters' output quail sees. */
+const ERROR_LINE = /error|Error|FAIL|✕|●|Traceback|assert/;
+
+function firstErrorLine(output: string): string | undefined {
+  const line = output.split('\n').find((l) => ERROR_LINE.test(l));
+  return line?.trim().slice(0, 200);
 }
 
 const key = (name: string, args: unknown) => `${name}:${JSON.stringify(args)}`;

@@ -579,7 +579,16 @@ describe('screen in a session', () => {
       grounding: 'off',
       checkpoints: false,
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
-      models: { ...DEFAULTS.models, code: 'small', chat: 'small', ask: 'small', fast: 'small', agent: 'small' },
+      // No heavy model: a stopped repeat hands the turn over at once, and these tests are about the screen tool.
+      models: {
+        ...DEFAULTS.models,
+        code: 'small',
+        chat: 'small',
+        ask: 'small',
+        fast: 'small',
+        agent: 'small',
+        heavy: '',
+      },
     };
     return createSession({ config, mode, cwd: temp('quail-screentool-proj-'), model: 'small' });
   }
