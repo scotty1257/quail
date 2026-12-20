@@ -266,3 +266,61 @@ describe('saveMcpServer and removeMcpServerFromFile', () => {
     expect(existsSync(path)).toBe(false);
   });
 });
+
+describe('review follow-ups', () => {
+  it('keeps a note at the end of the file after set and remove', () => {
+    const text = '[mcp.servers.fs]\ncommand = "a"\n\n# notes for later\n';
+    expect(setMcpServer(text, 'fs', { command: 'b' })).toBe('[mcp.servers.fs]\ncommand = "b"\n\n# notes for later\n');
+    expect(removeMcpServer(text, 'fs')).toBe('# notes for later\n');
+  });
+
+  it('edits a CRLF file and keeps its line endings', () => {
+    const text = 'host = "x"\r\n\r\n[mcp.servers.fs] # c\r\ncommand = "a"\r\n\r\n[ui]\r\nmouse = true\r\n';
+    const set = setMcpServer(text, 'fs', { command: 'b' });
+    expect(set).toBe('host = "x"\r\n\r\n[mcp.servers.fs]\r\ncommand = "b"\r\n\r\n[ui]\r\nmouse = true\r\n');
+    const added = setMcpServer(text, 'new', { command: 'n' });
+    expect(added.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(plain(servers(added))).toEqual({ fs: { command: 'a' }, new: { command: 'n' } });
+    expect(removeMcpServer(text, 'fs')).toBe('host = "x"\r\n\r\n[ui]\r\nmouse = true\r\n');
+  });
+
+  it('refuses object-prototype names', () => {
+    for (const name of ['__proto__', 'constructor', 'prototype']) {
+      expect(mcpServerProblem(name, { command: 'x' })).toMatch(/\.$/);
+      expect(() => setMcpServer('', name, { command: 'x' })).toThrow();
+    }
+  });
+
+  it('stops at an [[array]] table after the block', () => {
+    const text = '[mcp.servers.fs]\ncommand = "a"\n\n[[hooks]]\nrun = "x"\n';
+    expect(setMcpServer(text, 'fs', { command: 'b' })).toBe(
+      '[mcp.servers.fs]\ncommand = "b"\n\n[[hooks]]\nrun = "x"\n',
+    );
+    expect(removeMcpServer(text, 'fs')).toBe('[[hooks]]\nrun = "x"\n');
+  });
+
+  it('leaves a server whose name has this one as a prefix alone', () => {
+    const text =
+      '[mcp.servers.fs]\ncommand = "a"\n\n[mcp.servers.fs2]\ncommand = "two"\n[mcp.servers.fs2.env]\nA = "1"\n';
+    expect(plain(servers(setMcpServer(text, 'fs', { command: 'b' })))).toEqual({
+      fs: { command: 'b' },
+      fs2: { command: 'two', env: { A: '1' } },
+    });
+    expect(plain(servers(removeMcpServer(text, 'fs')))).toEqual({ fs2: { command: 'two', env: { A: '1' } } });
+  });
+
+  it('leaves a quoted header for another server untouched', () => {
+    const text = '[mcp.servers."x"]\ncommand = "q"\n\n[mcp.servers.fs]\ncommand = "a"\n';
+    const out = setMcpServer(text, 'fs', { command: 'b' });
+    expect(out).toBe('[mcp.servers."x"]\ncommand = "q"\n\n[mcp.servers.fs]\ncommand = "b"\n');
+    expect(removeMcpServer(text, 'fs')).toBe('[mcp.servers."x"]\ncommand = "q"\n');
+  });
+
+  it('skips a commented header before the real one', () => {
+    const text = '# [mcp.servers.fs]\n# command = "old"\n\n[mcp.servers.fs]\ncommand = "a"\n';
+    expect(setMcpServer(text, 'fs', { command: 'b' })).toBe(
+      '# [mcp.servers.fs]\n# command = "old"\n\n[mcp.servers.fs]\ncommand = "b"\n',
+    );
+    expect(removeMcpServer(text, 'fs')).toBe('# [mcp.servers.fs]\n# command = "old"\n');
+  });
+});
