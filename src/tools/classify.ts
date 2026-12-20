@@ -1320,8 +1320,9 @@ export function commandReadTaint(
     // A log the line's own first command writes with `>` is that command's output (outputLog). A leading `cd` makes
     // the line's writer and reader depend on the folder, so only a line without one may count it.
     const log = start ? undefined : outputLog(line);
-    if (!log) return wordsReadTaint(line, here, cwd, { scratch, owns });
-    return wordsReadTaint(line, here, cwd, {
+    const words = parseShellLine(withoutProgramBody(rest));
+    if (!log) return wordsReadTaint(words, here, cwd, { scratch, owns });
+    return wordsReadTaint(words, here, cwd, {
       scratch,
       owns,
       script: { word: log, mine: (real) => ownsScript(real, log, here) },
@@ -1330,7 +1331,7 @@ export function commandReadTaint(
   // The first line and the body run before or while the file is written (an unquoted body's `$(cat PATH)` sees the
   // old file), and even a quoted body is the script that runs next (`sh /tmp/x.sh` after `cat /etc/hosts` in it), so
   // their words get the full check and only the lines after the terminator may count the script as the line's own.
-  const writing = parseShellLine(`${script.head}\n${script.body}`);
+  const writing = parseShellLine(`${script.head}\n${bodyIsProgramText(script) ? script.delimiter : script.body}`);
   const mine = (real: string) => ownsScript(real, script.path, cwd);
   return (
     wordsReadTaint(writing, here, cwd, { scratch, owns }) ??
@@ -1432,6 +1433,10 @@ interface HeredocScript {
   body: string;
   /** The lines after the terminator. */
   after: string;
+  /** The terminator line, which is the delimiter byte for byte. */
+  delimiter: string;
+  /** The delimiter was quoted, so the shell doesn't expand the body as it writes it. */
+  quoted: boolean;
 }
 
 /**
@@ -1448,6 +1453,7 @@ function heredocScript(cmd: string): HeredocScript | undefined {
   if (!m) return;
   const path = m[1] ?? m[8];
   const delimiter = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
+  const quoted = (m[2] ?? m[3] ?? m[5] ?? m[6]) !== undefined;
   const lines = cmd.slice(m[0].length).split('\n');
   const end = lines.indexOf(delimiter);
   if (end < 0) return;
@@ -1455,7 +1461,49 @@ function heredocScript(cmd: string): HeredocScript | undefined {
   if (CONTROL.test(m[0]) || CONTROL.test(after) || FOLDER_VARIABLE.test(cmd)) return;
   // A later `cd` (bare, it goes home) would make the same PATH word name another file.
   if (parseShellLine(after).commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? '')))) return;
-  return { path, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after };
+  return { path, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after, delimiter, quoted };
+}
+
+/**
+ * The programs that run a file of each kind. A quoted here-doc body written to such a file is that program's text,
+ * not shell, so the shell-word reading of it (a JavaScript template literal's backticks are a command substitution
+ * to it) finds paths that aren't there. Only these pairs: a file a shell may run keeps its body read as shell.
+ */
+const PROGRAM_FILES: { file: RegExp; runners: RegExp }[] = [
+  { file: /\.(?:[cm]?[jt]s|[jt]sx)$/i, runners: /^(?:node|nodejs|deno|bun|tsx)$/ },
+  { file: /\.py$/i, runners: /^python[\d.]*$/ },
+];
+
+/**
+ * Whether the body of a here-doc script is program text that no shell reads: the delimiter is quoted (nothing expands
+ * as it is written), the file is a kind PROGRAM_FILES knows, and the lines after the body run it, every time it is
+ * named, with that kind's runner. Anything else fails closed to reading the body as shell: the file is never run on
+ * the line (a later command could `sh` it), it is run directly (a shebang picks the shell), a shell runs it, or the
+ * rest of the line has a substitution, a group or control flow that could hide the real program.
+ */
+function bodyIsProgramText(script: HeredocScript): boolean {
+  if (!script.quoted) return false;
+  const kind = PROGRAM_FILES.find((k) => k.file.test(script.path));
+  if (!kind || !script.after.includes(script.path)) return false;
+  const line = parseShellLine(script.after);
+  if (line.opaqueOther) return false;
+  if (line.redirects.some((r) => r.target.includes(script.path))) return false;
+  const naming = line.commands.filter((c) => c.argv.some((w) => w.includes(script.path)));
+  return (
+    naming.length > 0 &&
+    naming.every((c) => kind.runners.test(programName(c.argv[0] ?? '')) && !c.argv[0].includes(script.path))
+  );
+}
+
+/**
+ * \`text\` with the body of a here-doc that is program text (bodyIsProgramText) cut down to its terminator, so reading
+ * the line as shell words doesn't read the program's own quotes and backticks as shell. Other lines come back as
+ * written.
+ */
+function withoutProgramBody(text: string): string {
+  const script = heredocScript(text.trimStart());
+  if (!script || !bodyIsProgramText(script)) return text;
+  return `${script.head}\n${script.delimiter}\n${script.after}`;
 }
 
 /** Assignments that change where a path or a `cd` leads. */

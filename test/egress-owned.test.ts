@@ -110,6 +110,63 @@ describe('within one command line', () => {
     expect(taintOf([head(f), 'cat ./src/router.js', 'EOF', `sh ${f}`].join('\n'))).toBeUndefined();
   });
 
+  // The body of a quoted here-doc written to a program file that node or python runs is that program's text, not
+  // shell. A JavaScript template literal around Python source (backticks, quotes, `<`) read as a command
+  // substitution whose path quail "can't follow", and every network call asked from then on.
+  describe('a quoted body that is program text', () => {
+    const PYTHON_IN_JS = [
+      'writeFileSync(py, `#!/usr/bin/env python3',
+      'def send(kind, payload=b""):',
+      '    sys.stdout.buffer.write(struct.pack("<I", len(payload) + 1) + kind + payload)',
+      '    sys.stdout.buffer.flush()',
+      'send(b"R")',
+      'def on_int(signum, frame):',
+      '    print("GOT SIGINT", file=sys.stderr)',
+      '    raise KeyboardInterrupt',
+      'signal.signal(signal.SIGINT, on_int)',
+      '`);',
+    ].join('\n');
+    const write = (file: string, run: string, o: { head?: string; body?: string } = {}) =>
+      [o.head ?? `cat > ${file} <<'EOF'`, o.body ?? PYTHON_IN_JS, 'EOF', run].join('\n');
+
+    it('does not taint when node runs it', () => {
+      const file = `${out}/new.mjs`;
+      expect(taintOf(write(file, `node ${file}`))).toBeUndefined();
+      expect(taintOf(write(`${out}/debug.mjs`, `node ${out}/debug.mjs 2>&1 | head -5`))).toBeUndefined();
+    });
+
+    it('does not taint after a leading cd into the project', () => {
+      const file = `${out}/new.mjs`;
+      expect(taintOf(`cd ${project} && ${write(file, `node ${file}`)}`)).toBeUndefined();
+    });
+
+    it('does not taint a python file that python runs', () => {
+      const file = `${out}/probe.py`;
+      expect(taintOf(write(file, `python3 ${file}`, { body: PYTHON_IN_JS }))).toBeUndefined();
+    });
+
+    // Each way the body could still run as shell keeps the body's words checked, so its backticks taint as before.
+    it.each([
+      ['a shell runs the file', (f: string) => `sh ${f}`],
+      ['the file is run directly', (f: string) => f],
+      ['the file is never run on this line', () => 'true'],
+      ['a program that runs it is hidden behind a substitution', (f: string) => `$(echo node) ${f}`],
+    ])('still taints when %s', (_, run) => {
+      const file = `${out}/new.mjs`;
+      expect(taintOf(write(file, run(file)))).toBeDefined();
+    });
+
+    it('still taints an unquoted body, which the shell expands as it writes', () => {
+      const file = `${out}/new.mjs`;
+      expect(taintOf(write(file, `node ${file}`, { head: `cat > ${file} <<EOF` }))).toBeDefined();
+    });
+
+    it('still taints a script file that a shell program name does not match', () => {
+      const file = `${out}/new.sh`;
+      expect(taintOf(write(file, `node ${file}`))).toBeDefined();
+    });
+  });
+
   it('a body that never ends, a path that is not a plain word, or <<- makes nothing ours', () => {
     expect(taintOf(`cat > ${out}/debug.mjs <<'EOF'\nx\nnode ${out}/debug.mjs`)).toMatch(OUTSIDE);
     expect(taintOf(script(`node ${out}/debug.mjs`, `cat > ${out}/debug.mjs <<-'EOF'`))).toMatch(OUTSIDE);
