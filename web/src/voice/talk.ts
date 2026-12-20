@@ -51,7 +51,7 @@ export const PHASE_ANNOUNCEMENT: Record<TalkPhase, string> = {
   transcribing: 'Writing down what you said.',
   thinking: 'Quail is thinking.',
   speaking: 'Quail is speaking. Press Escape to stop.',
-  paused: 'Talk is paused until you answer the approval.',
+  paused: 'Talk is paused until you answer the card.',
 };
 
 /**

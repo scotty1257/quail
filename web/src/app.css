@@ -4686,6 +4686,15 @@ button.row-title:disabled {
 }
 
 /*
+ * A question is not held to the dock's height there: it has no preview to give way, so nothing in it can shrink, and
+ * under the cap its last buttons ran out past the card's bottom edge (four options were enough). The dock scrolls it
+ * instead, from the question down (showNewest). The tighter padding and gap above still apply.
+ */
+:root[data-keyboard-up] .approval-dock > .approval.question {
+  max-block-size: none;
+}
+
+/*
  * The newest card joins the composer's box when the box is the next thing under it. A queued message or an attached
  * image (the drawer, before the box) stands between them otherwise, and then each keeps its corners and the gap.
  * The dock's column parts its lines by a gap; joined, the stack takes it back under itself, so the card meets the box.

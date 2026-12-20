@@ -42,8 +42,11 @@ export interface WindowState {
   /** A card's Edit or note form is open, so Allow Once, which would run the command as asked, is off. */
   allowHeld?: boolean;
   /**
-   * The waiting decision is a question from ask_user, not a call to allow: Allow Once is off, since nothing meant for
-   * an approval may answer a question, and Decline skips it.
+   * A waiting decision is a question from ask_user, not a call to allow: Allow Once is off, since nothing meant for
+   * an approval may answer a question. That holds for any waiting question, not only the oldest decision, which is
+   * the one the menu answers: the page gives its keys to the newest card, and when that is a question it takes none,
+   * so Cmd/Ctrl+Enter reaches the menu, where it would allow an older approval the owner was not answering. Decline
+   * still answers the oldest decision, and skips it when it is a question.
    */
   questionWaiting?: boolean;
 }
@@ -187,6 +190,8 @@ export interface CommandView {
   pending?: PendingView;
   /** As WindowState.allowHeld, read when the command arrives, since the menu may not have heard of it yet. */
   allowHeld?: boolean;
+  /** As WindowState.questionWaiting, read when the command arrives, for the same reason. */
+  questionWaiting?: boolean;
 }
 
 /** What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open. */
@@ -200,14 +205,15 @@ export interface CommandAction {
 /**
  * The page's response to a menu command, or undefined when there is nothing to do (no open conversation, no waiting
  * approval, or an approval that doesn't offer "yes", so the menu can't grant what the buttons wouldn't). Allow Once
- * never answers a question, whatever its frame offers; Decline skips it, as the card's Skip does.
+ * never answers a question, whatever its frame offers, and answers nothing while any question waits
+ * (WindowState.questionWaiting); Decline skips a question, as the card's Skip does.
  */
 export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
   switch (c.kind) {
     case 'stop':
       return view.sessionId ? { request: ['turn.interrupt', { sessionId: view.sessionId }] } : undefined;
     case 'allowOnce':
-      return view.allowHeld || view.pending?.question !== undefined ? undefined : answerAction(view, 'yes');
+      return view.allowHeld || asksQuestion(view) ? undefined : answerAction(view, 'yes');
     case 'decline':
       return answerAction(view, 'no');
     case 'reveal':
@@ -260,6 +266,11 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   if (action.open) h.open(action.open).catch(failed);
 }
 
+/** Whether a question waits in the view: the page said so, or the decision the menu would answer is one itself. */
+function asksQuestion(view: CommandView): boolean {
+  return view.questionWaiting === true || view.pending?.question !== undefined;
+}
+
 /** The slash command each Export menu item runs. */
 const EXPORT_LINE = { markdown: '/export', html: '/export html' } as const;
 
@@ -286,7 +297,7 @@ interface ConversationLike {
  * What a window shows, from the open conversation: the state for the app and the oldest waiting approval for the menu
  * commands. The approval is the store's own object, so it is the same reference until approvals change, and every other
  * field is a primitive: a page that selects these re-renders on a real change, not on every streamed frame. The state
- * says a question waits only when that oldest decision, the one the menu would answer, is one.
+ * says a question waits when any waiting decision is one (WindowState.questionWaiting says why).
  */
 export function windowView(
   sessionId: string | undefined,
@@ -299,7 +310,7 @@ export function windowView(
       ...(conversation?.status.cwd ? { cwd: conversation.status.cwd } : {}),
       canStop: conversation?.status.busy === true,
       approvalWaiting: pending !== undefined,
-      ...(pending?.question !== undefined ? { questionWaiting: true } : {}),
+      ...(conversation?.pending.some((p) => p.question !== undefined) ? { questionWaiting: true } : {}),
     },
     pending,
   };

@@ -19,6 +19,8 @@ import { commandAction, type WindowState, windowView } from '../web/src/desktop'
 import type { StatusLine } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
 import { StatusBar } from '../web/src/views/StatusBar';
+import { PHASE_ANNOUNCEMENT } from '../web/src/voice/talk';
+import { CSS, cascaded, compareSpecificity, decls, type PathElement, rulesOf, specificity } from './css';
 
 /*
  * A question from ask_user in the web page and the desktop app: it rides the approval route, so the page draws it
@@ -252,6 +254,19 @@ describe('the desktop app’s menu commands', () => {
       request: ['decision.answer', { sessionId: 's1', decisionId: 'q1', answer: 'no' }],
     });
   });
+
+  it('never allow an older approval while a question waits with it: ⌘↩ under the question’s card reaches the menu', () => {
+    // The page gives its keys to the newest card. When that is a question it takes no key, so in the app Cmd+Enter
+    // falls through to the menu, whose Allow Once answers the oldest decision: an approval nobody was looking at.
+    const older = { decisionId: 'd1', choices: ['yes', 'no'] };
+    const both = { sessionId: 's1', pending: older, questionWaiting: true };
+    expect(commandAction({ kind: 'allowOnce' }, both)).toBeUndefined();
+    expect(commandAction({ kind: 'allowOnce' }, { ...both, questionWaiting: false })).toBeDefined();
+    // Decline still answers the oldest decision, as it always has.
+    expect(commandAction({ kind: 'decline' }, both)).toEqual({
+      request: ['decision.answer', { sessionId: 's1', decisionId: 'd1', answer: 'no' }],
+    });
+  });
 });
 
 describe('the window’s state', () => {
@@ -280,10 +295,14 @@ describe('the window’s state', () => {
     expect(windowView('s', conv([])).state).not.toHaveProperty('questionWaiting');
   });
 
-  it('goes by the oldest waiting decision, the one the menu answers', () => {
+  it('says so when any waiting decision is a question, whichever is the oldest, the one the menu answers', () => {
     const allow = { decisionId: 'd', choices: ['yes', 'no'] };
-    expect(windowView('s', conv([allow, asked])).state).not.toHaveProperty('questionWaiting');
-    expect(windowView('s', conv([asked, allow])).state.questionWaiting).toBe(true);
+    const newest = windowView('s', conv([allow, asked]));
+    expect(newest.state.questionWaiting).toBe(true);
+    expect(newest.pending).toBe(allow);
+    const oldest = windowView('s', conv([asked, allow]));
+    expect(oldest.state.questionWaiting).toBe(true);
+    expect(oldest.pending).toBe(asked);
   });
 
   it('reaches the main process only as a boolean', () => {
@@ -367,6 +386,10 @@ describe('what the page says while a question waits', () => {
     expect(questionWaits([])).toBe(false);
   });
 
+  it('has Talk name the card it waits on, as the composer does: Talk pauses for a question as for an approval', () => {
+    expect(PHASE_ANNOUNCEMENT.paused).toBe('Talk is paused until you answer the card.');
+  });
+
   it('points the composer at the card, which a question is too, and shows no key caps', () => {
     // The composer's waiting text names the card, never an approval, so it reads right for a question as it stands.
     const waiting = { busy: true, approvalWaiting: true };
@@ -374,5 +397,37 @@ describe('what the page says while a question waits', () => {
     expect(composerPlaceholder({ ...waiting, folded: true })).toBe('Answer the card.');
     expect(composerPlaceholder(waiting)).not.toMatch(/approv/i);
     expect(composerHints({ ...waiting, files: true, text: '' })).toEqual([]);
+  });
+});
+
+describe('a docked question in the stylesheet', () => {
+  const docked = (...card: string[]): PathElement[] => [{ classes: ['approval-dock'] }, { classes: card }];
+  const fold: PathElement = { classes: ['approval-fold'] };
+  /** What the top-level rules for `selector`, as written, set, merged in sheet order. */
+  const set = (selector: string) =>
+    Object.fromEntries(
+      rulesOf(CSS)
+        .filter((r) => r.at.length === 0 && r.selectors.includes(selector))
+        .flatMap((r) => decls(r.body)),
+    );
+
+  it('scrolls with its buttons, which an approval holds on the dock’s edge: taller than the dock, they would cover the question', () => {
+    expect(cascaded([...docked('approval'), fold], 'position')?.value).toBe('sticky');
+    const asked = cascaded([...docked('approval', 'question'), fold], 'position');
+    expect(asked?.value).toBe('static');
+    expect(asked?.bySpecificity).toBe(true);
+  });
+
+  it('is not held to the dock’s height with a phone’s keyboard up: it has no preview to give way, so its buttons would spill out', () => {
+    // An approval is capped there and its preview shrinks inside the cap. A question's parts all keep their height,
+    // so under the cap four options ran past the card's bottom edge; uncapped, the dock scrolls the card instead.
+    const cap = ':root[data-keyboard-up] .approval-dock > .approval';
+    const free = ':root[data-keyboard-up] .approval-dock > .approval.question';
+    expect(set(cap)['max-block-size']).toBe('calc(var(--viewport-height, 100dvh) / 2)');
+    expect(set(free)['max-block-size']).toBe('none');
+    // It wins over the cap by its selector, not by where it stands in the sheet.
+    expect(compareSpecificity(specificity(free), specificity(cap))).toBeGreaterThan(0);
+    // The keyboard's tighter padding and gap still apply: only the cap is lifted.
+    expect(Object.keys(set(free))).toEqual(['max-block-size']);
   });
 });

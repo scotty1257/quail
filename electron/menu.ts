@@ -89,9 +89,9 @@ function exportItems(focused: WindowState | undefined, send: (c: MenuCommand) =>
 }
 
 /**
- * Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. While the
- * waiting decision is a question, Allow Once is off, so neither the item nor its ⌘↩ can answer one, and Decline skips
- * it.
+ * Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. While a
+ * question waits, Allow Once is off, so neither the item nor its ⌘↩ can answer one, or allow an approval waiting
+ * behind it (WindowState.questionWaiting); Decline skips a question.
  */
 function conversationMenu(
   focused: WindowState | undefined,

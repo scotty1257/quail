@@ -68,7 +68,8 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
  * asks even in auto mode, and a row of buttons holding exactly the answers the engine offered, the rarer ones under
  * More. Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest
  * waiting card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the
- * focus). A card sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
+ * focus). Only a form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box. A card
+ * sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
  * how the decision was answered, never before. Answered in another tab or on the Mac, the buttons give way to the
  * answer at once.
  *
@@ -245,6 +246,10 @@ export function ApprovalCard({
                 <TextArea
                   label={form.label}
                   isLabelHidden
+                  // The owner pressed a button to type here, so the box takes the focus: this is their move, not the
+                  // card's, which takes none as it arrives. Without it the focus fell to the page when the pressed
+                  // button went, and a keyboard had to Tab back from the top.
+                  hasAutoFocus
                   value={text}
                   rows={open === 'edit' ? 2 : 1}
                   onChange={setText}

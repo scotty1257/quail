@@ -37,11 +37,14 @@ vi.stubGlobal('HTMLButtonElement', class {});
 vi.stubGlobal('HTMLInputElement', class {});
 let createRoot: typeof import('react-dom/client').createRoot;
 let ApprovalCard: typeof import('../web/src/views/ApprovalCard').ApprovalCard;
+let ApprovalDock: typeof import('../web/src/views/ApprovalCard').ApprovalDock;
+let allowHeld: typeof import('../web/src/approval').allowHeld;
 const mounted: { root: Root; nodes: FakeNode[] }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
-  ({ ApprovalCard } = await import('../web/src/views/ApprovalCard'));
+  ({ ApprovalCard, ApprovalDock } = await import('../web/src/views/ApprovalCard'));
+  ({ allowHeld } = await import('../web/src/approval'));
 });
 
 afterEach(async () => {
@@ -133,6 +136,53 @@ function pending() {
       settle = resolve;
     });
   return { send, arrive: () => act(async () => settle(true)), refuse: () => act(async () => settle(false)) };
+}
+
+/** An approval that waits beside a question: Allow once and No, with no More menu. */
+const approval = (over: Partial<Approval> = {}): Approval => ({
+  id: 't:1',
+  kind: 'approval',
+  turnId: 't',
+  decisionId: 'd1',
+  tool: 'run_command',
+  label: 'npm test',
+  risk: 'exec',
+  choices: ['yes', 'no'],
+  ...over,
+});
+
+/**
+ * The dock with `blocks` waiting in it, oldest first, and the focus on the page itself. Each answer is kept with the
+ * decision it was sent for.
+ */
+async function dock(blocks: Approval[]) {
+  const sent: [decisionId: string, answer: Answer][] = [];
+  const container = win.document.createElement('div');
+  win.document.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  mounted.push({ root, nodes: [container] });
+  const onAnswer = (decisionId: string, answer: Answer) => {
+    sent.push([decisionId, answer]);
+    return Promise.resolve(true);
+  };
+  await act(async () =>
+    root.render(
+      createElement(ApprovalDock, { approvals: blocks, onAnswer, onKeep: () => {}, session: 's', caughtUp: true }),
+    ),
+  );
+  return {
+    sent,
+    /** The keys the cards name on their buttons, in order. */
+    hints: () => container.querySelectorAll('.approval-key').map((h) => h.textContent),
+    /** Presses a key with the focus on the page itself, and says whether a card took it. */
+    key: async (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
+      const e = new FakeEvent('keydown', { key, ...mods });
+      await act(async () => {
+        win.document.body.dispatchEvent(e);
+      });
+      return e.defaultPrevented;
+    },
+  };
 }
 
 const ELSE = 'Something else';
@@ -233,6 +283,36 @@ describe('Something else', () => {
     expect(p.folding()).toBeNull();
   });
 
+  it('puts the focus in the text box, which the owner opened to type in', async () => {
+    const p = await page(question());
+    expect(p.focused()).toBe(p.composer);
+    await p.click(p.button(ELSE));
+    // Compared by identity: a mismatch would print both nodes, fibers and all.
+    expect(p.field()).not.toBeNull();
+    expect(p.focused() === p.field()).toBe(true);
+  });
+
+  it('holds the app’s Allow Once back while the box is open, and lets it go on Back or once it is answered', async () => {
+    const p = await page(question());
+    expect(allowHeld()).toBe(false);
+    await p.click(p.button(ELSE));
+    expect(allowHeld()).toBe(true);
+    // The key the page takes never reaches the app's menu.
+    expect((await p.key('Enter', { metaKey: true })).defaultPrevented).toBe(true);
+    await p.click(p.button('Back'));
+    expect(allowHeld()).toBe(false);
+    // Open again and sent: held until the engine's frame says how it was answered.
+    await p.click(p.button(ELSE));
+    const field = p.field();
+    const form = p.form();
+    if (!field || !form) throw new Error('no form');
+    await p.type(field, 'DuckDB');
+    await p.fire(form, 'submit');
+    expect(allowHeld()).toBe(true);
+    await p.render(question({ answer: 'feedback' }));
+    expect(allowHeld()).toBe(false);
+  });
+
   it('goes back to the options with nothing sent', async () => {
     const p = await page(question());
     await p.click(p.button(ELSE));
@@ -324,5 +404,31 @@ describe('answered elsewhere', () => {
     const late = await page(question());
     await late.render(question({ answer: 'expired' }));
     expect(late.answered()).toBe('✗ Timed out without an answer');
+  });
+});
+
+describe('a question and an approval waiting together in the dock', () => {
+  const KEYS = [
+    ['Enter', { metaKey: true }],
+    ['Enter', { ctrlKey: true }],
+    ['Escape', {}],
+  ] as const;
+
+  it('gives the window’s keys to no card while the question is the newest: they answer neither', async () => {
+    const d = await dock([approval(), question()]);
+    // The newest card owns the keys, and a question names and takes none; the older approval is not their owner.
+    expect(d.hints()).toEqual([]);
+    for (const [key, mods] of KEYS) expect(await d.key(key, mods), key).toBe(false);
+    expect(d.sent).toEqual([]);
+  });
+
+  it('answers only the approval when it is the newest: no key picks an option or skips the question', async () => {
+    const d = await dock([question(), approval()]);
+    expect(d.hints()).toHaveLength(2);
+    expect(await d.key('Enter', { metaKey: true })).toBe(true);
+    expect(d.sent).toEqual([['d1', 'yes']]);
+    const declined = await dock([question(), approval({ decisionId: 'd2' })]);
+    expect(await declined.key('Escape')).toBe(true);
+    expect(declined.sent).toEqual([['d2', 'no']]);
   });
 });

@@ -291,7 +291,7 @@ function useDesktopWindow(
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
-  view.current = { sessionId, cwd, pending: waiting };
+  view.current = { sessionId, cwd, pending: waiting, questionWaiting };
   const latest = useRef({ go, open, fail });
   latest.current = { go, open, fail };
   useEffect(

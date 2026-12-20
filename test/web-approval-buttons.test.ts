@@ -422,6 +422,17 @@ describe('answers that need words', () => {
     expect(allowHeld()).toBe(false);
   });
 
+  it('put the focus in the box the owner opened to type in, for the Edit form and for the note', async () => {
+    for (const label of [EDIT, NOTE]) {
+      const p = await page(approval());
+      expect(p.focused(), label).toBe(p.composer);
+      await p.click(p.choice(label));
+      // Compared by identity: a mismatch would print both nodes, fibers and all.
+      expect(p.field(), label).not.toBeNull();
+      expect(p.focused() === p.field(), label).toBe(true);
+    }
+  });
+
   it('open the Edit form without answering or folding, and send once when it is submitted', async () => {
     const p = await page(approval());
     await p.click(p.button(EDIT));
