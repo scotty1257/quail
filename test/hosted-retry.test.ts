@@ -9,7 +9,8 @@ import { FakeOpenAI } from './fake-openai';
 
 /**
  * A hosted provider that answers 429 (rate limit) or a 5xx is often fine a few seconds later. A whole turn ending on
- * one such answer was the most common failure on OpenRouter; the step is now tried once more after a short wait.
+ * one such answer was the most common failure on OpenRouter; the step is now tried again a few times, each wait
+ * longer than the last. A dropped connection ("Can't reach openrouter") is treated the same way.
  */
 const hosted = new FakeOpenAI('openai');
 beforeAll(() => hosted.start());
@@ -50,14 +51,27 @@ describe('a hosted provider that is busy', () => {
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
   });
 
-  it('is asked once more after a 503, and a second failure ends the turn with why', async () => {
+  it('is asked again after each 503, waiting longer each time, and ends the turn with why once the tries run out', async () => {
     const s = await session();
-    hosted.script = [
-      { error: { status: 503, message: 'overloaded' } },
-      { error: { status: 503, message: 'still overloaded' } },
-    ];
-    await expect(run(s, 'hi')).rejects.toThrow(/still overloaded/);
-    expect(hosted.requests).toHaveLength(2);
+    hosted.script = Array.from({ length: 6 }, (_, i) => ({ error: { status: 503, message: `overloaded ${i}` } }));
+    const evs: AgentEvent[] = [];
+    const turn = (async () => {
+      for await (const e of s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }))
+        evs.push(e);
+    })();
+    await expect(turn).rejects.toThrow(/overloaded 4/);
+    expect(hosted.requests).toHaveLength(5);
+    const waits = evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+    expect(waits).toHaveLength(4);
+    expect(waits[3]).toMatch(/4 of 4/);
+  });
+
+  it('is asked again when the connection drops before it answers', async () => {
+    const s = await session();
+    hosted.script = [{ dropConnection: true }, { dropConnection: true }, { content: 'hello' }];
+    const evs = await run(s, 'hi');
+    expect(evs.some((e) => e.type === 'notice' && /can't reach.*trying again/i.test(e.text))).toBe(true);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
   });
 
   it('is not retried for an error that would only repeat (a 400)', async () => {

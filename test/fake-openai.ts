@@ -121,6 +121,7 @@ export class FakeOpenAI {
         this.headers.push(req.headers);
         const r = this.script.shift() ?? { content: 'done' };
         if (r.error) return json(r.error.status, { error: { message: r.error.message } });
+        if (r.dropConnection) return req.socket.destroy();
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
         });

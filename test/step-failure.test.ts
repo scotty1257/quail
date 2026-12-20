@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stepFailure } from '../src/agent/turn';
+import { HOSTED_RETRIES, hostedRetryDelay, stepFailure } from '../src/agent/turn';
 import { TurnState } from '../src/agent/turnstate';
 import { DEFAULTS } from '../src/config';
 import { BackendError } from '../src/llm/backend';
@@ -18,7 +18,7 @@ describe('stepFailure', () => {
     expect(() => stepFailure(new BackendError('xml', 'bad_tool_call'), s, live, config, 'small')).toThrow(/twice/);
   });
 
-  it("waits out a hosted provider's 429 or 5xx once, but not a 400 or a local model's error", () => {
+  it("waits out a hosted provider's 429, 5xx or dropped connection a few times, but not a 400 or a local model's error", () => {
     const s = state();
     expect(stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, 'openrouter/x')).toBe(
       'hosted_busy',
@@ -26,8 +26,15 @@ describe('stepFailure', () => {
     expect(stepFailure(new BackendError('down', 'server', 503), s, live, config, 'openrouter/x')).toBe('hosted_busy');
     expect(() => stepFailure(new BackendError('bad', 'bad_request', 400), s, live, config, 'openrouter/x')).toThrow();
     expect(() => stepFailure(new BackendError('down', 'server', 503), s, live, config, 'small')).toThrow();
-    s.hostedRetried = true;
+    expect(stepFailure(new BackendError("can't reach", 'unavailable'), s, live, config, 'openrouter/x')).toBe(
+      'hosted_busy',
+    );
+    s.hostedRetries = HOSTED_RETRIES;
     expect(() => stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, 'openrouter/x')).toThrow();
+  });
+
+  it('doubles the wait before each try', () => {
+    expect([0, 1, 2, 3].map((n) => hostedRetryDelay(2000, n))).toEqual([2000, 4000, 8000, 16000]);
   });
 
   it('retries nothing once the user cancelled', () => {

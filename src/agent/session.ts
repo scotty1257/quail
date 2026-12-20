@@ -113,7 +113,7 @@ import { withSpokenContext } from './spoken';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
-import { abortableDelay, type StepFailure, stepFailure } from './turn';
+import { abortableDelay, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
@@ -217,8 +217,8 @@ export class Session {
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
-  /** How long to wait before asking a busy hosted provider (429 or 5xx) once more. */
-  hostedRetryMs = 5000;
+  /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
+  hostedRetryMs = 2000;
   tools: ToolDef[];
   /**
    * The history, its summary and pinned facts, positions and memos (see conversation.ts). Read it through `view`;
@@ -1295,6 +1295,7 @@ export class Session {
     let hitLimit = false;
     let stop: LengthStop | undefined;
     let failed: StepFailure | undefined;
+    let failure: unknown;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -1359,6 +1360,7 @@ export class Session {
         }
       }
     } catch (e) {
+      failure = e;
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
@@ -1379,12 +1381,12 @@ export class Session {
       return 'retry';
     }
     if (failed === 'hosted_busy') {
-      state.hostedRetried = true;
+      const wait = hostedRetryDelay(this.hostedRetryMs, state.hostedRetries);
+      state.hostedRetries++;
       state.partial = '';
       this.nextStep = 'retry';
-      const seconds = Math.round(this.hostedRetryMs / 1000);
-      yield { type: 'notice', text: `The provider is busy — trying again in ${seconds}s`, discard: true };
-      await abortableDelay(this.hostedRetryMs, opts.signal);
+      yield { type: 'notice', text: hostedRetryNotice(failure, wait, state.hostedRetries), discard: true };
+      await abortableDelay(wait, opts.signal);
       return 'retry';
     }
     if (failed) {
@@ -1408,7 +1410,7 @@ export class Session {
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
-    state.hostedRetried = false;
+    state.hostedRetries = 0;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
     if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop };

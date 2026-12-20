@@ -33,6 +33,8 @@ export type Reply = {
   doneReason?: string;
   /** Stream the content, then close the response without the final chunk (a server that died mid-reply). */
   truncate?: boolean;
+  /** FakeOpenAI: drop the connection before answering, so the client's fetch fails (a network blip). */
+  dropConnection?: boolean;
   /**
    * FakeOpenAI: how the stream ends: [DONE] alone and without its trailing newline, finish_reason without [DONE],
    * or [DONE] alone.
