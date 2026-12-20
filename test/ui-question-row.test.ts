@@ -5,7 +5,7 @@ import stringWidth from 'string-width';
 import { describe, expect, it } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
-import { NO_ANSWER } from '../src/interaction/question';
+import { NO_ANSWER, QUESTION_LIMITS, questionResult } from '../src/interaction/question';
 import { askUserTool } from '../src/tools/ask';
 import { ToolLine } from '../src/ui/components';
 import { replayItems } from '../src/ui/transcript';
@@ -80,6 +80,18 @@ describe("a question's row in the transcript", () => {
       .map((l) => l.trim())
       .join(' ');
     expect(words).toBe(`● Ask ${QUESTION} → ${ANSWER}`);
+  });
+
+  // Built as the engine builds it: the row draws the summary questionResult gives for the words the user typed.
+  it('draws a long typed answer shortened, in a few rows where it took about forty', () => {
+    const pasted = 'word '.repeat(600).trim();
+    const result = questionResult({ text: QUESTION, options: ['SQLite', 'Postgres'] }, { feedback: pasted });
+    const lines = row({ result, columns: 80, compact: true }).trimEnd().split('\n');
+    expect(lines.length).toBeLessThanOrEqual(5);
+    expect(lines[0].startsWith(`● Ask ${QUESTION} → word word`)).toBe(true);
+    expect(lines.map((l) => l.trim()).join(' ')).toBe(
+      `● Ask ${QUESTION} → ${pasted.slice(0, QUESTION_LIMITS.questionChars).trimEnd()}`,
+    );
   });
 
   it('says when nobody answered', () => {

@@ -273,6 +273,39 @@ describe('answerSummary', () => {
     expect(questionResult(q, { feedback: '\u0007' }).summary).toBe('no answer');
   });
 
+  // A 3,000-character paste into "Something else" was drawn whole: about forty rows of transcript for one answer.
+  it('shortens a long typed answer to the length a question may have, and the model still reads all of it', () => {
+    const pasted = 'word '.repeat(600).trim();
+    const { output, summary } = questionResult(q, { feedback: pasted });
+    expect(output).toBe(`The user answered in their own words: ${pasted}`);
+    expect(summary).toBe(pasted.slice(0, QUESTION_LIMITS.questionChars).trimEnd());
+    expect(summary.length).toBeLessThanOrEqual(QUESTION_LIMITS.questionChars);
+    // A reopened conversation reads the same short form back from the whole saved text.
+    expect(answerSummary(output)).toBe(summary);
+  });
+
+  it('shortens a long answer written over many lines as one line, and never cuts an emoji in half', () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n');
+    const typed = questionResult(q, { feedback: lines });
+    expect(typed.output).toContain('line 200');
+    expect(typed.summary).not.toContain('\n');
+    expect(typed.summary.startsWith('line 1 line 2 line 3')).toBe(true);
+    expect(typed.summary.length).toBeLessThanOrEqual(QUESTION_LIMITS.questionChars);
+    expect(answerSummary(typed.output)).toBe(typed.summary);
+
+    const emoji = `${'a'.repeat(QUESTION_LIMITS.questionChars - 1)}😀 and more`;
+    const cut = questionResult(q, { feedback: emoji });
+    expect(cut.summary).toBe('a'.repeat(QUESTION_LIMITS.questionChars - 1));
+    expect(answerSummary(cut.output)).toBe(cut.summary);
+  });
+
+  it('leaves a typed answer that fits, and a chosen option, whole', () => {
+    const fits = 'a'.repeat(QUESTION_LIMITS.questionChars);
+    expect(questionResult(q, { feedback: fits }).summary).toBe(fits);
+    const longest: Question = { text: 'Which?', options: ['o'.repeat(QUESTION_LIMITS.optionChars), 'b'] };
+    expect(questionResult(longest, { pick: 1 }).summary).toBe(longest.options[0]);
+  });
+
   it('gives nothing for a result that is not an answer', () => {
     for (const output of [
       '',

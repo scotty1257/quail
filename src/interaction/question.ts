@@ -149,19 +149,21 @@ export function pickedOption(q: Question, pick: unknown): string | undefined {
 }
 
 /**
- * An answer as the transcript row shows it after the arrow: one line a surface can draw. Typed words can hold
- * anything, and an answer read back from a saved result comes from disk. Words with nothing to draw read as no
- * answer, so the row never ends at the arrow.
+ * An answer as the transcript row shows it after the arrow: one line a surface can draw, no longer than a question
+ * may be. Typed words can hold anything at any length (a 3,000-character paste was drawn whole, about forty rows),
+ * and an answer read back from a saved result comes from disk. An option is already shorter than the cap. Words
+ * with nothing to draw read as no answer, so the row never ends at the arrow. Only the row is shortened: the result
+ * the model reads keeps the user's whole text.
  */
 function shownAnswer(answer: string): string {
-  return oneLine(answer) || NO_ANSWER_SUMMARY;
+  return capped(oneLine(answer), QUESTION_LIMITS.questionChars) || NO_ANSWER_SUMMARY;
 }
 
 /**
- * What the model reads for an answer (the spec's table), and the short form the transcript row shows. Only a pick
- * that names an option and typed words count as an answer: yes, always and no come from approvers that know nothing
- * of questions, and none of them chose anything. answerSummary reads the summary back from the output; keep the two
- * together.
+ * What the model reads for an answer (the spec's table), and the short form the transcript row shows (shownAnswer:
+ * typed words are put on one line and shortened there, never in what the model reads). Only a pick that names an
+ * option and typed words count as an answer: yes, always and no come from approvers that know nothing of questions,
+ * and none of them chose anything. answerSummary reads the summary back from the output; keep the two together.
  */
 export function questionResult(q: Question, answer: ApprovalAnswer): { output: string; summary: string } {
   if (typeof answer === 'object' && 'pick' in answer) {
@@ -177,11 +179,11 @@ export function questionResult(q: Question, answer: ApprovalAnswer): { output: s
 
 /**
  * The summary questionResult gave for a result it wrote, read back from the result's text: the chosen option, the
- * typed words on one line, or that nobody answered. Undefined for any other text (a refused or interrupted call,
- * another tool's output), so the caller can tell an answer from the rest. This is how a reopened conversation shows
- * a question's answer: the saved result is all it has, and what a tool printed is otherwise not kept. The text is
- * the result as the model read it, without the "(ran as ask_user)" line quail puts first for a call made under
- * another name (asAnswered removes it).
+ * typed words on one line and shortened as they were live, or that nobody answered. Undefined for any other text (a
+ * refused or interrupted call, another tool's output), so the caller can tell an answer from the rest. This is how a
+ * reopened conversation shows a question's answer: the saved result is all it has, and what a tool printed is
+ * otherwise not kept. The text is the result as the model read it, without the "(ran as ask_user)" line quail puts
+ * first for a call made under another name (asAnswered removes it).
  */
 export function answerSummary(output: string): string | undefined {
   if (output === NO_ANSWER) return NO_ANSWER_SUMMARY;
