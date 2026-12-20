@@ -1613,11 +1613,32 @@ function runsInlineCode([path, ...args]: string[]): boolean {
   return INLINE_CODE.has(program) && args.some((a) => runner?.code.test(a) || /^-[ep]$|^--eval/.test(a));
 }
 
+/** The options `npx --no-install` may carry before its command and still stay local: none of them can install. */
+const NPX_LOCAL_OPTIONS = new Set(['--no-install', '-q', '--quiet']);
+
+/**
+ * The command words of an `npx --no-install tsc --noEmit` (`tsc --noEmit`): npx given `--no-install` runs a package
+ * that is already there and fails instead of downloading. Only options before the command count (`npx tsc
+ * --no-install` hands the flag to tsc and still downloads), only these options (`--yes`, `-p`, `-c` and the rest can
+ * install or run a shell string), and the command must be there. Anything else is undefined, and npx is a network
+ * program.
+ */
+function npxLocalCommand(args: string[]): string[] | undefined {
+  const first = args.findIndex((a) => !a.startsWith('-'));
+  if (first < 0) return;
+  const options = args.slice(0, first);
+  if (!options.includes('--no-install') || !options.every((o) => NPX_LOCAL_OPTIONS.has(o))) return;
+  return args.slice(first);
+}
+
 /** Why one command (its words, program first) can send data off this machine, or undefined. */
 function commandNetworkUse(argv: string[]): string | undefined {
   const [path, ...args] = argv;
   const program = programName(path);
   if (/[$`]/.test(program)) return `runs a program named by a variable (${path})`;
+  // What it runs is judged on its own: `npx --no-install curl` is still curl.
+  const local = program === 'npx' ? npxLocalCommand(args) : undefined;
+  if (local) return commandNetworkUse(local);
   if (NETWORK_PROGRAMS.has(program)) return `${program} reaches the network`;
   if (program === 'rsync' && args.some((a) => a.includes(':'))) return 'rsync to a remote host';
   if (program === 'yarn' && !args.some((a) => !a.startsWith('-'))) return 'yarn installs packages';
@@ -1675,6 +1696,7 @@ function codeRunUse([path, ...args]: string[]): string | undefined {
     return `${program} runs a script or code`;
   }
   if (CODE_PROGRAMS.has(program)) return `${program} runs the project's code`;
+  if (program === 'npx' && npxLocalCommand(args)) return `npx runs a package already installed here`;
   const subs = CODE_SUBCOMMANDS.get(program);
   const sub = subs && args.find((a) => !a.startsWith('-') && subs.has(a));
   if (sub) return `${program} ${sub} runs the project's code`;
