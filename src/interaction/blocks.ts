@@ -1,7 +1,8 @@
-import type { AgentEvent, NoticeTone } from '../agent/events';
+import type { AgentEvent, ApprovalAnswer, NoticeTone } from '../agent/events';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { Source } from './citations';
 import type { MapDisplay } from './map';
+import type { Question } from './question';
 
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
@@ -87,9 +88,21 @@ export type Block =
       command?: string;
       /** A sandbox rerun's prefix, which its 'always' remembers for the session (`npm install -g`). */
       rerunPrefix?: string;
+      /**
+       * Set when the request is a question from ask_user, not a call to allow: a client lists these options in place
+       * of yes and no. It stays on the block once answered, so the card can say which option won.
+       */
+      question?: Question;
       choices: string[];
-      /** The answer given, from any client; 'expired' when the approval timed out unanswered. */
+      /**
+       * The name of the answer given, from any client: a plain answer itself ('yes', 'no'), an object answer by its
+       * key ('feedback', 'edit', 'pick'), 'expired' when the approval timed out unanswered, and 'unknown' for an
+       * answer this build cannot read. For a question: 'pick', 'feedback' (the user's own words), 'no' (skipped) or
+       * 'expired'.
+       */
       answer?: string;
+      /** With answer 'pick': the number of the option chosen, 1 first, as `question.options` lists them. */
+      picked?: number;
     };
 
 /**
@@ -116,9 +129,11 @@ export type ControllerLine =
       rule?: string;
       command?: string;
       rerunPrefix?: string;
+      question?: Question;
       choices: string[];
     }
-  | { kind: 'approval.answered'; decisionId: string; answer: string }
+  /** The answer as the engine settled it: a plain word, or an object for a note, an edited command or a pick. */
+  | { kind: 'approval.answered'; decisionId: string; answer: ApprovalAnswer }
   | { kind: 'approval.expired'; decisionId: string }
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };

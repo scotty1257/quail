@@ -285,8 +285,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.12 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 12 });
+  it('is 1.13 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 13 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
@@ -398,6 +398,91 @@ describe('how full the context is (1.3)', () => {
       expect(decodeFrame(line({ contextCompactAt: bad })).ok, `compactAt ${bad}`).toBe(false);
     }
     for (const bad of [-1, 1.5, '12400', null]) expect(decodeFrame(line({ contextUsed: bad })).ok).toBe(false);
+  });
+});
+
+describe('a question and its pick (1.13)', () => {
+  const QUESTION = { text: 'Which backend should the app use?', options: ['SQLite', 'Postgres', 'Flat JSON files'] };
+  const asked = {
+    kind: 'approval.requested',
+    decisionId: 'd1',
+    tool: 'ask_user',
+    label: QUESTION.text,
+    risk: 'safe',
+    question: QUESTION,
+    choices: ['pick', 'feedback', 'no'],
+  };
+  const event = (controller: object) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, turnId: 't1', controller });
+  const withQuestion = (question: unknown) => event({ ...asked, question });
+  const answer = (value: unknown) =>
+    JSON.stringify({
+      kind: 'request',
+      requestId: 'r1',
+      method: 'decision.answer',
+      params: { sessionId: 's1', decisionId: 'd1', answer: value },
+    });
+
+  it('lets approval.requested carry a question with its options, and offer a pick', () => {
+    const result = decodeFrame(event(asked));
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (result.ok && result.frame.kind === 'event') {
+      expect(result.frame.controller).toMatchObject({ question: QUESTION, choices: ['pick', 'feedback', 'no'] });
+    }
+  });
+
+  it('still takes an approval request with no question', () => {
+    const { question: _question, ...plain } = asked;
+    expect(decodeFrame(event({ ...plain, choices: ['yes', 'no'] })).ok).toBe(true);
+  });
+
+  it('takes 2 to 6 options, and refuses 1 or 7', () => {
+    const options = (n: number) => Array.from({ length: n }, (_, i) => `Option ${i + 1}`);
+    for (const n of [2, 6]) expect(decodeFrame(withQuestion({ text: 'Which?', options: options(n) })).ok).toBe(true);
+    for (const n of [0, 1, 7]) {
+      expect(decodeFrame(withQuestion({ text: 'Which?', options: options(n) })).ok, `${n} options`).toBe(false);
+    }
+  });
+
+  it('refuses a question with an unknown field, a missing one or the wrong type', () => {
+    const bad: unknown[] = [
+      { ...QUESTION, recommended: 1 },
+      { text: QUESTION.text },
+      { options: QUESTION.options },
+      { text: 7, options: QUESTION.options },
+      { text: QUESTION.text, options: ['SQLite', 2] },
+      { text: QUESTION.text, options: 'SQLite' },
+      'Which backend?',
+      null,
+      [],
+    ];
+    for (const question of bad) expect(decodeFrame(withQuestion(question)).ok, JSON.stringify(question)).toBe(false);
+  });
+
+  it('takes a pick as an answer: a whole option number from 1 up, alone in its object', () => {
+    for (const pick of [1, 6]) expect(decodeFrame(answer({ pick })).ok, String(pick)).toBe(true);
+    for (const bad of [
+      { pick: 0 },
+      { pick: -1 },
+      { pick: 1.5 },
+      { pick: '1' },
+      { pick: null },
+      { pick: 1, feedback: 'x' },
+    ]) {
+      const result = decodeFrame(answer(bad));
+      expect(result.ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('says what an answer may be when it is none of them, the pick included', () => {
+    const result = decodeFrame(answer({ pick: 'first' }));
+    expect(result.ok === false && result.message).toContain('{"pick": number}');
+  });
+
+  it('lets approval.answered say which option was picked', () => {
+    const picked = decodeFrame(event({ kind: 'approval.answered', decisionId: 'd1', answer: { pick: 2 } }));
+    expect(picked.ok, JSON.stringify(picked)).toBe(true);
+    expect(decodeFrame(event({ kind: 'approval.answered', decisionId: 'd1', answer: { pick: 2.5 } })).ok).toBe(false);
   });
 });
 

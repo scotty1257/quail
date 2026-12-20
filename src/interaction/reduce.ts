@@ -96,12 +96,13 @@ function applyController(
         ...(line.rule ? { rule: line.rule } : {}),
         ...(line.command ? { command: line.command } : {}),
         ...(line.rerunPrefix ? { rerunPrefix: line.rerunPrefix } : {}),
+        ...(line.question ? { question: line.question } : {}),
         choices: line.choices,
       });
     case 'approval.answered':
-      return answerApproval(state, line.decisionId, line.answer);
+      return answerApproval(state, line.decisionId, settledAs(line.answer));
     case 'approval.expired':
-      return answerApproval(state, line.decisionId, 'expired');
+      return answerApproval(state, line.decisionId, { answer: 'expired' });
     case 'transcript.reset':
       return EMPTY_TRANSCRIPT;
     default:
@@ -146,11 +147,33 @@ function endTurn(blocks: Block[], line: { turnId: string; turn?: number }): Bloc
   });
 }
 
-function answerApproval(state: TranscriptState, decisionId: string, answer: string): TranscriptState {
+/** How an approval block was settled: the name of its answer, and the option number when the answer was a pick. */
+interface Settled {
+  answer: string;
+  picked?: number;
+}
+
+/**
+ * An answer from the wire as its block shows it. A plain answer is its own name; an object answer is named by its
+ * key, because a client words the outcome from the name alone ("Declined with a note") and must never take the
+ * object for one. A pick keeps its option number beside the name. Anything else is 'unknown': the engine said the
+ * decision is settled, so the block stops offering buttons even when this build cannot say how it was answered.
+ */
+function settledAs(answer: unknown): Settled {
+  if (typeof answer === 'string') return { answer };
+  if (typeof answer !== 'object' || answer === null) return { answer: 'unknown' };
+  const { pick, feedback, edit } = answer as { pick?: unknown; feedback?: unknown; edit?: unknown };
+  if (typeof pick === 'number' && Number.isInteger(pick) && pick >= 1) return { answer: 'pick', picked: pick };
+  if (typeof feedback === 'string') return { answer: 'feedback' };
+  if (typeof edit === 'object' && edit !== null) return { answer: 'edit' };
+  return { answer: 'unknown' };
+}
+
+function answerApproval(state: TranscriptState, decisionId: string, settled: Settled): TranscriptState {
   const at = findLastIndex(state.blocks, (b) => b.kind === 'approval' && b.decisionId === decisionId);
   const approval = state.blocks[at];
   if (approval?.kind !== 'approval') return state;
-  return withBlocks(state, state.blocks.with(at, { ...approval, answer }));
+  return withBlocks(state, state.blocks.with(at, { ...approval, ...settled }));
 }
 
 function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; event: AgentEvent }): TranscriptState {

@@ -3,6 +3,7 @@ import type { AgentEvent } from '../../agent/events';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
 import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
+import { QUESTION_LIMITS } from '../../interaction/question';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
@@ -11,7 +12,17 @@ const count = z.number().int().nonnegative();
 const positive = z.number().int().positive();
 const riskSchema = z.enum(['safe', 'network', 'write', 'exec']);
 const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
-const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit']);
+/** The answers an approval.requested may offer. `pick` (1.13) is offered only by a request that carries a question. */
+const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick']);
+/**
+ * A question from ask_user (src/interaction/question.ts Question), as approval.requested carries it. Strict, with the
+ * option count the tool accepts: a client draws one button per option and answers by its number, so a list it could
+ * not have been asked refuses the frame.
+ */
+const questionSchema = z.strictObject({
+  text: z.string(),
+  options: z.array(z.string()).min(QUESTION_LIMITS.minOptions).max(QUESTION_LIMITS.maxOptions),
+});
 
 const planStepSchema = z.strictObject({
   text: z.string(),
@@ -226,8 +237,16 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * for such a rerun, and only when it offers 'always' (after a taint there is no prefix and no 'always').
      */
     rerunPrefix: z.string().optional(),
+    /**
+     * 1.13: the request is a question the model put to the user (ask_user), not a call to allow: the question and its
+     * 2 to 6 options, the model's recommendation first. A client lists the options in place of yes and no, and adds
+     * a line for the user's own answer. Its `choices` are then exactly `pick`, `feedback` and `no`: the number of the
+     * option chosen (`{ "pick": n }`, 1 first), the user's own words, or a skip. Sent only for a question.
+     */
+    question: questionSchema.optional(),
     choices: z.array(choiceSchema),
   }),
+  /** How the decision was settled, for every client. 1.13: `{ "pick": n }` when it was a question and option n won. */
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),

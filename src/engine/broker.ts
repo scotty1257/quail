@@ -25,6 +25,8 @@ export type AnswerResult = { ok: true } | { ok: false; code: 'stale' | 'invalid'
 interface PendingDecision {
   sessionId: string;
   offered: ReadonlySet<AnswerName>;
+  /** How many options a pick may name: 0 for a decision that is not a question, so it accepts no pick. */
+  picks: number;
   timer?: ReturnType<typeof setTimeout>;
   resolve: (answer: ApprovalAnswer) => void;
 }
@@ -42,6 +44,11 @@ const NOT_OFFERED: AnswerResult = {
   message: 'That answer was not offered for this decision.',
 };
 const MALFORMED: AnswerResult = { ok: false, code: 'invalid', message: 'That answer is not a valid choice.' };
+const NO_SUCH_OPTION: AnswerResult = {
+  ok: false,
+  code: 'invalid',
+  message: 'That option is not one of the options this question offered.',
+};
 
 /**
  * The only gate between a click in the Mac app and a tool running. It fails closed: an answer that is stale, malformed
@@ -50,6 +57,10 @@ const MALFORMED: AnswerResult = { ok: false, code: 'invalid', message: 'That ans
  * can't widen a grant by changing a string, because the answer must be one the engine offered for that decision. A
  * double click can't approve twice, because a settled decision is forgotten and its id answers stale. A late answer
  * after Stop can't run anything, because cancelAll settles the session's decisions 'no' first.
+ *
+ * A question (ask_user) is a decision that offers 'pick': it settles with a pick only when the pick names one of the
+ * options that decision was opened with. A pick it can't read, one past the list, or one for a decision that is not
+ * a question is rejected like any other bad answer, and the decision keeps waiting.
  */
 export class DecisionBroker {
   private readonly deadlineMs: number | undefined;
@@ -67,9 +78,11 @@ export class DecisionBroker {
 
   /**
    * Open a decision; `answer` resolves exactly once, with the client's answer or 'no'. `turnId` is for the caller's
-   * own bookkeeping; the broker keys decisions by id and session only.
+   * own bookkeeping; the broker keys decisions by id and session only. `picks` is how many options a 'pick' may name
+   * (a question's option count): left out, or anything but a whole number above zero, the decision accepts no pick,
+   * whatever it offers.
    */
-  open(o: { sessionId: string; turnId: string; offered: readonly AnswerName[] }): {
+  open(o: { sessionId: string; turnId: string; offered: readonly AnswerName[]; picks?: number }): {
     decisionId: string;
     answer: Promise<ApprovalAnswer>;
   } {
@@ -87,6 +100,7 @@ export class DecisionBroker {
     this.pendingById.set(decisionId, {
       sessionId: o.sessionId,
       offered: new Set(o.offered),
+      picks: optionCount(o.picks),
       timer,
       resolve,
     });
@@ -134,7 +148,10 @@ export class DecisionBroker {
     const name = answerName(answer);
     if (name === undefined) return MALFORMED;
     if (!pending.offered.has(name)) return NOT_OFFERED;
-    this.settle(decisionId, pending, copyAnswer(answer as ApprovalAnswer));
+    const settled = copyAnswer(answer as ApprovalAnswer);
+    // Checked on the copy the engine is handed, so the number that was judged is the number that settles.
+    if (name === 'pick' && !namesOption(settled, pending.picks)) return NO_SUCH_OPTION;
+    this.settle(decisionId, pending, settled);
     return { ok: true };
   }
 
@@ -155,7 +172,8 @@ export class DecisionBroker {
 
 /**
  * The name of an answer from the wire, or undefined when it isn't a well-formed ApprovalAnswer. An object answer must
- * have exactly one own key, so a message can't smuggle a second field past the check.
+ * have exactly one own key, so a message can't smuggle a second field past the check. A pick is well formed when it
+ * is a whole number from 1 up; whether it names an option is the decision's to say (DecisionBroker.answer).
  */
 export function answerName(answer: unknown): AnswerName | undefined {
   if (typeof answer === 'string') return PLAIN_ANSWERS.has(answer) ? (answer as AnswerName) : undefined;
@@ -166,7 +184,23 @@ export function answerName(answer: unknown): AnswerName | undefined {
   const value = answer[key];
   if (key === 'feedback' && typeof value === 'string') return 'feedback';
   if (key === 'edit' && isPlainObject(value)) return 'edit';
+  if (key === 'pick' && isOptionNumber(value)) return 'pick';
   return undefined;
+}
+
+/** Whether a value can number an option: a whole number from 1 up, and never a string of digits or a fraction. */
+function isOptionNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+/** Whether an answer is a pick of one of a question's `picks` options, counted from 1. */
+function namesOption(answer: ApprovalAnswer, picks: number): boolean {
+  return typeof answer === 'object' && 'pick' in answer && isOptionNumber(answer.pick) && answer.pick <= picks;
+}
+
+/** How many options a decision's picks may name: the count it was opened with, or none when that can't be read. */
+function optionCount(picks: unknown): number {
+  return isOptionNumber(picks) ? picks : 0;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

@@ -396,6 +396,102 @@ describe('transcript reducer rules', () => {
   });
 });
 
+describe('a question (ask_user) on its approval block', () => {
+  const QUESTION = { text: 'Which backend should the app use?', options: ['SQLite', 'Postgres', 'Flat JSON files'] };
+  const asked = [
+    { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+    {
+      seq: 2,
+      controller: {
+        kind: 'approval.requested',
+        decisionId: 'd1',
+        tool: 'ask_user',
+        label: QUESTION.text,
+        risk: 'safe',
+        question: QUESTION,
+        choices: ['pick', 'feedback', 'no'],
+      },
+    },
+  ];
+  const answeredWith = (answer: unknown) =>
+    replay([
+      ...asked,
+      { seq: 3, controller: { kind: 'approval.answered', decisionId: 'd1', answer } },
+    ] as Frame[]).blocks.at(-1);
+
+  it('carries the question and its options while it waits, with no answer yet', () => {
+    const block = replay(asked as Frame[]).blocks.at(-1);
+    expect(block).toMatchObject({ kind: 'approval', question: QUESTION, choices: ['pick', 'feedback', 'no'] });
+    expect(block).not.toHaveProperty('answer');
+    expect(block).not.toHaveProperty('picked');
+  });
+
+  it('leaves the question off a request that is not one', () => {
+    const plain = { ...asked[1].controller, question: undefined, tool: 'edit_file', choices: ['yes', 'no'] };
+    const block = replay([asked[0], { seq: 2, controller: plain }] as Frame[]).blocks.at(-1);
+    expect(block).not.toHaveProperty('question');
+  });
+
+  it('names an answered pick and keeps which option it was', () => {
+    expect(answeredWith({ pick: 2 })).toMatchObject({ question: QUESTION, answer: 'pick', picked: 2 });
+  });
+
+  it("names the user's own words as feedback, a skip as no and a timeout as expired, with nothing picked", () => {
+    for (const [answer, name] of [
+      [{ feedback: 'DuckDB' }, 'feedback'],
+      ['no', 'no'],
+    ] as const) {
+      const block = answeredWith(answer);
+      expect(block).toMatchObject({ question: QUESTION, answer: name });
+      expect(block).not.toHaveProperty('picked');
+    }
+    const expired = replay([
+      ...asked,
+      { seq: 3, controller: { kind: 'approval.expired', decisionId: 'd1' } },
+    ] as Frame[]);
+    expect(expired.blocks.at(-1)).toMatchObject({ question: QUESTION, answer: 'expired' });
+    expect(expired.blocks.at(-1)).not.toHaveProperty('picked');
+  });
+
+  it('settles the block without a pick when the answer is one it cannot read', () => {
+    for (const answer of [{ pick: '2' }, { pick: 1.5 }, { pick: 0 }, { other: 1 }, null, 7]) {
+      const block = answeredWith(answer);
+      expect(block, JSON.stringify(answer)).toMatchObject({ answer: 'unknown' });
+      expect(block, JSON.stringify(answer)).not.toHaveProperty('picked');
+    }
+  });
+});
+
+describe("an approval's answer on its block", () => {
+  const asked = [
+    { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+    {
+      seq: 2,
+      controller: {
+        kind: 'approval.requested',
+        decisionId: 'd1',
+        tool: 'run_command',
+        label: 'rm -rf build',
+        risk: 'exec',
+        command: 'rm -rf build',
+        choices: ['yes', 'always', 'project', 'edit', 'feedback', 'no'],
+      },
+    },
+  ];
+  const answeredWith = (answer: unknown) =>
+    replay([
+      ...asked,
+      { seq: 3, controller: { kind: 'approval.answered', decisionId: 'd1', answer } },
+    ] as Frame[]).blocks.at(-1);
+
+  it('is the name of the answer, whether it came as a plain word or as an object', () => {
+    for (const plain of ['yes', 'always', 'project', 'no'])
+      expect(answeredWith(plain)).toMatchObject({ answer: plain });
+    expect(answeredWith({ feedback: 'keep the build folder' })).toMatchObject({ answer: 'feedback' });
+    expect(answeredWith({ edit: { command: 'rm -rf dist' } })).toMatchObject({ answer: 'edit' });
+  });
+});
+
 describe('how a tool call ended', () => {
   const tool = { id: 'c1', name: 'edit_file', label: 'a.ts' };
   const ended = (result: Record<string, unknown>) =>

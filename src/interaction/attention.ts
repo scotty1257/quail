@@ -1,4 +1,7 @@
-/** What needs the owner while the owner is away. */
+/**
+ * What needs the owner while the owner is away. An approval's `block` is its approval.requested line or its
+ * transcript block; one that carries a `question` is a question from ask_user, which waits as an approval does.
+ */
 export type AttentionEvent = { kind: 'approval'; block: unknown } | { kind: 'done' } | { kind: 'error' };
 
 /** The project's folder name, which is all a notification may say about where. */
@@ -6,15 +9,24 @@ function projectName(cwd: string): string {
   return cwd.split('/').filter(Boolean).at(-1) ?? 'Quail';
 }
 
+/** Whether a waiting approval is a question the model asked (ask_user), not a call to allow. */
+function isQuestion(block: unknown): boolean {
+  if (typeof block !== 'object' || block === null) return false;
+  const { question } = block as { question?: unknown };
+  return typeof question === 'object' && question !== null;
+}
+
 /**
  * The notification for an event. It names the project and nothing else: a notification shows on a lock screen, so
- * it never carries the file, the command or the model's words.
+ * it never carries the file, the command or the model's words (a question's text and options included).
  */
 export function notificationFor(event: AttentionEvent, cwd: string): { title: string; body: string } {
   const project = projectName(cwd);
   switch (event.kind) {
-    case 'approval':
-      return { title: 'Quail is waiting for you', body: `An approval is waiting in ${project}.` };
+    case 'approval': {
+      const what = isQuestion(event.block) ? 'A question' : 'An approval';
+      return { title: 'Quail is waiting for you', body: `${what} is waiting in ${project}.` };
+    }
     case 'done':
       return { title: 'Quail has finished', body: `The reply in ${project} is ready.` };
     case 'error':

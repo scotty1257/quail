@@ -16,14 +16,19 @@ import { VOICE_LIMITS } from './version';
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
  * edits. Mirrors ApprovalAnswer in src/agent/events.ts.
+ *
+ * 1.13: `pick` answers a question (an approval.requested that carries one) with the number of the option chosen,
+ * 1 first. The schema only says it is a whole number from 1 up; the decision broker checks it against the options
+ * that decision offered, and refuses a pick for a decision that is not a question.
  */
 export const answerSchema = z.union(
   [
     z.enum(['yes', 'always', 'project', 'no']),
     z.strictObject({ feedback: z.string() }),
     z.strictObject({ edit: z.record(z.string(), z.unknown()) }),
+    z.strictObject({ pick: z.number().int().positive() }),
   ],
-  { error: 'must be yes, always, project, no, {"feedback": text} or {"edit": object}' },
+  { error: 'must be yes, always, project, no, {"feedback": text}, {"edit": object} or {"pick": number}' },
 );
 
 /**

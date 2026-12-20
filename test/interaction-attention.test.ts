@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Attention, type AttentionCounts } from '../src/interaction/attention';
+import { Attention, type AttentionCounts, notificationFor } from '../src/interaction/attention';
 
 const started = { kind: 'turn.started', turnId: 't', input: 'hi' };
 const ended = { kind: 'turn.ended', turnId: 't', outcome: 'done' };
@@ -10,6 +10,16 @@ const approval = (id: string) => ({
   label: 'y',
   risk: 'exec',
   choices: [],
+});
+
+/** An ask_user question as it arrives: an approval request that carries the question and offers a pick. */
+const question = (id: string) => ({
+  ...approval(id),
+  tool: 'ask_user',
+  label: 'Which backend should the app use?',
+  risk: 'safe',
+  question: { text: 'Which backend should the app use?', options: ['SQLite', 'Postgres'] },
+  choices: ['pick', 'feedback', 'no'],
 });
 
 function setup(hidden: (id: string) => boolean = () => true) {
@@ -56,5 +66,35 @@ describe('attention counts', () => {
     const { tracker, sent } = setup();
     tracker.onFrame({ sessionId: 'abc', controller: approval('d') }, '/p/site');
     expect(sent).toEqual([{ body: 'An approval is waiting in site.', sessionId: 'abc' }]);
+  });
+
+  it('says a question is waiting, not an approval, and names only the project', () => {
+    const { tracker, sent } = setup();
+    tracker.onFrame({ sessionId: 'abc', controller: question('d') }, '/p/site');
+    expect(sent).toEqual([{ body: 'A question is waiting in site.', sessionId: 'abc' }]);
+    const said = notificationFor({ kind: 'approval', block: question('d') }, '/p/site');
+    expect(said.title).toBe('Quail is waiting for you');
+    expect(`${said.title} ${said.body}`).not.toMatch(/backend|SQLite|Postgres|ask_user/);
+  });
+
+  it('keeps the approval wording for a request whose question it cannot read', () => {
+    for (const unreadable of [null, undefined, 'Which one?', 0, false]) {
+      const block = { ...approval('d'), question: unreadable };
+      expect(notificationFor({ kind: 'approval', block }, '/p/site').body).toBe('An approval is waiting in site.');
+    }
+    expect(notificationFor({ kind: 'approval', block: null }, '/p/site').body).toBe('An approval is waiting in site.');
+  });
+
+  it('counts a waiting question as it counts a waiting approval, until it is answered', () => {
+    const { tracker, counts } = setup();
+    tracker.onFrame({ sessionId: 'a', controller: question('q1') }, '/p/a');
+    tracker.onFrame({ sessionId: 'a', controller: approval('d1') }, '/p/a');
+    expect(tracker.counts()).toEqual({ waiting: 2, running: 0 });
+    tracker.onFrame(
+      { sessionId: 'a', controller: { kind: 'approval.answered', decisionId: 'q1', answer: { pick: 1 } } },
+      '/p/a',
+    );
+    expect(tracker.counts()).toEqual({ waiting: 1, running: 0 });
+    expect(counts.at(-1)).toEqual({ waiting: 1, running: 0 });
   });
 });
