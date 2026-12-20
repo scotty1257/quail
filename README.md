@@ -1092,6 +1092,16 @@ File ▸ Open File… (⌥⌘O) gets a window of its own showing it rendered; Ed
 without asking. To make Quail the Mac's default app for Markdown, build it, then run `npm run
 desktop:default-markdown` once; it stays the default across rebuilds.
 
+**Mac integration.** While a turn runs in any conversation the app keeps the Mac from idling to sleep (the display
+may still sleep), and a logout or shut down quits without asking, saving everything. A menu-bar icon shows idle, busy,
+waiting for you (with the count) or a reply ready while you were away. Control-Option-Space brings Quail forward to its
+message box from any app; Control-Option-D does the same and starts or stops dictation. Settings' theme sets the
+app's title bars, menus and glass too. Settings ▸ Keys stores API keys (`OPENROUTER_API_KEY`, `FIRECRAWL_API_KEY` and
+the other keys quail reads) encrypted with your login Keychain in `~/Library/Application Support/Quail/keys.json`; a
+stored key reaches the engine at once and wins over your shell's. Image files copied in Finder paste into the message
+box, and the + under it offers Screenshot…, which attaches a picture of a window or screen (it needs Screen
+Recording). [docs/desktop/app.md](docs/desktop/app.md) has the details.
+
 **Terminal.** View ▸ Terminal (⌃`) or the terminal button in a conversation opens your login shell (`$SHELL -l`) in
 the conversation's folder, beside the transcript. It is Ghostty's terminal core (libghostty-vt, built for the web as
 [ghostty-web](https://github.com/coder/ghostty-web)) drawn in the window; the shell is run by the app, never by the
