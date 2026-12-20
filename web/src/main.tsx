@@ -30,6 +30,7 @@ import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { DocumentPage } from './views/Document';
+import { ExtensionsPage } from './views/Extensions';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
@@ -344,6 +345,8 @@ function Body({
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
       return <SettingsPage request={request} desktop={bridge} voice={voice} />;
+    case 'extensions':
+      return <ExtensionsPage request={request} />;
     case 'health':
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':

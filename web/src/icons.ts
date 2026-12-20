@@ -36,6 +36,7 @@ import {
   Pin as PinGlyph,
   PinSlash as PinSlashGlyph,
   Plus as PlusGlyph,
+  Puzzle as PuzzleGlyph,
   Redo as RedoGlyph,
   RefreshDouble as RefreshDoubleGlyph,
   Refresh as RefreshGlyph,
@@ -118,6 +119,7 @@ export const PageSearch = iconoir(PageSearchGlyph, 'page-search');
 export const Pin = iconoir(PinGlyph, 'pin');
 export const PinSlash = iconoir(PinSlashGlyph, 'pin-slash');
 export const Plus = iconoir(PlusGlyph, 'plus');
+export const Puzzle = iconoir(PuzzleGlyph, 'puzzle');
 export const Redo = iconoir(RedoGlyph, 'redo');
 export const Refresh = iconoir(RefreshGlyph, 'refresh');
 export const RefreshDouble = iconoir(RefreshDoubleGlyph, 'refresh-double');

@@ -10,6 +10,7 @@ import { savedStore } from '../web/src/saved';
 import { dayGroups, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
+import { ExtensionsPage, ExtensionsView } from '../web/src/views/Extensions';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
 import {
   CHOOSE_FOLDER,
@@ -65,6 +66,7 @@ import {
 import { Enroll, SignIn } from '../web/src/views/SignIn';
 import { takeTalkStart } from '../web/src/voice/talkstart';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
+import { extensionsList } from './fake-extensions';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -87,6 +89,7 @@ describe('the router', () => {
       ['/projects', { page: 'projects' }],
       ['/memory', { page: 'memory' }],
       ['/settings', { page: 'settings' }],
+      ['/extensions', { page: 'extensions' }],
       ['/health', { page: 'health' }],
       ['/signin', { page: 'signin' }],
       ['/enroll', { page: 'enroll' }],
@@ -160,6 +163,7 @@ describe('labels, loading and empty states', () => {
         onRemove: async () => {},
       }),
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
+      createElement(ExtensionsView, { list: extensionsList(), actions: { enable: never, restart: never } as never }),
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
     const home = html(pages[0]);
@@ -199,6 +203,7 @@ describe('labels, loading and empty states', () => {
     );
     expect(loading(createElement(ProjectsPage, { request: never, onOpen: async () => {} }))).toBe('Loading projects…');
     expect(loading(createElement(SettingsPage, { request: never }))).toBe('Loading settings…');
+    expect(loading(createElement(ExtensionsPage, { request: never }))).toBe('Loading extensions…');
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
   });
 

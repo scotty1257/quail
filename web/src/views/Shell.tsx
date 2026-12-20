@@ -29,6 +29,7 @@ import {
   MultiBubble,
   NavArrowDown,
   NavArrowRight,
+  Puzzle,
   Settings,
   User,
 } from '../icons';
@@ -70,7 +71,11 @@ const WIDE: SideNavCollapsibleConfig = { isCollapsed: false, hasButton: false };
 export const sidebarFor = (client: Client): SideNavCollapsibleConfig => (client === 'desktop' ? WIDE : RAIL);
 
 /** The icons of the gear's pages, in its menu. */
-const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = { settings: Settings, health: Activity };
+const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = {
+  settings: Settings,
+  extensions: Puzzle,
+  health: Activity,
+};
 
 /**
  * The heading logo's size: 26px where the sidebar has room (the phone's drawer), 32px in the rail and on the phone's

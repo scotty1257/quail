@@ -124,8 +124,9 @@ describe('the app shell', () => {
       for (const label of ['New', 'Conversations', 'Projects', 'Memory']) {
         expect(html, label).toMatch(new RegExp(`data-astryx-tooltip-description="">${label}<`));
       }
-      // Settings and Health are the gear's, at the rail's foot.
+      // Settings, Extensions and Health are the gear's, at the rail's foot.
       expect(links(html).map((l) => l.href)).not.toContain('/settings');
+      expect(links(html).map((l) => l.href)).not.toContain('/extensions');
       expect(links(html).map((l) => l.href)).not.toContain('/health');
     });
 
@@ -611,7 +612,7 @@ describe("the sidebar's foot", () => {
   const button = (html: string, mark: RegExp) =>
     [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => mark.test(b));
   const account = (html: string) => button(html, /^<button[^>]*class="[^"]*\bshell-account\b/);
-  const gear = (html: string) => button(html, /^<button[^>]*aria-label="Settings and Health"/);
+  const gear = (html: string) => button(html, /^<button[^>]*aria-label="Settings, Extensions and Health"/);
   /** The words of the tooltips Astryx renders for a foot, as their hidden descriptions. */
   const tips = (html: string) => [...html.matchAll(/data-astryx-tooltip-description="">([^<]*)</g)].map((m) => m[1]);
 
@@ -644,8 +645,8 @@ describe("the sidebar's foot", () => {
     expect(cog).not.toContain('aria-current');
   });
 
-  it('marks the gear as the current page on Settings and on Health, and nothing else is marked', () => {
-    for (const current of ['settings', 'health'] as const) {
+  it('marks the gear as the current page on Settings, Extensions and Health, and nothing else is marked', () => {
+    for (const current of ['settings', 'extensions', 'health'] as const) {
       const html = render({ current });
       expect(gear(html), current).toContain('aria-current="page"');
       expect(html.match(/aria-current="page"/g), current).toHaveLength(1);
@@ -675,7 +676,7 @@ describe("the sidebar's foot", () => {
     expect(row).not.toContain('shell-account-name');
     expect(gear(html)).toContain('aria-current="page"');
     // Each tooltip says what the icon's name says, so it adds no second description.
-    expect(tips(html)).toEqual(['Account: Owner', 'Settings and Health']);
+    expect(tips(html)).toEqual(['Account: Owner', 'Settings, Extensions and Health']);
     expect(row).not.toContain('aria-describedby');
   });
 

@@ -6,6 +6,7 @@ export type Route =
   | { page: 'projects' }
   | { page: 'memory'; q?: string }
   | { page: 'settings' }
+  | { page: 'extensions' }
   | { page: 'health' }
   | { page: 'signin' }
   | { page: 'enroll' }
@@ -13,7 +14,17 @@ export type Route =
   | { page: 'document'; path: string }
   | { page: 'notFound' };
 
-const PAGES = ['sessions', 'projects', 'memory', 'settings', 'health', 'signin', 'enroll', 'approve'] as const;
+const PAGES = [
+  'sessions',
+  'projects',
+  'memory',
+  'settings',
+  'extensions',
+  'health',
+  'signin',
+  'enroll',
+  'approve',
+] as const;
 
 /** The pages with a search box whose query lives in the address as ?q=. */
 const SEARCHABLE = new Set<Route['page']>(['sessions', 'memory']);
