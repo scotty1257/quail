@@ -20,6 +20,7 @@ import {
   type StartSteps,
   startConversation,
   startFolder,
+  talkHandover,
 } from '../web/src/views/Home';
 import {
   Fact,
@@ -62,6 +63,7 @@ import {
   valueToSave,
 } from '../web/src/views/Settings';
 import { Enroll, SignIn } from '../web/src/views/SignIn';
+import { takeTalkStart } from '../web/src/voice/talkstart';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -439,6 +441,25 @@ describe('starting a conversation from home', () => {
     expect(leftover(' \n ', [])).toBeUndefined();
     expect(leftover('', ['aGk='])).toEqual({ text: '', images: ['aGk='], send: false });
     expect(leftover('note', [])).toEqual({ text: 'note', images: [], send: false });
+  });
+
+  it("turns Talk on in the conversation home's Talk button opens, carrying the box's text unsent", async () => {
+    const { log, steps } = record();
+    await startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { ...talkHandover(leftover('half', [])) });
+    expect(log).toEqual(['open chat in /srv/p', 'show s1 with {"text":"half","images":[],"send":false}']);
+    expect(takeTalkStart('s2')).toBe(false);
+    expect(takeTalkStart('s1')).toBe(true);
+    expect(takeTalkStart('s1')).toBe(false);
+    const bare = record();
+    await startConversation(bare.steps, { cwd: '/srv/p', mode: 'chat' }, talkHandover(undefined));
+    expect(bare.log).toEqual(['open chat in /srv/p', 'show s1']);
+    expect(takeTalkStart('s1')).toBe(true);
+  });
+
+  it('leaves Talk off in a conversation opened by sending', async () => {
+    const { steps } = record();
+    await startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { text: 'hi', images: [], send: true });
+    expect(takeTalkStart('s1')).toBe(false);
   });
 
   it('rejects when the conversation does not open, and hands nothing over, so home keeps the text', async () => {

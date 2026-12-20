@@ -39,6 +39,7 @@ import { conversationHeading, watchScroll } from '../topbar';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
+import { takeTalkStart } from '../voice/talkstart';
 import { useTalk } from '../voice/useTalk';
 import { ApprovalDock, useApprovalDock } from './ApprovalCard';
 import { ChatCorner } from './Bird';
@@ -156,6 +157,11 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     caughtUp: state?.caughtUp ?? false,
     onError: setError,
   });
+  // Home's Talk button opened this conversation: Talk comes on once the engine says voice is offered.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: toggle is stable; this looks once per conversation and voice.
+  useEffect(() => {
+    if (voice && takeTalkStart(sessionId)) talk.toggle();
+  }, [voice, sessionId]);
   const speaking = useSpeaking();
   // Escape stops speech wherever the focus is: in Talk it then listens, outside it just goes quiet.
   useEffect(() => {

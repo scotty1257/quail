@@ -21,6 +21,7 @@ import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, wh
 import { setTerminalOpen, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { browserStorage } from '../theme';
 import { useGreeting } from '../useGreeting';
+import { startTalkIn } from '../voice/talkstart';
 import { SuggestionChips } from './Brand';
 import { Composer } from './Composer';
 import { HomeBird } from './HomeBird';
@@ -28,6 +29,7 @@ import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 import { SideRow } from './SideRow';
 import { TerminalPane, TerminalWaiting } from './Terminal';
+import { TalkButton } from './Voice';
 
 /** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
 export type { Mode };
@@ -49,7 +51,15 @@ export interface StartOptions {
  * What home hands the conversation it opens, for that conversation's composer: the first message, marked to send, or
  * what was left unsent in home's box when today's briefing opened.
  */
-export type Handover = Draft;
+export type Handover = Draft & {
+  /** Open with Talk on: home's Talk button started this conversation. */
+  talk?: boolean;
+};
+
+/** What home's Talk button hands the conversation it opens: Talk on, and the box's text, if any, left unsent. */
+export function talkHandover(left: Handover | undefined): Handover {
+  return { ...(left ?? { text: '', images: [], send: false }), talk: true };
+}
 
 /** What is left in home's box, to carry into a conversation it opens; nothing when the box is empty. */
 export function leftover(text: string, images: string[]): Handover | undefined {
@@ -109,7 +119,10 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   const sessionId = await steps.open(o);
   // Before home leaves the screen, so its pane lets go of a terminal that is no longer its own.
   carryHomeTerminal(sessionId, o.cwd);
-  if (handover) setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
+  if (handover?.talk) startTalkIn(sessionId);
+  if (handover && (handover.send || handover.text.trim() || handover.images.length)) {
+    setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
+  }
   steps.show(sessionId);
 }
 
@@ -151,7 +164,7 @@ export function HomePage({
   desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
   /** The mode the picker starts on: a chat unless told otherwise. */
   startMode?: Mode;
-  /** The engine offers voice: the composer has its mic button (Talk needs a conversation, so it is not here). */
+  /** The engine offers voice: the composer has its mic button, and a Talk button that opens a conversation in Talk. */
   voice?: boolean;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>(startMode);
@@ -221,6 +234,18 @@ export function HomePage({
     run(() => onStart({ ...options, ...(opensOn ? { model: opensOn } : {}) }, carried)).catch((e: Error) =>
       setError(e.message),
     );
+  };
+
+  // Talk runs in a conversation, so home's Talk button opens one, as a send would, and that conversation turns Talk
+  // on. What is in the box goes along unsent.
+  const talk = () => {
+    const chosen = projectFor({ mode, project });
+    const where = folder(chosen);
+    if ('error' in where) return setError(where.error);
+    const opensOn = modelToOpen(mode, models.data?.defaults, pickedModel);
+    const options = { cwd: where.cwd, mode, fromRoot: !chosen, ...(opensOn ? { model: opensOn } : {}) };
+    const carried = talkHandover(leftover(box.current.text, box.current.images));
+    run(() => onStart(options, carried)).catch((e: Error) => setError(e.message));
   };
 
   // The Quail app's terminal, on home as in a conversation: it opens in the folder a conversation started now would
@@ -338,6 +363,7 @@ export function HomePage({
           held={starting}
           onDraftChange={onDraftChange}
           voice={voice}
+          talk={<TalkButton on={false} onToggle={talk} />}
         />
       </div>
       <SuggestionChips mode={mode} disabled={!data || starting} onPick={suggest} onBriefing={briefing} />
