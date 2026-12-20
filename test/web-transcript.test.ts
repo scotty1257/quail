@@ -291,20 +291,25 @@ describe("a conversation's exchanges", () => {
     expect(second).not.toContain('data-message="u');
   });
 
-  it('marks each exchange after the first with its time, which a screen reader hears from the message instead', () => {
-    const out = draw([...exchange(1, at(14, 30)), ...exchange(2, at(14, 41)), ...exchange(3)]);
+  it('marks an exchange after a gap of more than 15 minutes with its time, which a screen reader hears from the message', () => {
+    const out = draw([
+      ...exchange(1, at(14, 30)),
+      ...exchange(2, at(15, 41)),
+      ...exchange(3),
+      ...exchange(4, at(15, 50)),
+    ]);
     const dividers = [...out.matchAll(/<li class="exchange-divider"[^>]*>(.*?)<\/li>/g)];
-    // None before the first exchange, and none for a message with no time: none is made up.
+    // None before the first exchange, none for a message with no time (none is made up), and none nine minutes on.
     expect(dividers).toHaveLength(1);
     const [divider] = dividers;
     expect(divider[0]).toContain('aria-hidden="true"');
-    expect(plain(divider[1])).toMatch(/<time dateTime="[^"]+"[^>]*>2:41 PM<\/time>/);
+    expect(plain(divider[1])).toMatch(/<time dateTime="[^"]+"[^>]*>3:41 PM<\/time>/);
     expect(out.indexOf(divider[0])).toBeGreaterThan(out.indexOf('data-message="b1"'));
     expect(out.indexOf(divider[0])).toBeLessThan(out.indexOf('data-message="u2"'));
   });
 
   it('shows a message its own time only where no divider above it does, and keeps it for a screen reader there', () => {
-    const out = draw([...exchange(1, at(14, 30)), ...exchange(2, at(14, 41))]);
+    const out = draw([...exchange(1, at(14, 30)), ...exchange(2, at(15, 41))]);
     /** The message's time element, as its row draws it. */
     const timeOf = (id: string) => {
       const row = out.slice(out.indexOf(`data-message="${id}"`));
@@ -313,7 +318,7 @@ describe("a conversation's exchanges", () => {
     // The first exchange has no divider, so its message shows its time.
     expect(timeOf('u1')?.slice(1)).toEqual(['message-time', '2:30 PM']);
     // Under a divider the time is still in the row, out of sight: the divider is hidden from a screen reader.
-    expect(timeOf('u2')?.slice(1)).toEqual(['message-time sr-only', '2:41 PM']);
+    expect(timeOf('u2')?.slice(1)).toEqual(['message-time sr-only', '3:41 PM']);
   });
 
   it("draws what comes before the owner's first message on the page, outside any turn", () => {

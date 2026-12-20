@@ -249,7 +249,7 @@ export type TranscriptRow =
 /**
  * A piece of the transcript as the page lays it out. An exchange is the owner's message and quail's turn answering
  * it: the message stands alone, after a divider with its time (`divider`, when it was said) when it starts a later
- * exchange; the turn is every row after it up to the next message, its thoughts, steps, approvals and notices
+ * exchange after a pause (DIVIDER_GAP_MS); the turn is every row after it up to the next message, its thoughts, steps, approvals and notices
  * included, which the page sets on one tint. The rows before the first message (a notice at the start) answer no
  * message, so they are the `opening`, on the page and not on a tint.
  *
@@ -367,6 +367,29 @@ function callsByTurn(blocks: readonly Block[]): Map<string, ToolBlock[]> {
 }
 
 /**
+ * How long the conversation must have been quiet before a message gets a divider with its time: more than this,
+ * measured from the last message with a time, the owner's or quail's. A back-and-forth inside it reads as one sitting,
+ * and a divider before every exchange of it was noise.
+ */
+export const DIVIDER_GAP_MS = 15 * 60_000;
+
+/** When a row's message was said, for a row that is a message with a time. */
+function rowTime(row: TranscriptRow): number | undefined {
+  return row.kind === 'user' || row.kind === 'assistant' ? row.block.at : undefined;
+}
+
+/**
+ * The divider a message at `at` gets after a conversation last active at `last`: none for the first message, none
+ * for a message with no time, and none within DIVIDER_GAP_MS. A message after rows with no time (a save from before
+ * quail kept them) gets one, since how long it waited is unknown.
+ */
+function dividerAt(at: number | undefined, last: number | undefined, first: boolean): number | undefined {
+  if (first || at === undefined) return undefined;
+  if (last !== undefined && at - last <= DIVIDER_GAP_MS) return undefined;
+  return at;
+}
+
+/**
  * The rows grouped into the owner's messages and quail's turns, in order (see TranscriptPart). Two messages with
  * nothing between them have no turn between them; a message with no time, from a save that kept none, has no
  * divider, since none is made up.
@@ -378,12 +401,16 @@ function callsByTurn(blocks: readonly Block[]): Map<string, ToolBlock[]> {
 export function transcriptParts(rows: readonly TranscriptRow[], o: { tail?: boolean } = {}): TranscriptPart[] {
   const parts: TranscriptPart[] = [];
   let messages = 0;
+  let lastSaid: number | undefined;
   for (const row of rows) {
+    const at = rowTime(row);
     if (row.kind === 'user') {
-      const at = messages++ > 0 ? row.block.at : undefined;
-      parts.push(at === undefined ? { kind: 'message', row } : { kind: 'message', row, divider: at });
+      const divider = dividerAt(at, lastSaid, messages++ === 0);
+      parts.push(divider === undefined ? { kind: 'message', row } : { kind: 'message', row, divider });
+      if (at !== undefined) lastSaid = at;
       continue;
     }
+    if (at !== undefined) lastSaid = at;
     const last = parts.at(-1);
     if (last?.kind === 'message') parts.push({ kind: 'turn', id: turnKey(last.row), rows: [row] });
     else if (last) last.rows.push(row);

@@ -954,41 +954,53 @@ describe("the transcript's exchanges", () => {
       of(read, 't1'),
       of(approval, 't1'),
       of(answer, 't1'),
-      said('u2', 't2', at(14, 41)),
+      said('u2', 't2', at(15, 41)),
       of(answer, 't2'),
       of(notice, 't2'),
     ];
     expect(shape(transcriptParts(rows(blocks)))).toEqual([
       'u1',
       { 'turn:u1': ['c-t1', 'd-t1', 'i-t1', 'b-t1'] },
-      '14:41 u2',
+      '15:41 u2',
       { 'turn:u2': ['b-t2', 'f-t2'] },
     ]);
   });
 
-  it('puts the time before every exchange but the first, and none before a message with no time', () => {
+  it('puts the time before an exchange only after more than 15 minutes, and none before a message with no time', () => {
     const blocks = [
       said('u1', 't1', at(9, 5)),
       of(answer, 't1'),
       said('u2', 't2'),
       of(answer, 't2'),
       said('u3', 't3', at(9, 20)),
+      of(answer, 't3'),
+      said('u4', 't4', at(9, 36)),
     ];
+    // u3 is exactly 15 minutes after u1, the last message with a time: no divider. u4 is 16 after u3.
     expect(shape(transcriptParts(rows(blocks)))).toEqual([
       'u1',
       { 'turn:u1': ['b-t1'] },
       'u2',
       { 'turn:u2': ['b-t2'] },
-      '9:20 u3',
+      'u3',
+      { 'turn:u3': ['b-t3'] },
+      '9:36 u4',
     ]);
   });
 
+  it("measures the gap from quail's last answer, not the owner's last message", () => {
+    const late = { ...answer, at: at(10, 50) } as Block;
+    const blocks = [said('u1', 't1', at(10, 0)), of(late, 't1'), said('u2', 't2', at(11, 0))];
+    // An hour after u1, but ten minutes after the answer that ended its turn.
+    expect(shape(transcriptParts(rows(blocks)))).toEqual(['u1', { 'turn:u1': ['b-t1'] }, 'u2']);
+  });
+
   it('puts no turn between two messages in a row, and none around what came before the first message', () => {
-    const blocks = [of(notice, 't0'), said('u1', 't1', at(8, 0)), said('u2', 't2', at(8, 1)), of(answer, 't2')];
+    const blocks = [of(notice, 't0'), said('u1', 't1', at(8, 0)), said('u2', 't2', at(8, 20)), of(answer, 't2')];
     expect(shape(transcriptParts(rows(blocks)))).toEqual([
       { opening: ['f-t0'] },
       'u1',
-      '8:1 u2',
+      '8:20 u2',
       { 'turn:u2': ['b-t2'] },
     ]);
   });
