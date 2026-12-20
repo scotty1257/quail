@@ -89,19 +89,19 @@ function tomlLiteral(value: TomlScalar): string {
 }
 
 /** How a key is written: bare when TOML allows it (`A-Za-z0-9_-`), else a basic string (`"local/ornith:q4"`). */
-function tomlKey(key: string): string {
+export function tomlKey(key: string): string {
   return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
 }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The table header name on a `[name]` line, or undefined for any other line (including `[[array]]`). */
-function headerName(line: string): string | undefined {
+export function headerName(line: string): string | undefined {
   return /^\s*\[\s*([^\]\s]+)\s*\]\s*(#.*)?$/.exec(line)?.[1];
 }
 
 /** True for any table header, `[name]` or `[[name]]`: the line that ends the region above it. */
-function isHeader(line: string): boolean {
+export function isHeader(line: string): boolean {
   return headerName(line) !== undefined || /^\s*\[\[/.test(line);
 }
 
