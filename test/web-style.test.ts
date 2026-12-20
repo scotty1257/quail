@@ -1319,6 +1319,12 @@ describe('the browser stylesheet', () => {
       );
     });
 
+    it('gives an answer the whole column, so its code blocks are not held to the prose measure', () => {
+      // Astryx's ChatMessage lines an assistant's children up at the start (align-items: flex-start), so an answer
+      // sized to its content stopped at its widest paragraph, 70ch, and every code block in it with it.
+      expect(declared('.assistant', 'inline-size')).toBe('100%');
+    });
+
     it('caps a list item or quote by whether it holds a code block or a table, as Markdown draws them', () => {
       const text = [
         '1. Run this:',

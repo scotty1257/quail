@@ -3072,6 +3072,10 @@ button.row-title:disabled {
  * They are set in the chat face (--font-family-chat) at the messages' size, line and weight (--quail-message-*),
  * through the Markdown's hooks; the owner's bubble is in the same type, so both sides of the chat read as one voice
  * and the bubble tells them apart. Code keeps its face (.md code, .code); headings inside an answer take the chat face.
+ *
+ * Astryx's ChatMessage lines an assistant's children up at the start, so an answer sized to its content stopped at
+ * its widest paragraph (--quail-measure) and held its code blocks and tables to that too. It takes the whole column;
+ * the prose is capped where it is drawn.
  */
 .assistant {
   --quail-md-size: var(--quail-message-size);
@@ -3085,6 +3089,7 @@ button.row-title:disabled {
   --font-family-body: var(--font-family-chat);
   --font-family-heading: var(--font-family-chat);
   --text-body-weight: var(--quail-message-weight);
+  inline-size: 100%;
   max-width: 100%;
   min-width: 0;
   font-family: var(--font-family-chat);
