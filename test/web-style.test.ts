@@ -1368,35 +1368,35 @@ describe('the surfaces and the one column', () => {
     light: { base: 113, through: 0.478 },
   };
 
-  /**
-   * How far the frosted sidebar may stray from its spec, in levels of 255. Dark mode can be solved exactly; light
-   * mode's material alone is brighter than the spec over a black desktop, so even white glass comes out a little light.
-   */
-  const GLASS_TOLERANCE: Record<Theme, number> = { dark: 2, light: 8 };
+  /** The glass first solved to show the sidebar fill at 65%, which Astryx laid down twice: the sidebar the author chose. */
+  const CHOSEN_GLASS: Record<Theme, string> = { dark: '#0c21215f', light: '#f7ffff62' };
 
-  it.each(THEMES)('frosts the sidebar in the Quail app as its fill at 65% over the desktop, in %s', (theme) => {
+  it.each(THEMES)('frosts the sidebar in the Quail app as dark as the glass it had laid twice, in %s', (theme) => {
     // Painted once, as an image: Astryx's nav and its sticky header and foot inherit the background colour, so a
-    // translucent colour there was laid down again under each of them.
+    // translucent colour there was laid down again under each of them, and the header and foot came out darker.
     const selector = ':root[data-title-bar="hidden"] .astryx-app-shell-sidenav';
     expect(declared(selector, 'background-color')).toBe('transparent');
-    expect(declared(selector, 'background-image')).toBe(
-      'linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass))',
-    );
-    const glass = 'var(--quail-sidebar-glass)';
+    const image = declared(selector, 'background-image') ?? '';
+    expect(image).toContain('linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass))');
+    expect(image.match(/--quail-sidebar-glass/g)).toHaveLength(2);
     const grey = (v: number) => `#${Math.round(v).toString(16).padStart(2, '0').repeat(3)}`;
     const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
     for (const behind of [0, 128, 255]) {
       const material = grey(HUD[theme].base + HUD[theme].through * behind);
-      const shown = channels(paint(glass as string, theme, material));
-      const spec = channels(
-        paint('color-mix(in srgb, var(--quail-sidebar-fill) 65%, transparent)', theme, grey(behind)),
-      );
+      const shown = channels(paint('var(--quail-sidebar-glass)', theme, material));
+      const spec = channels(paint(CHOSEN_GLASS[theme], theme, paint(CHOSEN_GLASS[theme], theme, material)));
       for (const [i, value] of shown.entries()) {
-        expect(Math.abs(value - spec[i]), `${theme} over ${grey(behind)}: ${shown} vs ${spec}`).toBeLessThanOrEqual(
-          GLASS_TOLERANCE[theme],
-        );
+        expect(Math.abs(value - spec[i]), `${theme} over ${grey(behind)}: ${shown} vs ${spec}`).toBeLessThanOrEqual(1);
       }
     }
+  });
+
+  it('lays a sheen down the sidebar and a hairline of light on its edge with the chat, so it reads as glass', () => {
+    const selector = ':root[data-title-bar="hidden"] .astryx-app-shell-sidenav';
+    expect(declared(selector, 'background-image')).toMatch(
+      /^linear-gradient\(var\(--quail-sidebar-sheen\), transparent\)/,
+    );
+    expect(declared(selector, 'box-shadow')).toBe('inset -1px 0 0 var(--quail-sidebar-edge)');
   });
 
   it('paints the chat fill as the page colour, so no surface on the body drifts from the chat', () => {

@@ -980,12 +980,16 @@ button.shell-account:focus-visible {
  * In the Quail app the sidebar is frosted glass: --quail-sidebar-glass over the window's HUD material
  * (electron/windows.ts), which blurs the desktop, so the window's own layers are clear there. The glass is painted as
  * an image, not a colour: Astryx's nav and its sticky header and foot inherit the background colour, so a translucent
- * colour was laid down three times under the header and the foot, which read as darker bands. A browser has only the
- * page behind the sidebar, so it keeps the fill solid.
+ * colour was laid down three times under the header and the foot, which read as darker bands. Over the glass, a
+ * sheen fades down from the top and a hairline of light runs along the edge with the chat, so it reads as glass. A
+ * browser has only the page behind the sidebar, so it keeps the fill solid.
  */
 :root[data-title-bar="hidden"] .astryx-app-shell-sidenav {
   background-color: transparent;
-  background-image: linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass));
+  background-image:
+    linear-gradient(var(--quail-sidebar-sheen), transparent),
+    linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass));
+  box-shadow: inset -1px 0 0 var(--quail-sidebar-edge);
 }
 
 :root[data-title-bar="hidden"],
