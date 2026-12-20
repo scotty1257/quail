@@ -48,6 +48,24 @@ describe('readQuestion', () => {
     expect(read({ question: 'Which?', options: plain }).options).toEqual(plain);
   });
 
+  // A marker with nothing after it has no space to match on, so it used to survive as an option the user could pick.
+  it('drops an option that is only a list marker', () => {
+    for (const marker of ['-', '*', '•', '–', '—', '1.', '2)', '12.', 'a)', 'B.', '(b)', ' - ', '1. \t'])
+      expect(read({ question: 'Which?', options: ['SQLite', marker, 'Postgres'] }).options, marker).toEqual([
+        'SQLite',
+        'Postgres',
+      ]);
+    expect(refused({ question: 'Which?', options: ['-', '*'] })).toContain('Give 2 to 4 options');
+    expect(refused({ question: 'Which?', options: '1.\n2.\n3.' })).toContain('got 0');
+    expect(refused({ question: 'Which?', options: ['1.', '2) Postgres'] })).toContain('got 1');
+  });
+
+  it('keeps an option that starts like a marker and says something', () => {
+    const plain = ['-O2 flag', '1.5 GB', '*.ts files', 'a)bc', '1', 'a', '--', '1.)', '(1'];
+    expect(read({ question: 'Which?', options: plain.slice(0, 5) }).options).toEqual(plain.slice(0, 5));
+    expect(read({ question: 'Which?', options: plain.slice(5) }).options).toEqual(plain.slice(5));
+  });
+
   it('splits options sent as one string on its lines', () => {
     expect(read({ question: 'Which backend?', options: 'SQLite\nPostgres' }).options).toEqual(['SQLite', 'Postgres']);
     expect(read({ question: 'Which backend?', options: '1. SQLite\r\n2. Postgres\n' }).options).toEqual([

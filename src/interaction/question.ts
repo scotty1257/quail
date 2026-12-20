@@ -35,8 +35,12 @@ export const NO_ANSWER = 'No answer was given. Choose the option you think is be
 /** What every refusal ends with, so a model that sent a bad list reads what a good one is. */
 const WHAT_TO_SEND = 'Give 2 to 4 options, one short line each, your recommendation first.';
 
-/** A list marker a model puts before an option: "1. ", "2) ", "(b) ", "a) ", "B. ", "- ", "* ", "• ". */
-const LIST_MARKER = /^(?:\(?(?:\d{1,2}|[a-z])[.)]|[-*•–—])\s+/i;
+/**
+ * A list marker a model puts before an option: "1. ", "2) ", "(b) ", "a) ", "B. ", "- ", "* ", "• ". The marker ends
+ * at a space or at the end of the option, so an option that is only a marker ("-", "1.") is left empty and dropped,
+ * while one that merely starts like a marker ("-O2 flag", "1.5 GB") is kept whole.
+ */
+const LIST_MARKER = /^(?:\(?(?:\d{1,2}|[a-z])[.)]|[-*•–—])(?:\s+|$)/i;
 
 /** An option that only says "Other" or "Something else", with or without words in brackets after it. */
 const OTHER_ONLY = /^(?:other|something else)[\s.:…]*(?:[([][^)\]]*[)\]])?[\s.:…]*$/i;
