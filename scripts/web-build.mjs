@@ -129,13 +129,12 @@ async function layerRulesCss() {
  */
 export const FONT_FILES = [
   'literata-latin-wght-normal.woff2',
-  'fredoka-latin-wght-normal.woff2',
   'jetbrains-mono-latin-wght-normal.woff2',
   'jetbrains-mono-latin-ext-wght-normal.woff2',
 ];
 
 /** The licence texts that travel with the fonts wherever they are copied, as the Open Font License asks. */
-export const FONT_LICENSES = ['OFL-literata.txt', 'OFL-fredoka.txt', 'OFL-jetbrains-mono.txt'];
+export const FONT_LICENSES = ['OFL-literata.txt', 'OFL-jetbrains-mono.txt'];
 
 /** Copies one font, stopping the build if the file is not a woff2 (a truncated or replaced download). */
 function copyFont(from, file, outdir) {

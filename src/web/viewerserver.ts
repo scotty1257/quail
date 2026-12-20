@@ -34,7 +34,6 @@ const OPEN_FILES = new Set([PAGE, '/viewer.js', '/viewer.css', '/layer-rules.css
 export const VIEWER_FONT_PATHS: ReadonlySet<string> = new Set(
   [
     'literata-latin-wght-normal.woff2',
-    'fredoka-latin-wght-normal.woff2',
     'jetbrains-mono-latin-wght-normal.woff2',
     'jetbrains-mono-latin-ext-wght-normal.woff2',
   ].map((file) => `/fonts/${file}`),

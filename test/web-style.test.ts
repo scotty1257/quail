@@ -1071,13 +1071,11 @@ describe('the browser stylesheet', () => {
       for (const css of [FONTS, ASTRYX, CSS]) expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
       const styles = (family: string) =>
         [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
-      // The interface and the messages are the system's SF Pro, so only the serif, the greeting's face and the code
-      // face ship.
-      expect([...new Set(faces.map((f) => f.family))].sort()).toEqual(['Fredoka', 'JetBrains Mono', 'Literata']);
+      // The interface and the messages are the system's SF Pro, so only the serif and the code face ship.
+      expect([...new Set(faces.map((f) => f.family))].sort()).toEqual(['JetBrains Mono', 'Literata']);
       // The serif is never set in italic (a greeting and titles), so only its roman file ships.
       expect(styles('Literata')).toEqual(['normal']);
       expect(styles('JetBrains Mono')).toEqual(['normal']);
-      expect(styles('Fredoka')).toEqual(['normal']);
     });
 
     it('keeps each font file in web/fonts as a real woff2, with its licence beside it', () => {
@@ -1087,7 +1085,7 @@ describe('the browser stylesheet', () => {
         expect(bytes.length, file).toBeGreaterThan(8000);
       }
       expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
-      for (const family of ['literata', 'fredoka', 'jetbrains-mono']) {
+      for (const family of ['literata', 'jetbrains-mono']) {
         const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
         expect(existsSync(licence), licence).toBe(true);
         expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -1119,8 +1117,6 @@ describe('the browser stylesheet', () => {
         animation: 'none',
         color: 'var(--color-text-primary)',
       });
-      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-fredoka.txt'), 'utf8');
-      expect(licence).toMatch(/^Copyright 2016 The Fredoka Project Authors/);
     });
 
     it("declares the serif over the whole of its weight axis, and carries the Literata project's own licence", () => {
@@ -1140,10 +1136,13 @@ describe('the browser stylesheet', () => {
       }
     });
 
-    it('names the serif it replaced nowhere in the page or its build: no file, stylesheet or script', () => {
-      // Spelled in two parts so this file does not match itself.
-      const gone = new RegExp([['news', 'reader'].join(''), ['bes', 'ley'].join('')].join('|'), 'i');
-      const named = ['web', 'scripts']
+    it('names the faces it replaced nowhere in the page, its build or its server: no file, stylesheet or script', () => {
+      // Spelled in two parts so this file does not match itself: two earlier serifs and the greeting's old rounded face.
+      const gone = new RegExp(
+        [['news', 'reader'].join(''), ['bes', 'ley'].join(''), ['fred', 'oka'].join('')].join('|'),
+        'i',
+      );
+      const named = ['web', 'scripts', join('src', 'web')]
         .flatMap((dir) =>
           filesUnder(join(ROOT, dir), (n) => /\.(ts|tsx|css|html|js|mjs|md|json|webmanifest|txt)$/.test(n)),
         )
