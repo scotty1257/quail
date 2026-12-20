@@ -30,14 +30,15 @@ const MAIN = 'dist/desktop-main.mjs';
 export const APP_ICON = 'dist/Quail.icns';
 
 /**
- * What the app runs from dist/: the main process, the preload, the engine, the CAD reader's worker, the screen
- * helper's Swift source (the engine compiles it on first use) and the web client. Nothing else from the checkout goes
+ * What the app runs from dist/: the main process, the preload, the engine, the sidebar's Liquid Glass add-on, the CAD
+ * reader's worker, the screen helper's Swift source (the engine compiles it on first use) and the web client. Nothing else from the checkout goes
  * in: not the sources, the tests, macos/, the CLI bundles or the source maps.
  */
 const APP_FILES = [
   MAIN,
   'dist/desktop-preload.cjs',
   'dist/desktop-engine.mjs',
+  'dist/desktop-glass.node',
   'dist/cad-worker.js',
   'dist/screen-helper.swift',
   'dist/web',

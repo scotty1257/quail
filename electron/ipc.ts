@@ -22,4 +22,5 @@ export const IPC = {
   terminalResize: 'quail:terminal-resize',
   terminalClose: 'quail:terminal-close',
   terminalPort: 'quail:terminal-port',
+  glass: 'quail:glass',
 } as const;

@@ -5,6 +5,7 @@ import {
   type DocumentRead,
   type DocumentSaved,
   HIDDEN_TITLE_BAR_ARG,
+  LIQUID_GLASS_ARG,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   type RecentFolder,
@@ -48,6 +49,8 @@ const bridge: DesktopBridge = {
   },
   // A sandboxed preload still has the process's arguments, where the main process put this window's (titleBarFor).
   titleBarHidden: process.argv.includes(HIDDEN_TITLE_BAR_ARG),
+  liquidGlass: process.argv.includes(LIQUID_GLASS_ARG),
+  glass: (width) => ipcRenderer.send(IPC.glass, width),
 };
 
 contextBridge.exposeInMainWorld('quailDesktop', bridge);

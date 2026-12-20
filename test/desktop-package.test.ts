@@ -171,6 +171,7 @@ describe('packagerOptions', () => {
       '/dist/desktop-main.mjs',
       '/dist/desktop-preload.cjs',
       '/dist/desktop-engine.mjs',
+      '/dist/desktop-glass.node',
       '/dist/cad-worker.js',
       '/dist/screen-helper.swift',
       '/dist/web',

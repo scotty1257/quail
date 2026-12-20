@@ -5,6 +5,7 @@ import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { SIDEBAR_GLASS } from '../electron/glass';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { SPECKLE_STEPS, SPECKLE_TICK_MS } from '../src/art/motion';
@@ -1397,6 +1398,20 @@ describe('the surfaces and the one column', () => {
       /^linear-gradient\(var\(--quail-sidebar-sheen\), transparent\)/,
     );
     expect(declared(selector, 'box-shadow')).toBe('inset -1px 0 0 var(--quail-sidebar-edge)');
+  });
+
+  it("draws the margin around the Liquid Glass panel at the add-on's inset and radius, and leaves the panel clear", () => {
+    const root = ':root[data-glass="native"]';
+    expect(lengthPx(declared(root, '--quail-glass-inset') ?? '')).toBe(SIDEBAR_GLASS.inset);
+    expect(lengthPx(declared(root, '--quail-glass-radius') ?? '')).toBe(SIDEBAR_GLASS.radius);
+    const column = `${root} .astryx-app-shell-sidenav`;
+    // The page paints nothing over the panel, or the glass under it would not show.
+    expect(declared(column, 'background-image')).toBe('none');
+    expect(declared(column, 'box-shadow')).toBe('none');
+    const margin = `${column}::before`;
+    expect(declared(margin, 'inset')).toBe('var(--quail-glass-inset)');
+    expect(declared(margin, 'border-radius')).toBe('var(--quail-glass-radius)');
+    expect(declared(margin, 'box-shadow')).toContain('var(--quail-chat-fill)');
   });
 
   it('paints the chat fill as the page colour, so no surface on the body drifts from the chat', () => {

@@ -1,5 +1,5 @@
 import type { BrowserWindowConstructorOptions } from 'electron';
-import { HIDDEN_TITLE_BAR_ARG, type WindowState } from '../web/src/desktop';
+import { HIDDEN_TITLE_BAR_ARG, LIQUID_GLASS_ARG, type WindowState } from '../web/src/desktop';
 import { parseRoute, type Route } from '../web/src/router';
 import { linkAction } from './links';
 
@@ -32,8 +32,11 @@ export interface TitleBar {
  * nothing else. The material is the HUD's, the clearest macOS offers (56% of the desktop through it in dark mode,
  * 48% in light); the sidebar material let only 18% through, so the sidebar read as solid. It stays on while the
  * window is in the background ('active'): with 'followWindow' it went flat whenever another app was in front.
+ *
+ * With `glass` (the Liquid Glass add-on loaded, electron/glass.ts) the page is told so too, and lays its sidebar over
+ * the glass panel instead of painting the glass itself.
  */
-export function titleBarFor(route: Route): TitleBar {
+export function titleBarFor(route: Route, glass = false): TitleBar {
   if (route.page === 'document') return { window: {}, args: [] };
   return {
     window: {
@@ -43,7 +46,7 @@ export function titleBarFor(route: Route): TitleBar {
       visualEffectState: 'active',
       backgroundColor: '#00000000',
     },
-    args: [HIDDEN_TITLE_BAR_ARG],
+    args: glass ? [HIDDEN_TITLE_BAR_ARG, LIQUID_GLASS_ARG] : [HIDDEN_TITLE_BAR_ARG],
   };
 }
 

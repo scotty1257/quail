@@ -278,11 +278,21 @@ describe('markTitleBar', () => {
   });
 
   it('leaves the page of a document window, which keeps its title bar, and of a browser unmarked', () => {
-    for (const bridge of [{ titleBarHidden: false }, undefined]) {
+    for (const bridge of [{ titleBarHidden: false }, { titleBarHidden: false, liquidGlass: true }, undefined]) {
       const root = { dataset: {} as DOMStringMap };
       markTitleBar(root, bridge);
       expect(root.dataset.titleBar).toBeUndefined();
+      expect(root.dataset.glass).toBeUndefined();
     }
+  });
+
+  it('marks the page of a window that draws Liquid Glass behind its sidebar, so the sidebar stays clear over it', () => {
+    const glass = { dataset: {} as DOMStringMap };
+    markTitleBar(glass, { titleBarHidden: true, liquidGlass: true });
+    expect(glass.dataset).toEqual({ titleBar: 'hidden', glass: 'native' });
+    const plain = { dataset: {} as DOMStringMap };
+    markTitleBar(plain, { titleBarHidden: true, liquidGlass: false });
+    expect(plain.dataset.glass).toBeUndefined();
   });
 });
 

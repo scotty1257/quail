@@ -96,6 +96,13 @@ export interface DesktopBridge {
    * document window keeps its title bar, so this is false there.
    */
   titleBarHidden?: boolean;
+  /**
+   * The window draws macOS 26's Liquid Glass behind the sidebar (electron/glass.ts): the page marks itself
+   * (markTitleBar) and reports the sidebar's width with `glass`.
+   */
+  liquidGlass?: boolean;
+  /** Puts the window's glass panel on the sidebar column, `width` CSS pixels wide, or takes it away (null). */
+  glass?(width: number | null): void;
 }
 
 /** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
@@ -134,14 +141,23 @@ export const PORT_CLOSED_MESSAGE = 'quail:port-closed';
 export const HIDDEN_TITLE_BAR_ARG = '--quail-hidden-title-bar';
 
 /**
+ * The command-line argument the main process gives the page of a window that draws Liquid Glass behind its sidebar,
+ * which the preload reads into DesktopBridge.liquidGlass.
+ */
+export const LIQUID_GLASS_ARG = '--quail-liquid-glass';
+
+/**
  * Marks the page of a window with no title bar (`data-title-bar="hidden"` on the root), so app.css moves the sidebar's
- * heading and the top row clear of the window's buttons and lets the top band move the window.
+ * heading and the top row clear of the window's buttons and lets the top band move the window. A window that also
+ * draws Liquid Glass behind its sidebar is marked `data-glass="native"`, so app.css leaves the sidebar clear over it.
  */
 export function markTitleBar(
   root: Pick<HTMLElement, 'dataset'>,
-  bridge: Pick<DesktopBridge, 'titleBarHidden'> | undefined,
+  bridge: Pick<DesktopBridge, 'titleBarHidden' | 'liquidGlass'> | undefined,
 ): void {
-  if (bridge?.titleBarHidden) root.dataset.titleBar = 'hidden';
+  if (!bridge?.titleBarHidden) return;
+  root.dataset.titleBar = 'hidden';
+  if (bridge.liquidGlass) root.dataset.glass = 'native';
 }
 
 /** The bridge when the page runs in the desktop app, undefined in a browser. */

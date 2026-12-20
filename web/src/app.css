@@ -999,6 +999,41 @@ button.shell-account:focus-visible {
 }
 
 /*
+ * On macOS 26 the Quail app draws real Liquid Glass behind the sidebar (electron/glass.ts): a native panel floating
+ * --quail-glass-inset in from the window's edges, with --quail-glass-radius corners. The page is clear over the panel,
+ * so the glass shows, and paints the margin around it in the chat's fill, so the panel floats over the window as a
+ * macOS 26 sidebar does. The margin is the shadow of a clear box the panel's size, clipped to the column. The
+ * column is padded by the inset at its sides and foot, so the rows sit inside the panel; its top is not, so the top
+ * row stays on the window buttons' line. The two lengths are the add-on's SIDEBAR_GLASS inset and radius (CSS pixels
+ * at 100% zoom); a test holds them equal.
+ */
+:root[data-glass="native"] {
+  --quail-glass-inset: var(--spacing-2);
+  --quail-glass-radius: calc(var(--spacing-4) + var(--spacing-0-5));
+}
+
+:root[data-glass="native"] .astryx-app-shell-sidenav {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  box-sizing: content-box;
+  padding-inline: var(--quail-glass-inset);
+  padding-block-end: var(--quail-glass-inset);
+  background-image: none;
+  box-shadow: none;
+}
+
+:root[data-glass="native"] .astryx-app-shell-sidenav::before {
+  content: "";
+  position: absolute;
+  inset: var(--quail-glass-inset);
+  z-index: -1;
+  border-radius: var(--quail-glass-radius);
+  box-shadow: 0 0 0 calc(var(--spacing-12) * 100) var(--quail-chat-fill);
+  pointer-events: none;
+}
+
+/*
  * The phone bar: the logo spelling the name, then the open conversation's title, cut with an ellipsis rather than
  * widening the bar. The title's box is trimmed to its capitals and its baseline and stands the logo's descent up from
  * the bottom edge, so the logo's letter and the title share a baseline. Its padding keeps every glyph inside its

@@ -1,4 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
@@ -51,3 +53,32 @@ const spawnHelper = fileURLToPath(
   new URL(`../node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/spawn-helper`, import.meta.url),
 );
 if (existsSync(spawnHelper)) chmodSync(spawnHelper, 0o755);
+
+// The sidebar's Liquid Glass (electron/glass.ts): a Node-API module in Objective-C++, built with the Mac's own clang
+// (the Command Line Tools have it; Xcode isn't needed). Node-API is the same in Node and Electron, so the headers of
+// the Node running this script will do, and the module needs no rebuild when Electron changes. Its Node symbols are
+// left for the process that loads it to supply. Built for macOS 14 and up: it asks for the glass only on macOS 26.
+const nodeHeaders = join(dirname(dirname(process.execPath)), 'include', 'node');
+execFileSync(
+  'clang++',
+  [
+    '-std=c++17',
+    '-ObjC++',
+    '-fobjc-arc',
+    '-O2',
+    '-dynamiclib',
+    '-undefined',
+    'dynamic_lookup',
+    '-mmacosx-version-min=14.0',
+    '-arch',
+    process.arch === 'x64' ? 'x86_64' : 'arm64',
+    '-I',
+    nodeHeaders,
+    '-framework',
+    'AppKit',
+    fileURLToPath(new URL('../electron/glass/glass.mm', import.meta.url)),
+    '-o',
+    fileURLToPath(new URL('../dist/desktop-glass.node', import.meta.url)),
+  ],
+  { stdio: 'inherit' },
+);

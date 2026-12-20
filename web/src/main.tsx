@@ -18,6 +18,7 @@ import {
   windowView,
 } from './desktop';
 import { leave } from './foot';
+import { watchSidebarGlass } from './glass';
 import { morphPage } from './morph';
 import { portSocket } from './portsocket';
 import { RECENT_LIMIT, recentItems } from './recent';
@@ -372,6 +373,8 @@ if (documentPath === undefined) connection.connect();
 trackViewport();
 startTheme();
 markTitleBar(document.documentElement, bridge);
+// The window draws Liquid Glass behind the sidebar: tell it where the sidebar is (glass.ts).
+if (bridge?.liquidGlass && bridge.glass && documentPath === undefined) watchSidebarGlass(document, bridge.glass);
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(

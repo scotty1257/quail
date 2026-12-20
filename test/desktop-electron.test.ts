@@ -41,7 +41,7 @@ import {
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
 import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
-import { HIDDEN_TITLE_BAR_ARG, type WindowState } from '../web/src/desktop';
+import { HIDDEN_TITLE_BAR_ARG, LIQUID_GLASS_ARG, type WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 
 describe('linkAction', () => {
@@ -1087,6 +1087,12 @@ describe('titleBarFor', () => {
 
   it("keeps a document window's title bar, which carries the file's icon", () => {
     expect(titleBarFor(parseRoute(documentPagePath('/notes/plan.md')))).toEqual({ window: {}, args: [] });
+  });
+
+  it("tells an app window's page that the window draws Liquid Glass behind its sidebar, and a document window nothing", () => {
+    expect(titleBarFor(parseRoute('/'), true).args).toEqual([HIDDEN_TITLE_BAR_ARG, LIQUID_GLASS_ARG]);
+    expect(titleBarFor(parseRoute('/'), false).args).toEqual([HIDDEN_TITLE_BAR_ARG]);
+    expect(titleBarFor(parseRoute(documentPagePath('/notes/plan.md')), true).args).toEqual([]);
   });
 });
 

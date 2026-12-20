@@ -59,6 +59,7 @@ import {
   saveDocument,
 } from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
+import { glassPanel, loadGlass } from './glass';
 import { IPC } from './ipc';
 import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
@@ -109,6 +110,9 @@ const DIST = dirname(fileURLToPath(import.meta.url));
 const PRELOAD = join(DIST, 'desktop-preload.cjs');
 const ENGINE = join(DIST, 'desktop-engine.mjs');
 const STATIC_DIR = join(DIST, 'web');
+
+/** The sidebar's Liquid Glass (electron/glass.ts): undefined when the add-on is missing or the Mac predates macOS 26. */
+const GLASS = loadGlass(join(DIST, 'desktop-glass.node'));
 
 /** How long window moves and navigations settle before windows.json is written. */
 const SAVE_WINDOWS_DELAY_MS = 500;
@@ -443,7 +447,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
       )
     : {};
   const route = parseRoute(path);
-  const titleBar = titleBarFor(route);
+  const titleBar = titleBarFor(route, GLASS !== undefined);
   const win = new BrowserWindow({
     width: 1100,
     height: 760,
@@ -676,6 +680,12 @@ function listenToPages(): void {
   listen(IPC.terminalClose, (event, id) => {
     const terminal = asTerminalId(id);
     if (terminal) terminals.close(event.sender.id, terminal);
+  });
+  listen(IPC.glass, (event, width) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || !GLASS) return;
+    const panel = glassPanel(width, win.getContentBounds().width, event.sender.getZoomFactor());
+    GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
 }
