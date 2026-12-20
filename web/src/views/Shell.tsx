@@ -31,12 +31,14 @@ import {
   NavArrowRight,
   Puzzle,
   Settings,
+  SidebarCollapse,
+  SidebarExpand,
   User,
 } from '../icons';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { renameBlurCancels } from '../sessions';
-import { disclosure, marksPage, type NavPage, useCollapsible } from '../sidebar';
+import { disclosure, marksPage, type NavPage, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { RisingBanner, saveAndClose, usePending } from './page';
 import { rowMenu } from './Sessions';
@@ -84,6 +86,23 @@ const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = {
 const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize =>
   collapsed || mode === 'topbar' ? 'sm' : 'md';
 
+/** The sidebar's hide button, in the desktop app: it takes the whole sidebar away, and the reveal button brings it back. */
+const hideSidebar = (): void => setCollapsed('hidden', true);
+
+/** The button that brings the hidden sidebar back, standing on the window's top row after its buttons. */
+function RevealSidebar(): ReactNode {
+  return (
+    <IconButton
+      className="shell-reveal"
+      variant="ghost"
+      label="Show sidebar"
+      tooltip="Show sidebar"
+      icon={<Icon icon={SidebarExpand} />}
+      onClick={() => setCollapsed('hidden', false)}
+    />
+  );
+}
+
 /**
  * The sidebar's heading: the logo spelling the name, its Q the logo's letter, linking home. The name is still the
  * link's text, for screen readers; the stylesheet hides it from sight. SideNav draws its header in three places (the
@@ -91,10 +110,34 @@ const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize 
  * title is added there alone. It sits in its own element so one long line truncates instead of widening the bar. In
  * the rail Astryx shows the logo alone, still linking home, with the name as its label and its tooltip, so the logo
  * is the letter alone there. While `working` (the open conversation is busy) the logo's topknot nods.
+ *
+ * The desktop app's wide sidebar has no logo: its header is the window's top row, empty under the window's buttons,
+ * with a button at its end that hides the sidebar, as a Mac app's sidebar has.
  */
-export function ShellHeading({ title, working = false }: { title?: string; working?: boolean }): ReactNode {
+export function ShellHeading({
+  title,
+  working = false,
+  desktop = false,
+}: {
+  title?: string;
+  working?: boolean;
+  desktop?: boolean;
+}): ReactNode {
   const mode = useSideNavRenderMode();
   const collapsed = useSideNavCollapse().isCollapsed;
+  if (desktop && mode === 'default' && !collapsed) {
+    return (
+      <div className="shell-desktop-head">
+        <IconButton
+          variant="ghost"
+          label="Hide sidebar"
+          tooltip="Hide sidebar"
+          icon={<Icon icon={SidebarCollapse} />}
+          onClick={hideSidebar}
+        />
+      </div>
+    );
+  }
   const logo = <Logo size={headingLogoSize(mode, collapsed)} word={!collapsed} working={working} />;
   const heading = <SideNavHeading heading="Quail" headingHref="/" icon={logo} className="shell-heading" />;
   if (mode !== 'topbar' || !title) return heading;
@@ -659,7 +702,7 @@ export function ShellNav({
 }: ShellNavProps): ReactNode {
   return (
     <SideNav
-      header={<ShellHeading title={title} working={working} />}
+      header={<ShellHeading title={title} working={working} desktop={client === 'desktop'} />}
       footer={<ShellFoot current={current} client={client} onSignOut={onSignOut} />}
       collapsible={sidebarFor(client)}
     >
@@ -693,6 +736,8 @@ export function Shell({
     className: 'shell-recent-panel',
     padding: 2,
   });
+  // Only the desktop app can hide its sidebar; a browser keeps the rail.
+  const hidden = useCollapsible('hidden').isCollapsed && props.client === 'desktop';
   const banners =
     notice || error ? (
       <>
@@ -701,7 +746,13 @@ export function Shell({
       </>
     ) : undefined;
   return (
-    <AppShell height="fill" sideNav={<ShellNav {...props} panel={panel} />} banner={banners} contentPadding={4}>
+    <AppShell
+      height="fill"
+      sideNav={hidden ? undefined : <ShellNav {...props} panel={panel} />}
+      banner={banners}
+      contentPadding={4}
+    >
+      {hidden && <RevealSidebar />}
       {children}
       <RecentPanel
         popover={panel}

@@ -207,8 +207,42 @@ describe('the app shell', () => {
       expect(row?.tag).toMatch(/aria-current="page"/);
     });
 
-    it('shows the logo spelling the name, as the drawer does', () => {
-      expect(html()).toMatch(/class="[^"]*\blogo-md\b/);
+    it("has no logo: its head is the window's top row, with a button that hides the sidebar", () => {
+      const out = html();
+      expect(out).not.toMatch(/class="logo[ "]/);
+      expect(out).not.toContain('astryx-side-nav-heading');
+      const head = out.match(/<div class="shell-desktop-head">[\s\S]*?<\/div>/)?.[0] ?? '';
+      expect(head).toContain('aria-label="Hide sidebar"');
+      expect(head).toContain('iconoir-sidebar-collapse');
+    });
+
+    it('is taken away whole once hidden, leaving a button on the top row to bring it back', () => {
+      loadSidebar({ getItem: (key: string) => (key === 'quail.sidebar.hidden' ? 'true' : null) });
+      const out = html();
+      expect(out).not.toContain('astryx-app-shell-sidenav');
+      expect(out).not.toContain('shell-desktop-head');
+      const reveal = out.match(/<button[^>]*class="[^"]*shell-reveal[^"]*"[^>]*>/)?.[0] ?? '';
+      expect(reveal).toContain('aria-label="Show sidebar"');
+      expect(out).toContain('iconoir-sidebar-expand');
+    });
+
+    it('stays in a browser however it was left, since only the app can hide it', () => {
+      loadSidebar({ getItem: (key: string) => (key === 'quail.sidebar.hidden' ? 'true' : null) });
+      const out = render({ current: 'home' });
+      expect(out).toContain('astryx-app-shell-sidenav');
+      expect(out).not.toContain('shell-reveal');
+    });
+
+    it('keeps the logo in the drawer of a narrow desktop window', () => {
+      const out = renderToStaticMarkup(
+        createElement(SideNavRenderContext, { value: 'drawer' }, createElement(ShellHeading, { desktop: true })),
+      );
+      expect(out).toMatch(/class="[^"]*\blogo-md\b/);
+      expect(out).not.toContain('shell-desktop-head');
+    });
+
+    it('is not hideable in a browser, which keeps its rail and its logo', () => {
+      expect(render({ current: 'home' })).not.toContain('shell-desktop-head');
     });
 
     it('keeps the icon rail in a browser', () => {

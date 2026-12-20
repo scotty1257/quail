@@ -502,6 +502,32 @@
 }
 
 /*
+ * The desktop app's wide sidebar has no logo: its header is the top row, 48px tall, empty under the window's buttons,
+ * with the hide button at its end, centred on the buttons' middle. The row is the title line, so the pages start
+ * under it. The button that brings the sidebar back stands where the buttons end, and what is on the top row (a
+ * conversation's title, a page's title) starts after it.
+ */
+.shell-desktop-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  block-size: var(--quail-title-line);
+  margin-block-end: var(--spacing-2);
+}
+
+:root[data-title-bar="hidden"] .shell-reveal {
+  position: fixed;
+  inset-block-start: calc(var(--quail-title-line) / 2 - var(--size-element-lg) / 2);
+  inset-inline-start: var(--quail-window-buttons-clear);
+  z-index: 1;
+}
+
+:root[data-title-bar="hidden"] .astryx-app-shell:has(.shell-reveal) :is(.chat-corner, .page-frame) {
+  margin-inline-start: 0;
+  padding-inline-start: calc(var(--quail-window-buttons-clear) + var(--size-element-lg) - var(--spacing-4));
+}
+
+/*
  * Below the sidebar's breakpoint the sidebar is a 48px bar across the top. It moves 8px down, so its middle is the
  * buttons' middle, and starts after them; the bar's own 8px padding is part of the gap.
  */

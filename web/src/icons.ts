@@ -45,6 +45,8 @@ import {
   Settings as SettingsGlyph,
   ShareAndroid as ShareAndroidGlyph,
   ShareIos as ShareIosGlyph,
+  SidebarCollapse as SidebarCollapseGlyph,
+  SidebarExpand as SidebarExpandGlyph,
   Terminal as TerminalGlyph,
   TextBox as TextBoxGlyph,
   Text as TextGlyph,
@@ -126,6 +128,8 @@ export const RefreshDouble = iconoir(RefreshDoubleGlyph, 'refresh-double');
 export const Restart = iconoir(RestartGlyph, 'restart');
 export const Search = iconoir(SearchGlyph, 'search');
 export const Settings = iconoir(SettingsGlyph, 'settings');
+export const SidebarCollapse = iconoir(SidebarCollapseGlyph, 'sidebar-collapse');
+export const SidebarExpand = iconoir(SidebarExpandGlyph, 'sidebar-expand');
 export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
 export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
 export const Terminal = iconoir(TerminalGlyph, 'terminal');

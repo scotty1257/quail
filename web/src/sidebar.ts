@@ -17,9 +17,10 @@ export function marksPage(page: NavPage, current: Route['page'], isRail: boolean
 
 /**
  * The part of the sidebar the owner can fold away: Recent's list in the phone's drawer, which its first day label
- * folds. The wide window's sidebar is always the icon rail, so it has nothing to fold.
+ * folds, and in the desktop app the whole sidebar ('hidden', which the button at the head of its sidebar sets). The
+ * wide window's sidebar in a browser is always the icon rail, so it has nothing to fold.
  */
-export type SidebarPart = 'recent';
+export type SidebarPart = 'recent' | 'hidden';
 
 /** A section of the settings page, by the slug of its name: each folds on its own. */
 export type SettingsPart = `settings.${string}`;
@@ -30,6 +31,7 @@ export type FoldablePart = SidebarPart | SettingsPart;
 /** Kept in this browser: a phone and a desktop want different sidebars, so the server does not hold it. */
 export function storageKey(part: FoldablePart): string {
   if (part === 'recent') return 'quail.sidebar.recentCollapsed';
+  if (part === 'hidden') return 'quail.sidebar.hidden';
   return `quail.${part}.collapsed`;
 }
 
