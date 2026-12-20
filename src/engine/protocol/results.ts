@@ -188,7 +188,8 @@ export type ExtensionSkillRow = {
 /** How one MCP server is running (src/mcp/index.ts McpStatus). */
 export type McpServerStatus = {
   name: string;
-  state: 'running' | 'failed' | 'stopped';
+  /** `starting`: its start hasn't finished, so a conversation opened now doesn't get its tools. */
+  state: 'starting' | 'running' | 'failed' | 'stopped';
   error?: string;
   tools: number;
   resources: number;

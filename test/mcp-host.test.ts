@@ -35,6 +35,15 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+/** Waits until `check` holds, for a server still starting after the cap. */
+async function until(check: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 const states = (h: McpHost) => Object.fromEntries(h.status().map((s) => [s.name, s.state]));
 
 describe('createMcpHost', () => {
@@ -70,6 +79,43 @@ describe('createMcpHost', () => {
     await first;
     expect((await second).map((s) => s.name)).toEqual(['two']);
     expect(states(host)).toEqual({ two: 'running' });
+  });
+
+  it('is ready after the cap when a server never finishes starting, which keeps starting in the background', async () => {
+    const config = loadConfig();
+    config.mcp.servers.stuck = {
+      command: process.execPath,
+      args: [script],
+      env: { FAKE_MCP_TOOLS: 'hang' },
+      startup_timeout: 600,
+    };
+    host = createMcpHost(config, 100);
+    const begun = Date.now();
+    await host.ready;
+    expect(Date.now() - begun).toBeLessThan(2000);
+    expect(states(host)).toEqual({ stuck: 'starting' });
+  });
+
+  it('answers a restart within the cap when a server hangs, and the next restart is not held behind it', async () => {
+    const hang = [`env = { FAKE_MCP_TOOLS = "hang" }`, 'startup_timeout = 600'].join('\n');
+    mkdirSync(join(configPath(), '..'), { recursive: true });
+    const stuck = (name: string) =>
+      [
+        `[mcp.servers.${name}]`,
+        `command = ${JSON.stringify(process.execPath)}`,
+        `args = [${JSON.stringify(script)}]`,
+        hang,
+      ].join('\n');
+    writeFileSync(configPath(), `${stuck('stuck')}\n`);
+    host = createMcpHost(loadConfig(), 100);
+    const begun = Date.now();
+    expect((await host.reload()).map((s) => s.state)).toEqual(['starting']);
+    writeServers('one');
+    expect((await host.reload()).map((s) => s.name)).toEqual(['one']);
+    expect(Date.now() - begun).toBeLessThan(5000);
+    // On a slow machine its start may outlast the small cap; it still comes up.
+    const h = host;
+    await until(() => states(h).one === 'running');
   });
 
   it('stops every server', async () => {

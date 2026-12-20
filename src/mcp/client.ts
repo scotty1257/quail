@@ -46,6 +46,13 @@ type Capabilities = Record<string, unknown>;
 /** The most items quail keeps from one list (tools, resources, templates, prompts), however many pages it takes. */
 const LIST_CAP = 500;
 
+/**
+ * The most pages quail asks for in one list. Each page has its own request timeout but nothing bounded their number:
+ * a server answering empty pages with a fresh nextCursor each time kept its start (and every session waiting on it)
+ * going forever.
+ */
+export const PAGE_CAP = 50;
+
 /** How long a resource read, a live resource list or a prompt fetch may take. */
 const READ_TIMEOUT_MS = 30_000;
 
@@ -198,11 +205,21 @@ export class McpClient {
     return all.filter((p) => typeof p?.name === 'string');
   }
 
-  /** Every item of a paginated list (`key` names the array in each page), up to LIST_CAP. */
+  /**
+   * Every item of a paginated list (`key` names the array in each page), up to LIST_CAP items or PAGE_CAP pages; a
+   * list cut at the page cap leaves a warning.
+   */
   private async listAll<T>(method: string, key: string, timeoutMs: number, signal?: AbortSignal): Promise<T[]> {
     const out: T[] = [];
     let cursor: string | undefined;
+    let pages = 0;
     do {
+      if (++pages > PAGE_CAP) {
+        this.warnings.push(
+          `MCP server "${this.name}": ${method} went on past ${PAGE_CAP} pages; quail kept the first ${PAGE_CAP}.`,
+        );
+        break;
+      }
       const page = ((await this.request(method, cursor ? { cursor } : {}, timeoutMs, signal)) ?? {}) as Record<
         string,
         unknown

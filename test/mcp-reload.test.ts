@@ -202,6 +202,22 @@ describe('mcpStatus', () => {
     expect(byName.bad.error).toBeTruthy();
   });
 
+  it('stops reading a list after 50 pages, with a warning, so a server paging forever still starts', async () => {
+    await startMcpServersFrom({ pages: fake({ FAKE_MCP_TOOLS: 'endless' }) }, 5000);
+    const [s] = mcpStatus();
+    expect(s).toMatchObject({ state: 'running', tools: 0 });
+    expect(s.warnings).toContain('MCP server "pages": tools/list went on past 50 pages; quail kept the first 50.');
+  });
+
+  it('shows a server whose start has not finished as starting, and offers none of its tools yet', async () => {
+    const start = startMcpServersFrom({ slow: fake({ FAKE_MCP_TOOLS: 'hang' }) }, 60_000);
+    await until(() => client('slow')?.alive === true);
+    expect(mcpStatus()).toMatchObject([{ name: 'slow', state: 'starting' }]);
+    expect(mcpTools()).toEqual([]);
+    stopMcp();
+    await start;
+  });
+
   it('carries a list that failed at start as a warning', async () => {
     await startMcpServersFrom({ r: fake({ FAKE_MCP_RESOURCES_FAIL: '1' }) }, 5000);
     const [s] = mcpStatus();

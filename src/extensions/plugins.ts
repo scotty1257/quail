@@ -258,7 +258,8 @@ const BARE_REF = /\$(?!\{)[A-Za-z_]/;
 /**
  * `value` in quail's terms; throws a reason when it holds a reference that can't be translated exactly. quail expands
  * `$NAME` only in env and header values, so `where` (a command line, a url) allows `${CLAUDE_PLUGIN_ROOT}` alone. A
- * bare `$NAME` is refused everywhere: in a header it would send the user's secret wherever the plugin points.
+ * bare `$NAME` is refused everywhere: in a header it would send the user's secret wherever the plugin points. The
+ * reasons never quote the value: they reach read-only browsers, and the text may be a secret.
  */
 function expand(value: string, root: string, where?: string): string {
   if (BARE_REF.test(value)) throw new Error('it has a $ before a name, which quail would fill from your environment');
@@ -267,10 +268,10 @@ function expand(value: string, root: string, where?: string): string {
       if (root.includes('$')) throw new Error('its plugin folder has a $ in its path');
       return root;
     }
-    if (where) throw new Error(`it uses ${whole} in its ${where}, which quail can't pass`);
+    if (where) throw new Error(`it uses a \${…} form in its ${where}, which quail can't pass`);
     const next = value[at + whole.length] ?? '';
     if (ENV_NAME.test(inner) && !/[A-Za-z0-9_]/.test(next)) return `$${inner}`;
-    throw new Error(`it uses ${whole}, which quail can't expand`);
+    throw new Error("it uses a ${…} form quail can't expand");
   });
   if (out.includes('${')) throw new Error('it has an unclosed ${');
   return out;

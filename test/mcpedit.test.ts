@@ -200,6 +200,12 @@ describe('mcpServerProblem', () => {
       expect(problem, JSON.stringify([name, cfg])).toMatch(/\.$/);
     }
   });
+  it('allows a startup_timeout of up to 600 seconds, and says it is in seconds past that', () => {
+    expect(mcpServerProblem('n', { command: 'x', startup_timeout: 600 })).toBeUndefined();
+    expect(mcpServerProblem('n', { command: 'x', startup_timeout: 601 })).toBe(
+      'startup_timeout is in seconds and can be at most 600 (10 minutes).',
+    );
+  });
 });
 
 describe('removeMcpServer', () => {

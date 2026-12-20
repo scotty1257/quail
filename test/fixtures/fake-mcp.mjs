@@ -4,6 +4,8 @@
 // listed whether declared or not, so a test can tell the client didn't ask.
 // FAKE_MCP_RESOURCES_FAIL=1: resources/list answers with an error.
 // FAKE_MCP_NO_TEMPLATES=1: resources/templates/list answers method-not-found, as many servers do.
+// FAKE_MCP_TOOLS=hang: tools/list is never answered, so the start never finishes. FAKE_MCP_TOOLS=endless: every
+// tools/list page is empty and names a fresh next page.
 // FAKE_MCP_CALL=hang: tools/call is never answered. FAKE_MCP_CALL=exit: tools/call makes the server exit.
 import { createInterface } from 'node:readline';
 
@@ -31,6 +33,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return delay ? setTimeout(() => send(reply), delay) : send(reply);
   }
   if (msg.method === 'tools/list') {
+    if (process.env.FAKE_MCP_TOOLS === 'hang') return;
+    if (process.env.FAKE_MCP_TOOLS === 'endless')
+      return send({ id: msg.id, result: { tools: [], nextCursor: `page-${msg.id}` } });
     if (!msg.params?.cursor)
       return send({
         id: msg.id,

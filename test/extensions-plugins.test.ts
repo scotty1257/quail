@@ -269,6 +269,8 @@ describe('translatePluginMcp', () => {
     expect(Object.keys(out.servers)).toEqual(['sp-ok']);
     expect(out.problems).toHaveLength(1);
     expect(out.problems[0]).toMatch(/bad/);
+    // The reason goes to read-only browsers too, so it never quotes the value, which may be a secret.
+    if (value !== '${A') expect(out.problems[0]).not.toContain(value);
   });
 
   it.each([
@@ -290,6 +292,7 @@ describe('translatePluginMcp', () => {
     expect(out.servers).toEqual({});
     expect(out.problems[0]).toMatch(/can't pass/);
     expect(out.problems[0]).toMatch(where);
+    expect(out.problems[0]).not.toMatch(/TOKEN|BIN|PATH_PART/);
   });
 
   it('allows ${CLAUDE_PLUGIN_ROOT} in a url', () => {

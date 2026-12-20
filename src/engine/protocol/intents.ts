@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_STARTUP_TIMEOUT_S } from '../../mcp/transport';
 import {
   LETTERS,
   MAX_CONTENT_HEIGHT,
@@ -240,7 +241,7 @@ function extensionMethodSchemas() {
       cwd: z.string().max(4096).optional(),
       enabled: z.boolean().optional(),
       trust: z.boolean().optional(),
-      startup_timeout: z.number().max(86_400).optional(),
+      startup_timeout: z.number().max(MAX_STARTUP_TIMEOUT_S).optional(),
     }),
     'extensions.mcp.remove': z.strictObject({ name: serverName }),
     /** A skill's id is `<origin>/<name>`, a server's its name, a plugin's `<name>@<marketplace>`. */

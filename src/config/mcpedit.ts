@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
-import type { McpServerConfig } from '../mcp/transport';
+import { MAX_STARTUP_TIMEOUT_S, type McpServerConfig } from '../mcp/transport';
 import { writePrivateFile } from '../privatefs';
 import { headerName, isHeader, tomlKey } from './edit';
 
@@ -48,6 +48,9 @@ export function mcpServerProblem(name: string, cfg: McpServerConfig): string | u
   const timeout = cfg.startup_timeout;
   if (timeout !== undefined && !(typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0)) {
     return 'startup_timeout must be a number of seconds above 0.';
+  }
+  if (timeout !== undefined && timeout > MAX_STARTUP_TIMEOUT_S) {
+    return `startup_timeout is in seconds and can be at most ${MAX_STARTUP_TIMEOUT_S} (10 minutes).`;
   }
   return undefined;
 }

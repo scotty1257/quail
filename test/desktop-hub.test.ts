@@ -9,6 +9,7 @@ import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
+import { createMcpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -1032,5 +1033,27 @@ describe('MCP servers', () => {
     expect((await a.call('extensions.list', {})).ok).toBe(true);
     up();
     expect((await opening).ok).toBe(true);
+  });
+
+  it('opens a session once the cap has passed when a server never finishes starting', async () => {
+    const config = testConfig();
+    const script = join(__dirname, 'fixtures', 'fake-mcp.mjs');
+    config.mcp.servers.stuck = {
+      command: process.execPath,
+      args: [script],
+      env: { FAKE_MCP_TOOLS: 'hang' },
+      startup_timeout: 600,
+    };
+    const mcp = createMcpHost(config, 200);
+    try {
+      await hub.closeAll();
+      hub = new SessionHub({ config, roots: [root], mcp });
+      const begun = Date.now();
+      expect((await client().call('session.open', { cwd: projectDir(), mode: 'chat' })).ok).toBe(true);
+      expect(Date.now() - begun).toBeLessThan(5000);
+      expect(mcp.status()).toMatchObject([{ name: 'stuck', state: 'starting' }]);
+    } finally {
+      mcp.stop();
+    }
   });
 });

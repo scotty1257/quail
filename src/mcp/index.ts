@@ -5,7 +5,7 @@ import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
 import { resourceTools } from './resources';
 import { collectMcpTools, mcpToolName } from './tools';
-import type { McpServerConfig } from './transport';
+import { MAX_STARTUP_TIMEOUT_S, type McpServerConfig } from './transport';
 
 /**
  * The session's MCP servers. Servers come from [mcp.servers] in the config and from enabled Claude Code plugins
@@ -21,8 +21,11 @@ const trusted = new Set<string>();
 /** Warnings from starting servers and collecting their tools so far, one line each (shown by /mcp). */
 const skipped = new Set<string>();
 
+/** Names of servers whose start (handshake and lists) hasn't finished: none of their tools are offered yet. */
+const starting = new Set<string>();
+
 function runningClients(): McpClient[] {
-  return mcpClients().filter((c) => c.alive);
+  return mcpClients().filter((c) => c.alive && !starting.has(c.name));
 }
 
 /** The start-up and skipped-tool warnings so far, for the startup notices. */
@@ -68,12 +71,13 @@ export interface McpReload {
 }
 
 /**
- * One server as the extensions page shows it. `failed` means it never came up (its start threw); `stopped` means it
+ * One server as the extensions page shows it. `starting` means its start hasn't finished (a conversation opened now
+ * doesn't get its tools). `failed` means it never came up (its start threw); `stopped` means it
  * came up and is no longer running: it exited on its own, or quail stopped it. `error` says why in either case.
  */
 export interface McpStatus {
   name: string;
-  state: 'running' | 'failed' | 'stopped';
+  state: 'starting' | 'running' | 'failed' | 'stopped';
   error?: string;
   tools: number;
   resources: number;
@@ -107,9 +111,9 @@ async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): 
   clients.set(name, c);
   configKeys.set(name, serverKey(cfg));
   failedAtStart.delete(name);
+  starting.add(name);
   try {
-    // A positive startup_timeout (seconds) replaces the default wait; anything else keeps it.
-    await c.start(cfg.startup_timeout && cfg.startup_timeout > 0 ? cfg.startup_timeout * 1000 : timeoutMs);
+    await c.start(startWait(cfg, timeoutMs));
     return clients.get(name) === c ? { ok: true } : { superseded: true };
   } catch (e) {
     c.error ??= (e as Error).message;
@@ -117,7 +121,18 @@ async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): 
     if (clients.get(name) !== c) return { superseded: true };
     failedAtStart.add(name);
     return { ok: false, error: c.error };
+  } finally {
+    if (clients.get(name) === c) starting.delete(name);
   }
+}
+
+/**
+ * How long one request of a server's start may take: a positive startup_timeout (seconds, at most
+ * MAX_STARTUP_TIMEOUT_S, whatever a hand-edited config.toml says) replaces the default wait.
+ */
+function startWait(cfg: McpServerConfig, timeoutMs: number): number {
+  const s = cfg.startup_timeout;
+  return typeof s === 'number' && s > 0 ? Math.min(s, MAX_STARTUP_TIMEOUT_S) * 1000 : timeoutMs;
 }
 
 /** Start `servers` in parallel: the ones that came up, and the failures in the order they finished. */
@@ -164,11 +179,12 @@ export async function startMcpServersFrom(
   servers: Record<string, McpServerConfig>,
   timeoutMs = 10_000,
 ): Promise<McpStart> {
+  // Before anything is spawned: quitting while a server is still starting must not leave its process running.
+  stopOnExit();
   const wanted = enabledServers(servers);
   for (const [name, s] of wanted) if (s.trust) trusted.add(name);
   const { failed } = await startAll(wanted, timeoutMs);
   const warnings = collectWarnings();
-  stopOnExit();
   return { started: runningClients().map((c) => c.name), failed, warnings };
 }
 
@@ -207,6 +223,7 @@ const RESTARTED = 'restarted with new settings; open a new conversation to use t
  * `trusted` and the warnings are rebuilt from the new set.
  */
 export async function reloadMcp(servers: Record<string, McpServerConfig>, timeoutMs = 10_000): Promise<McpReload> {
+  stopOnExit();
   const wanted = new Map(enabledServers(servers));
   const kept: string[] = [];
   const stopped: string[] = [];
@@ -219,6 +236,7 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
       clients.delete(name);
       configKeys.delete(name);
       failedAtStart.delete(name);
+      starting.delete(name);
       if (wasAlive) stopped.push(name);
     } else if (c.alive && configKeys.get(name) === serverKey(cfg)) {
       kept.push(name);
@@ -234,7 +252,6 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
   const { started, failed } = await startAll(toStart, timeoutMs);
   skipped.clear();
   collectWarnings();
-  stopOnExit();
   return { started: started.sort(), kept, stopped, failed };
 }
 
@@ -245,7 +262,13 @@ export function mcpStatus(): McpStatus[] {
     const server = c.serverInfo?.name
       ? `${c.serverInfo.name}${c.serverInfo.version ? ` ${c.serverInfo.version}` : ''}`
       : undefined;
-    const state: McpStatus['state'] = c.alive ? 'running' : failedAtStart.has(c.name) ? 'failed' : 'stopped';
+    const state: McpStatus['state'] = starting.has(c.name)
+      ? 'starting'
+      : c.alive
+        ? 'running'
+        : failedAtStart.has(c.name)
+          ? 'failed'
+          : 'stopped';
     return {
       name: c.name,
       state,
@@ -265,6 +288,7 @@ export function stopMcp() {
   clients.clear();
   configKeys.clear();
   failedAtStart.clear();
+  starting.clear();
   trusted.clear();
   skipped.clear();
 }

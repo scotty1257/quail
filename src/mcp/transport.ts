@@ -25,6 +25,12 @@ export interface McpServerConfig {
   startup_timeout?: number;
 }
 
+/**
+ * The longest startup_timeout, in seconds. A start holds back every new conversation (the tools are part of its
+ * prefix) until the engine's cap, and a longer per-request wait only lets a stuck server hold its slot longer.
+ */
+export const MAX_STARTUP_TIMEOUT_S = 600;
+
 /** The MCP revision quail speaks; HTTP sends it on every request after the handshake. */
 export const PROTOCOL = '2025-06-18';
 
