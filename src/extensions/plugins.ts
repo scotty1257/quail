@@ -349,6 +349,29 @@ function subdir(root: string, name: string): string | undefined {
 }
 
 /**
+ * A file of a plugin, read only when its real path (symlinks followed) lies inside `root`, the plugin's real install
+ * folder, and through that real path with O_NOFOLLOW, so a link swapped in after the check isn't followed either.
+ * Undefined when it doesn't exist; a problem when it leads outside, is too big or can't be read. Plugin commands,
+ * agents and SKILL.md files go through this: a link to ~/.aws/credentials must never reach the model.
+ */
+export function readPluginFile(
+  root: string,
+  path: string,
+  max: number,
+): { text: string } | { problem: string } | undefined {
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch {
+    return exists(path) ? { problem: "it is a link quail can't follow" } : undefined;
+  }
+  if (!inside(real, root)) return { problem: 'it leads outside the plugin folder' };
+  const file = readSmallFile(real, max, { noFollow: true });
+  if (!file) return undefined;
+  return 'problem' in file ? { problem: file.problem } : { text: file.text };
+}
+
+/**
  * Parsed JSON from a capped file, or undefined when it is missing, too big or not JSON. With `within`, the file's real
  * path must lie inside that folder (a manifest symlinked out of the plugin is not read).
  */

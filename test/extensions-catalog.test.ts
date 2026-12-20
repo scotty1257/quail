@@ -44,9 +44,13 @@ function fixture() {
       commands: { 'go.md': 'Go.' },
       agents: { 'rev.md': 'Review.', 'two.md': 'Two.' },
       mcp: {
-        db: { command: 'node', args: ['db.js'], env: { TOKEN: 'SECRET-PLUGIN-ENV' } },
+        db: { command: 'node', args: ['db.js', '--token=SECRET-PLUGIN-ARG'], env: { TOKEN: 'SECRET-PLUGIN-ENV' } },
         mine: { command: 'node' },
-        web: { type: 'http', url: 'https://x.test/mcp', headers: { Authorization: 'Bearer SECRET-PLUGIN-HEADER' } },
+        web: {
+          type: 'http',
+          url: 'https://x.test/SECRET-URL-PATH',
+          headers: { Authorization: 'Bearer SECRET-PLUGIN-HEADER' },
+        },
       },
     },
     idle: { skills: { nap: skill('Never loads') }, mcp: { s: { command: 'x' } } },
@@ -59,7 +63,12 @@ function fixture() {
       url: 'https://user:SECRET-USERINFO@api.test/mcp?key=SECRET-QUERY',
       headers: { 'X-Key': 'SECRET-HEADER-VALUE' },
     },
-    local: { command: 'srv', args: ['--port', '1'], env: { API_KEY: 'SECRET-ENV-VALUE' }, trust: true },
+    local: {
+      command: '/usr/local/bin/srv',
+      args: ['--port', '1', '--api-key=SECRET-ARG'],
+      env: { API_KEY: 'SECRET-ENV-VALUE' },
+      trust: true,
+    },
     'sp-mine': { command: 'mine' },
   });
   const cwd = temp('quail-catalog-cwd-');
@@ -142,13 +151,21 @@ describe('buildCatalog', () => {
   it('describes each server by transport, command or url, trust and keys', () => {
     const { config } = fixture();
     const [remote, local, , db, web] = buildCatalog(undefined, undefined, config).servers;
-    expect(remote).toMatchObject({ transport: 'http', summary: 'https://api.test/mcp?…', headerKeys: ['X-Key'] });
-    expect(local).toMatchObject({ transport: 'stdio', summary: 'srv --port 1', trust: true, envKeys: ['API_KEY'] });
+    expect(remote).toMatchObject({ transport: 'http', summary: 'https://api.test/…', headerKeys: ['X-Key'] });
+    expect(local).toMatchObject({
+      transport: 'stdio',
+      summary: 'srv · 3 arguments',
+      trust: true,
+      envKeys: ['API_KEY'],
+    });
     expect(db).toMatchObject({ trust: false, envKeys: ['TOKEN'] });
-    expect(web).toMatchObject({ transport: 'http', headerKeys: ['Authorization'] });
+    expect(web).toMatchObject({ transport: 'http', summary: 'https://x.test/…', headerKeys: ['Authorization'] });
+    expect(
+      buildCatalog(undefined, undefined, configWith({ a: { url: 'http://localhost:9000/' } })).servers[0],
+    ).toMatchObject({ summary: 'http://localhost:9000' });
   });
 
-  it('never holds an env or header value, a url query or user part', () => {
+  it('never holds an env or header value, an argument, or a url path, query or user part', () => {
     const { config, cwd } = fixture();
     const text = JSON.stringify(buildCatalog(cwd, undefined, config));
     expect(text).not.toMatch(/SECRET/);

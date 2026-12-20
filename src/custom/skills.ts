@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { enabledPlugins } from '../extensions/plugins';
+import { enabledPlugins, readPluginFile } from '../extensions/plugins';
 import { readExtensionState, skillItemId } from '../extensions/state';
 import { realPath } from '../lsp/find';
 import { userSkillDirs } from '../paths';
@@ -128,6 +128,16 @@ function readUserSkill(file: string): Found {
   return 'text' in found ? { text: found.text } : { reason: found.problem };
 }
 
+/**
+ * Reads a plugin skill's SKILL.md only from inside the plugin's folder (see readPluginFile): unlike the user's own
+ * folders, a plugin's links are someone else's, and one out of it is refused.
+ */
+function readPluginSkill(root: string, file: string): Found {
+  const found = readPluginFile(root, file, MAX_BYTES);
+  if (!found) return undefined;
+  return 'text' in found ? { text: found.text } : { reason: found.problem };
+}
+
 /** The skill a SKILL.md describes, or why it is skipped. */
 export function parseSkill(
   folder: string,
@@ -238,7 +248,7 @@ export function scanSkills(cwd: string | undefined): SkillScan {
   for (const p of enabledPlugins(state)) {
     if (!p.skillsDir) continue;
     const r: Root = { root: p.skillsDir, label: `the plugin ${p.id}`, source: 'plugin', origin: `plugin:${p.id}` };
-    collect(r, readUserSkill, userSeen, into);
+    collect(r, (file) => readPluginSkill(p.root, file), userSeen, into);
   }
 
   if (cwd !== undefined) collectProject(cwd, into, waiting);

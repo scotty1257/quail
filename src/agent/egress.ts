@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
+import { effectiveMcpServers } from '../extensions/mcpservers';
 import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import type { Viewer3d } from '../model3d/viewer';
 import { realTarget, resolvePath } from '../pathutil';
@@ -111,7 +112,8 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'
 
 /**
  * The localhost ports of services quail talks to that can send data off the machine: the model server (an Ollama
- * cloud model or a proxy forwards the prompt), local OpenAI-compatible providers, SearXNG, and HTTP MCP servers. The
+ * cloud model or a proxy forwards the prompt), local OpenAI-compatible providers, SearXNG, and HTTP MCP servers (from
+ * config.toml and from enabled Claude Code plugins). The
  * offline sandbox must not reach them (see sandbox.ts offlineRules).
  */
 export function localServicePorts(config: Config): number[] {
@@ -119,7 +121,8 @@ export function localServicePorts(config: Config): number[] {
     config.host,
     config.web?.searxngUrl,
     ...Object.values(config.providers ?? {}).map((p) => p?.baseUrl),
-    ...Object.values(config.mcp?.servers ?? {}).map((s) => (s as { url?: string }).url),
+    // Plugin servers count too; turned-off ones stay in, since a service on that port may still be running.
+    ...effectiveMcpServers(config).map((s) => s.cfg.url),
   ];
   const ports = new Set<number>();
   for (const raw of urls) {

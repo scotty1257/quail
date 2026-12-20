@@ -6,7 +6,7 @@ import { trustChanges } from '../settings';
 import type { Check } from './check';
 
 /**
- * The skills quail loads for `cwd`: how many from the user's folders and the project's, the folders it skipped and
+ * The skills quail loads for `cwd`: how many from the user's folders, enabled plugins and the project's, the folders it skipped and
  * why, project skills waiting for /trust, and skills a built-in or custom command hides from being typed as `/name`.
  * Having no skills is fine; the line warns only about something to fix.
  */
@@ -17,9 +17,10 @@ export function skillsCheck(cwd: string): Check {
     return rel.startsWith('..') ? file : rel;
   };
   const project = skills.filter((s) => s.source === 'project').length;
-  const parts = [
-    skills.length ? `${skills.length} loaded (${skills.length - project} user, ${project} project)` : 'none',
-  ];
+  const plugin = skills.filter((s) => s.source === 'plugin').length;
+  const user = skills.length - project - plugin;
+  const counts = `${user} user, ${plugin ? `${plugin} plugin, ` : ''}${project} project`;
+  const parts = [skills.length ? `${skills.length} loaded (${counts})` : 'none'];
   const fixes: string[] = [];
   if (skipped.length) {
     parts.push(`skipped ${skipped.map((s) => `${s.folder} (${s.reason})`).join(', ')}`);

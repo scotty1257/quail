@@ -1,11 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { enabledPlugins, mapClaudeTools } from '../extensions/plugins';
+import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile } from '../extensions/plugins';
 import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
-import { readSmallFile } from '../util/smallfile';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -94,16 +93,17 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
 
 /**
  * A plugin's agent, named `<plugin>:<file>`: its Claude tool names become quail's (none known means the read-only
- * set, never everything) and its model is dropped. Read with a cap, as /trust reads files: it is someone else's file.
+ * set, never everything) and its model is dropped. Read with a cap, and only from inside the plugin's folder: its
+ * description goes into the task tool's, so a link to a credentials file must not be followed.
  */
-function readPluginAgent(file: string, plugin: string): AgentDef | undefined {
-  const found = readSmallFile(file, MAX_TRUST_FILE);
+function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
+  const found = readPluginFile(plugin.root, file, MAX_TRUST_FILE);
   if (!found || !('text' in found)) return;
   const a = parseAgent(file, found.text, 'plugin');
   if (!a) return;
   const { model: _ignored, ...rest } = a;
   const tools = mapClaudeTools(a.tools);
-  return { ...rest, name: `${slug(plugin)}:${a.name}`, tools: tools.length ? tools : READ_ONLY_TOOLS };
+  return { ...rest, name: `${slug(plugin.name)}:${a.name}`, tools: tools.length ? tools : READ_ONLY_TOOLS };
 }
 
 function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
@@ -153,7 +153,7 @@ export function loadAgents(cwd: string): AgentDef[] {
     if (!p.agentsDir) continue;
     for (const f of listDir(p.agentsDir)) {
       if (!f.endsWith('.md')) continue;
-      const a = readPluginAgent(join(p.agentsDir, f), p.name);
+      const a = readPluginAgent(join(p.agentsDir, f), p);
       if (a) out.set(a.name, a);
     }
   }

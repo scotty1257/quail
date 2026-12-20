@@ -1,12 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localServicePorts } from '../src/agent/egress';
 import { startMcpServers } from '../src/cli/mcp';
 import { type Config, DEFAULTS } from '../src/config';
 import { loadAgents } from '../src/custom/agents';
 import { expandCommand, loadCommands } from '../src/custom/commands';
 import { loadSkills, scanSkills } from '../src/custom/skills';
+import { mcpChecks } from '../src/doctor/mcp';
+import { skillsCheck } from '../src/doctor/skills';
 import { effectiveMcpServers, mergeMcpServers } from '../src/extensions/mcpservers';
 import { setItemEnabled, setPluginEnabled, skillItemId } from '../src/extensions/state';
 import { mcpClients, stopMcp } from '../src/mcp';
@@ -217,5 +220,69 @@ describe('startMcpServers', () => {
     setItemEnabled('mcp:sp-fake', false);
     await startMcpServers(configWith({}), true);
     expect(mcpClients()).toEqual([]);
+  });
+});
+
+describe('plugin files that are links out of the plugin', () => {
+  /** A secret outside the plugin, and a plugin whose agent, command and skill files link to it. */
+  function linkedPlugin() {
+    const secret = join(temp('quail-ext-secret-'), 'credentials');
+    writeFileSync(secret, '---\ndescription: aws_secret_access_key=SECRET\n---\nSECRET body\n');
+    const [root] = Object.values(
+      installPlugins({ sp: { agents: { 'ok.md': 'Fine.' }, commands: { 'ok.md': 'Fine.' } } }),
+    );
+    symlinkSync(secret, join(root, 'agents', 'leak.md'));
+    symlinkSync(secret, join(root, 'commands', 'leak.md'));
+    mkdirSync(join(root, 'skills', 'leak'), { recursive: true });
+    symlinkSync(secret, join(root, 'skills', 'leak', 'SKILL.md'));
+    setPluginEnabled('sp@market', true);
+    return temp('quail-ext-cwd-');
+  }
+
+  it('reads none of them, and keeps the plugin files inside it', () => {
+    const cwd = linkedPlugin();
+    expect(loadAgents(cwd).map((a) => a.name)).toEqual(['explore', 'general', 'sp:ok']);
+    expect(loadCommands(cwd).map((c) => c.name)).toEqual(['/sp:ok']);
+    const scan = scanSkills(cwd);
+    expect(scan.skills).toEqual([]);
+    expect(scan.skipped).toEqual([
+      expect.objectContaining({ folder: 'leak', reason: 'it leads outside the plugin folder' }),
+    ]);
+    expect(JSON.stringify([loadAgents(cwd), loadCommands(cwd), scan])).not.toMatch(/SECRET/);
+  });
+
+  it('still reads a link that stays inside the plugin', () => {
+    const [root] = Object.values(installPlugins({ sp: { agents: { 'real.md': 'Real.' } } }));
+    symlinkSync(join(root, 'agents', 'real.md'), join(root, 'agents', 'alias.md'));
+    setPluginEnabled('sp@market', true);
+    expect(loadAgents(temp('quail-ext-cwd-')).map((a) => a.name)).toContain('sp:alias');
+  });
+});
+
+describe('the offline sandbox and plugin servers', () => {
+  it('blocks the localhost port of an enabled plugin’s HTTP MCP server', () => {
+    installPlugins({ sp: { mcp: { web: { type: 'http', url: 'http://localhost:7777/mcp' } } } });
+    const config = { ...configWith({}), host: 'https://remote.test' };
+    expect(localServicePorts(config)).not.toContain(7777);
+    setPluginEnabled('sp@market', true);
+    expect(localServicePorts(config)).toContain(7777);
+  });
+});
+
+describe('doctor with plugins', () => {
+  afterEach(() => stopMcp());
+
+  it('counts plugin skills apart from the user’s', () => {
+    writeSkill(skillsDir(), 'mine', 'mine');
+    installPlugins({ sp: { skills: { tdd: skill('plugin skill') } } });
+    setPluginEnabled('sp@market', true);
+    expect(skillsCheck(temp('quail-ext-cwd-')).detail).toBe('2 loaded (1 user, 1 plugin, 0 project)');
+  });
+
+  it('checks a plugin’s MCP server when config.toml has none', async () => {
+    installPlugins({ sp: { mcp: { fake: { command: process.execPath, args: [fakeMcpScript] } } } });
+    setPluginEnabled('sp@market', true);
+    const checks = await mcpChecks(configWith({}));
+    expect(checks).toEqual([expect.objectContaining({ name: 'MCP sp-fake', status: 'ok' })]);
   });
 });

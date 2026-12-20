@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { enabledPlugins } from '../extensions/plugins';
+import { enabledPlugins, readPluginFile } from '../extensions/plugins';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { readSmallFile } from '../util/smallfile';
@@ -51,10 +51,13 @@ export interface CustomCommand {
 /** A file or plugin name in the characters a command name keeps: lowercase letters, digits, `-` and `_`. */
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
 
-/** The command in `file`; `prefix` (a plugin's `<name>:`) goes before its name, past the sanitizer. */
-function parse(file: string, source: CustomCommand['source'], prefix = ''): CustomCommand | undefined {
+/**
+ * The command in `file`. For a plugin's, `prefix` (its `<name>:`) goes before the name, past the sanitizer, and
+ * `root` is the plugin folder the file must really be in.
+ */
+function parse(file: string, source: CustomCommand['source'], prefix = '', root?: string): CustomCommand | undefined {
   // Capped like /trust's read: a project can ship a command file that is a symlink to /dev/zero.
-  const found = readSmallFile(file, MAX_TRUST_FILE);
+  const found = root ? readPluginFile(root, file, MAX_TRUST_FILE) : readSmallFile(file, MAX_TRUST_FILE);
   if (!found || !('text' in found)) return;
   const raw = found.text;
   let text = raw;
@@ -85,18 +88,20 @@ function parse(file: string, source: CustomCommand['source'], prefix = ''): Cust
 /** The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier. */
 export function loadCommands(cwd: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
-  const folders: { dir: string; source: CustomCommand['source']; prefix?: string }[] = [
+  const folders: { dir: string; source: CustomCommand['source']; prefix?: string; root?: string }[] = [
     { dir: commandsDir(), source: 'user' },
     ...enabledPlugins().flatMap((p) =>
-      p.commandsDir ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${slug(p.name)}:` }] : [],
+      p.commandsDir
+        ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${slug(p.name)}:`, root: p.root }]
+        : [],
     ),
     { dir: join(cwd, '.quail', 'commands'), source: 'project' },
   ];
-  for (const { dir, source, prefix } of folders) {
+  for (const { dir, source, prefix, root } of folders) {
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.md')) continue;
-      const c = parse(join(dir, f), source, prefix);
+      const c = parse(join(dir, f), source, prefix, root);
       if (c) out.set(c.name, c);
     }
   }

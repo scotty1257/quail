@@ -41,7 +41,7 @@ export interface CatalogServer {
   name: string;
   origin: 'config' | `plugin:${string}`;
   transport: 'stdio' | 'http';
-  /** The command and its arguments, or the url without its query or user part (either can hold a secret). */
+  /** Safe for anyone to see: `npx · 3 arguments`, or `https://host:port/…`. The edit form reads the config instead. */
   summary: string;
   enabled: boolean;
   /** Whether the next start runs it: enabled, defined well enough to start, and not kept out by a name clash. */
@@ -178,7 +178,7 @@ function serverRow(
     name,
     origin,
     transport: cfg.url ? 'http' : 'stdio',
-    summary: cfg.url ? safeUrl(cfg.url) : [cfg.command ?? '', ...(cfg.args ?? [])].join(' ').trim(),
+    summary: cfg.url ? safeUrl(cfg.url) : commandSummary(cfg),
     enabled,
     active: enabled && defined,
     trust: cfg.trust === true,
@@ -192,11 +192,21 @@ function serverRow(
   };
 }
 
-/** A url without its user part or query, which can carry a token; one that doesn't parse is not shown. */
+/**
+ * `npx · 3 arguments`: the command's file name and how many arguments it takes, never the arguments themselves, since
+ * one like `--token=…` is a secret and this goes to read-only browsers too.
+ */
+function commandSummary(cfg: McpServerConfig): string {
+  const n = cfg.args?.length ?? 0;
+  const name = basename(cfg.command ?? '');
+  return n ? `${name} · ${n} argument${n === 1 ? '' : 's'}` : name;
+}
+
+/** `scheme://host[:port]`, and `/…` when there is a path: a path, query or user part can carry a token. */
 function safeUrl(url: string): string {
   try {
     const u = new URL(url);
-    return `${u.protocol}//${u.host}${u.pathname}${u.search ? '?…' : ''}`;
+    return `${u.protocol}//${u.host}${u.pathname !== '/' || u.search || u.hash ? '/…' : ''}`;
   } catch {
     return '(a url quail can’t read)';
   }
