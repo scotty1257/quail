@@ -318,6 +318,56 @@ describe('a question over the hub', () => {
     expect(late.ok === false && late.error.code).toBe('stale');
   });
 
+  // The switch must never answer what waits (the terminal's shift+tab allows a waiting approval). The refusal names
+  // what the owner sees on the page, which for ask_user is a question, not an approval.
+  it('refuses to change auto mode while the question waits, and says a question is waiting', async () => {
+    const a = client();
+    const { sessionId, decisionId } = await askOver(a);
+    for (const auto of [true, false]) {
+      const reply = await a.call('session.setAuto', { sessionId, auto });
+      expect(reply.ok === false && reply.error).toEqual({
+        code: 'busy',
+        message: 'A question is waiting. Answer it, then change auto mode.',
+      });
+    }
+    expect(a.events().filter((f) => f.event?.type === 'mode')).toEqual([]);
+    expect(controllersOf(a.events(), 'approval.answered')).toEqual([]);
+    expect(await pending(a, sessionId)).toEqual([decisionId]);
+    expect(fake.requests).toHaveLength(1);
+
+    // Once it is answered the switch works again.
+    await a.result('decision.answer', { sessionId, decisionId, answer: { pick: 1 } });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(await a.result('session.setAuto', { sessionId, auto: true })).toMatchObject({ auto: true });
+  });
+
+  it('still says an approval is waiting when the waiting decision is a call to allow', async () => {
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    fake.script = [
+      {
+        tool_calls: [
+          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
+        ],
+      },
+      { content: 'done' },
+    ];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'edit it' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+
+    const reply = await a.call('session.setAuto', { sessionId, auto: true });
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'busy',
+      message: 'An approval is waiting. Answer it, then change auto mode.',
+    });
+    expect(await pending(a, sessionId)).toEqual([asked.decisionId]);
+
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+  });
+
   it('refuses a pick for an approval that is not a question, and the approval keeps waiting', async () => {
     const cwd = projectDir();
     writeFileSync(join(cwd, 'a.txt'), 'v1\n');

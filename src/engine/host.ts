@@ -970,13 +970,15 @@ export class SessionHost {
 
   /**
    * Turns auto mode on or off, as shift+tab does in the terminal, and tells the app with a mode event. Refused while
-   * an approval waits: the terminal allows the waiting request when auto goes on, and a switch in the app must never
-   * answer an approval by itself. The reply carries the terminal's sandbox warning when auto goes on.
+   * an approval or a question waits: the terminal allows the waiting request when auto goes on, and a switch in the
+   * app must never answer a decision by itself. The refusal names what waits as the page shows it (see
+   * waitingDecision). The reply carries the terminal's sandbox warning when auto goes on.
    */
   private setAuto(live: Live, auto: boolean): Served {
     const { session } = live;
-    if (this.broker.pending(session.id).length > 0) {
-      return busy('An approval is waiting. Answer it, then change auto mode.');
+    const waiting = this.broker.pending(session.id);
+    if (waiting.length > 0) {
+      return busy(`${waitingDecision(live, waiting)} is waiting. Answer it, then change auto mode.`);
     }
     session.auto = auto;
     if (auto) session.planMode = false;
@@ -1274,6 +1276,16 @@ export function queuedAt(queue: readonly string[], at?: QueuedName): number | un
   if (!at) return queue.length > 0 ? queue.length - 1 : undefined;
   for (let i = Math.min(at.index, queue.length - 1); i >= 0; i--) if (queue[i] === at.text) return i;
   return undefined;
+}
+
+/**
+ * What a refusal calls the decisions that wait for the owner: "A question" when each is one the model asked with
+ * ask_user (its approval.requested frame carries the question, and the page draws a question card for it), else
+ * "An approval". A decision with no frame kept reads as an approval, the stricter of the two to leave waiting.
+ */
+function waitingDecision(live: Live, decisionIds: readonly string[]): 'A question' | 'An approval' {
+  const asked = (id: string) => live.approvals.get(id)?.requested.question !== undefined;
+  return decisionIds.length > 0 && decisionIds.every(asked) ? 'A question' : 'An approval';
 }
 
 /** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
