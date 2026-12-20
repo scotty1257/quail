@@ -6331,6 +6331,96 @@ button.row-title:disabled {
   pointer-events: none;
 }
 
+/* Screenshot…'s picker (ScreenshotPicker): the screens, then the windows, each a grid of thumbnails over their names,
+   as many columns as the dialog fits. The contents start on the header's inset, as the preview dialog's do. */
+.shot-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  min-width: 0;
+  padding-inline: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+}
+
+.shot-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.shot-heading {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--spacing-8) * 5), 1fr));
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shot-source {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  inline-size: 100%;
+  padding: var(--spacing-1);
+  border: 0;
+  border-radius: var(--radius-container);
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.shot-source:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.shot-source:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.shot-source[aria-busy="true"] {
+  opacity: 1;
+}
+
+.shot-source:hover:not(:disabled) {
+  background-color: var(--color-overlay-hover);
+}
+
+/* A thumbnail sits in a tile of one height, so a tall window and a wide screen line up on one row; a source macOS
+   gave no picture of is the empty tile. */
+.shot-thumb {
+  display: grid;
+  place-items: center;
+  block-size: calc(var(--spacing-8) * 3);
+  overflow: hidden;
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-muted);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+
+.shot-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+}
+
+.shot-name {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The pictures a tool showed, after its row. They use the sent images' look; the row sits level with the tool rows. */
 .tool-images {
   display: flex;

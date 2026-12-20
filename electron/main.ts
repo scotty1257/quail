@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import {
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -17,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import {
   app,
   BrowserWindow,
+  clipboard,
+  desktopCapturer,
   dialog,
   globalShortcut,
   type IpcMainEvent,
@@ -59,6 +62,7 @@ import {
   quitStep,
   windowShowing,
 } from './attention';
+import { readClipboardImages, ScreenCapture } from './capture';
 import {
   asSaveRequest,
   DocumentGrants,
@@ -744,7 +748,49 @@ function listenToPages(): void {
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
   answer(IPC.removeKey, (_event, name) => changeKey(storedKeys.remove(name, engineEnv)));
+  answerImages();
 }
+
+/**
+ * Screenshot…'s windows and screens (electron/capture.ts). Each page may capture only from the latest list it was
+ * given, which is dropped when the page goes.
+ */
+const screenCapture = new ScreenCapture({
+  status: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'unknown'),
+  getSources: (o) => desktopCapturer.getSources(o),
+  ownSourceIds: () => BrowserWindow.getAllWindows().flatMap((w) => (w.isDestroyed() ? [] : [w.getMediaSourceId()])),
+  displays: () => screen.getAllDisplays(),
+});
+
+/**
+ * The composer's images from the main process: the clipboard's, for a paste the page can't read an image from, and
+ * Screenshot…'s list and capture. None of these takes a path from the page.
+ */
+function answerImages(): void {
+  answer(IPC.clipboardImages, () =>
+    readClipboardImages({
+      clipboard,
+      lstat: (path) => lstatSync(path),
+      imageFromPath: (path) => nativeImage.createFromPath(path),
+      imageFromBytes: (bytes) => nativeImage.createFromBuffer(Buffer.from(bytes)),
+    }),
+  );
+  answer(IPC.captureSources, (event) => {
+    const contents = event.sender;
+    if (!capturingPages.has(contents.id)) {
+      capturingPages.add(contents.id);
+      contents.once('destroyed', () => {
+        capturingPages.delete(contents.id);
+        screenCapture.forget(contents.id);
+      });
+    }
+    return screenCapture.sources(contents.id);
+  });
+  answer(IPC.capture, (event, id) => screenCapture.capture(event.sender.id, id));
+}
+
+/** The pages Screenshot… has listed sources for, so each forgets its list once when it goes. */
+const capturingPages = new Set<number>();
 
 /** Hands a stored or removed key to the running engine, and tells the page only whether it worked. */
 function changeKey(change: KeyChange): KeySaved {

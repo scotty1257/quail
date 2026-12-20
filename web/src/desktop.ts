@@ -138,6 +138,15 @@ export interface DesktopBridge {
   setKey?(name: string, value: string): Promise<KeySaved>;
   /** Takes a key out of the Keychain; the engine falls back to the shell's value, if it has one. */
   removeKey?(name: string): Promise<KeySaved>;
+  /**
+   * The images on the clipboard as the main process reads it (electron/capture.ts): image files copied in Finder, or
+   * the clipboard's image, as PNGs. For a paste whose event carries no image the page can read.
+   */
+  clipboardImages?(): Promise<ImageFile[]>;
+  /** The windows and screens Screenshot… offers, with small thumbnails, or why it can't (Screen Recording is off). */
+  captureSources?(): Promise<CaptureList>;
+  /** A full-size screenshot of a source from this page's latest `captureSources` list. */
+  capture?(id: string): Promise<Captured>;
 }
 
 /**
@@ -154,6 +163,28 @@ export interface KeyStatus {
 
 /** The outcome of setting or removing a key: done, or the sentence that says why not. */
 export type KeySaved = { ok: true } | { ok: false; error: string };
+
+/** An image file from the main process: its name, MIME type and bytes (a Uint8Array crosses the bridge as itself). */
+export interface ImageFile {
+  name: string;
+  type: string;
+  bytes: Uint8Array;
+}
+
+/** A window or screen Screenshot… offers: its desktopCapturer id, name, kind and a small PNG as a data URL. */
+export interface CaptureSource {
+  id: string;
+  name: string;
+  kind: 'window' | 'screen';
+  /** Empty when macOS gave no picture of it. */
+  thumbnail: string;
+}
+
+/** The sources to pick from, or the sentence that says why there are none. */
+export type CaptureList = { ok: true; sources: CaptureSource[] } | { ok: false; error: string };
+
+/** A screenshot taken, or the sentence that says why not. */
+export type Captured = { ok: true; file: ImageFile } | { ok: false; error: string };
 
 /** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
 export type TerminalOpened = { ok: true; id: string } | { ok: false; error: string };

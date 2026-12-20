@@ -1,10 +1,13 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
 import {
+  type Captured,
+  type CaptureList,
   type DesktopBridge,
   type DesktopCommand,
   type DocumentRead,
   type DocumentSaved,
   HIDDEN_TITLE_BAR_ARG,
+  type ImageFile,
   type KeySaved,
   type KeyStatus,
   LIQUID_GLASS_ARG,
@@ -57,6 +60,9 @@ const bridge: DesktopBridge = {
   keys: () => ipcRenderer.invoke(IPC.keys) as Promise<KeyStatus[]>,
   setKey: (name, value) => ipcRenderer.invoke(IPC.setKey, name, value) as Promise<KeySaved>,
   removeKey: (name) => ipcRenderer.invoke(IPC.removeKey, name) as Promise<KeySaved>,
+  clipboardImages: () => ipcRenderer.invoke(IPC.clipboardImages) as Promise<ImageFile[]>,
+  captureSources: () => ipcRenderer.invoke(IPC.captureSources) as Promise<CaptureList>,
+  capture: (id) => ipcRenderer.invoke(IPC.capture, id) as Promise<Captured>,
 };
 
 contextBridge.exposeInMainWorld('quailDesktop', bridge);

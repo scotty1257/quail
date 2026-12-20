@@ -1563,6 +1563,8 @@ describe('the surfaces and the one column', () => {
       '.tool-more',
       '.turn-stats-card',
       '.attachment-name',
+      // Screenshot…'s thumbnail tile, the blank of a window macOS gave no picture of (ScreenshotPicker).
+      '.shot-thumb',
       '.queued-edit',
       '.session-quote',
       'button.talk-speaking',

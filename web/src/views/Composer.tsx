@@ -1,5 +1,6 @@
 import { Card } from '@astryxdesign/core/Card';
 import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -19,6 +20,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { type Attachment, dataUrl, imageRoom } from '../attachment';
+import { attachItems, canCapture, imageFiles, pastedText, pasteSource } from '../capture';
 import {
   type ComposerHint,
   composerHints,
@@ -33,6 +35,7 @@ import {
 import { type ComposerAsk, composerAskStep, composerAsks } from '../composerask';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
+import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
 import { Plus, Xmark } from '../icons';
 import {
@@ -48,6 +51,7 @@ import {
 import { isKeyboardFold, watchKeyboardFold } from '../viewport';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
+import { ScreenshotPicker } from './ScreenshotPicker';
 import { MicButton, VoiceAnnouncer } from './Voice';
 
 /** What a key does on a focused thumbnail: Delete and Backspace remove the image, as they would a character. */
@@ -327,8 +331,9 @@ function KeyCaps({ id, hints }: { id: string; hints: readonly ComposerHint[] }):
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
- * images come in by paste, drop or the plus at the left of the box, which opens the picker. An attached image opens in
- * the viewer, where it can be marked up before it is sent (ImageViewer). Stop interrupts the turn.
+ * images come in by paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that
+ * also offers Screenshot…). An attached image opens in the viewer, where it can be marked up before it is sent
+ * (ImageViewer). Stop interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder) and no commands that need a conversation (offeredCommands), and `onSend` takes each line in
@@ -399,6 +404,10 @@ export function Composer({
   const hints = composerHints({ busy, files: sessionId !== undefined, held, approvalWaiting, text });
   const hintsId = useId();
   const picker = useRef<HTMLInputElement>(null);
+  // The desktop app's main process reads what a paste can't carry and takes screenshots; a browser has neither.
+  const bridge = desktopBridge();
+  const capturer = canCapture(bridge) ? bridge : undefined;
+  const [shooting, setShooting] = useState(false);
   // Bound: a conversation passes the page's Connection, whose request is a method. Handed on bare, the clip called it
   // with the wrong `this` and the mic failed with "Cannot read properties of undefined (reading 'set')".
   const request = useMemo(() => connection.request.bind(connection), [connection]);
@@ -416,6 +425,39 @@ export function Composer({
       box?.focus();
       box?.setSelectionRange(next.caret, next.caret);
     });
+  }
+
+  /**
+   * A paste: its own images are attached; in the app, one the page can't read an image from asks the main process
+   * (pasteSource), and when that has none either the text it held back goes in as the paste would have put it.
+   */
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = [...e.clipboardData.files];
+    const from = pasteSource({
+      files,
+      types: [...e.clipboardData.types],
+      bridge: typeof bridge?.clipboardImages === 'function',
+    });
+    if (from === 'default') return;
+    e.preventDefault();
+    if (from === 'event') return void composer.attach(files);
+    const text = e.clipboardData.getData('text/plain');
+    const box = e.currentTarget;
+    const selection = { start: box.selectionStart, end: box.selectionEnd };
+    void (async () => {
+      const images = imageFiles(await bridge?.clipboardImages?.().catch(() => []));
+      if (images.length > 0) return composer.attach(images);
+      if (!text) return;
+      const next = pastedText(composer.getSnapshot().text, selection, text);
+      composer.type(next.value, next.caret);
+      requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
+    })();
+  }
+
+  /** A screenshot picked goes on the message like a pasted image, and the keyboard back to the box. */
+  function attachShot(file: File) {
+    void composer.attach([file]);
+    requestAnimationFrame(() => area.current?.focus());
   }
 
   /** A menu row goes in the box, and the caret to where the row says (after a path picked mid-message). */
@@ -638,13 +680,7 @@ export function Composer({
                 e.preventDefault();
                 void composer.attach(e.dataTransfer.files);
               }}
-              onPaste={(e: ClipboardEvent) => {
-                const files = [...e.clipboardData.files];
-                if (files.some((f) => f.type.startsWith('image/'))) {
-                  e.preventDefault();
-                  void composer.attach(files);
-                }
-              }}
+              onPaste={onPaste}
             />
             {hints.length > 0 && <KeyCaps id={hintsId} hints={hints} />}
           </div>
@@ -659,13 +695,35 @@ export function Composer({
               hidden
               onChange={(e) => void composer.attach(takeFiles(e.target))}
             />
-            <IconButton
-              variant="ghost"
-              label="Attach an image"
-              icon={<Icon icon={Plus} />}
-              isDisabled={held}
-              onClick={() => picker.current?.click()}
-            />
+            {capturer ? (
+              // In the app the plus is a menu: the file picker, and Screenshot….
+              <DropdownMenu
+                placement="above"
+                alignment="start"
+                items={attachItems(true).map((item) => ({
+                  id: item.id,
+                  label: item.label,
+                  onClick: () => (item.id === 'screenshot' ? setShooting(true) : picker.current?.click()),
+                }))}
+                renderTrigger={(trigger) => (
+                  <IconButton
+                    variant="ghost"
+                    label="Attach an image"
+                    icon={<Icon icon={Plus} />}
+                    isDisabled={held}
+                    {...trigger}
+                  />
+                )}
+              />
+            ) : (
+              <IconButton
+                variant="ghost"
+                label="Attach an image"
+                icon={<Icon icon={Plus} />}
+                isDisabled={held}
+                onClick={() => picker.current?.click()}
+              />
+            )}
             {footer}
           </>
         }
@@ -686,6 +744,9 @@ export function Composer({
         }
       />
       {voice && <VoiceAnnouncer text={DICTATION_ANNOUNCEMENT[dictation.phase]} />}
+      {capturer && (
+        <ScreenshotPicker bridge={capturer} isOpen={shooting} onClose={() => setShooting(false)} onPick={attachShot} />
+      )}
       {viewed && (
         <ImageViewer
           image={viewed}
