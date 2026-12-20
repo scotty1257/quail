@@ -1331,6 +1331,14 @@ describe('the surfaces and the one column', () => {
     }
   });
 
+  it("sets the sidebar's rows, and Recent's panel beside the rail, 2px under the body text: 12px", () => {
+    for (const selector of ['.astryx-side-nav', '.shell-recent-panel']) {
+      const size = declared(selector, 'font-size') ?? '';
+      expect(lengthPx(size), selector).toBe(lengthPx('var(--text-body-size)') - 2);
+      expect(lengthPx(size), selector).toBe(12);
+    }
+  });
+
   it.each(THEMES)('paints the sidebar lighter than the chat, in %s', (theme) => {
     const sidebar = token('quail-sidebar-fill')[theme];
     const chat = token('color-background-body')[theme];

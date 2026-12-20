@@ -915,6 +915,16 @@ button.shell-account:focus-visible {
   background-color: var(--quail-sidebar-fill);
 }
 
+/*
+ * The sidebar's rows take a step under the body size (--quail-sidebar-size). Astryx's items inherit their size from
+ * the nav, so setting it there sizes the pages, Recent's rows and the account alike; the day labels keep their own.
+ * Recent's panel is a popover outside the nav, so it is set on its own.
+ */
+.astryx-side-nav,
+.shell-recent-panel {
+  font-size: var(--quail-sidebar-size);
+}
+
 :where(.astryx-app-shell) [role="main"] {
   background-color: var(--quail-chat-fill);
 }
