@@ -6,7 +6,8 @@ import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLinks } from '../src/links';
-import { ToolLine } from '../src/ui/components';
+import { compactSummary, ThoughtLine, ToolLine } from '../src/ui/components';
+import { compactTurns } from '../src/ui/items';
 import { theme } from '../src/ui/theme';
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
@@ -166,5 +167,82 @@ describe('how a finished call is marked', () => {
   it('keeps the dot for a clean call and the cross for a failed one', () => {
     expect(plain(raw(edit({ output: 'edited', summary: 'done' }))).startsWith('● ')).toBe(true);
     expect(plain(raw(edit({ output: 'no match', summary: 'no match', isError: true }))).startsWith('✗ ')).toBe(true);
+  });
+});
+
+describe('a compact tool line (code mode, ctrl+o off)', () => {
+  const edit = {
+    name: 'edit_file',
+    label: 'src/math.js',
+    risk: 'write',
+    ms: 12,
+    result: { output: 'ok', summary: '+3 -1', display: '- a\n+ b' },
+    compact: true,
+  };
+
+  it('is one row: the verb, the label and the summary, with no result line, display or blank line', () => {
+    const out = render(edit, 80);
+    expect(out.split('\n')).toHaveLength(1);
+    expect(out).toContain('src/math.js');
+    expect(out).toContain('· +3 -1');
+    expect(out).not.toContain('⎿');
+    expect(out).not.toContain('- a');
+  });
+
+  it('puts the time on the row only when the call took over half a second', () => {
+    expect(render({ ...edit, ms: 1800 }, 80)).toContain('· +3 -1 · 1.8s');
+    expect(render(edit, 80)).not.toContain('0.0s');
+  });
+
+  it('keeps the whole result and display when not compact, as ctrl+o shows them', () => {
+    const out = render({ ...edit, compact: false }, 80);
+    expect(out).toContain('⎿ +3 -1');
+    expect(out).toContain('- a');
+  });
+
+  it('keeps the detail of a failed call and of one that left a failed check', () => {
+    const failed = render({ ...edit, result: { output: 'no match', isError: true, summary: 'no match' } }, 80);
+    expect(failed).toContain('⎿ no match');
+    const warned = render(
+      { ...edit, result: { output: 'ok', warning: '1 error', summary: '+3 -1', display: '- a' } },
+      80,
+    );
+    expect(warned).toContain('⎿ +3 -1');
+    expect(warned).toContain('- a');
+  });
+
+  it('cuts a long label so the summary stays on the same row', () => {
+    const out = render(
+      { ...edit, name: 'run_command', label: longCurl, result: { output: 'x', summary: 'exit 0' } },
+      40,
+    );
+    expect(out.split('\n')).toHaveLength(1);
+    expect(out).toContain('…');
+    expect(out).toContain('· exit 0');
+    expect(stringWidth(out.split('\n')[0])).toBeLessThanOrEqual(40);
+  });
+
+  it('uses the first line of a multi-line summary, and "done" for none', () => {
+    expect(compactSummary({ output: '', summary: 'exit 1\nsecond' } as never)).toBe('exit 1');
+    expect(compactSummary({ output: '' } as never)).toBe('done');
+  });
+});
+
+describe('a finished thought in code mode', () => {
+  it('is left out when compact and shown otherwise', () => {
+    const thought = (props: Record<string, unknown>) =>
+      plain(
+        renderToString(createElement(ThoughtLine, { seconds: 3.2, text: 'hmm', ...props } as never), { columns: 80 }),
+      );
+    expect(thought({ compact: true }).trim()).toBe('');
+    expect(thought({})).toContain('Thought for 3.2s');
+  });
+});
+
+describe('which turns are drawn trimmed', () => {
+  it('is code mode with ctrl+o off', () => {
+    expect(compactTurns('code', false)).toBe(true);
+    expect(compactTurns('code', true)).toBe(false);
+    for (const mode of ['work', 'chat', 'ask']) expect(compactTurns(mode, false), mode).toBe(false);
   });
 });

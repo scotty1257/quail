@@ -10,6 +10,13 @@ export const bannerTip = (mode: string) =>
   isProjectMode(mode) ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt';
 
 /**
+ * Whether a turn is drawn trimmed: in code mode, until ctrl+o expands it. A finished tool call is one row with its
+ * summary (a diff or file shows on ctrl+o; a failed call keeps its detail), and a thought is left out. A turn that
+ * edits five files read as a screenful of panels and "Thought for" rows before the answer.
+ */
+export const compactTurns = (mode: string, expanded: boolean): boolean => mode === 'code' && !expanded;
+
+/**
  * Whether an item animates in fullscreen and so stays a mounted component while in view, instead of being cached as
  * text: the banner, whose egg spins. Once it scrolls out of view it is unmounted and its ticker stops.
  */
@@ -37,6 +44,7 @@ export function useItemRenderer({
   animate?: boolean;
 }) {
   const wraps = useRef(new Map<string, string>());
+  const compact = compactTurns(session.mode, expanded);
   const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
     if (!it.source) return it.rendered;
     const key = `${it.id}:${width}:${expanded ? 1 : 0}`;
@@ -65,9 +73,9 @@ export function useItemRenderer({
       case 'user':
         return <UserMessage key={it.id} text={it.text} />;
       case 'md':
-        return <AssistantBlock key={it.id} rendered={rewrapped(it)} first={it.first} />;
+        return <AssistantBlock key={it.id} rendered={rewrapped(it)} first={it.first} gap={compact && it.afterTool} />;
       case 'thought':
-        return <ThoughtLine key={it.id} seconds={it.seconds} text={it.text} expanded={expanded} />;
+        return <ThoughtLine key={it.id} seconds={it.seconds} text={it.text} expanded={expanded} compact={compact} />;
       case 'tool':
         return (
           <ToolLine
@@ -78,6 +86,7 @@ export function useItemRenderer({
             result={it.result}
             ms={it.ms}
             expanded={expanded}
+            compact={compact}
           />
         );
       case 'notice':

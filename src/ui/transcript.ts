@@ -25,6 +25,8 @@ export type Item =
       kind: 'md';
       rendered: string;
       first: boolean;
+      /** A tool row came just before it, so code mode's compact rows (no blank line of their own) are parted from it. */
+      afterTool?: true;
       source?: string;
       width?: number;
       sources?: readonly Source[];
@@ -60,7 +62,16 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
       if (m.content.trim()) {
         const sources = sourcesForItems(out, out.length - 1);
         const rendered = renderMarkdown(m.content, width, { sources });
-        out.push({ kind: 'md', rendered, first: true, source: m.content, width, ...(sources ? { sources } : {}) });
+        const afterTool = out.at(-1)?.kind === 'tool' ? { afterTool: true as const } : {};
+        out.push({
+          kind: 'md',
+          rendered,
+          first: true,
+          ...afterTool,
+          source: m.content,
+          width,
+          ...(sources ? { sources } : {}),
+        });
       }
       const results = replayedResults(messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {

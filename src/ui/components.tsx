@@ -157,9 +157,10 @@ export function UserMessage({ text }: { text: string }) {
   );
 }
 
-export function AssistantBlock({ rendered, first }: { rendered: string; first: boolean }) {
+/** `gap`: a blank line above, to part the answer from the compact tool rows (no margin of their own) just before it. */
+export function AssistantBlock({ rendered, first, gap }: { rendered: string; first: boolean; gap?: boolean }) {
   return (
-    <Box flexDirection="row" marginBottom={1}>
+    <Box flexDirection="row" marginTop={gap ? 1 : 0} marginBottom={1}>
       <Text color={theme.accent}>{first ? '◆ ' : '  '}</Text>
       <Box flexShrink={1} flexDirection="column">
         <Text>{rendered}</Text>
@@ -168,7 +169,22 @@ export function AssistantBlock({ rendered, first }: { rendered: string; first: b
   );
 }
 
-export function ThoughtLine({ seconds, text, expanded }: { seconds: number; text?: string; expanded?: boolean }) {
+/**
+ * A finished thought. `compact` (code mode, ctrl+o off) draws nothing: the turn's stats line says how long the model
+ * took, and a "Thought for 3.2s" row before every step is most of what made a code turn long.
+ */
+export function ThoughtLine({
+  seconds,
+  text,
+  expanded,
+  compact,
+}: {
+  seconds: number;
+  text?: string;
+  expanded?: boolean;
+  compact?: boolean;
+}) {
+  if (compact) return null;
   const body = text?.trim();
   return (
     <Box marginBottom={1} flexDirection="column">
@@ -254,6 +270,7 @@ export function ToolLine({
   since,
   detail,
   expanded,
+  compact,
 }: {
   name: string;
   label: string;
@@ -268,6 +285,8 @@ export function ToolLine({
   detail?: string;
   /** Show a tool's whole display (a diff, a file) instead of its first lines. */
   expanded?: boolean;
+  /** A call that went fine is one row with its summary, no display and no blank line after it (see compactRow). */
+  compact?: boolean;
 }) {
   const outcome = toolOutcome(result);
   const color = outcomeColor(outcome) ?? riskColor[risk];
@@ -276,8 +295,9 @@ export function ToolLine({
   const dot = running ? flow(spinner(frame), frame) : outcomeMark[outcome];
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
+  const oneRow = compactRow({ compact, running, result, outcome });
   return (
-    <Box flexDirection="column" marginBottom={running ? 0 : 1}>
+    <Box flexDirection="column" marginBottom={running || oneRow ? 0 : 1}>
       <Box>
         {/* The dot and verb must not shrink: a long label would otherwise squeeze the dot's space onto a new line. */}
         <Box flexShrink={0}>
@@ -298,6 +318,14 @@ export function ToolLine({
             <Text color={theme.faint}>{secs}s</Text>
           </Box>
         ) : null}
+        {oneRow && result ? (
+          <Box flexShrink={0} marginLeft={1}>
+            <Text color={theme.faint}>
+              · <Text color={theme.muted}>{compactSummary(result)}</Text>
+              {ms && ms > 500 ? ` · ${(ms / 1000).toFixed(1)}s` : ''}
+            </Text>
+          </Box>
+        ) : null}
       </Box>
       {running && detail ? (
         <Box paddingLeft={2}>
@@ -306,7 +334,7 @@ export function ToolLine({
           </Text>
         </Box>
       ) : null}
-      {result ? (
+      {result && !oneRow ? (
         <Box paddingLeft={2} flexDirection="column">
           <Text>
             <Text color={theme.faint}>⎿ </Text>
@@ -320,8 +348,32 @@ export function ToolLine({
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
+      {result && oneRow ? (
+        <Box paddingLeft={2} flexDirection="column">
+          <MapsLink result={result} />
+          <ImagesLink result={result} />
+        </Box>
+      ) : null}
     </Box>
   );
+}
+
+/**
+ * Whether a finished call is drawn as one row: compact, done and without trouble. A failed call or one that left a
+ * failed check keeps its summary line and display, since what went wrong is what the owner reads.
+ */
+export function compactRow(o: {
+  compact?: boolean;
+  running?: boolean;
+  result?: ToolResult;
+  outcome: ToolOutcome;
+}): boolean {
+  return Boolean(o.compact && !o.running && o.result && o.outcome === 'done');
+}
+
+/** A compact row's result: the call's summary on one line (`done` when it has none). */
+export function compactSummary(result: ToolResult): string {
+  return detab((result.summary ?? 'done').split('\n')[0]);
 }
 
 /**

@@ -191,6 +191,8 @@ export function useTurn({
     let thinkStart = 0;
     let thoughtCommitted = false;
     let firstBlock = true;
+    // A tool row was pushed since the last answer text: code mode's compact rows have no blank line to part them from it.
+    let afterTool = false;
     let sources: readonly Source[] | undefined;
     let tps = 0;
     let turnStats = EMPTY_TURN_STATS;
@@ -210,11 +212,13 @@ export function useTurn({
           kind: 'md',
           rendered: renderMarkdown(stable, width, { collapse: true, sources }),
           first: firstBlock,
+          ...(afterTool ? { afterTool: true as const } : {}),
           source: stable,
           width,
           ...(sources ? { sources } : {}),
         });
         firstBlock = false;
+        afterTool = false;
         text$ = rest;
       } else if (all) text$ = '';
       setLiveText(text$);
@@ -288,6 +292,7 @@ export function useTurn({
             const risk = ev.risk ?? toolRisk(s.tools, ev.name, true);
             const item = { kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms } as const;
             push(item);
+            afterTool = true;
             // A later search's sources replace an earlier one's: the answer after it cites what it read last.
             const found = sourcesForItems([item], 0);
             if (found) setLiveSources((sources = found));
