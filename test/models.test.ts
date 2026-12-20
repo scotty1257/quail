@@ -48,6 +48,9 @@ describe('labOf', () => {
     expect(labOf('hf.co/MiniMaxAI/MiniMax-M3.1-Flash')).toBe('minimax');
     expect(labOf('hf.co/XiaomiMiMo/MiMo-V2.6-Flash')).toBe('xiaomi');
     expect(labOf('hf.co/stepfun-ai/Step-5')).toBe('stepfun');
+    expect(labOf('hf.co/PrimeIntellect/INTELLECT-4')).toBe('prime-intellect');
+    expect(labOf('hf.co/SakanaAI/some-model')).toBe('sakana');
+    expect(labOf('openrouter/~unbiased/some-model-latest')).toBe('unbiased');
   });
 
   it("reads the lab of OpenRouter's latest-version aliases, whose vendor starts with a tilde", () => {
@@ -69,6 +72,11 @@ describe('labOf', () => {
     expect(labOf('local/minimax-m2.7-gguf')).toBe('minimax');
     expect(labOf('local/mimo-v2.6-flash-gguf')).toBe('xiaomi');
     expect(labOf('local/step-3.7-flash-gguf')).toBe('stepfun');
+    expect(labOf('local/dolphin-3.0-llama-3.1-8b')).toBe('cognitivecomputations');
+    expect(labOf('local/ernie-4.5-21b-a3b')).toBe('baidu');
+    expect(labOf('local/hunyuan-a13b-gguf')).toBe('tencent');
+    expect(labOf('local/intellect-4-gguf')).toBe('prime-intellect');
+    expect(labOf('local/reka-flash-3')).toBe('rekaai');
   });
 
   it('names the lab that made a model, not the one whose model it was built on', () => {

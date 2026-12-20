@@ -43,6 +43,7 @@ import {
   toggleLocation,
   writePickedModel,
 } from '../web/src/modelpicker';
+import { LabMark } from '../web/src/views/LabMark';
 import { EmptyRows, ModelPickerPanel } from '../web/src/views/ModelPicker';
 import { StatusBar } from '../web/src/views/StatusBar';
 
@@ -505,8 +506,61 @@ describe("a lab's mark on a model's row", () => {
     for (const lab of ['amazon', 'minimax', 'particle-ai', 'perplexity', 'stepfun', 'typesafe', 'xiaomi']) {
       expect(labMark(lab)?.paths.length, lab).toBeGreaterThan(0);
     }
+    // Every other lab in OpenRouter's catalogue in December 2026 but Gryphe, which has no mark of its own.
+    const rest = [
+      'aion-labs',
+      'baidu',
+      'cognitivecomputations',
+      'elorian',
+      'fireworks',
+      'inclusionai',
+      'inference-net',
+      'juice',
+      'kt',
+      'morph',
+      'motif-technologies',
+      'nex-agi',
+      'openrouter',
+      'perceptron',
+      'prime-intellect',
+      'prism-ml',
+      'radixark',
+      'reflection',
+      'rekaai',
+      'relace',
+      'sakana',
+      'scaledown',
+      'tencent',
+      'unbiased',
+      'upstage',
+    ];
+    for (const lab of rest) {
+      const mark = labMark(lab);
+      expect((mark?.paths.length ?? 0) > 0 || mark?.image !== undefined, lab).toBe(true);
+    }
+    expect(labMark('gryphe')).toBeUndefined();
     // Ornith's mark is its mascot, a picture rather than paths.
     expect(labMark('ornith')?.image).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it("gives each drawing of a masked mark its own mask, so every row's mark is cut, not only the first", () => {
+    const two = renderToStaticMarkup(
+      createElement(
+        'div',
+        null,
+        createElement(LabMark, { lab: 'nex-agi' }),
+        createElement(LabMark, { lab: 'nex-agi' }),
+      ),
+    );
+    const ids = [...two.matchAll(/<mask id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) {
+      expect(id).toMatch(/^[A-Za-z][\w-]*$/);
+      expect(two).toContain(`mask="url(#${id})"`);
+    }
+    // The cut is the right shape, widened into a gap, taken out of the left one.
+    expect(two).toMatch(/<mask [^>]*><rect [^>]*fill="#fff"><\/rect><path [^>]*fill="#000"[^>]*stroke-width="56"/);
   });
 });
 

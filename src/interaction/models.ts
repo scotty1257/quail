@@ -60,6 +60,7 @@ const FAMILIES: [RegExp, string][] = [
   // First the labs that build on another lab's model and keep its name (deepseek-r1-distill-qwen, hermes-3-llama).
   [/deepseek/, 'deepseek'],
   [/hermes/, 'nousresearch'],
+  [/dolphin/, 'cognitivecomputations'],
   [/qwen|qwq/, 'qwen'],
   [/gemma|gemini/, 'google'],
   [/claude/, 'anthropic'],
@@ -80,6 +81,10 @@ const FAMILIES: [RegExp, string][] = [
   [/minimax/, 'minimax'],
   [/mimo/, 'xiaomi'],
   [/stepfun|^step-?\d/, 'stepfun'],
+  [/ernie/, 'baidu'],
+  [/hunyuan/, 'tencent'],
+  [/intellect-?\d/, 'prime-intellect'],
+  [/reka/, 'rekaai'],
 ];
 
 /** Vendor prefixes that name a lab another provider spells differently, so a Lab selector lists each lab once. */
@@ -93,6 +98,8 @@ const LAB_ALIASES: Record<string, string> = {
   minimaxai: 'minimax',
   xiaomimimo: 'xiaomi',
   'stepfun-ai': 'stepfun',
+  primeintellect: 'prime-intellect',
+  sakanaai: 'sakana',
 };
 
 /**
