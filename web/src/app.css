@@ -2627,7 +2627,8 @@ button.row-title:disabled {
   inline-size: max-content;
   max-inline-size: min(calc(var(--spacing-8) * 6), calc(100cqi - var(--quail-pixel) * 40 - var(--spacing-1)));
   margin: 0;
-  padding: var(--spacing-1-5) var(--spacing-3);
+  /* The owner's bubble's padding (.user-bubble), so the bird's words sit in their bubble as the owner's do. */
+  padding: var(--spacing-2) var(--spacing-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   background-color: var(--color-background-card);

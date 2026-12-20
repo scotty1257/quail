@@ -1254,6 +1254,12 @@ describe('the browser stylesheet', () => {
       expect(lengthPx(declared('.user-bubble', 'padding-inline') ?? '')).toBe(12);
     });
 
+    it("pads the bird's speech bubble as the owner's bubble is padded", () => {
+      const [block, inline] = (declared('.chirp', 'padding') ?? '').split(' ');
+      expect(lengthPx(block)).toBe(lengthPx(declared('.user-bubble', 'padding-block') ?? ''));
+      expect(lengthPx(inline)).toBe(lengthPx(declared('.user-bubble', 'padding-inline') ?? ''));
+    });
+
     it("sets both sides of the chat at the message size and line, a touch heavier than the interface's words", () => {
       expect(lengthPx('var(--quail-message-size)')).toBe(14);
       expect(themeValue('quail-message-leading')).toBe('1.75');
