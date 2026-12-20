@@ -179,7 +179,8 @@ export class Conversation {
     } else if (saved?.compacted === null) {
       // Saved without the count: one that never compacted has none to lose, and one that did holds a summary. A
       // newest checkpoint past the end means an older quail dropped turns with no summary to tell (#211). Only the
-      // newest: /clear keeps the checkpoints of the conversation before it, which a shorter new one never reaches.
+      // newest: a row saved before /clear started the checkpoints over (#215) holds those of the conversation before
+      // it, which a shorter new one never reaches.
       const summarised = legacy || !!summary || messages.some((m) => LEADING_SUMMARY.test(m.content));
       const beyond = o.newestCheckpointCount !== undefined && o.newestCheckpointCount > messages.length;
       known = !summarised && !beyond;

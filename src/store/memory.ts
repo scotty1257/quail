@@ -568,3 +568,22 @@ export function setCapturedUpto(sessionId: string, upto: number): void {
     )
     .run(sessionId, upto);
 }
+
+/**
+ * Hand what memory keeps about one session to another id: its capture cursor and its episode. For /clear in a client,
+ * where the conversation keeps its id and the cleared one is saved under a new one (archiveSession): both belong to
+ * the cleared conversation, and left on the live id the cursor would make capture skip the new conversation's first
+ * messages, and its episode would be replaced by a summary of the new one. The episode's time moves forward, so sync
+ * sends it again under its new id. Facts already captured keep the id they were captured under: a fact's session is
+ * where it came from, and nothing reads it as a key. Statements only, so it runs inside the caller's transaction.
+ */
+export function moveSessionRecords(from: string, to: string): void {
+  const handle = getDb();
+  handle.prepare('UPDATE memory_capture SET session_id = ? WHERE session_id = ?').run(to, from);
+  const held = handle.prepare('SELECT at FROM episodes WHERE session_id = ?').get(from) as { at: number } | undefined;
+  if (!held) return;
+  handle
+    .prepare('UPDATE episodes SET session_id = ?, at = ? WHERE session_id = ?')
+    .run(to, Math.max(Date.now(), held.at + 1), from);
+  handle.prepare('UPDATE episodes_fts SET session_id = ? WHERE session_id = ?').run(to, from);
+}

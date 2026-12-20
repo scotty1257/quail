@@ -117,11 +117,13 @@ async function captureFresh(c: Config, s: CaptureSource, fresh: readonly Message
  * a capture scheduled before it must still read what was said before it, and save it under the old id, so once the id
  * changes this serves the messages as last seen while the id still matched.
  */
-function pinned(s: CaptureSource): CaptureSource {
-  const id = s.id;
+function pinned(s: CaptureSource): PinnedSource {
+  let id = s.id;
   let last = s.messages;
   return {
-    id,
+    get id() {
+      return id;
+    },
     get mode() {
       return s.mode;
     },
@@ -132,12 +134,23 @@ function pinned(s: CaptureSource): CaptureSource {
       if (s.id === id) last = s.messages;
       return last;
     },
+    rekey(to) {
+      // Read now, while the session still holds the conversation: after this the id differs and `last` is served.
+      last = s.messages;
+      id = to;
+    },
   };
+}
+
+/** A CaptureSource tied to the conversation it had (see pinned), which can be handed another id (reassignCapture). */
+interface PinnedSource extends CaptureSource {
+  rekey(to: string): void;
 }
 
 interface Pending {
   timer: ReturnType<typeof setTimeout>;
   run: () => Promise<void>;
+  source: PinnedSource;
 }
 const pending = new Map<string, Pending>();
 
@@ -160,7 +173,7 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);
   timer.unref?.();
-  pending.set(source.id, { timer, run });
+  pending.set(source.id, { timer, run, source });
 }
 
 /**
@@ -187,6 +200,23 @@ export function trimCapture(sessionId: string, count: number): void {
   try {
     if (capturedUpto(sessionId) > count) setCapturedUpto(sessionId, count);
   } catch {}
+}
+
+/**
+ * /clear kept the session's id, and the conversation it had was saved under `archivedId` (archiveSession): the capture
+ * waiting for it now belongs to that conversation, so it reads and saves under the new id and leaves the cleared
+ * session's id to the conversation that follows. Call it before the conversation is cleared. Not waited for, as the
+ * terminal's /clear (a new id) does not wait. A capture already running when /clear comes is not moved; its cursor
+ * is reset (trimCapture) so the new conversation is read from its start, and it may still write an episode under
+ * the live id, which the new conversation's own replaces.
+ */
+export function reassignCapture(sessionId: string, archivedId: string): void {
+  trimCapture(sessionId, 0);
+  const waiting = pending.get(sessionId);
+  if (!waiting) return;
+  pending.delete(sessionId);
+  waiting.source.rekey(archivedId);
+  pending.set(archivedId, waiting);
 }
 
 /** Cancel a session's scheduled capture: a new turn started. */

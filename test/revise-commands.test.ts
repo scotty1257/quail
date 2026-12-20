@@ -69,6 +69,7 @@ function commandHost(s: Session, over: Partial<CommandHost> = {}) {
     confirm: vi.fn(async () => undefined as string | undefined),
     open: vi.fn(),
     replaceSession: vi.fn(),
+    clearConversation: vi.fn(),
     resetTranscript: vi.fn(async () => {}),
     refresh: vi.fn(),
     submit: vi.fn(async () => {}),

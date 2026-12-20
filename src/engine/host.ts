@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
 import { type Sender as MessageSender, type Readied, readyMessage } from '../agent/ready';
@@ -26,7 +27,14 @@ import { type CommandHost, type PickItem, runCommand } from '../interaction/slas
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
-import { cancelCapture, captureNotice, flushCapture, liveSource, scheduleCapture } from '../memory/capture';
+import {
+  cancelCapture,
+  captureNotice,
+  flushCapture,
+  liveSource,
+  reassignCapture,
+  scheduleCapture,
+} from '../memory/capture';
 import { createSession } from '../modes';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
@@ -719,6 +727,7 @@ export class SessionHost {
         this.mockups?.follow(next.mockups);
         this.statusChanged(live);
       },
+      clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {
         this.emitController(live, undefined, { kind: 'transcript.reset' });
         if (how === 'replay') this.replayInto(live);
@@ -786,10 +795,29 @@ export class SessionHost {
     };
   }
 
+  /**
+   * /clear in a client: the conversation is emptied but keeps its session id, because every client holds it by that id
+   * and every later request names it (the terminal's new id would leave them all with "no open conversation"). So the
+   * saved old conversation moves to a fresh id first, where the sessions list still shows it, and the live id has no
+   * saved row until its first turn. A capture still waiting for the old conversation goes with it (reassignCapture).
+   * Every client then gets the blank status: an empty title and the empty context, which the transcript.reset frame
+   * that follows does not carry. The hub holds nothing else by id, so it needs no word.
+   */
+  private clearConversation(live: Live): void {
+    const { session } = live;
+    const archivedId = randomUUID();
+    // If this throws, the saved conversation stays where it is and so does the live one: clearing anyway would let
+    // the next save overwrite it (cmdClear says so, and clears nothing).
+    store.archiveSession(session.id, archivedId);
+    reassignCapture(session.id, archivedId);
+    session.clear({ keepId: true });
+    this.statusChanged(live, { untitled: true });
+  }
+
   /** Send the status line to every client; `busy` only when a command that holds the conversation starts or ends. */
-  private statusChanged(live: Live, o: { busy?: boolean } = {}): void {
+  private statusChanged(live: Live, o: { busy?: boolean; untitled?: boolean } = {}): void {
     live.told = toldStatus(live.session);
-    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy));
+    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy, o.untitled));
   }
 
   /**
@@ -1241,7 +1269,16 @@ function held(live: Live): boolean {
 }
 
 /** A status.changed frame for the session as it is now, saying `busy` when given. */
-function statusFrame(session: Session, busy?: boolean): Extract<Controller, { kind: 'status.changed' }> {
+/**
+ * The status frame. `untitled` sends an empty title, for a conversation that just lost its one (/clear): the field is
+ * only ever sent when there is a title, so a client would keep showing the old one, and every client treats an empty
+ * title as none.
+ */
+function statusFrame(
+  session: Session,
+  busy?: boolean,
+  untitled?: boolean,
+): Extract<Controller, { kind: 'status.changed' }> {
   return {
     kind: 'status.changed',
     mode: session.mode,
@@ -1250,7 +1287,7 @@ function statusFrame(session: Session, busy?: boolean): Extract<Controller, { ki
     model: session.model,
     think: session.think,
     thinkLevels: levelsOf(session),
-    ...optional({ title: session.title ?? undefined }),
+    ...optional({ title: session.title ?? (untitled ? '' : undefined) }),
     ...contextFigures(session),
     ...optional({ busy }),
   };

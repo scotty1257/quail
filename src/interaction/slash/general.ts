@@ -4,7 +4,6 @@ import { loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
 import { levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
-import { flushCapture } from '../../memory/capture';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
 import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
 import * as store from '../../store/db';
@@ -48,12 +47,15 @@ export function cmdExit(ctx: CommandContext) {
   void ctx.host.leave();
 }
 
-export function cmdClear(ctx: CommandContext) {
+export async function cmdClear(ctx: CommandContext) {
   const { host } = ctx;
-  // What was said so far is captured now, under the conversation it belongs to, rather than lost with it.
-  void flushCapture(host.session().id).catch(() => {});
-  host.session().clear();
-  void host.resetTranscript('blank');
+  try {
+    await host.clearConversation();
+  } catch (e) {
+    // Nothing was cleared, so the transcript stays as it is.
+    return host.notice(`Couldn't clear the conversation: ${(e as Error).message}`, 'error');
+  }
+  await host.resetTranscript('blank');
 }
 
 export function cmdSay(ctx: CommandContext) {

@@ -1632,3 +1632,157 @@ describe('session.diff', () => {
     });
   });
 });
+
+describe('session host: /clear in a client keeps the conversation open (#213, #215)', () => {
+  async function invoke(sessionId: string, line: string) {
+    const inv = request('command.invoke', { sessionId, line });
+    await host.handle(inv);
+    return replyFor(inv.requestId);
+  }
+
+  const turnsEnded = (count: number) =>
+    waitFor(() => (controllers('turn.ended').length >= count ? true : undefined), `turn ${count} to end`);
+
+  /** What the model was sent on its `n`th request, as the user's messages (the <context> block stripped). */
+  const userTexts = (n: number) =>
+    (fake.requests[n] as { messages: { role: string; content: string }[] }).messages
+      .filter((m) => m.role === 'user')
+      .map((m) => stripContext(m.content));
+
+  it('runs the next message on the same session id, with only the new message in the request', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }, { content: 'Hello.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+
+    expect(await invoke(sessionId, '/clear')).toMatchObject({ ok: true, result: { ran: true } });
+    expect(controllers('transcript.reset')).toHaveLength(1);
+    const again = await submit(sessionId, 'Say hello.');
+    expect(again).toMatchObject({ ok: true });
+    await turnsEnded(2);
+
+    expect(userTexts(1)).toEqual(['Say hello.']);
+    expect(fake.requests[1].messages.map((m: { content: string }) => m.content).join('\n')).not.toContain('covey');
+  });
+
+  it('keeps the cleared conversation in the sessions list under another id, and the live id holds only the new turn', async () => {
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }, { content: 'Hello.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    const before = store.loadSessionById(sessionId);
+    expect(before?.messages.length).toBeGreaterThan(0);
+
+    await invoke(sessionId, '/clear');
+    // Nothing has been said since, so the live conversation has no row yet.
+    expect(store.hasSession(sessionId)).toBe(false);
+    const archived = store.listSessions('chat', 100).find((s) => s.cwd === cwd);
+    expect(archived).toBeDefined();
+    expect(archived?.id).not.toBe(sessionId);
+    expect(store.loadSessionById(archived?.id ?? '')?.messages).toEqual(before?.messages);
+    expect(archived?.title).toBe(before?.title);
+
+    await submit(sessionId, 'Say hello.');
+    await turnsEnded(2);
+    const live = store.loadSessionById(sessionId);
+    expect(live?.messages.filter((m) => m.role === 'user')).toHaveLength(1);
+    expect(JSON.stringify(live?.messages)).not.toContain('covey');
+    // The old conversation is untouched by the new one's saves.
+    expect(store.loadSessionById(archived?.id ?? '')?.messages).toEqual(before?.messages);
+
+    // Closed and opened again by its id, the live conversation holds only what was said after /clear.
+    await host.closeAll();
+    host = newHost();
+    await openSession(cwd, { resume: sessionId });
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    expect(replyFor(snap.requestId)).toMatchObject({ ok: true });
+    const resumed = store.loadSessionById(sessionId);
+    expect(resumed?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('sends every client a blank status: no title, and an empty context', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    expect(controllers('status.changed').at(-1)?.title).toBe('What is a covey?');
+    await invoke(sessionId, '/clear');
+    // An empty title says the conversation has none yet; leaving it out would keep the cleared one on a page.
+    expect(controllers('status.changed').at(-1)).toMatchObject({ title: '', contextUsed: 0 });
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    const reply = replyFor(snap.requestId);
+    expect(reply.ok && reply.result).toMatchObject({ title: null, contextUsed: 0 });
+  });
+
+  it('/undo after /clear does not revert an edit of the cleared conversation', async () => {
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    await setAuto(sessionId, true);
+    editScript();
+    await submit(sessionId, 'change it');
+    await turnsEnded(1);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2\n');
+
+    await invoke(sessionId, '/clear');
+    expect(await invoke(sessionId, '/undo')).toMatchObject({ ok: true });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2\n');
+    expect(
+      frames.some((f) => f.kind === 'event' && f.event?.type === 'notice' && f.event.text === 'Nothing to undo'),
+    ).toBe(true);
+
+    // An edit made after /clear is still undone.
+    fake.script = [call('edit_file', { path: 'a.txt', old_string: 'v2', new_string: 'v3' }), { content: 'done' }];
+    await submit(sessionId, 'change it again');
+    await turnsEnded(2);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v3\n');
+    await invoke(sessionId, '/undo');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2\n');
+  });
+
+  it('/rewind after /clear lists only the new conversation, and the saved row holds only its checkpoints', async () => {
+    host = new SessionHost({
+      config: { ...testConfig(), checkpoints: true },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+    await submit(sessionId, 'first');
+    await turnsEnded(1);
+    await submit(sessionId, 'second');
+    await turnsEnded(2);
+    const cleared = store.loadCheckpoints(sessionId);
+    expect(cleared).toHaveLength(2);
+
+    await invoke(sessionId, '/clear');
+    await submit(sessionId, 'third');
+    await turnsEnded(3);
+    expect(store.loadCheckpoints(sessionId).map((c) => c.label)).toEqual(['third']);
+
+    const rewind = request('command.invoke', { sessionId, line: '/rewind' });
+    const done = host.handle(rewind);
+    const asked = await waitFor(() => controllers('prompt.requested')[0], 'the list of checkpoints');
+    expect(asked.items.map((i) => i.label).join('\n')).toContain('third');
+    expect(asked.items.map((i) => i.label).join('\n')).not.toContain('first');
+    expect(asked.items.map((i) => i.label).join('\n')).not.toContain('second');
+    await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: null }));
+    await done;
+
+    // The cleared conversation kept its own checkpoints under its new id.
+    const archived = store.listSessions('code', 100).find((s) => s.cwd === cwd && s.id !== sessionId);
+    expect(store.loadCheckpoints(archived?.id ?? '')).toEqual(cleared);
+  });
+
+  it('runs a message after /clear on a conversation nobody had spoken in', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    expect(await invoke(sessionId, '/clear')).toMatchObject({ ok: true, result: { ran: true } });
+    fake.script = [{ content: 'Hello.' }];
+    expect(await submit(sessionId, 'hi')).toMatchObject({ ok: true });
+    await turnsEnded(1);
+    expect(store.hasSession(sessionId)).toBe(true);
+  });
+});

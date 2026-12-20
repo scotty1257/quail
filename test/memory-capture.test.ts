@@ -243,6 +243,46 @@ describe('scheduleCapture across /clear', () => {
   });
 });
 
+describe('scheduleCapture across a /clear that keeps the id', () => {
+  /** A session whose clear() empties its messages and keeps its id, as a client's /clear does. */
+  const keeping = () => {
+    const s = chat('live', 'Remember that I am allergic to penicillin.');
+    return Object.assign(s, {
+      clear() {
+        s.messages = [];
+      },
+    });
+  };
+
+  it('captures what was said before it under the archived id, and leaves the live id to the new conversation', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Is allergic to penicillin.'] });
+    const s = keeping();
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), s, onSaved);
+    await vi.advanceTimersByTimeAsync(5_000);
+    capture.reassignCapture('live', 'archived');
+    expect(capture.captureScheduled('live')).toBe(false);
+    expect(capture.captureScheduled('archived')).toBe(true);
+    s.clear();
+    s.messages = [{ role: 'user', content: 'I like jazz.' }];
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(journal.activeRecords().map((r) => [r.text, r.sessionId])).toEqual([
+      ['Is allergic to penicillin.', 'archived'],
+    ]);
+    // The new conversation was not read into the old one's capture, and its cursor is still at the start.
+    expect(journal.capturedUpto('live')).toBe(0);
+    expect(journal.capturedUpto('archived')).toBe(2);
+  });
+
+  it('resets the cursor of the id the conversation keeps', async () => {
+    journal.setCapturedUpto('live', 8);
+    capture.reassignCapture('live', 'archived');
+    expect(journal.capturedUpto('live')).toBe(0);
+  });
+});
+
 describe('looksSecret', () => {
   it('spots keys, tokens and passwords, and passes ordinary facts', () => {
     for (const s of [

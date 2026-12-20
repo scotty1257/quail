@@ -254,7 +254,10 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * this and offers nothing else. A client that gets none offers off and on.
      */
     thinkLevels: z.array(z.enum(['off', 'low', 'medium', 'high'])).optional(),
-    /** The conversation's title, 1.6: sent when it has one, so a page shows a rename of the open conversation. */
+    /**
+     * The conversation's title, 1.6: sent when it has one, so a page shows a rename of the open conversation. An empty
+     * title says the conversation has none (after /clear in a client): a field left out means unchanged.
+     */
     title: z.string().optional(),
     contextUsed: count.optional(),
     contextLimit: positive.optional(),

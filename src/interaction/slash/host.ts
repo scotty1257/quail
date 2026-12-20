@@ -68,6 +68,13 @@ export interface CommandHost {
   /** Make another session the current one (/resume, /code, /chat). */
   replaceSession(next: Session): void;
   /**
+   * Start a new, empty conversation (/clear). What was said so far is kept as a saved conversation, and its memory
+   * capture is not lost. The terminal gives the session a new id; a client that has the conversation open by its id
+   * keeps the id and moves the old conversation to another (Session.clear). Rejects, with a sentence to show, when
+   * the old conversation could not be set aside, and then nothing has changed.
+   */
+  clearConversation(): void | Promise<void>;
+  /**
    * Redraw the transcript from the current session (after /retry, /rewind, /resume), or leave it empty ('blank',
    * after /clear). Resolves once it is drawn, so a notice after it lands below the replayed conversation.
    */

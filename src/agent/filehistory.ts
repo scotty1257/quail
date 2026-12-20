@@ -27,8 +27,9 @@ export type EndCall = () => Promise<void>;
  * A conversation's file history: the checkpoint taken at the start of each turn, what each tool call changed, and the
  * stack /undo reverts. One per conversation, held by its Session beside the Conversation and handed over with it on a
  * mode switch. It lives beside the Conversation rather than in it because the two outlive each other differently:
- * /clear starts a new Conversation but keeps the checkpoints, and a subagent has a conversation of its own but writes
- * into its parent's file history.
+ * /clear starts a new Conversation and the history starts over with it, but the history's own state (the shadow
+ * repository, what the last turn left on disk) is the project's and carries on, and a subagent has a conversation of
+ * its own but writes into its parent's file history.
  *
  * Positions are the Conversation's `position()` numbers, so a checkpoint names the same turn across compaction.
  *
@@ -89,8 +90,13 @@ export interface FileHistory {
   undo(): Promise<UndoResult | undefined>;
   /** Undo over the later edits `undo` found, once the owner chose to overwrite them. */
   undoOverwrite(conflict: UndoConflict): Promise<UndoResult>;
-  /** /clear started conversation `id`: the checkpoints stay, and /undo starts over with the new conversation. */
-  newConversation(id: string): void;
+  /**
+   * /clear started a new conversation: the checkpoint list starts empty (#215), and /undo starts over under `key`,
+   * which names the new conversation's edits (ToolContext.conversation). `key` is the session's new id, or, where
+   * the session keeps its id because a client has the conversation open by it, a fresh one: /undo must not revert
+   * the cleared conversation's edits just because the id is the same.
+   */
+  newConversation(key: string): void;
 }
 
 /**
@@ -239,8 +245,9 @@ class ProjectHistory implements FileHistory {
     return r;
   }
 
-  newConversation(id: string) {
-    this.conversation = id;
+  newConversation(key: string) {
+    this.conversation = key;
+    this.cps?.startConversation();
   }
 
   /** The checkpoints a restore works on; a checkpoint to restore to came from them, so they are there. */

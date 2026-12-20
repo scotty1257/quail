@@ -107,7 +107,7 @@ describe('FileHistory', () => {
     expect(await history.undo()).toBeUndefined();
   });
 
-  it('after /clear, /undo starts over with the new conversation and the checkpoints stay', async () => {
+  it('after /clear, /undo and the checkpoint list start over with the new conversation (#215)', async () => {
     const { cwd, history } = project('fh-clear');
     const ctx = { ...toolCtx(cwd), conversation: history.conversation } as never;
     await history.startTurn('edit', 0);
@@ -116,7 +116,10 @@ describe('FileHistory', () => {
     history.newConversation('conv-after-clear');
     expect(history.conversation).toBe('conv-after-clear');
     expect(await history.undo()).toBeUndefined();
-    expect(await history.checkpoints()).toHaveLength(1);
+    expect(await history.checkpoints()).toHaveLength(0);
+    // The next turn's checkpoint is the new conversation's first.
+    await history.startTurn('again', 0);
+    expect((await history.checkpoints()).map((c) => c.label)).toEqual(['again']);
   });
 
   it('without checkpoints it still keeps /undo, and offers nothing to rewind to', async () => {

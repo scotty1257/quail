@@ -783,6 +783,7 @@ function commandHost(session: () => Session): CommandHost {
     confirm: async () => undefined,
     open: none,
     replaceSession: none,
+    clearConversation: async () => {},
     resetTranscript: async () => {},
     refresh: none,
     submit: async () => {},

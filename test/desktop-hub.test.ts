@@ -217,6 +217,50 @@ describe('the session hub', () => {
     expect(a.events().map((f) => f.seq)).toEqual(b.events().map((f) => f.seq));
   });
 
+  it('/clear keeps the conversation open for every client: each hears the reset, and any of them can go on (#213)', async () => {
+    fake.script = [{ content: 'A covey is a small flock.' }, { content: 'Hello.' }, { content: 'Hi again.' }];
+    const a = client();
+    const b = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    await a.result('turn.submit', { sessionId, text: 'What is a covey?' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the first turn to end');
+
+    expect((await a.result('command.invoke', { sessionId, line: '/clear' })).ran).toBe(true);
+    await waitFor(() => controllerOf(b.events(), 'transcript.reset'), 'b to hear the reset');
+    // The other client is told the conversation is untitled and empty, not left with the cleared one's title.
+    const status = b
+      .events()
+      .filter((f) => f.controller?.kind === 'status.changed')
+      .at(-1)?.controller as Record<string, unknown>;
+    expect(status).toMatchObject({ title: '', contextUsed: 0 });
+
+    // Either client's next message runs on the same id.
+    expect((await b.call('turn.submit', { sessionId, text: 'Say hello.' })).ok).toBe(true);
+    await waitFor(
+      () => (b.events().filter((f) => f.controller?.kind === 'turn.ended').length >= 2 ? true : undefined),
+      'the second turn',
+    );
+    expect((await a.call('turn.submit', { sessionId, text: 'Say hi again.' })).ok).toBe(true);
+    await waitFor(
+      () => (a.events().filter((f) => f.controller?.kind === 'turn.ended').length >= 3 ? true : undefined),
+      'the third turn',
+    );
+    const sent = JSON.stringify((fake.requests[1] as { messages: unknown }).messages);
+    expect(sent).toContain('Say hello.');
+    expect(sent).not.toContain('covey');
+
+    // A third client attaches to the same id, and the saved conversation under it is the new one.
+    const c = client();
+    expect((await c.result('session.attach', { sessionId, afterSeq: 0 })).sessionId).toBe(sessionId);
+    const saved = store.loadSessionById(sessionId);
+    expect(saved?.messages.filter((m) => m.role === 'user')).toHaveLength(2);
+    expect(JSON.stringify(saved?.messages)).not.toContain('covey');
+    // The cleared conversation is still in the list, under another id.
+    const others = store.listSessions('chat', 100).filter((r) => r.id !== sessionId);
+    expect(others.some((r) => JSON.stringify(store.loadSessionById(r.id)?.messages).includes('covey'))).toBe(true);
+  });
+
   it('saves and closes a conversation nobody has watched for a while, and a link to it still opens it', async () => {
     await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 30 });

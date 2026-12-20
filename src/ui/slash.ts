@@ -5,6 +5,7 @@ import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand } from '../mcp/prompts';
+import { flushCapture } from '../memory/capture';
 import { resolvePath } from '../pathutil';
 import { tildify } from '../util/format';
 import { copyToClipboard } from './clipboard';
@@ -103,6 +104,11 @@ export function commandHostFor(
     replaceSession: (next) => {
       session = next;
       h.switchSession(next);
+    },
+    clearConversation: () => {
+      // What was said so far is captured now, under the conversation it belongs to, rather than lost with it.
+      void flushCapture(session.id).catch(() => {});
+      session.clear();
     },
     resetTranscript: async (how = 'replay') => {
       h.clearScreen();

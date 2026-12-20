@@ -676,6 +676,16 @@ export class Checkpoints {
     });
   }
 
+  /**
+   * /clear began a new conversation in this project: its checkpoint list starts empty, so /rewind offers only its own
+   * turns and the saved row holds only them (#215). Only the list is conversation state. The settled tree is the disk
+   * as the last turn left it, which stays true however the conversation changed, and the commits and held records the
+   * old checkpoints name stay where they are for the cleared conversation, if it was saved, to rewind to.
+   */
+  startConversation(): void {
+    this.list = [];
+  }
+
   /** Resolves once the git work queued so far (a resume, a settle) is done. */
   idle(): Promise<void> {
     return this.exclusive(async () => {});

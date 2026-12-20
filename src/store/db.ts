@@ -552,6 +552,33 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
 }
 
 /**
+ * Move the conversation saved under `id` to `archivedId`, so `id` is free for a new conversation: the cleared one stays
+ * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column is
+ * copied (the pin included: it is the saved conversation's, not the id's), then the old row goes, in one transaction.
+ * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
+ * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
+ * anyway, since they may exist without one. Returns whether a row moved.
+ */
+export function archiveSession(id: string, archivedId: string): boolean {
+  const handle = getDb();
+  handle.exec('BEGIN IMMEDIATE');
+  try {
+    const columns =
+      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, pinned_at';
+    const copied = handle
+      .prepare(`INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ?`)
+      .run(archivedId, id).changes;
+    if (copied) handle.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+    journal.moveSessionRecords(id, archivedId);
+    handle.exec('COMMIT');
+    return copied > 0;
+  } catch (e) {
+    if (handle.isTransaction) handle.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/**
  * Delete the session saved under exactly this id; whether there was one. Its capture cursor goes with it
  * (memory_capture: how many of its messages automatic memory capture has read), since nothing reads that but a
  * capture from the same session. Its episode stays: what a conversation was about is memory, kept and synced apart

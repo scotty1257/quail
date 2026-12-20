@@ -265,7 +265,8 @@ export class Session {
   escalateAfter: number;
   /**
    * The conversation's file history: the checkpoint before each turn, what each tool call changed, and /undo. It sits
-   * beside `conversation` and is handed over with it on a mode switch; /clear keeps it (see FileHistory).
+   * beside `conversation` and is handed over with it on a mode switch; /clear keeps the object and starts it over (see
+   * FileHistory.newConversation).
    */
   history: FileHistory;
   /** Plan mode: read-only investigation that ends with a plan for the user to approve. */
@@ -507,7 +508,16 @@ export class Session {
     killJobsIn(this.cwd);
   }
 
-  clear() {
+  /**
+   * Start a new conversation in this session: an empty one, a new lineage, and an empty checkpoint list (#215).
+   *
+   * By default the session gets a new id, and the old conversation, if it was saved, stays saved under the old one
+   * (the terminal: /resume brings it back). `keepId` is for a client that has this conversation open by its id (the
+   * hub and the host key every request by it): the id stays, so the caller must first move the saved old conversation
+   * to another id (archiveSession), or the new conversation's first save would overwrite it. /undo starts over either
+   * way (FileHistory.newConversation).
+   */
+  clear(o: { keepId?: boolean } = {}) {
     this.egress.reset();
     // A new conversation: a new lineage, so the next request is not compared with the last one.
     this.conversation = Conversation.load();
@@ -519,8 +529,8 @@ export class Session {
     this.prefix = undefined;
     this.surface = undefined;
     this.slotCache = undefined;
-    this.id = randomUUID();
-    this.history.newConversation(this.id);
+    if (!o.keepId) this.id = randomUUID();
+    this.history.newConversation(o.keepId ? randomUUID() : this.id);
     this.title = null;
   }
 

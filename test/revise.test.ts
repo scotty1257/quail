@@ -913,21 +913,27 @@ describe('cutting a session', () => {
         });
       });
 
-      // /clear keeps the checkpoints of the conversation before it, at positions a shorter new one never reaches: only
-      // the newest checkpoint speaks for the conversation that was saved.
+      // A row saved before /clear started the checkpoints over (#215) holds those of the conversation before it, at
+      // positions a shorter new one never reaches: only the newest checkpoint speaks for the conversation that was saved.
       it('saved before the count was kept, continued after /clear for fewer messages, its positions are known', async () => {
         const s = await session({ checkpoints: true });
         fake.script = [writes('one.txt'), { content: 'wrote one' }, { content: 'two' }, { content: 'three' }];
         await go(s, 'write one.txt');
         await go(s, 'say two');
         await go(s, 'say three');
+        const before = structuredClone(await s.history.checkpoints());
         s.clear();
         fake.script = [{ content: 'four' }];
         await go(s, 'say four');
-        await s.history.checkpoints();
-        expect(
-          (await s.history.checkpoints()).some((cp) => cp.messageCount > s.conversation.view.messages.length),
-        ).toBe(true);
+        // What an older quail saved: the cleared conversation's checkpoints, then the new one's.
+        const stale = [...before, ...(await s.history.checkpoints())];
+        store.saveSession(
+          { id: s.id, mode: 'code', model: 'small', title: null, cwd: s.cwd },
+          s.conversation.view.saved.messages,
+          '',
+          { checkpoints: stale },
+        );
+        expect(stale.some((cp) => cp.messageCount > s.conversation.view.messages.length)).toBe(true);
         store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
         const back = resumeSession(s, store.loadSession(s.id)!);
         expect(back.conversation.view.numbering.known).toBe(true);
