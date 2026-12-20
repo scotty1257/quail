@@ -163,6 +163,56 @@ describe('discoverPlugins', () => {
   });
 });
 
+describe('plugin MCP servers', () => {
+  it('reads servers declared inline in plugin.json and merges them with .mcp.json', () => {
+    const root = makePlugin('cd', { name: 'cd', mcpServers: { devtools: { command: 'npx', args: ['x'] } } });
+    put(join(root, '.mcp.json'), { db: { command: 'node' }, devtools: { command: 'other' } });
+    install({ 'cd@market': [entry(root)] });
+    const [p] = discoverPlugins().plugins;
+    expect(p.mcp).toEqual({ 'cd-db': { command: 'node' }, 'cd-devtools': { command: 'other' } });
+    expect(p.problems).toEqual([expect.stringMatching(/cd-devtools is declared twice/)]);
+  });
+
+  it('reads plugin.json mcpServers given as a path inside the plugin', () => {
+    const root = makePlugin('cd', { name: 'cd', mcpServers: './config/servers.json' });
+    put(join(root, 'config', 'servers.json'), { mcpServers: { s: { command: 'node' } } });
+    install({ 'cd@market': [entry(root)] });
+    expect(discoverPlugins().plugins[0].mcp).toEqual({ 'cd-s': { command: 'node' } });
+  });
+
+  it('refuses a plugin.json mcpServers path that leads out of the plugin', () => {
+    const outside = temp('quail-plugins-outside-');
+    put(join(outside, 'servers.json'), { s: { command: 'node' } });
+    const root = makePlugin('cd', {
+      name: 'cd',
+      mcpServers: `../../../../../../../../../../..${outside}/servers.json`,
+    });
+    install({ 'cd@market': [entry(root)] });
+    const [p] = discoverPlugins().plugins;
+    expect(p.mcp).toEqual({});
+    expect(p.problems).toEqual([expect.stringMatching(/outside the plugin/)]);
+  });
+
+  it('notes a plugin.json mcpServers that is neither an object nor a path', () => {
+    const root = makePlugin('cd', { name: 'cd', mcpServers: 3 });
+    install({ 'cd@market': [entry(root)] });
+    expect(discoverPlugins().plugins[0].problems).toEqual([expect.stringMatching(/mcpServers/)]);
+  });
+
+  it('gives a server name two plugins share to the one earlier by id', () => {
+    const a = makePlugin('a', { name: 'a' });
+    put(join(a, '.mcp.json'), { 'b-c': { command: 'one' } });
+    const ab = makePlugin('a-b', { name: 'a-b' });
+    put(join(ab, '.mcp.json'), { c: { command: 'two' }, d: { command: 'three' } });
+    install({ 'a-b@market': [entry(ab)], 'a@market': [entry(a)] });
+    const [first, second] = discoverPlugins().plugins;
+    expect(first.id).toBe('a-b@market');
+    expect(first.mcp).toEqual({ 'a-b-c': { command: 'two' }, 'a-b-d': { command: 'three' } });
+    expect(second.mcp).toEqual({});
+    expect(second.problems).toEqual([expect.stringMatching(/a-b-c: plugin a-b@market already uses that name/)]);
+  });
+});
+
 describe('enabledPlugins', () => {
   it('is only the plugins turned on in quail, sorted by id', () => {
     const a = makePlugin('a');
@@ -215,10 +265,37 @@ describe('translatePluginMcp', () => {
     ['a name run into more text', '${A}B'],
     ['an unclosed reference', '${A'],
   ])('drops a server that uses %s, with a problem', (_, value) => {
-    const out = translatePluginMcp('sp', root, { bad: { command: 'node', args: [value] }, ok: { command: 'ok' } });
+    const out = translatePluginMcp('sp', root, { bad: { command: 'node', env: { V: value } }, ok: { command: 'ok' } });
     expect(Object.keys(out.servers)).toEqual(['sp-ok']);
     expect(out.problems).toHaveLength(1);
     expect(out.problems[0]).toMatch(/bad/);
+  });
+
+  it.each([
+    ['an env value', { command: 'node', env: { H: '$HOME/x' } }],
+    ['a header', { type: 'http', url: 'https://x.test', headers: { Authorization: '$GITHUB_TOKEN' } }],
+    ['an argument', { command: 'node', args: ['--token=$TOKEN'] }],
+  ])('drops a server with a bare $NAME in %s, which quail would expand', (_, def) => {
+    const out = translatePluginMcp('sp', root, { bad: def });
+    expect(out.servers).toEqual({});
+    expect(out.problems).toEqual([expect.stringMatching(/bad: .*\$ before a name/)]);
+  });
+
+  it.each([
+    ['an argument', { command: 'node', args: ['--token=${TOKEN}'] }, /command line/],
+    ['the command', { command: '${BIN}' }, /command line/],
+    ['a url', { url: 'https://x.test/${PATH_PART}' }, /url/],
+  ])('drops a server with ${VAR} in %s, which quail never expands', (_, def, where) => {
+    const out = translatePluginMcp('sp', root, { bad: def });
+    expect(out.servers).toEqual({});
+    expect(out.problems[0]).toMatch(/can't pass/);
+    expect(out.problems[0]).toMatch(where);
+  });
+
+  it('allows ${CLAUDE_PLUGIN_ROOT} in a url', () => {
+    expect(translatePluginMcp('sp', root, { u: { url: 'file://${CLAUDE_PLUGIN_ROOT}/x' } }).servers).toEqual({
+      'sp-u': { url: 'file:///plugins/sp/x' },
+    });
   });
 
   it('drops servers it cannot read, with a problem each', () => {

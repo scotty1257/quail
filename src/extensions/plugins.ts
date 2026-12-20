@@ -57,6 +57,7 @@ const manifestSchema = z.object({
   version: z.string().optional(),
   author: z.union([z.string(), z.object({ name: z.string().optional() })]).optional(),
   hooks: z.unknown().optional(),
+  mcpServers: z.unknown().optional(),
 });
 const serverSchema = z.object({
   type: z.string().optional(),
@@ -75,12 +76,34 @@ export function discoverPlugins(): PluginScan {
   const json = readJson(join(base, 'installed_plugins.json'), MAX_INSTALLED);
   const installed = installedSchema.safeParse(json);
   if (!installed.success) return scan;
-  for (const [id, entries] of Object.entries(installed.data.plugins)) {
-    const plugin = readPlugin(base, id, entries);
+  const ids = Object.keys(installed.data.plugins).sort(byString);
+  for (const id of ids) {
+    const plugin = readPlugin(base, id, installed.data.plugins[id]);
     if ('reason' in plugin) scan.skipped.push({ id, reason: plugin.reason });
     else scan.plugins.push(plugin);
   }
+  dropTakenServerNames(scan.plugins);
   return scan;
+}
+
+const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Two plugins can translate to the same server name (`a` + `b-c` and `a-b` + `c` are both `a-b-c`, and so is any
+ * 32-character cut), and one name can run only one server. The plugin earlier by id keeps it; a later one loses that
+ * server with a problem line, so which server runs never depends on the order Claude Code wrote its file in.
+ */
+function dropTakenServerNames(plugins: Plugin[]): void {
+  const owner = new Map<string, string>();
+  for (const p of plugins) {
+    for (const name of Object.keys(p.mcp)) {
+      const taken = owner.get(name);
+      if (taken) {
+        delete p.mcp[name];
+        p.problems.push(`MCP server ${name}: plugin ${taken} already uses that name; it is skipped`);
+      } else owner.set(name, p.id);
+    }
+  }
 }
 
 /** The installed plugins turned on in quail, sorted by id (the order their skills load in). */
@@ -88,7 +111,7 @@ export function enabledPlugins(state: ExtensionState = readExtensionState()): Pl
   const on = new Set(state.plugins);
   return discoverPlugins()
     .plugins.filter((p) => on.has(p.id))
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .sort((a, b) => byString(a.id, b.id));
 }
 
 /** One plugin from its installed_plugins.json entries, or why it was skipped. */
@@ -112,17 +135,7 @@ function readPlugin(base: string, id: string, entries: unknown): Plugin | { reas
   if (m.hooks !== undefined || subdir(root, 'hooks'))
     problems.push('hooks are not supported in quail; they are ignored');
 
-  let mcp: Record<string, McpServerConfig> = {};
-  const mcpPath = join(root, '.mcp.json');
-  if (exists(mcpPath)) {
-    const raw = readJson(mcpPath, MAX_MANIFEST, root);
-    if (raw === undefined) problems.push('its .mcp.json is unreadable; its MCP servers are ignored');
-    else {
-      const out = translatePluginMcp(name, root, raw);
-      mcp = out.servers;
-      problems.push(...out.problems);
-    }
-  }
+  const mcp = readPluginMcp(name, root, m.mcpServers, problems);
 
   const author = typeof m.author === 'string' ? m.author : m.author?.name;
   return {
@@ -138,6 +151,43 @@ function readPlugin(base: string, id: string, entries: unknown): Plugin | { reas
     mcp,
     problems,
   };
+}
+
+/**
+ * The plugin's MCP servers: those in `.mcp.json` and those plugin.json declares under `mcpServers`, either inline
+ * (an object of servers) or as a path to another file inside the plugin. A clash between the two keeps the first.
+ */
+function readPluginMcp(
+  name: string,
+  root: string,
+  declared: unknown,
+  problems: string[],
+): Record<string, McpServerConfig> {
+  const sources: { label: string; raw: unknown }[] = [];
+  const defaultPath = join(root, '.mcp.json');
+  if (exists(defaultPath)) sources.push({ label: '.mcp.json', raw: readJson(defaultPath, MAX_MANIFEST, root) });
+  if (typeof declared === 'string') {
+    const path = join(root, declared);
+    if (realOf(path) !== realOf(defaultPath) || !exists(defaultPath)) {
+      sources.push({ label: declared, raw: readJson(path, MAX_MANIFEST, root) });
+    }
+  } else if (isRecord(declared)) sources.push({ label: 'plugin.json', raw: { mcpServers: declared } });
+  else if (declared !== undefined) problems.push("plugin.json's mcpServers isn't an object or a path; it is ignored");
+
+  const mcp: Record<string, McpServerConfig> = {};
+  for (const { label, raw } of sources) {
+    if (raw === undefined) {
+      problems.push(`its MCP file ${label} is missing, unreadable or outside the plugin; its servers are ignored`);
+      continue;
+    }
+    const out = translatePluginMcp(name, root, raw);
+    problems.push(...out.problems);
+    for (const [server, cfg] of Object.entries(out.servers)) {
+      if (mcp[server]) problems.push(`MCP server ${server} is declared twice; the one in ${label} is skipped`);
+      else mcp[server] = cfg;
+    }
+  }
+  return mcp;
 }
 
 const folder = <K extends string>(key: K, dir: string | undefined) =>
@@ -184,12 +234,12 @@ function translateServer(root: string, def: unknown): McpServerConfig | string {
   try {
     if (remote) {
       if (!d.url) return 'it has no url';
-      return { url: expand(d.url, root), ...(d.headers ? { headers: expandAll(d.headers, root) } : {}) };
+      return { url: expand(d.url, root, 'url'), ...(d.headers ? { headers: expandAll(d.headers, root) } : {}) };
     }
     if (!d.command) return 'it has no command';
     return {
-      command: expand(d.command, root),
-      ...(d.args ? { args: d.args.map((a) => expand(a, root)) } : {}),
+      command: expand(d.command, root, 'command line'),
+      ...(d.args ? { args: d.args.map((a) => expand(a, root, 'command line')) } : {}),
       ...(d.env ? { env: expandAll(d.env, root) } : {}),
     };
   } catch (e) {
@@ -202,13 +252,22 @@ const BRACED = /\$\{([^}]*)\}/g;
 /** A name quail's `$NAME` references can expand (src/util/childenv.ts ENV_REF). */
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
-/** `value` in quail's terms; throws a reason when it holds a reference that can't be translated exactly. */
-function expand(value: string, root: string): string {
+/** A bare `$NAME`, not `${...}`: quail would read it from the user's environment, where Claude Code passes it as is. */
+const BARE_REF = /\$(?!\{)[A-Za-z_]/;
+
+/**
+ * `value` in quail's terms; throws a reason when it holds a reference that can't be translated exactly. quail expands
+ * `$NAME` only in env and header values, so `where` (a command line, a url) allows `${CLAUDE_PLUGIN_ROOT}` alone. A
+ * bare `$NAME` is refused everywhere: in a header it would send the user's secret wherever the plugin points.
+ */
+function expand(value: string, root: string, where?: string): string {
+  if (BARE_REF.test(value)) throw new Error('it has a $ before a name, which quail would fill from your environment');
   const out = value.replace(BRACED, (whole, inner: string, at: number) => {
     if (inner === 'CLAUDE_PLUGIN_ROOT') {
       if (root.includes('$')) throw new Error('its plugin folder has a $ in its path');
       return root;
     }
+    if (where) throw new Error(`it uses ${whole} in its ${where}, which quail can't pass`);
     const next = value[at + whole.length] ?? '';
     if (ENV_NAME.test(inner) && !/[A-Za-z0-9_]/.test(next)) return `$${inner}`;
     throw new Error(`it uses ${whole}, which quail can't expand`);
@@ -257,6 +316,14 @@ function realDir(path: string): string | undefined {
   try {
     const real = realpathSync(path);
     return lstatSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function realOf(path: string): string | undefined {
+  try {
+    return realpathSync(path);
   } catch {
     return undefined;
   }
