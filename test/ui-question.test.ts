@@ -66,11 +66,16 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 /** The box on a question. `settled` moves the clock past the time a key could have been typed ahead. */
-async function show(question: AskedQuestion = BACKEND, columns = 100) {
+async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 40) {
   const t = terminal(columns);
   const answers: ApprovalAnswer[] = [];
-  const req: ApprovalRequest = { tool: askUserTool, label: question.text, args: {}, risk: 'safe', question };
-  const app = render(createElement(Question, { req, onAnswer: (a: ApprovalAnswer) => answers.push(a) }), {
+  /** The box on `asked`, as wide as the terminal and with `maxRows` rows to fit in. */
+  const box = (asked: AskedQuestion) => {
+    const req: ApprovalRequest = { tool: askUserTool, label: asked.text, args: {}, risk: 'safe', question: asked };
+    const onAnswer = (a: ApprovalAnswer) => answers.push(a);
+    return createElement(Question, { req, onAnswer, width: columns, maxRows });
+  };
+  const app = render(box(question), {
     stdin: t.stdin,
     stdout: t.stdout,
     debug: true,
@@ -87,8 +92,29 @@ async function show(question: AskedQuestion = BACKEND, columns = 100) {
     t.stdin.write(keys);
     await wait(keys === ESC ? 80 : 30);
   };
-  return { ...t, answers, app, settled, press };
+  /** Another question takes this one's place, as when the model asks again in the same step. */
+  const replace = async (next: AskedQuestion) => {
+    app.rerender(box(next));
+    await wait(30);
+  };
+  return { ...t, answers, app, settled, press, replace };
 }
+
+const TYPE_HINT = 'Type your answer, then press enter (esc to go back)';
+
+// The most the engine accepts (QUESTION_LIMITS): six options of 200 characters under a 300-character question.
+/** Words repeated to exactly `chars` characters, ending on `end` and never on a space. */
+const filled = (words: string, chars: number, end: string) =>
+  `${words
+    .repeat(Math.ceil(chars / words.length))
+    .slice(0, chars - 1)
+    .replace(/ $/, 's')}${end}`;
+const WORST: AskedQuestion = {
+  text: filled('Which of these should the app use ', 300, '?'),
+  options: [1, 2, 3, 4, 5, 6].map((n) => filled(`Option ${n} has a great deal to say about itself `, 200, '.')),
+};
+/** The rows the box takes on screen: each starts with its left bar. */
+const boxRows = (frame: string) => frame.split('\n').filter((l) => l.startsWith('┃'));
 
 describe('the question box', () => {
   it('shows the question, a numbered row for each option and for "Something else", and the keys', async () => {
@@ -147,7 +173,7 @@ describe('the question box', () => {
     settled();
     await press(`${UP}\r${DOWN}2`);
     expect(answers).toEqual([]);
-    expect(last()).toContain('Type your answer, then press enter (esc to go back)');
+    expect(last()).toContain(TYPE_HINT);
     app.unmount();
   });
 
@@ -177,7 +203,7 @@ describe('the question box', () => {
     const { answers, app, press, settled, last } = await show();
     settled();
     await press('4');
-    expect(last()).toContain('Type your answer, then press enter (esc to go back)');
+    expect(last()).toContain(TYPE_HINT);
     expect(last()).not.toContain(HINT);
     // The question stays in view while the answer is typed.
     expect(last()).toContain('Which backend should the app use?');
@@ -192,19 +218,19 @@ describe('the question box', () => {
     settled();
     await press(UP);
     await press('\r');
-    expect(last()).toContain('Type your answer, then press enter (esc to go back)');
+    expect(last()).toContain(TYPE_HINT);
     await press('\r');
     await press('   ');
     await press('\r');
     expect(answers).toEqual([]);
-    expect(last()).toContain('Type your answer, then press enter (esc to go back)');
+    expect(last()).toContain(TYPE_HINT);
     await press('2');
     await press('\r');
     expect(answers).toEqual([{ feedback: '2' }]);
     app.unmount();
   });
 
-  it('goes back to the list on Esc in the text box, and skips the question on Esc there', async () => {
+  it('goes back to the list on Esc in the text box, and skips the question on a later Esc there', async () => {
     const { answers, app, press, settled, last } = await show();
     settled();
     await press('4');
@@ -213,20 +239,109 @@ describe('the question box', () => {
     await until(() => last().includes(HINT), 'the list again');
     expect(answers).toEqual([]);
     expect(last()).toContain('❯ 4. Something else');
+    settled();
     await press(ESC);
     await until(() => answers.length > 0, 'the skip');
     expect(answers).toEqual(['no']);
     app.unmount();
   });
 
-  it('starts again on the first row, with its own grace, when another question replaces it', async () => {
+  // Esc twice is how the prompt box is cleared, so a double tap is in the fingers. The first Esc closes the text
+  // box; the second, arriving right behind it, must not go on to skip the question.
+  it('does not skip on a second Esc that comes straight after the one that closed the text box', async () => {
     const { answers, app, press, settled, last } = await show();
     settled();
+    await press('4');
+    // Long after the box appeared: only the text box closing can make the next Esc too soon.
+    now += 60_000;
+    await press(ESC);
+    await until(() => last().includes(HINT), 'the list again');
+    now += APPROVAL_GRACE_MS - 1;
+    await press(ESC);
+    await press('2');
+    expect(answers).toEqual([]);
+    expect(last()).toContain(HINT);
+    // The arrows are not answers: they move at once, as when the box first appears.
+    await press(UP);
+    expect(last()).toContain('❯ 3. Flat JSON files');
+    now += 1;
+    await press(ESC);
+    await until(() => answers.length > 0, 'the skip');
+    expect(answers).toEqual(['no']);
+    app.unmount();
+  });
+
+  it('keeps the keys and "Something else" in view in a short terminal, however long the options', async () => {
+    // An 80×24 terminal leaves the box 16 rows once the header, the prompt box and the status bar are placed.
+    const { app, press, settled, last } = await show(WORST, 80, 16);
+    expect(boxRows(last()).length).toBeLessThanOrEqual(16);
+    expect(
+      Math.max(
+        ...last()
+          .split('\n')
+          .map((l) => stringWidth(l)),
+      ),
+    ).toBeLessThanOrEqual(80);
+    expect(last()).toContain('7. Something else (type your answer)');
+    expect(last()).toContain('↑↓ or 1–7 to pick · enter · esc to skip');
+    // The option under the cursor is whole; the others are one row each, cut with an ellipsis.
+    const words = (frame: string) =>
+      boxRows(frame)
+        .map((l) => l.replace(/^┃/, '').trim())
+        .join(' ');
+    expect(words(last())).toContain(`❯ 1. ${WORST.options[0]}`);
+    expect(boxRows(last()).filter((l) => /^┃\s+[2-6]\. Option .*…$/.test(l.trimEnd()))).toHaveLength(5);
+    // Moving the cursor shows the next option in full.
+    settled();
     await press(DOWN);
-    const next: AskedQuestion = { text: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] };
-    const req: ApprovalRequest = { tool: askUserTool, label: next.text, args: {}, risk: 'safe', question: next };
-    app.rerender(createElement(Question, { req, onAnswer: (a: ApprovalAnswer) => answers.push(a) }));
-    await wait(30);
+    expect(words(last())).toContain(`❯ 2. ${WORST.options[1]}`);
+    expect(words(last())).not.toContain(WORST.options[0]);
+    expect(boxRows(last()).length).toBeLessThanOrEqual(16);
+    app.unmount();
+  });
+
+  it('fits a short terminal with the text box open, and shows what is typed there', async () => {
+    const { app, press, settled, last } = await show(WORST, 80, 16);
+    settled();
+    await press('7');
+    await press('none of these');
+    expect(boxRows(last()).length).toBeLessThanOrEqual(16);
+    expect(last()).toContain(TYPE_HINT);
+    expect(last()).toContain('› none of these');
+    expect(last()).toContain('❯ 7. Something else (type your answer)');
+    app.unmount();
+  });
+
+  it('starts a new question clean when it replaces one whose text box was open with words typed', async () => {
+    const { answers, app, press, settled, last, replace } = await show();
+    settled();
+    await press('4');
+    await press('half an answer');
+    expect(last()).toContain('› half an answer');
+    await replace({ text: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] });
+    // The list, on its first row, with no text box.
+    expect(last()).toContain('❯ 1. Tabs');
+    expect(last()).toContain('↑↓ or 1–3 to pick · enter · esc to skip');
+    expect(last()).not.toContain(TYPE_HINT);
+    expect(last()).not.toContain('half an answer');
+    // Its own text box opens empty.
+    settled();
+    await press('3');
+    expect(last()).toContain(TYPE_HINT);
+    expect(last()).not.toContain('half an answer');
+    await press('\r');
+    expect(answers).toEqual([]);
+    await press('Spaces, two of them');
+    await press('\r');
+    expect(answers).toEqual([{ feedback: 'Spaces, two of them' }]);
+    app.unmount();
+  });
+
+  it('starts again on the first row, with its own grace, when another question replaces it', async () => {
+    const { answers, app, press, settled, last, replace } = await show();
+    settled();
+    await press(DOWN);
+    await replace({ text: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] });
     expect(last()).toContain('❯ 1. Tabs');
     expect(last()).toContain('↑↓ or 1–3 to pick · enter · esc to skip');
     await press('\r');

@@ -1,9 +1,12 @@
+import wrapAnsi from 'wrap-ansi';
 import { type Question, SOMETHING_ELSE } from '../interaction/question';
+import { truncateEnd } from './graphemes';
 
 /**
- * The picking logic of the terminal's question box (src/ui/question.tsx), kept apart from Ink so a test can call it:
- * which rows the box lists and what a key does on them. A question comes from the model's ask_user call and rides
- * the approval route, but none of an approval's keys (y, n, e) mean anything here.
+ * The logic of the terminal's question box (src/ui/question.tsx), kept apart from Ink so a test can call it: which
+ * rows the box lists, what a key does on them, and how its words are fitted to the rows the screen has. A question
+ * comes from the model's ask_user call and rides the approval route, but none of an approval's keys (y, n, e) mean
+ * anything here.
  */
 
 /** The rows the box lists: the options, then SOMETHING_ELSE, which opens a text box for the user's own answer. */
@@ -48,4 +51,74 @@ export function questionAction(input: string, key: ListKey, sel: number, q: Ques
   if (key.escape) return { skip: true };
   if (/^[1-9]$/.test(input) && Number(input) <= rows) return choose(Number(input) - 1, q);
   return undefined;
+}
+
+/** The line over the text box that "Something else" opens. */
+export const TYPE_HINT = 'Type your answer, then press enter (esc to go back)';
+
+/** What the box draws around its words, which the fit must leave room for. */
+export const BOX = {
+  /** Columns the left bar and the padding on both sides take. */
+  edgeColumns: 3,
+  /** Columns the cursor and the number take before an option: "❯ 1. ". */
+  markerColumns: 5,
+  /** The blank row above the question and the one under the last line. */
+  paddingRows: 2,
+  /** The text box holding one line: its own padding above and below it. */
+  textBoxRows: 3,
+} as const;
+
+/**
+ * `text` wrapped at words to `width` columns, as the rows it takes. Given `max`, it takes no more rows than that: the
+ * last one then carries on to the edge and ends with an ellipsis.
+ */
+export function wrappedLines(text: string, width: number, max = Number.POSITIVE_INFINITY): string[] {
+  const lines = wrapAnsi(text, width, { hard: true, trim: true }).split('\n');
+  if (lines.length <= max) return lines;
+  const kept = Math.max(1, max);
+  return [...lines.slice(0, kept - 1), truncateEnd(lines.slice(kept - 1).join(' '), width)];
+}
+
+/** The box's words as the screen rows they are drawn on: the question, then each row of the list. */
+export interface QuestionLayout {
+  title: string[];
+  rows: string[][];
+}
+
+/**
+ * The question and its rows fitted into a box `width` columns wide (bar and padding included) and at most `maxRows`
+ * rows tall, with the selected row `sel` and, while `typing`, the text box under the list.
+ *
+ * A question may hold six options of 200 characters under 300 of its own, about 28 rows at 80 columns, and a
+ * fullscreen terminal draws nothing past its last row: the keys, "Something else" and the text box being typed in
+ * were the first to go. So when everything does not fit whole, every row but the selected one is cut to one line
+ * (moving the cursor shows each option in full), and if the question and the selected row still need more rows than
+ * are left they share them, each cut with an ellipsis and neither below one line. Below that (fewer rows than the
+ * list has lines) nothing more can be cut, and the box is as short as it gets.
+ */
+export function questionLayout(
+  q: Question,
+  o: { sel: number; typing?: boolean; width: number; maxRows: number },
+): QuestionLayout {
+  const titleWidth = Math.max(1, o.width - BOX.edgeColumns);
+  const rowWidth = Math.max(1, titleWidth - BOX.markerColumns);
+  const texts = questionRows(q);
+  const title = wrappedLines(q.text, titleWidth);
+  const rows = texts.map((text) => wrappedLines(text, rowWidth));
+  const footer = o.typing
+    ? wrappedLines(TYPE_HINT, titleWidth).length + BOX.textBoxRows
+    : wrappedLines(questionHint(q), titleWidth).length;
+  const room = o.maxRows - BOX.paddingRows - footer;
+  if (title.length + rows.reduce((n, lines) => n + lines.length, 0) <= room) return { title, rows };
+
+  // One line for every other row leaves this many for the question and the selected row together. The selected row
+  // may take half before the question takes what it needs, and then has whatever the question left.
+  const selected = rows[o.sel]?.length ?? 1;
+  const shared = Math.max(2, room - (texts.length - 1));
+  const titleRows = Math.min(title.length, shared - Math.min(selected, Math.floor(shared / 2)));
+  const selectedRows = Math.min(selected, shared - titleRows);
+  return {
+    title: wrappedLines(q.text, titleWidth, titleRows),
+    rows: texts.map((text, k) => wrappedLines(text, rowWidth, k === o.sel ? selectedRows : 1)),
+  };
 }

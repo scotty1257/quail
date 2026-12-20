@@ -2,11 +2,14 @@ import { Box, Text, useInput } from 'ink';
 import { useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
-import { questionAction, questionHint, questionRows } from './questionbox';
+import { questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
 import { theme } from './theme';
 import { canAnswerApproval } from './typeahead';
 
-/** What the box holds for one request: when it appeared, the selected row, and whether the text box is open. */
+/**
+ * What the box holds for one request: when its list last appeared (the box itself, or the list again after the text
+ * box closed), the selected row, and whether the text box is open.
+ */
 interface BoxState {
   req: ApprovalRequest;
   at: number;
@@ -25,7 +28,19 @@ const opened = (req: ApprovalRequest): BoxState => ({ req, at: Date.now(), sel: 
  * It answers to none of an approval's own keys (y, n, e), and nothing but the user's choice may answer it: see
  * autoAnswersWaiting for shift+tab.
  */
-export function Question({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (a: ApprovalAnswer) => void }) {
+export function Question({
+  req,
+  onAnswer,
+  width,
+  maxRows,
+}: {
+  req: ApprovalRequest;
+  onAnswer: (a: ApprovalAnswer) => void;
+  /** The columns the box has, its left bar and padding included. */
+  width: number;
+  /** The rows the box may take, so its last lines stay on a short screen (see questionLayout). */
+  maxRows: number;
+}) {
   // Held in a ref and read by the key handler, not from the last render: keys that arrive in one read (↓ ↓ enter)
   // are handled before the box is drawn again, and each must see where the one before it left the cursor. It is
   // kept with its request, so a question that takes another's place starts on its first row, with its own moment of
@@ -33,7 +48,7 @@ export function Question({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (a
   const box = useRef<BoxState>(opened(req));
   if (box.current.req !== req) box.current = opened(req);
   const [, redraw] = useState(0);
-  const show = (next: { sel: number; typing: boolean }) => {
+  const show = (next: Partial<BoxState>) => {
     box.current = { ...box.current, ...next };
     redraw((n) => n + 1);
   };
@@ -47,7 +62,7 @@ export function Question({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (a
       if (!question || now.typing) return;
       const action = questionAction(input, key, now.sel, question);
       if (!action) return;
-      if ('move' in action) return show({ sel: action.move, typing: false });
+      if ('move' in action) return show({ sel: action.move });
       if (!canAnswerApproval(key, Date.now() - now.at)) return;
       if ('pick' in action) onAnswer({ pick: action.pick });
       else if ('other' in action) show({ sel: question.options.length, typing: true });
@@ -56,15 +71,18 @@ export function Question({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (a
     { isActive: !!question && !typing },
   );
 
-  // Esc in the text box goes back to the list; a second Esc there skips the question.
+  // Esc in the text box goes back to the list, where Esc skips the question. Esc twice is how the prompt box is
+  // cleared, so a double tap is in the fingers: the list counts as newly appeared, and the second Esc of a double
+  // tap comes too soon to answer it.
   useInput(
     (_input, key) => {
-      if (key.escape) show({ sel: box.current.sel, typing: false });
+      if (key.escape) show({ typing: false, at: Date.now() });
     },
     { isActive: typing },
   );
 
   if (!question) return null;
+  const fit = questionLayout(question, { sel, typing, width, maxRows });
   return (
     <Box
       flexDirection="column"
@@ -79,21 +97,21 @@ export function Question({ req, onAnswer }: { req: ApprovalRequest; onAnswer: (a
       borderLeftColor={theme.accent}
     >
       <Text bold color={theme.accent}>
-        {question.text}
+        {fit.title.join('\n')}
       </Text>
-      {questionRows(question).map((row, k) => (
+      {fit.rows.map((lines, k) => (
         <Box key={k}>
           {/* The cursor and number keep their width, so a long option wraps under its own first word. */}
           <Box flexShrink={0}>
             <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
             <Text color={k === sel && !typing ? theme.cream : theme.muted}>{k + 1}. </Text>
           </Box>
-          <Text color={k === sel && !typing ? theme.cream : theme.muted}>{row}</Text>
+          <Text color={k === sel && !typing ? theme.cream : theme.muted}>{lines.join('\n')}</Text>
         </Box>
       ))}
       {typing ? (
         <Box flexDirection="column">
-          <Text color={theme.muted}>Type your answer, then press enter (esc to go back)</Text>
+          <Text color={theme.muted}>{TYPE_HINT}</Text>
           {/* The text box sends nothing for an empty line, so an empty answer leaves it open. */}
           <TextInput active onSubmit={(text) => onAnswer({ feedback: text.trim() })} placeholder="your answer" />
         </Box>

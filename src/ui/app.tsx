@@ -18,7 +18,7 @@ import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
-import { Inset, MemoryReview, Select, useTicker } from './components';
+import { INSET, Inset, MemoryReview, Select, useTicker } from './components';
 import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
@@ -515,7 +515,14 @@ export function App({
           />
         ) : null}
         {approval?.req.question ? (
-          <Question req={approval.req} onAnswer={answerApproval} />
+          <Question
+            req={approval.req}
+            width={(columns || 80) - INSET.left - INSET.right}
+            // What the transcript would have once the header, the prompt box and the status bar are placed, less the
+            // blank row under the box and the queued follow-ups: the box may fill it, and must not pass it.
+            maxRows={layout.transcript - 1 - queued.length}
+            onAnswer={answerApproval}
+          />
         ) : approval ? (
           <Approval
             req={approval.req}
