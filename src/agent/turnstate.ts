@@ -75,6 +75,8 @@ export class TurnState {
   fullContextNoticed = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
+  /** The owner's thinking level at this turn's previous request, so a flip they made reads apart from the router's. */
+  lastChosenThink?: Think;
   /** The step whose tool calls last included the plan tool this turn; undefined until one does. */
   planCalledAt?: number;
 

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  agentEventSchema,
   CAPABILITIES,
   decodeFrame,
   HELPER_CAPABILITIES,
@@ -286,8 +287,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.13 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 13 });
+  it('is 1.14 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 14 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');
@@ -399,6 +400,22 @@ describe('how full the context is (1.3)', () => {
       expect(decodeFrame(line({ contextCompactAt: bad })).ok, `compactAt ${bad}`).toBe(false);
     }
     for (const bad of [-1, 1.5, '12400', null]) expect(decodeFrame(line({ contextUsed: bad })).ok).toBe(false);
+  });
+});
+
+describe("a notice's topic and chip (1.14)", () => {
+  it('carries a topic it knows and a short chip, and refuses others', () => {
+    const notice = {
+      type: 'notice',
+      text: 'Switching thinking…',
+      tone: 'info',
+      topic: 'thinking',
+      chip: 'Thinking changed',
+    };
+    expect(agentEventSchema.safeParse(notice).success).toBe(true);
+    expect(agentEventSchema.safeParse({ ...notice, topic: 'weather' }).success).toBe(false);
+    expect(agentEventSchema.safeParse({ ...notice, chip: '' }).success).toBe(false);
+    expect(agentEventSchema.safeParse({ ...notice, chip: 'x'.repeat(61) }).success).toBe(false);
   });
 });
 

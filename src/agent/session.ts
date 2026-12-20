@@ -1274,10 +1274,12 @@ export class Session {
   > {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.conversation.view.messages, reasoning });
+    // The owner's level as this request read it: they may change it while the reply streams.
+    const chosenThink = this.think;
     const stepThink = state.noThinkOnce
       ? false
       : routeThinking({
-          enabled: this.think,
+          enabled: chosenThink,
           step: this.nextStep,
           policy: this.config.thinking.policy,
           toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
@@ -1364,7 +1366,14 @@ export class Session {
               byName: state.byName,
               stop: cutOffAt,
             });
-          yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
+          yield* this.acceptReply(m, ev.stats, req, {
+            state,
+            step,
+            stepThink,
+            chosenThink,
+            reasoning,
+            reloadCause: reload?.cause,
+          });
         } else if (ev.type === 'progress') watch.progress('', ev.args);
         else {
           if (ev.type === 'text') state.partial += ev.text;
@@ -1511,6 +1520,8 @@ export class Session {
       state: TurnState;
       step: number;
       stepThink: Think | undefined;
+      /** The owner's thinking level when the request was built, before the router chose stepThink from it. */
+      chosenThink: Think | undefined;
       reasoning: ReasoningReplay;
       reloadCause?: ReloadCause;
     },
@@ -1541,12 +1552,14 @@ export class Session {
         evaluated: stats.metrics.evaluatedTokens,
         promptTokens: stats.metrics.promptTokens,
         prevPromptTokens: extended.promptTokens,
+        byUser: state.lastChosenThink !== o.chosenThink,
       });
     if (notice) {
       this.toggleUnsafe.add(this.model);
-      yield { type: 'notice', text: notice, tone: 'info' };
+      yield { type: 'notice', tone: 'info', ...notice };
     }
     state.lastThink = o.stepThink;
+    state.lastChosenThink = o.chosenThink;
     // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
     const { thinking } = m;
     const thinkTokens =

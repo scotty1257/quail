@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import type { AgentEvent, NoticeTone } from '../agent/events';
+import type { AgentEvent, NoticeTone, NoticeTopic } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
 import { readSources } from './citations';
@@ -298,21 +298,33 @@ function finishAssistant(state: TranscriptState, id: string, message: Message, a
 
 /**
  * A notice that discards means the step is being redone, so the text streamed for it is dropped (a watchdog
- * retry). The notice stays, so the reader sees why the text vanished. Its tone is copied in both cases.
+ * retry). The notice stays, so the reader sees why the text vanished. Its tone, topic and chip are copied in both
+ * cases.
  */
 function addNotice(
   state: TranscriptState,
   id: string,
-  event: { text: string; discard?: boolean; ends?: true; tone?: NoticeTone },
+  event: { text: string; discard?: boolean; ends?: true; tone?: NoticeTone; topic?: NoticeTopic; chip?: string },
 ) {
   const turn = turnOf(state);
-  // Only the tones there are: a value from some other engine leaves the notice a warning.
-  const tone = event.tone === 'info' || event.tone === 'accent' ? { tone: event.tone } : {};
+  const look = noticeLook(event);
   if (event.discard) {
     const kept = state.blocks.filter((b) => !(isStreaming(b) && b.turnId === turn));
-    return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false, ...tone }]);
+    return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false, ...look }]);
   }
-  return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true, ...tone });
+  return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true, ...look });
+}
+
+/**
+ * A notice's tone, topic and chip as a block keeps them. Only the values there are: an unknown tone from some other
+ * engine leaves the notice a warning, an unknown topic leaves it the tone's mark, and an empty chip leaves it a line.
+ */
+function noticeLook(event: { tone?: NoticeTone; topic?: NoticeTopic; chip?: string }) {
+  return {
+    ...(event.tone === 'info' || event.tone === 'accent' ? { tone: event.tone } : {}),
+    ...(event.topic === 'thinking' ? { topic: event.topic } : {}),
+    ...(typeof event.chip === 'string' && event.chip ? { chip: event.chip } : {}),
+  };
 }
 
 function setToolProgress(state: TranscriptState, callId: string, progress: string): TranscriptState {

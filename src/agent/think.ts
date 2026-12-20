@@ -1,6 +1,7 @@
 import type { Think } from '../llm/backend';
 import { calibration, type ThinkToggle, updateCalibration } from '../llm/calibration';
 import type { StepType } from '../telemetry';
+import type { NoticeTopic } from './events';
 
 /**
  * Thinking router: reasoning is worth its decode time where a step needs judgment — right after the user speaks,
@@ -82,25 +83,42 @@ export function storedToggleUnsafe(model: string, now = new Date()): boolean {
   return thinkToggleMarked(calibration(model).thinkToggle, now);
 }
 
+/** The notice for a switch of thinking that made the model re-read everything (observeThinkToggle). */
+export interface ThinkToggleNotice {
+  text: string;
+  topic: NoticeTopic;
+  /** Set when quail made the switch: the reader only needs a chip, with `text` behind it. */
+  chip?: string;
+}
+
+/** The chip shown when quail's own switch of thinking made the model re-read the conversation. */
+export const THINK_CHANGED_CHIP = 'Thinking changed';
+
 /**
  * Judge a request that came right after the think flag flipped, remember the outcome for the model, and return the
  * notice to show when it re-read the prompt (the caller then stops routing for the session). A clean toggle on a
- * model with nothing counted writes nothing, so the common case costs no file write.
+ * model with nothing counted writes nothing, so the common case costs no file write. `byUser` says the owner changed
+ * the thinking level: they get the whole explanation, since it was their switch that cost the re-read. When quail's
+ * router switched it per step, the explanation hides behind a small chip; a sentence about a model id every time
+ * quail adjusted itself read like a problem the owner had to act on.
  */
 export function observeThinkToggle(
   model: string,
-  o: { evaluated: number; promptTokens: number; prevPromptTokens: number },
+  o: { evaluated: number; promptTokens: number; prevPromptTokens: number; byUser?: boolean },
   now = new Date(),
-): string | undefined {
+): ThinkToggleNotice | undefined {
   const broke = toggleBrokeCache(o);
   const prev = calibration(model).thinkToggle;
   if (broke || prev?.hits) updateCalibration(model, (c) => ({ ...c, thinkToggle: nextThinkToggle(prev, broke, now) }));
   if (!broke) return undefined;
   // Opens with what happened, not the model id, so the notice reads as a sentence whatever the id's case.
-  const lead = `Switching thinking for one step made ${model} re-read the whole conversation`;
-  return storedToggleUnsafe(model, now)
+  const lead = o.byUser
+    ? `Switching thinking made ${model} re-read the whole conversation`
+    : `Switching thinking for one step made ${model} re-read the whole conversation`;
+  const text = storedToggleUnsafe(model, now)
     ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days.`
     : `${lead}, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.`;
+  return o.byUser ? { text, topic: 'thinking' } : { text, topic: 'thinking', chip: THINK_CHANGED_CHIP };
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { AgentEvent } from '../src/agent/events';
 import { type Block, EMPTY_TRANSCRIPT, type Frame, type TranscriptState } from '../src/interaction/blocks';
 import { reduce, replay } from '../src/interaction/reduce';
 
@@ -529,6 +530,22 @@ describe('a notice', () => {
   it('keeps an accent tone, for news about the conversation that is not a problem', () => {
     const state = replay([started, { seq: 2, event: { type: 'notice', text: 'Reopened.', tone: 'accent' } }]);
     expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', tone: 'accent' });
+  });
+
+  it("keeps a notice's topic and chip, and drops ones it does not know", () => {
+    const chip = {
+      type: 'notice',
+      text: 'Switching thinking…',
+      tone: 'info',
+      topic: 'thinking',
+      chip: 'Thinking changed',
+    };
+    const state = replay([started, { seq: 2, event: chip as AgentEvent }]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'notice', topic: 'thinking', chip: 'Thinking changed' });
+    const odd = { type: 'notice', text: 'Odd.', topic: 'weather', chip: '' };
+    const plain = replay([started, { seq: 2, event: odd as unknown as AgentEvent }]).blocks.at(-1);
+    expect(plain).not.toHaveProperty('topic');
+    expect(plain).not.toHaveProperty('chip');
   });
 
   it('keeps the tone of a notice that discards the text streamed before it', () => {

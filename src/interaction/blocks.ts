@@ -1,4 +1,4 @@
-import type { AgentEvent, ApprovalAnswer, NoticeTone } from '../agent/events';
+import type { AgentEvent, ApprovalAnswer, NoticeTone, NoticeTopic } from '../agent/events';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { Source } from './citations';
 import type { MapDisplay } from './map';
@@ -66,8 +66,21 @@ export type Block =
       shownImages?: ShownImage[];
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
-  /** `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news; absent, a warning. */
-  | { id: string; kind: 'notice'; turnId: string; text: string; ends: boolean; tone?: NoticeTone }
+  /**
+   * `tone` is the notice event's: 'info' for a routine step quail took on its own, 'accent' for news; absent, a
+   * warning. `topic` and `chip` are the event's too: the icon to draw, and a short label to draw as a chip with `text`
+   * behind it.
+   */
+  | {
+      id: string;
+      kind: 'notice';
+      turnId: string;
+      text: string;
+      ends: boolean;
+      tone?: NoticeTone;
+      topic?: NoticeTopic;
+      chip?: string;
+    }
   /** `before` is the share of the usable context in use when the summary started (0.867 is 87%), not a count. */
   | { id: string; kind: 'compaction'; turnId: string; state: 'running' | 'done'; before?: number }
   | { id: string; kind: 'escalation'; turnId: string; from: string; to: string; reason: string }

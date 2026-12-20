@@ -41,6 +41,9 @@ export type ApprovalAnswer =
 /** A notice's tone when it is not a warning: a routine step ('info') or good news about the conversation ('accent'). */
 export type NoticeTone = 'info' | 'accent';
 
+/** What a notice is about, when a client draws that topic's icon in place of the tone's mark: thinking (a brain). */
+export type NoticeTopic = 'thinking';
+
 export type AgentEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
@@ -67,6 +70,18 @@ export type AgentEvent =
    * check, keeping thinking fixed); 'accent' marks news about the conversation that is not a problem (the hub reopened
    * it from its last save). Left out, a notice is a warning, as the terminal has always drawn it.
    */
-  | { type: 'notice'; text: string; discard?: boolean; ends?: true; tone?: NoticeTone }
+  /**
+   * `chip`, when set, is a short label a client may draw as a small chip in place of the line, with `text` as its
+   * explanation (a tooltip): for news quail handled on its own that the reader needs only to notice.
+   */
+  | {
+      type: 'notice';
+      text: string;
+      discard?: boolean;
+      ends?: true;
+      tone?: NoticeTone;
+      topic?: NoticeTopic;
+      chip?: string;
+    }
   /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
   | { type: 'request'; promptTokens: number; newTokens: number };

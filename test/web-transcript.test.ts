@@ -870,6 +870,25 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).not.toContain('>·<');
   });
 
+  it("draws a notice about thinking with the brain, on the line, when the owner's own switch caused it", () => {
+    const text = 'Switching thinking made tiny re-read the whole conversation.';
+    const out = render([{ ...FIXTURES.notice, tone: 'info', topic: 'thinking', text } as Block]);
+    expect(out).toContain('<p class="mark-line system-line-info"><span class="mark-slot" aria-hidden="true"><svg');
+    expect(out).toContain('iconoir-brain system-line-icon');
+    expect(out).toContain(`<span class="mark-line-text">${text}</span>`);
+    expect(out).not.toContain('system-chip');
+  });
+
+  it('draws a notice with a chip as the small chip, its explanation as the tooltip and for a screen reader', () => {
+    const text = 'Switching thinking for one step made tiny re-read the whole conversation.';
+    const block = { ...FIXTURES.notice, tone: 'info', topic: 'thinking', chip: 'Thinking changed', text } as Block;
+    const out = render([block]);
+    expect(out).toContain(`<p class="system-chip-line system-line-info"><span class="system-chip" title="${text}">`);
+    expect(out).toContain('iconoir-brain system-line-icon');
+    expect(out).toContain(`Thinking changed<span class="sr-only">: ${text}</span>`);
+    expect(out).not.toContain('mark-line-text');
+  });
+
   it('draws compaction as information and a switch of model as a warning, as the terminal does', () => {
     const out = render([FIXTURES.compaction, FIXTURES.escalation]);
     expect(out).not.toContain('astryx-chat-system-message');

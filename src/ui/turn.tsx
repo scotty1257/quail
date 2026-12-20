@@ -324,7 +324,8 @@ export function useTurn({
               thoughtCommitted = false;
               firstBlock = true;
             }
-            notice(ev.text, noticeTone(ev));
+            // A chip is news quail handled on its own: its short label is enough here.
+            notice(ev.chip ?? ev.text, noticeTone(ev));
             break;
         }
       }

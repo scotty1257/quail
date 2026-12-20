@@ -16,7 +16,7 @@ import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnImage, TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
-import { type AppIcon, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
+import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
@@ -25,7 +25,9 @@ import {
   type AnswerRow,
   type LastOutput,
   type LineTone,
+  type NoticeTopic,
   type PlanRow,
+  type SystemRow,
   type ThinkingRow,
   type ToolCallRow,
   type ToolPiece,
@@ -376,7 +378,7 @@ function RowBody({
     case 'notice':
     case 'compaction':
     case 'escalation':
-      return <SystemLine tone={row.tone}>{row.text}</SystemLine>;
+      return <SystemLine row={row} />;
     case 'approval':
       return (
         <ApprovalCard block={row.block} onAnswer={drawing.onAnswer} autoFocus={row.focused} folder={drawing.folder} />
@@ -869,19 +871,46 @@ const LINE_MARK: Record<LineTone, ReactNode> = {
   accent: <ClockRotateRight className="system-line-icon" />,
 };
 
+/** The icon a notice's topic draws in place of its tone's mark. */
+const TOPIC_MARK: Record<NoticeTopic, ReactNode> = {
+  thinking: <Brain className="system-line-icon" />,
+};
+
 /**
  * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn with its
- * tone's mark on the chat's edge, where the messages start, then its words in the tone's colour. It has no chevron
- * slot: on the tool rows' grid it stood indented from the chat it speaks about. Centred grey paragraphs all looked
- * alike, so a reply that hit the token limit read like a routine note; the mark and colour tell them apart.
+ * tone's mark (or its topic's icon) on the chat's edge, where the messages start, then its words in the tone's colour.
+ * It has no chevron slot: on the tool rows' grid it stood indented from the chat it speaks about. Centred grey
+ * paragraphs all looked alike, so a reply that hit the token limit read like a routine note; the mark and colour tell
+ * them apart. A notice with a chip is drawn as the chip instead (SystemChip).
  */
-function SystemLine({ tone, children }: { tone: LineTone; children: string }): ReactNode {
+function SystemLine({ row }: { row: SystemRow }): ReactNode {
+  const mark = row.topic ? TOPIC_MARK[row.topic] : LINE_MARK[row.tone];
+  if (row.chip) return <SystemChip label={row.chip} text={row.text} tone={row.tone} mark={mark} />;
   return (
-    <p className={`mark-line system-line-${tone}`}>
+    <p className={`mark-line system-line-${row.tone}`}>
       <span className="mark-slot" aria-hidden="true">
-        {LINE_MARK[tone]}
+        {mark}
       </span>
-      <span className="mark-line-text">{children}</span>
+      <span className="mark-line-text">{row.text}</span>
+    </p>
+  );
+}
+
+/**
+ * News quail handled on its own, as a small chip on the chat's edge: its mark and short label, with the whole
+ * explanation as the tooltip and, for a screen reader, after the label. The sentence it stands for ("Switching
+ * thinking for one step made … re-read the whole conversation…") read like a problem every time quail adjusted itself.
+ */
+function SystemChip(props: { label: string; text: string; tone: LineTone; mark: ReactNode }): ReactNode {
+  return (
+    <p className={`system-chip-line system-line-${props.tone}`}>
+      <span className="system-chip" title={props.text}>
+        <span className="system-chip-mark" aria-hidden="true">
+          {props.mark}
+        </span>
+        {props.label}
+        <span className="sr-only">: {props.text}</span>
+      </span>
     </p>
   );
 }

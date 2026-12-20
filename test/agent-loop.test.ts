@@ -431,9 +431,33 @@ describe('thinking-toggle detector', () => {
     ];
     const evs = await collect(s.run('read big.txt', { signal: sig(), approve: yes }));
     expect(notices(evs).filter((t) => /re-read the whole conversation/.test(t))).toHaveLength(1);
-    // quail handled it on its own (thinking stays fixed), so it is information, not a problem.
+    // quail switched thinking itself and handled the cost (thinking stays fixed): a chip, not a sentence to act on.
     const toggled = evs.find((e) => e.type === 'notice' && /re-read the whole conversation/.test(e.text));
-    expect(toggled).toMatchObject({ tone: 'info' });
+    expect(toggled).toMatchObject({ tone: 'info', topic: 'thinking', chip: 'Thinking changed' });
+  });
+
+  it('explains the re-read in full when the owner switched thinking during the turn', async () => {
+    const s = await session('code', { escalateAfter: 0, context: { default: 32768 } }, 'tiny');
+    s.config.thinking.policy = 'fixed'; // quail never switches it per step, so only the owner's switch can
+    s.think = true;
+    fake.thinkInTemplate = true;
+    writeFileSync(join(s.cwd, 'big.txt'), big);
+    fake.script = [
+      call('read_file', { path: 'big.txt' }),
+      call('read_file', { path: 'missing.txt' }),
+      { content: 'done' },
+    ];
+    let seen = 0;
+    fake.responder = () => {
+      if (++seen === 2) s.think = false; // turned off while the second reply streams, after the big read is cached
+      return undefined;
+    };
+    const evs = await collect(s.run('read big.txt', { signal: sig(), approve: yes }));
+    expect(fake.requests.map((r) => r.think)).toEqual([true, true, false]);
+    const toggled = evs.find((e) => e.type === 'notice' && /re-read the whole conversation/.test(e.text));
+    expect(toggled).toMatchObject({ tone: 'info', topic: 'thinking' });
+    expect(toggled).not.toHaveProperty('chip');
+    expect(toggled).toMatchObject({ text: expect.stringMatching(/^Switching thinking made tiny re-read/) });
   });
 });
 

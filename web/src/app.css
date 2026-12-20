@@ -3524,13 +3524,11 @@ button.row-title:disabled {
   color: var(--color-text-accent);
 }
 
-/* Tool calls: a group is one column of rows. Every row has the status on the chat edge, a plain verb for what the
-   call did, the label it acted on, what it reported, the time, then a chevron-wide slot (the chevron, in a row that
-   opens); the label and detail give way first and end in an ellipsis, except a command's, which wraps over the lines
-   it needs. What it reported sits right after the label, so a result reads beside its call; only the time is pushed to
-   the far edge, where the times of a group line up. A phone puts the result under the call instead (below). */
-/* The accent's icon, at the words' size, centred on the first line rather than sat on its baseline. */
-.system-line-accent > .mark-slot {
+/*
+ * An icon in a system line's slot (the accent's clock, thinking's brain), at the words' size, centred on the first
+ * line rather than sat on its baseline.
+ */
+.mark-slot:has(> .system-line-icon) {
   align-self: flex-start;
   block-size: calc(var(--text-supporting-leading) * var(--font-size-sm));
 }
@@ -3540,6 +3538,41 @@ button.row-title:disabled {
   block-size: calc(var(--spacing-3) + var(--spacing-0-5));
 }
 
+/*
+ * News quail handled on its own (it switched thinking for a step and stopped), as a small pill on the chat's edge in
+ * the line's tone, its explanation in the tooltip: a whole sentence read like something to act on.
+ */
+.system-chip-line {
+  display: flex;
+  margin: 0;
+}
+
+.system-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  font-size: var(--font-size-xs);
+  line-height: var(--text-supporting-leading);
+  cursor: default;
+}
+
+.system-chip-mark {
+  display: inline-flex;
+}
+
+.system-chip-mark > .system-line-icon {
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+}
+
+/* Tool calls: a group is one column of rows. Every row has the status on the chat edge, a plain verb for what the
+   call did, the label it acted on, what it reported, the time, then a chevron-wide slot (the chevron, in a row that
+   opens); the label and detail give way first and end in an ellipsis, except a command's, which wraps over the lines
+   it needs. What it reported sits right after the label, so a result reads beside its call; only the time is pushed to
+   the far edge, where the times of a group line up. A phone puts the result under the call instead (below). */
 .tools {
   display: flex;
   flex-direction: column;

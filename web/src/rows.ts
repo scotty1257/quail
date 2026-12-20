@@ -102,13 +102,21 @@ export interface PlanRow {
   steps: PlanBlock['steps'];
 }
 
-/** A line quail adds to the conversation: a notice, a compaction or a switch of model, in its tone. */
+/** What a notice is about, when it draws that topic's icon (thinking's brain) in place of its tone's mark. */
+export type NoticeTopic = NonNullable<Extract<Block, { kind: 'notice' }>['topic']>;
+
+/**
+ * A line quail adds to the conversation: a notice, a compaction or a switch of model, in its tone. A notice may carry
+ * its topic's icon, and a chip: a short label drawn in place of the line, with `text` behind it.
+ */
 export interface SystemRow {
   kind: 'notice' | 'compaction' | 'escalation';
   id: string;
   turnId: string;
   tone: LineTone;
   text: string;
+  topic?: NoticeTopic;
+  chip?: string;
 }
 
 /** An approval card; `focused` for the one still waiting for an answer, which takes focus. */
@@ -736,7 +744,15 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
     case 'plan':
       return { kind: 'plan', id, turnId, steps: block.steps };
     case 'notice':
-      return { kind: 'notice', id, turnId, tone: block.tone ?? 'warn', text: block.text };
+      return {
+        kind: 'notice',
+        id,
+        turnId,
+        tone: block.tone ?? 'warn',
+        text: block.text,
+        ...(block.topic ? { topic: block.topic } : {}),
+        ...(block.chip ? { chip: block.chip } : {}),
+      };
     case 'compaction':
       return { kind: 'compaction', id, turnId, tone: 'info', text: compactionLine(block.state, block.before) };
     case 'escalation':

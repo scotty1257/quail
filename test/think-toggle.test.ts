@@ -64,19 +64,32 @@ describe('remembering models whose template breaks on a think toggle', () => {
   it('records each observation in the calibration file and words the notice by outcome', () => {
     resetCalibrationCache();
     const big = { evaluated: 9000, promptTokens: 10_100, prevPromptTokens: 10_000 };
-    expect(observeThinkToggle('m-obs', big, now)).toBe(
-      'Switching thinking for one step made m-obs re-read the whole conversation, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.',
-    );
+    expect(observeThinkToggle('m-obs', big, now)).toEqual({
+      text: 'Switching thinking for one step made m-obs re-read the whole conversation, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.',
+      topic: 'thinking',
+      chip: 'Thinking changed',
+    });
     resetCalibrationCache(); // read back from disk
     expect(calibration('m-obs').thinkToggle).toMatchObject({ breaksCache: false, hits: 1 });
-    expect(observeThinkToggle('m-obs', big, now)).toBe(
-      'Switching thinking for one step made m-obs re-read the whole conversation. Thinking stays fixed for this model from now on: quail remembers this for m-obs and checks again in 30 days.',
-    );
+    expect(observeThinkToggle('m-obs', big, now)).toEqual({
+      text: 'Switching thinking for one step made m-obs re-read the whole conversation. Thinking stays fixed for this model from now on: quail remembers this for m-obs and checks again in 30 days.',
+      topic: 'thinking',
+      chip: 'Thinking changed',
+    });
     resetCalibrationCache();
     expect(calibration('m-obs').thinkToggle).toMatchObject({ breaksCache: true, hits: 2 });
     expect(observeThinkToggle('m-clean', { ...big, evaluated: 300 }, now)).toBeUndefined();
     resetCalibrationCache();
     expect(calibration('m-clean').thinkToggle).toBeUndefined();
+  });
+
+  it("explains the re-read in full, with no chip, when the owner's own switch of thinking caused it", () => {
+    resetCalibrationCache();
+    const big = { evaluated: 9000, promptTokens: 10_100, prevPromptTokens: 10_000, byUser: true };
+    expect(observeThinkToggle('m-user', big, now)).toEqual({
+      text: 'Switching thinking made m-user re-read the whole conversation, so thinking stays fixed for the rest of this session. If it happens in another session too, quail keeps thinking fixed for this model.',
+      topic: 'thinking',
+    });
   });
 });
 

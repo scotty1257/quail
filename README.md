@@ -988,7 +988,9 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
 - **Subagents share the parent's prefix,** so their first request is mostly cached; results come back structured.
 - **Thinking where it helps.** The router thinks after your message and after failures, not when carrying on after a
   successful read. Some templates (gpt-oss) re-read the whole prompt when thinking switches; quail notices, remembers
-  it per model and keeps thinking fixed for that model only (`quail doctor` lists them). A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
+  it per model and keeps thinking fixed for that model only (`quail doctor` lists them). When the router's own switch
+  caused it, quail web and the desktop app show a small "Thinking changed" chip with the details in its tooltip; when
+  your switch did, they say so in full. A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
   without thinking. The decode cap (`watchdog.maxTokens`, 32768, plus the reasoning budget at low or medium thinking) applies to local models only: a hosted model thinks as long as its provider allows. The loop detector reads tool-call arguments too, so a `write_file` that repeats one block is stopped long before the cap.
 - **Bounded tool output.** Each tool result has a token cap; the rest is saved to a scratch file the model can read.
 
