@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { titleFrom } from '../src/agent/revise';
 import { declinedResult } from '../src/agent/toolcall';
 import type { Block, Frame } from '../src/interaction/blocks';
+import { NO_ANSWER, questionResult, readQuestion } from '../src/interaction/question';
 import { reduce, replay } from '../src/interaction/reduce';
 import { type ReplayBody, replayFrames } from '../src/interaction/replay';
+import { askUserTool } from '../src/tools/ask';
 import type { ToolDef } from '../src/tools/registry';
 
 const HARNESS = '[automatic check] failed\nmore';
@@ -276,5 +278,109 @@ describe('a reopened edit: whether it changed its file', () => {
   it("leaves every other tool's call as it was", () => {
     const run: Call = { function: { name: 'run_command', arguments: { command: 'npm test' } } };
     expect(ends(turn([run, 'exit 1\n1 failed']))).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+});
+
+describe('a reopened question: the answer the user gave', () => {
+  type Call = NonNullable<Message['tool_calls']>[number];
+  const ARGS = {
+    question: 'Which backend should the app use?',
+    options: ['1. SQLite: one file, no server to run', '2. Postgres: needs a server', 'Other'],
+  };
+  const QUESTION = {
+    text: 'Which backend should the app use?',
+    options: ['SQLite: one file, no server to run', 'Postgres: needs a server'],
+  };
+  const ask: Call = { function: { name: 'ask_user', arguments: ARGS } };
+  const tools = [askUserTool] as unknown as ToolDef[];
+  /** A turn whose one call has `content` saved as its result, or none when `content` is undefined. */
+  const turn = (content?: string, call = ask): Message[] => [
+    { role: 'user', content: 'build the app' },
+    { role: 'assistant', content: '', tool_calls: [call] },
+    ...(content === undefined ? [] : [{ role: 'tool', content, tool_name: call.function.name } as Message]),
+    { role: 'assistant', content: 'Using it.' },
+  ];
+  const ends = (messages: Message[]) =>
+    replayFrames(messages, tools).flatMap((f) =>
+      'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event] : [],
+    );
+  const EARLIER = { output: '', summary: 'earlier' };
+
+  it('ends with the option the user chose, as it ended live', () => {
+    const live = questionResult(QUESTION, { pick: 1 });
+    const [end] = ends(turn(live.output));
+    expect(end).toMatchObject({ name: 'ask_user', label: QUESTION.text, risk: 'safe' });
+    expect(end.result).toEqual({
+      output: 'The user chose: SQLite: one file, no server to run',
+      summary: 'SQLite: one file, no server to run',
+    });
+    expect(end.result).toEqual(live);
+  });
+
+  it('ends with the words the user typed, on one line, and with "no answer" when nobody picked', () => {
+    const typed = questionResult(QUESTION, { feedback: 'Use DuckDB,\nit reads Parquet' });
+    expect(ends(turn(typed.output))[0].result).toEqual(typed);
+    expect(typed.summary).toBe('Use DuckDB, it reads Parquet');
+    expect(ends(turn(NO_ANSWER))[0].result).toEqual({ output: NO_ANSWER, summary: 'no answer' });
+  });
+
+  it('folds into a tool block that says the answer, for the page of a reopened conversation', () => {
+    const blocks = replay(framesOf(replayFrames(turn('The user chose: Postgres: needs a server'), tools))).blocks;
+    expect(blocks.find((b) => b.kind === 'tool')).toMatchObject({
+      name: 'ask_user',
+      label: QUESTION.text,
+      state: 'done',
+      summary: 'Postgres: needs a server',
+    });
+  });
+
+  it('labels the call with the question as it was shown, never with what the model sent raw', () => {
+    const raw = { question: '  Which\u001b[31m backend\n\tshould the app\u0007 use?\u202E ', options: ARGS.options };
+    const [end] = ends(
+      turn('The user chose: Postgres: needs a server', { function: { name: 'ask_user', arguments: raw } }),
+    );
+    expect(end.label).toBe(QUESTION.text);
+    const shown = readQuestion(raw);
+    expect('question' in shown && shown.question.text).toBe(end.label);
+    // Arguments no question can be read from still give one safe line, or none.
+    const bad = { question: 'Which\u0007 one?\nReally', options: ['only one'] };
+    expect(ends(turn('ask_user needs options', { function: { name: 'ask_user', arguments: bad } }))[0].label).toBe(
+      'Which one? Really',
+    );
+    expect(ends(turn(undefined, { function: { name: 'ask_user', arguments: { options: 7 } as never } }))[0].label).toBe(
+      '',
+    );
+  });
+
+  it('knows a question asked through call_tool, and one whose result says which tool ran', () => {
+    const wrapped: Call = { function: { name: 'call_tool', arguments: { name: 'ask_user', arguments: ARGS } } };
+    const [end] = ends(turn('The user chose: Postgres: needs a server', wrapped));
+    expect(end).toMatchObject({ name: 'ask_user', label: QUESTION.text });
+    expect(end.result).toEqual({
+      output: 'The user chose: Postgres: needs a server',
+      summary: 'Postgres: needs a server',
+    });
+    const other: Call = { function: { name: 'AskUser', arguments: ARGS } };
+    expect(ends(turn('(ran as ask_user)\nThe user chose: Postgres: needs a server', other))[0].result).toEqual({
+      output: 'The user chose: Postgres: needs a server',
+      summary: 'Postgres: needs a server',
+    });
+  });
+
+  it('keeps a question that was refused, interrupted or never answered as any such call', () => {
+    const refused = 'ask_user needs at least 2 different options and got 1. Give 2 to 4 options.';
+    expect(ends(turn(refused))[0].result).toEqual(EARLIER);
+    expect(ends(turn('Interrupted before it ran.'))[0].result).toEqual({
+      output: 'Interrupted before it ran.',
+      isError: true,
+      summary: 'interrupted',
+    });
+    expect(ends(turn())[0].result).toEqual(EARLIER);
+  });
+
+  it("does not read an answer out of another tool's output", () => {
+    const run: Call = { function: { name: 'run_command', arguments: { command: 'cat answer.txt' } } };
+    expect(ends(turn('The user chose: Postgres', run))[0].result).toEqual(EARLIER);
+    expect(ends(turn(NO_ANSWER, run))[0].result).toEqual(EARLIER);
   });
 });

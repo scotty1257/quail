@@ -318,6 +318,60 @@ describe('a question over the hub', () => {
     expect(late.ok === false && late.error.code).toBe('stale');
   });
 
+  /** The finished ask_user call among the frames a client holds, as its transcript row reads it. */
+  const askedRow = (c: Client) => {
+    const ends = c
+      .events()
+      .flatMap((f) => (f.event?.type === 'tool_end' && f.event.name === 'ask_user' ? [f.event] : []));
+    return ends.map((e) => ({ label: e.label, output: e.result.output, summary: e.result.summary }));
+  };
+  const CHOSEN = {
+    label: QUESTION.text,
+    output: 'The user chose: Postgres: needs a server',
+    summary: 'Postgres: needs a server',
+  };
+
+  it('a conversation reopened from its save replays the question with the answer the user gave', async () => {
+    fake.script = [askUser(), { content: 'Using it.' }];
+    const cwd = projectDir();
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'build the app' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the question');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: { pick: 2 } });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(askedRow(a)).toEqual([CHOSEN]);
+    await a.result('session.close', { sessionId });
+
+    const b = client();
+    expect((await b.result('session.open', { cwd, mode: 'code', resume: sessionId })).sessionId).toBe(sessionId);
+    // The replayed row is the live one: the question as it was shown and the option that won, not "earlier".
+    expect(askedRow(b)).toEqual([CHOSEN]);
+    expect(blocksOf(b.events()).find((x) => x.kind === 'tool')).toMatchObject({
+      name: 'ask_user',
+      label: QUESTION.text,
+      state: 'done',
+      summary: CHOSEN.summary,
+    });
+    for (const f of b.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+    // Showing the answer sends nothing: the model was asked twice, both times by the first client's turn.
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('a client that starts over from a replay is shown the answered question with its answer', async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 1 });
+    const a = client();
+    const { sessionId, decisionId } = await askOver(a);
+    await a.result('decision.answer', { sessionId, decisionId, answer: { pick: 2 } });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+
+    const b = client();
+    expect((await b.result('session.attach', { sessionId, afterSeq: 1 })).reset).toBe(true);
+    expect(askedRow(b)).toEqual([CHOSEN]);
+    for (const f of b.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+  });
+
   // The switch must never answer what waits (the terminal's shift+tab allows a waiting approval). The refusal names
   // what the owner sees on the page, which for ask_user is a question, not an approval.
   it('refuses to change auto mode while the question waits, and says a question is waiting', async () => {

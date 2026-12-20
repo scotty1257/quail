@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalAnswer } from '../src/agent/events';
 import { acceptedAnswers, approvalChoices, toolVerb } from '../src/interaction/approvals';
 import {
+  answerSummary,
   NO_ANSWER,
   pickedOption,
   QUESTION_LIMITS,
   type Question,
   questionResult,
+  questionText,
   readQuestion,
   SOMETHING_ELSE,
 } from '../src/interaction/question';
@@ -168,6 +170,21 @@ describe('readQuestion', () => {
   });
 });
 
+describe('questionText', () => {
+  // ask_user's label is this, so a refused or replayed call's row names the question as the box would have shown it.
+  it('gives the text readQuestion gives, for arguments it accepts and for ones it refuses', () => {
+    const raw = '  Which\u001b[31m backend\n\tshould the app\u0007 use?\u202E ';
+    expect(questionText(raw)).toBe('Which backend should the app use?');
+    expect(read({ question: raw, options: ['SQLite', 'Postgres'] }).text).toBe(questionText(raw));
+    expect(questionText('q'.repeat(400))).toBe('q'.repeat(300));
+  });
+
+  it('gives no text for a value that holds none', () => {
+    for (const value of [undefined, null, 42, {}, ['Which?'], '', ' \n ', '\u0007'])
+      expect(questionText(value)).toBe('');
+  });
+});
+
 describe('pickedOption', () => {
   const q: Question = { text: 'Which backend?', options: ['SQLite', 'Postgres', 'JSON files'] };
 
@@ -214,6 +231,60 @@ describe('questionResult', () => {
     for (const answer of others)
       expect(questionResult(q, answer), JSON.stringify(answer)).toEqual({ output: NO_ANSWER, summary: 'no answer' });
     expect(NO_ANSWER).toBe('No answer was given. Choose the option you think is best, and say which one you chose.');
+  });
+});
+
+describe('answerSummary', () => {
+  const q: Question = { text: 'Which backend?', options: ['SQLite: one file, no server to run', 'Postgres'] };
+
+  // The saved result is all a reopened conversation has of an answer: reading it back must give the row's summary.
+  it('reads back the summary of every kind of answer from the result the model read', () => {
+    const answers: ApprovalAnswer[] = [
+      { pick: 1 },
+      { pick: 2 },
+      { feedback: 'Use DuckDB' },
+      { feedback: '  Use DuckDB,\n  it reads Parquet \n' },
+      { feedback: 'The user chose: Postgres' },
+      { feedback: 'A\u001b[31mB\u0007 C' },
+      'no',
+      'yes',
+      { pick: 9 },
+      { feedback: '  ' },
+    ];
+    for (const answer of answers) {
+      const { output, summary } = questionResult(q, answer);
+      expect(answerSummary(output), JSON.stringify(answer)).toBe(summary);
+    }
+  });
+
+  it('gives the option, the typed words on one line, or that nobody answered', () => {
+    expect(answerSummary('The user chose: Postgres')).toBe('Postgres');
+    expect(answerSummary('The user answered in their own words: Use DuckDB,\nit reads Parquet')).toBe(
+      'Use DuckDB, it reads Parquet',
+    );
+    expect(answerSummary(NO_ANSWER)).toBe('no answer');
+  });
+
+  it('never gives text a surface must not draw, since a saved result is read from disk', () => {
+    expect(answerSummary('The user chose: A\u001b[31mB\u0007\u202EC')).toBe('ABC');
+    expect(questionResult(q, { feedback: 'A\u001b[31mB\u0007\u202EC' }).summary).toBe('ABC');
+    // Words with nothing to draw are not an empty row.
+    expect(answerSummary('The user answered in their own words: \u0007')).toBe('no answer');
+    expect(questionResult(q, { feedback: '\u0007' }).summary).toBe('no answer');
+  });
+
+  it('gives nothing for a result that is not an answer', () => {
+    for (const output of [
+      '',
+      'ask_user needs at least 2 different options and got 1. Give 2 to 4 options, one short line each.',
+      'Interrupted before it ran.',
+      'You already asked this. The user chose: Postgres',
+      `${NO_ANSWER} `,
+      'the user chose: Postgres',
+      // The line quail puts first for a call made under another name is the caller's to remove (asAnswered).
+      '(ran as ask_user)\nThe user chose: Postgres',
+    ])
+      expect(answerSummary(output), output).toBeUndefined();
   });
 });
 

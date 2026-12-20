@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { NO_ANSWER, optionList, QUESTION_LIMITS } from '../interaction/question';
-import { displayText, headText } from '../util/text';
+import { NO_ANSWER, optionList, questionText } from '../interaction/question';
 import { defineTool, traitsFor } from './registry';
 
 /** The tool's name, for the code that treats its calls apart: the tool runner asks, and subagents never get it. */
@@ -27,8 +26,9 @@ export const askUserTool = defineTool({
   }),
   risk: 'safe',
   traits: traitsFor({ planMode: 'shown' }),
-  // For a call refused before the runner cleans the question: the transcript still shows one safe line.
-  label: (a) => headText(displayText(a.question), QUESTION_LIMITS.questionChars),
+  // The question as the box showed it. The runner labels an asked call with the same text; this is for a call
+  // refused before it gets there and for one replayed from a saved conversation, whose arguments are the raw ones.
+  label: (a) => questionText(a.question),
   async run() {
     return { output: NO_ANSWER, summary: 'no answer' };
   },

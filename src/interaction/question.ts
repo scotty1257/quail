@@ -32,6 +32,15 @@ export const SOMETHING_ELSE = 'Something else (type your answer)';
  */
 export const NO_ANSWER = 'No answer was given. Choose the option you think is best, and say which one you chose.';
 
+/**
+ * How each kind of result reads. questionResult writes them and answerSummary reads them back, so a reopened
+ * conversation can show an answer from the saved result alone: an answer starts with CHOSE or OWN_WORDS, and
+ * NO_ANSWER is the whole result. NO_ANSWER_SUMMARY is what the transcript row says for it.
+ */
+const CHOSE = 'The user chose: ';
+const OWN_WORDS = 'The user answered in their own words: ';
+const NO_ANSWER_SUMMARY = 'no answer';
+
 /** What every refusal ends with, so a model that sent a bad list reads what a good one is. */
 const WHAT_TO_SEND = 'Give 2 to 4 options, one short line each, your recommendation first.';
 
@@ -103,11 +112,20 @@ function cleanOptions(value: unknown): string[] {
 }
 
 /**
+ * A question's text as every surface draws it: one line with nothing a surface must not draw (see oneLine), capped,
+ * and '' when the value holds no text. readQuestion cleans with it and so does ask_user's label, so a call's row
+ * names the same question whether it was asked, refused, or replayed from a saved conversation's raw arguments.
+ */
+export function questionText(value: unknown): string {
+  return typeof value === 'string' ? capped(oneLine(value), QUESTION_LIMITS.questionChars) : '';
+}
+
+/**
  * The question a call's arguments hold, cleaned of the loose formatting a local model sends (see cleanOptions) and of
- * anything a surface must not draw (see oneLine), or what to send instead.
+ * anything a surface must not draw (see questionText), or what to send instead.
  */
 export function readQuestion(args: Record<string, unknown>): { question: Question } | { error: string } {
-  const text = typeof args.question === 'string' ? capped(oneLine(args.question), QUESTION_LIMITS.questionChars) : '';
+  const text = questionText(args.question);
   if (!text) return { error: `ask_user needs a question: one sentence in question. ${WHAT_TO_SEND}` };
   const options = cleanOptions(args.options);
   const { minOptions, maxOptions } = QUESTION_LIMITS;
@@ -131,18 +149,42 @@ export function pickedOption(q: Question, pick: unknown): string | undefined {
 }
 
 /**
+ * An answer as the transcript row shows it after the arrow: one line a surface can draw. Typed words can hold
+ * anything, and an answer read back from a saved result comes from disk. Words with nothing to draw read as no
+ * answer, so the row never ends at the arrow.
+ */
+function shownAnswer(answer: string): string {
+  return oneLine(answer) || NO_ANSWER_SUMMARY;
+}
+
+/**
  * What the model reads for an answer (the spec's table), and the short form the transcript row shows. Only a pick
  * that names an option and typed words count as an answer: yes, always and no come from approvers that know nothing
- * of questions, and none of them chose anything.
+ * of questions, and none of them chose anything. answerSummary reads the summary back from the output; keep the two
+ * together.
  */
 export function questionResult(q: Question, answer: ApprovalAnswer): { output: string; summary: string } {
   if (typeof answer === 'object' && 'pick' in answer) {
     const option = pickedOption(q, answer.pick);
-    if (option !== undefined) return { output: `The user chose: ${option}`, summary: option };
+    if (option !== undefined) return { output: `${CHOSE}${option}`, summary: shownAnswer(option) };
   }
   if (typeof answer === 'object' && 'feedback' in answer) {
     const words = answer.feedback.trim();
-    if (words) return { output: `The user answered in their own words: ${words}`, summary: words.replace(/\s+/g, ' ') };
+    if (words) return { output: `${OWN_WORDS}${words}`, summary: shownAnswer(words) };
   }
-  return { output: NO_ANSWER, summary: 'no answer' };
+  return { output: NO_ANSWER, summary: NO_ANSWER_SUMMARY };
+}
+
+/**
+ * The summary questionResult gave for a result it wrote, read back from the result's text: the chosen option, the
+ * typed words on one line, or that nobody answered. Undefined for any other text (a refused or interrupted call,
+ * another tool's output), so the caller can tell an answer from the rest. This is how a reopened conversation shows
+ * a question's answer: the saved result is all it has, and what a tool printed is otherwise not kept. The text is
+ * the result as the model read it, without the "(ran as ask_user)" line quail puts first for a call made under
+ * another name (asAnswered removes it).
+ */
+export function answerSummary(output: string): string | undefined {
+  if (output === NO_ANSWER) return NO_ANSWER_SUMMARY;
+  const lead = [CHOSE, OWN_WORDS].find((start) => output.startsWith(start));
+  return lead === undefined ? undefined : shownAnswer(output.slice(lead.length));
 }

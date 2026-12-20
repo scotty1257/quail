@@ -394,8 +394,9 @@ export function compactRow(o: {
  * never cut. Every other row cuts a long label in the middle and keeps its summary whole, which is right for a path
  * or a command but left a question as "Which ba…app use?", or dropped it beside a long answer, and the question with
  * its answer is what this row is kept for. How long the user took to answer is left out: it says nothing about the
- * call. A refused question is drawn as any failed call, and so is one from before the conversation was reopened,
- * whose answer is not kept (its result has no output).
+ * call. A question from before the conversation was reopened is drawn the same way, its answer read back from the
+ * saved result (replayedResults). A refused question is drawn as any failed call, and a reopened one that holds no
+ * answer as any earlier call (its result has no output).
  */
 export function answeredQuestion(o: {
   name: string;

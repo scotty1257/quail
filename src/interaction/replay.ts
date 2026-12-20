@@ -3,8 +3,10 @@ import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
 import { saidAt, shownImages, shownMap, shownSources, shownText } from '../agent/request';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
+import { ASK_USER } from '../tools/ask';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
+import { answerSummary } from './question';
 
 /**
  * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
@@ -67,9 +69,10 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
  * it was repaired, reads as interrupted too. An edit or a write ends as its saved result says it did (replayedEdit), so
- * a reopened transcript names only the files its turns changed. Every other call ends as "earlier", with no output,
- * because what a tool printed is not kept, and with the map a place result found, the sources a search found and the
- * pictures a tool made. A call whose result is missing ends as "earlier" too.
+ * a reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as
+ * it did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
+ * kept, and with the map a place result found, the sources a search found and the pictures a tool made. A call whose
+ * result is missing ends as "earlier" too.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
@@ -78,6 +81,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted' };
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
+    const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
+    if (answered) return answered;
     const map = result ? shownMap(result) : undefined;
     const sources = result ? shownSources(result) : undefined;
     const images = result ? shownImages(result) : undefined;
@@ -118,6 +123,18 @@ function replayedEdit(content: string): ToolResult {
 }
 
 /**
+ * How an ask_user call the user answered ends when reopened: as it ended live, with the answer for the row to show
+ * after the question. Its saved result is the sentence the model read, which holds the answer whole (answerSummary),
+ * so unlike what another tool printed it is kept. Undefined for a result that is no answer (a refused question),
+ * which ends as any earlier call. Display only: nothing here is sent to the model.
+ */
+function replayedAnswer(content: string): ToolResult | undefined {
+  const said = asAnswered(content);
+  const summary = answerSummary(said);
+  return summary === undefined ? undefined : { output: said, summary };
+}
+
+/**
  * One line for the app to replay: an agent event or a controller line, the turn it belongs to when it has one, and
  * when the message it stands for was said, when the saved message says (see StoredMessage).
  */
@@ -135,8 +152,8 @@ const NOTICE_MAX = 160;
  * before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls replay as a
  * start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep what a tool
  * printed; what it does keep for the transcript rides on the end: a place result's map, a search's sources, the
- * pictures a tool made, and that the call never ran because the owner declined it or it was interrupted (see
- * replayedResults). Tool-role messages are not replayed on their own: the calls stand for them. The owner's message
+ * pictures a tool made, the answer to a question quail asked, and that the call never ran because the owner declined
+ * it or it was interrupted (see replayedResults). Tool-role messages are not replayed on their own: the calls stand for them. The owner's message
  * and quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
