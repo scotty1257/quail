@@ -25,13 +25,18 @@ import {
   type MessageBoxOptions,
   MessageChannelMain,
   type MessagePortMain,
+  type NativeImage,
   Notification,
+  nativeImage,
   type OpenDialogOptions,
+  powerMonitor,
+  powerSaveBlocker,
   protocol,
   screen,
   session,
   shell,
   systemPreferences,
+  Tray,
   utilityProcess,
   type WebContents,
 } from 'electron';
@@ -60,11 +65,13 @@ import {
 } from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { glassPanel, loadGlass } from './glass';
+import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
 import { IPC } from './ipc';
 import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
+import { type DoneEvent, doneStep, suspendNote, type TrayCommand, trayMenu, trayState, wakeLockStep } from './presence';
 import { asOpenedFolder, folderCommand, recentFrom, withOpened, withoutFolder } from './recent';
 import {
   APP_ORIGIN,
@@ -161,6 +168,16 @@ let notifySettings: Extract<EngineToMain, { type: 'ready' }>['notify'] = DEFAULT
 /** The counts the Dock last showed, so the badge changes only when the waiting count does. */
 let dockCounts = { waiting: 0, running: 0 };
 
+/** The powerSaveBlocker id that holds the Mac awake while a turn runs (wakeLockStep); undefined when none is held. */
+let wakeLock: number | undefined;
+
+/** The menu-bar icon, made at launch (never in a smoke run), and its images by glyph, drawn on first use. */
+let tray: Tray | undefined;
+const trayImages = new Map<TrayGlyph, NativeImage>();
+
+/** Whether a reply was ready while Quail was in the background, until the app is focused (doneStep). */
+let replyReady = false;
+
 /**
  * What needs the owner in every conversation, fed by the engine's attention messages whether or not a window shows
  * the conversation: the Dock badge, notifications and Quit's question all come from it.
@@ -168,7 +185,10 @@ let dockCounts = { waiting: 0, running: 0 };
 const attention = new Attention({
   hidden: (sessionId) => conversationHidden(sessionId, focusedState()),
   now: () => Date.now(),
-  notify: ({ title, body, sessionId }) => present({ title, body }, () => showConversation(sessionId)),
+  notify: ({ title, body, sessionId }) => {
+    markReply({ kind: 'notice', title, appFocused: BrowserWindow.getFocusedWindow() !== null });
+    present({ title, body }, () => showConversation(sessionId));
+  },
   onCounts: updateDock,
   notifyAfterMs: () => notifySettings.afterSeconds * 1000,
   wants: () => notifySettings.on,
@@ -260,8 +280,14 @@ if (SMOKE) {
         if (yes) quitUnlessKept();
       });
   });
-  // Whatever way the app ends, no shell outlives it.
-  app.on('will-quit', () => terminals.closeAll());
+  // Whatever way the app ends, no shell outlives it, and nothing holds the Mac awake or stays in the menu bar.
+  app.on('will-quit', () => {
+    terminals.closeAll();
+    if (wakeLock !== undefined) powerSaveBlocker.stop(wakeLock);
+    wakeLock = undefined;
+    tray?.destroy();
+    tray = undefined;
+  });
   app.on('window-all-closed', () => {
     // Closing a window never stops work; on macOS the app also stays open with no window, as Mac apps do.
     if (process.platform !== 'darwin') app.quit();
@@ -315,6 +341,7 @@ async function launch(): Promise<void> {
   app.on('browser-window-focus', (_event, win) => {
     if (!isDocumentWindow(win)) lastFocusedId = win.webContents.id;
     updateMenu();
+    markReply({ kind: 'focus' });
   });
   app.on('browser-window-blur', updateMenu);
   // A file or folder opened from Finder to launch the app gets its own window, so no empty Home window is added.
@@ -325,6 +352,8 @@ async function launch(): Promise<void> {
     if (BrowserWindow.getAllWindows().length === 0) createWindow('/');
   });
   app.on('second-instance', bringForward);
+  createTray();
+  watchPower();
 
   const shellEnv = await loginShellEnv({
     shell: process.env.SHELL,
@@ -768,12 +797,107 @@ function present(content: { title: string; body: string }, onClick: () => void):
   return notification;
 }
 
-/** The badge counts approvals waiting in every conversation; the Dock bounces when one more waits while you're away. */
+/**
+ * The badge counts approvals waiting in every conversation; the Dock bounces when one more waits while you're away.
+ * The same counts hold the Mac awake while a turn runs and set the menu-bar icon. Only the app's own engine reports
+ * counts, so a smoke run never takes the wake lock.
+ */
 function updateDock(counts: { waiting: number; running: number }): void {
   const change = dockUpdate(dockCounts, counts, BrowserWindow.getFocusedWindow() !== null);
   dockCounts = counts;
   if (change.badge !== undefined) app.setBadgeCount(change.badge);
   if (change.bounce && process.platform === 'darwin') app.dock?.bounce('informational');
+  const step = wakeLockStep(wakeLock !== undefined, counts.running);
+  if (step === 'start') wakeLock = powerSaveBlocker.start('prevent-app-suspension');
+  if (step === 'stop' && wakeLock !== undefined) {
+    powerSaveBlocker.stop(wakeLock);
+    wakeLock = undefined;
+  }
+  updateTray();
+}
+
+/** The menu-bar icon, created once at launch. A Mac with no room in the menu bar still gets one; it just isn't seen. */
+function createTray(): void {
+  tray = new Tray(trayImage(trayState(dockCounts, replyReady).glyph));
+  updateTray();
+}
+
+/** Sets the menu-bar icon's glyph, count, tooltip and menu from the counts and whether a reply is ready. */
+function updateTray(): void {
+  if (!tray) return;
+  const state = trayState(dockCounts, replyReady);
+  tray.setImage(trayImage(state.glyph));
+  tray.setTitle(state.title);
+  tray.setToolTip(state.tooltip);
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, runTrayCommand)));
+}
+
+/**
+ * A glyph as a template image, so macOS tints it for a light or dark menu bar: the 16-point bitmap with its @2x
+ * representation added, drawn once per glyph.
+ */
+function trayImage(glyph: TrayGlyph): NativeImage {
+  const cached = trayImages.get(glyph);
+  if (cached) return cached;
+  const image = nativeImage.createFromBitmap(glyphPixels(glyph, GLYPH_POINTS), {
+    width: GLYPH_POINTS,
+    height: GLYPH_POINTS,
+    scaleFactor: 1,
+  });
+  const double = GLYPH_POINTS * 2;
+  image.addRepresentation({ scaleFactor: 2, width: double, height: double, buffer: glyphPixels(glyph, double) });
+  image.setTemplateImage(true);
+  trayImages.set(glyph, image);
+  return image;
+}
+
+/** Marks or clears the menu-bar icon's reply-ready dot (doneStep) and redraws it when that changed. */
+function markReply(event: DoneEvent): void {
+  const next = doneStep(replyReady, event);
+  if (next === replyReady) return;
+  replyReady = next;
+  updateTray();
+}
+
+/**
+ * Carries out a menu-bar menu item. The app is in the background when its menu is used, so it is brought to the
+ * front first; New Conversation goes to the front app window, or opens one.
+ */
+function runTrayCommand(command: TrayCommand): void {
+  if (command === 'quit') {
+    app.quit();
+    return;
+  }
+  app.focus({ steal: true });
+  const front = frontWindow();
+  if (!front) {
+    createWindow('/');
+    return;
+  }
+  bringToFront(front);
+  if (command === 'newConversation') inbox.send(front.webContents.id, { kind: 'newConversation' });
+}
+
+/**
+ * Sleep, wake and shutdown. A logout or shut down quits as a signal does: without Quit's question, so every
+ * conversation is saved and the logout isn't held up (a document with unsaved changes still asks). Waking tells the
+ * engine, which logs it, and sleeping while a turn runs is logged here, so a turn that stopped over sleep can be
+ * explained. Running on battery changes nothing: the wake lock still holds while a turn runs.
+ */
+function watchPower(): void {
+  // Electron's types give the listener no arguments, but it gets an event whose preventDefault asks macOS to wait for
+  // the app's own quit, which saves every conversation first.
+  powerMonitor.on('shutdown', (...args: unknown[]) => {
+    const event = args[0] as { preventDefault?: () => void } | undefined;
+    if (typeof event?.preventDefault === 'function') event.preventDefault();
+    quitBySignal = true;
+    app.quit();
+  });
+  powerMonitor.on('suspend', () => {
+    const note = suspendNote(attention.counts().running, new Date());
+    if (note) appendEngineLog(note);
+  });
+  powerMonitor.on('resume', () => engine.tell({ type: 'resumed' }));
 }
 
 /** Brings forward a window showing the conversation (the focused one first), or opens one on it. */

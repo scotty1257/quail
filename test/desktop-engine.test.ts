@@ -79,8 +79,15 @@ function fakeParent() {
 function start(o: { config?: Config; closeDb?: () => void } = {}) {
   const p = fakeParent();
   const closeDb = o.closeDb ?? (() => {});
-  engine = startEngine({ config: o.config ?? testConfig(), parent: p.parent, roots: [root], closeDb });
-  return { ...p, engine };
+  const logged: string[] = [];
+  engine = startEngine({
+    config: o.config ?? testConfig(),
+    parent: p.parent,
+    roots: [root],
+    closeDb,
+    log: (text) => logged.push(text),
+  });
+  return { ...p, engine, logged };
 }
 
 /** A window's end of a channel, in memory: what the engine sent it, a way to send frames, and how it was closed. */
@@ -330,6 +337,14 @@ describe('the engine process', () => {
     expect(() => send({ type: 'connect' })).not.toThrow();
     expect(posted.map((m) => m.type)).toEqual(['ready']);
   });
+
+  it('writes a line to engine.log when the Mac wakes, so a turn that stopped over sleep can be explained', () => {
+    const { send, posted, logged } = start();
+    send({ type: 'resumed' });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^--- \d{4}-\d\d-\d\dT[\d:.]+Z The Mac woke from sleep\.\n$/);
+    expect(posted.map((m) => m.type)).toEqual(['ready']);
+  });
 });
 
 describe("the engine's own process", () => {
@@ -394,9 +409,10 @@ describe("the engine's own process", () => {
 });
 
 describe("the engine's messages from the main process", () => {
-  it('reads connect and shutdown, and refuses anything else', () => {
+  it('reads connect, shutdown and resumed, and refuses anything else', () => {
     expect(asMainToEngine({ type: 'connect' })).toEqual({ type: 'connect' });
     expect(asMainToEngine({ type: 'shutdown' })).toEqual({ type: 'shutdown' });
+    expect(asMainToEngine({ type: 'resumed', extra: 1 })).toEqual({ type: 'resumed' });
     for (const bad of [undefined, null, 'connect', 42, [], {}, { type: 'quit' }, { type: 7 }]) {
       expect(asMainToEngine(bad)).toBeUndefined();
     }

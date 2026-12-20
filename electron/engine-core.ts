@@ -28,6 +28,8 @@ export interface EngineOptions {
   closeDb?: () => void;
   /** Starts the MCP servers. Default createMcpHost, which starts those config.toml and enabled plugins define. */
   startMcp?: (config: Config) => McpHost;
+  /** Writes to engine.log. Default the engine's stderr, which the main process appends there. */
+  log?: (text: string) => void;
 }
 
 export interface Engine {
@@ -46,6 +48,7 @@ export function startEngine(o: EngineOptions): Engine {
   // Started with the engine, so they are coming up while the first window loads; the hub waits for them before it
   // builds a session.
   const mcp = (o.startMcp ?? createMcpHost)(o.config);
+  const log = o.log ?? ((text: string) => process.stderr.write(text));
   const hub = new SessionHub({ config: o.config, roots: o.roots, mcp });
   const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
     const controller = frame.controller;
@@ -69,6 +72,10 @@ export function startEngine(o: EngineOptions): Engine {
         return serveChannel(port, hub, { operator: true });
       case 'shutdown':
         void shutdown();
+        return;
+      case 'resumed':
+        // A turn the sleep stopped or slowed shows in the log next to this line.
+        log(`--- ${new Date().toISOString()} The Mac woke from sleep.\n`);
         return;
     }
   });

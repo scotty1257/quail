@@ -42,8 +42,11 @@ export type EngineToMain =
  */
 export const DEFAULT_NOTIFY: Readonly<{ on: boolean; afterSeconds: number }> = { on: true, afterSeconds: 20 };
 
-/** What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. */
-export type MainToEngine = { type: 'connect' } | { type: 'shutdown' };
+/**
+ * What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. A
+ * `resumed` says the Mac woke from sleep, which the engine writes to engine.log.
+ */
+export type MainToEngine = { type: 'connect' } | { type: 'shutdown' } | { type: 'resumed' };
 
 /** Whether a controller kind is one the main process is told about. */
 export function isAttentionKind(kind: unknown): kind is AttentionKind {
@@ -57,7 +60,7 @@ export function isAttentionKind(kind: unknown): kind is AttentionKind {
 export function asMainToEngine(data: unknown): MainToEngine | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const type = (data as { type?: unknown }).type;
-  return type === 'connect' || type === 'shutdown' ? { type } : undefined;
+  return type === 'connect' || type === 'shutdown' || type === 'resumed' ? { type } : undefined;
 }
 
 /**

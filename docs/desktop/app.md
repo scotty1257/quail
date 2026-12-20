@@ -108,6 +108,17 @@ new one.
   `notify = false` under `[ui]` turns off all but the engine's. Clicking one brings forward a window showing that
   conversation, or opens one.
 
+**The menu-bar icon.** Quail keeps a ring in the menu bar that says the same at a glance: empty when nothing runs,
+half filled while a turn runs, filled with the count beside it while something waits for you, and with a dot in the
+middle when a reply was ready while Quail was in the background (bringing Quail to the front clears the dot). Its menu
+has a status line ("2 running · 1 waiting"), Show Quail, New Conversation and Quit Quail. macOS tints it for a light or
+dark menu bar.
+
+**Keeping the Mac awake.** While a turn runs in any conversation, Quail keeps the Mac from going to sleep on its own,
+so a long reply from the local model finishes with nobody at the keyboard. The display still sleeps, and closing the
+lid or choosing Sleep still sleeps the Mac. On battery it is the same. Going to sleep while a turn runs, and waking,
+each write a line to engine.log, so a turn that stopped over sleep can be explained.
+
 **Markdown documents.** Quail is the Mac's Markdown reader and editor too. A `.md` (or `.markdown`, `.mdown`,
 `.mkd`) file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘O) gets a window of its own, with no
 sidebar and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a
@@ -132,6 +143,8 @@ Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled whe
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
 stops what the engine started: background commands, MCP servers and language servers. A save that hangs gets five
 seconds before the engine exits anyway. The next launch reopens the windows that were open, on the pages they showed.
+Logging out, restarting or shutting down the Mac quits Quail without the question, as Ctrl-C does on a development
+run, so every conversation is saved and the logout isn't held up; a document with unsaved changes still asks.
 
 **When the engine stops.** If the engine exits unexpectedly, the app restarts it and every window reconnects; a
 notification says so, and Settings shows when it stopped and its last output. If it stops six times in a minute (a

@@ -27,7 +27,12 @@ const fake = await vi.hoisted(async () => {
     nextId: 1,
     engine: undefined as any,
     exited: false,
+    /* powerSaveBlocker.start's types, in order (each id is its position from 1), and the ids stopped. */
+    wakeLocks: [] as string[],
+    wakeReleased: [] as number[],
+    tray: undefined as any,
   };
+  const powerMonitor = new EventEmitter();
   const listeners = new Map<string, (...a: any[]) => void>();
   class Contents extends EventEmitter {
     id = state.nextId++;
@@ -140,6 +145,33 @@ const fake = await vi.hoisted(async () => {
       port2 = { close() {} };
     },
     Notification: { isSupported: () => false },
+    nativeImage: {
+      createFromBitmap: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+    },
+    powerMonitor,
+    powerSaveBlocker: {
+      start: (type: string) => {
+        state.wakeLocks.push(type);
+        return state.wakeLocks.length;
+      },
+      stop: (id: number) => state.wakeReleased.push(id),
+    },
+    Tray: class {
+      title = '';
+      menu: any[] = [];
+      constructor() {
+        state.tray = this;
+      }
+      setImage() {}
+      setTitle(title: string) {
+        this.title = title;
+      }
+      setToolTip() {}
+      setContextMenu(menu: any[]) {
+        this.menu = menu;
+      }
+      destroy() {}
+    },
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     screen: { getAllDisplays: () => [] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
@@ -147,7 +179,7 @@ const fake = await vi.hoisted(async () => {
     systemPreferences: {},
     utilityProcess: { fork: forkChild },
   };
-  return { electron, app, windows, state, listeners, posted };
+  return { electron, app, windows, state, listeners, posted, powerMonitor };
 });
 
 vi.mock('electron', () => fake.electron);
@@ -181,10 +213,21 @@ afterEach(() => {
 beforeEach(() => {
   vi.resetModules();
   fake.app.removeAllListeners();
+  fake.powerMonitor.removeAllListeners();
   fake.listeners.clear();
   fake.windows.length = 0;
   fake.posted.length = 0;
-  Object.assign(fake.state, { focused: undefined, discard: [], asked: [], quit: 0, quitAsked: 0, exited: false });
+  Object.assign(fake.state, {
+    focused: undefined,
+    discard: [],
+    asked: [],
+    quit: 0,
+    quitAsked: 0,
+    exited: false,
+    wakeLocks: [],
+    wakeReleased: [],
+    tray: undefined,
+  });
   rmSync(join(process.env.HOME as string, 'windows.json'), { force: true });
 });
 
@@ -310,5 +353,55 @@ describe('Quit with unsaved changes in a document window', () => {
     expect(shutdowns()).toBe(0);
     await quit();
     expect(fake.state.quitAsked).toBe(1);
+  });
+});
+
+const endTurn = () =>
+  fake.state.engine.emit('message', {
+    type: 'attention',
+    sessionId: 's1',
+    cwd: '/work',
+    controller: { kind: 'turn.ended', turnId: 't', outcome: 'done' },
+  });
+
+describe('Sleep, wake and the menu-bar icon', () => {
+  it('quits without the question at a macOS logout or shut down, and asks macOS to wait for it', async () => {
+    await launchApp();
+    startTurn();
+    const preventDefault = vi.fn();
+    fake.powerMonitor.emit('shutdown', { preventDefault });
+    await settle();
+    expect(preventDefault).toHaveBeenCalled();
+    expect(fake.state.quitAsked).toBe(0);
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('holds the Mac awake while a turn runs and lets go when it ends', async () => {
+    await launchApp();
+    startTurn();
+    expect(fake.state.wakeLocks).toEqual(['prevent-app-suspension']);
+    endTurn();
+    expect(fake.state.wakeReleased).toEqual([1]);
+  });
+
+  it('tells the engine when the Mac wakes', async () => {
+    await launchApp();
+    fake.posted.length = 0;
+    fake.powerMonitor.emit('resume');
+    expect(fake.posted).toEqual(['resumed']);
+  });
+
+  it('puts the waiting count beside the menu-bar icon and the counts in its menu', async () => {
+    await launchApp();
+    startTurn();
+    fake.state.engine.emit('message', {
+      type: 'attention',
+      sessionId: 's1',
+      cwd: '/work',
+      controller: { kind: 'approval.requested', decisionId: 'd1' },
+    });
+    expect(fake.state.tray.title).toBe('1');
+    expect(fake.state.tray.menu[0].label).toBe('1 running · 1 waiting');
   });
 });

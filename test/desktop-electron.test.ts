@@ -521,6 +521,17 @@ describe('EngineSupervisor', () => {
     expect(s.messages[0]).toMatchObject({ type: 'ready' });
   });
 
+  it('tells a ready engine the Mac woke, and drops it for an engine that is starting or gone', () => {
+    const s = supervise();
+    s.supervisor.tell({ type: 'resumed' });
+    s.supervisor.start();
+    s.supervisor.tell({ type: 'resumed' });
+    expect(s.last().posted).toEqual([]);
+    s.last().ready();
+    s.supervisor.tell({ type: 'resumed' });
+    expect(s.last().posted).toEqual([{ msg: { type: 'resumed' }, ports: [] }]);
+  });
+
   it('writes the engine’s output and when it was ready to the log', () => {
     const s = supervise();
     s.supervisor.start();
@@ -766,6 +777,10 @@ describe('quitStep', () => {
   it('asks first while a terminal runs a command, though no turn runs', () => {
     expect(step({ terminalBusy: true })).toEqual({ kind: 'ask', question: quitQuestion(idle, true) });
     expect(step({ terminalBusy: true, bySignal: true })).toEqual({ kind: 'shutDown' });
+  });
+
+  it('never asks for a quit from a macOS logout or shut down, which counts as a signal so the logout is not held up', () => {
+    expect(step({ counts: running, terminalBusy: true, bySignal: true })).toEqual({ kind: 'shutDown' });
   });
 
   it('waits once shutdown has begun', () => {

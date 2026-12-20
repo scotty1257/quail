@@ -137,6 +137,14 @@ export class EngineSupervisor<P> {
   }
 
   /**
+   * Tells a ready engine something that matters only now (the Mac woke). It is dropped while the engine starts or
+   * restarts, or after shutdown began: a later engine has nothing to do with it.
+   */
+  tell(msg: Extract<MainToEngine, { type: 'resumed' }>): void {
+    if (this.child && this.ready && !this.stopping) this.child.postMessage(msg);
+  }
+
+  /**
    * The engine's recent output, its latest unexpected exit (a Quit's is not one) and why the app stopped restarting
    * it, if it did. The exit is kept after a restart, because the engine-stopped notification sends the owner to
    * Settings to see why it stopped whether or not it came back.
