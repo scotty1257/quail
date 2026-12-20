@@ -4,6 +4,7 @@ import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
 import { resourceTools } from './resources';
 import { collectMcpTools, mcpToolName } from './tools';
+import type { McpServerConfig } from './transport';
 
 /**
  * The session's MCP servers. Servers come from [mcp.servers] in the config; their tools join the long tail
@@ -49,48 +50,208 @@ export function mcpClients(): McpClient[] {
   return [...clients.values()];
 }
 
+/** What starting a set of servers did: which came up, which failed and why, and the warnings from listing them. */
+export interface McpStart {
+  started: string[];
+  failed: { name: string; error: string }[];
+  warnings: string[];
+}
+
+/** What reloadMcp did to each server: started (new or changed), kept running as it was, stopped, or failed to start. */
+export interface McpReload {
+  started: string[];
+  kept: string[];
+  stopped: string[];
+  failed: { name: string; error: string }[];
+}
+
 /**
- * Start every enabled server in [mcp.servers] in parallel and list their tools. A server that fails to start is
- * reported, not fatal. Call before the first session is created: tools are part of the cached prompt prefix.
+ * One server as the extensions page shows it. `failed` means it never came up (its start threw); `stopped` means it
+ * came up and is no longer running: it exited on its own, or quail stopped it. `error` says why in either case.
  */
-export async function startMcp(
-  config: Config,
-  timeoutMs = 10_000,
-): Promise<{ started: string[]; failed: { name: string; error: string }[]; warnings: string[] }> {
-  const servers = Object.entries(config.mcp?.servers ?? {}).filter(
-    ([, s]) => s && s.enabled !== false && (s.command || s.url),
-  );
-  for (const [name, s] of servers) if (s.trust) trusted.add(name);
+export interface McpStatus {
+  name: string;
+  state: 'running' | 'failed' | 'stopped';
+  error?: string;
+  tools: number;
+  resources: number;
+  prompts: number;
+  warnings: string[];
+  /** The server's own name and version from its initialize reply. */
+  server?: string;
+}
+
+/** Names of servers whose start threw, so mcpStatus can tell a server that never ran from one that stopped. */
+const failedAtStart = new Set<string>();
+
+let exitHookSet = false;
+
+/** The servers worth starting: enabled, and naming a command or a url. */
+function enabledServers(servers: Record<string, McpServerConfig>): [string, McpServerConfig][] {
+  return Object.entries(servers ?? {}).filter(([, s]) => s && s.enabled !== false && (s.command || s.url));
+}
+
+/** Start one server under `name`, replacing any client of that name; a failure is returned, not thrown. */
+async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): Promise<string | undefined> {
+  const c = new McpClient(name, cfg);
+  clients.set(name, c);
+  configKeys.set(name, serverKey(cfg));
+  failedAtStart.delete(name);
+  try {
+    // A positive startup_timeout (seconds) replaces the default wait; anything else keeps it.
+    await c.start(cfg.startup_timeout && cfg.startup_timeout > 0 ? cfg.startup_timeout * 1000 : timeoutMs);
+    return undefined;
+  } catch (e) {
+    c.error ??= (e as Error).message;
+    c.stop();
+    failedAtStart.add(name);
+    return c.error;
+  }
+}
+
+/** Start `servers` in parallel; the failures, in the order they finished. */
+async function startAll(servers: [string, McpServerConfig][], timeoutMs: number) {
   const failed: { name: string; error: string }[] = [];
   await Promise.all(
     servers.map(async ([name, cfg]) => {
-      const c = new McpClient(name, cfg);
-      clients.set(name, c);
-      try {
-        // A positive startup_timeout (seconds) replaces the default wait; anything else keeps it.
-        await c.start(cfg.startup_timeout && cfg.startup_timeout > 0 ? cfg.startup_timeout * 1000 : timeoutMs);
-      } catch (e) {
-        c.error ??= (e as Error).message;
-        c.stop();
-        failed.push({ name, error: c.error });
-      }
+      const error = await startOne(name, cfg, timeoutMs);
+      if (error !== undefined) failed.push({ name, error });
     }),
   );
+  return failed;
+}
+
+/** The start-up warnings of the running servers plus name clashes between them, recorded in `skipped`. */
+function collectWarnings(): string[] {
   // Names clashing between servers are known now; clashes with built-ins depend on the mode, see mcpTools.
   const collected = collectMcpTools(runningClients(), (s) => trusted.has(s), new Set());
   const warnings = [...runningClients().flatMap((c) => c.warnings), ...collected.warnings];
   for (const w of warnings) skipped.add(w);
-  process.once('exit', stopMcp);
-  return {
-    started: runningClients().map((c) => c.name),
-    failed,
-    warnings,
-  };
+  return warnings;
 }
 
-/** Stop every server: close connections and kill child processes. */
+function stopOnExit() {
+  if (exitHookSet) return;
+  exitHookSet = true;
+  process.once('exit', stopMcp);
+}
+
+/**
+ * Start every enabled server in [mcp.servers] in parallel and list their tools. A server that fails to start is
+ * reported, not fatal. Call before the first session is created: tools are part of the cached prompt prefix.
+ */
+export function startMcp(config: Config, timeoutMs = 10_000): Promise<McpStart> {
+  return startMcpServersFrom(config.mcp?.servers ?? {}, timeoutMs);
+}
+
+/** startMcp for a record of servers, such as the config's merged with enabled plugins' servers. */
+export async function startMcpServersFrom(
+  servers: Record<string, McpServerConfig>,
+  timeoutMs = 10_000,
+): Promise<McpStart> {
+  const wanted = enabledServers(servers);
+  for (const [name, s] of wanted) if (s.trust) trusted.add(name);
+  const failed = await startAll(wanted, timeoutMs);
+  const warnings = collectWarnings();
+  stopOnExit();
+  return { started: runningClients().map((c) => c.name), failed, warnings };
+}
+
+/**
+ * The config of each running server, as a string that is the same for the same settings whatever the key order
+ * (keys sorted at every level), so reloadMcp can tell an unchanged server from a changed one. `trust` is part of it:
+ * a server that loses trust is restarted, so an open conversation's tools from it, built as trusted, stop working
+ * rather than keep running without asking.
+ */
+const configKeys = new Map<string, string>();
+
+function serverKey(cfg: McpServerConfig): string {
+  return JSON.stringify(sortKeys(cfg));
+}
+
+function sortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(
+    Object.keys(v as Record<string, unknown>)
+      .sort()
+      .map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]),
+  );
+}
+
+/** Why a client stops when its server is removed from the config, or replaced by new settings. */
+const REMOVED = 'removed from the config';
+const RESTARTED = 'restarted with new settings; open a new conversation to use them';
+
+/**
+ * Bring the running servers in line with `servers` (Restart servers on the extensions page). A server that is running
+ * with the same settings is kept, the same client, so open conversations go on using it. One that was removed,
+ * changed or is no longer running is stopped with a reason: its calls in flight fail with that reason and later calls
+ * get an error result. New and changed ones, and the dead ones, start in parallel. `stopped` names the removed ones
+ * and the changed ones that were running; a dead one restarted is only in `started` (or `failed`). `trusted` and the warnings are
+ * rebuilt from the new set.
+ */
+export async function reloadMcp(servers: Record<string, McpServerConfig>, timeoutMs = 10_000): Promise<McpReload> {
+  const wanted = new Map(enabledServers(servers));
+  const kept: string[] = [];
+  const stopped: string[] = [];
+  const toStart: [string, McpServerConfig][] = [];
+  for (const [name, c] of clients) {
+    const cfg = wanted.get(name);
+    if (!cfg) {
+      c.stop(REMOVED);
+      clients.delete(name);
+      configKeys.delete(name);
+      failedAtStart.delete(name);
+      stopped.push(name);
+    } else if (c.alive && configKeys.get(name) === serverKey(cfg)) {
+      kept.push(name);
+    } else {
+      if (c.alive) stopped.push(name);
+      c.stop(RESTARTED);
+      toStart.push([name, cfg]);
+    }
+  }
+  for (const [name, cfg] of wanted) if (!clients.has(name)) toStart.push([name, cfg]);
+  trusted.clear();
+  for (const [name, s] of wanted) if (s.trust) trusted.add(name);
+  const failed = await startAll(toStart, timeoutMs);
+  skipped.clear();
+  collectWarnings();
+  stopOnExit();
+  const failedNames = new Set(failed.map((f) => f.name));
+  return { started: toStart.map(([n]) => n).filter((n) => !failedNames.has(n)), kept, stopped, failed };
+}
+
+/** Each server quail knows of, running or not, for the extensions page. */
+export function mcpStatus(): McpStatus[] {
+  return mcpClients().map((c) => {
+    const own = `MCP server "${c.name}"`;
+    const server = c.serverInfo?.name
+      ? `${c.serverInfo.name}${c.serverInfo.version ? ` ${c.serverInfo.version}` : ''}`
+      : undefined;
+    const state: McpStatus['state'] = c.alive ? 'running' : failedAtStart.has(c.name) ? 'failed' : 'stopped';
+    return {
+      name: c.name,
+      state,
+      ...(c.alive || !c.error ? {} : { error: c.error }),
+      tools: c.tools.length,
+      resources: c.resources.length + c.resourceTemplates.length,
+      prompts: c.prompts.length,
+      warnings: [...new Set([...c.warnings, ...[...skipped].filter((w) => w.startsWith(own))])],
+      ...(server ? { server } : {}),
+    };
+  });
+}
+
+/** Stop every server (close connections, kill child processes) and forget them, so a later start begins clean. */
 export function stopMcp() {
   for (const c of clients.values()) c.stop();
+  clients.clear();
+  configKeys.clear();
+  failedAtStart.clear();
+  trusted.clear();
+  skipped.clear();
 }
 
 /** At most this many tools, and this many prompts, listed per server in /mcp. */

@@ -326,9 +326,20 @@ export class McpClient {
     };
   }
 
-  stop() {
-    for (const [, p] of this.pending) clearTimeout(p.timer);
+  /**
+   * Stop the server. Every request still waiting fails now, with `why` when given, rather than hanging until its own
+   * timeout. With `why`, later calls get the not-running result naming it; without, the transport's own reason
+   * (an exit code, a closed connection) fills `error` when it arrives.
+   */
+  stop(why?: string) {
+    if (why) this.error ??= why;
+    const reason = `MCP server "${this.name}" was stopped${why ? `: ${why}` : ''}.`;
+    const waiting = [...this.pending.values()];
     this.pending.clear();
+    for (const p of waiting) {
+      clearTimeout(p.timer);
+      p.reject(new Error(reason));
+    }
     this.transport.stop();
   }
 

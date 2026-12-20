@@ -4,6 +4,7 @@
 // listed whether declared or not, so a test can tell the client didn't ask.
 // FAKE_MCP_RESOURCES_FAIL=1: resources/list answers with an error.
 // FAKE_MCP_NO_TEMPLATES=1: resources/templates/list answers method-not-found, as many servers do.
+// FAKE_MCP_CALL=hang: tools/call is never answered. FAKE_MCP_CALL=exit: tools/call makes the server exit.
 import { createInterface } from 'node:readline';
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -144,6 +145,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return send({ id: msg.id, error: { code: -32602, message: `unknown prompt ${name}` } });
   }
   if (msg.method === 'tools/call') {
+    if (process.env.FAKE_MCP_CALL === 'hang') return;
+    if (process.env.FAKE_MCP_CALL === 'exit') process.exit(3);
     const { name, arguments: a } = msg.params;
     if (name === 'echo')
       return send({ id: msg.id, result: { content: [{ type: 'text', text: String(a.text).repeat(a.times ?? 1) }] } });
