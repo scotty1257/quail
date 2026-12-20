@@ -1,14 +1,14 @@
 /*
  * quail's three vendored typefaces, as variable woff2 files kept in web/fonts (each family's Open Font License is
  * beside them) and served by quail itself at /fonts/, so no request leaves the origin and the page's policy needs no
- * font host. Literata is the serif (page titles), Fredoka the rounded, playful face of the home greeting, and
- * JetBrains Mono the code face. The interface and the messages are in SF Pro, the system's own face, which needs no
+ * font host. Literata is the serif (page titles and the home greeting), Fredoka a rounded face no rule uses now,
+ * and JetBrains Mono the code face. The interface and the messages are in SF Pro, the system's own face, which needs no
  * file. astryx.css names them all in the --font-family-* tokens.
  *
  * font-display: swap draws text at once in the system fallback and swaps the face in when it arrives; from the same
  * machine or origin that is within a frame or two. The latin files carry English; the small latin-ext file loads
  * only when a page shows a character in its range. The URLs are absolute and stable (scripts/web-build.mjs copies
- * the files rather than hashing them), so index.html can preload the greeting's face.
+ * the files rather than hashing them), so index.html can preload the greeting's face (Literata).
  */
 
 @font-face {

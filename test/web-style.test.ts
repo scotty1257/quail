@@ -1104,9 +1104,9 @@ describe('the browser stylesheet', () => {
       expect(raw('font-family-display')).toMatch(/^"Literata", .*Georgia, serif$/);
     });
 
-    it('sets the home greeting in Fredoka with a shimmer that sweeps across it, still under reduced motion', () => {
+    it('sets the home greeting in Literata with a shimmer that sweeps across it, still under reduced motion', () => {
       const top = (p: string) => declaredAtTop('.home-greeting', p);
-      expect(top('font-family')).toMatch(/^"Fredoka", /);
+      expect(resolveVars(top('font-family') ?? '')).toMatch(/^"Literata", /);
       expect(top('background-clip')).toBe('text');
       expect(top('color')).toBe('transparent');
       expect(top('animation')).toMatch(/^quail-greeting-shimmer /);
@@ -1155,7 +1155,7 @@ describe('the browser stylesheet', () => {
     it("preloads the greeting's face from its stable path, as a font the stylesheet can reuse", () => {
       const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
       // The greeting is the first thing on the home page; the interface and the messages need no file.
-      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual(['/fonts/fredoka-latin-wght-normal.woff2']);
+      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual(['/fonts/literata-latin-wght-normal.woff2']);
       for (const link of links) {
         expect(link).toContain('as="font"');
         expect(link).toContain('type="font/woff2"');
@@ -1363,11 +1363,11 @@ describe('the surfaces and the one column', () => {
     }
   });
 
-  it("sets the sidebar's rows, and Recent's panel beside the rail, 2px under the body text: 12px", () => {
+  it("sets the sidebar's rows, and Recent's panel beside the rail, 3px under the body text: 11px", () => {
     for (const selector of ['.astryx-side-nav', '.shell-recent-panel']) {
       const size = declared(selector, 'font-size') ?? '';
-      expect(lengthPx(size), selector).toBe(lengthPx('var(--text-body-size)') - 2);
-      expect(lengthPx(size), selector).toBe(12);
+      expect(lengthPx(size), selector).toBe(lengthPx('var(--text-body-size)') - 3);
+      expect(lengthPx(size), selector).toBe(11);
     }
   });
 

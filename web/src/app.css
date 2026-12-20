@@ -2503,8 +2503,8 @@ button.row-title:disabled {
 }
 
 /*
- * The greeting: large type under the bird, in Fredoka, a rounded face that makes the start screen feel playful
- * rather than formal. A bright band sweeps slowly across the words (quail-greeting-shimmer): the text is painted
+ * The greeting: large type under the bird, in Literata, the serif of the page titles, so the start screen reads like
+ * the first line of a page. A bright band sweeps slowly across the words (quail-greeting-shimmer): the text is painted
  * with a gradient through background-clip, primary colour, then the accent, then primary again, sliding along a
  * background wider than the text, so the band enters from one side and leaves by the other. With reduced motion the band holds still and the words stay in the primary
  * colour. It starts where the composer's words do (--quail-home-inset), so the two read as one column.
@@ -2512,7 +2512,7 @@ button.row-title:disabled {
 .home-greeting {
   margin: 0;
   padding-inline-start: var(--quail-home-inset);
-  font-family: "Fredoka", var(--font-family-interface);
+  font-family: var(--font-family-display);
   font-size: var(--quail-greeting-size);
   line-height: var(--quail-display-leading);
   font-weight: 500;
