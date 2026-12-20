@@ -541,6 +541,14 @@ defaults and docs that described features that didn't exist. Fixed and landed on
      conversation, add and restart a stdio server, and `quail bench verify` with plugins on.
   3. [ ] Later, if wanted: per-command and per-agent switches; plugin hooks; project skills on the page (it sends no
      conversation, so they don't show); MCP servers in the cloud engine.
+- [ ] **Asking the owner a multiple-choice question** (2026-12-20, owner request). An `ask_user` tool (core in code,
+  work and chat; never given to subagents) puts one question with 2 to 4 options. It rides the approval route
+  (protocol 1.13: a question on `approval.requested`, a `pick` answer), waits in auto mode too, and shows as a box in
+  the terminal and a card in Quail.app and quail web. Spec and plan:
+  docs/superpowers/specs/2026-12-20-ask-user-design.md, docs/superpowers/plans/2026-12-20-ask-user.md.
+  1. [x] Tool and runner; terminal box; protocol and broker; web card; the answer in a reopened conversation.
+  2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
+     does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something

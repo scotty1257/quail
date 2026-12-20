@@ -148,6 +148,19 @@ In quail web and the desktop app, a **Plan first** switch sits beside Auto-appro
 
 **The plan tool.** For tasks with three or more steps, the model writes a plan and ticks steps off. quail shows the plan back to the model on every step (it isn't saved into the conversation), so a small model doesn't lose track. Progress appears in the status line (`▤ 2/5`) and above the input while quail works.
 
+**Questions.** When a choice is your preference and the project doesn't answer it (which backend, which font), the model can ask instead of guessing. The `ask_user` tool puts one question with 2 to 4 options, the model's recommendation first, and waits for you, in auto mode too:
+
+```
+ Which backend should the app use?
+ ❯ 1. SQLite: one file, no server to run
+   2. Postgres: needs a server, better for many users
+   3. Flat JSON files: simplest, slow past a few thousand rows
+   4. Something else (type your answer)
+ ↑↓ or 1–4 to pick · enter · esc to skip
+```
+
+Pick with the arrows and enter, or a digit. "Something else" opens a box to type your own answer. Esc skips the question: the model is told nobody answered, picks for itself and says what it chose. Ctrl+C stops the turn instead. Afterwards the transcript keeps the question with your answer (`Ask Which backend should the app use? → SQLite: one file, no server to run`). In quail web and the desktop app the question is a card with a button for each option, Something else and Skip; Cmd/Ctrl+Enter, Escape and the app's Allow Once never answer it. The tool is in code, work and chat mode; subagents can't ask, and a run with nobody there (`-p`, the eval harness) tells the model to choose for itself.
+
 **Subagents.** The `task` tool gives a job to an agent that works in its own fresh context and returns only a short report. A codebase search can fill a 16k context in a few calls, and this keeps it small. The built-in agents are:
 - `explore`: read-only search that answers with `path:line` locations.
 - `general`: can edit and run commands, with the same approvals and sandbox as the main session.
