@@ -219,6 +219,28 @@ function undoStack(conversation: string): UndoEntry[] {
   return stack;
 }
 
+/**
+ * Hand a conversation's /undo stack and its record of what quail wrote to another key. For /clear in a client, where
+ * the session keeps its id and the cleared conversation is saved under a new one: the key follows the conversation,
+ * so the live id starts with nothing to undo, and the cleared conversation, resumed, still has its edits to undo.
+ * Keyed by the id on both sides, a conversation reopened from its saved row finds exactly its own.
+ */
+export function renameConversation(from: string, to: string): void {
+  const stack = undoStacks.get(from);
+  undoStacks.delete(from);
+  if (stack)
+    undoStacks.set(
+      to,
+      stack.map((entry) => ({ ...entry, conversation: to })),
+    );
+  const prefix = `${from}\0`;
+  for (const [key, texts] of [...writtenTexts]) {
+    if (!key.startsWith(prefix)) continue;
+    writtenTexts.delete(key);
+    writtenTexts.set(`${to}\0${key.slice(prefix.length)}`, texts);
+  }
+}
+
 /** Keep `change` for a later /undo in its conversation: a new one, or one that could not be undone yet. */
 const remember = (change: UndoEntry) => undoStack(change.conversation).push(change);
 

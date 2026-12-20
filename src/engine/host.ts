@@ -810,7 +810,7 @@ export class SessionHost {
     // the next save overwrite it (cmdClear says so, and clears nothing).
     store.archiveSession(session.id, archivedId);
     reassignCapture(session.id, archivedId);
-    session.clear({ keepId: true });
+    session.clear({ archiveAs: archivedId });
     this.statusChanged(live, { untitled: true });
   }
 
@@ -1268,11 +1268,10 @@ function held(live: Live): boolean {
   return live.turn !== undefined || live.working.size > 0;
 }
 
-/** A status.changed frame for the session as it is now, saying `busy` when given. */
 /**
- * The status frame. `untitled` sends an empty title, for a conversation that just lost its one (/clear): the field is
- * only ever sent when there is a title, so a client would keep showing the old one, and every client treats an empty
- * title as none.
+ * A status.changed frame for the session as it is now, saying `busy` when given. `untitled` sends an empty title, for
+ * a conversation that just lost its one (/clear): the field is only ever sent when there is a title, so a client would
+ * keep showing the old one, and every client treats an empty title as none.
  */
 function statusFrame(
   session: Session,

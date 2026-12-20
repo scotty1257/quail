@@ -40,6 +40,12 @@ describe('recentItems', () => {
     expect(recentItems(rows(2), { id: 's1' }).map((r) => r.title)).toEqual(['T0', 'T1']);
   });
 
+  it('falls back to the saved title when the live one is empty, as after /clear', () => {
+    expect(recentItems(rows(2), { id: 's1', title: '' }).map((r) => r.title)).toEqual(['T0', 'T1']);
+    expect(recentItems(rows(2), { id: 's1', title: '  ' }).map((r) => r.title)).toEqual(['T0', 'T1']);
+    expect(recentItems(rows(2), { id: 'new', title: '' })[0].title).toBe('Untitled conversation');
+  });
+
   it('never returns more than the limit and never drops the open one', () => {
     expect(recentItems(rows(20))).toHaveLength(RECENT_LIMIT);
     const withNew = recentItems(rows(RECENT_LIMIT), { id: 'new', title: 'N' });

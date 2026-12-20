@@ -1,7 +1,7 @@
 import { type Checkpoint, Checkpoints, type Restored, type Untouched } from '../git/checkpoints';
 import type { Conflict } from '../git/fileside';
 import { loadCheckpoints } from '../store/db';
-import { type UndoConflict, type UndoResult, undoLast, undoOverwrite } from '../tools/edit';
+import { renameConversation, type UndoConflict, type UndoResult, undoLast, undoOverwrite } from '../tools/edit';
 import type { Risk } from '../tools/registry';
 
 /** A tool call as file history sees it. */
@@ -92,11 +92,11 @@ export interface FileHistory {
   undoOverwrite(conflict: UndoConflict): Promise<UndoResult>;
   /**
    * /clear started a new conversation: the checkpoint list starts empty (#215), and /undo starts over under `key`,
-   * which names the new conversation's edits (ToolContext.conversation). `key` is the session's new id, or, where
-   * the session keeps its id because a client has the conversation open by it, a fresh one: /undo must not revert
-   * the cleared conversation's edits just because the id is the same.
+   * the session's id, which names the new conversation's edits (ToolContext.conversation). `archiveAs` is given when
+   * the session kept its id (a client has the conversation open by it): the cleared conversation's /undo stack moves
+   * to that id, which now names it, so a conversation reopened from the id finds its own edits and no others.
    */
-  newConversation(key: string): void;
+  newConversation(key: string, archiveAs?: string): void;
 }
 
 /**
@@ -245,7 +245,8 @@ class ProjectHistory implements FileHistory {
     return r;
   }
 
-  newConversation(key: string) {
+  newConversation(key: string, archiveAs?: string) {
+    if (archiveAs) renameConversation(this.conversation, archiveAs);
     this.conversation = key;
     this.cps?.startConversation();
   }

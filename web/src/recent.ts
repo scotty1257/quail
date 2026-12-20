@@ -32,7 +32,7 @@ const nameOf = (title: string | null | undefined): string => title?.trim() || UN
 export function recentItems(saved: SavedConversation[], current?: { id: string; title?: string | null }): RecentItem[] {
   const rows: RecentItem[] = saved.map((s) => ({
     id: s.id,
-    title: nameOf(current?.id === s.id ? (current.title ?? s.title) : s.title),
+    title: nameOf(current?.id === s.id ? current.title?.trim() || s.title : s.title),
     updated: s.updated,
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
   }));

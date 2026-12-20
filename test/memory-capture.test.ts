@@ -261,6 +261,8 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
     const onSaved = vi.fn();
     capture.scheduleCapture(config(), s, onSaved);
     await vi.advanceTimersByTimeAsync(5_000);
+    // A cursor left on the live id (a capture that finished and has not been moved) must not reach the new conversation.
+    journal.setCapturedUpto('live', 5);
     capture.reassignCapture('live', 'archived');
     expect(capture.captureScheduled('live')).toBe(false);
     expect(capture.captureScheduled('archived')).toBe(true);
@@ -271,7 +273,7 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
     expect(journal.activeRecords().map((r) => [r.text, r.sessionId])).toEqual([
       ['Is allergic to penicillin.', 'archived'],
     ]);
-    // The new conversation was not read into the old one's capture, and its cursor is still at the start.
+    // The new conversation was not read into the old one's capture, and its cursor is back at the start.
     expect(journal.capturedUpto('live')).toBe(0);
     expect(journal.capturedUpto('archived')).toBe(2);
   });

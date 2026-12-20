@@ -512,12 +512,13 @@ export class Session {
    * Start a new conversation in this session: an empty one, a new lineage, and an empty checkpoint list (#215).
    *
    * By default the session gets a new id, and the old conversation, if it was saved, stays saved under the old one
-   * (the terminal: /resume brings it back). `keepId` is for a client that has this conversation open by its id (the
-   * hub and the host key every request by it): the id stays, so the caller must first move the saved old conversation
-   * to another id (archiveSession), or the new conversation's first save would overwrite it. /undo starts over either
-   * way (FileHistory.newConversation).
+   * (the terminal: /resume brings it back). `archiveAs` is for a client that has this conversation open by its id (the
+   * hub and the host key every request by it): the id stays, and the old conversation is now the one saved under
+   * `archiveAs`, where the caller must already have moved it (archiveSession), or the new conversation's first save
+   * would overwrite it. /undo starts over either way, and the old conversation's undo stack goes with it
+   * (FileHistory.newConversation).
    */
-  clear(o: { keepId?: boolean } = {}) {
+  clear(o: { archiveAs?: string } = {}) {
     this.egress.reset();
     // A new conversation: a new lineage, so the next request is not compared with the last one.
     this.conversation = Conversation.load();
@@ -529,8 +530,8 @@ export class Session {
     this.prefix = undefined;
     this.surface = undefined;
     this.slotCache = undefined;
-    if (!o.keepId) this.id = randomUUID();
-    this.history.newConversation(o.keepId ? randomUUID() : this.id);
+    if (!o.archiveAs) this.id = randomUUID();
+    this.history.newConversation(this.id, o.archiveAs);
     this.title = null;
   }
 

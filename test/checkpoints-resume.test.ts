@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { openFileHistory } from '../src/agent/filehistory';
 import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
 import { tempDir } from './helpers';
@@ -45,5 +46,21 @@ describe('checkpoints after /resume (#42)', () => {
     first.save();
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
     expect((await resumed.history.checkpoints()).map((c) => c.label)).toEqual(['real']);
+  });
+
+  it('a /clear while the saved checkpoints are still being read keeps them out of the new conversation (#215)', async () => {
+    const cwd = tempDir('resume-cp-clear');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    const first = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
+    await first.history.startTurn('old turn', 0);
+    first.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'x' }] });
+    first.save();
+
+    // The read of the saved list is queued behind the repository's start; /clear comes before it finishes.
+    const resumed = openFileHistory({ cwd, conversation: first.id, checkpoints: true, resume: true });
+    resumed.newConversation('new-key');
+    expect(await resumed.checkpoints()).toEqual([]);
+    await resumed.startTurn('new turn', 0);
+    expect((await resumed.checkpoints()).map((c) => c.label)).toEqual(['new turn']);
   });
 });

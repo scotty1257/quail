@@ -1742,6 +1742,27 @@ describe('session host: /clear in a client keeps the conversation open (#213, #2
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2\n');
   });
 
+  it('/undo in a conversation reopened after /clear reverts its newest edit, not one from before the clear', async () => {
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    await setAuto(sessionId, true);
+    editScript();
+    await submit(sessionId, 'change it');
+    await turnsEnded(1);
+    await invoke(sessionId, '/clear');
+    fake.script = [call('edit_file', { path: 'a.txt', old_string: 'v2', new_string: 'v3' }), { content: 'done' }];
+    await submit(sessionId, 'change it again');
+    await turnsEnded(2);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v3\n');
+
+    // The same process opens the saved conversation again, as the hub does after an idle close.
+    await host.closeAll();
+    host = newHost();
+    await openSession(cwd, { resume: sessionId });
+    await invoke(sessionId, '/undo');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2\n');
+  });
+
   it('/rewind after /clear lists only the new conversation, and the saved row holds only its checkpoints', async () => {
     host = new SessionHost({
       config: { ...testConfig(), checkpoints: true },

@@ -177,6 +177,8 @@ export class Checkpoints {
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
   list: Checkpoint[] = [];
+  /** How many conversations this project's session has started with /clear; resume() compares it to drop a stale read. */
+  private conversations = 0;
 
   constructor(private cwd: string) {
     const id = createHash('sha1').update(cwd).digest('hex').slice(0, 16);
@@ -659,6 +661,7 @@ export class Checkpoints {
    * so edits made while the session was closed are conflicts, never casualties.
    */
   resume(saved: Checkpoint[]): Promise<void> {
+    const conversation = this.conversations;
     return this.exclusive(async () => {
       if (!saved.length || !(await this.init())) return;
       const kept: Checkpoint[] = [];
@@ -670,6 +673,8 @@ export class Checkpoints {
           // gone with a repository housekeeping removed, or never there
         }
       }
+      // /clear came while the list was being read: these belong to the conversation it replaced.
+      if (conversation !== this.conversations) return;
       this.list = kept;
       this.settled = undefined;
       this.turnTree = undefined;
@@ -683,6 +688,7 @@ export class Checkpoints {
    * old checkpoints name stay where they are for the cleared conversation, if it was saved, to rewind to.
    */
   startConversation(): void {
+    this.conversations += 1; // a resume still reading the old conversation's list must not write it back (resume)
     this.list = [];
   }
 

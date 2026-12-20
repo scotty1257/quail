@@ -62,18 +62,17 @@ describe('/clear starts the checkpoints over (#215)', () => {
     expect(plan.changed.map((l) => l.split('\t').at(-1))).toEqual(['x.txt']);
   });
 
-  it('keeps the id with keepId, starts /undo over under a key of its own, and empties the checkpoints', async () => {
+  it('keeps the id with archiveAs, starts /undo over, and empties the checkpoints', async () => {
     const cwd = tempDir('clear-cp-keep');
     const s = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
     await turn(s, 'a.txt', 'first');
     const { id } = s;
-    const key = s.history.conversation;
-    expect(key).toBe(id);
+    expect(s.history.conversation).toBe(id);
 
-    s.clear({ keepId: true });
+    s.clear({ archiveAs: 'archived' });
     expect(s.id).toBe(id);
-    expect(s.history.conversation).not.toBe(id);
-    expect(s.history.conversation).not.toBe(key);
+    // The live conversation stays keyed by the id, so a reopened one (createSession with the id) agrees with it.
+    expect(s.history.conversation).toBe(id);
     expect(await s.history.checkpoints()).toEqual([]);
     expect(s.title).toBeNull();
   });
@@ -83,7 +82,7 @@ describe('/clear starts the checkpoints over (#215)', () => {
     const s = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
     await turn(s, 'a.txt', 'first');
     store.archiveSession(s.id, 'archived-conversation');
-    s.clear({ keepId: true });
+    s.clear({ archiveAs: 'archived-conversation' });
     await turn(s, 'b.txt', 'second');
 
     const resumed = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: s.id });
