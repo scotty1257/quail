@@ -3035,10 +3035,10 @@ button.row-title:disabled {
 }
 
 /*
- * The transcript is two-sided: the owner's bubble on the right in the muted fill, edged in a hairline of the border
- * colour and round at every corner (see --quail-bubble-* in astryx.css), and quail's words on the left with no bubble
- * (see .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the messages' type
- * (--quail-message-*), so question and answer match.
+ * The transcript is two-sided: the owner's bubble on the right in the muted fill, glassy and edged in a hairline of
+ * the border colour and round at every corner (see --quail-bubble-* in astryx.css), and quail's words on the left
+ * with no bubble (see .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the
+ * messages' type (--quail-message-*), so question and answer match.
  */
 .user-bubble {
   --font-family-body: var(--font-family-chat);
@@ -3051,6 +3051,9 @@ button.row-title:disabled {
   line-height: var(--quail-message-leading);
   border: 1px solid var(--color-border);
   background-color: var(--quail-bubble-user);
+  /* Glass, as the sidebar is: a sheen fading down the fill and a rim of light inside the top edge (astryx.css). */
+  background-image: linear-gradient(var(--quail-glass-sheen), transparent);
+  box-shadow: var(--quail-glass-rim-shadow);
   border-radius: var(--quail-bubble-radius);
   /* A step tighter than Astryx's balanced bubble (12px by 16px), so a short message reads as a label, not a card. */
   padding-block: var(--spacing-2);
@@ -5619,13 +5622,17 @@ button.row-title:disabled {
  * A ring round the whole composer on focus said where typing goes too loudly, every time the page opened, so the
  * rule also wins over Astryx's accent border, inset ring and keyboard outline on focus, taking the ring's box-shadow
  * away; only Tab into the box turns its edge the accent (below). The plus, the mic, Send and the chips inside the box
- * still ring themselves.
+ * still ring themselves. In the ring's place is the glass's rim of light inside the top edge, and over the fill its
+ * sheen fades down, as on the sidebar and the owner's bubbles (--quail-glass-* in astryx.css). The sheen fades out
+ * within the box's own padding (Astryx's 12px), above the field: the glass is already the least that keeps the muted
+ * words at 4.5:1, and even the dark sheen at 3% took the placeholder over the accent to 4.1:1.
  */
 .astryx-chat-composer > :has(.composer-text) {
   border-color: var(--quail-composer-border);
   outline: none;
   background-color: var(--quail-composer-fill);
-  box-shadow: none;
+  background-image: linear-gradient(var(--quail-glass-sheen), transparent var(--spacing-3));
+  box-shadow: var(--quail-glass-rim-shadow);
 }
 
 /*
@@ -5644,17 +5651,19 @@ button.row-title:disabled {
  * translucent (--quail-composer-glass), over a blur of the lines scrolling under it, and a soft shadow. ChatLayout
  * keeps the dock in the flow after the messages and sticks it to the bottom (position: sticky), so the transcript
  * scrolls under the composer while the reader is up in it, and at its end the last line rests above the composer: the
- * dock's own height is the room the messages leave for it. Home's box has nothing under it and stays opaque.
+ * dock's own height is the room the messages leave for it. Home's box has nothing under it and stays opaque. The
+ * rim of light stays inside the top edge, over the shadow.
  */
 .dock .astryx-chat-composer > :has(.composer-text) {
   background-color: var(--quail-composer-glass);
   backdrop-filter: blur(var(--quail-composer-blur));
-  box-shadow: var(--quail-composer-shadow);
+  box-shadow: var(--quail-glass-rim-shadow), var(--quail-composer-shadow);
 }
 
 /*
  * Joined to a docked card (the join's own guard, with the approval dock's rules), the box is the card's opaque
- * surface: glass under an opaque card read as two colours once the transcript scrolled under the pair.
+ * surface: glass under an opaque card read as two colours once the transcript scrolled under the pair. Its sheen and
+ * rim go too: across the seam they drew a band and a line between the two.
  */
 .dock:not(:has(> .composer > .queued, .attachment-drawer))
   > .approval-dock
@@ -5662,7 +5671,9 @@ button.row-title:disabled {
   .astryx-chat-composer
   > :has(.composer-text) {
   background-color: var(--quail-composer-fill);
+  background-image: none;
   backdrop-filter: none;
+  box-shadow: var(--quail-composer-shadow);
 }
 
 /*

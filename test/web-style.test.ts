@@ -1237,6 +1237,18 @@ describe('the browser stylesheet', () => {
       expect(lengthPx('var(--quail-bubble-radius)')).toBe(14);
     });
 
+    it("draws the owner's bubble as glass: a sheen fading down its fill and a rim of light inside its top edge", () => {
+      expect(declared('.user-bubble', 'background-image')).toBe(
+        'linear-gradient(var(--quail-glass-sheen), transparent)',
+      );
+      expect(declared('.user-bubble', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
+    });
+
+    it.each(THEMES)("keeps the text at 7:1 on the owner's bubble under the sheen at its strongest (%s)", (theme) => {
+      const lit = paint('var(--quail-glass-sheen)', theme, FJORD[theme].you);
+      expect(contrast(FJORD[theme].ink, lit)).toBeGreaterThanOrEqual(7);
+    });
+
     it("pads the owner's bubble 8px by 12px, a step inside Astryx's 12px by 16px", () => {
       expect(lengthPx(declared('.user-bubble', 'padding-block') ?? '')).toBe(8);
       expect(lengthPx(declared('.user-bubble', 'padding-inline') ?? '')).toBe(12);
@@ -1589,21 +1601,29 @@ describe('the surfaces and the one column', () => {
 
   describe('the depth: outlined, hairlines and no shadows', () => {
     it('casts no shadow under a card, the bubbles or a code block, and only its own soft one under the composer', () => {
-      // The composer's box says none at rest, on home too: Astryx rings the box on focus with a box-shadow of its own.
-      // A conversation's composer floats over the transcript, and that one box casts the composer's own soft shadow,
-      // a token, the author's one exception to the outlined depth.
+      // The composer's box draws only the glass's rim at rest, on home too, in place of the ring Astryx draws on focus
+      // with a box-shadow of its own. A conversation's composer floats over the transcript, and that one box (joined
+      // to a docked card or not) casts the composer's own soft shadow, a token, the author's one exception to the
+      // outlined depth.
       const box = '.astryx-chat-composer > :has(.composer-text)';
-      expect(declaredAtTop(box, 'box-shadow')).toBe('none');
+      expect(declaredAtTop(box, 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
       expect(declared(`.home ${box}`, 'box-shadow')).toBeUndefined();
-      expect(declaredAtTop(`.dock ${box}`, 'box-shadow')).toBe('var(--quail-composer-shadow)');
+      expect(declaredAtTop(`.dock ${box}`, 'box-shadow')).toBe(
+        'var(--quail-glass-rim-shadow), var(--quail-composer-shadow)',
+      );
       const casting = rulesOf(CSS)
-        .filter((r) => decls(r.body).some(([p, v]) => p === 'box-shadow' && v === 'var(--quail-composer-shadow)'))
+        .filter((r) => decls(r.body).some(([p, v]) => p === 'box-shadow' && v.includes('var(--quail-composer-shadow)')))
         .flatMap((r) => r.selectors);
-      expect(casting).toEqual([`.dock ${box}`]);
+      expect(casting).toEqual([
+        `.dock ${box}`,
+        `.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer ${box}`,
+      ]);
+      // The glass's rim is a line of light inside the top edge: no offset to the side, no blur, nothing cast outside.
+      expect(tokenValue('quail-glass-rim-shadow')).toBe('inset 0 1px 0 var(--quail-glass-rim)');
+      expect(declared('.user-bubble', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
       // At rest: a ring that marks a state (the bubble being edited) is not a shadow.
       for (const selector of [
         '.suggestion-chips .astryx-button',
-        '.user-bubble',
         '.assistant',
         '.code-block',
         '.command-output',
@@ -1760,6 +1780,20 @@ describe('the surfaces and the one column', () => {
       },
     );
 
+    it('is glass on home and docked alike: a sheen fading down its fill, and a rim of light inside its top edge', () => {
+      const all = '.astryx-chat-composer > :has(.composer-text)';
+      const sheen = /^linear-gradient\(var\(--quail-glass-sheen\), transparent (.+)\)$/.exec(
+        declaredAtTop(all, 'background-image') ?? '',
+      );
+      if (!sheen) throw new Error('the composer box has no sheen');
+      // The sheen is gone within the box's padding (Astryx's --_chat-composer-padding, 12px), so the words in the
+      // field never sit on it: the glass is already the least that keeps them at 4.5:1, and the dark sheen even at
+      // 3% took the placeholder over the accent to 4.1:1.
+      expect(lengthPx(sheen[1])).toBeLessThanOrEqual(12);
+      expect(declaredAtTop(all, 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
+      expect(declaredAtTop(box, 'box-shadow')).toMatch(/^var\(--quail-glass-rim-shadow\), /);
+    });
+
     it('is the opaque surface while a docked card joins it, so the two read as one block over what scrolls under', () => {
       // The join's own guard: with a queued message or an image between them, the box keeps its glass.
       const joined =
@@ -1768,9 +1802,12 @@ describe('the surfaces and the one column', () => {
         (r) =>
           r.at.length === 0 && r.selectors.includes(joined) && decls(r.body).some(([p]) => p === 'background-color'),
       );
+      // Its sheen and rim go too, so no band or line crosses the seam with the card.
       expect(Object.fromEntries(decls(rule?.body ?? ''))).toMatchObject({
         'background-color': 'var(--quail-composer-fill)',
+        'background-image': 'none',
         'backdrop-filter': 'none',
+        'box-shadow': 'var(--quail-composer-shadow)',
       });
       // After the glass, so it wins; and the colour of the card it meets.
       const glass = rulesOf(CSS).find((r) => r.at.length === 0 && r.selectors.includes(box));
