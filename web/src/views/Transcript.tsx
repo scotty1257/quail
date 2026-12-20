@@ -16,7 +16,7 @@ import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { TurnImage, TurnMap } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
-import { type AppIcon, EditPencil, Page, Search, Terminal } from '../icons';
+import { type AppIcon, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
@@ -859,7 +859,15 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
   );
 }
 
-const LINE_MARK: Record<LineTone, string> = { warn: '▲', info: '·', accent: '·' };
+/**
+ * Each tone's mark. The accent is news about the conversation itself (it was reopened from its last save), so it gets a
+ * clock turning back rather than the info dot, which read as a stray full stop before the words.
+ */
+const LINE_MARK: Record<LineTone, ReactNode> = {
+  warn: '▲',
+  info: '·',
+  accent: <ClockRotateRight className="system-line-icon" />,
+};
 
 /**
  * A line quail adds to the conversation (a notice, a compaction, a switch of model), drawn with its

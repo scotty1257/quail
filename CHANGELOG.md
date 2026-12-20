@@ -95,6 +95,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 - Home's bird says its words in a bubble padded like your own messages' bubbles, a little roomier above and below the line.
+- quail web and the desktop app: "This conversation was reopened from its last save" now starts with a clock-turning-back icon instead of a dot that read like a stray full stop.
 - quail web and the desktop app: your messages and the message box are glassy, like the sidebar. Light catches their top edge as a thin rim and fades down them in a soft sheen; the message box in a conversation still blurs what scrolls under it.
 - In the desktop app the sidebar no longer shows the Quail logo: its top row is empty under the window's buttons, with a round sidebar button at its end that hides the whole sidebar, as a Mac app's sidebar has. The same button after the window's buttons brings it back, and the app remembers the choice.
 - **Code mode in the terminal is much shorter.** A finished tool call is one row with its summary (`● Edit src/math.js · +3 -1`), a thought leaves no row, and there is no blank line between steps. A failed call, or one that left a failed check, keeps its detail. Press ctrl+o to see the diffs, files and thoughts as before.

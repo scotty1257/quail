@@ -3516,6 +3516,17 @@ button.row-title:disabled {
    opens); the label and detail give way first and end in an ellipsis, except a command's, which wraps over the lines
    it needs. What it reported sits right after the label, so a result reads beside its call; only the time is pushed to
    the far edge, where the times of a group line up. A phone puts the result under the call instead (below). */
+/* The accent's icon, at the words' size, centred on the first line rather than sat on its baseline. */
+.system-line-accent > .mark-slot {
+  align-self: flex-start;
+  block-size: calc(var(--text-supporting-leading) * var(--font-size-sm));
+}
+
+.system-line-icon {
+  inline-size: calc(var(--spacing-3) + var(--spacing-0-5));
+  block-size: calc(var(--spacing-3) + var(--spacing-0-5));
+}
+
 .tools {
   display: flex;
   flex-direction: column;

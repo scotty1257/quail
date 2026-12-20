@@ -857,8 +857,12 @@ describe('tool rows, plan steps and thinking', () => {
 
   it('draws an accent notice (a conversation reopened from its last save) in the accent tone, not as a warning', () => {
     const out = render([{ ...FIXTURES.notice, tone: 'accent' } as Block]);
-    expect(out).toContain(line('accent', '·', 'Remembered 2 things about you.'));
+    expect(out).toContain('<p class="mark-line system-line-accent"><span class="mark-slot" aria-hidden="true"><svg');
+    expect(out).toContain('iconoir-clock-rotate-right system-line-icon');
+    expect(out).toContain('<span class="mark-line-text">Remembered 2 things about you.</span>');
     expect(out).not.toContain('▲');
+    // The info dot read as a stray full stop before the words; the accent has an icon instead.
+    expect(out).not.toContain('>·<');
   });
 
   it('draws compaction as information and a switch of model as a warning, as the terminal does', () => {
