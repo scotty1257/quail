@@ -1,5 +1,5 @@
 /**
- * The sidebar's foot: who is signed in, with the way out, and the gear that holds Settings and Health. What each
+ * The sidebar's foot: who is signed in, with the way out, and the gear that holds Settings, Memory and Health. What each
  * client shows is decided here, away from the view, so a test can ask.
  */
 
@@ -55,14 +55,14 @@ export function accountFor(client: Client, name?: string): Account {
 }
 
 /** The pages the gear opens, in the menu's order; the same on both clients. */
-export const GEAR_MENU: { page: Extract<Route['page'], 'settings' | 'extensions' | 'health'>; label: string }[] = [
+export const GEAR_MENU: { page: Extract<Route['page'], 'settings' | 'memory' | 'health'>; label: string }[] = [
   { page: 'settings', label: 'Settings' },
-  { page: 'extensions', label: 'Extensions' },
+  { page: 'memory', label: 'Memory' },
   { page: 'health', label: 'Health' },
 ];
 
 /** The gear's name: an icon button says what its menu holds. */
-export const GEAR_LABEL = 'Settings, Extensions and Health';
+export const GEAR_LABEL = 'Settings, Memory and Health';
 
 /** Whether the current page is one of the gear's, so the gear is marked as the current page in their place. */
 export function gearHolds(page: Route['page']): boolean {

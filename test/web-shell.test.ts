@@ -105,12 +105,12 @@ describe('the app shell', () => {
   });
 
   describe('on a wide window, the icon rail', () => {
-    it('lists New, Conversations, Projects and Memory, each an icon named by its label, its tooltip', () => {
-      const html = render({ current: 'memory' });
+    it('lists New, Conversations, Projects and Extensions, each an icon named by its label, its tooltip', () => {
+      const html = render({ current: 'extensions' });
       const items = navItems(html);
-      expect(items.map((i) => i.href)).toEqual(['/', '/projects', '/memory']);
+      expect(items.map((i) => i.href)).toEqual(['/', '/projects', '/extensions']);
       for (const item of items) {
-        expect(item.tag).toMatch(/aria-label="(New|Projects|Memory)"/);
+        expect(item.tag).toMatch(/aria-label="(New|Projects|Extensions)"/);
         expect(item.inner).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
       }
       const button = conversationsButton(html) ?? '';
@@ -120,13 +120,13 @@ describe('the app shell', () => {
       const at = (label: string) => html.indexOf(`aria-label="${label}"`);
       expect(at('New')).toBeLessThan(at('Conversations'));
       expect(at('Conversations')).toBeLessThan(at('Projects'));
-      expect(at('Projects')).toBeLessThan(at('Memory'));
-      for (const label of ['New', 'Conversations', 'Projects', 'Memory']) {
+      expect(at('Projects')).toBeLessThan(at('Extensions'));
+      for (const label of ['New', 'Conversations', 'Projects', 'Extensions']) {
         expect(html, label).toMatch(new RegExp(`data-astryx-tooltip-description="">${label}<`));
       }
-      // Settings, Extensions and Health are the gear's, at the rail's foot.
+      // Settings, Memory and Health are the gear's, at the rail's foot.
       expect(links(html).map((l) => l.href)).not.toContain('/settings');
-      expect(links(html).map((l) => l.href)).not.toContain('/extensions');
+      expect(links(html).map((l) => l.href)).not.toContain('/memory');
       expect(links(html).map((l) => l.href)).not.toContain('/health');
     });
 
@@ -173,7 +173,7 @@ describe('the app shell', () => {
       expect(marked('sessions')).toBe('Conversations');
       expect(marked('conversation')).toBe('Conversations');
       expect(marked('projects')).toBe('Projects');
-      expect(marked('memory')).toBe('Memory');
+      expect(marked('extensions')).toBe('Extensions');
     });
 
     it('heads the rail with the logo alone, linking home and named Quail', () => {
@@ -196,8 +196,9 @@ describe('the app shell', () => {
       expect(out).not.toMatch(/astryx-side-nav-collapsed|aria-label="(Collapse|Expand)/i);
       expect(conversationsButton(out)).toBeUndefined();
       const items = navItems(out);
-      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/memory']);
-      for (const label of ['New', 'Conversations', 'Projects', 'Memory']) expect(out, label).toContain(`>${label}<`);
+      expect(items.map((i) => i.href).slice(0, 4)).toEqual(['/', '/sessions', '/projects', '/extensions']);
+      for (const label of ['New', 'Conversations', 'Projects', 'Extensions'])
+        expect(out, label).toContain(`>${label}<`);
     });
 
     it("lists Recent under the pages, the open conversation's row marked", () => {
@@ -255,8 +256,8 @@ describe('the app shell', () => {
     it('lists the four pages as links with their labels, the open one marked', () => {
       const html = drawer({ current: 'sessions' });
       const items = navItems(html);
-      expect(items.map((i) => i.href)).toEqual(['/', '/sessions', '/projects', '/memory']);
-      const labels = ['New', 'Conversations', 'Projects', 'Memory'];
+      expect(items.map((i) => i.href)).toEqual(['/', '/sessions', '/projects', '/extensions']);
+      const labels = ['New', 'Conversations', 'Projects', 'Extensions'];
       items.forEach((item, i) => {
         expect(item.inner, item.href).toMatch(/<svg\b[^>]*aria-hidden="true"/);
         expect(item.inner, item.href).toContain(`>${labels[i]}<`);
@@ -286,7 +287,7 @@ describe('the app shell', () => {
 
   describe('the page marked current', () => {
     it('is the page itself, and in the rail Conversations for an open conversation too', () => {
-      const pages: NavPage[] = ['home', 'sessions', 'projects', 'memory'];
+      const pages: NavPage[] = ['home', 'sessions', 'projects', 'extensions'];
       for (const isRail of [true, false]) {
         for (const page of pages) {
           expect(marksPage(page, page, isRail), `${page} ${isRail}`).toBe(true);
@@ -647,14 +648,14 @@ describe("the sidebar's foot", () => {
   const button = (html: string, mark: RegExp) =>
     [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => mark.test(b));
   const account = (html: string) => button(html, /^<button[^>]*class="[^"]*\bshell-account\b/);
-  const gear = (html: string) => button(html, /^<button[^>]*aria-label="Settings, Extensions and Health"/);
+  const gear = (html: string) => button(html, /^<button[^>]*aria-label="Settings, Memory and Health"/);
   /** The words of the tooltips Astryx renders for a foot, as their hidden descriptions. */
   const tips = (html: string) => [...html.matchAll(/data-astryx-tooltip-description="">([^<]*)</g)].map((m) => m[1]);
 
   it('sits at the bottom of the rail, after the pages', () => {
     const html = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: NOW }] });
     expect(foot(html)).toContain('shell-account');
-    expect(html.indexOf('shell-foot')).toBeGreaterThan(html.indexOf('href="/memory"'));
+    expect(html.indexOf('shell-foot')).toBeGreaterThan(html.indexOf('href="/extensions"'));
   });
 
   it('has an account row in the drawer: the initial in a circle and the name, opening a menu', () => {
@@ -680,13 +681,13 @@ describe("the sidebar's foot", () => {
     expect(cog).not.toContain('aria-current');
   });
 
-  it('marks the gear as the current page on Settings, Extensions and Health, and nothing else is marked', () => {
-    for (const current of ['settings', 'extensions', 'health'] as const) {
+  it('marks the gear as the current page on Settings, Memory and Health, and nothing else is marked', () => {
+    for (const current of ['settings', 'memory', 'health'] as const) {
       const html = render({ current });
       expect(gear(html), current).toContain('aria-current="page"');
       expect(html.match(/aria-current="page"/g), current).toHaveLength(1);
     }
-    expect(render({ current: 'memory' }).match(/aria-current="page"/g)).toHaveLength(1);
+    expect(render({ current: 'extensions' }).match(/aria-current="page"/g)).toHaveLength(1);
   });
 
   it('says This Mac in the desktop app, with no menu and no Sign out, and keeps the gear', () => {
@@ -711,7 +712,7 @@ describe("the sidebar's foot", () => {
     expect(row).not.toContain('shell-account-name');
     expect(gear(html)).toContain('aria-current="page"');
     // Each tooltip says what the icon's name says, so it adds no second description.
-    expect(tips(html)).toEqual(['Account: Owner', 'Settings, Extensions and Health']);
+    expect(tips(html)).toEqual(['Account: Owner', 'Settings, Memory and Health']);
     expect(row).not.toContain('aria-describedby');
   });
 

@@ -49,20 +49,20 @@ describe('the account row', () => {
 });
 
 describe('the gear', () => {
-  it('opens Settings, Extensions and Health, in that order, on both clients', () => {
+  it('opens Settings, Memory and Health, in that order, on both clients', () => {
     expect(GEAR_MENU).toEqual([
       { page: 'settings', label: 'Settings' },
-      { page: 'extensions', label: 'Extensions' },
+      { page: 'memory', label: 'Memory' },
       { page: 'health', label: 'Health' },
     ]);
-    expect(GEAR_LABEL).toBe('Settings, Extensions and Health');
+    expect(GEAR_LABEL).toBe('Settings, Memory and Health');
   });
 
-  it('stands for the current page when that is Settings, Extensions or Health, and for no other', () => {
+  it('stands for the current page when that is Settings, Memory or Health, and for no other', () => {
     expect(gearHolds('settings')).toBe(true);
-    expect(gearHolds('extensions')).toBe(true);
+    expect(gearHolds('memory')).toBe(true);
     expect(gearHolds('health')).toBe(true);
-    for (const page of ['home', 'sessions', 'projects', 'memory', 'conversation', 'notFound'] as const) {
+    for (const page of ['home', 'sessions', 'projects', 'extensions', 'conversation', 'notFound'] as const) {
       expect(gearHolds(page), page).toBe(false);
     }
   });
@@ -72,11 +72,11 @@ describe("the gear's menu rows", () => {
   it('link to their pages, and the one for the current page says so', () => {
     expect(gearItems('health')).toEqual([
       { page: 'settings', label: 'Settings', href: '/settings', current: false },
-      { page: 'extensions', label: 'Extensions', href: '/extensions', current: false },
+      { page: 'memory', label: 'Memory', href: '/memory', current: false },
       { page: 'health', label: 'Health', href: '/health', current: true },
     ]);
     expect(gearItems('settings').map((i) => i.current)).toEqual([true, false, false]);
-    expect(gearItems('extensions').map((i) => i.current)).toEqual([false, true, false]);
+    expect(gearItems('memory').map((i) => i.current)).toEqual([false, true, false]);
     expect(gearItems('home').map((i) => i.current)).toEqual([false, false, false]);
   });
 });

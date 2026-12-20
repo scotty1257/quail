@@ -852,7 +852,7 @@ button.shell-account:focus-visible {
   }
 }
 
-/* On Settings and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
+/* On Settings, Memory and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
 .shell-gear[aria-current="page"] {
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);

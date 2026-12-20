@@ -244,13 +244,13 @@ describe("the rail's foot menus", () => {
   }
 
   it("open beside the rail as Recent's panel does, clear of its edge", async () => {
-    expect((await openMenu('Settings, Extensions and Health'))?.className).toContain('shell-rail-menu');
+    expect((await openMenu('Settings, Memory and Health'))?.className).toContain('shell-rail-menu');
     expect((await openMenu('Account: Owner'))?.className).toContain('shell-rail-menu');
   });
 
   it('sit straight in the popover surface that app.css moves off the rail and edges', async () => {
     // app.css reaches the surface as `[popover] > .astryx-popover:has(> .shell-rail-menu)`.
-    for (const label of ['Settings, Extensions and Health', 'Account: Owner']) {
+    for (const label of ['Settings, Memory and Health', 'Account: Owner']) {
       const surface = (await openMenu(label))?.parentNode as FakeNode | undefined;
       expect(surface?.getAttribute('class'), label).toContain('astryx-popover');
       expect((surface?.parentNode as FakeNode | undefined)?.hasAttribute('popover'), label).toBe(true);
@@ -261,8 +261,8 @@ describe("the rail's foot menus", () => {
     win.matching.add(PHONE);
     const { button, press } = await page();
     await press(button('Open navigation'));
-    await press(button('Settings, Extensions and Health'));
-    const id = button('Settings, Extensions and Health')?.getAttribute('aria-controls');
+    await press(button('Settings, Memory and Health'));
+    const id = button('Settings, Memory and Health')?.getAttribute('aria-controls');
     const menu = win.document.body.querySelectorAll('[id]').find((e) => e.getAttribute('id') === id);
     expect(menu).toBeDefined();
     expect(menu?.className).not.toContain('shell-rail-menu');

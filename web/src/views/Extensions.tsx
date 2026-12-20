@@ -509,7 +509,7 @@ export function ExtensionsView({
 }
 
 /**
- * The Extensions page (gear ▸ Extensions): every skill, MCP server and Claude Code plugin quail can load, each with
+ * The Extensions page (a sidebar page): every skill, MCP server and Claude Code plugin quail can load, each with
  * an on/off switch in the desktop app; a browser sees them read-only. Outside a conversation there is no project, so
  * project skills are not listed here.
  */

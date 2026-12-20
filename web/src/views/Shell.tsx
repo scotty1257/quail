@@ -44,14 +44,14 @@ import { rowMenu } from './Sessions';
 
 /**
  * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an
- * element, so Astryx sizes and colours it as it does its own (and a selected row's icon follows the row). Settings
- * and Health are not here: the gear in the sidebar's foot opens them.
+ * element, so Astryx sizes and colours it as it does its own (and a selected row's icon follows the row). Settings,
+ * Memory and Health are not here: the gear in the sidebar's foot opens them.
  */
 const NAV: [NavPage, string, AppIcon][] = [
   ['home', 'New', ChatPlusIn],
   ['sessions', 'Conversations', MultiBubble],
   ['projects', 'Projects', Folder],
-  ['memory', 'Memory', Brain],
+  ['extensions', 'Extensions', Puzzle],
 ];
 
 /**
@@ -74,7 +74,7 @@ export const sidebarFor = (client: Client): SideNavCollapsibleConfig => (client 
 /** The icons of the gear's pages, in its menu. */
 const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = {
   settings: Settings,
-  extensions: Puzzle,
+  memory: Brain,
   health: Activity,
 };
 
@@ -598,7 +598,7 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
 }
 
 /**
- * The gear: an icon button that opens Settings and Health, which left the page list. Its rows are links, so the
+ * The gear: an icon button that opens Settings, Memory and Health, which left the page list. Its rows are links, so the
  * page's own link handling opens them without a reload, as it does a sidebar row. On either page the gear is marked
  * as the current page, to the eye and to a screen reader, since no row in the list is; so is that page's row in the
  * menu, once it is open. In the rail it has a tooltip, as every rail icon has.

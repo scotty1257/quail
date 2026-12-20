@@ -3,7 +3,7 @@ import type { Route } from './router';
 import { browserStorage } from './theme';
 
 /** The pages the sidebar lists, in the rail and in the phone's drawer. */
-export type NavPage = Extract<Route['page'], 'home' | 'sessions' | 'projects' | 'memory'>;
+export type NavPage = Extract<Route['page'], 'home' | 'sessions' | 'projects' | 'extensions'>;
 
 /**
  * Whether a page's icon or row is marked as the current page. The rail has no room for the open conversation's own
