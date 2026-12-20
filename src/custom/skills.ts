@@ -221,11 +221,12 @@ const byName = (a: Skill, b: Skill) => (a.name < b.name ? -1 : a.name > b.name ?
 
 /**
  * Every skill for `cwd`, the folders that didn't load and why, the project skills waiting for /trust, and the skills
- * turned off or shadowed (for the Extensions page). Never throws. The Extensions state is read once, so one scan never
+ * turned off or shadowed (for the Extensions page). With no `cwd` (the Extensions page outside a conversation) only
+ * the user's and plugins' skills are read. Never throws. The Extensions state is read once, so one scan never
  * mixes two versions of it. Project skills are parsed from the same text /trust's hash was checked against, so a file
  * changed between the check and the read can't slip in.
  */
-export function scanSkills(cwd: string): SkillScan {
+export function scanSkills(cwd: string | undefined): SkillScan {
   const state = readExtensionState();
   const into: Collected = { byName: new Map(), skipped: [], disabled: [], shadowed: [], off: new Set(state.disabled) };
   const waiting: string[] = [];
@@ -240,6 +241,13 @@ export function scanSkills(cwd: string): SkillScan {
     collect(r, readUserSkill, userSeen, into);
   }
 
+  if (cwd !== undefined) collectProject(cwd, into, waiting);
+  const skills = [...into.byName.values()].sort(byName);
+  return { skills, skipped: into.skipped, waiting, disabled: into.disabled.sort(byName), shadowed: into.shadowed };
+}
+
+/** The project's skills into `into` once it is trusted with them; until then their files go in `waiting`. */
+function collectProject(cwd: string, into: Collected, waiting: string[]): void {
   const files = trustFiles(cwd);
   const trusted = isProjectTrusted(cwd, files) ? new Map(files.map((f) => [f.path, f])) : undefined;
   const projectSeen = new Map<string, Seen>();
@@ -259,8 +267,6 @@ export function scanSkills(cwd: string): SkillScan {
     };
     collect({ root, label: dir, source: 'project', origin: 'project' }, read, projectSeen, into);
   }
-  const skills = [...into.byName.values()].sort(byName);
-  return { skills, skipped: into.skipped, waiting, disabled: into.disabled.sort(byName), shadowed: into.shadowed };
 }
 
 /** The skills for `cwd`, sorted by name: the user's, and the project's once it is trusted. */
