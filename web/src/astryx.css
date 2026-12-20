@@ -151,12 +151,12 @@
    */
   --quail-sidebar-fill: light-dark(#f2f7f7, #1a2626);
   /*
-   * The sidebar in the Quail app: laid over the window's HUD material, it shows as the sidebar fill at 78% over a blur
-   * of the desktop. The HUD material is itself a tinted layer (measured: 20 + 56% of what is behind in dark mode,
-   * 113 + 48% in light), so this colour and alpha are solved to make the sum come out at the fill's 78%. Light mode
-   * needs a little more than white could give, so it comes within 2% of it.
+   * The sidebar in the Quail app: laid over the window's HUD material, it shows as the sidebar fill at 90% over a blur
+   * of the desktop (the author found 78% too see-through). The HUD material is itself a tinted layer (measured:
+   * 20 + 56% of what is behind in dark mode, 113 + 48% in light), so this colour and alpha are solved to make the sum
+   * come out at the fill's 90%.
    */
-  --quail-sidebar-glass: light-dark(#ffffff8a, #1424249a);
+  --quail-sidebar-glass: light-dark(#f5fbfbca, #182525d1);
   --quail-chat-fill: var(--color-background-body);
   --quail-composer-fill: light-dark(#f4f8f8, #1a2626);
   --quail-composer-border: light-dark(#c3d3d3, #2b3c3c);

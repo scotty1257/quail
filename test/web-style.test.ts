@@ -1332,7 +1332,7 @@ describe('the surfaces and the one column', () => {
     light: { base: 113, through: 0.478 },
   };
 
-  it.each(THEMES)('frosts the sidebar in the Quail app as its fill at 78% over the desktop, in %s', (theme) => {
+  it.each(THEMES)('frosts the sidebar in the Quail app as its fill at 90% over the desktop, in %s', (theme) => {
     const glass = declared(':root[data-title-bar="hidden"] .astryx-app-shell-sidenav', 'background-color');
     expect(glass).toBe('var(--quail-sidebar-glass)');
     const grey = (v: number) => `#${Math.round(v).toString(16).padStart(2, '0').repeat(3)}`;
@@ -1341,7 +1341,7 @@ describe('the surfaces and the one column', () => {
       const material = grey(HUD[theme].base + HUD[theme].through * behind);
       const shown = channels(paint(glass as string, theme, material));
       const spec = channels(
-        paint('color-mix(in srgb, var(--quail-sidebar-fill) 78%, transparent)', theme, grey(behind)),
+        paint('color-mix(in srgb, var(--quail-sidebar-fill) 90%, transparent)', theme, grey(behind)),
       );
       for (const [i, value] of shown.entries()) {
         expect(Math.abs(value - spec[i]), `${theme} over ${grey(behind)}: ${shown} vs ${spec}`).toBeLessThanOrEqual(5);
