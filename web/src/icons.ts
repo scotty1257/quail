@@ -10,7 +10,6 @@ import {
   ClockRotateRight as ClockRotateRightGlyph,
   Code as CodeGlyph,
   Copy as CopyGlyph,
-  Cpu as CpuGlyph,
   Crop as CropGlyph,
   DesignPencil as DesignPencilGlyph,
   Download as DownloadGlyph,
@@ -46,6 +45,7 @@ import {
   Settings as SettingsGlyph,
   ShareAndroid as ShareAndroidGlyph,
   ShareIos as ShareIosGlyph,
+  Sparks as SparksGlyph,
   Terminal as TerminalGlyph,
   TextBox as TextBoxGlyph,
   Text as TextGlyph,
@@ -94,7 +94,6 @@ export const Check = iconoir(CheckGlyph, 'check');
 export const ClockRotateRight = iconoir(ClockRotateRightGlyph, 'clock-rotate-right');
 export const Code = iconoir(CodeGlyph, 'code');
 export const Copy = iconoir(CopyGlyph, 'copy');
-export const Cpu = iconoir(CpuGlyph, 'cpu');
 export const Crop = iconoir(CropGlyph, 'crop');
 export const DesignPencil = iconoir(DesignPencilGlyph, 'design-pencil');
 export const Download = iconoir(DownloadGlyph, 'download');
@@ -130,6 +129,7 @@ export const Search = iconoir(SearchGlyph, 'search');
 export const Settings = iconoir(SettingsGlyph, 'settings');
 export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
 export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
+export const Sparks = iconoir(SparksGlyph, 'sparks');
 export const Terminal = iconoir(TerminalGlyph, 'terminal');
 export const Text = iconoir(TextGlyph, 'text');
 export const TextBox = iconoir(TextBoxGlyph, 'text-box');

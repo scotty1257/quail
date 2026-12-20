@@ -11,11 +11,21 @@ const SIZE = 20;
  * broken image. A picture mark (Ornith's mascot) fills the 24 by 24 frame. A path with a dark shade is filled by style, since a fill attribute can't hold light-dark(). Both are
  * decoration: the row's facts already name the lab, so a screen reader skips them.
  */
-export function LabMark({ lab }: { lab: string }): ReactNode {
+export function LabMark({ lab, size }: { lab: string; size?: number }): ReactNode {
   const mark = labMark(lab);
   if (!mark) return <span className="lab-mark-none" aria-hidden="true" />;
+  // A size other than the row's (the status line's 16px icon) overrides the stylesheet's 20px as well as the attributes.
+  const box = size === undefined ? undefined : { inlineSize: size, blockSize: size };
   return (
-    <svg className="lab-mark" viewBox={mark.viewBox} width={SIZE} height={SIZE} aria-hidden="true" focusable="false">
+    <svg
+      className="lab-mark"
+      viewBox={mark.viewBox}
+      width={size ?? SIZE}
+      height={size ?? SIZE}
+      style={box}
+      aria-hidden="true"
+      focusable="false"
+    >
       {mark.image && <image href={mark.image} width="24" height="24" />}
       {mark.paths.map((p) => (
         <path

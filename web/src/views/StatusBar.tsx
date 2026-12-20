@@ -6,13 +6,17 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { type ReactNode, type RefObject, useId } from 'react';
 import { waitingReason } from '../approval';
 import { keepPressOffTheBox } from '../composer';
-import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Cpu, Page } from '../icons';
+import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Page, Sparks } from '../icons';
 import { modelName } from '../modelname';
-import { modelTip, rememberedModels } from '../modelpicker';
+import { labMark, modelTip, rememberedModels } from '../modelpicker';
 import type { Mode } from '../pickers';
-import { modeLabel, modelLabel } from '../statusline';
+import { modeLabel, modelLab, modelLabel } from '../statusline';
 import type { StatusLine, ThinkLevel } from '../store';
+import { LabMark } from './LabMark';
 import { ThinkMenu } from './ThinkMenu';
+
+/** The model button's mark, in px: the 16 of the line's other icons (an sm button's), not a menu row's 20. */
+const MODEL_MARK_SIZE = 16;
 
 /** Each mode's mark in the status line: Iconoir's pictures of a chat, code, a page and a question. */
 const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: Page, ask: ChatBubbleQuestion };
@@ -47,7 +51,12 @@ export function StatusBar({
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model, names the button. Its tooltip,
   // which describes it to a screen reader too, says the rest: the id it is routed on and what a press does.
-  const name = modelName(status.model, rememberedModels()?.models);
+  const models = rememberedModels()?.models;
+  const name = modelName(status.model, models);
+  // The button's icon is the model's lab's mark, as its row in the menu has, so the line says whose model runs at a
+  // glance; a lab with no mark gets sparks rather than the menu's empty ring, which reads as a missing picture here.
+  const lab = modelLab(status.model, models);
+  const modelIcon = labMark(lab) ? <LabMark lab={lab} size={MODEL_MARK_SIZE} /> : <Icon icon={Sparks} />;
   return (
     <div className="status">
       <ModeIcon icon={MODE_ICONS[status.mode]} label={modeLabel(status.mode)} />
@@ -57,7 +66,7 @@ export function StatusBar({
         variant="ghost"
         size="sm"
         label={modelLabel(name)}
-        icon={<Icon icon={Cpu} />}
+        icon={modelIcon}
         // /model waits for an idle conversation: say so here, not after the owner has filtered and chosen.
         isDisabled={status.busy}
         tooltip={modelTip(status.model, { busy: status.busy })}

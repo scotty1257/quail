@@ -98,7 +98,10 @@ describe('the status line', () => {
     const out = bar();
     const model = control(out, 'Model: Ornith 1.5 35B-A3B');
     expect(model).toMatch(/^<button type="button" [^>]*class="[^"]*\bstatus-icon\b/);
-    expect(model).toMatch(/<svg[^>]*class="[^"]*iconoir-cpu\b/);
+    // Its icon is the model's lab's mark, the one its row has in the menu, not a generic chip.
+    expect(model).toMatch(/<svg class="lab-mark"/);
+    expect(model).toContain('<image href=');
+    expect(model).not.toContain('iconoir-cpu');
     // An icon, not a chip: the name is not drawn as words.
     expect(out).not.toContain('>Ornith 1.5 35B-A3B<');
     // The tooltip describes the button to a screen reader, so it says what the name does not: the name is read once.
@@ -106,6 +109,14 @@ describe('the status line', () => {
     expect(tips(out).join(' ')).not.toContain('Model: Ornith');
     const described = /aria-describedby="([^"]*)"/.exec(model)?.[1];
     expect(out).toMatch(new RegExp(`<span id="${described}"[^>]*>ornith-1\\.5-35b-a3b · Change the model`));
+  });
+
+  it("draws the lab's mark from the model's id, and sparks for a model whose lab has no mark", () => {
+    const claude = control(bar({ model: 'openrouter/anthropic/claude-sonnet-4.5' }), 'Model: Claude Sonnet 4.5');
+    expect(claude).toMatch(/<svg class="lab-mark"[^>]*><path /);
+    const unknown = control(bar({ model: 'local/mystery' }), 'Model: Mystery');
+    expect(unknown).not.toContain('lab-mark');
+    expect(unknown).toMatch(/<svg[^>]*class="[^"]*iconoir-sparks\b/);
   });
 
   it('turns the model button off while a turn runs, and says why', () => {
