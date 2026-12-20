@@ -30,6 +30,7 @@ Classifications:
 | session-command:code | session-command | code | Mode picker in a new window; one window per folder and mode |
 | slash:/auto | slash | toggle auto mode (approve edits & commands) | Auto switch under the message box; Conversation ▸ Auto Mode |
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
+| slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 
 ## engine-only
 
@@ -197,7 +198,6 @@ Classifications:
 | slash:/heavy | slash | toggle the heavy model for hard problems |  |
 | slash:/help | slash | show commands and shortcuts |  |
 | slash:/jobs | slash | background commands: /jobs, /jobs kill <n>, /jobs <n> (output) |  |
-| slash:/mcp | slash | MCP servers and their tools |  |
 | slash:/memory | slash | what quail remembers (search · edit · forget · undo · history · profile · people) |  |
 | slash:/mockup | slash | show the mockups the model made (/mockup), or remove them all (/mockup clear) |  |
 | slash:/model | slash | switch model (no argument: pick from a list, hosted ones included); /model save makes it the default |  |
@@ -393,7 +393,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/heavy | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/help | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |
-| slash:/mcp | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/mcp | slash | Gear ▸ Extensions lists the MCP servers read-only (edited in the desktop app), and /mcp in the composer |
 | slash:/memory | slash | Memory page, and /memory in the composer |
 | slash:/mockup | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/model | slash | The model picker: the status line's model button, or /model for a plain list |

@@ -108,6 +108,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
   'session-command:ask': { destination: LAUNCHER_MODE, test: WINDOW_TEST },
   'flag:--continue': { destination: 'Continue on a recent folder in the launcher', test: WINDOW_TEST },
   'slash:/config': { destination: 'Quail ▸ Settings… (⌘,) shows config.toml and opens it', test: WINDOW_TEST },
+  'slash:/mcp': {
+    destination: 'Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers',
+    test: 'test/web-extensions-mounted.test.ts',
+  },
 };
 
 const T = {
@@ -146,6 +150,10 @@ const WEB: Record<string, WebMapping> = {
   'slash:/resume': native('Conversations page: open one to resume it', T.pages),
   'slash:/settings': native('Settings page (the command opens it)', T.pages),
   'slash:/memory': native('Memory page, and /memory in the composer', T.pages),
+  'slash:/mcp': native(
+    'Gear ▸ Extensions lists the MCP servers read-only (edited in the desktop app), and /mcp in the composer',
+    'test/web-extensions-view.test.ts',
+  ),
   'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
   'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),

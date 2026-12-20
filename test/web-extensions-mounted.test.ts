@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { ExtensionsList } from '../src/engine/protocol/results';
 import type { Request } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
-import { extensionsList, serverRow } from './fake-extensions';
+import { extensionsList, serverRow, skillRow } from './fake-extensions';
 
 /*
  * The Extensions page in a running page: React's client renderer on a fake document, with an engine that answers by
@@ -28,6 +28,7 @@ beforeEach(() => {
     'ResizeObserver',
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -102,6 +103,23 @@ async function flip(input: FakeNode) {
 /** Presses a button and lets what it starts settle. */
 async function press(button: FakeNode) {
   await act(async () => void button.dispatchEvent(new FakeEvent('click')));
+  await settle();
+}
+
+/** The page's section whose heading has the id `id` (extensions-skills, extensions-servers, extensions-plugins). */
+function section(node: FakeNode, id: string): FakeNode {
+  const found = node.querySelectorAll('section').find((s) => s.getAttribute('aria-labelledby') === id);
+  if (!found) throw new Error(`no section ${id}`);
+  return found;
+}
+const skills = (node: FakeNode) => section(node, 'extensions-skills');
+const servers = (node: FakeNode) => section(node, 'extensions-servers');
+
+/** Presses a form's Save, which submits its form (the fake document doesn't, so this sends the submit). */
+async function pressSave(node: FakeNode) {
+  const form = buttonNamed(node, 'Save').closest('form');
+  if (!form) throw new Error('Save is in no form');
+  await act(async () => void form.dispatchEvent(new FakeEvent('submit')));
   await settle();
 }
 
@@ -187,5 +205,266 @@ describe('a list that fails to load', () => {
     await press(buttonNamed(node, 'Retry'));
     expect(engine.methods()).toEqual(['extensions.list', 'extensions.list']);
     expect(node.textContent).toContain('pdf');
+  });
+});
+
+/** The field labelled `name`: an input or a textarea. */
+function fieldNamed(node: FakeNode, name: string): FakeNode {
+  const label = node.querySelectorAll('label').find((l) => l.textContent === name);
+  const id = label?.getAttribute('for');
+  const field = [...node.querySelectorAll('input'), ...node.querySelectorAll('textarea')].find(
+    (f) => f.getAttribute('id') === id,
+  );
+  if (!field) throw new Error(`no field named ${name}`);
+  return field;
+}
+
+/** Types `text` into the field labelled `name`, as the owner would. */
+async function type(node: FakeNode, name: string, text: string) {
+  const field = fieldNamed(node, name);
+  field.value = text;
+  await act(async () => void field.dispatchEvent(new FakeEvent('input')));
+}
+
+/** The params of every call to `method`. */
+const paramsOf = (calls: [string, Record<string, unknown>][], method: string) =>
+  calls.filter(([m]) => m === method).map(([, p]) => p);
+
+describe('the skill editor', () => {
+  it('creates a skill from Add a skill, then shuts and reloads', async () => {
+    const engine = fakeEngine({ 'extensions.skill.save': { saved: true, file: '~/x' } });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a skill'));
+    await type(node, 'Name', 'pdf-tools');
+    await type(node, 'Description', 'Read PDFs');
+    await type(node, 'Instructions', 'Use pdftotext.');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.skill.save')).toEqual([
+      { name: 'pdf-tools', description: 'Read PDFs', body: 'Use pdftotext.', create: true },
+    ]);
+    expect(engine.methods().at(-1)).toBe('extensions.list');
+    expect(node.querySelector('form')).toBeNull();
+    expect(node.textContent).toContain('Changes apply to your next conversation.');
+  });
+
+  it('edits a skill: loads its text, then saves it as an update', async () => {
+    const engine = fakeEngine({
+      'extensions.get': {
+        kind: 'skill',
+        name: 'pdf',
+        description: 'Read PDFs',
+        body: 'Old body',
+        file: '~/f',
+        editable: true,
+      },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(skills(node), 'Edit'));
+    expect(paramsOf(engine.calls, 'extensions.get')).toEqual([{ kind: 'skill', origin: 'user', name: 'pdf' }]);
+    // The name is the folder, so an edit doesn't offer it.
+    expect(node.querySelectorAll('label').map((l) => l.textContent)).not.toContain('Name');
+    expect((fieldNamed(node, 'Instructions') as unknown as { defaultValue: string }).defaultValue).toBe('Old body');
+    await type(node, 'Instructions', 'New body');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.skill.save')).toEqual([
+      { name: 'pdf', description: 'Read PDFs', body: 'New body', create: false },
+    ]);
+  });
+
+  it('moves a skill to the trash only after asking', async () => {
+    const engine = fakeEngine({
+      'extensions.get': { kind: 'skill', name: 'pdf', description: 'Read PDFs', body: '', file: '~/f', editable: true },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(skills(node), 'Edit'));
+    await press(buttonNamed(node, 'Delete'));
+    expect(node.textContent).toContain('Move this skill to the trash?');
+    expect(paramsOf(engine.calls, 'extensions.skill.delete')).toEqual([]);
+    await press(buttonNamed(node, 'Move to trash'));
+    expect(paramsOf(engine.calls, 'extensions.skill.delete')).toEqual([{ name: 'pdf' }]);
+    expect(node.querySelector('form')).toBeNull();
+  });
+
+  it("shows a skill quail can't change read-only, with its text", async () => {
+    const list = extensionsList({ skills: [skillRow({ origin: 'claude', editable: false })] });
+    const engine = fakeEngine({
+      'extensions.list': list,
+      'extensions.get': {
+        kind: 'skill',
+        name: 'pdf',
+        description: 'd',
+        body: 'The body',
+        file: '~/.claude/skills/pdf/SKILL.md',
+        editable: false,
+      },
+    });
+    const node = await mountPage(engine.request);
+    expect(() => buttonNamed(skills(node), 'Edit')).toThrow();
+    await press(buttonNamed(node, 'View'));
+    expect(paramsOf(engine.calls, 'extensions.get')).toEqual([{ kind: 'skill', origin: 'claude', name: 'pdf' }]);
+    expect(node.querySelector('pre')?.textContent).toBe('The body');
+    expect(node.querySelector('form')).toBeNull();
+  });
+
+  it('refuses a bad draft before asking the engine, and keeps what was typed', async () => {
+    const engine = fakeEngine();
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a skill'));
+    await type(node, 'Name', 'Bad Name');
+    await type(node, 'Description', 'x');
+    await pressSave(node);
+    expect(node.textContent).toContain('A skill name is 1 to 64 lowercase letters, digits and hyphens');
+    expect(paramsOf(engine.calls, 'extensions.skill.save')).toEqual([]);
+    expect(node.querySelector('form')).not.toBeNull();
+  });
+
+  it("shows the engine's refusal and stays open", async () => {
+    const engine = fakeEngine({
+      'extensions.skill.save': () => {
+        throw new Error('There is already a skill named pdf; pick another name.');
+      },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a skill'));
+    await type(node, 'Name', 'pdf');
+    await type(node, 'Description', 'Read PDFs');
+    await pressSave(node);
+    expect(node.textContent).toContain('There is already a skill named pdf; pick another name.');
+    expect(node.querySelector('form')).not.toBeNull();
+  });
+
+  it('saves once when Save is pressed twice', async () => {
+    const saves: unknown[] = [];
+    const engine = fakeEngine({
+      'extensions.skill.save': (p: unknown) => {
+        saves.push(p);
+        return new Promise(() => {});
+      },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a skill'));
+    await type(node, 'Name', 'pdf');
+    await type(node, 'Description', 'Read PDFs');
+    const form = buttonNamed(node, 'Save').closest('form') as FakeNode;
+    for (let i = 0; i < 2; i++) await act(async () => void form.dispatchEvent(new FakeEvent('submit')));
+    await settle();
+    expect(saves).toHaveLength(1);
+  });
+});
+
+describe('the MCP server form', () => {
+  it('adds a program server with exactly the params the engine takes, then offers Restart servers', async () => {
+    const engine = fakeEngine({ 'extensions.mcp.save': { saved: true, applies: 'restart' } });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a server'));
+    await type(node, 'Name', 'gh');
+    await type(node, 'Command', 'npx');
+    await type(node, 'Arguments', '-y\n@modelcontextprotocol/server-github');
+    await type(node, 'Environment', 'GITHUB_TOKEN=$GITHUB_TOKEN');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([
+      {
+        name: 'gh',
+        create: true,
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-github'],
+        env: { GITHUB_TOKEN: '$GITHUB_TOKEN' },
+        enabled: true,
+        trust: false,
+      },
+    ]);
+    expect(node.textContent).toContain('Saved to config.toml. Restart servers to start it with these settings.');
+    await press(buttonNamed(node, 'Restart servers'));
+    expect(engine.methods()).toContain('extensions.restart');
+    expect(node.textContent).not.toContain('Saved to config.toml.');
+  });
+
+  it('adds a URL server with its headers and trust, and none of the program fields', async () => {
+    const engine = fakeEngine();
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a server'));
+    await type(node, 'Name', 'web');
+    await type(node, 'Command', 'left over');
+    await press(buttonNamed(node, 'Reaches a URL'));
+    expect(() => fieldNamed(node, 'Command')).toThrow();
+    await type(node, 'URL', 'https://mcp.example.com/mcp');
+    await type(node, 'Headers', 'Authorization=Bearer $TOKEN');
+    await flip(fieldNamed(node, 'Run its tools without asking'));
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([
+      {
+        name: 'web',
+        create: true,
+        url: 'https://mcp.example.com/mcp',
+        headers: { Authorization: 'Bearer $TOKEN' },
+        enabled: true,
+        trust: true,
+      },
+    ]);
+  });
+
+  it('edits a config.toml server from its definition, and saves it back as an update', async () => {
+    const engine = fakeEngine({
+      'extensions.get': {
+        kind: 'server',
+        name: 'github',
+        server: { command: 'npx', args: ['-y', 'x'], env: { A: '$A' } },
+      },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    expect(paramsOf(engine.calls, 'extensions.get')).toEqual([{ kind: 'server', name: 'github' }]);
+    expect(fieldNamed(node, 'Command').value).toBe('npx');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([
+      {
+        name: 'github',
+        create: false,
+        command: 'npx',
+        args: ['-y', 'x'],
+        env: { A: '$A' },
+        enabled: true,
+        trust: false,
+      },
+    ]);
+  });
+
+  it('removes a server only after asking', async () => {
+    const engine = fakeEngine({ 'extensions.get': { kind: 'server', name: 'github', server: { command: 'npx' } } });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    await press(buttonNamed(node, 'Remove'));
+    expect(node.textContent).toContain('Remove this server from config.toml?');
+    expect(paramsOf(engine.calls, 'extensions.mcp.remove')).toEqual([]);
+    await press(buttonNamed(node, 'Remove'));
+    expect(paramsOf(engine.calls, 'extensions.mcp.remove')).toEqual([{ name: 'github' }]);
+  });
+
+  it('says what to fix before asking the engine', async () => {
+    const engine = fakeEngine();
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Add a server'));
+    await type(node, 'Name', 'gh');
+    await pressSave(node);
+    expect(node.textContent).toContain('Add the command that starts the server.');
+    await type(node, 'Command', 'npx');
+    await type(node, 'Startup timeout in seconds (optional)', '900');
+    await pressSave(node);
+    expect(node.textContent).toContain('The startup timeout is a number of seconds from 1 to 600.');
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([]);
+  });
+
+  it('warns about a token written out, and how to keep it out of config.toml', async () => {
+    const node = await mountPage(fakeEngine().request);
+    await press(buttonNamed(node, 'Add a server'));
+    await type(node, 'Environment', 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(node.textContent).toContain('GITHUB_TOKEN looks like a secret written out');
+    expect(node.textContent).toContain('write $GITHUB_TOKEN here instead');
+  });
+
+  it("warns that passing quail's whole environment passes every key and token", async () => {
+    const node = await mountPage(fakeEngine().request);
+    await press(buttonNamed(node, 'Add a server'));
+    expect(node.textContent).toContain("The server gets every key and token in quail's environment");
   });
 });

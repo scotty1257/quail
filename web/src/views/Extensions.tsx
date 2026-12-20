@@ -18,6 +18,7 @@ import {
   CHANGES_APPLY_TEXT,
   EDIT_IN_APP_TEXT,
   type EnableTarget,
+  emptyServerDraft,
   emptyText,
   filterExtensions,
   MCP_IN_APP_TEXT,
@@ -33,6 +34,7 @@ import {
   skillTarget,
 } from '../extensionspage';
 import { Search } from '../icons';
+import { type EditorActions, ServerEditor, ServerForm, SkillEditor, SkillForm, SkillViewer } from './ExtensionForms';
 import { NothingYet } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, RisingBanner, useLoad, usePending } from './page';
 
@@ -40,7 +42,7 @@ import { ErrorLine, LoadError, Loading, Page, type Request, RisingBanner, useLoa
  * What the Extensions page asks the engine to do. Each one rejects with the engine's sentence when it is refused, so
  * the page can show it; a change also tells the page to reload and to say that it applies to the next conversation.
  */
-export interface ExtensionActions {
+export interface ExtensionActions extends EditorActions {
   enable: (target: EnableTarget, enabled: boolean) => Promise<void>;
   /** Restart servers: the statuses the engine returns for every server it runs now. */
   restart: () => Promise<McpServerStatus[]>;
@@ -55,14 +57,47 @@ export function extensionActions(request: Request, changed: () => void): Extensi
       changed();
       return servers;
     },
+    getSkill: async ({ origin, name }) => {
+      const detail = await request('extensions.get', { kind: 'skill', origin, name });
+      if (detail.kind !== 'skill') throw new Error('The engine sent something other than a skill. Reload the page.');
+      return detail;
+    },
+    saveSkill: (params) => request('extensions.skill.save', params).then(changed),
+    deleteSkill: (name) => request('extensions.skill.delete', { name }).then(changed),
+    getServer: async (name) => {
+      const detail = await request('extensions.get', { kind: 'server', name });
+      if (detail.kind !== 'server') throw new Error('The engine sent something other than a server. Reload the page.');
+      return detail.server;
+    },
+    saveServer: (params) => request('extensions.mcp.save', params).then(changed),
+    removeServer: (name) => request('extensions.mcp.remove', { name }).then(changed),
   };
 }
+
+/** Which editor is open: a new skill or server, or the one for a row (by its key). One at a time. */
+export type Editing = { kind: 'skill' | 'server'; key: string } | undefined;
+
+/** A skill row's key: origin, name and file, since a shadowed skill shares its name with the one that won. */
+const skillKey = (s: ExtensionSkillRow) => `${s.origin}/${s.name}/${s.file}`;
 
 /** What the rows need from the page: whether they may change anything, and how to say a change failed. */
 interface RowContext {
   canEdit: boolean;
   actions: ExtensionActions;
   onError: (message: string) => void;
+  editing: Editing;
+  setEditing: (editing: Editing) => void;
+  /** A server was saved: the page offers Restart servers. */
+  onServerSaved: () => void;
+}
+
+/** Whether `kind`'s editor for `key` is the open one. */
+const isEditing = (ctx: RowContext, kind: 'skill' | 'server', key: string) =>
+  ctx.editing?.kind === kind && ctx.editing.key === key;
+
+/** A row's Edit or View button, which opens its editor under it (and shuts any other). */
+function OpenButton({ label, open, onOpen }: { label: string; open: boolean; onOpen: () => void }): ReactNode {
+  return <Button variant="ghost" label={label} aria-expanded={open} onClick={onOpen} />;
 }
 
 /**
@@ -110,24 +145,57 @@ function rowLine(...parts: (string | undefined | false)[]): string {
 
 /** One skill: its name, what it is for, any note (shadowed, skipped, waiting for /trust), and its switch. */
 function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }): ReactNode {
+  const key = skillKey(skill);
+  const open = isEditing(ctx, 'skill', key);
+  const close = () => ctx.setEditing(undefined);
   return (
-    <ListItem
-      label={<span className="row-title">{skill.name}</span>}
-      description={
-        <Text type="supporting">{rowLine(skill.description, skill.note !== undefined && noteText(skill.note))}</Text>
-      }
-      endContent={
-        ctx.canEdit && (
-          <span className="row-actions">
-            <EnableSwitch
-              label={`Use the ${skill.name} skill`}
-              on={skill.enabled}
-              target={skillTarget(skill)}
-              ctx={ctx}
-            />
-          </span>
-        )
-      }
+    <>
+      <ListItem
+        label={<span className="row-title">{skill.name}</span>}
+        description={
+          <Text type="supporting">{rowLine(skill.description, skill.note !== undefined && noteText(skill.note))}</Text>
+        }
+        endContent={
+          ctx.canEdit && (
+            <span className="row-actions">
+              <OpenButton
+                label={skill.editable ? 'Edit' : 'View'}
+                open={open}
+                onOpen={() => ctx.setEditing(open ? undefined : { kind: 'skill', key })}
+              />
+              <EnableSwitch
+                label={`Use the ${skill.name} skill`}
+                on={skill.enabled}
+                target={skillTarget(skill)}
+                ctx={ctx}
+              />
+            </span>
+          )
+        }
+      />
+      {open && (
+        <li className="fact-more">
+          {skill.editable ? (
+            <SkillEditor skill={skill} actions={ctx.actions} onClose={close} />
+          ) : (
+            <SkillViewer skill={skill} actions={ctx.actions} onClose={close} />
+          )}
+        </li>
+      )}
+    </>
+  );
+}
+
+/** A section's Add button, which opens the form for a new item at the top of the section. */
+function AddButton({ label, kind, ctx }: { label: string; kind: 'skill' | 'server'; ctx: RowContext }): ReactNode {
+  const open = isEditing(ctx, kind, 'new');
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      label={label}
+      aria-expanded={open}
+      onClick={() => ctx.setEditing(open ? undefined : { kind, key: 'new' })}
     />
   );
 }
@@ -146,16 +214,27 @@ function SkillsSection({
 }): ReactNode {
   return (
     <section className="page-section" aria-labelledby="extensions-skills">
-      <Heading level={2} id="extensions-skills">
-        Skills
-      </Heading>
+      <div className="profile-head">
+        <Heading level={2} id="extensions-skills">
+          Skills
+        </Heading>
+        {ctx.canEdit && <AddButton label="Add a skill" kind="skill" ctx={ctx} />}
+      </div>
+      {isEditing(ctx, 'skill', 'new') && (
+        <SkillForm
+          start={{ name: '', description: '', body: '' }}
+          create
+          actions={ctx.actions}
+          onClose={() => ctx.setEditing(undefined)}
+        />
+      )}
       {skills.length === 0 && <NothingYet text={searching ? NO_MATCH_TEXT : emptyText('skills', ctx.canEdit)} />}
       {skillGroups(skills, plugins).map((group) => (
         <div key={group.origin}>
           <Heading level={3}>{group.label}</Heading>
           <List hasDividers>
             {group.skills.map((s) => (
-              <SkillItem key={`${s.origin}/${s.name}/${s.file}`} skill={s} ctx={ctx} />
+              <SkillItem key={skillKey(s)} skill={s} ctx={ctx} />
             ))}
           </List>
         </div>
@@ -167,31 +246,56 @@ function SkillsSection({
 /** One MCP server: its name, what it runs or reaches, how it is running, any note, and its switch. */
 function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowContext }): ReactNode {
   const from = server.origin === 'config' ? undefined : `from ${server.origin.replace(/^plugin:/, 'plugin ')}`;
+  const open = isEditing(ctx, 'server', server.name);
   return (
-    <ListItem
-      label={
-        <span className="row-title">
-          {server.name} {server.trust && <Badge variant="warning" label="Runs tools without asking" />}
-        </span>
-      }
-      description={
-        <Text type="supporting">
-          {rowLine(server.summary, from, serverStatusLine(server), server.note !== undefined && noteText(server.note))}
-        </Text>
-      }
-      endContent={
-        ctx.canEdit && (
-          <span className="row-actions">
-            <EnableSwitch
-              label={`Use the ${server.name} server`}
-              on={server.enabled}
-              target={serverTarget(server)}
-              ctx={ctx}
-            />
+    <>
+      <ListItem
+        label={
+          <span className="row-title">
+            {server.name} {server.trust && <Badge variant="warning" label="Runs tools without asking" />}
           </span>
-        )
-      }
-    />
+        }
+        description={
+          <Text type="supporting">
+            {rowLine(
+              server.summary,
+              from,
+              serverStatusLine(server),
+              server.note !== undefined && noteText(server.note),
+            )}
+          </Text>
+        }
+        endContent={
+          ctx.canEdit && (
+            <span className="row-actions">
+              {server.editable && (
+                <OpenButton
+                  label="Edit"
+                  open={open}
+                  onOpen={() => ctx.setEditing(open ? undefined : { kind: 'server', key: server.name })}
+                />
+              )}
+              <EnableSwitch
+                label={`Use the ${server.name} server`}
+                on={server.enabled}
+                target={serverTarget(server)}
+                ctx={ctx}
+              />
+            </span>
+          )
+        }
+      />
+      {open && (
+        <li className="fact-more">
+          <ServerEditor
+            name={server.name}
+            actions={ctx.actions}
+            onSaved={ctx.onServerSaved}
+            onClose={() => ctx.setEditing(undefined)}
+          />
+        </li>
+      )}
+    </>
   );
 }
 
@@ -223,6 +327,7 @@ function ServersSection({
   ctx,
   searching,
   statuses,
+  saved,
   onRestart,
 }: {
   servers: ExtensionServerRow[];
@@ -230,26 +335,55 @@ function ServersSection({
   ctx: RowContext;
   searching: boolean;
   statuses?: McpServerStatus[];
+  /** A server was saved since the last restart, so the page offers one. */
+  saved: boolean;
   onRestart: () => Promise<void>;
 }): ReactNode {
   const [restarting, run] = usePending();
+  const restartButton = (
+    <Button
+      variant="ghost"
+      size="sm"
+      label={restarting ? 'Restarting…' : 'Restart servers'}
+      isDisabled={restarting}
+      onClick={() => void run(onRestart)}
+    />
+  );
+  const canRestart = mcpAvailable && ctx.canEdit;
   return (
     <section className="page-section" aria-labelledby="extensions-servers">
       <div className="profile-head">
         <Heading level={2} id="extensions-servers">
           MCP servers
         </Heading>
-        {mcpAvailable && ctx.canEdit && (
-          <Button
-            variant="ghost"
-            size="sm"
-            label={restarting ? 'Restarting…' : 'Restart servers'}
-            isDisabled={restarting}
-            onClick={() => void run(onRestart)}
-          />
+        {ctx.canEdit && (
+          <span className="row-actions">
+            <AddButton label="Add a server" kind="server" ctx={ctx} />
+            {canRestart && restartButton}
+          </span>
         )}
       </div>
       {!mcpAvailable && <Text type="supporting">{MCP_IN_APP_TEXT}</Text>}
+      {saved && (
+        <RisingBanner
+          status="info"
+          title={
+            canRestart
+              ? 'Saved to config.toml. Restart servers to start it with these settings.'
+              : 'Saved to config.toml.'
+          }
+          collapsible={false}
+        />
+      )}
+      {isEditing(ctx, 'server', 'new') && (
+        <ServerForm
+          start={emptyServerDraft()}
+          create
+          actions={ctx.actions}
+          onSaved={ctx.onServerSaved}
+          onClose={() => ctx.setEditing(undefined)}
+        />
+      )}
       {statuses && <RestartResult statuses={statuses} />}
       {servers.length === 0 && <NothingYet text={searching ? NO_MATCH_TEXT : emptyText('servers', ctx.canEdit)} />}
       <List hasDividers>
@@ -351,6 +485,7 @@ export function ExtensionsView({
   actions,
   changed = false,
   startStatuses,
+  startEditing,
 }: {
   list: ExtensionsList;
   actions: ExtensionActions;
@@ -358,16 +493,30 @@ export function ExtensionsView({
   changed?: boolean;
   /** The statuses of a restart already done; a static render can start with some. */
   startStatuses?: McpServerStatus[];
+  /** The editor open at first; a static render can start with one open to check its markup. */
+  startEditing?: Editing;
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string>();
   const [statuses, setStatuses] = useState(startStatuses);
-  const ctx: RowContext = { canEdit: list.canEdit, actions, onError: setError };
+  const [editing, setEditing] = useState<Editing>(startEditing);
+  const [serverSaved, setServerSaved] = useState(false);
+  const ctx: RowContext = {
+    canEdit: list.canEdit,
+    actions,
+    onError: setError,
+    editing,
+    setEditing,
+    onServerSaved: () => setServerSaved(true),
+  };
   const shown = filterExtensions(list, query);
   const searching = query.trim() !== '';
   const restart = () =>
     actions.restart().then(
-      (s) => setStatuses(s),
+      (s) => {
+        setStatuses(s);
+        setServerSaved(false);
+      },
       (e: Error) => setError(e.message),
     );
   return (
@@ -392,6 +541,7 @@ export function ExtensionsView({
         ctx={ctx}
         searching={searching}
         statuses={statuses}
+        saved={serverSaved}
         onRestart={restart}
       />
       <PluginsSection plugins={shown.plugins} skipped={list.skippedPlugins} ctx={ctx} searching={searching} />

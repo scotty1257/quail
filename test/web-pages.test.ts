@@ -163,7 +163,18 @@ describe('labels, loading and empty states', () => {
         onRemove: async () => {},
       }),
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
+      // The Extensions page, and its new-skill and new-server forms, opened.
       createElement(ExtensionsView, { list: extensionsList(), actions: { enable: never, restart: never } as never }),
+      createElement(ExtensionsView, {
+        list: extensionsList(),
+        actions: {} as never,
+        startEditing: { kind: 'skill', key: 'new' },
+      }),
+      createElement(ExtensionsView, {
+        list: extensionsList(),
+        actions: {} as never,
+        startEditing: { kind: 'server', key: 'new' },
+      }),
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
     const home = html(pages[0]);

@@ -108,3 +108,26 @@ describe('the page while it loads', () => {
     expect(out).toContain('>Extensions</h1>');
   });
 });
+
+describe('the editors, opened', () => {
+  const opened = (kind: 'skill' | 'server') =>
+    renderToStaticMarkup(
+      createElement(ExtensionsView, { list: extensionsList(), actions, startEditing: { kind, key: 'new' } }),
+    );
+  const labels = (out: string) =>
+    [...out.matchAll(/<label for="[^"]+"[^>]*>(?:<span[^>]*>)?([^<]+)</g)].map((m) => m[1]);
+
+  it('asks a new skill for its name, description and instructions', () => {
+    expect(labels(opened('skill'))).toEqual(expect.arrayContaining(['Name', 'Description', 'Instructions']));
+  });
+
+  it("asks a new server for a program's fields first, with the whole-environment warning", () => {
+    const out = opened('server');
+    expect(labels(out)).toEqual(
+      expect.arrayContaining(['Name', 'Command', 'Arguments', 'Environment', 'Run its tools without asking']),
+    );
+    expect(out).toContain('Runs a program');
+    expect(out).toContain('Reaches a URL');
+    expect(out).toContain('The server gets every key and token in quail&#x27;s environment');
+  });
+});

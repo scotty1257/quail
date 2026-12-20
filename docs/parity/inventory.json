@@ -2238,14 +2238,14 @@
     "id": "slash:/mcp",
     "kind": "slash",
     "label": "MCP servers and their tools",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers",
     "scenario": "",
-    "test": "",
+    "test": "test/web-extensions-mounted.test.ts",
     "web": {
       "status": "native",
-      "destination": "Type it in the composer; the hub runs it and shows its output",
-      "test": "test/web-contract.test.ts"
+      "destination": "Gear ▸ Extensions lists the MCP servers read-only (edited in the desktop app), and /mcp in the composer",
+      "test": "test/web-extensions-view.test.ts"
     }
   },
   {
