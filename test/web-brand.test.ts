@@ -171,9 +171,9 @@ describe('the conversation page', () => {
   });
 
   describe('the top row', () => {
-    /** The top row and what comes after it in the chat area. */
+    /** The top row (Back and Forward, then the title) and what comes after it in the chat area. */
     const corner =
-      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner"><div class="chat-heading">(?:(?!<\/div>).)*<\/div><\/div><div class="conversation">/;
+      /^<div class="conversation-only"><div class="chat-area"><div class="chat-corner">(?:(?!<\/div>).)*<div class="chat-heading">(?:(?!<\/div>).)*<\/div><\/div><div class="conversation">/;
 
     it('holds the title in a row of its own above the conversation, with no egg in the corner', () => {
       const out = page(emptyConversation({ mode: 'ask' }));

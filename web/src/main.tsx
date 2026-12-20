@@ -21,6 +21,7 @@ import {
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { morphPage } from './morph';
+import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { RECENT_LIMIT, recentItems } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
@@ -141,7 +142,7 @@ function App() {
   }, [state, route.page, openId, liveTitle]);
 
   const go = useCallback((next: Route) => {
-    history.pushState(null, '', routePath(next));
+    tabHistory().push(routePath(next));
     setRoute(next);
   }, []);
 
@@ -155,13 +156,16 @@ function App() {
 
   // A search updates the address in place as the owner types, so Back leaves the page rather than undoing letters.
   const search = useCallback((next: Route) => {
-    history.replaceState(null, '', routePath(next));
+    tabHistory().replace(routePath(next));
     setRoute(next);
   }, []);
 
   // Links inside the app change the page without a reload; the server serves index.html for every path anyway.
   useEffect(() => {
-    const onPop = () => setRoute(routeFor(location.pathname + location.search));
+    const onPop = () => {
+      tabHistory().popped();
+      setRoute(routeFor(location.pathname + location.search));
+    };
     const onClick = (e: MouseEvent) => {
       const link = (e.target as HTMLElement).closest?.('a');
       const href = link?.getAttribute('href');

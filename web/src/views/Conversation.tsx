@@ -54,6 +54,7 @@ import type { MessageAction } from './MessageActions';
 import { MockupCompare } from './MockupCompare';
 import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
+import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { useRevisions } from './Revise';
@@ -289,6 +290,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   const chat = (
     <div className="chat-area">
       <ChatCorner>
+        {!isMobile && <PageNav />}
         {!isMobile && (
           <div className="chat-heading">
             <h1 className="chat-title">

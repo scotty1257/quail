@@ -67,11 +67,23 @@ describe("the conversation's top bar", () => {
     // The slash is drawn only: a screen reader reads the heading as "quail Bench slower since Tuesday".
     const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
     expect(out).toMatch(
-      /^<div class="chat-heading"><h1 class="chat-title"><span class="chat-folder">quail<\/span> <span class="chat-slash" aria-hidden="true">\/<\/span> <span class="chat-name">Bench slower since Tuesday<\/span><\/h1><\/div>/,
+      /<div class="chat-heading"><h1 class="chat-title"><span class="chat-folder">quail<\/span> <span class="chat-slash" aria-hidden="true">\/<\/span> <span class="chat-name">Bench slower since Tuesday<\/span><\/h1><\/div>/,
     );
     expect(out).not.toContain('chat-facts');
     expect(out.indexOf('chat-heading')).toBeLessThan(out.indexOf('share-button'));
     expect(out).not.toContain('pixel-egg');
+  });
+
+  it('starts with Back and Forward, before the title, both off on the first page of a tab', () => {
+    const out = corner(page(asked({ title: 'Bench slower since Tuesday', mode: 'code', cwd: '/src/quail' })));
+    const back = out.indexOf('aria-label="Back"');
+    const forward = out.indexOf('aria-label="Forward"');
+    expect(back).toBeGreaterThanOrEqual(0);
+    expect(back).toBeLessThan(forward);
+    expect(forward).toBeLessThan(out.indexOf('chat-heading'));
+    const tag = (label: string) => /<button[^>]*>/.exec(out.slice(out.lastIndexOf('<button', out.indexOf(label))))?.[0];
+    expect(tag('aria-label="Back"')).toContain('aria-disabled="true"');
+    expect(tag('aria-label="Forward"')).toContain('aria-disabled="true"');
   });
 
   it('shows the title alone where there is no folder, and calls an untitled conversation what the sidebar does', () => {
