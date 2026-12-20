@@ -1,5 +1,6 @@
 import { approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
+import { pickedOption } from '../../src/interaction/question';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
@@ -60,6 +61,31 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
 }
 
 /**
+ * One of a question's buttons: an option, which picks it by its number (1 first, as the engine counts them),
+ * 'feedback' for "Something else", which opens the text box for the owner's own answer, or 'no' for "Skip".
+ */
+export interface QuestionButton {
+  label: string;
+  answer: { pick: number } | 'feedback' | 'no';
+}
+
+/**
+ * The buttons of a question from ask_user: one per option in the model's order (its recommendation first), then
+ * "Something else", then "Skip". As for an approval, an answer the frame does not offer is never shown: the engine
+ * would refuse it. Empty for an approval that is not a question.
+ */
+export function questionButtons(block: Approval): QuestionButton[] {
+  if (!block.question) return [];
+  const offers = (answer: string) => block.choices.includes(answer);
+  const options = offers('pick') ? block.question.options : [];
+  return [
+    ...options.map((label, i): QuestionButton => ({ label, answer: { pick: i + 1 } })),
+    ...(offers('feedback') ? [{ label: 'Something else', answer: 'feedback' } as const] : []),
+    ...(offers('no') ? [{ label: 'Skip', answer: 'no' } as const] : []),
+  ];
+}
+
+/**
  * What sits over the page and closes on Escape: a dialog (the model picker, the image viewer), a menu (Share,
  * Settings) or anything marked `data-keeps-escape` (the map's drawing, where Escape hands the keyboard back). The
  * card's own buttons are not here, so Escape on one still declines; its open More menu is, so Escape closes it.
@@ -111,13 +137,17 @@ function escapeIsTaken(target: unknown): boolean {
  * (escapeIsTaken). With the Edit or the note form `open` no key answers: the owner has chosen to change the command
  * or to decline with words, so Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined
  * when the key does nothing.
+ *
+ * No key answers a question: a key meant for an approval, or for something else on the page, must not pick an option
+ * or skip it, so only a press on one of the card's own buttons does. A question is told by what it carries, never by
+ * its choices.
  */
 export function approvalKey(
   e: { key: string; ctrlKey: boolean; metaKey: boolean; target?: unknown },
   block: Approval,
   open?: 'edit' | 'feedback',
 ): 'yes' | 'no' | undefined {
-  if (block.answer !== undefined || open !== undefined) return undefined;
+  if (block.answer !== undefined || open !== undefined || block.question) return undefined;
   if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
   if (isAllowKey(e) && block.choices.includes('yes')) return 'yes';
   return undefined;
@@ -291,28 +321,79 @@ export function keptWith(kept: ReadonlySet<string>, decisionId: string, keep: bo
   return next;
 }
 
-/** How an answered approval reads once its buttons are gone. */
-export function answeredText(answer: string): string {
-  const text: Record<string, string> = {
-    yes: 'Allowed',
-    always: 'Allowed for this session',
-    project: 'Allowed in this project',
-    no: 'Declined',
-    feedback: 'Declined with a note',
-    edit: 'Allowed after an edit',
-    expired: 'Timed out without an answer',
-  };
-  return text[answer] ?? 'Answered';
+/** What an answered approval's line is read from: how it was answered and, for a question, which option won. */
+type Answered = Pick<Approval, 'answer' | 'question' | 'picked'>;
+
+/** How each answer to an approval reads. */
+const APPROVAL_TEXT: Record<string, string> = {
+  yes: 'Allowed',
+  always: 'Allowed for this session',
+  project: 'Allowed in this project',
+  no: 'Declined',
+  feedback: 'Declined with a note',
+  edit: 'Allowed after an edit',
+  expired: 'Timed out without an answer',
+};
+
+/**
+ * How each answer to a question reads, a pick apart (it names its option). The same answer means something else
+ * here: 'feedback' is the owner's own answer, whose words the block does not carry, and 'no' a skip (or Stop while it
+ * waited), after which the model chooses for itself.
+ */
+const QUESTION_TEXT: Record<string, string> = {
+  feedback: 'Answered in your own words',
+  no: 'Skipped',
+  expired: APPROVAL_TEXT.expired,
+};
+
+/** The option a question's pick chose, or undefined for any other answer and for a pick that names no option. */
+function chosenOption(block: Answered): string | undefined {
+  return block.question && block.answer === 'pick' ? pickedOption(block.question, block.picked) : undefined;
+}
+
+/**
+ * How an answered approval or question reads once its buttons are gone. "Answered" for an answer the page does not
+ * know, and for a pick that names no option: the line never claims a choice the block does not show.
+ */
+export function answeredText(block: Answered): string {
+  const option = chosenOption(block);
+  if (option !== undefined) return `Chose: ${option}`;
+  const text = block.question ? QUESTION_TEXT : APPROVAL_TEXT;
+  return text[block.answer ?? ''] ?? 'Answered';
 }
 
 /**
  * The mark before an answered approval's outcome: ✓ when the call went ahead (as asked or edited), ✗ when it didn't
- * (declined, with or without a note, or timed out). None for an answer the page doesn't know.
+ * (declined, with or without a note, or timed out). For a question, ✓ when the owner answered it (an option or their
+ * own words) and ✗ when it timed out; a skip has none, since nothing was refused. None for an answer the page doesn't
+ * know.
  */
-export function answeredMark(answer: string): '✓' | '✗' | undefined {
+export function answeredMark(block: Answered): '✓' | '✗' | undefined {
+  const answer = block.answer ?? '';
+  if (block.question) {
+    if (chosenOption(block) !== undefined || answer === 'feedback') return '✓';
+    return answer === 'expired' ? '✗' : undefined;
+  }
   if (['yes', 'always', 'project', 'edit'].includes(answer)) return '✓';
   if (['no', 'feedback', 'expired'].includes(answer)) return '✗';
   return undefined;
+}
+
+/**
+ * Whether the newest waiting decision, the card nearest the composer, is a question from ask_user: the page then
+ * names a question where it would name an approval (waitingReason).
+ */
+export function questionWaits(blocks: readonly Block[]): boolean {
+  const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined);
+  return waiting?.kind === 'approval' && waiting.question !== undefined;
+}
+
+/**
+ * Why the auto and plan switches are off while a decision waits, naming what waits: switching either then would
+ * answer an approval by the back door, and must never answer a question.
+ */
+export function waitingReason(question: boolean): string {
+  return question ? 'Answer the waiting question first' : 'Answer the waiting approval first';
 }
 
 /**

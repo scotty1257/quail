@@ -278,19 +278,20 @@ function useDesktopWindow(
   const canStop = useSyncExternalStore(subscribe, () => view0().state.canStop);
   const waiting = useSyncExternalStore(subscribe, () => view0().pending);
   const approvalWaiting = waiting !== undefined;
+  const questionWaiting = useSyncExternalStore(subscribe, () => view0().state.questionWaiting === true);
   const held = useSyncExternalStore(subscribeAllowHeld, allowHeld);
   // On home the folder is the one its terminal opens in, so the app lets a terminal open there (never a recent folder).
   const homeCwd = useSyncExternalStore(subscribeHomeFolder, homeFolder);
   const reported = windowCwd(route.page, cwd, homeCwd);
   useEffect(() => {
     if (!bridge) return;
-    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held });
+    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting });
     if (reported !== undefined) noteReported(reported);
-  }, [sessionId, reported, canStop, approvalWaiting, held]);
+  }, [sessionId, reported, canStop, approvalWaiting, held, questionWaiting]);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
-  view.current = { sessionId, cwd, pending: waiting && { decisionId: waiting.decisionId, choices: waiting.choices } };
+  view.current = { sessionId, cwd, pending: waiting };
   const latest = useRef({ go, open, fail });
   latest.current = { go, open, fail };
   useEffect(

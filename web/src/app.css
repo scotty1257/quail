@@ -4535,6 +4535,36 @@ button.row-title:disabled {
 }
 
 /*
+ * A question's options, one under another as the terminal lists them, each as wide as the longest (the column is as
+ * wide as its widest button, and no wider than the card), so short options make a neat narrow stack and long ones
+ * fill the card. Something else and Skip follow in the row of answers, a step further off than the options are from
+ * each other, since they are not the model's.
+ */
+.question-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  margin-block-end: var(--spacing-3);
+}
+
+/*
+ * An option is the one button whose words must all show: they are the choice, up to 200 characters of it. Astryx
+ * keeps a button to one line and cuts it with an ellipsis; this one wraps over the lines it needs, from the leading
+ * edge, and is never shorter than a button. `anywhere` breaks a single long token (a path, a URL) rather than
+ * widening the card.
+ */
+.question-option {
+  justify-content: flex-start;
+  height: auto;
+  min-block-size: var(--size-element-md);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+/*
  * The key a button answers to, on the card that owns the window's keys: quiet, after the button's word. Under a
  * finger there is no key to press (a phone's keyboard has no ⌘ or Esc), and the hints widened Allow once and No so
  * the row took a third line on a phone: they show only where a keyboard may be.
@@ -4698,6 +4728,15 @@ button.row-title:disabled {
   padding-block-start: var(--spacing-3);
   padding-block-end: var(--spacing-4);
   background-color: inherit;
+}
+
+/*
+ * A question has no preview to scroll under its answers, and they can stand taller than the dock (six options on a
+ * phone, or with its keyboard up): held on the dock's edge they would cover the question itself. They scroll with
+ * the card instead, which the dock shows from its top (showNewest), the question first.
+ */
+.approval-dock > .question .approval-fold {
+  position: static;
 }
 
 /* In the dock the preview takes at most a quarter of the window, so on a laptop the whole card fits the dock's half. */

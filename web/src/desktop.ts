@@ -41,6 +41,18 @@ export interface WindowState {
   approvalWaiting: boolean;
   /** A card's Edit or note form is open, so Allow Once, which would run the command as asked, is off. */
   allowHeld?: boolean;
+  /**
+   * The waiting decision is a question from ask_user, not a call to allow: Allow Once is off, since nothing meant for
+   * an approval may answer a question, and Decline skips it.
+   */
+  questionWaiting?: boolean;
+}
+
+/** A waiting decision as the menu commands read it. A `question`, whatever it holds, makes it a question. */
+export interface PendingView {
+  decisionId: string;
+  choices: string[];
+  question?: unknown;
 }
 
 /** A document's text and when it last changed on disk, or the sentence that says why it couldn't be read. */
@@ -165,11 +177,14 @@ export function desktopBridge(): DesktopBridge | undefined {
   return (globalThis as { quailDesktop?: DesktopBridge }).quailDesktop;
 }
 
-/** What the open conversation looks like to a menu command: its approval, if one waits, and the answers it offers. */
+/**
+ * What the open conversation looks like to a menu command: its approval or question, if one waits, and the answers
+ * it offers.
+ */
 export interface CommandView {
   sessionId?: string;
   cwd?: string;
-  pending?: { decisionId: string; choices: string[] };
+  pending?: PendingView;
   /** As WindowState.allowHeld, read when the command arrives, since the menu may not have heard of it yet. */
   allowHeld?: boolean;
 }
@@ -184,14 +199,15 @@ export interface CommandAction {
 
 /**
  * The page's response to a menu command, or undefined when there is nothing to do (no open conversation, no waiting
- * approval, or an approval that doesn't offer "yes", so the menu can't grant what the buttons wouldn't).
+ * approval, or an approval that doesn't offer "yes", so the menu can't grant what the buttons wouldn't). Allow Once
+ * never answers a question, whatever its frame offers; Decline skips it, as the card's Skip does.
  */
 export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
   switch (c.kind) {
     case 'stop':
       return view.sessionId ? { request: ['turn.interrupt', { sessionId: view.sessionId }] } : undefined;
     case 'allowOnce':
-      return view.allowHeld ? undefined : answerAction(view, 'yes');
+      return view.allowHeld || view.pending?.question !== undefined ? undefined : answerAction(view, 'yes');
     case 'decline':
       return answerAction(view, 'no');
     case 'reveal':
@@ -263,13 +279,14 @@ export function offlineText(info: { failure?: string } | undefined): string {
 /** The part of a conversation the window's state is made from, so a streamed frame that changes none of it is no news. */
 interface ConversationLike {
   status: { cwd?: string; busy: boolean };
-  pending: { decisionId: string; choices: string[] }[];
+  pending: PendingView[];
 }
 
 /**
  * What a window shows, from the open conversation: the state for the app and the oldest waiting approval for the menu
  * commands. The approval is the store's own object, so it is the same reference until approvals change, and every other
- * field is a primitive: a page that selects these re-renders on a real change, not on every streamed frame.
+ * field is a primitive: a page that selects these re-renders on a real change, not on every streamed frame. The state
+ * says a question waits only when that oldest decision, the one the menu would answer, is one.
  */
 export function windowView(
   sessionId: string | undefined,
@@ -282,6 +299,7 @@ export function windowView(
       ...(conversation?.status.cwd ? { cwd: conversation.status.cwd } : {}),
       canStop: conversation?.status.busy === true,
       approvalWaiting: pending !== undefined,
+      ...(pending?.question !== undefined ? { questionWaiting: true } : {}),
     },
     pending,
   };

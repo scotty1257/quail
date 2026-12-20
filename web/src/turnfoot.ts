@@ -299,10 +299,14 @@ const DECLINES: ReadonlySet<string> = new Set(['no', 'feedback']);
  * The turns that ended on a decline with no answer after it. They get no stats line of their own: the approval card's
  * "Declined" closes the turn, and a stats line under it would read as a result. A turn with an answer, before the
  * decline or after it, keeps its stats in that answer's row.
+ *
+ * A question from ask_user is left out: it grants nothing, so it is never declined. Its skip is the answer 'no' and
+ * the owner's own words 'feedback', and after either the turn goes on.
  */
 export function declinedTurns(blocks: readonly Block[]): Set<string> {
   const out = new Set<string>();
   for (const b of blocks) {
+    if (b.kind === 'approval' && b.question) continue;
     if (b.kind === 'approval' && b.answer !== undefined && DECLINES.has(b.answer)) out.add(b.turnId);
     else if (b.kind === 'approval' || (b.kind === 'assistant' && b.text.trim() !== '')) out.delete(b.turnId);
   }

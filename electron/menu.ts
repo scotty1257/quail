@@ -88,7 +88,11 @@ function exportItems(focused: WindowState | undefined, send: (c: MenuCommand) =>
   ];
 }
 
-/** Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. */
+/**
+ * Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. While the
+ * waiting decision is a question, Allow Once is off, so neither the item nor its ⌘↩ can answer one, and Decline skips
+ * it.
+ */
 function conversationMenu(
   focused: WindowState | undefined,
   mac: boolean,
@@ -108,7 +112,7 @@ function conversationMenu(
       {
         label: 'Allow Once',
         accelerator: 'CmdOrCtrl+Return',
-        enabled: approval && focused?.allowHeld !== true,
+        enabled: approval && focused?.allowHeld !== true && focused?.questionWaiting !== true,
         click: () => send({ kind: 'allowOnce' }),
       },
       { label: 'Decline', enabled: approval, click: () => send({ kind: 'decline' }) },

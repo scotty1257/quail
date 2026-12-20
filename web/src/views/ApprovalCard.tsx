@@ -20,6 +20,8 @@ import {
   holdAllow,
   isAllowKey,
   keptWith,
+  type QuestionButton,
+  questionButtons,
   reasonSentence,
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
@@ -28,8 +30,15 @@ import { folderName } from './page';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
-/** An approval answer as decision.answer takes it. */
-export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
+/** An approval answer as decision.answer takes it; `pick` chooses a question's option by its number, 1 first. */
+export type Answer =
+  | 'yes'
+  | 'always'
+  | 'project'
+  | 'no'
+  | { feedback: string }
+  | { edit: Record<string, unknown> }
+  | { pick: number };
 
 /**
  * Sends an answer to the engine, and says whether it got there: false (or a rejection) when it didn't, and the
@@ -62,6 +71,11 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
  * focus). A card sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
  * how the decision was answered, never before. Answered in another tab or on the Mac, the buttons give way to the
  * answer at once.
+ *
+ * A question from ask_user (a block that carries one) is the same card with other answers: the question as its
+ * heading, a button for each option, "Something else" for the owner's own words and "Skip". Nothing meant for an
+ * approval may answer it, so the window's keys do nothing for it and its buttons name none; it sends, folds and
+ * settles exactly as an approval does.
  */
 export function ApprovalCard({
   block,
@@ -89,7 +103,7 @@ export function ApprovalCard({
    * same moment (a double click, Run then Don't run, a menu item then Ctrl+Enter) finds it and sends nothing.
    */
   const sentFor = useRef<string>(undefined);
-  const { decisionId } = block;
+  const { decisionId, question } = block;
   const waiting = block.answer === undefined;
   const mine = given?.decisionId === decisionId ? given : undefined;
 
@@ -157,8 +171,11 @@ export function ApprovalCard({
     };
   }, []);
 
-  /** An answer chosen on a button or in a menu: Edit and the note open their forms, which answer only when sent. */
-  function choose(answer: ButtonAnswer) {
+  /**
+   * An answer chosen on a button or in a menu: Edit and the note (a question's "Something else") open their forms,
+   * which answer only when sent.
+   */
+  function choose(answer: ButtonAnswer | { pick: number }) {
     if (sentFor.current === decisionId) return;
     if (answer === 'edit' || answer === 'feedback') {
       setOpen(answer);
@@ -177,7 +194,9 @@ export function ApprovalCard({
   // Only the engine's answer settles the card: until its frame says so, a slow or offline link may never deliver ours.
   // An answer given here also waits for its fold, so the line doesn't cut it short.
   const settled = !waiting && (mine === undefined || mine.folded);
-  const code = approvalCode(block);
+  // A question has nothing to preview: its options are its buttons.
+  const code = question ? undefined : approvalCode(block);
+  const form = formWords(open, question !== undefined);
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
   // the paint, so the line is never drawn in the dock for a frame first.
@@ -191,15 +210,17 @@ export function ApprovalCard({
   return (
     // A named section is a region, which a screen reader lists among the page's landmarks.
     <section
-      className={`approval risk-${block.risk}${rises ? ' rise-card' : ''}`}
+      className={`approval${question ? ' question' : ''} risk-${block.risk}${rises ? ' rise-card' : ''}`}
       data-answered={settled ? '' : undefined}
-      aria-label={`Approve ${block.tool}`}
+      aria-label={question ? 'Question from Quail' : `Approve ${block.tool}`}
     >
-      <p className="approval-question">{approvalQuestion(block, folder && folderName(folder))}</p>
+      <p className="approval-question">
+        {question ? question.text : approvalQuestion(block, folder && folderName(folder))}
+      </p>
       {code !== undefined && <pre className="approval-preview">{code}</pre>}
       {block.reason && <p className="approval-reason">{reasonSentence(block.reason)}</p>}
       {settled ? (
-        <AnsweredLine answer={block.answer ?? ''} />
+        <AnsweredLine block={block} />
       ) : (
         <div
           ref={watchFold}
@@ -222,23 +243,20 @@ export function ApprovalCard({
                 }}
               >
                 <TextArea
-                  label={open === 'edit' ? 'The command to run' : 'What Quail should do instead'}
+                  label={form.label}
                   isLabelHidden
                   value={text}
                   rows={open === 'edit' ? 2 : 1}
                   onChange={setText}
-                  placeholder={open === 'edit' ? '' : 'Tell Quail what to do instead'}
+                  placeholder={form.placeholder}
                 />
                 <div className="approval-choices">
                   <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
-                  <Button
-                    type="submit"
-                    variant={open === 'edit' ? 'primary' : 'destructive'}
-                    label={open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
-                    isDisabled={!text.trim()}
-                  />
+                  <Button type="submit" variant={form.variant} label={form.send} isDisabled={!text.trim()} />
                 </div>
               </form>
+            ) : question ? (
+              <QuestionActions buttons={questionButtons(block)} onChoose={choose} />
             ) : (
               <Actions actions={approvalActions(block)} ownsKeys={autoFocus} onChoose={choose} />
             )}
@@ -246,6 +264,77 @@ export function ApprovalCard({
         </div>
       )}
     </section>
+  );
+}
+
+/** What a card's form says: its field's name and placeholder, and its send button's words and look. */
+interface FormWords {
+  label: string;
+  placeholder: string;
+  send: string;
+  variant: 'primary' | 'destructive';
+}
+
+/**
+ * The words of the form a card has open: the command to edit, the note an approval is declined with, or the owner's
+ * own answer to a question. That last one is an answer, not a refusal, so its button is not the destructive one.
+ */
+function formWords(open: 'edit' | 'feedback' | undefined, question: boolean): FormWords {
+  if (open === 'edit')
+    return { label: 'The command to run', placeholder: '', send: 'Run the edited command', variant: 'primary' };
+  if (question)
+    return { label: 'Your answer', placeholder: 'Type your answer', send: 'Send answer', variant: 'primary' };
+  return {
+    label: 'What Quail should do instead',
+    placeholder: 'Tell Quail what to do instead',
+    send: 'Decline with this note',
+    variant: 'destructive',
+  };
+}
+
+/**
+ * A question's answers: its options one under another, in the model's order, the first filled since it is the
+ * model's recommendation; then a row with "Something else" and "Skip". An option is named by its whole text and
+ * wraps over the lines it needs (app.css), since the text is the choice. No button names a key: none answers a
+ * question (approvalKey).
+ */
+function QuestionActions({
+  buttons,
+  onChoose,
+}: {
+  buttons: QuestionButton[];
+  onChoose: (answer: QuestionButton['answer']) => void;
+}): ReactNode {
+  const options = buttons.filter((b) => typeof b.answer === 'object');
+  const others = buttons.filter((b) => typeof b.answer !== 'object');
+  return (
+    <>
+      {options.length > 0 && (
+        <div className="question-options">
+          {options.map((option, i) => (
+            <Button
+              key={option.label}
+              className="question-option"
+              variant={i === 0 ? 'primary' : 'secondary'}
+              label={option.label}
+              onClick={() => onChoose(option.answer)}
+            />
+          ))}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="approval-actions">
+          {others.map((other) => (
+            <Button
+              key={other.label}
+              variant={other.answer === 'no' ? 'ghost' : 'secondary'}
+              label={other.label}
+              onClick={() => onChoose(other.answer)}
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -427,13 +516,16 @@ function showNewest(stack: HTMLElement): void {
   if (card instanceof HTMLElement) stack.scrollTop = card.offsetTop;
 }
 
-/** How the approval was answered, after its mark (✓ or ✗), which a screen reader skips: the words say it. */
-function AnsweredLine({ answer }: { answer: string }): ReactNode {
-  const mark = answeredMark(answer);
+/**
+ * How the approval or the question was answered, after its mark (✓ or ✗), which a screen reader skips: the words
+ * say it.
+ */
+function AnsweredLine({ block }: { block: Approval }): ReactNode {
+  const mark = answeredMark(block);
   return (
     <p className="approval-answer">
       {mark && <span aria-hidden="true">{`${mark} `}</span>}
-      {answeredText(answer)}
+      {answeredText(block)}
     </p>
   );
 }

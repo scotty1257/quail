@@ -297,7 +297,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | answer:edit | answer | Approval card in the transcript |
 | answer:feedback | answer | Approval card in the transcript |
 | answer:no | answer | Approval card in the transcript |
-| answer:pick | answer | Approval card in the transcript |
+| answer:pick | answer | Question card where the approval card is drawn: one button per option |
 | answer:project | answer | Approval card in the transcript |
 | answer:yes | answer | Approval card in the transcript |
 | cli:config | cli | Settings page |

@@ -121,8 +121,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "Approval card in the transcript",
-      "test": "test/web-approval.test.ts"
+      "destination": "Question card where the approval card is drawn: one button per option",
+      "test": "test/web-question.test.ts"
     }
   },
   {

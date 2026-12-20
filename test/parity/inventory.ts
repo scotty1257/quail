@@ -158,6 +158,10 @@ const WEB: Record<string, WebMapping> = {
     'test/web-extensions-view.test.ts',
   ),
   'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
+  'answer:pick': native(
+    'Question card where the approval card is drawn: one button per option',
+    'test/web-question.test.ts',
+  ),
   'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),

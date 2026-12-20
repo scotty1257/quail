@@ -4,6 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { type ReactNode, type RefObject, useId } from 'react';
+import { waitingReason } from '../approval';
 import { keepPressOffTheBox } from '../composer';
 import { type AppIcon, ChatBubble, ChatBubbleQuestion, Code, Cpu, Page } from '../icons';
 import { modelName } from '../modelname';
@@ -24,6 +25,7 @@ const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: 
 export function StatusBar({
   status,
   approvalWaiting = false,
+  questionWaiting = false,
   onToggleAuto,
   onTogglePlan,
   modelButton,
@@ -32,6 +34,8 @@ export function StatusBar({
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
   approvalWaiting?: boolean;
+  /** What waits is a question (questionWaits), so the switches name a question as the reason they are off. */
+  questionWaiting?: boolean;
   /** Turns auto mode on or off; without it, auto shows only as a label. */
   onToggleAuto?: () => void;
   /** Turns plan mode on or off; the switch shows in code mode only, the one mode that has it. */
@@ -60,12 +64,24 @@ export function StatusBar({
       />
       {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
-        <StatusSwitch words={AUTO_SWITCH} on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
+        <StatusSwitch
+          words={AUTO_SWITCH}
+          on={status.auto}
+          waiting={approvalWaiting}
+          question={questionWaiting}
+          onToggle={onToggleAuto}
+        />
       ) : (
         status.auto && <Badge variant="neutral" label="auto" />
       )}
       {onTogglePlan && status.mode === 'code' ? (
-        <StatusSwitch words={PLAN_SWITCH} on={status.planMode} waiting={approvalWaiting} onToggle={onTogglePlan} />
+        <StatusSwitch
+          words={PLAN_SWITCH}
+          on={status.planMode}
+          waiting={approvalWaiting}
+          question={questionWaiting}
+          onToggle={onTogglePlan}
+        />
       ) : (
         status.planMode && <Badge variant="neutral" label="plan" />
       )}
@@ -119,7 +135,8 @@ const PLAN_SWITCH: SwitchWords = {
 /**
  * One of the status line's switches, as Covey's pixel switch with its label before it. The switch shows the engine's
  * state, so a press asks the engine and the switch moves when its answer comes back. While an approval waits it is
- * off and says why: switching auto or plan mode then would answer that card by the back door.
+ * off and says why: switching auto or plan mode then would answer that card by the back door. A waiting `question`
+ * turns it off the same way, and the reason names the question.
  *
  * It shows the short word at every width, the owner's choice: the full words were longer than the line needs, and on a
  * phone they put each switch on a row of its own. The full name stays for a screen reader: the input is named by a
@@ -129,11 +146,13 @@ function StatusSwitch({
   words,
   on,
   waiting,
+  question,
   onToggle,
 }: {
   words: SwitchWords;
   on: boolean;
   waiting: boolean;
+  question: boolean;
   onToggle: () => void;
 }): ReactNode {
   const nameId = useId();
@@ -146,7 +165,7 @@ function StatusSwitch({
       size="sm"
       value={on}
       isDisabled={waiting}
-      disabledMessage="Answer the waiting approval first"
+      disabledMessage={waitingReason(question)}
       onChange={onToggle}
     />
   );

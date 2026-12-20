@@ -7,7 +7,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { answerError } from '../approval';
+import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
@@ -398,6 +398,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   <StatusBar
                     status={state.status}
                     approvalWaiting={approvalWaiting}
+                    questionWaiting={approvalWaiting && questionWaits(blocks)}
                     // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
                     modelButton={modelButton}
                     onPickThink={(level) =>

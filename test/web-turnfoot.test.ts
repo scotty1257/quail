@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
 import type { RequestStat, TurnStats } from '../src/interaction/turnstats';
-import { placeRow, requestSegments, statsView, timeline } from '../web/src/turnfoot';
+import { declinedTurns, placeRow, requestSegments, statsView, timeline } from '../web/src/turnfoot';
 
 /*
  * What a finished turn's stats card shows, asked of the pure view: the pill in the answer's row, the bar (or the
@@ -213,5 +214,42 @@ describe('the waterfall of a turn of several requests', () => {
 
   it('gives one request its own segments, in the colours of the one-request bar', () => {
     expect(requestSegments(request({ loadMs: 3100 })).map((s) => s.kind)).toEqual(['load', 'wait', 'prefill', 'write']);
+  });
+});
+
+describe('the turns that ended on a decline', () => {
+  type Approval = Extract<Block, { kind: 'approval' }>;
+
+  const approval = (turnId: string, answer: string): Approval => ({
+    id: `${turnId}:1`,
+    kind: 'approval',
+    turnId,
+    decisionId: `d-${turnId}`,
+    tool: 'run_command',
+    label: 'npm test',
+    risk: 'exec',
+    choices: ['yes', 'feedback', 'no'],
+    answer,
+  });
+
+  /** A question from ask_user, whose skip is the answer 'no' and whose typed answer is 'feedback'. */
+  const question = (turnId: string, answer: string): Approval => ({
+    ...approval(turnId, answer),
+    tool: 'ask_user',
+    label: 'Which backend?',
+    risk: 'safe',
+    question: { text: 'Which backend?', options: ['SQLite', 'Postgres'] },
+    choices: ['pick', 'feedback', 'no'],
+  });
+
+  it('never count a question: a skip or the owner’s own words declines nothing, and the turn keeps its stats', () => {
+    expect(declinedTurns([question('t1', 'no')]).size).toBe(0);
+    expect(declinedTurns([question('t2', 'feedback')]).size).toBe(0);
+    expect(declinedTurns([question('t3', 'pick'), question('t4', 'expired')]).size).toBe(0);
+  });
+
+  it('still count an approval declined with a plain no or with a note', () => {
+    const blocks = [approval('t1', 'no'), question('t2', 'no'), approval('t3', 'feedback'), approval('t4', 'yes')];
+    expect([...declinedTurns(blocks)]).toEqual(['t1', 't3']);
   });
 });
