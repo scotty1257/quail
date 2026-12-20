@@ -209,6 +209,10 @@
   --quail-hatch-wobble: 700ms;
   --quail-hatch-cap: 480ms;
   --quail-hatch-chick: 260ms;
+  /* One sweep of the home greeting's shimmer, then a rest before the next (the last 30% of the cycle). */
+  --quail-greeting-shimmer: 4.5s;
+  /* The greeting's gradient is this much wider than its words, so the band is off the text at both ends. */
+  --quail-greeting-shimmer-span: 250%;
   /*
    * Popups (menus, the model menu, tooltips) enter over --quail-enter and leave over --quail-exit, both on
    * --quail-ease, and move only opacity and transform, which the compositor plays without layout or paint.

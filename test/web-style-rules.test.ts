@@ -196,6 +196,18 @@ const CURRENT_COLOUR_FROM: Record<string, string> = {
 };
 
 /**
+ * The colours a rule's text is painted in when it clips its background to the text (`background-clip: text` over
+ * transparent ink, the home greeting's shimmer): each stop of its gradient, read on the ground under the element.
+ * Undefined when the rule paints its text with `color` as usual.
+ */
+function clippedInks(rule: Rule): string[] | undefined {
+  if (last(rule, 'background-clip', '-webkit-background-clip') !== 'text') return undefined;
+  const image = last(rule, 'background-image', 'background') ?? '';
+  const stops = /^linear-gradient\(/.test(image) ? args(image) : [];
+  return stops.filter((stop, i) => !(i === 0 && /^(to |-?[\d.]+(deg|turn|rad)$)/.test(stop)));
+}
+
+/**
  * Where text in `css` reads under the line: each rule that sets `color`, painted on its ground in both themes, at
  * 4.5:1 (3:1 for a disabled colour). A colour the reader can't paint is reported too, so a new kind of value fails
  * rather than passes unread.
@@ -223,20 +235,24 @@ function unreadableText(css: string): string[] {
         colour = colour.replace(/currentColor/gi, inherited);
       }
       const least = /disabled/.test(colour) ? MARK : TEXT;
-      for (const ground of groundsOf(rule, rules, selector)) {
+      const clipped = clippedInks(rule);
+      // Clipped to the text, the rule's own background is its ink, so the ground starts under the element.
+      for (const ground of groundsOf(rule, rules, selector, !clipped)) {
         if ('problem' in ground) {
           out.push(ground.problem);
           continue;
         }
         const named = ground.stack.join(' under ');
-        for (const vars of variants([colour, ...ground.stack], ownVars(rule), all)) {
-          for (const theme of THEMES) {
-            try {
-              const under = paintGround(ground.stack, theme, vars);
-              const ratio = contrast(paint(colour, theme, under, vars), under);
-              if (ratio < least) out.push(`${theme}: ${selector} ${colour} on ${named} is ${ratio.toFixed(2)}:1`);
-            } catch (e) {
-              out.push(`${selector}: ${(e as Error).message}`);
+        for (const ink of clipped ?? [colour]) {
+          for (const vars of variants([ink, ...ground.stack], ownVars(rule), all)) {
+            for (const theme of THEMES) {
+              try {
+                const under = paintGround(ground.stack, theme, vars);
+                const ratio = contrast(paint(ink, theme, under, vars), under);
+                if (ratio < least) out.push(`${theme}: ${selector} ${ink} on ${named} is ${ratio.toFixed(2)}:1`);
+              } catch (e) {
+                out.push(`${selector}: ${(e as Error).message}`);
+              }
             }
           }
         }
@@ -375,6 +391,22 @@ describe('contrast', () => {
     expect(unreadableText(`.a { background-image: ${tint} }\n.a .b { color: var(--color-accent) }`).length).toBe(
       PAGE_GROUNDS.length * 2,
     );
+  });
+
+  it("reads text clipped from its own gradient as each of the gradient's colours, on the ground under it", () => {
+    const clip = (stops: string) =>
+      `.a { background-image: linear-gradient(100deg, ${stops}); background-clip: text; color: transparent }`;
+    expect(unreadableText(clip('var(--color-text-primary), var(--color-accent)'))).toEqual([]);
+    // One faint stop is enough to fail, in both themes.
+    expect(
+      unreadableText(clip('var(--color-text-primary), var(--color-background-surface)')).some((l) =>
+        l.includes('var(--color-background-surface) on'),
+      ),
+    ).toBe(true);
+    // Without the clip, the same gradient is a ground no one can read.
+    expect(
+      unreadableText('.a { background-image: linear-gradient(red, blue) }\n.a .b { color: var(--color-text-primary) }'),
+    ).toHaveLength(1);
   });
 
   it('reads every colour quail sets on text on what is under it, in both themes', () => {

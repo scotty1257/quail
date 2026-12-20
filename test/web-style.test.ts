@@ -1068,11 +1068,13 @@ describe('the browser stylesheet', () => {
       for (const css of [FONTS, ASTRYX, CSS]) expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
       const styles = (family: string) =>
         [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
-      // The interface and the messages are the system's SF Pro, so only the serif and the code face ship.
-      expect([...new Set(faces.map((f) => f.family))].sort()).toEqual(['JetBrains Mono', 'Literata']);
+      // The interface and the messages are the system's SF Pro, so only the serif, the greeting's face and the code
+      // face ship.
+      expect([...new Set(faces.map((f) => f.family))].sort()).toEqual(['Fredoka', 'JetBrains Mono', 'Literata']);
       // The serif is never set in italic (a greeting and titles), so only its roman file ships.
       expect(styles('Literata')).toEqual(['normal']);
       expect(styles('JetBrains Mono')).toEqual(['normal']);
+      expect(styles('Fredoka')).toEqual(['normal']);
     });
 
     it('keeps each font file in web/fonts as a real woff2, with its licence beside it', () => {
@@ -1082,7 +1084,7 @@ describe('the browser stylesheet', () => {
         expect(bytes.length, file).toBeGreaterThan(8000);
       }
       expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
-      for (const family of ['literata', 'jetbrains-mono']) {
+      for (const family of ['literata', 'fredoka', 'jetbrains-mono']) {
         const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
         expect(existsSync(licence), licence).toBe(true);
         expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -1097,6 +1099,25 @@ describe('the browser stylesheet', () => {
       expect(resolveVars('var(--font-family-interface)')).toBe(SYSTEM_SANS);
       expect(raw('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
       expect(raw('font-family-display')).toMatch(/^"Literata", .*Georgia, serif$/);
+    });
+
+    it('sets the home greeting in Fredoka with a shimmer that sweeps across it, still under reduced motion', () => {
+      const top = (p: string) => declaredAtTop('.home-greeting', p);
+      expect(top('font-family')).toMatch(/^"Fredoka", /);
+      expect(top('background-clip')).toBe('text');
+      expect(top('color')).toBe('transparent');
+      expect(top('animation')).toMatch(/^quail-greeting-shimmer /);
+      expect(CSS).toMatch(/@keyframes quail-greeting-shimmer\s*\{/);
+      // Reduced motion: no sweep, and the words get their colour back rather than staying transparent.
+      const reduced = rulesOf(CSS).find(
+        (r) => r.at.includes('@media (prefers-reduced-motion: reduce)') && r.selectors.includes('.home-greeting'),
+      );
+      expect(Object.fromEntries(decls(reduced?.body ?? ''))).toMatchObject({
+        animation: 'none',
+        color: 'var(--color-text-primary)',
+      });
+      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-fredoka.txt'), 'utf8');
+      expect(licence).toMatch(/^Copyright 2016 The Fredoka Project Authors/);
     });
 
     it("declares the serif over the whole of its weight axis, and carries the Literata project's own licence", () => {
@@ -1128,10 +1149,10 @@ describe('the browser stylesheet', () => {
       expect(readdirSync(join(ROOT, 'web', 'fonts')).filter((f) => gone.test(f))).toEqual([]);
     });
 
-    it("preloads the greeting's serif from its stable path, as a font the stylesheet can reuse", () => {
+    it("preloads the greeting's face from its stable path, as a font the stylesheet can reuse", () => {
       const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
       // The greeting is the first thing on the home page; the interface and the messages need no file.
-      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual(['/fonts/literata-latin-wght-normal.woff2']);
+      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual(['/fonts/fredoka-latin-wght-normal.woff2']);
       for (const link of links) {
         expect(link).toContain('as="font"');
         expect(link).toContain('type="font/woff2"');

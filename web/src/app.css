@@ -2404,21 +2404,54 @@ button.row-title:disabled {
 }
 
 /*
- * The greeting: large type in the primary colour, under the bird. It is set in the interface face, as a start
- * screen's prompt is, rather than the titles' serif, at the display weight and tracked tight; medium read as shouting
- * at this width. It starts where the composer's words do (--quail-home-inset), so the two read as one column.
+ * The greeting: large type under the bird, in Fredoka, a rounded face that makes the start screen feel playful
+ * rather than formal. A bright band sweeps slowly across the words (quail-greeting-shimmer): the text is painted
+ * with a gradient through background-clip, primary colour, then the accent, then primary again, sliding along a
+ * background wider than the text, so the band enters from one side and leaves by the other. With reduced motion the band holds still and the words stay in the primary
+ * colour. It starts where the composer's words do (--quail-home-inset), so the two read as one column.
  */
 .home-greeting {
   margin: 0;
   padding-inline-start: var(--quail-home-inset);
-  font-family: var(--font-family-interface);
-  letter-spacing: var(--quail-tracking-display);
+  font-family: "Fredoka", var(--font-family-interface);
   font-size: var(--quail-greeting-size);
   line-height: var(--quail-display-leading);
-  font-weight: var(--quail-weight-display);
+  font-weight: 500;
   overflow-wrap: anywhere;
   /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
   text-wrap: balance;
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-primary),
+    var(--color-text-primary),
+    var(--color-accent),
+    var(--color-text-primary),
+    var(--color-text-primary)
+  );
+  background-size: var(--quail-greeting-shimmer-span) 100%;
+  background-position: 100% 0;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: quail-greeting-shimmer var(--quail-greeting-shimmer) ease-in-out infinite;
+}
+
+@keyframes quail-greeting-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  70%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-greeting {
+    animation: none;
+    background-image: none;
+    color: var(--color-text-primary);
+  }
 }
 
 /*
