@@ -68,3 +68,9 @@ export const voiceDir = () => process.env.QUAIL_VOICE_DIR || join(dataDir(), 'vo
 
 /** The repositories `quail web` clones to work on: QUAIL_PROJECTS_DIR, else projects in the data directory. */
 export const projectsDir = () => process.env.QUAIL_PROJECTS_DIR || join(dataDir(), 'projects');
+
+/** The on/off switches for plugins, skills and plugin MCP servers (src/extensions/state.ts). */
+export const extensionsStatePath = () => join(configDir(), 'extensions.json');
+
+/** Where Claude Code installs its plugins; quail reads `installed_plugins.json` here (src/extensions/plugins.ts). */
+export const claudePluginsDir = () => join(homedir(), '.claude', 'plugins');
