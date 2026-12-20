@@ -32,6 +32,7 @@ import {
   powerMonitor,
   powerSaveBlocker,
   protocol,
+  safeStorage,
   screen,
   session,
   shell,
@@ -44,7 +45,7 @@ import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
 import { TileSource } from '../src/web/tiles';
-import type { DesktopCommand, EngineInfo, TerminalOpened, WindowState } from '../web/src/desktop';
+import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import {
   conversationHidden,
@@ -67,6 +68,7 @@ import { type EngineChild, type EngineStopped, EngineSupervisor } from './engine
 import { glassPanel, loadGlass } from './glass';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
 import { IPC } from './ipc';
+import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
@@ -146,6 +148,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 
 const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
+const keysFile = () => join(app.getPath('userData'), 'keys.json');
 const engineLogFile = () => join(app.getPath('logs'), 'engine.log');
 
 /**
@@ -161,6 +164,13 @@ const inbox = new CommandInbox<DesktopCommand>((id, command) =>
 
 /** The login shell's environment, read once at launch before the engine first starts. */
 let engineEnv: Record<string, string> = {};
+
+/**
+ * The keys stored in the Keychain from Settings (electron/keys.ts). The engine starts with them over the shell's
+ * environment; one set or removed while it runs reaches it as an `env` message. The built-in terminals keep the
+ * shell's environment alone.
+ */
+const storedKeys = new StoredKeys({ file: keysFile, safe: () => safeStorage });
 
 /** ui.notify and ui.notifyAfter as the engine's latest `ready` said; no attention arrives before the first one. */
 let notifySettings: Extract<EngineToMain, { type: 'ready' }>['notify'] = DEFAULT_NOTIFY;
@@ -195,7 +205,7 @@ const attention = new Attention({
 });
 
 const engine = new EngineSupervisor<MessagePortMain>({
-  fork: () => forkEngine(engineEnv),
+  fork: () => forkEngine(engineEnvWith(engineEnv, storedKeys.values())),
   onMessage: engineSaid,
   onLog: appendEngineLog,
   onStopped: engineStopped,
@@ -368,6 +378,7 @@ async function launch(): Promise<void> {
     );
   }
   engineEnv = shellEnv.env;
+  storedKeys.load();
   engine.start();
 }
 
@@ -717,6 +728,15 @@ function listenToPages(): void {
     GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
+  answer(IPC.keys, () => storedKeys.statuses(engineEnv));
+  answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
+  answer(IPC.removeKey, (_event, name) => changeKey(storedKeys.remove(name, engineEnv)));
+}
+
+/** Hands a stored or removed key to the running engine, and tells the page only whether it worked. */
+function changeKey(change: KeyChange): KeySaved {
+  if (change.ok) engine.setEnv(change.vars);
+  return keySaved(change);
 }
 
 function listen(channel: string, fn: (event: IpcMainEvent, ...args: unknown[]) => void): void {

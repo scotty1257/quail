@@ -88,6 +88,15 @@ auto-approve, the sandbox and permissions. It shows where config.toml is, with *
 version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
 devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
 
+**Keys.** Settings ▸ Keys lists the key variables quail reads (each default provider's, such as `OPENROUTER_API_KEY`,
+and the web search keys: `TINYFISH_API_KEY`, `OLLAMA_API_KEY`, `BRAVE_API_KEY`, `FIRECRAWL_API_KEY`) and says where
+each comes from: Stored in Keychain, From your shell, or Not set. **Set** stores a key encrypted with macOS's
+Keychain, in `~/Library/Application Support/Quail/keys.json` (readable only by you), and gives it to the running engine
+at once, with no restart; a key stored here wins over one your shell exports. **Remove** takes it out, and the engine
+goes back to your shell's value, if it has one. The page never reads a key back. A key the Keychain can't decrypt
+(keys.json copied from another Mac) shows as Unreadable and is skipped until you set it again; a keys.json that can't
+be read at all is never overwritten, so Set and Remove refuse until you delete it.
+
 **Voice.** The app's pages may use the microphone, for speech only: the page can record when you press the mic
 button or turn on Talk, and the microphone is open only while it records. The first time, macOS asks whether Quail may
 use the microphone. If you say no, recording fails until you turn Quail on under System Settings ▸ Privacy & Security

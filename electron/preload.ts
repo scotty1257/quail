@@ -5,6 +5,8 @@ import {
   type DocumentRead,
   type DocumentSaved,
   HIDDEN_TITLE_BAR_ARG,
+  type KeySaved,
+  type KeyStatus,
   LIQUID_GLASS_ARG,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
@@ -51,6 +53,9 @@ const bridge: DesktopBridge = {
   titleBarHidden: process.argv.includes(HIDDEN_TITLE_BAR_ARG),
   liquidGlass: process.argv.includes(LIQUID_GLASS_ARG),
   glass: (width) => ipcRenderer.send(IPC.glass, width),
+  keys: () => ipcRenderer.invoke(IPC.keys) as Promise<KeyStatus[]>,
+  setKey: (name, value) => ipcRenderer.invoke(IPC.setKey, name, value) as Promise<KeySaved>,
+  removeKey: (name) => ipcRenderer.invoke(IPC.removeKey, name) as Promise<KeySaved>,
 };
 
 contextBridge.exposeInMainWorld('quailDesktop', bridge);

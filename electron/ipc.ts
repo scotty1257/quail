@@ -23,4 +23,7 @@ export const IPC = {
   terminalClose: 'quail:terminal-close',
   terminalPort: 'quail:terminal-port',
   glass: 'quail:glass',
+  keys: 'quail:keys',
+  setKey: 'quail:set-key',
+  removeKey: 'quail:remove-key',
 } as const;

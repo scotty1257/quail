@@ -14,7 +14,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
-import type { DesktopBridge, EngineInfo } from '../desktop';
+import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
 import {
@@ -911,9 +911,201 @@ export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpe
   );
 }
 
+/** The bridge calls the Keys section needs. The app has them; a page without them has no Keys section. */
+export type KeysBridge = Required<Pick<DesktopBridge, 'keys' | 'setKey' | 'removeKey'>>;
+
+/** The bridge's key calls, when it has all three. */
+export function keysBridge(desktop: Partial<DesktopBridge> | undefined): KeysBridge | undefined {
+  const { keys, setKey, removeKey } = desktop ?? {};
+  return keys && setKey && removeKey ? { keys, setKey, removeKey } : undefined;
+}
+
+/** How each key's source reads in its row. */
+export const KEY_SOURCE_TEXT: Record<KeySource, string> = {
+  keychain: 'Stored in Keychain',
+  shell: 'From your shell',
+  none: 'Not set',
+  unreadable: "Unreadable: the Keychain can't decrypt it. Set it again.",
+};
+
+/** A key's row can be removed when the Keychain holds an entry for it, readable or not. */
+const keyRemovable = (source: KeySource) => source === 'keychain' || source === 'unreadable';
+
+/** What a Set or Remove says under its row: the outcome in a sentence, and whether it failed. */
+export interface KeyResult {
+  text: string;
+  failed: boolean;
+}
+
+/**
+ * Runs a Set or Remove and says how it went. A refusal is the main process's sentence; a call that throws (the main
+ * process refused the page) says so too, so nothing fails without a word.
+ */
+export async function keyResult(
+  action: 'set' | 'remove',
+  name: string,
+  call: () => Promise<KeySaved>,
+): Promise<KeyResult> {
+  let saved: KeySaved;
+  try {
+    saved = await call();
+  } catch (e) {
+    saved = { ok: false, error: `Quail couldn't change ${name}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!saved.ok) return { text: saved.error, failed: true };
+  const text =
+    action === 'set'
+      ? `${name} is stored in your Keychain. Quail uses it from now on.`
+      : `${name} is removed from your Keychain. If your shell exports it, Quail uses that value now.`;
+  return { text, failed: false };
+}
+
+/**
+ * One key: its name, where its value comes from, Set and (when the Keychain holds it) Remove. Set opens a password
+ * field under the row; what was typed goes to the Keychain and is cleared, and nothing is ever read back. `start`
+ * opens the row in a state, for a static render.
+ */
+export function KeyRow({
+  status,
+  bridge,
+  onChanged,
+  start = {},
+}: {
+  status: KeyStatus;
+  bridge: Pick<KeysBridge, 'setKey' | 'removeKey'>;
+  onChanged: () => void;
+  start?: { editing?: boolean; result?: KeyResult };
+}): ReactNode {
+  const [editing, setEditing] = useState(start.editing ?? false);
+  const [value, setValue] = useState('');
+  const [result, setResult] = useState<KeyResult | undefined>(start.result);
+  const [saving, runSave] = usePending();
+  const [removing, runRemove] = usePending();
+  const finish = (r: KeyResult | undefined) => {
+    if (!r) return;
+    setResult(r);
+    if (r.failed) return;
+    setValue('');
+    setEditing(false);
+    onChanged();
+  };
+  const save = () =>
+    void runSave(() => keyResult('set', status.name, () => bridge.setKey(status.name, value))).then(finish);
+  const remove = () =>
+    void runRemove(() => keyResult('remove', status.name, () => bridge.removeKey(status.name))).then(finish);
+  return (
+    <>
+      <ListItem
+        label={<span className="row-title">{status.name}</span>}
+        description={<Text type="supporting">{KEY_SOURCE_TEXT[status.source]}</Text>}
+        endContent={
+          !editing && (
+            <span className="row-actions">
+              <Button
+                variant="ghost"
+                label="Set"
+                onClick={() => {
+                  setResult(undefined);
+                  setEditing(true);
+                }}
+              />
+              {keyRemovable(status.source) && (
+                <Button
+                  variant="destructive"
+                  label={removing ? 'Removing…' : 'Remove'}
+                  isDisabled={removing}
+                  onClick={remove}
+                />
+              )}
+            </span>
+          )
+        }
+      />
+      {(editing || result) && (
+        <li className="fact-more">
+          {editing && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (value.trim() && !saving) save();
+              }}
+            >
+              <TextInput
+                type="password"
+                label={`New value for ${status.name}`}
+                value={value}
+                onChange={setValue}
+                autoComplete="off"
+                hasSpellCheck={false}
+                hasAutoFocus
+              />
+              <div className="row-actions">
+                <Button
+                  variant="ghost"
+                  label="Cancel"
+                  onClick={() => {
+                    setValue('');
+                    setEditing(false);
+                  }}
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  label={saving ? 'Saving…' : 'Save'}
+                  isDisabled={!value.trim() || saving}
+                />
+              </div>
+            </form>
+          )}
+          {result && (
+            <Text type="supporting" role="status">
+              {result.text}
+            </Text>
+          )}
+        </li>
+      )}
+    </>
+  );
+}
+
+/**
+ * The app's Keys section: every key variable quail reads, where its value comes from, and Set and Remove. A key set
+ * here is stored in the Keychain and reaches the engine at once; one stored here wins over the shell's.
+ */
+export function KeysSection({ bridge }: { bridge: KeysBridge }): ReactNode {
+  const keys = useLoad(() => bridge.keys(), []);
+  return (
+    <>
+      <Text type="supporting">
+        Keys set here are stored in your Keychain and reach Quail at once, without a restart. A key stored here wins
+        over one your shell exports.
+      </Text>
+      <LoadError what="keys" error={keys.error} onRetry={keys.reload} />
+      {!keys.data && !keys.error && <Loading text="Loading keys…" />}
+      {keys.data && (
+        <List hasDividers>
+          {keys.data.map((k) => (
+            <KeyRow key={k.name} status={k} bridge={bridge} onChanged={keys.reload} />
+          ))}
+        </List>
+      )}
+    </>
+  );
+}
+
+/** The Keys section as a page section, searchable by what it is for and by the key names it lists. */
+export function keysPageSection(bridge: KeysBridge): PageSection {
+  return {
+    title: 'Keys',
+    items: [],
+    keywords: 'api key keys token secret keychain password openrouter nvidia nous brave firecrawl tinyfish ollama',
+    body: () => <KeysSection bridge={bridge} />,
+  };
+}
+
 /**
  * The settings page: Appearance, the config fields, then the passkeys and signed-in devices with revoke (the app
- * shows its engine instead), with a search box and a list of the sections. `startQuery` is what the search box
+ * shows its Keys and its engine instead), with a search box and a list of the sections. `startQuery` is what the search box
  * starts with.
  */
 export function SettingsPage({
@@ -923,7 +1115,7 @@ export function SettingsPage({
   voice = false,
 }: {
   request: Request;
-  desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo'>;
+  desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo' | 'keys' | 'setKey' | 'removeKey'>;
   startQuery?: string;
   /** The engine offers voice: the Voice section, with Read answers aloud, shows. */
   voice?: boolean;
@@ -970,6 +1162,7 @@ export function SettingsPage({
       </div>
     ),
   };
+  const keys = keysBridge(desktop);
   const engineSection: PageSection | undefined = desktop && {
     title: 'Engine',
     items: [],
@@ -991,7 +1184,9 @@ export function SettingsPage({
         startQuery={startQuery}
         models={{ loaded: models, onOpenChange: setPickingModel }}
         before={voice ? [appearance, voiceSection] : [appearance]}
-        after={engineSection ? [engineSection] : deviceSections(devices, setError)}
+        after={
+          engineSection ? [...(keys ? [keysPageSection(keys)] : []), engineSection] : deviceSections(devices, setError)
+        }
         notice={
           <>
             <LoadError what="settings" error={fields.error} onRetry={fields.reload} />

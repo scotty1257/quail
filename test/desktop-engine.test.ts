@@ -417,6 +417,14 @@ describe("the engine's messages from the main process", () => {
       expect(asMainToEngine(bad)).toBeUndefined();
     }
   });
+
+  it('sets the keys an env message carries in its environment, and deletes a null', () => {
+    const p = fakeParent();
+    const env: Record<string, string | undefined> = { BRAVE_API_KEY: 'old', PATH: '/bin' };
+    engine = startEngine({ config: testConfig(), parent: p.parent, roots: [root], closeDb: () => {}, env });
+    p.send({ type: 'env', vars: { BRAVE_API_KEY: null, NVIDIA_API_KEY: 'nv' } });
+    expect(env).toEqual({ NVIDIA_API_KEY: 'nv', PATH: '/bin' });
+  });
 });
 
 /** Stands in for Electron's MessagePortMain: an emitter with postMessage, start and close. */

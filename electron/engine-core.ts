@@ -30,6 +30,8 @@ export interface EngineOptions {
   startMcp?: (config: Config) => McpHost;
   /** Writes to engine.log. Default the engine's stderr, which the main process appends there. */
   log?: (text: string) => void;
+  /** The environment an `env` message changes. Default process.env, where quail reads its keys; the tests pass one. */
+  env?: Record<string, string | undefined>;
 }
 
 export interface Engine {
@@ -77,6 +79,9 @@ export function startEngine(o: EngineOptions): Engine {
         // A turn the sleep stopped or slowed shows in the log next to this line.
         log(`--- ${new Date().toISOString()} The Mac woke from sleep.\n`);
         return;
+      case 'env':
+        applyEnv(o.env ?? process.env, msg.vars);
+        return;
     }
   });
 
@@ -86,6 +91,17 @@ export function startEngine(o: EngineOptions): Engine {
     notify: { on: o.config.ui.notify, afterSeconds: o.config.ui.notifyAfter },
   });
   return { hub, shutdown };
+}
+
+/**
+ * Sets the key variables an `env` message carries in `env`, and deletes those it nulls. asMainToEngine has already
+ * refused any name outside DESKTOP_KEY_NAMES.
+ */
+export function applyEnv(env: Record<string, string | undefined>, vars: Record<string, string | null>): void {
+  for (const [name, value] of Object.entries(vars)) {
+    if (value === null) delete env[name];
+    else env[name] = value;
+  }
 }
 
 /** What runEngineProcess needs from the engine's own process: process.exit and its signals, a fake in the tests. */

@@ -109,6 +109,8 @@ export class EngineSupervisor<P> {
   private failure?: string;
   private lastExit?: { code: number; at: number };
   private readonly tail = new LogTail();
+  /** Key changes made while no engine was ready, merged, for the next `ready`. */
+  private pendingEnv: Record<string, string | null> = {};
 
   constructor(private readonly o: SupervisorOptions<P>) {}
 
@@ -142,6 +144,16 @@ export class EngineSupervisor<P> {
    */
   tell(msg: Extract<MainToEngine, { type: 'resumed' }>): void {
     if (this.child && this.ready && !this.stopping) this.child.postMessage(msg);
+  }
+
+  /**
+   * Sets key variables in the engine's environment (a null deletes one), for a key set or removed in Settings. A ready
+   * engine gets them now; otherwise they wait for the next `ready`, since a message posted to an engine still starting
+   * could arrive before it listens. Sending them to an engine forked with them already is harmless.
+   */
+  setEnv(vars: Record<string, string | null>): void {
+    this.pendingEnv = { ...this.pendingEnv, ...vars };
+    if (this.child && this.ready) this.flushEnv();
   }
 
   /**
@@ -220,6 +232,7 @@ export class EngineSupervisor<P> {
     if (msg.type === 'ready') {
       this.ready = true;
       this.note(`The engine is ready (quail ${msg.version}).`);
+      this.flushEnv();
       this.flush();
     }
     if (msg.type === 'closed') this.finishShutdown?.();
@@ -249,6 +262,12 @@ export class EngineSupervisor<P> {
     this.note(`The engine exited with code ${code}. Restarting it${delay ? ` in ${delay / 1000} s` : ''}.`);
     this.restartTimer = setTimeout(() => this.spawn(), delay);
     this.o.onStopped?.({ code, restartInMs: delay });
+  }
+
+  private flushEnv(): void {
+    if (!this.child || Object.keys(this.pendingEnv).length === 0) return;
+    this.child.postMessage({ type: 'env', vars: this.pendingEnv });
+    this.pendingEnv = {};
   }
 
   private flush(): void {

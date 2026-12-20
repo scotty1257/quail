@@ -118,7 +118,31 @@ export interface DesktopBridge {
   liquidGlass?: boolean;
   /** Puts the window's glass panel on the sidebar column, `width` CSS pixels wide, or takes it away (null). */
   glass?(width: number | null): void;
+  /**
+   * The key variables quail reads and where each one's value comes from (electron/keys.ts). Never a value: a key goes
+   * from the page to the Keychain, and no further back than this.
+   */
+  keys?(): Promise<KeyStatus[]>;
+  /** Stores a key in the Keychain and gives it to the running engine, or says why it didn't. */
+  setKey?(name: string, value: string): Promise<KeySaved>;
+  /** Takes a key out of the Keychain; the engine falls back to the shell's value, if it has one. */
+  removeKey?(name: string): Promise<KeySaved>;
 }
+
+/**
+ * Where a key's value comes from: the Keychain (which wins), the login shell's environment, nowhere, or a Keychain
+ * entry that can't be decrypted, which is skipped until it is set again.
+ */
+export type KeySource = 'keychain' | 'shell' | 'none' | 'unreadable';
+
+/** A key variable in Settings' Keys section: its name and where its value comes from. */
+export interface KeyStatus {
+  name: string;
+  source: KeySource;
+}
+
+/** The outcome of setting or removing a key: done, or the sentence that says why not. */
+export type KeySaved = { ok: true } | { ok: false; error: string };
 
 /** Why a terminal couldn't start, in a sentence for the pane, or its id once it did. */
 export type TerminalOpened = { ok: true; id: string } | { ok: false; error: string };

@@ -1,3 +1,5 @@
+import { DEFAULT_PROVIDERS } from '../src/llm/providers';
+
 /**
  * The messages between the desktop app's main process and its engine, the utility process that runs quail's
  * SessionHub. They cross Electron's parentPort by structured clone, so they are plain data. No import from the
@@ -43,10 +45,37 @@ export type EngineToMain =
 export const DEFAULT_NOTIFY: Readonly<{ on: boolean; afterSeconds: number }> = { on: true, afterSeconds: 20 };
 
 /**
- * What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. A
- * `resumed` says the Mac woke from sleep, which the engine writes to engine.log.
+ * The key variables the app keeps in the Keychain and hands the engine: each default provider's `apiKeyEnv`, then the
+ * keys web search reads (src/tools/web.ts). One list, read by the Settings page's Keys section, the store and the
+ * engine's `env` message, so the app can set no other variable in the engine (PATH, NODE_OPTIONS and DYLD_* least of
+ * all). test/desktop-keys.test.ts fails when web.ts reads a key that is missing here.
  */
-export type MainToEngine = { type: 'connect' } | { type: 'shutdown' } | { type: 'resumed' };
+export const DESKTOP_KEY_NAMES: readonly string[] = [
+  ...new Set([
+    ...Object.values(DEFAULT_PROVIDERS).flatMap((p) => (p.apiKeyEnv ? [p.apiKeyEnv] : [])),
+    'TINYFISH_API_KEY',
+    'OLLAMA_API_KEY',
+    'BRAVE_API_KEY',
+    'FIRECRAWL_API_KEY',
+  ]),
+];
+
+/** Whether a name is one of DESKTOP_KEY_NAMES. */
+export function isDesktopKeyName(name: unknown): name is string {
+  return typeof name === 'string' && /^[A-Z][A-Z0-9_]*$/.test(name) && DESKTOP_KEY_NAMES.includes(name);
+}
+
+/**
+ * What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. A
+ * `resumed` says the Mac woke from sleep, which the engine writes to engine.log. An
+ * `env` sets key variables in the engine's process.env (a null deletes one), after a key is set or removed in
+ * Settings: quail reads keys from process.env when it needs them, so no restart is needed.
+ */
+export type MainToEngine =
+  | { type: 'connect' }
+  | { type: 'shutdown' }
+  | { type: 'resumed' }
+  | { type: 'env'; vars: Record<string, string | null> };
 
 /** Whether a controller kind is one the main process is told about. */
 export function isAttentionKind(kind: unknown): kind is AttentionKind {
@@ -60,7 +89,24 @@ export function isAttentionKind(kind: unknown): kind is AttentionKind {
 export function asMainToEngine(data: unknown): MainToEngine | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const type = (data as { type?: unknown }).type;
-  return type === 'connect' || type === 'shutdown' || type === 'resumed' ? { type } : undefined;
+  if (type === 'connect' || type === 'shutdown' || type === 'resumed') return { type };
+  if (type !== 'env') return undefined;
+  const vars = envVarsFrom((data as { vars?: unknown }).vars);
+  return vars ? { type, vars } : undefined;
+}
+
+/**
+ * An `env` message's variables, or undefined when any of them is wrong: a name outside DESKTOP_KEY_NAMES or a value
+ * that is neither a string nor null refuses the whole message, so a malformed one changes nothing.
+ */
+function envVarsFrom(value: unknown): Record<string, string | null> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const vars: Record<string, string | null> = {};
+  for (const [name, v] of Object.entries(value)) {
+    if (!isDesktopKeyName(name) || (typeof v !== 'string' && v !== null)) return undefined;
+    vars[name] = v;
+  }
+  return vars;
 }
 
 /**
