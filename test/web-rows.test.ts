@@ -75,7 +75,7 @@ const approval = {
 const tool = (over: Record<string, unknown>) => ({ ...read, ...over }) as Block;
 const words = (id: string, text: string, toolCalls: string[] = []) => ({ ...answer, id, text, toolCalls }) as Block;
 const rows = (blocks: Block[], o: Partial<RowsInput> = {}) =>
-  transcriptRows({ blocks, mode: 'code', live: false, ...o });
+  transcriptRows({ blocks, mode: 'work', live: false, ...o });
 const chat = (blocks: Block[], o: Partial<RowsInput> = {}) => rows(blocks, { mode: 'chat', ...o });
 const kinds = (list: readonly TranscriptRow[]) => list.map((r) => r.kind);
 const ofKind = <K extends TranscriptRow['kind']>(list: readonly TranscriptRow[], kind: K) =>
@@ -239,20 +239,19 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(line.firstStep).toBe('k1');
   });
 
-  it('folds in ask as in chat, and in neither code nor work', () => {
-    expect(kinds(rows(TURN, { mode: 'ask' }))).toEqual(['user', 'activity', 'assistant']);
-    for (const mode of ['code', 'work']) {
-      // There the aside before the four calls folds into their line, and the answer keeps its row.
-      expect(kinds(rows(TURN, { mode })), mode).toEqual([
-        'user',
-        'thinking',
-        'tools',
-        'thinking',
-        'tools',
-        'thinking',
-        'assistant',
-      ]);
-    }
+  it('folds in ask and code as in chat, and not in work', () => {
+    for (const mode of ['ask', 'code'])
+      expect(kinds(rows(TURN, { mode })), mode).toEqual(['user', 'activity', 'assistant']);
+    // In work the aside before the four calls folds into their line, and the answer keeps its row.
+    expect(kinds(rows(TURN, { mode: 'work' }))).toEqual([
+      'user',
+      'thinking',
+      'tools',
+      'thinking',
+      'tools',
+      'thinking',
+      'assistant',
+    ]);
   });
 
   it('opens to the steps as code mode draws them, in the same order', () => {
@@ -607,6 +606,17 @@ describe('the files a turn changed (code and work)', () => {
       const steps = activity(rows(blocks, { mode })).steps;
       expect(groups(steps).map((g) => g.changes)).toEqual([undefined]);
     }
+  });
+
+  it("sit on a code turn's activity line, once, since code folds the steps into it", () => {
+    const blocks = [user, edit('e1', 'src/parser.ts', '+10 -2'), edit('e2', 'src/lexer.ts', '+1 -0'), answer];
+    const [line] = ofKind(rows(blocks, { mode: 'code' }), 'activity');
+    expect(line.changes?.files.map((f) => f.path)).toEqual(['src/parser.ts', 'src/lexer.ts']);
+    expect(line.changes?.scope).toBe('turn');
+    // The steps inside the line carry none: the chips are drawn once, under the line.
+    expect(ofKind(line.steps, 'tools').map((g) => g.changes)).toEqual([undefined]);
+    // A chat turn has no Changes pane, so its line has none.
+    expect(ofKind(rows(blocks, { mode: 'chat' }), 'activity')[0].changes).toBeUndefined();
   });
 
   it("open the newest turn's files in the Changes pane's last turn, and an earlier turn's in the session", () => {

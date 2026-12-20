@@ -26,11 +26,12 @@ export interface Activity {
 }
 
 /**
- * Whether a conversation in this mode folds each turn's steps into one line. Chat and ask are for reading the
- * answer; in code and work the steps are the work, so every one is shown.
+ * Whether a conversation in this mode folds each turn's steps into one line. Chat, ask and code are for reading the
+ * answer: a turn that reads ten files and thinks between each drew a row for every one, which buried the answer, so
+ * the steps open from one line and a failed one is counted on it in the error colour. Work still shows every step.
  */
 export function foldsActivity(mode: string): boolean {
-  return mode === 'chat' || mode === 'ask';
+  return mode === 'chat' || mode === 'ask' || mode === 'code';
 }
 
 /** The blocks of one turn, from the owner's message (or the turn's first block) up to the next one. */

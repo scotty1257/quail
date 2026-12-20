@@ -100,7 +100,7 @@ describe('a change chip', () => {
       edit('e2', 't2', 'src/lexer.ts'),
     ];
     const page = await mount(
-      createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'code', session: 's1' }),
+      createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'work', session: 's1' }),
     );
     const chips = page.querySelectorAll('button.tool-change');
     expect(chips.map((c) => c.getAttribute('title'))).toEqual(['src/parser.ts', 'src/lexer.ts']);
@@ -118,7 +118,6 @@ describe('a change chip', () => {
       createElement(Transcript, {
         blocks,
         onAnswer: async () => true,
-        mode: 'code',
         session: 's1',
         folder: '/home/me/app',
       }),
@@ -214,7 +213,7 @@ describe('the Changes pane asked for a file', () => {
   it('takes the focus when it is still on the chip that asked, or in the pane', async () => {
     const blocks = [said('u1', 't1', 'Fix it'), edit('e1', 't1', 'src/lexer.ts')];
     const page = await mount(
-      createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'code', session: 's1' }),
+      createElement(Transcript, { blocks, onAnswer: async () => true, mode: 'work', session: 's1' }),
     );
     const chip = page.querySelectorAll('button.tool-change')[0];
     chip.focus();

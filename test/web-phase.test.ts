@@ -58,9 +58,9 @@ const status = (busy?: boolean): Body => ({
  */
 function fold(
   steps: (Body | [Body, number])[],
-  o: { mode?: 'code' | 'chat'; session?: string; from?: ConversationState } = {},
+  o: { mode?: 'work' | 'chat' | 'code'; session?: string; from?: ConversationState } = {},
 ): ConversationState {
-  let s = o.from ?? { ...emptyConversation({ mode: o.mode ?? 'code' }), caughtUp: true };
+  let s = o.from ?? { ...emptyConversation({ mode: o.mode ?? 'work' }), caughtUp: true };
   let time = 0;
   for (const step of steps) {
     const [body, at] = Array.isArray(step) ? step : [step, time + 1000];
@@ -151,13 +151,14 @@ describe('the busy line', () => {
     expect(line(phase([started(), reply('Done.'), ended()]))).toBe('hidden');
   });
 
-  it('hides while an activity line is running (chat and ask): that line moves, and one moving line is enough', () => {
+  it('hides while an activity line is running (chat, ask and code): that line moves, and one moving line is enough', () => {
     const chat = { mode: 'chat' as const };
     expect(line(phase([started(), request, thinking], chat))).toBe('hidden');
     expect(line(phase([started(), request, thinking, toolStart], chat))).toBe('hidden');
     // Also between steps, when a new model request is out: the line says "Thinking…" then.
     expect(line(phase([started(), request, thinking, toolStart, toolEnd, request], chat))).toBe('hidden');
-    // Code and work fold nothing, so there the busy line is what moves.
+    // Code folds as chat does; work folds nothing, so there the busy line is what moves.
+    expect(line(phase([started(), request, thinking], { mode: 'code' }))).toBe('hidden');
     expect(line(phase([started(), request, thinking]))).toBe('shown');
   });
 

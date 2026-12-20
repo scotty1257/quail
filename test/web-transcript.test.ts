@@ -890,7 +890,7 @@ describe('tool rows, plan steps and thinking', () => {
 describe('the files a turn changed', () => {
   const edit = (id: string, label: string, summary: string) =>
     tool({ id, callId: id, name: 'edit_file', label, summary });
-  const draw = (blocks: Block[], mode = 'code') =>
+  const draw = (blocks: Block[], mode = 'work') =>
     renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: async () => true, mode, session: 's1' }));
   const TURN = [
     FIXTURES.user,
@@ -919,6 +919,17 @@ describe('the files a turn changed', () => {
         '<span class="tool-change-name">parser.test.ts</span><span class="tool-change-added">+1</span></button>',
     );
     expect(count(out, 'class="tool-change"')).toBe(2);
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it("sit under a code turn's one activity line, which hides the steps, and before the answer", () => {
+    const out = draw(TURN, 'code');
+    expect(out).toContain('data-kind="activity"');
+    expect(out).toContain('<span class="activity-text">Edited 1 file, wrote 1 file, ran 1 command</span>');
+    // The steps sit inside the closed line, and the chips come after it, once, before the answer.
+    expect(count(out, 'class="tool-change"')).toBe(2);
+    expect(out.indexOf('<ol class="activity-steps">')).toBeLessThan(out.indexOf('<ul class="tool-changes"'));
+    expect(out.indexOf('<ul class="tool-changes"')).toBeLessThan(out.indexOf('data-kind="assistant"'));
     expect(badNesting(out)).toEqual([]);
   });
 

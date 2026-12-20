@@ -106,7 +106,7 @@ export function Transcript({
   onAnswer,
   folder,
   lastOutput,
-  mode = 'code',
+  mode = 'work',
   live = false,
   marked: startsMarked,
   sentImages,
@@ -138,7 +138,7 @@ export function Transcript({
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
   folder?: string;
   lastOutput?: LastOutput;
-  /** The conversation's mode: chat and ask fold each turn's steps into one activity line (see foldsActivity). */
+  /** The conversation's mode: chat, ask and code fold each turn's steps into one activity line (see foldsActivity). */
   mode?: string;
   /** A turn is running: the newest turn's activity line names the step at work. */
   live?: boolean;
@@ -641,38 +641,41 @@ function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
 }
 
 /**
- * One turn's steps as a single line (chat and ask), a disclosure like a tool row, closed until the owner opens it.
+ * One turn's steps as a single line (chat, ask and code), a disclosure like a tool row, closed until the owner opens it.
  * While it runs, the pulsing dots of live thinking come before the step at work, as a live thought's do; opened, it
  * shows the steps as the transcript draws them unfolded (a lone thought as its text). Its chevron follows its words,
  * so the words start on the chat edge with the answer's.
  */
 function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }): ReactNode {
   return (
-    <Collapsible
-      className={`activity activity-${row.phase}`}
-      chevronPosition="end"
-      defaultIsOpen={false}
-      trigger={
-        <span className="activity-title">
-          {row.phase === 'running' ? (
-            <>
-              <LiveDots />
-              <span className="activity-text">{row.title.text}</span>
-            </>
-          ) : (
-            <ActivityTitle title={row.title} />
-          )}
-        </span>
-      }
-    >
-      {row.thought !== undefined ? (
-        <p className="thinking-text">{row.thought}</p>
-      ) : (
-        <ol className="activity-steps">
-          <Rows rows={row.steps} drawing={drawing} />
-        </ol>
-      )}
-    </Collapsible>
+    <>
+      <Collapsible
+        className={`activity activity-${row.phase}`}
+        chevronPosition="end"
+        defaultIsOpen={false}
+        trigger={
+          <span className="activity-title">
+            {row.phase === 'running' ? (
+              <>
+                <LiveDots />
+                <span className="activity-text">{row.title.text}</span>
+              </>
+            ) : (
+              <ActivityTitle title={row.title} />
+            )}
+          </span>
+        }
+      >
+        {row.thought !== undefined ? (
+          <p className="thinking-text">{row.thought}</p>
+        ) : (
+          <ol className="activity-steps">
+            <Rows rows={row.steps} drawing={drawing} />
+          </ol>
+        )}
+      </Collapsible>
+      {row.changes && <ChangeChips changes={row.changes} session={drawing.session} folder={drawing.folder} />}
+    </>
   );
 }
 
@@ -903,7 +906,7 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
 }
 
 /**
- * A run of tool calls folded into one line (code and work; see foldRun): what they did ("Searched once, read 1 file,
+ * A run of tool calls folded into one line (work; see foldRun): what they did ("Searched once, read 1 file,
  * ran 1 command") on the rows' grid after its ring on the timeline, in its calls' kind when they are all one kind and
  * neutral when they are mixed, their time together, then the chevron at the far edge. It is a disclosure like a tool row, closed until the
  * owner opens it, and opened it shows the calls' rows with the asides said between them, each drawn as an aside is

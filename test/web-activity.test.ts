@@ -75,10 +75,10 @@ const only = (rows: (Block | Activity)[]): Activity => {
 };
 
 describe('which conversations fold a turn', () => {
-  it('folds in chat and ask, and shows every step in code and work', () => {
+  it('folds in chat, ask and code, and shows every step in work', () => {
     expect(foldsActivity('chat')).toBe(true);
     expect(foldsActivity('ask')).toBe(true);
-    expect(foldsActivity('code')).toBe(false);
+    expect(foldsActivity('code')).toBe(true);
     expect(foldsActivity('work')).toBe(false);
   });
 });

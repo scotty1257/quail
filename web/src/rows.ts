@@ -149,7 +149,7 @@ export interface ToolCallRow {
 export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; answer: AnswerRow };
 
 /**
- * A piece of a run of tool calls: one call, or (code and work) a run folded into one line (foldRun), whose words and
+ * A piece of a run of tool calls: one call, or (work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
  * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the maps of its
  * calls, and the pictures they showed, drawn after it.
@@ -168,7 +168,7 @@ export type ToolPiece =
     };
 
 /**
- * The files a turn changed, under its last group of steps (code and work), and the Changes pane's scope that holds
+ * The files a turn changed, under its last group of steps (work) or its activity line (code), and the Changes pane's scope that holds
  * them: the last turn's for the newest turn, the session's for an earlier one.
  */
 export interface TurnChanges {
@@ -190,7 +190,7 @@ export interface ToolsRow {
 }
 
 /**
- * One turn's steps folded into one line (chat and ask). `title` is what the closed line says in its phase: the step
+ * One turn's steps folded into one line (chat, ask and code). `title` is what the closed line says in its phase: the step
  * at work while it runs, that quail waits while an approval does, a summary once done (with what failed and what the
  * owner declined or stopped said apart). Opened, a turn that only thought shows its `thought`; any other its `steps`.
  */
@@ -204,6 +204,8 @@ export interface ActivityRow {
   title: { text: string; failed?: string; unrun?: string };
   thought?: string;
   steps: TranscriptRow[];
+  /** The files the turn changed, in a mode with a Changes pane: chips under the line, as under a run's steps. */
+  changes?: TurnChanges;
 }
 
 /** A map a folded turn found, on a row of its own after its activity line and so above the answer. */
@@ -271,7 +273,7 @@ export type TranscriptPart =
 /** What the rows are worked out from. */
 export interface RowsInput {
   blocks: Block[];
-  /** The conversation's mode: chat and ask fold each turn's steps into one line (foldsActivity). */
+  /** The conversation's mode: chat, ask and code fold each turn's steps into one line (foldsActivity). */
   mode: string;
   /** A turn is running (the phase is anything but idle): the newest turn's line may be, and its asides are steps. */
   live: boolean;
@@ -305,10 +307,10 @@ interface Context {
 }
 
 /**
- * The transcript's rows, in order. In chat and ask each turn's steps fold into an activity line, with the maps the
- * turn found as rows after it; in code and work every step is a row, and a long run of tool calls, with the asides
+ * The transcript's rows, in order. In chat, ask and code each turn's steps fold into an activity line, with the maps the
+ * turn found as rows after it; in work every step is a row, and a long run of tool calls, with the asides
  * said between them, folds into one line. A finished turn's stats go in its answer's row, or on a line of their own
- * when it has none. In code and work, which have a Changes pane, a turn's last group of steps carries the files the
+ * when it has none. In code and work, which have a Changes pane, a turn's activity line (code) or last group of steps (work) carries the files the
  * turn changed (withChanges).
  */
 export function transcriptRows(input: RowsInput): TranscriptRow[] {
@@ -341,11 +343,11 @@ function withChanges(rows: TranscriptRow[], blocks: readonly Block[]): Transcrip
   const newest = blocks.at(-1)?.turnId;
   const last = new Map<string, number>();
   rows.forEach((row, i) => {
-    if (row.kind === 'tools') last.set(row.turnId, i);
+    if (row.kind === 'tools' || row.kind === 'activity') last.set(row.turnId, i);
   });
   const calls = callsByTurn(blocks);
   return rows.map((row, i) => {
-    if (row.kind !== 'tools' || last.get(row.turnId) !== i) return row;
+    if ((row.kind !== 'tools' && row.kind !== 'activity') || last.get(row.turnId) !== i) return row;
     const files = turnChanges(calls.get(row.turnId) ?? []);
     if (files.length === 0) return row;
     return { ...row, changes: { files, scope: row.turnId === newest ? 'turn' : 'session' } };
