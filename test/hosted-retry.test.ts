@@ -69,8 +69,31 @@ describe('a hosted provider that is busy', () => {
   it('is asked again when the connection drops before it answers', async () => {
     const s = await session();
     hosted.script = [{ dropConnection: true }, { dropConnection: true }, { content: 'hello' }];
+    await run(s, 'hi');
+    expect(hosted.requests).toHaveLength(3);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+  });
+
+  it("says it can't reach the provider only once four attempts have failed", async () => {
+    const s = await session();
+    hosted.script = [...Array.from({ length: 4 }, () => ({ dropConnection: true })), { content: 'hello' }];
     const evs = await run(s, 'hi');
-    expect(evs.some((e) => e.type === 'notice' && /can't reach.*trying again/i.test(e.text))).toBe(true);
+    const notices = evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/can't reach.*trying again.*4 of 4/i);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+  });
+
+  it('stays quiet about a connection that drops fewer than four times', async () => {
+    const s = await session();
+    hosted.script = [
+      { dropConnection: true },
+      { dropConnection: true },
+      { dropConnection: true },
+      { content: 'hello' },
+    ];
+    const evs = await run(s, 'hi');
+    expect(evs.some((e) => e.type === 'notice')).toBe(false);
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
   });
 

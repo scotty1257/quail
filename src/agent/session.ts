@@ -1387,7 +1387,8 @@ export class Session {
       state.hostedRetries++;
       state.partial = '';
       this.nextStep = 'retry';
-      yield { type: 'notice', text: hostedRetryNotice(failure, wait, state.hostedRetries), discard: true };
+      const notice = hostedRetryNotice(failure, wait, state.hostedRetries);
+      if (notice) yield { type: 'notice', text: notice, discard: true };
       await abortableDelay(wait, opts.signal);
       return 'retry';
     }

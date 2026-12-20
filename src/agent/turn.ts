@@ -25,12 +25,15 @@ export function hostedRetryDelay(firstMs: number, retry: number): number {
 }
 
 /**
- * The notice for retry number `retry` (1 for the first) of HOSTED_RETRIES, after `waitMs`: a dropped connection
- * reads as one, anything else as a busy provider.
+ * The notice for retry number `retry` (1 for the first) of HOSTED_RETRIES, after `waitMs`, or undefined for none. A
+ * busy provider says so every time. A dropped connection says "Can't reach …" only once HOSTED_RETRIES attempts have
+ * failed: a provider shedding fast back-to-back requests drops one or two now and then, and a notice for each blip
+ * was noise.
  */
-export function hostedRetryNotice(e: unknown, waitMs: number, retry: number): string {
-  const what =
-    e instanceof BackendError && e.kind === 'unavailable' ? e.message.replace(/\.$/, '') : 'The provider is busy';
+export function hostedRetryNotice(e: unknown, waitMs: number, retry: number): string | undefined {
+  const dropped = e instanceof BackendError && e.kind === 'unavailable';
+  if (dropped && retry < HOSTED_RETRIES) return undefined;
+  const what = dropped ? e.message.replace(/\.$/, '') : 'The provider is busy';
   return `${what} — trying again in ${Math.round(waitMs / 1000)}s (${retry} of ${HOSTED_RETRIES})`;
 }
 
