@@ -300,6 +300,7 @@ interface OfflineTts {
     text: string;
     sid: number;
     speed: number;
+    enableExternalBuffer?: boolean;
     onProgress?: () => boolean;
   }): Promise<{ samples: Float32Array; sampleRate: number }>;
 }
@@ -348,6 +349,21 @@ export function warmSpeech(plan: SpeechPlan): void {
   engine(plan).catch(() => {});
 }
 
+/**
+ * The generateAsync request for one chunk. `enableExternalBuffer: false` makes sherpa-onnx copy the samples into a
+ * buffer V8 owns: its default hands back memory it allocated itself, which Electron's V8 memory cage refuses, so in
+ * the desktop app's engine process every answer failed with "TTS settlement failed". The copy is a few hundred KB.
+ */
+export function speechRequest(plan: SpeechPlan, said: string, signal?: AbortSignal) {
+  return {
+    text: said,
+    sid: plan.sid,
+    speed: plan.speed,
+    enableExternalBuffer: false,
+    onProgress: () => !signal?.aborted,
+  };
+}
+
 /** Synthesis runs one at a time: an engine is one native object, and a second call would only queue behind it. */
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -362,12 +378,7 @@ export function synthesize(plan: SpeechPlan, text: string, o: { signal?: AbortSi
     o.signal?.throwIfAborted();
     const said = speechText(text).trim();
     if (!said) return { pcm: new Int16Array(0), sampleRate: 24000 };
-    const audio = await tts.generateAsync({
-      text: said,
-      sid: plan.sid,
-      speed: plan.speed,
-      onProgress: () => !o.signal?.aborted,
-    });
+    const audio = await tts.generateAsync(speechRequest(plan, said, o.signal));
     o.signal?.throwIfAborted();
     return { pcm: pcm16(audio.samples), sampleRate: audio.sampleRate };
   };

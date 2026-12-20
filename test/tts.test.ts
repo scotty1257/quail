@@ -15,6 +15,7 @@ import {
   pcm16,
   resolveSpeech,
   speechChunks,
+  speechRequest,
   speechText,
   wavBytes,
 } from '../src/voice/tts';
@@ -150,6 +151,34 @@ describe('pcm16', () => {
     expect([...pcm16(new Float32Array([0, 0.5, -0.5, 1, -1, 2, -2]))]).toEqual([
       0, 16384, -16384, 32767, -32767, 32767, -32767,
     ]);
+  });
+});
+
+describe('speechRequest', () => {
+  const plan = {
+    model: '/m',
+    lexicon: '/m/lexicon-us-en.txt',
+    lang: 'en-us' as const,
+    voice: 'af_heart',
+    sid: 3,
+    speed: 1.2,
+    threads: 2,
+  };
+  it('asks sherpa-onnx for samples in a V8-owned buffer, which Electron accepts', () => {
+    // The default, an external buffer, is refused by Electron's V8 memory cage ("TTS settlement failed").
+    expect(speechRequest(plan, 'Hello.')).toMatchObject({
+      text: 'Hello.',
+      sid: 3,
+      speed: 1.2,
+      enableExternalBuffer: false,
+    });
+  });
+  it('keeps going until the signal aborts', () => {
+    const c = new AbortController();
+    const r = speechRequest(plan, 'Hello.', c.signal);
+    expect(r.onProgress()).toBe(true);
+    c.abort();
+    expect(r.onProgress()).toBe(false);
   });
 });
 
