@@ -51,10 +51,11 @@ export interface SkillScan {
 }
 
 /** Agent Skills names: lowercase letters, digits and hyphens, not starting with a hyphen. */
-const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** A SKILL.md bigger than this (256 KB) is skipped: it would not fit a small model's context anyway. */
-const MAX_BYTES = MAX_TRUST_FILE;
-const MAX_DESCRIPTION = 200;
+export const MAX_BYTES = MAX_TRUST_FILE;
+/** The longest description, in characters: the list of skills goes into the model's prompt. */
+export const MAX_DESCRIPTION = 200;
 
 /**
  * Splits a Markdown file into its frontmatter and body. A small YAML subset, enough for skill, command and agent
@@ -111,7 +112,12 @@ function readUserSkill(file: string): Found {
 }
 
 /** The skill a SKILL.md describes, or why it is skipped. */
-function parseSkill(folder: string, dir: string, text: string, source: Skill['source']): Skill | { reason: string } {
+export function parseSkill(
+  folder: string,
+  dir: string,
+  text: string,
+  source: Skill['source'],
+): Skill | { reason: string } {
   if (Buffer.byteLength(text) > MAX_BYTES) return { reason: "it's over 256 KB" };
   const { meta, body } = parseFrontmatter(text);
   const name = meta.name?.trim() || folder;
