@@ -450,7 +450,7 @@ describe('the MCP server form', () => {
     await type(node, 'Command', 'npx');
     await type(node, 'Startup timeout in seconds (optional)', '900');
     await pressSave(node);
-    expect(node.textContent).toContain('The startup timeout is a number of seconds from 1 to 600.');
+    expect(node.textContent).toContain('The startup timeout is a number of seconds above 0, at most 600.');
     expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([]);
   });
 
@@ -466,5 +466,80 @@ describe('the MCP server form', () => {
     const node = await mountPage(fakeEngine().request);
     await press(buttonNamed(node, 'Add a server'));
     expect(node.textContent).toContain("The server gets every key and token in quail's environment");
+  });
+});
+
+describe('an open server editor owns the on/off state', () => {
+  const offServer = { kind: 'server', name: 'github', server: { command: 'npx', enabled: false } };
+
+  it("hides the row's switch while its editor is open, and brings it back when it shuts", async () => {
+    const engine = fakeEngine({ 'extensions.get': offServer });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    expect(() => switchNamed(node, 'Use the github server')).toThrow();
+    await press(buttonNamed(servers(node), 'Cancel'));
+    expect(switchNamed(node, 'Use the github server')).toBeDefined();
+  });
+
+  it('has no on/off field, and saves an edit with the state it opened with', async () => {
+    const engine = fakeEngine({ 'extensions.get': offServer });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    expect(node.querySelectorAll('label').map((l) => l.textContent)).not.toContain('Use this server');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([
+      { name: 'github', create: false, command: 'npx', enabled: false, trust: false },
+    ]);
+  });
+
+  it("opens a server it can't show exactly with the reason, and saves nothing", async () => {
+    const engine = fakeEngine({
+      'extensions.get': { kind: 'server', name: 'github', server: { command: 'npx', args: ['a\nb'] } },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    expect(node.textContent).toContain('Edit it in config.toml.');
+    await pressSave(node);
+    expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([]);
+  });
+
+  it('offers Restart servers after a removal, as after a save', async () => {
+    const engine = fakeEngine({ 'extensions.get': { kind: 'server', name: 'github', server: { command: 'npx' } } });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(servers(node), 'Edit'));
+    await press(buttonNamed(node, 'Remove'));
+    await press(buttonNamed(node, 'Remove'));
+    expect(node.textContent).toContain('Removed from config.toml. Restart servers to stop it.');
+    expect(buttonNamed(node, 'Restart servers')).toBeDefined();
+  });
+});
+
+describe('the inline confirm', () => {
+  const skill = { kind: 'skill', name: 'pdf', description: 'Read PDFs', body: '', file: '~/f', editable: true };
+
+  it('puts the focus on Keep it, says the question in a live region, and gives the focus back on Keep it', async () => {
+    const node = await mountPage(fakeEngine({ 'extensions.get': skill }).request);
+    await press(buttonNamed(skills(node), 'Edit'));
+    const del = buttonNamed(node, 'Delete');
+    await press(del);
+    const keep = buttonNamed(node, 'Keep it');
+    expect(win.document.activeElement).toBe(keep);
+    const status = node
+      .querySelectorAll('[role="status"]')
+      .find((n) => n.textContent === 'Move this skill to the trash?');
+    expect(status).toBeDefined();
+    await press(keep);
+    expect(win.document.activeElement?.textContent).toBe('Delete');
+  });
+});
+
+describe('row buttons name their item', () => {
+  it('says which skill or server Edit and View open', async () => {
+    const list = extensionsList({ skills: [skillRow(), skillRow({ name: 'tdd', origin: 'claude', editable: false })] });
+    const node = await mountPage(fakeEngine({ 'extensions.list': list }).request);
+    const names = node.querySelectorAll('button').map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(
+      expect.arrayContaining(['Edit the pdf skill', 'View the tdd skill', 'Edit the github server']),
+    );
   });
 });

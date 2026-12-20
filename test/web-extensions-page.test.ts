@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { McpServerDefinition } from '../src/engine/protocol/results';
 import {
   emptyServerDraft,
   emptyText,
   envNameFor,
   filterExtensions,
+  LOCKED_SERVER_TEXT,
   looksLikeSecret,
   noteText,
   originLabel,
@@ -13,6 +15,7 @@ import {
   restartLine,
   type ServerDraft,
   secretWarnings,
+  serverChangeText,
   serverDraftFrom,
   serverSaveParams,
   serverStatusLine,
@@ -82,6 +85,14 @@ describe('status lines', () => {
     );
     expect(pluginCountsLine({ skills: 0, commands: 0, agents: 3, servers: 0 })).toBe('3 agents');
     expect(pluginCountsLine({ skills: 0, commands: 0, agents: 0, servers: 0 })).toBe('Nothing quail loads');
+  });
+
+  it('says where a server change went, and offers Restart servers where the engine runs them', () => {
+    expect(serverChangeText('saved', true)).toBe(
+      'Saved to config.toml. Restart servers to start it with these settings.',
+    );
+    expect(serverChangeText('removed', true)).toBe('Removed from config.toml. Restart servers to stop it.');
+    expect(serverChangeText('removed', false)).toBe('Removed from config.toml.');
   });
 
   it('starts a note with a capital', () => {
@@ -172,7 +183,7 @@ describe('the server form', () => {
 
   it('sends a program with its arguments one per line and its env as a table', () => {
     const params = serverSaveParams(
-      stdio({ args: '-y\n\n @modelcontextprotocol/server-github \n', env: 'GITHUB_TOKEN=$GITHUB_TOKEN\nA=b=c' }),
+      stdio({ args: '-y\n@modelcontextprotocol/server-github', env: 'GITHUB_TOKEN=$GITHUB_TOKEN\nA=b=c' }),
       true,
     );
     expect(params).toEqual({
@@ -227,12 +238,61 @@ describe('the server form', () => {
     expect(problem(stdio({ transport: 'http', url: 'https://x', headers: 'A=1\nA=2' }))).toBe(
       'The headers list A twice; keep one.',
     );
-    for (const t of ['0', '601', 'soon']) {
+    for (const t of ['0', '-1', '601', 'soon']) {
       expect(problem(stdio({ startupTimeout: t })), t).toBe(
-        'The startup timeout is a number of seconds from 1 to 600.',
+        'The startup timeout is a number of seconds above 0, at most 600.',
       );
     }
     expect(problem(stdio({ startupTimeout: '600' }))).toBeUndefined();
+  });
+
+  it('takes any timeout above 0 up to 600, as the engine does, fractions included', () => {
+    expect(serverSaveParams(stdio({ startupTimeout: '0.5' }), true)).toMatchObject({ startup_timeout: 0.5 });
+    expect(serverSaveParams(stdio({ startupTimeout: '600' }), true)).toMatchObject({ startup_timeout: 600 });
+  });
+
+  it("doesn't check an edit's name, which is the server's own and can't change", () => {
+    // A config.toml server can be named anything TOML allows; the form can't rename it, so it doesn't judge it.
+    expect(serverSaveParams(stdio({ name: 'my.server' }), false)).toMatchObject({ name: 'my.server', create: false });
+    expect(serverSaveParams(stdio({ name: 'my.server' }), true)).toEqual({
+      problem: 'Name the server with 1 to 32 letters, digits, - or _.',
+    });
+  });
+
+  it('keeps arguments and values exactly as written: only a name is trimmed, at the first =', () => {
+    const params = serverSaveParams(stdio({ args: '-y\n\n -x \n', env: ' A =  b = c \n\nB=' }), true);
+    expect(params).toMatchObject({ args: ['-y', '', ' -x ', ''], env: { A: '  b = c ', B: '' } });
+    // An empty line in a table is skipped, but the line numbers are still the box's own.
+    expect(parseTable('A=1\n\nnope', 'env')).toEqual({ problem: 'Line 3 of the env needs the form NAME=value.' });
+  });
+
+  it('round-trips a definition whose arguments and values have spaces or are empty', () => {
+    const def = {
+      command: 'npx',
+      args: ['', ' -x', 'a b '],
+      env: { A: ' padded ', B: '' },
+      enabled: true,
+      trust: false,
+    };
+    const draft = serverDraftFrom('github', def);
+    expect(draft.locked).toBeUndefined();
+    expect(serverSaveParams(draft, false)).toEqual({ name: 'github', create: false, ...def });
+  });
+
+  it("locks a definition the form can't show one per line, and won't save it", () => {
+    const locked: McpServerDefinition[] = [
+      { command: 'npx', args: ['two\nlines'] },
+      { command: 'npx', args: [''] },
+      { command: 'npx', env: { A: 'x\ny' } },
+      { command: 'npx', env: { ' A': 'x' } },
+      { url: 'https://x', headers: { 'A=B': 'x' } },
+    ];
+    for (const def of locked) {
+      const draft = serverDraftFrom('github', def);
+      expect(draft.locked, JSON.stringify(def)).toBe(LOCKED_SERVER_TEXT);
+      expect(serverSaveParams(draft, false)).toEqual({ problem: LOCKED_SERVER_TEXT });
+    }
+    expect(LOCKED_SERVER_TEXT).toContain('Edit it in config.toml.');
   });
 
   it('refuses a name a parsed table cannot hold', () => {

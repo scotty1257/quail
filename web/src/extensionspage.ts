@@ -112,6 +112,18 @@ export function serverStatusLine(s: Pick<ExtensionServerRow, 'enabled' | 'state'
   }
 }
 
+/**
+ * What the MCP section says after a config.toml server is saved or removed: where the change went, and, where the
+ * engine runs servers, that Restart servers is what brings the running ones in line.
+ */
+export function serverChangeText(change: 'saved' | 'removed', canRestart: boolean): string {
+  if (change === 'saved')
+    return canRestart
+      ? 'Saved to config.toml. Restart servers to start it with these settings.'
+      : 'Saved to config.toml.';
+  return canRestart ? 'Removed from config.toml. Restart servers to stop it.' : 'Removed from config.toml.';
+}
+
 /** One server after Restart servers: its name and how it runs now. */
 export function restartLine(s: McpServerStatus): string {
   return `${s.name}: ${serverStatusLine({ enabled: true, state: s.state, error: s.error, tools: s.tools })}`;
@@ -222,7 +234,13 @@ export interface ServerDraft {
   trust: boolean;
   /** Seconds, as typed; blank for the default. */
   startupTimeout: string;
+  /** Not on the form: a new server starts on, and an existing one keeps its switch (the row's). */
   enabled: boolean;
+  /**
+   * Why this server can't be edited here, when its definition holds something the form can't show line by line
+   * (serverDraftFrom); the form says so and refuses to save.
+   */
+  locked?: string;
 }
 
 /** The form for a new server: a program to run, switched on, asking before each tool. */
@@ -249,9 +267,29 @@ const tableText = (t: Record<string, string> | undefined) =>
     .map(([k, v]) => `${k}=${v}`)
     .join('\n');
 
-/** The form for a config.toml server's definition, as extensions.get returns it. */
+/** The sentence a server the form can't show losslessly opens with. */
+export const LOCKED_SERVER_TEXT =
+  "This server has an argument, name or value that this form can't show one per line. Edit it in config.toml.";
+
+/**
+ * Whether the form's text can't hold `def`'s lists and tables exactly: an argument or value with a line break in it,
+ * a lone empty argument (an empty box means none), or a table name with spaces at its ends or an `=` in it (the form
+ * trims names and splits at the first `=`).
+ */
+function needsConfigFile(def: McpServerDefinition): boolean {
+  const args = def.args ?? [];
+  if (args.some((a) => a.includes('\n') || a.includes('\r')) || (args.length === 1 && args[0] === '')) return true;
+  const entries = [...Object.entries(def.env ?? {}), ...Object.entries(def.headers ?? {})];
+  return entries.some(([k, v]) => k !== k.trim() || !k || k.includes('=') || /[\r\n]/.test(k) || /[\r\n]/.test(v));
+}
+
+/**
+ * The form for a config.toml server's definition, as extensions.get returns it. Saving it unchanged writes the same
+ * definition back; one the form can't show exactly is `locked`.
+ */
 export function serverDraftFrom(name: string, def: McpServerDefinition): ServerDraft {
   return {
+    ...(needsConfigFile(def) ? { locked: LOCKED_SERVER_TEXT } : {}),
     name,
     transport: def.url !== undefined ? 'http' : 'stdio',
     command: def.command ?? '',
@@ -279,38 +317,41 @@ const MAX_TABLE = 64;
 /** Names a parsed object can't hold safely, which the protocol refuses. */
 const RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
 
-/** Non-blank lines, trimmed at the ends. */
-const lines = (text: string) =>
-  text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+/** The lines of a box's text, exactly as typed; an empty box has none. */
+const lines = (text: string) => (text === '' ? [] : text.split(/\r?\n/));
+
+/** The lines of a table's box that hold an entry: every line but the empty ones. */
+const entryLines = (text: string) => lines(text).filter((l) => l.trim() !== '');
 
 /**
- * `KEY=value` lines as a table, or the sentence that says which line is wrong. The value is everything after the
- * first `=`, so a value may hold one. `what` names the field in the sentence ("env", "headers").
+ * `KEY=value` lines as a table, or the sentence that says which line is wrong. The name is trimmed; the value is
+ * everything after the first `=`, exactly as written (spaces and further `=` included), so a definition round-trips.
+ * Empty lines are skipped. `what` names the field in the sentence ("env", "headers").
  */
 export function parseTable(text: string, what: string): { table: Record<string, string> } | { problem: string } {
   const table: Record<string, string> = {};
-  const rows = lines(text);
-  for (const [i, line] of rows.entries()) {
+  for (const [i, line] of lines(text).entries()) {
+    if (line.trim() === '') continue;
     const at = line.indexOf('=');
     const key = at < 0 ? '' : line.slice(0, at).trim();
     if (!key) return { problem: `Line ${i + 1} of the ${what} needs the form NAME=value.` };
     if (RESERVED.has(key)) return { problem: `The ${what} can't use ${key} as a name.` };
     if (Object.hasOwn(table, key)) return { problem: `The ${what} list ${key} twice; keep one.` };
-    table[key] = line.slice(at + 1).trim();
+    table[key] = line.slice(at + 1);
   }
-  if (rows.length > MAX_TABLE) return { problem: `The ${what} can hold at most ${MAX_TABLE} entries.` };
+  if (Object.keys(table).length > MAX_TABLE) return { problem: `The ${what} can hold at most ${MAX_TABLE} entries.` };
   return { table };
 }
 
-/** The startup timeout typed, as seconds, or the sentence that says what is wrong with it. Blank is the default. */
+/**
+ * The startup timeout typed, as seconds, or the sentence that says what is wrong with it. Blank is the default. Any
+ * number above 0 up to the most the engine takes, fractions included, as the engine's own check allows.
+ */
 function parseTimeout(text: string): { seconds?: number } | { problem: string } {
   if (!text.trim()) return {};
   const seconds = Number(text.trim());
-  if (!Number.isFinite(seconds) || seconds < 1 || seconds > MAX_STARTUP_TIMEOUT)
-    return { problem: `The startup timeout is a number of seconds from 1 to ${MAX_STARTUP_TIMEOUT}.` };
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_STARTUP_TIMEOUT)
+    return { problem: `The startup timeout is a number of seconds above 0, at most ${MAX_STARTUP_TIMEOUT}.` };
   return { seconds };
 }
 
@@ -342,14 +383,16 @@ export interface ServerSaveParams {
 
 /**
  * The server form as extensions.mcp.save's params, or the sentence that says what to fix. Only the chosen transport's
- * fields go: a program gets its command, arguments, env, inheritEnv and working folder; an address its url and
- * headers. So the definition has exactly one of command and url, as the engine requires. Empty lists and tables are
+ * fields go: a program gets its command, arguments (one per line, exactly as written), env, inheritEnv and working
+ * folder; an address its url and headers. So the definition has exactly one of command and url, as the engine requires. Empty lists and tables are
  * left out rather than written as empty.
  */
 export function serverSaveParams(d: ServerDraft, create: boolean): ServerSaveParams | { problem: string } {
-  const name = d.name.trim();
-  if (!SERVER_NAME.test(name)) return { problem: 'Name the server with 1 to 32 letters, digits, - or _.' };
-  if (RESERVED.has(name)) return { problem: `${name} can't be a server name; pick another.` };
+  if (d.locked) return { problem: d.locked };
+  // An edit's name is the server's own and can't be changed here, so only a new one is checked.
+  const name = create ? d.name.trim() : d.name;
+  if (create && !SERVER_NAME.test(name)) return { problem: 'Name the server with 1 to 32 letters, digits, - or _.' };
+  if (create && RESERVED.has(name)) return { problem: `${name} can't be a server name; pick another.` };
   const timeout = parseTimeout(d.startupTimeout);
   if ('problem' in timeout) return timeout;
   const common = {
@@ -410,7 +453,7 @@ export function envNameFor(key: string): string {
  */
 export function secretWarnings(text: string): string[] {
   const warnings: string[] = [];
-  for (const line of lines(text)) {
+  for (const line of entryLines(text)) {
     const at = line.indexOf('=');
     if (at <= 0) continue;
     const key = line.slice(0, at).trim();

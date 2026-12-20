@@ -15,6 +15,15 @@ import type {
   McpServerStatus,
 } from '../../../src/engine/protocol/results';
 import {
+  type Editing,
+  type ExtensionActions,
+  extensionActions,
+  isEditing,
+  type RowContext,
+  type ServerChange,
+  skillKey,
+} from '../extensionsactions';
+import {
   CHANGES_APPLY_TEXT,
   EDIT_IN_APP_TEXT,
   type EnableTarget,
@@ -28,76 +37,31 @@ import {
   pluginCountsLine,
   pluginTarget,
   restartLine,
+  serverChangeText,
   serverStatusLine,
   serverTarget,
   skillGroups,
   skillTarget,
 } from '../extensionspage';
 import { Search } from '../icons';
-import { type EditorActions, ServerEditor, ServerForm, SkillEditor, SkillForm, SkillViewer } from './ExtensionForms';
+import { ServerEditor, ServerForm, SkillEditor, SkillForm, SkillViewer } from './ExtensionForms';
 import { NothingYet } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, RisingBanner, useLoad, usePending } from './page';
 
-/**
- * What the Extensions page asks the engine to do. Each one rejects with the engine's sentence when it is refused, so
- * the page can show it; a change also tells the page to reload and to say that it applies to the next conversation.
- */
-export interface ExtensionActions extends EditorActions {
-  enable: (target: EnableTarget, enabled: boolean) => Promise<void>;
-  /** Restart servers: the statuses the engine returns for every server it runs now. */
-  restart: () => Promise<McpServerStatus[]>;
-}
-
-/** The page's actions over `request`; after each change, `changed` runs (the banner and a reload). */
-export function extensionActions(request: Request, changed: () => void): ExtensionActions {
-  return {
-    enable: (target, enabled) => request('extensions.enable', { ...target, enabled }).then(changed),
-    restart: async () => {
-      const { servers } = await request('extensions.restart', {});
-      changed();
-      return servers;
-    },
-    getSkill: async ({ origin, name }) => {
-      const detail = await request('extensions.get', { kind: 'skill', origin, name });
-      if (detail.kind !== 'skill') throw new Error('The engine sent something other than a skill. Reload the page.');
-      return detail;
-    },
-    saveSkill: (params) => request('extensions.skill.save', params).then(changed),
-    deleteSkill: (name) => request('extensions.skill.delete', { name }).then(changed),
-    getServer: async (name) => {
-      const detail = await request('extensions.get', { kind: 'server', name });
-      if (detail.kind !== 'server') throw new Error('The engine sent something other than a server. Reload the page.');
-      return detail.server;
-    },
-    saveServer: (params) => request('extensions.mcp.save', params).then(changed),
-    removeServer: (name) => request('extensions.mcp.remove', { name }).then(changed),
-  };
-}
-
-/** Which editor is open: a new skill or server, or the one for a row (by its key). One at a time. */
-export type Editing = { kind: 'skill' | 'server'; key: string } | undefined;
-
-/** A skill row's key: origin, name and file, since a shadowed skill shares its name with the one that won. */
-const skillKey = (s: ExtensionSkillRow) => `${s.origin}/${s.name}/${s.file}`;
-
-/** What the rows need from the page: whether they may change anything, and how to say a change failed. */
-interface RowContext {
-  canEdit: boolean;
-  actions: ExtensionActions;
-  onError: (message: string) => void;
-  editing: Editing;
-  setEditing: (editing: Editing) => void;
-  /** A server was saved: the page offers Restart servers. */
-  onServerSaved: () => void;
-}
-
-/** Whether `kind`'s editor for `key` is the open one. */
-const isEditing = (ctx: RowContext, kind: 'skill' | 'server', key: string) =>
-  ctx.editing?.kind === kind && ctx.editing.key === key;
-
 /** A row's Edit or View button, which opens its editor under it (and shuts any other). */
-function OpenButton({ label, open, onOpen }: { label: string; open: boolean; onOpen: () => void }): ReactNode {
-  return <Button variant="ghost" label={label} aria-expanded={open} onClick={onOpen} />;
+function OpenButton({
+  label,
+  name,
+  open,
+  onOpen,
+}: {
+  label: string;
+  /** The accessible name, naming the item: "Edit the github server". */
+  name: string;
+  open: boolean;
+  onOpen: () => void;
+}): ReactNode {
+  return <Button variant="ghost" label={label} aria-label={name} aria-expanded={open} onClick={onOpen} />;
 }
 
 /**
@@ -160,6 +124,7 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
             <span className="row-actions">
               <OpenButton
                 label={skill.editable ? 'Edit' : 'View'}
+                name={`${skill.editable ? 'Edit' : 'View'} the ${skill.name} skill`}
                 open={open}
                 onOpen={() => ctx.setEditing(open ? undefined : { kind: 'skill', key })}
               />
@@ -271,16 +236,20 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
               {server.editable && (
                 <OpenButton
                   label="Edit"
+                  name={`Edit the ${server.name} server`}
                   open={open}
                   onOpen={() => ctx.setEditing(open ? undefined : { kind: 'server', key: server.name })}
                 />
               )}
-              <EnableSwitch
-                label={`Use the ${server.name} server`}
-                on={server.enabled}
-                target={serverTarget(server)}
-                ctx={ctx}
-              />
+              {/* While its editor is open, the form owns the server's definition, so a switch here can't go stale under it. */}
+              {!open && (
+                <EnableSwitch
+                  label={`Use the ${server.name} server`}
+                  on={server.enabled}
+                  target={serverTarget(server)}
+                  ctx={ctx}
+                />
+              )}
             </span>
           )
         }
@@ -290,7 +259,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
           <ServerEditor
             name={server.name}
             actions={ctx.actions}
-            onSaved={ctx.onServerSaved}
+            onChanged={ctx.onServerChanged}
             onClose={() => ctx.setEditing(undefined)}
           />
         </li>
@@ -327,7 +296,7 @@ function ServersSection({
   ctx,
   searching,
   statuses,
-  saved,
+  change,
   onRestart,
 }: {
   servers: ExtensionServerRow[];
@@ -335,8 +304,8 @@ function ServersSection({
   ctx: RowContext;
   searching: boolean;
   statuses?: McpServerStatus[];
-  /** A server was saved since the last restart, so the page offers one. */
-  saved: boolean;
+  /** A config.toml server was saved or removed since the last restart, so the page offers one. */
+  change?: ServerChange;
   onRestart: () => Promise<void>;
 }): ReactNode {
   const [restarting, run] = usePending();
@@ -364,23 +333,13 @@ function ServersSection({
         )}
       </div>
       {!mcpAvailable && <Text type="supporting">{MCP_IN_APP_TEXT}</Text>}
-      {saved && (
-        <RisingBanner
-          status="info"
-          title={
-            canRestart
-              ? 'Saved to config.toml. Restart servers to start it with these settings.'
-              : 'Saved to config.toml.'
-          }
-          collapsible={false}
-        />
-      )}
+      {change && <RisingBanner status="info" title={serverChangeText(change, canRestart)} collapsible={false} />}
       {isEditing(ctx, 'server', 'new') && (
         <ServerForm
           start={emptyServerDraft()}
           create
           actions={ctx.actions}
-          onSaved={ctx.onServerSaved}
+          onChanged={ctx.onServerChanged}
           onClose={() => ctx.setEditing(undefined)}
         />
       )}
@@ -500,14 +459,14 @@ export function ExtensionsView({
   const [error, setError] = useState<string>();
   const [statuses, setStatuses] = useState(startStatuses);
   const [editing, setEditing] = useState<Editing>(startEditing);
-  const [serverSaved, setServerSaved] = useState(false);
+  const [serverChange, setServerChange] = useState<ServerChange>();
   const ctx: RowContext = {
     canEdit: list.canEdit,
     actions,
     onError: setError,
     editing,
     setEditing,
-    onServerSaved: () => setServerSaved(true),
+    onServerChanged: setServerChange,
   };
   const shown = filterExtensions(list, query);
   const searching = query.trim() !== '';
@@ -515,7 +474,7 @@ export function ExtensionsView({
     actions.restart().then(
       (s) => {
         setStatuses(s);
-        setServerSaved(false);
+        setServerChange(undefined);
       },
       (e: Error) => setError(e.message),
     );
@@ -541,7 +500,7 @@ export function ExtensionsView({
         ctx={ctx}
         searching={searching}
         statuses={statuses}
-        saved={serverSaved}
+        change={serverChange}
         onRestart={restart}
       />
       <PluginsSection plugins={shown.plugins} skipped={list.skippedPlugins} ctx={ctx} searching={searching} />

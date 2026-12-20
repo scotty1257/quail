@@ -4,11 +4,11 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useState } from 'react';
-import type { ExtensionSkillRow, McpServerDefinition } from '../../../src/engine/protocol/results';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import type { ExtensionSkillRow } from '../../../src/engine/protocol/results';
+import type { EditorActions, ServerChange } from '../extensionsactions';
 import {
   type ServerDraft,
-  type ServerSaveParams,
   type SkillDraft,
   secretWarnings,
   serverDraftFrom,
@@ -24,48 +24,84 @@ import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from
  * engine refuses, and shows the engine's sentence.
  */
 
-/** A skill's text as extensions.get returns it. */
-export interface SkillText {
-  description: string;
-  body: string;
-  file: string;
-  editable: boolean;
-}
-
-/** What the editors ask the engine; each rejects with the engine's sentence. */
-export interface EditorActions {
-  getSkill: (skill: Pick<ExtensionSkillRow, 'origin' | 'name'>) => Promise<SkillText>;
-  saveSkill: (params: ReturnType<typeof skillSaveParams>) => Promise<void>;
-  deleteSkill: (name: string) => Promise<void>;
-  getServer: (name: string) => Promise<McpServerDefinition>;
-  saveServer: (params: ServerSaveParams) => Promise<void>;
-  removeServer: (name: string) => Promise<void>;
+/**
+ * The wiring of a destructive button that asks first: whether the question shows, whether the action runs, and the
+ * focus. "Keep it" puts the focus back on the button that asked, which the question had replaced, so the keyboard
+ * is where it was. The action runs once however often it is confirmed; when it works, `done` runs, and when the
+ * engine refuses, `fail` gets its sentence.
+ */
+export function useConfirmedDelete(
+  action: () => Promise<void>,
+  done: () => void,
+  fail: (message: string) => void,
+): {
+  confirming: boolean;
+  busy: boolean;
+  /** For the button that asks: the focus comes back to it on Keep it. */
+  askRef: RefObject<HTMLButtonElement | null>;
+  ask: () => void;
+  keep: () => void;
+  confirm: () => void;
+} {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, run] = usePending();
+  const askRef = useRef<HTMLButtonElement>(null);
+  const kept = useRef(false);
+  useEffect(() => {
+    if (confirming || !kept.current) return;
+    kept.current = false;
+    askRef.current?.focus();
+  }, [confirming]);
+  return {
+    confirming,
+    busy,
+    askRef,
+    ask: () => setConfirming(true),
+    keep: () => {
+      kept.current = true;
+      setConfirming(false);
+    },
+    confirm: () =>
+      void run(async () => {
+        await action();
+        return true;
+      }).then(
+        (worked) => worked && done(),
+        (e: Error) => fail(e.message),
+      ),
+  };
 }
 
 /**
- * An inline "are you sure" for a destructive button: the question, a way back, and the button that does it, which
- * says so while it runs.
+ * An inline "are you sure" for a destructive button: the question, said by a screen reader as it appears, a way
+ * back, which takes the focus so Enter or Esc-then-Tab never lands on the action by surprise, and the button that
+ * does it, which says so while it runs.
  */
 function Confirm({
   question,
   action,
   doing,
-  busy,
-  onConfirm,
-  onKeep,
+  confirm,
 }: {
   question: string;
   action: string;
   doing: string;
-  busy: boolean;
-  onConfirm: () => void;
-  onKeep: () => void;
+  confirm: ReturnType<typeof useConfirmedDelete>;
 }): ReactNode {
+  const keepRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => keepRef.current?.focus(), []);
   return (
     <span className="row-actions">
-      <Text type="supporting">{question}</Text>
-      <Button variant="ghost" label="Keep it" onClick={onKeep} />
-      <Button variant="destructive" label={busy ? doing : action} isDisabled={busy} onClick={onConfirm} />
+      <span role="status">
+        <Text type="supporting">{question}</Text>
+      </span>
+      <Button ref={keepRef} variant="ghost" label="Keep it" onClick={confirm.keep} />
+      <Button
+        variant="destructive"
+        label={confirm.busy ? doing : action}
+        isDisabled={confirm.busy}
+        onClick={confirm.confirm}
+      />
     </span>
   );
 }
@@ -88,9 +124,8 @@ export function SkillForm({
 }): ReactNode {
   const [draft, setDraft] = useState(start);
   const [error, setError] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
   const [saving, runSave] = usePending();
-  const [deleting, runDelete] = usePending();
+  const trash = useConfirmedDelete(() => actions.deleteSkill(draft.name), onClose, setError);
   const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
   const save = () => {
     const problem = skillDraftProblem(draft);
@@ -100,14 +135,6 @@ export function SkillForm({
       setError(e.message),
     );
   };
-  const trash = () =>
-    void runDelete(async () => {
-      await actions.deleteSkill(draft.name);
-      return true;
-    }).then(
-      (done) => done && onClose(),
-      (e: Error) => setError(e.message),
-    );
   return (
     <form
       className="field-block"
@@ -134,19 +161,12 @@ export function SkillForm({
       />
       <TextArea label="Instructions" rows={12} value={draft.body} onChange={(body) => set({ body })} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      {confirming ? (
-        <Confirm
-          question="Move this skill to the trash?"
-          action="Move to trash"
-          doing="Moving…"
-          busy={deleting}
-          onConfirm={trash}
-          onKeep={() => setConfirming(false)}
-        />
+      {trash.confirming ? (
+        <Confirm question="Move this skill to the trash?" action="Move to trash" doing="Moving…" confirm={trash} />
       ) : (
         <span className="row-actions">
           <Button variant="ghost" label="Cancel" onClick={onClose} />
-          {!create && <Button variant="destructive" label="Delete" onClick={() => setConfirming(true)} />}
+          {!create && <Button ref={trash.askRef} variant="destructive" label="Delete" onClick={trash.ask} />}
           <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
         </span>
       )}
@@ -279,47 +299,47 @@ function AddressFields({ draft, set }: { draft: ServerDraft; set: (part: Partial
 
 /**
  * The MCP server form: a name (only for a new server), how quail reaches it (a program it runs, or a url), that
- * way's fields, and whether it is on, trusted and how long it may take to start. A config.toml server can also be
- * removed, after asking. A save writes config.toml; servers pick it up on Restart servers.
+ * way's fields, whether it is trusted and how long it may take to start. On or off is the row's switch, not a field
+ * here: a new server is saved on, and an edit keeps the switch's state from when the form opened (the row hides its
+ * switch meanwhile). A config.toml server can also be removed, after asking. Saves and removals write config.toml;
+ * servers pick them up on Restart servers. A server the form can't show exactly (`locked`) says so and isn't saved.
  */
 export function ServerForm({
   start,
   create,
   actions,
-  onSaved,
+  onChanged,
   onClose,
 }: {
   start: ServerDraft;
   create: boolean;
   actions: EditorActions;
-  /** The save worked: the page offers Restart servers. */
-  onSaved: () => void;
+  /** A save or removal worked: the page offers Restart servers. */
+  onChanged: (change: ServerChange) => void;
   onClose: () => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
   const [error, setError] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
   const [saving, runSave] = usePending();
-  const [removing, runRemove] = usePending();
+  const removal = useConfirmedDelete(
+    () => actions.removeServer(start.name),
+    () => {
+      onChanged('removed');
+      onClose();
+    },
+    setError,
+  );
   const set = (part: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...part }));
   const save = () => {
     const params = serverSaveParams(draft, create);
     if ('problem' in params) return setError(params.problem);
     setError(undefined);
     const close = () => {
-      onSaved();
+      onChanged('saved');
       onClose();
     };
     saveAndClose(runSave, () => actions.saveServer(params), close).catch((e: Error) => setError(e.message));
   };
-  const remove = () =>
-    void runRemove(async () => {
-      await actions.removeServer(start.name);
-      return true;
-    }).then(
-      (done) => done && onClose(),
-      (e: Error) => setError(e.message),
-    );
   return (
     <form
       className="field-block"
@@ -329,6 +349,7 @@ export function ServerForm({
         save();
       }}
     >
+      {start.locked && <Text type="supporting">{start.locked}</Text>}
       {create && (
         <TextInput
           label="Name"
@@ -359,27 +380,24 @@ export function ServerForm({
       />
       <TextInput
         label="Startup timeout in seconds (optional)"
-        inputMode="numeric"
+        inputMode="decimal"
         value={draft.startupTimeout}
         onChange={(startupTimeout) => set({ startupTimeout })}
         placeholder="30"
       />
-      <CheckboxInput label="Use this server" value={draft.enabled} onChange={(enabled) => set({ enabled })} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      {confirming ? (
-        <Confirm
-          question="Remove this server from config.toml?"
-          action="Remove"
-          doing="Removing…"
-          busy={removing}
-          onConfirm={remove}
-          onKeep={() => setConfirming(false)}
-        />
+      {removal.confirming ? (
+        <Confirm question="Remove this server from config.toml?" action="Remove" doing="Removing…" confirm={removal} />
       ) : (
         <span className="row-actions">
           <Button variant="ghost" label="Cancel" onClick={onClose} />
-          {!create && <Button variant="destructive" label="Remove" onClick={() => setConfirming(true)} />}
-          <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
+          {!create && <Button ref={removal.askRef} variant="destructive" label="Remove" onClick={removal.ask} />}
+          <Button
+            type="submit"
+            variant="primary"
+            label={saving ? 'Saving…' : 'Save'}
+            isDisabled={saving || start.locked !== undefined}
+          />
         </span>
       )}
     </form>
@@ -390,12 +408,12 @@ export function ServerForm({
 export function ServerEditor({
   name,
   actions,
-  onSaved,
+  onChanged,
   onClose,
 }: {
   name: string;
   actions: EditorActions;
-  onSaved: () => void;
+  onChanged: (change: ServerChange) => void;
   onClose: () => void;
 }): ReactNode {
   const def = useLoad(() => actions.getServer(name), [name]);
@@ -406,7 +424,7 @@ export function ServerEditor({
       start={serverDraftFrom(name, def.data)}
       create={false}
       actions={actions}
-      onSaved={onSaved}
+      onChanged={onChanged}
       onClose={onClose}
     />
   );

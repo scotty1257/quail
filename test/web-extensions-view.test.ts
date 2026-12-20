@@ -1,8 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { ExtensionActions } from '../web/src/extensionsactions';
 import { CHANGES_APPLY_TEXT, EDIT_IN_APP_TEXT, MCP_IN_APP_TEXT, PLUGINS_OFF_TEXT } from '../web/src/extensionspage';
-import { type ExtensionActions, ExtensionsPage, ExtensionsView } from '../web/src/views/Extensions';
+import { ExtensionsPage, ExtensionsView } from '../web/src/views/Extensions';
 import type { Request } from '../web/src/views/page';
 import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
 
