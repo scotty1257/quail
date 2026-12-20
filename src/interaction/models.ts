@@ -77,6 +77,9 @@ const FAMILIES: [RegExp, string][] = [
   [/lfm/, 'liquid'],
   [/flint/, 'recursive'],
   [/inkling/, 'thinkingmachines'],
+  [/minimax/, 'minimax'],
+  [/mimo/, 'xiaomi'],
+  [/stepfun|^step-?\d/, 'stepfun'],
 ];
 
 /** Vendor prefixes that name a lab another provider spells differently, so a Lab selector lists each lab once. */
@@ -87,6 +90,9 @@ const LAB_ALIASES: Record<string, string> = {
   liquidai: 'liquid',
   recursivesi: 'recursive',
   'ornith-ai': 'ornith',
+  minimaxai: 'minimax',
+  xiaomimimo: 'xiaomi',
+  'stepfun-ai': 'stepfun',
 };
 
 /**

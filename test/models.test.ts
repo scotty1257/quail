@@ -45,6 +45,9 @@ describe('labOf', () => {
     expect(labOf('hf.co/LiquidAI/LFM2-8B-A1B-GGUF')).toBe('liquid');
     expect(labOf('hf.co/RecursiveSI/flint')).toBe('recursive');
     expect(labOf('hf.co/ornith-ai/Ornith-1.5-35B-A3B-GGUF')).toBe('ornith');
+    expect(labOf('hf.co/MiniMaxAI/MiniMax-M3.1-Flash')).toBe('minimax');
+    expect(labOf('hf.co/XiaomiMiMo/MiMo-V2.6-Flash')).toBe('xiaomi');
+    expect(labOf('hf.co/stepfun-ai/Step-5')).toBe('stepfun');
   });
 
   it("reads the lab of OpenRouter's latest-version aliases, whose vendor starts with a tilde", () => {
@@ -63,6 +66,9 @@ describe('labOf', () => {
     expect(labOf('local/lfm2-24b-a2b')).toBe('liquid');
     expect(labOf('local/flint-40b-gguf')).toBe('recursive');
     expect(labOf('local/inkling-small')).toBe('thinkingmachines');
+    expect(labOf('local/minimax-m2.7-gguf')).toBe('minimax');
+    expect(labOf('local/mimo-v2.6-flash-gguf')).toBe('xiaomi');
+    expect(labOf('local/step-3.7-flash-gguf')).toBe('stepfun');
   });
 
   it('names the lab that made a model, not the one whose model it was built on', () => {

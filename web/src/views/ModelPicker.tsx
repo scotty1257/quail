@@ -34,8 +34,10 @@ import {
   menuPlacement,
   menuRoom,
   modelsToShow,
+  moreRows,
   moveCursor,
   NEVER_OPENED,
+  PAGE,
   type PickerFilter,
   type PickerRow,
   pickerRows,
@@ -162,19 +164,39 @@ function ModelRows({
   const [filter, setFilter] = useState(EMPTY_FILTER);
   // Until a key or a filter moves it, the highlight is on the current model.
   const [moved, setMoved] = useState<number>();
-  const { rows, hidden } = pickerRows(list.models, filter, current);
+  // How many rows are drawn: a page, and a page more each time the list nears its end.
+  const [limit, setLimit] = useState(PAGE);
+  const { rows, hidden } = pickerRows(list.models, filter, current, limit);
+  const total = rows.length + hidden;
   const cursor = Math.max(0, Math.min(moved ?? startCursor(rows), rows.length - 1));
-  // A changed filter is a new list, so the highlight goes back to its first row.
+  // A changed filter is a new list, so the highlight goes back to its first row and the list to its first page.
   const change = (next: PickerFilter) => {
     setFilter(next);
     setMoved(0);
+    setLimit(PAGE);
   };
 
   const listRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  // The marker after the last drawn row: once it scrolls within a few rows of view, the next page is drawn, so the
+  // whole list scrolls without drawing several hundred rows up front.
+  useEffect(() => {
+    const end = endRef.current;
+    if (!end || hidden === 0 || typeof IntersectionObserver !== 'function') return;
+    const watch = new IntersectionObserver(
+      (seen) => seen.some((e) => e.isIntersecting) && setLimit((n) => moreRows(n, total)),
+      { root: listRef.current, rootMargin: '0px 0px 400px 0px' },
+    );
+    watch.observe(end);
+    return () => watch.disconnect();
+  }, [hidden, total]);
+
+  // The highlight, or a new filter, brings its row into view. A page drawn as the owner scrolls does not: it would pull
+  // the list back up to the highlight.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the highlight is the trigger; the effect reads the DOM.
   useEffect(() => {
     listRef.current?.querySelector('.model-cursor')?.scrollIntoView?.({ block: 'nearest' });
-  }, [cursor, rows.length]);
+  }, [cursor, filter]);
 
   const onKeyDown = (e: KeyboardEvent) => {
     // Escape closes the menu and gives the focus back to its button. The press is claimed here, so Astryx's layer
@@ -195,7 +217,10 @@ function ModelRows({
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
-    setMoved(moveCursor(cursor, e.key, rows.length));
+    // The arrows reach past the last drawn row too: the next page is drawn under it.
+    const atEnd = e.key === 'ArrowDown' && cursor === rows.length - 1 && hidden > 0;
+    if (atEnd) setLimit(moreRows(limit, total));
+    setMoved(atEnd ? cursor + 1 : moveCursor(cursor, e.key, rows.length));
   };
 
   return (
@@ -270,8 +295,8 @@ function ModelRows({
             />
           ))}
         </List>
+        {hidden > 0 && <div ref={endRef} className="model-rows-end" aria-hidden="true" />}
       </div>
-      {hidden > 0 && <Text type="supporting">{hidden} more: type or filter to narrow the list.</Text>}
       {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
       <p className="sr-only" aria-live="polite">
         {liveLine(rows.length, hidden, rows[cursor] && spokenRow(rows[cursor], rows))}

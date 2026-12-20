@@ -6153,6 +6153,12 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/* The marker after the last drawn row, which draws the next page as it nears the view. It is a pixel tall because a
+   box with no height may never count as in view. */
+.model-rows-end {
+  block-size: 1px;
+}
+
 /* A lab's mark at the start of a row, 20px (--spacing-5) in the lab's own colours, centred on the row's name and id. */
 .lab-mark {
   display: block;

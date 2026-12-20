@@ -56,8 +56,16 @@ export const INCOMPLETE_TEXT = "Some models may be missing: a provider's list co
 /** The line in place of the rows when the filters leave none. */
 export const EMPTY_TEXT = 'No models match. Clear a filter.';
 
-/** The most rows shown at once: OpenRouter alone lists several hundred models, and typing narrows the rest. */
-export const SHOWN = 50;
+/**
+ * How many rows the picker draws at a time. OpenRouter alone lists several hundred models, and each row is a mark, a
+ * name and a line of facts, so the list draws a page and the next one as the owner scrolls near its end (moreRows).
+ */
+export const PAGE = 60;
+
+/** How many rows to draw after the owner nears the end of `drawn`: a page more, or every match when fewer are left. */
+export function moreRows(drawn: number, total: number): number {
+  return Math.min(total, drawn + PAGE);
+}
 
 /** Whether the Local and Remote chips show: only when the list has both, since one alone would filter nothing. */
 export function showsLocation(models: ModelChoice[]): boolean {
@@ -132,14 +140,18 @@ export function pickerOrder(models: ModelChoice[], current?: string): ModelChoic
  */
 const withName = (m: ModelChoice): ModelChoice => ({ ...m, label: `${m.label} ${choiceName(m)}` });
 
-/** The rows that pass the filter, in the picker's order, at most SHOWN of them, and how many more matched. */
+/**
+ * The rows that pass the filter, in the picker's order, the first `limit` of them (a page unless given), and how many
+ * more matched, which the list draws as the owner scrolls to them.
+ */
 export function pickerRows(
   models: ModelChoice[],
   filter: PickerFilter,
   current?: string,
+  limit = PAGE,
 ): { rows: PickerRow[]; hidden: number } {
   const matches = pickerOrder(filterModels(models.map(withName), modelFilter(models, filter)), current);
-  const rows = matches.slice(0, SHOWN).map((m) => ({
+  const rows = matches.slice(0, limit).map((m) => ({
     id: m.id,
     name: choiceName(m),
     hint: [factsHint(m), ...details(m).filter((d) => d !== 'loaded')].filter(Boolean).join(' · '),
@@ -158,11 +170,17 @@ export function labMark(lab: string): LabMarkDrawing | undefined {
   return Object.hasOwn(LAB_MARKS, lab) ? LAB_MARKS[lab] : undefined;
 }
 
-/** How tall the model menu is when the window has room for it: the filter box, the chips and about nine rows. */
-export const MENU_HEIGHT = 420;
+/**
+ * How tall the model menu is when the window has room for it: the filter box, the chips and about fourteen rows, so
+ * scrolling several hundred models is not a peephole. A short window gives it less (menuRoom).
+ */
+export const MENU_HEIGHT = 600;
 
-/** How wide the model menu is: a model's name and its id beside the mark, with the tags after the name. */
-export const MENU_WIDTH = 380;
+/**
+ * How wide the model menu is: room for a model's name with its tags and its id with the facts on one line each, so
+ * most rows don't wrap. Popover caps it at the window's width.
+ */
+export const MENU_WIDTH = 560;
 
 /** The space kept between the menu and the window's edge, and its button, so its shadow is not cut off. */
 const MENU_MARGIN = 16;
@@ -393,10 +411,13 @@ export function spokenRow(row: PickerRow, shown: PickerRow[]): string {
   return `${shared ? `${row.name}, ${row.id}` : row.name}${tags.length > 0 ? ` (${tags.join(', ')})` : ''}`;
 }
 
-/** What a screen reader hears as the list changes: how many models match, and the row the arrows are on. */
+/**
+ * What a screen reader hears as the list changes: how many models match, and the row the arrows are on. Every match
+ * is in reach (the arrows and scrolling draw the rest), so the count is all of them.
+ */
 export function liveLine(shown: number, hidden: number, highlighted: string | undefined): string {
   if (shown === 0 || !highlighted) return EMPTY_TEXT;
   const total = shown + hidden;
   const count = total === 1 ? '1 model matches' : `${total} models match`;
-  return `${count}${hidden > 0 ? `, the first ${shown} shown` : ''}. ${highlighted} is highlighted.`;
+  return `${count}. ${highlighted} is highlighted.`;
 }

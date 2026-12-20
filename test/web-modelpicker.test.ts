@@ -24,9 +24,11 @@ import {
   modelsToShow,
   modelTip,
   modelToOpen,
+  moreRows,
   moveCursor,
   NEVER_OPENED,
   offeredPick,
+  PAGE,
   type PickerFilter,
   type PickerRow,
   pickerRows,
@@ -34,7 +36,6 @@ import {
   readsList,
   rememberedModels,
   rememberModels,
-  SHOWN,
   showsLocation,
   spokenRow,
   startCursor,
@@ -207,12 +208,23 @@ describe("the model picker's filters", () => {
     expect(ids(models, { text: 'sonnet 4.5' })).toEqual(['anthropic/claude-sonnet-4.5']);
   });
 
-  it('shows the first rows of a long list and counts the rest, which typing narrows', () => {
-    const many = Array.from({ length: SHOWN + 30 }, (_, i) => remote(`lab/model-${i}`, 'lab', 'free'));
+  it('draws a page of a long list and counts the rest, which scrolling draws', () => {
+    const many = Array.from({ length: PAGE + 30 }, (_, i) => remote(`lab/model-${i}`, 'lab', 'free'));
     const all = pickerRows(many, EMPTY_FILTER);
-    expect(all.rows).toHaveLength(SHOWN);
+    expect(all.rows).toHaveLength(PAGE);
     expect(all.hidden).toBe(30);
     expect(pickerRows(many, filter({ text: 'model-7' })).hidden).toBe(0);
+    // Scrolling near the end asks for the next page, which reaches every model.
+    const next = pickerRows(many, EMPTY_FILTER, undefined, moreRows(PAGE, many.length));
+    expect(next.rows).toHaveLength(PAGE + 30);
+    expect(next.rows.at(-1)?.id).toBe(`openrouter/lab/model-${PAGE + 29}`);
+    expect(next.hidden).toBe(0);
+  });
+
+  it('draws a page more at a time, never past the matches', () => {
+    expect(moreRows(PAGE, 1000)).toBe(2 * PAGE);
+    expect(moreRows(PAGE, PAGE + 5)).toBe(PAGE + 5);
+    expect(moreRows(PAGE, 10)).toBe(10);
   });
 });
 
@@ -409,7 +421,8 @@ describe("the picker's line for a screen reader", () => {
   it('says how many models match and which one is highlighted', () => {
     expect(liveLine(3, 0, 'local/a')).toBe('3 models match. local/a is highlighted.');
     expect(liveLine(1, 0, 'local/a')).toBe('1 model matches. local/a is highlighted.');
-    expect(liveLine(50, 253, 'local/a')).toBe('303 models match, the first 50 shown. local/a is highlighted.');
+    // Every match is in reach by scrolling, so the count is all of them, not the rows drawn so far.
+    expect(liveLine(50, 253, 'local/a')).toBe('303 models match. local/a is highlighted.');
     expect(liveLine(0, 0, undefined)).toBe(EMPTY_TEXT);
   });
 
@@ -486,6 +499,10 @@ describe("a lab's mark on a model's row", () => {
 
   it('draws the labs of the local models quail runs and the newer OpenRouter vendors', () => {
     for (const lab of ['liquid', 'recursive', 'thinkingmachines', 'nanbeige']) {
+      expect(labMark(lab)?.paths.length, lab).toBeGreaterThan(0);
+    }
+    // OpenRouter's vendor prefixes for these labs, as its catalogue spells them in December 2026.
+    for (const lab of ['amazon', 'minimax', 'particle-ai', 'perplexity', 'stepfun', 'typesafe', 'xiaomi']) {
       expect(labMark(lab)?.paths.length, lab).toBeGreaterThan(0);
     }
     // Ornith's mark is its mascot, a picture rather than paths.
