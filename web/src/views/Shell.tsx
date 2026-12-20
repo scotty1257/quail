@@ -31,8 +31,7 @@ import {
   NavArrowRight,
   Puzzle,
   Settings,
-  SidebarCollapse,
-  SidebarExpand,
+  Sidebar,
   User,
 } from '../icons';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
@@ -86,20 +85,22 @@ const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], AppIcon> = {
 const headingLogoSize = (mode: SideNavRenderMode, collapsed: boolean): LogoSize =>
   collapsed || mode === 'topbar' ? 'sm' : 'md';
 
-/** The sidebar's hide button, in the desktop app: it takes the whole sidebar away, and the reveal button brings it back. */
-const hideSidebar = (): void => setCollapsed('hidden', true);
-
-/** The button that brings the hidden sidebar back, standing on the window's top row after its buttons. */
-function RevealSidebar(): ReactNode {
+/**
+ * The desktop app's sidebar button: a round button with the sidebar glyph, as a Mac app's toolbar draws it. It hides
+ * the sidebar from the sidebar's top row and brings it back from the window's top row, the same glyph either way.
+ */
+function SidebarToggle({ hide, className }: { hide: boolean; className?: string }): ReactNode {
+  const label = hide ? 'Hide sidebar' : 'Show sidebar';
   return (
-    <IconButton
-      className="shell-reveal"
-      variant="ghost"
-      label="Show sidebar"
-      tooltip="Show sidebar"
-      icon={<Icon icon={SidebarExpand} />}
-      onClick={() => setCollapsed('hidden', false)}
-    />
+    <span className={className ? `shell-sidebar-toggle ${className}` : 'shell-sidebar-toggle'}>
+      <IconButton
+        variant="ghost"
+        label={label}
+        tooltip={label}
+        icon={<Icon icon={Sidebar} size="md" />}
+        onClick={() => setCollapsed('hidden', hide)}
+      />
+    </span>
   );
 }
 
@@ -128,13 +129,7 @@ export function ShellHeading({
   if (desktop && mode === 'default' && !collapsed) {
     return (
       <div className="shell-desktop-head">
-        <IconButton
-          variant="ghost"
-          label="Hide sidebar"
-          tooltip="Hide sidebar"
-          icon={<Icon icon={SidebarCollapse} />}
-          onClick={hideSidebar}
-        />
+        <SidebarToggle hide />
       </div>
     );
   }
@@ -752,7 +747,7 @@ export function Shell({
       banner={banners}
       contentPadding={4}
     >
-      {hidden && <RevealSidebar />}
+      {hidden && <SidebarToggle hide={false} className="shell-reveal" />}
       {children}
       <RecentPanel
         popover={panel}

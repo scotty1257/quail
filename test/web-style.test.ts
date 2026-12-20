@@ -670,8 +670,9 @@ describe('the browser stylesheet', () => {
     );
   });
 
-  it('draws nothing as a pill but the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
-    // --radius-full keeps Astryx's value and quail's rules never read it; the avatar, the dots (the turn stats' cache
+  it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
+    // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
+    // toolbar's round button), the avatar, the dots (the turn stats' cache
     // dot, live thinking's three, the dot in a neutral step's ring) and the rings (the model menu's placeholder mark
     // where a lab's logo would be, a tool step's mark on the timeline) are the only things drawn fully round, whichever
     // way a rule writes it.
@@ -681,6 +682,7 @@ describe('the browser stylesheet', () => {
       .filter((r) => decls(r.body).some(([p, v]) => /radius/.test(p) && /(?:^|\s)(?:50%|100%|9999px)/.test(v)))
       .flatMap((r) => r.selectors);
     expect(round).toEqual([
+      '.shell-sidebar-toggle',
       '.shell-avatar',
       '.thinking-dots > span',
       '.tool-ring',
@@ -1373,8 +1375,14 @@ describe('the surfaces and the one column', () => {
   const GLASS_TOLERANCE: Record<Theme, number> = { dark: 2, light: 8 };
 
   it.each(THEMES)('frosts the sidebar in the Quail app as its fill at 65% over the desktop, in %s', (theme) => {
-    const glass = declared(':root[data-title-bar="hidden"] .astryx-app-shell-sidenav', 'background-color');
-    expect(glass).toBe('var(--quail-sidebar-glass)');
+    // Painted once, as an image: Astryx's nav and its sticky header and foot inherit the background colour, so a
+    // translucent colour there was laid down again under each of them.
+    const selector = ':root[data-title-bar="hidden"] .astryx-app-shell-sidenav';
+    expect(declared(selector, 'background-color')).toBe('transparent');
+    expect(declared(selector, 'background-image')).toBe(
+      'linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass))',
+    );
+    const glass = 'var(--quail-sidebar-glass)';
     const grey = (v: number) => `#${Math.round(v).toString(16).padStart(2, '0').repeat(3)}`;
     const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
     for (const behind of [0, 128, 255]) {

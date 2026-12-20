@@ -158,6 +158,12 @@
    * than 65% of the fill over black, so even white comes within 3% of it, a little light over a dark desktop.
    */
   --quail-sidebar-glass: light-dark(#f7ffff62, #0c21215f);
+  /*
+   * The desktop app's round sidebar button, as a Mac toolbar's buttons are drawn on macOS 26: a faint fill and a
+   * fainter edge, in the text's colour, so it reads over the sidebar's glass and over the chat alike.
+   */
+  --quail-toolbar-button-fill: light-dark(#0000000a, #ffffff14);
+  --quail-toolbar-button-edge: light-dark(#00000014, #ffffff1a);
   --quail-chat-fill: var(--color-background-body);
   --quail-composer-fill: light-dark(#f4f8f8, #1a2626);
   --quail-composer-border: light-dark(#c3d3d3, #2b3c3c);

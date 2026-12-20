@@ -45,8 +45,6 @@ import {
   Settings as SettingsGlyph,
   ShareAndroid as ShareAndroidGlyph,
   ShareIos as ShareIosGlyph,
-  SidebarCollapse as SidebarCollapseGlyph,
-  SidebarExpand as SidebarExpandGlyph,
   Terminal as TerminalGlyph,
   TextBox as TextBoxGlyph,
   Text as TextGlyph,
@@ -128,8 +126,6 @@ export const RefreshDouble = iconoir(RefreshDoubleGlyph, 'refresh-double');
 export const Restart = iconoir(RestartGlyph, 'restart');
 export const Search = iconoir(SearchGlyph, 'search');
 export const Settings = iconoir(SettingsGlyph, 'settings');
-export const SidebarCollapse = iconoir(SidebarCollapseGlyph, 'sidebar-collapse');
-export const SidebarExpand = iconoir(SidebarExpandGlyph, 'sidebar-expand');
 export const ShareAndroid = iconoir(ShareAndroidGlyph, 'share-android');
 export const ShareIos = iconoir(ShareIosGlyph, 'share-ios');
 export const Terminal = iconoir(TerminalGlyph, 'terminal');
@@ -142,3 +138,21 @@ export const Voice = iconoir(VoiceGlyph, 'voice');
 export const Xmark = iconoir(XmarkGlyph, 'xmark');
 export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');
 export const ZoomOut = iconoir(ZoomOutGlyph, 'zoom-out');
+
+/**
+ * A window with its sidebar: a rounded frame, the sidebar's edge and three rows in it, as the Mac's own sidebar button
+ * draws it. Iconoir's sidebar icons carry an arrow that flips with the state; a Mac app shows the same glyph open or
+ * closed, so this one is drawn here, in Iconoir's 24px grid and 1.5 stroke.
+ */
+function SidebarGlyph(props: SVGProps<SVGSVGElement>) {
+  const line = { strokeLinecap: 'round' as const };
+  return createElement(
+    'svg',
+    { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, ...props },
+    createElement('rect', { x: 3, y: 4.5, width: 18, height: 15, rx: 3 }),
+    createElement('path', { d: 'M9.5 4.5v15' }),
+    createElement('path', { d: 'M5.75 8.25h1.5M5.75 10.75h1.5M5.75 13.25h1.5', ...line }),
+  );
+}
+
+export const Sidebar = iconoir(SidebarGlyph, 'sidebar');

@@ -213,7 +213,8 @@ describe('the app shell', () => {
       expect(out).not.toContain('astryx-side-nav-heading');
       const head = out.match(/<div class="shell-desktop-head">[\s\S]*?<\/div>/)?.[0] ?? '';
       expect(head).toContain('aria-label="Hide sidebar"');
-      expect(head).toContain('iconoir-sidebar-collapse');
+      expect(head).toContain('iconoir-sidebar');
+      expect(head).toContain('shell-sidebar-toggle');
     });
 
     it('is taken away whole once hidden, leaving a button on the top row to bring it back', () => {
@@ -221,9 +222,9 @@ describe('the app shell', () => {
       const out = html();
       expect(out).not.toContain('astryx-app-shell-sidenav');
       expect(out).not.toContain('shell-desktop-head');
-      const reveal = out.match(/<button[^>]*class="[^"]*shell-reveal[^"]*"[^>]*>/)?.[0] ?? '';
+      const reveal = out.match(/<span class="shell-sidebar-toggle shell-reveal">[\s\S]*?<\/span>/)?.[0] ?? '';
       expect(reveal).toContain('aria-label="Show sidebar"');
-      expect(out).toContain('iconoir-sidebar-expand');
+      expect(reveal).toContain('iconoir-sidebar');
     });
 
     it('stays in a browser however it was left, since only the app can hide it', () => {
