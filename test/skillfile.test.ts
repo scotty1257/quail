@@ -1,9 +1,11 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -11,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as SkillsModule from '../src/custom/skills';
 import { loadSkills, parseFrontmatter, scanSkills } from '../src/custom/skills';
 import {
   readUserSkill,
@@ -22,6 +25,20 @@ import {
 } from '../src/extensions/skillfile';
 import { skillsDir } from '../src/paths';
 
+/** Runs inside saveUserSkill's round-trip check: after the path checks, before the write. */
+const hooks = vi.hoisted(() => ({ beforeParse: undefined as undefined | (() => void), tamper: false }));
+vi.mock('../src/custom/skills', async (importOriginal) => {
+  const real = await importOriginal<typeof SkillsModule>();
+  return {
+    ...real,
+    parseSkill: (...args: Parameters<typeof real.parseSkill>) => {
+      hooks.beforeParse?.();
+      const loaded = real.parseSkill(...args);
+      return hooks.tamper && !('reason' in loaded) ? { ...loaded, description: 'something else' } : loaded;
+    },
+  };
+});
+
 const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 let cwd: string;
 
@@ -31,7 +48,11 @@ beforeEach(() => {
   vi.stubEnv('HOME', temp('quail-skillfile-home-'));
   cwd = temp('quail-skillfile-cwd-');
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  hooks.beforeParse = undefined;
+  hooks.tamper = false;
+});
 
 const draft = (over: Partial<SkillDraft> = {}): SkillDraft => ({
   name: 'pdf-tools',
@@ -198,7 +219,42 @@ describe('saveUserSkill', () => {
   });
 });
 
+describe('saveUserSkill against a swap and a misread', () => {
+  it('replaces a SKILL.md turned into a link after the check instead of writing through it', () => {
+    saveUserSkill(draft(), 'create');
+    const file = join(skillsDir(), 'pdf-tools', 'SKILL.md');
+    const outside = join(temp('quail-skillfile-outside-'), 'precious.md');
+    writeFileSync(outside, 'keep me\n');
+    hooks.beforeParse = () => {
+      rmSync(file);
+      symlinkSync(outside, file);
+    };
+    saveUserSkill(draft({ body: 'New body.' }), 'update');
+    expect(readFileSync(outside, 'utf8')).toBe('keep me\n');
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+    expect(readFileSync(file, 'utf8')).toContain('New body.');
+    expect(statSync(file).mode & 0o077).toBe(0);
+  });
+
+  it('refuses a draft that would not read back as written', () => {
+    hooks.tamper = true;
+    expect(() => saveUserSkill(draft(), 'create')).toThrow(/read back/);
+    expect(existsSync(join(skillsDir(), 'pdf-tools'))).toBe(false);
+  });
+
+  it('round-trips a body with Windows line ends', () => {
+    saveUserSkill(draft({ body: '# PDF\r\n\r\nSteps.\r\n' }), 'create');
+    expect(readUserSkill('pdf-tools').body).toBe('# PDF\n\nSteps.');
+    expect(loadSkills(cwd)[0].body).toBe('# PDF\n\nSteps.');
+  });
+});
+
 describe('readUserSkill', () => {
+  it('never creates the skills folder', () => {
+    expect(() => readUserSkill('nope')).toThrow(/no skill/i);
+    expect(existsSync(skillsDir())).toBe(false);
+  });
+
   it('refuses a skill that is not there', () => {
     expect(() => readUserSkill('nope')).toThrow(/no skill/i);
   });
@@ -230,6 +286,13 @@ describe('trashUserSkill', () => {
 
   it('refuses a missing skill', () => {
     expect(() => trashUserSkill('nope')).toThrow(/no skill/i);
+  });
+
+  it('refuses a .trash that is a regular file', () => {
+    saveUserSkill(draft(), 'create');
+    writeFileSync(join(skillsDir(), '.trash'), 'not a folder');
+    expect(() => trashUserSkill('pdf-tools')).toThrow(/isn't a folder/);
+    expect(existsSync(join(skillsDir(), 'pdf-tools', 'SKILL.md'))).toBe(true);
   });
 
   it('refuses a .trash that is a symlink', () => {

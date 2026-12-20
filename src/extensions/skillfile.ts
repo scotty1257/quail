@@ -1,8 +1,9 @@
-import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, type Stats } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, type Stats, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { MAX_BYTES, MAX_DESCRIPTION, NAME, parseFrontmatter, parseSkill } from '../custom/skills';
 import { skillsDir } from '../paths';
-import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { readSmallFile } from '../util/smallfile';
 
 /**
@@ -89,9 +90,13 @@ function lstatOrNone(path: string): Stats | undefined {
   }
 }
 
-/** The skills folder's real path, created 0700 if missing. */
-function realSkillsRoot(): string {
-  ensurePrivateDir(skillsDir());
+/**
+ * The skills folder's real path. A write creates it 0700 if missing; a read never creates anything, so a missing
+ * folder is undefined (no such skill).
+ */
+function realSkillsRoot(create: boolean): string | undefined {
+  if (create) ensurePrivateDir(skillsDir());
+  else if (!lstatOrNone(skillsDir())) return undefined;
   return realpathSync(skillsDir());
 }
 
@@ -103,12 +108,14 @@ function requireInside(root: string, path: string) {
 /**
  * A skill's folder in skillsDir(), checked: a valid name, and when it exists a real folder (not a link) inside.
  * `real` is the skills folder's real path; `dir` is under skillsDir() as configured, for messages and results.
+ * `create` makes skillsDir() when it is missing (writes only); a read of a missing skillsDir() finds no folder.
  */
-function skillFolder(name: string): { real: string; dir: string; st: Stats | undefined } {
+function skillFolder(name: string, create: boolean): { real: string; dir: string; st: Stats | undefined } {
   if (!NAME.test(name))
     throw new Error(`"${name}" isn't a skill name: use 1 to 64 lowercase letters, digits and hyphens.`);
-  const real = realSkillsRoot();
+  const real = realSkillsRoot(create);
   const dir = join(skillsDir(), name);
+  if (real === undefined) return { real: '', dir, st: undefined };
   const st = lstatOrNone(dir);
   if (st?.isSymbolicLink()) throw new Error(`The skill folder ${dir} is a link; quail only edits real folders.`);
   if (st && !st.isDirectory()) throw new Error(`${dir} isn't a folder.`);
@@ -117,8 +124,8 @@ function skillFolder(name: string): { real: string; dir: string; st: Stats | und
 }
 
 /** An existing skill's folder and SKILL.md, both checked to be real (not links). */
-function existingSkill(name: string): { dir: string; file: string } {
-  const { dir, st } = skillFolder(name);
+function existingSkill(name: string, create: boolean): { dir: string; file: string } {
+  const { dir, st } = skillFolder(name, create);
   if (!st) throw new Error(`There is no skill named "${name}" in ${skillsDir()}.`);
   const file = join(dir, 'SKILL.md');
   const fst = lstatOrNone(file);
@@ -133,6 +140,22 @@ function readSkillText(file: string): string | undefined {
   if (!found) return undefined;
   if ('problem' in found) throw new Error(`quail couldn't read ${file}: ${found.problem}.`);
   return found.text;
+}
+
+/**
+ * Writes SKILL.md by renaming a private temp file in the skill's folder over it. A rename replaces whatever is at
+ * `file`, a symlink included, instead of writing through it: SKILL.md swapped for a link after the lstat check can't
+ * steer the write outside skillsDir() (writePrivateFile follows links on purpose, for dotfile-managed configs).
+ */
+function replaceSkillFile(dir: string, file: string, text: string) {
+  const tmp = join(dir, `.SKILL.md.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, text, { mode: PRIVATE_FILE_MODE, flag: 'wx' });
+    renameSync(tmp, file);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Throws unless `text` loads back as exactly the draft: the guard against a description the parser would misread. */
@@ -154,7 +177,7 @@ export function saveUserSkill(d: SkillDraft, mode: 'create' | 'update'): { file:
   const problem = skillDraftProblem(d);
   if (problem) throw new Error(problem);
   if (mode === 'create') {
-    const { dir, st } = skillFolder(d.name);
+    const { dir, st } = skillFolder(d.name, true);
     if (st) throw new Error(`A skill named "${d.name}" already exists; pick another name or edit that one.`);
     const file = join(dir, 'SKILL.md');
     const text = serializeSkill(d);
@@ -167,18 +190,18 @@ export function saveUserSkill(d: SkillDraft, mode: 'create' | 'update'): { file:
       throw e;
     }
     try {
-      writePrivateFile(file, text);
+      replaceSkillFile(dir, file, text);
     } catch (e) {
       rmSync(dir, { recursive: true, force: true });
       throw e;
     }
     return { file };
   }
-  const { dir, file } = existingSkill(d.name);
+  const { dir, file } = existingSkill(d.name, true);
   const text = serializeSkill(d, readSkillText(file));
   requireRoundTrip(d, dir, text);
   if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('The skill is over 256 KB; shorten its instructions.');
-  writePrivateFile(file, text);
+  replaceSkillFile(dir, file, text);
   return { file };
 }
 
@@ -196,7 +219,7 @@ function freeTrashPath(trash: string, name: string): string {
  * folders starting with `.`) and the user can still get it back. A `.trash` that is a link is refused.
  */
 export function trashUserSkill(name: string): { trashed: string } {
-  const { real, dir, st } = skillFolder(name);
+  const { real, dir, st } = skillFolder(name, true);
   if (!st) throw new Error(`There is no skill named "${name}" in ${skillsDir()}.`);
   const trash = join(skillsDir(), TRASH);
   const tst = lstatOrNone(trash);
@@ -211,7 +234,7 @@ export function trashUserSkill(name: string): { trashed: string } {
 
 /** A skill in skillsDir() as the page edits it, with its SKILL.md path. A skill without a description reads as ''. */
 export function readUserSkill(name: string): SkillDraft & { file: string } {
-  const { file } = existingSkill(name);
+  const { file } = existingSkill(name, false);
   const text = readSkillText(file);
   if (text === undefined) throw new Error(`The skill "${name}" has no SKILL.md.`);
   const { meta, body } = parseFrontmatter(text);
