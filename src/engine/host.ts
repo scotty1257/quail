@@ -1108,7 +1108,9 @@ export class SessionHost {
   private async approve(live: Live, turn: RunningTurn, req: ApprovalRequest): Promise<ApprovalAnswer> {
     if (turn.controller.signal.aborted) return 'no';
     const { turnId } = turn;
-    const choices = acceptedAnswers(req);
+    // A question's 'pick' is left out until the protocol can carry a question and its options (1.13): offering an
+    // answer the frame cannot describe would let a client pick from options it was never shown.
+    const choices = acceptedAnswers(req).filter((choice) => choice !== 'pick');
     const { decisionId, answer } = this.broker.open({ sessionId: live.session.id, turnId, offered: choices });
     const requested = {
       kind: 'approval.requested' as const,
@@ -1124,8 +1126,10 @@ export class SessionHost {
     };
     live.approvals.set(decisionId, { turnId, requested });
     this.emitController(live, turnId, requested);
-    const settled = await answer;
+    const answered = await answer;
     live.approvals.delete(decisionId);
+    // The broker settles only with an answer that was offered, and no pick was: read as unanswered if one arrives.
+    const settled = typeof answered === 'object' && 'pick' in answered ? 'no' : answered;
     this.emitController(live, turnId, { kind: 'approval.answered', decisionId, answer: settled });
     return settled;
   }

@@ -69,8 +69,11 @@ type MissingEvent = Exclude<AgentEvent['type'], (typeof EVENT_TYPES)[number]>;
 const allEventTypesListed: MissingEvent extends never ? true : never = true;
 void allEventTypesListed;
 
-/** The ApprovalAnswer names: a string answer is its own name, and the two object shapes are `feedback` and `edit`. */
-export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit'] as const;
+/**
+ * The ApprovalAnswer names: a string answer is its own name, and the object shapes are `feedback`, `edit` and `pick`
+ * (the option of an ask_user question).
+ */
+export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick'] as const;
 type AnswerName = (typeof ANSWER_NAMES)[number];
 
 /** The name of each ApprovalAnswer shape: a string answer itself, an object answer its one key. */

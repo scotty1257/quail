@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
+import { questionResult, readQuestion } from '../interaction/question';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
+import { ASK_USER } from '../tools/ask';
 import { targetPath } from '../tools/edit';
 import { capOutput, capSummarised, scratchRoot } from '../tools/output';
 import {
@@ -150,9 +152,10 @@ export class ToolRunner {
 
   /**
    * One tool call, from the model's request to the result in history: admission (exists, parses, allowed, not a
-   * repeat), exit_plan, plan mode, permissions, the PreToolUse hook, the user's approval, the run itself, checks
-   * after an edit, the PostToolUse hook and the output cap. `salvaged` marks a write_file salvaged from a reply cut
-   * off at its token limit: it runs exactly as the model's own call would, and its result says where to pick up.
+   * repeat), exit_plan and ask_user, plan mode, permissions, the PreToolUse hook, the user's approval, the run
+   * itself, checks after an edit, the PostToolUse hook and the output cap. `salvaged` marks a write_file salvaged
+   * from a reply cut off at its token limit: it runs exactly as the model's own call would, and its result says
+   * where to pick up.
    */
   async *run(
     call: ToolCall,
@@ -203,6 +206,7 @@ export class ToolRunner {
       return answer.refuse(output, summary);
     };
     if (name === 'exit_plan') return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
+    if (name === ASK_USER) return yield* this.askUserCall(tool, args, answer, state, opts);
 
     const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
     answer.risk = risk;
@@ -516,6 +520,47 @@ export class ToolRunner {
     answer.label = 'plan';
     yield answer.end({ output: out, summary: 'approved', display: plan });
     answer.outcome({ ok: true });
+  }
+
+  /**
+   * ask_user: put the model's question to the user through the turn's approver, and tell the model what they chose.
+   * It is asked before any permission rule, hook or auto-approve logic, so nothing but the approver answers it: auto
+   * mode waits for the user too. An approver that knows nothing of questions (a headless run, the eval harness)
+   * answers yes or no, which reads as no answer, and the turn goes on with the model's own choice: unlike a declined
+   * approval, a skipped question does not stop the turn.
+   */
+  private async *askUserCall(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    answer: CallAnswer,
+    state: TurnState,
+    opts: CallOptions,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    const read = readQuestion(args);
+    if ('error' in read) {
+      // Counted as the bad arguments it is (see admitCall): the schema can't say "two to six after cleaning".
+      yield answer.refuse(read.error, 'bad arguments', read.error, 'invalid_args');
+      this.host.strike(state, 'sent invalid tool arguments');
+      return;
+    }
+    const { question } = read;
+    answer.label = question.text;
+    answer.risk = 'safe';
+    const reply = opts.signal.aborted
+      ? 'no'
+      : await opts.approve({ tool, label: question.text, args, risk: 'safe', question });
+    // Stop while the question waited settles it as 'no'. That is an interrupt, not a skip: telling the model nobody
+    // answered would run it on after the user asked to stop. Checked before the answer is read, whatever it is.
+    if (opts.signal.aborted) {
+      yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+      return 'stop';
+    }
+    // Recorded as a call that changed nothing, so a model that keeps asking the same question is stopped as a repeat.
+    state.repeats.ran(answer.name, args, false);
+    const result = questionResult(question, reply);
+    answer.outcome({ ok: true });
+    answer.answer(result.output);
+    yield answer.end(result);
   }
 
   /**

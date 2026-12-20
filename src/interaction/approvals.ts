@@ -28,16 +28,18 @@ export const toolVerb: Record<string, string> = {
   route: 'Route',
   weather: 'Weather',
   generate_image: 'Image',
+  ask_user: 'Ask',
 };
 
 /**
  * An answer the approval box lists. 'feedback' and 'edit' open a text box first; 'no' (Esc) is always accepted and is
- * never listed.
+ * never listed. 'pick' is a question's alone (ask_user): the option the user chose, never a grant.
  */
-export type ChoiceAnswer = 'yes' | 'always' | 'project' | 'feedback' | 'edit';
+export type ChoiceAnswer = 'yes' | 'always' | 'project' | 'feedback' | 'edit' | 'pick';
 
 export interface ApprovalChoice {
-  answer: ChoiceAnswer;
+  /** Never 'pick': a question lists its own options, and approvalChoices gives it no choices at all. */
+  answer: Exclude<ChoiceAnswer, 'pick'>;
   /** The answer as one line of plain text, as every surface can show it. */
   label: string;
   /**
@@ -49,7 +51,7 @@ export interface ApprovalChoice {
 }
 
 /** The parts of an approval request that decide which answers it offers. */
-export type ChoiceRequest = Pick<ApprovalRequest, 'args' | 'reason' | 'rule' | 'sandboxBlocked'> & {
+export type ChoiceRequest = Pick<ApprovalRequest, 'args' | 'reason' | 'rule' | 'sandboxBlocked' | 'question'> & {
   tool: { name: string };
 };
 
@@ -57,9 +59,11 @@ export type ChoiceRequest = Pick<ApprovalRequest, 'args' | 'reason' | 'rule' | '
  * The answers the terminal and the Mac helper both offer for a request, in display order. They must match exactly, so
  * a helper never offers a grant the terminal would not. A request with a reason (dangerous, a secret read, network
  * after a secret) never gets an "always" or a project-wide rule, because quail asks again for each one. A command's
- * "always" names the command it would allow, so a command with no rule to offer gets none.
+ * "always" names the command it would allow, so a command with no rule to offer gets none. A question (ask_user)
+ * gets none at all: what it lists are its own options, and none of them grants anything.
  */
 export function approvalChoices(req: ChoiceRequest): ApprovalChoice[] {
+  if (req.question) return [];
   if (req.sandboxBlocked) return sandboxChoices(req.sandboxBlocked.prefix);
   if (req.tool.name === 'exit_plan') return planChoices();
   return normalChoices(req);
@@ -67,9 +71,11 @@ export function approvalChoices(req: ChoiceRequest): ApprovalChoice[] {
 
 /**
  * The answer names the helper accepts for this request: the listed ones plus 'no', which Esc sends and which every
- * request accepts.
+ * request accepts. A question accepts a pick, the user's own words and 'no' (a skip), and never a yes: checked first,
+ * so no other field of the request can make a question offer a grant.
  */
 export function acceptedAnswers(req: ChoiceRequest): Array<ChoiceAnswer | 'no'> {
+  if (req.question) return ['pick', 'feedback', 'no'];
   return [...approvalChoices(req).map((c) => c.answer), 'no'];
 }
 
@@ -130,7 +136,7 @@ export function ruleCommand(rule: string): string | undefined {
 }
 
 /** A choice whose label names a command, with the command marked for the surfaces that set it apart. */
-function naming(answer: ChoiceAnswer, before: string, command: string, after: string): ApprovalChoice {
+function naming(answer: ApprovalChoice['answer'], before: string, command: string, after: string): ApprovalChoice {
   return { answer, label: `${before}${command}${after}`, parts: [before, command, after] };
 }
 

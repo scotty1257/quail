@@ -522,7 +522,7 @@ describe('cutting a session', () => {
     async function compacted(patch: Partial<Config> = {}) {
       const s = await session({
         // Sized to the code prompt's fixed part plus a few reads: grow it when that prompt grows.
-        context: { default: 6400 },
+        context: { default: 6700 },
         watchdog: { requestSec: 0, maxTokens: 1000 },
         compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
         ...patch,

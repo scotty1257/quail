@@ -23,6 +23,7 @@ import { listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
+import { ASK_USER, askUserTool } from '../tools/ask';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
@@ -88,6 +89,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         view3dTool,
         mockupTool,
         imageGenTool(c),
+        askUserTool,
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -105,12 +107,15 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         exitPlanTool,
         // Core, not extra: reached through call_tool, its whole page would be nested in another call's arguments.
         mockupTool,
+        // Core, not extra: a question is asked in the middle of the work, by a model that should not have to look for
+        // the way to ask.
+        askUserTool,
         ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool, imageGenTool(c)].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
     case 'work': {
-      // Ten or eleven tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
+      // Eleven or twelve tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
       // code_nav or screen tool: work is documents and research, and a small model picks badly from more. jobs
       // stays because run_command's description, its background result and the job notices all point at it.
       const builtins = [
@@ -124,6 +129,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         ...webTools(c),
         calculateTool,
         nowTool,
+        askUserTool,
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -249,6 +255,14 @@ function* settleMockups(s: Session): Generator<AgentEvent, string[]> {
   return notices;
 }
 
+/**
+ * When to ask the user with ask_user, for code, work and chat mode. Fixed text (part of the cached prefix). It names
+ * the one case to ask in and tells the model to decide everything else itself: a local model given a way to ask
+ * would otherwise ask about every step.
+ */
+export const ASK_USER_GUIDE =
+  "- ask_user: when a choice is the user's preference and the project does not answer it (which library, which style, which of several designs), ask with ask_user: one question, 2 to 4 options, your recommendation first. Otherwise decide yourself and say what you chose. One question at a time.";
+
 /** In every mode's prompt. Fixed text, so it stays part of the cached prefix. */
 const NO_EMOJIS = 'Never use emojis.';
 
@@ -290,6 +304,7 @@ function chatPrompt(s: Session): string {
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
+    ASK_USER_GUIDE,
     hasScreen(s) ? SCREEN_GUIDE : '',
     hasView3d(s) ? VIEW3D_GUIDE : '',
     hasMockup(s) ? MOCKUP_GUIDE : '',
@@ -496,6 +511,7 @@ export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     style === 'prose' ? howToWorkProse(docs) : howToWork(docs),
+    `## Questions for the user\n${ASK_USER_GUIDE}`,
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     hasMockup(s) ? `## Mockups\n${MOCKUP_GUIDE}` : '',
@@ -629,6 +645,7 @@ export function workPrompt(s: Session): string {
     `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,
     "The folder holds documents: notes, drafts, reports, research, data. Treat every file as the user's own work.",
     howToWorkOnDocuments(s.config),
+    `## Questions for the user\n${ASK_USER_GUIDE}`,
     // Everything above is the same for every folder and session; what follows is this folder's.
     [
       '## Environment',
@@ -904,7 +921,8 @@ function newMockups(saved: string | null | undefined): Mockups {
 function createAgentSession(parent: Session, def: AgentDef, project: string): Session {
   const docs = hasApiDocs(parent.config, parent.cwd);
   const allowed = def.tools.filter(
-    (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && (docs || n !== 'api_docs'),
+    // Never ask_user: a subagent reports to the main conversation, and that one can ask the user.
+    (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && n !== ASK_USER && (docs || n !== 'api_docs'),
   );
   const child = new Session({
     config: parent.config,

@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'vitest';
+import type { ApprovalAnswer } from '../src/agent/events';
+import { acceptedAnswers, approvalChoices, toolVerb } from '../src/interaction/approvals';
+import {
+  NO_ANSWER,
+  pickedOption,
+  QUESTION_LIMITS,
+  type Question,
+  questionResult,
+  readQuestion,
+  SOMETHING_ELSE,
+} from '../src/interaction/question';
+
+/** The cleaned question, failing the test with the error's text when the arguments were refused. */
+function read(args: Record<string, unknown>): Question {
+  const r = readQuestion(args);
+  if ('error' in r) throw new Error(r.error);
+  return r.question;
+}
+
+/** The error a call's arguments get, failing the test when they were accepted. */
+function refused(args: Record<string, unknown>): string {
+  const r = readQuestion(args);
+  if ('question' in r) throw new Error(`accepted: ${JSON.stringify(r.question)}`);
+  return r.error;
+}
+
+describe('readQuestion', () => {
+  it('keeps a clean question as it was sent', () => {
+    expect(read({ question: 'Which backend?', options: ['SQLite', 'Postgres'] })).toEqual({
+      text: 'Which backend?',
+      options: ['SQLite', 'Postgres'],
+    });
+  });
+
+  it('removes a leading list marker from each option', () => {
+    const q = read({ question: 'Which backend?', options: ['1. SQLite', '- Postgres', 'a) JSON files'] });
+    expect(q.options).toEqual(['SQLite', 'Postgres', 'JSON files']);
+  });
+
+  it('removes the other markers a model writes, and leaves an option that only starts like one', () => {
+    const marked = read({
+      question: 'Which?',
+      options: ['2) Two', '* Star', '• Bullet', '(b) Bracketed', 'B. Lettered'],
+    });
+    expect(marked.options).toEqual(['Two', 'Star', 'Bullet', 'Bracketed', 'Lettered']);
+    const plain = ['3.5 GB of RAM', 'a good one', 'e.g. the default', '-1 as the sentinel'];
+    expect(read({ question: 'Which?', options: plain }).options).toEqual(plain);
+  });
+
+  it('splits options sent as one string on its lines', () => {
+    expect(read({ question: 'Which backend?', options: 'SQLite\nPostgres' }).options).toEqual(['SQLite', 'Postgres']);
+    expect(read({ question: 'Which backend?', options: '1. SQLite\r\n2. Postgres\n' }).options).toEqual([
+      'SQLite',
+      'Postgres',
+    ]);
+  });
+
+  it('reads options sent as a JSON array in a string', () => {
+    expect(read({ question: 'Which backend?', options: '["SQLite", "Postgres"]' }).options).toEqual([
+      'SQLite',
+      'Postgres',
+    ]);
+  });
+
+  it('drops empty and repeated options', () => {
+    const q = read({ question: 'Which?', options: ['SQLite', '', '  ', 'Postgres', 'sqlite', '- SQLite'] });
+    expect(q.options).toEqual(['SQLite', 'Postgres']);
+    expect(read({ question: 'Which?', options: 'SQLite\n\nPostgres\n\nSQLite' }).options).toEqual([
+      'SQLite',
+      'Postgres',
+    ]);
+  });
+
+  it('drops a final option that only says Other or Something else', () => {
+    for (const last of [
+      'Other',
+      'other',
+      'OTHER',
+      'Something else',
+      'something else',
+      'Other (please specify)',
+      'Something else (type your answer)',
+      'Something else [describe it]',
+      '4. Other',
+      'Other...',
+      'Other:',
+    ])
+      expect(read({ question: 'Which?', options: ['SQLite', 'Postgres', last] }).options, last).toEqual([
+        'SQLite',
+        'Postgres',
+      ]);
+  });
+
+  it('keeps an option that says more than Other, and an Other that is not last', () => {
+    expect(read({ question: 'Which?', options: ['SQLite', 'Other databases'] }).options).toEqual([
+      'SQLite',
+      'Other databases',
+    ]);
+    expect(read({ question: 'Which?', options: ['Other', 'SQLite', 'Postgres'] }).options).toEqual([
+      'Other',
+      'SQLite',
+      'Postgres',
+    ]);
+  });
+
+  it('refuses fewer than two options, saying what to send', () => {
+    expect(refused({ question: 'Which?', options: ['SQLite'] })).toContain('Give 2 to 4 options');
+    expect(refused({ question: 'Which?', options: [] })).toContain('Give 2 to 4 options');
+    expect(refused({ question: 'Which?' })).toContain('Give 2 to 4 options');
+    expect(refused({ question: 'Which?', options: 42 })).toContain('Give 2 to 4 options');
+    // One real option is left once the repeat and the final "Other" are dropped.
+    expect(refused({ question: 'Which?', options: ['SQLite', 'SQLite', 'Other'] })).toContain('Give 2 to 4 options');
+  });
+
+  it('accepts up to six options and refuses seven', () => {
+    const six = ['A1', 'B2', 'C3', 'D4', 'E5', 'F6'];
+    expect(read({ question: 'Which?', options: six }).options).toEqual(six);
+    expect(QUESTION_LIMITS.maxOptions).toBe(6);
+    expect(refused({ question: 'Which?', options: [...six, 'G7'] })).toContain('Give 2 to 4 options');
+  });
+
+  it('refuses a missing or empty question, saying what to send', () => {
+    for (const question of [undefined, '', '   ', 42, '\u0007'])
+      expect(refused({ question, options: ['SQLite', 'Postgres'] })).toContain('Give 2 to 4 options');
+  });
+
+  it('strips control characters from the question and the options', () => {
+    const q = read({ question: 'A\u001b[31mB\u0007?', options: ['A\u001b[31mB\u0007', 'C\u0000D', 'E‮F'] });
+    expect(q.text).toBe('AB?');
+    expect(q.options).toEqual(['AB', 'CD', 'EF']);
+  });
+
+  it('puts a question written over several lines on one line', () => {
+    expect(read({ question: 'Which backend\nshould the app use?', options: ['SQLite', 'Postgres'] }).text).toBe(
+      'Which backend should the app use?',
+    );
+  });
+
+  it('caps a long question at 300 characters and a long option at 200', () => {
+    const q = read({ question: 'q'.repeat(400), options: ['a'.repeat(250), 'b'] });
+    expect(q.text).toBe('q'.repeat(300));
+    expect(q.options[0]).toBe('a'.repeat(200));
+    expect(QUESTION_LIMITS).toMatchObject({ questionChars: 300, optionChars: 200 });
+  });
+
+  it('does not count options that differ only past the cap as different', () => {
+    const long = 'a'.repeat(200);
+    expect(refused({ question: 'Which?', options: [`${long}1`, `${long}2`] })).toContain('Give 2 to 4 options');
+  });
+});
+
+describe('pickedOption', () => {
+  const q: Question = { text: 'Which backend?', options: ['SQLite', 'Postgres', 'JSON files'] };
+
+  it('names the option a 1-based pick stands for', () => {
+    expect(pickedOption(q, 1)).toBe('SQLite');
+    expect(pickedOption(q, 3)).toBe('JSON files');
+  });
+
+  it('names none for a pick that is out of range or not a whole number', () => {
+    for (const pick of [0, 4, 9, -1, 1.5, Number.NaN, '1', null, undefined, {}])
+      expect(pickedOption(q, pick), String(pick)).toBeUndefined();
+  });
+});
+
+describe('questionResult', () => {
+  const q: Question = { text: 'Which backend?', options: ['SQLite', 'Postgres', 'JSON files'] };
+
+  it('tells the model which option was chosen', () => {
+    expect(questionResult(q, { pick: 2 })).toEqual({ output: 'The user chose: Postgres', summary: 'Postgres' });
+  });
+
+  it("tells the model the user's own words", () => {
+    expect(questionResult(q, { feedback: 'Use DuckDB' })).toEqual({
+      output: 'The user answered in their own words: Use DuckDB',
+      summary: 'Use DuckDB',
+    });
+    expect(questionResult(q, { feedback: '  Use DuckDB \n' }).output).toBe(
+      'The user answered in their own words: Use DuckDB',
+    );
+  });
+
+  it('says nobody answered for every other answer', () => {
+    const others: ApprovalAnswer[] = [
+      'no',
+      'yes',
+      'always',
+      'project',
+      { pick: 9 },
+      { pick: 0 },
+      { pick: 1.5 },
+      { feedback: '  ' },
+      { edit: { question: 'Another?' } },
+    ];
+    for (const answer of others)
+      expect(questionResult(q, answer), JSON.stringify(answer)).toEqual({ output: NO_ANSWER, summary: 'no answer' });
+    expect(NO_ANSWER).toBe('No answer was given. Choose the option you think is best, and say which one you chose.');
+  });
+});
+
+describe('a question as an approval request', () => {
+  const req = {
+    tool: { name: 'ask_user' },
+    args: {},
+    question: { text: 'Which backend?', options: ['SQLite', 'Postgres'] },
+  };
+
+  it('accepts a pick, feedback and no, and nothing that grants', () => {
+    expect(acceptedAnswers(req)).toEqual(['pick', 'feedback', 'no']);
+  });
+
+  it('lists no approval choices: its options are the question’s', () => {
+    expect(approvalChoices(req)).toEqual([]);
+  });
+
+  it('is a question whatever tool it names', () => {
+    const asEdit = { ...req, tool: { name: 'run_command' }, args: { command: 'ls' }, rule: 'run_command(ls*)' };
+    expect(acceptedAnswers(asEdit)).toEqual(['pick', 'feedback', 'no']);
+  });
+
+  it('has a verb for the transcript, and a fixed last line for the box', () => {
+    expect(toolVerb.ask_user).toBe('Ask');
+    expect(SOMETHING_ELSE).toBe('Something else (type your answer)');
+  });
+});

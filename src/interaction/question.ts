@@ -1,0 +1,144 @@
+import type { ApprovalAnswer } from '../agent/events';
+import { displayText, headText } from '../util/text';
+
+/**
+ * A multiple-choice question the model puts to the user with ask_user: how a call's loose arguments become a clean
+ * question, and how the user's answer becomes the result the model reads. A question rides the approval route (an
+ * ApprovalRequest that carries one), so the terminal, the hub and the web page all read this module: it stays pure,
+ * with nothing from Node.
+ */
+
+export interface Question {
+  /** The question, on one line. */
+  text: string;
+  /** The options, one line each, the model's recommendation first. Every surface lists SOMETHING_ELSE after them. */
+  options: string[];
+}
+
+/**
+ * How many options a question may hold and how long its text may be. The tool's description asks for 2 to 4; up to
+ * 6 are accepted, since a model that sends 5 has still asked a usable question. The caps keep text that came from
+ * something the model read from filling the box.
+ */
+export const QUESTION_LIMITS = { minOptions: 2, maxOptions: 6, questionChars: 300, optionChars: 200 } as const;
+
+/** The line every surface adds after the options: it opens a text box for the user's own answer. */
+export const SOMETHING_ELSE = 'Something else (type your answer)';
+
+/**
+ * What the model reads when nobody picked: Esc, a headless run or the eval harness (whose approvers answer yes or no
+ * to everything), or an answer that names no option. It tells the model to go on, since a skipped question does not
+ * end the turn.
+ */
+export const NO_ANSWER = 'No answer was given. Choose the option you think is best, and say which one you chose.';
+
+/** What every refusal ends with, so a model that sent a bad list reads what a good one is. */
+const WHAT_TO_SEND = 'Give 2 to 4 options, one short line each, your recommendation first.';
+
+/** A list marker a model puts before an option: "1. ", "2) ", "(b) ", "a) ", "B. ", "- ", "* ", "• ". */
+const LIST_MARKER = /^(?:\(?(?:\d{1,2}|[a-z])[.)]|[-*•–—])\s+/i;
+
+/** An option that only says "Other" or "Something else", with or without words in brackets after it. */
+const OTHER_ONLY = /^(?:other|something else)[\s.:…]*(?:[([][^)\]]*[)\]])?[\s.:…]*$/i;
+
+/**
+ * Untrusted text as one line a surface can draw: no terminal escapes or control characters (it can come from
+ * something the model read), and runs of whitespace as one space.
+ */
+function oneLine(value: string): string {
+  return displayText(value).replace(/\s+/g, ' ').trim();
+}
+
+/** At most the first `max` characters of a line, never half an emoji. */
+function capped(line: string, max: number): string {
+  return headText(line, max).trimEnd();
+}
+
+/** The array a JSON string holds, or undefined when it holds none. */
+function jsonArray(text: string): unknown[] | undefined {
+  if (!text.trimStart().startsWith('[')) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * An `options` value as a list, however a local model sent it: one string becomes its lines (or the JSON array it
+ * holds), and a number in a list becomes its digits ("How many columns?" with 2, 3, 4). Anything else comes back
+ * unchanged. ask_user's schema runs this before validating, so the model can be told the plain shape (an array of
+ * strings) while the loose ones still reach readQuestion.
+ */
+export function optionList(value: unknown): unknown {
+  const list = typeof value === 'string' ? (jsonArray(value) ?? value.split(/\r\n?|\n/)) : value;
+  if (!Array.isArray(list)) return list;
+  return list.map((item) => (typeof item === 'number' ? String(item) : item));
+}
+
+/**
+ * The options as the box lists them: each on one line without its list marker, empty and repeated ones dropped, and
+ * a final "Other" dropped because the box always adds SOMETHING_ELSE. Repeats are judged after the cap and without
+ * case, as the user would see them.
+ */
+function cleanOptions(value: unknown): string[] {
+  const list = optionList(value);
+  const options: string[] = [];
+  const seen = new Set<string>();
+  for (const item of Array.isArray(list) ? list : []) {
+    if (typeof item !== 'string') continue;
+    const option = capped(oneLine(item).replace(LIST_MARKER, '').trim(), QUESTION_LIMITS.optionChars);
+    const key = option.toLowerCase();
+    if (!option || seen.has(key)) continue;
+    seen.add(key);
+    options.push(option);
+  }
+  if (options.length && OTHER_ONLY.test(options[options.length - 1])) options.pop();
+  return options;
+}
+
+/**
+ * The question a call's arguments hold, cleaned of the loose formatting a local model sends (see cleanOptions) and of
+ * anything a surface must not draw (see oneLine), or what to send instead.
+ */
+export function readQuestion(args: Record<string, unknown>): { question: Question } | { error: string } {
+  const text = typeof args.question === 'string' ? capped(oneLine(args.question), QUESTION_LIMITS.questionChars) : '';
+  if (!text) return { error: `ask_user needs a question: one sentence in question. ${WHAT_TO_SEND}` };
+  const options = cleanOptions(args.options);
+  const { minOptions, maxOptions } = QUESTION_LIMITS;
+  if (options.length < minOptions)
+    return {
+      error: [
+        `ask_user needs at least ${minOptions} different options and got ${options.length}.`,
+        WHAT_TO_SEND,
+        'Leave out "Other": the user can always type their own answer.',
+      ].join(' '),
+    };
+  if (options.length > maxOptions)
+    return { error: `ask_user takes at most ${maxOptions} options and got ${options.length}. ${WHAT_TO_SEND}` };
+  return { question: { text, options } };
+}
+
+/** The option a pick names (1-based), or undefined when it names none. */
+export function pickedOption(q: Question, pick: unknown): string | undefined {
+  if (typeof pick !== 'number' || !Number.isInteger(pick)) return undefined;
+  return pick >= 1 && pick <= q.options.length ? q.options[pick - 1] : undefined;
+}
+
+/**
+ * What the model reads for an answer (the spec's table), and the short form the transcript row shows. Only a pick
+ * that names an option and typed words count as an answer: yes, always and no come from approvers that know nothing
+ * of questions, and none of them chose anything.
+ */
+export function questionResult(q: Question, answer: ApprovalAnswer): { output: string; summary: string } {
+  if (typeof answer === 'object' && 'pick' in answer) {
+    const option = pickedOption(q, answer.pick);
+    if (option !== undefined) return { output: `The user chose: ${option}`, summary: option };
+  }
+  if (typeof answer === 'object' && 'feedback' in answer) {
+    const words = answer.feedback.trim();
+    if (words) return { output: `The user answered in their own words: ${words}`, summary: words.replace(/\s+/g, ' ') };
+  }
+  return { output: NO_ANSWER, summary: 'no answer' };
+}

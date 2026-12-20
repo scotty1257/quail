@@ -76,7 +76,7 @@ describe('compaction in the loop', () => {
       grounding: 'off',
       checkpoints: false,
       // Sized to the code prompt's fixed part plus a few reads of big.txt: grow it when that prompt grows.
-      context: { default: 6400 },
+      context: { default: 6700 },
       watchdog: { requestSec: 0, maxTokens: 1000 },
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
@@ -577,8 +577,11 @@ describe('compaction in the loop', () => {
     });
 
     it('falls back to removal notes for every batch once the first batch fails', async () => {
-      const s = await session();
-      for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
+      // Its own window and file size, with room on both sides: the three older outputs must be too much for one
+      // digest batch (0.4 of the budget), and the four reads must still fit the turn without an automatic trim. At
+      // the shared window that left about 25 tokens a file either way, so any growth of the prompt broke it.
+      const s = await session({ context: { default: 8000 } });
+      for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(2100));
       s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 };
       fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];
       await go(s, 'read them all');

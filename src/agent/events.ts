@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import type { Question } from '../interaction/question';
 import type { Stats } from '../llm/client';
 import type { PlanStep, Risk, ToolDef, ToolResult } from '../tools/registry';
 
@@ -19,16 +20,23 @@ export interface ApprovalRequest {
    * write, `prefix` what "don't ask again" would remember (none after a taint), `network` the egress guard's reason.
    */
   sandboxBlocked?: { path?: string; launch?: string; offline?: boolean; prefix?: string; network?: string };
+  /**
+   * Set when the request is a question from ask_user, not a call to allow: the surface lists these options in place
+   * of yes and no, and the answer is a pick, the user's own words (`feedback`) or 'no' for a skip.
+   */
+  question?: Question;
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
+/** `pick`: the option of a question the user chose, counted from 1. It answers nothing but a question. */
 export type ApprovalAnswer =
   | 'yes'
   | 'always'
   | 'project'
   | 'no'
   | { feedback: string }
-  | { edit: Record<string, unknown> };
+  | { edit: Record<string, unknown> }
+  | { pick: number };
 
 /** A notice's tone when it is not a warning: a routine step ('info') or good news about the conversation ('accent'). */
 export type NoticeTone = 'info' | 'accent';

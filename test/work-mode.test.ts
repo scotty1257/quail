@@ -79,6 +79,7 @@ describe('work mode tools', () => {
       'fetch_url',
       'calculate',
       'now',
+      'ask_user',
     ]);
   });
 

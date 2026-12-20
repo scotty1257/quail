@@ -28,7 +28,7 @@ import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 export interface AgentDef {
   name: string;
   description: string;
-  /** Tool names it may use (task, exit_plan and skill are never available to subagents). */
+  /** Tool names it may use (task, exit_plan, skill and ask_user are never available to subagents). */
   tools: string[];
   model?: string;
   think?: boolean;

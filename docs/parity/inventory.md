@@ -36,6 +36,7 @@ Classifications:
 
 | ID | Kind | Label | Destination |
 | --- | --- | --- | --- |
+| answer:pick | answer | pick |  |
 | event:assistant | event | assistant |  |
 | event:checkpoint | event | checkpoint |  |
 | event:compacted | event | compacted |  |
@@ -227,6 +228,7 @@ Classifications:
 | tool:ask:route | tool | route |  |
 | tool:ask:weather | tool | weather |  |
 | tool:ask:web_search | tool | web_search |  |
+| tool:chat:ask_user | tool | ask_user |  |
 | tool:chat:calculate | tool | calculate |  |
 | tool:chat:fetch_url | tool | fetch_url |  |
 | tool:chat:generate_image | tool | generate_image |  |
@@ -247,6 +249,7 @@ Classifications:
 | tool:chat:view3d | tool | view3d |  |
 | tool:chat:weather | tool | weather |  |
 | tool:chat:web_search | tool | web_search |  |
+| tool:code:ask_user | tool | ask_user |  |
 | tool:code:calculate | tool | calculate |  |
 | tool:code:code_nav | tool | code_nav |  |
 | tool:code:edit_file | tool | edit_file |  |
@@ -264,6 +267,7 @@ Classifications:
 | tool:code:view3d | tool | view3d |  |
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
+| tool:work:ask_user | tool | ask_user |  |
 | tool:work:calculate | tool | calculate |  |
 | tool:work:edit_file | tool | edit_file |  |
 | tool:work:fetch_url | tool | fetch_url |  |
@@ -293,6 +297,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | answer:edit | answer | Approval card in the transcript |
 | answer:feedback | answer | Approval card in the transcript |
 | answer:no | answer | Approval card in the transcript |
+| answer:pick | answer | Approval card in the transcript |
 | answer:project | answer | Approval card in the transcript |
 | answer:yes | answer | Approval card in the transcript |
 | cli:config | cli | Settings page |
@@ -432,6 +437,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:ask:route | tool |  |
 | tool:ask:weather | tool |  |
 | tool:ask:web_search | tool |  |
+| tool:chat:ask_user | tool |  |
 | tool:chat:calculate | tool |  |
 | tool:chat:fetch_url | tool |  |
 | tool:chat:generate_image | tool |  |
@@ -450,6 +456,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:view3d | tool |  |
 | tool:chat:weather | tool |  |
 | tool:chat:web_search | tool |  |
+| tool:code:ask_user | tool |  |
 | tool:code:calculate | tool |  |
 | tool:code:code_nav | tool |  |
 | tool:code:edit_file | tool |  |
@@ -466,6 +473,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:view3d | tool |  |
 | tool:code:web_search | tool |  |
 | tool:code:write_file | tool |  |
+| tool:work:ask_user | tool |  |
 | tool:work:calculate | tool |  |
 | tool:work:edit_file | tool |  |
 | tool:work:fetch_url | tool |  |

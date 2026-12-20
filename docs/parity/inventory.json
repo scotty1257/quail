@@ -112,6 +112,20 @@
     }
   },
   {
+    "id": "answer:pick",
+    "kind": "answer",
+    "label": "pick",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
+  },
+  {
     "id": "answer:project",
     "kind": "answer",
     "label": "project",
@@ -2638,6 +2652,18 @@
     }
   },
   {
+    "id": "tool:chat:ask_user",
+    "kind": "tool",
+    "label": "ask_user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:calculate",
     "kind": "tool",
     "label": "calculate",
@@ -2880,6 +2906,18 @@
     }
   },
   {
+    "id": "tool:code:ask_user",
+    "kind": "tool",
+    "label": "ask_user",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:code:calculate",
     "kind": "tool",
     "label": "calculate",
@@ -3076,6 +3114,18 @@
     "id": "tool:code:write_file",
     "kind": "tool",
     "label": "write_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:ask_user",
+    "kind": "tool",
+    "label": "ask_user",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
