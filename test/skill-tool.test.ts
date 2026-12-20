@@ -272,6 +272,7 @@ describe('skill tool calls', () => {
       file: join(elsewhere, 'SKILL.md'),
       body: '',
       source: 'project',
+      origin: 'project',
     };
     expect(skillFilePath(skill, 'notes.md', cwd)).toEqual({
       refused: "notes.md leads outside the project, so it isn't read.",
@@ -330,6 +331,7 @@ describe('skill tool and the egress guard', () => {
       file: join(cwd, 'SKILL.md'),
       body: '',
       source: 'project',
+      origin: 'project',
     };
     expect(callTaint('skill', { name: 'root', file: '.env' }, { cwd, tool: skillTool([atRoot]) })).toMatch(
       /\.env \(an environment file\)/,

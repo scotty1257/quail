@@ -1,4 +1,5 @@
 import type { Config } from '../config';
+import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
 import type { ToolDef } from '../tools/registry';
 import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
@@ -7,7 +8,8 @@ import { collectMcpTools, mcpToolName } from './tools';
 import type { McpServerConfig } from './transport';
 
 /**
- * The session's MCP servers. Servers come from [mcp.servers] in the config; their tools join the long tail
+ * The session's MCP servers. Servers come from [mcp.servers] in the config and from enabled Claude Code plugins
+ * (src/extensions/mcpservers.ts); their tools join the long tail
  * (tool_search / call_tool in code mode), named <server>_<tool>. The client is in src/mcp/client.ts, its stdio and
  * streamable HTTP transports beside it, and the adapter that turns a server's tools into quail tools in
  * src/mcp/tools.ts. Resources reach the model through list_resources and read_resource (src/mcp/resources.ts), and
@@ -149,11 +151,12 @@ function stopOnExit() {
 }
 
 /**
- * Start every enabled server in [mcp.servers] in parallel and list their tools. A server that fails to start is
- * reported, not fatal. Call before the first session is created: tools are part of the cached prompt prefix.
+ * Start every enabled server in [mcp.servers] and in the Claude Code plugins turned on in quail, in parallel, and list
+ * their tools. A server that fails to start is reported, not fatal. Call before the first session is created: tools
+ * are part of the cached prompt prefix.
  */
 export function startMcp(config: Config, timeoutMs = 10_000): Promise<McpStart> {
-  return startMcpServersFrom(config.mcp?.servers ?? {}, timeoutMs);
+  return startMcpServersFrom(enabledServerRecord(effectiveMcpServers(config)), timeoutMs);
 }
 
 /** startMcp for a record of servers, such as the config's merged with enabled plugins' servers. */

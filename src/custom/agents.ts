@@ -1,9 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
+import { enabledPlugins, mapClaudeTools } from '../extensions/plugins';
 import { agentsDir } from '../paths';
-import { trustedAgentFiles } from '../settings';
+import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
+import { readSmallFile } from '../util/smallfile';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -19,6 +21,10 @@ import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
  *   think: true
  *   ---
  *   You are a careful code reviewer. …
+ *
+ * A Claude Code plugin turned on in quail adds the agents in its agents/ folder as `<plugin>:<file>`. Those are
+ * written for Claude Code: their `tools` are Claude's names (mapped to quail's), and their `model` names a Claude
+ * model, so it is ignored.
  */
 export interface AgentDef {
   name: string;
@@ -28,7 +34,7 @@ export interface AgentDef {
   model?: string;
   think?: boolean;
   prompt: string;
-  source: 'builtin' | 'user' | 'project';
+  source: 'builtin' | 'user' | 'plugin' | 'project';
 }
 
 const READ_ONLY_TOOLS = [
@@ -74,6 +80,32 @@ function readAgent(file: string, source: AgentDef['source']): AgentDef | undefin
   }
 }
 
+/** A folder's entries, or none when it can't be read (a plugin folder removed since it was found). */
+function listDir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** An agent file's name in the characters agent names keep. */
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+
+/**
+ * A plugin's agent, named `<plugin>:<file>`: its Claude tool names become quail's (none known means the read-only
+ * set, never everything) and its model is dropped. Read with a cap, as /trust reads files: it is someone else's file.
+ */
+function readPluginAgent(file: string, plugin: string): AgentDef | undefined {
+  const found = readSmallFile(file, MAX_TRUST_FILE);
+  if (!found || !('text' in found)) return;
+  const a = parseAgent(file, found.text, 'plugin');
+  if (!a) return;
+  const { model: _ignored, ...rest } = a;
+  const tools = mapClaudeTools(a.tools);
+  return { ...rest, name: `${slug(plugin)}:${a.name}`, tools: tools.length ? tools : READ_ONLY_TOOLS };
+}
+
 function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
   const meta: Record<string, string> = {};
   const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
@@ -94,9 +126,7 @@ function parseAgent(file: string, text: string, source: AgentDef['source']): Age
         .filter(Boolean)
     : READ_ONLY_TOOLS;
   return {
-    name: basename(file, '.md')
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]/g, '-'),
+    name: slug(basename(file, '.md')),
     description: meta.description || prompt.split('\n')[0].slice(0, 80),
     tools,
     model: meta.model || undefined,
@@ -107,8 +137,8 @@ function parseAgent(file: string, text: string, source: AgentDef['source']): Age
 }
 
 /**
- * The built-in agents, then the user's (~/.config/quail/agents/), then the project's, a later one replacing an earlier
- * one of the same name. The project's load only once the project is trusted with them as they are: until then a
+ * The built-in agents, then the user's (~/.config/quail/agents/), then enabled plugins' (by plugin id), then the
+ * project's, a later one replacing an earlier one of the same name. The project's load only once the project is trusted with them as they are: until then a
  * cloned repo's `explore.md` could swap the built-in explorer for its own prompt, tools and model.
  */
 export function loadAgents(cwd: string): AgentDef[] {
@@ -118,6 +148,14 @@ export function loadAgents(cwd: string): AgentDef[] {
     if (!f.endsWith('.md')) continue;
     const a = readAgent(join(dir, f), 'user');
     if (a) out.set(a.name, a);
+  }
+  for (const p of enabledPlugins()) {
+    if (!p.agentsDir) continue;
+    for (const f of listDir(p.agentsDir)) {
+      if (!f.endsWith('.md')) continue;
+      const a = readPluginAgent(join(p.agentsDir, f), p.name);
+      if (a) out.set(a.name, a);
+    }
   }
   for (const f of trustedAgentFiles(cwd)) {
     const a = parseAgent(f.path, f.text, 'project');

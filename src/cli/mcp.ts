@@ -1,10 +1,14 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
+import { effectiveMcpServers } from '../extensions/mcpservers';
 import { theme } from '../style';
 
-/** Start configured MCP servers before the session exists (their tools are part of the prompt prefix). */
+/**
+ * Start configured MCP servers, and those of enabled plugins, before the session exists (their tools are part of the
+ * prompt prefix). With none turned on, the MCP module isn't loaded at all.
+ */
 export async function startMcpServers(config: Config, interactive: boolean) {
-  if (!Object.keys(config.mcp.servers).length) return;
+  if (!effectiveMcpServers(config).some((s) => s.cfg.enabled !== false)) return;
   const { startMcp } = await import('../mcp');
   const { failed, warnings } = await startMcp(config);
   // The app shows failures and skipped tools as notices; elsewhere they go to stderr.

@@ -2,13 +2,15 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
+import { enabledPlugins } from '../extensions/plugins';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { readSmallFile } from '../util/smallfile';
 
 /**
- * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md
- * or <project>/.quail/commands/*.md (project wins). Optional frontmatter:
+ * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md, the commands/ folder of each
+ * Claude Code plugin turned on in quail (named /<plugin>:<file>), or <project>/.quail/commands/*.md (project wins).
+ * Optional frontmatter:
  *
  *   ---
  *   description: Review the staged diff
@@ -21,7 +23,8 @@ import { readSmallFile } from '../util/smallfile';
  * $ARGUMENTS is replaced with whatever follows the command, $1…$9 with its words, and $$ or \$ with a
  * literal $; !`cmd` is replaced with the command's output (run in the project directory) when the
  * command is used. A project command's !`cmd` only runs once the user trusts the project (/trust),
- * since a cloned repo can ship one; until then the command runs without it.
+ * since a cloned repo can ship one; until then the command runs without it. A plugin command's runs like a user
+ * command's: turning the plugin on was the user's choice.
  */
 /**
  * A typed slash command split into its name and arguments. Only the one space (or newline) after the name is
@@ -39,13 +42,17 @@ export interface CustomCommand {
   body: string;
   model?: string;
   think?: boolean;
-  source: 'user' | 'project';
+  source: 'user' | 'plugin' | 'project';
   /** The file it was read from and its exact text: a project command's shell runs only if that text is trusted. */
   file?: string;
   text?: string;
 }
 
-function parse(file: string, source: CustomCommand['source']): CustomCommand | undefined {
+/** A file or plugin name in the characters a command name keeps: lowercase letters, digits, `-` and `_`. */
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+
+/** The command in `file`; `prefix` (a plugin's `<name>:`) goes before its name, past the sanitizer. */
+function parse(file: string, source: CustomCommand['source'], prefix = ''): CustomCommand | undefined {
   // Capped like /trust's read: a project can ship a command file that is a symlink to /dev/zero.
   const found = readSmallFile(file, MAX_TRUST_FILE);
   if (!found || !('text' in found)) return;
@@ -60,11 +67,7 @@ function parse(file: string, source: CustomCommand['source']): CustomCommand | u
     }
     text = text.slice(fm[0].length);
   }
-  const name =
-    '/' +
-    basename(file, '.md')
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]/g, '-');
+  const name = `/${prefix}${slug(basename(file, '.md'))}`;
   const body = text.trim();
   if (!body) return;
   return {
@@ -79,16 +82,21 @@ function parse(file: string, source: CustomCommand['source']): CustomCommand | u
   };
 }
 
+/** The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier. */
 export function loadCommands(cwd: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
-  for (const [dir, source] of [
-    [commandsDir(), 'user'],
-    [join(cwd, '.quail', 'commands'), 'project'],
-  ] as const) {
+  const folders: { dir: string; source: CustomCommand['source']; prefix?: string }[] = [
+    { dir: commandsDir(), source: 'user' },
+    ...enabledPlugins().flatMap((p) =>
+      p.commandsDir ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${slug(p.name)}:` }] : [],
+    ),
+    { dir: join(cwd, '.quail', 'commands'), source: 'project' },
+  ];
+  for (const { dir, source, prefix } of folders) {
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.md')) continue;
-      const c = parse(join(dir, f), source);
+      const c = parse(join(dir, f), source, prefix);
       if (c) out.set(c.name, c);
     }
   }
@@ -119,6 +127,7 @@ export interface Expansion {
  */
 export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<Expansion> {
   const shell = [...c.body.matchAll(PLACEHOLDER)].map((m) => m[1]).filter((s) => s !== undefined);
+  // User and enabled plugin commands are the user's own; only a project's waits for /trust.
   const allowShell = !shell.length || c.source !== 'project' || shellTrusted(c, cwd);
   const words = args.split(/\s+/).filter(Boolean);
   let text = '';

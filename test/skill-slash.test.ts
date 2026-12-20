@@ -41,6 +41,7 @@ const fakeSkill = (name: string, over: Partial<Skill> = {}): Skill => ({
   file: `/skills/${name}/SKILL.md`,
   body: 'Do it.',
   source: 'user',
+  origin: 'user',
   ...over,
 });
 

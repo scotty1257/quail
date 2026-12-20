@@ -91,6 +91,7 @@ describe('loadSkills', () => {
       file: join(skillsDir(), 'alpha', 'SKILL.md'),
       body: '# Alpha\n\nRun scripts/go.sh.',
       source: 'user',
+      origin: 'user',
     });
   });
 
@@ -152,7 +153,13 @@ describe('loadSkills', () => {
   });
 
   it('returns nothing when there are no skill folders', () => {
-    expect(scanSkills(temp('quail-skills-proj-'))).toEqual({ skills: [], skipped: [], waiting: [] });
+    expect(scanSkills(temp('quail-skills-proj-'))).toEqual({
+      skills: [],
+      skipped: [],
+      waiting: [],
+      disabled: [],
+      shadowed: [],
+    });
   });
 });
 
@@ -410,12 +417,14 @@ describe("skills from other agents' folders", () => {
         folder: 'pdf',
         file: join(claudeSkills(), 'pdf', 'SKILL.md'),
         source: 'user',
+        origin: 'claude',
         reason: `a skill named "pdf" already loaded from ${skillsDir()}`,
       },
       {
         folder: 'review',
         file: join(agentsSkills(), 'review', 'SKILL.md'),
         source: 'user',
+        origin: 'agents',
         reason: 'a skill named "review" already loaded from ~/.claude/skills',
       },
     ]);
@@ -430,9 +439,9 @@ describe("skills from other agents' folders", () => {
     writeSkill(join(cwd, '.claude', 'skills'), '.trash', skill('Deleted'));
     writeSkill(join(cwd, '.agents', 'skills'), '.trash', skill('Deleted'));
     expect(trustFiles(cwd)).toEqual([]);
-    expect(scanSkills(cwd)).toEqual({ skills: [], skipped: [], waiting: [] });
+    expect(scanSkills(cwd)).toEqual({ skills: [], skipped: [], waiting: [], disabled: [], shadowed: [] });
     trustProject(cwd);
-    expect(scanSkills(cwd)).toEqual({ skills: [], skipped: [], waiting: [] });
+    expect(scanSkills(cwd)).toEqual({ skills: [], skipped: [], waiting: [], disabled: [], shadowed: [] });
   });
 
   it.each([

@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { enabledPlugins } from '../extensions/plugins';
+import { readExtensionState, skillItemId } from '../extensions/state';
 import { realPath } from '../lsp/find';
 import { userSkillDirs } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, projectSkillDirs, skillFolders, trustFiles } from '../settings';
@@ -12,14 +14,19 @@ import { readSmallFile } from '../util/smallfile';
  * instructions. Any other file in the folder (scripts, references) belongs to the skill.
  *
  *   ~/.config/quail/skills, ~/.claude/skills, ~/.agents/skills          always
+ *   the skills/ folder of each Claude Code plugin turned on in quail     always, in plugin id order
  *   <project>/.quail/skills, .claude/skills, .agents/skills            once the project is trusted (/trust)
  *
- * each holding `<name>/SKILL.md`. Within user or project folders the earlier one wins a name clash; folders whose
- * names start with `.` are skipped.
+ * each holding `<name>/SKILL.md`. Within user (and plugin) or project folders the earlier one wins a name clash;
+ * folders whose names start with `.` are skipped. A skill turned off on the Extensions page is dropped before clashes
+ * are settled, so the next folder's skill of that name loads instead.
  *
  * A cloned repo can ship skills that steer the model, so project skills follow the same rule as project commands'
  * shell: their SKILL.md files are part of what /trust hashes, and editing one needs /trust again.
  */
+/** Which folder a skill came from: the part of its on/off id (`skill:<origin>/<name>`) before the name. */
+export type SkillOrigin = 'user' | 'claude' | 'agents' | `plugin:${string}` | 'project';
+
 export interface Skill {
   name: string;
   /** One line of at most 200 characters: the list of skills goes into the model's prompt. */
@@ -30,7 +37,9 @@ export interface Skill {
   file: string;
   /** The Markdown after the frontmatter. */
   body: string;
-  source: 'user' | 'project';
+  /** Trust: a project skill waits for /trust; a user or enabled plugin skill is the user's own. */
+  source: 'user' | 'project' | 'plugin';
+  origin: SkillOrigin;
 }
 
 /** A skill folder that didn't load, and why, for `quail doctor`. */
@@ -38,6 +47,7 @@ export interface SkippedSkill {
   folder: string;
   file: string;
   source: Skill['source'];
+  origin: SkillOrigin;
   reason: string;
 }
 
@@ -48,6 +58,13 @@ export interface SkillScan {
   skipped: SkippedSkill[];
   /** Project SKILL.md files that wait for /trust (the project isn't trusted with them as they are now). */
   waiting: string[];
+  /** Skills that would load but are turned off on the Extensions page, sorted by name. */
+  disabled: Skill[];
+  /**
+   * Skills that parsed but lost a name clash, with why: to an earlier user or plugin folder (these are in `skipped`
+   * too, for doctor) or to a project skill that replaces them. The Extensions page lists them with that note.
+   */
+  shadowed: { skill: Skill; reason: string }[];
 }
 
 /** Agent Skills names: lowercase letters, digits and hyphens, not starting with a hyphen. */
@@ -117,6 +134,7 @@ export function parseSkill(
   dir: string,
   text: string,
   source: Skill['source'],
+  origin: SkillOrigin = source === 'project' ? 'project' : 'user',
 ): Skill | { reason: string } {
   if (Buffer.byteLength(text) > MAX_BYTES) return { reason: "it's over 256 KB" };
   const { meta, body } = parseFrontmatter(text);
@@ -125,7 +143,7 @@ export function parseSkill(
     return { reason: `its name "${name}" isn't 1–64 lowercase letters, digits and hyphens (set name: in SKILL.md)` };
   const description = oneLine(meta.description ?? '');
   if (!description) return { reason: 'no description in its frontmatter (add description: …)' };
-  return { name, description, dir, file: join(dir, 'SKILL.md'), body, source };
+  return { name, description, dir, file: join(dir, 'SKILL.md'), body, source, origin };
 }
 
 /** Where a skill name was first loaded from: its folder as shown to the user, and the skill folder's real path. */
@@ -134,58 +152,93 @@ interface Seen {
   real: string;
 }
 
+/** One skill folder root being read: what its skills are labelled with, and where they count as coming from. */
+interface Root {
+  root: string;
+  label: string;
+  source: Skill['source'];
+  origin: SkillOrigin;
+}
+
+/** What one scan collects into, shared by every folder it reads. */
+interface Collected {
+  byName: Map<string, Skill>;
+  skipped: SkippedSkill[];
+  disabled: Skill[];
+  shadowed: { skill: Skill; reason: string }[];
+  /** The `skill:<origin>/<name>` ids turned off on the Extensions page. */
+  off: Set<string>;
+}
+
 /**
- * Reads every skill folder in `root` with `read`, adding what loads to `into` and what doesn't to `skipped`. `seen`
- * maps each name already loaded from this source's folders to where it came from, so a later folder never replaces an
- * earlier one. A later folder that is a link to the same skill (installers keep one copy in ~/.agents/skills and link
- * it from ~/.claude/skills) is dropped silently: it is not a clash to fix.
+ * Reads every skill folder in `r.root` with `read`, adding what loads to `into.byName` and what doesn't to
+ * `into.skipped`. A skill turned off is set aside in `into.disabled` before any clash check, so the next folder's skill
+ * of that name can load. `seen` maps each name already loaded from this kind of source (user and plugin folders share
+ * one, the project's another) to where it came from, so a later folder never replaces an earlier one. A later folder
+ * that is a link to the same skill (installers keep one copy in ~/.agents/skills and link it from ~/.claude/skills) is
+ * dropped silently: it is not a clash to fix. A project skill replaces a user or plugin skill of the same name.
  */
-function collect(
-  root: string,
-  label: string,
-  source: Skill['source'],
-  read: (file: string, folder: string) => Found,
-  into: Map<string, Skill>,
-  seen: Map<string, Seen>,
-  skipped: SkippedSkill[],
-) {
+function collect(r: Root, read: (file: string, folder: string) => Found, seen: Map<string, Seen>, into: Collected) {
+  const { root, label, source, origin } = r;
   for (const folder of skillFolders(root)) {
     const dir = join(root, folder);
     const file = join(dir, 'SKILL.md');
     const found = read(file, folder);
     if (!found) continue;
-    const skill = 'text' in found ? parseSkill(folder, dir, found.text, source) : found;
+    const skill = 'text' in found ? parseSkill(folder, dir, found.text, source, origin) : found;
     if ('reason' in skill) {
-      skipped.push({ folder, file, source, reason: skill.reason });
+      into.skipped.push({ folder, file, source, origin, reason: skill.reason });
+      continue;
+    }
+    if (into.off.has(skillItemId(origin, skill.name))) {
+      into.disabled.push(skill);
+      continue;
+    }
+    const first = seen.get(skill.name);
+    const real = realPath(dir);
+    if (!first) {
+      seen.set(skill.name, { label, real });
+      const replaced = into.byName.get(skill.name);
+      if (replaced) into.shadowed.push({ skill: replaced, reason: `the project skill in ${label} replaces it` });
+      into.byName.set(skill.name, skill);
+    } else if (first.real === real) {
+      // The same skill reached through a link: nothing to report.
     } else {
-      const first = seen.get(skill.name);
-      const real = realPath(dir);
-      if (!first) {
-        seen.set(skill.name, { label, real });
-        into.set(skill.name, skill);
-      } else if (first.real === real) {
-        // The same skill reached through a link: nothing to report.
-      } else if (first.label === label) {
-        skipped.push({ folder, file, source, reason: `another ${source} skill is already named "${skill.name}"` });
-      } else {
-        const reason = `a skill named "${skill.name}" already loaded from ${first.label}`;
-        skipped.push({ folder, file, source, reason });
-      }
+      const reason =
+        first.label === label
+          ? `another ${source} skill is already named "${skill.name}"`
+          : `a skill named "${skill.name}" already loaded from ${first.label}`;
+      into.skipped.push({ folder, file, source, origin, reason });
+      into.shadowed.push({ skill, reason });
     }
   }
 }
 
+/** The origin of each folder userSkillDirs() lists, in its order: quail's own, Claude Code's, then ~/.agents. */
+const USER_ORIGINS: SkillOrigin[] = ['user', 'claude', 'agents'];
+
+const byName = (a: Skill, b: Skill) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
 /**
- * Every skill for `cwd`, the folders that didn't load and why, and the project skills waiting for /trust. Never
- * throws. Project skills are parsed from the same text /trust's hash was checked against, so a file changed between
- * the check and the read can't slip in.
+ * Every skill for `cwd`, the folders that didn't load and why, the project skills waiting for /trust, and the skills
+ * turned off or shadowed (for the Extensions page). Never throws. The Extensions state is read once, so one scan never
+ * mixes two versions of it. Project skills are parsed from the same text /trust's hash was checked against, so a file
+ * changed between the check and the read can't slip in.
  */
 export function scanSkills(cwd: string): SkillScan {
-  const byName = new Map<string, Skill>();
-  const skipped: SkippedSkill[] = [];
+  const state = readExtensionState();
+  const into: Collected = { byName: new Map(), skipped: [], disabled: [], shadowed: [], off: new Set(state.disabled) };
   const waiting: string[] = [];
   const userSeen = new Map<string, Seen>();
-  for (const dir of userSkillDirs()) collect(dir, tildify(dir), 'user', readUserSkill, byName, userSeen, skipped);
+  userSkillDirs().forEach((dir, i) => {
+    const r: Root = { root: dir, label: tildify(dir), source: 'user', origin: USER_ORIGINS[i] ?? 'user' };
+    collect(r, readUserSkill, userSeen, into);
+  });
+  for (const p of enabledPlugins(state)) {
+    if (!p.skillsDir) continue;
+    const r: Root = { root: p.skillsDir, label: `the plugin ${p.id}`, source: 'plugin', origin: `plugin:${p.id}` };
+    collect(r, readUserSkill, userSeen, into);
+  }
 
   const files = trustFiles(cwd);
   const trusted = isProjectTrusted(cwd, files) ? new Map(files.map((f) => [f.path, f])) : undefined;
@@ -204,10 +257,10 @@ export function scanSkills(cwd: string): SkillScan {
       if (found) return found.problem ? { reason: found.problem } : { text: found.text };
       return existsSync(file) ? { reason: "couldn't read it" } : undefined;
     };
-    collect(root, dir, 'project', read, byName, projectSeen, skipped);
+    collect({ root, label: dir, source: 'project', origin: 'project' }, read, projectSeen, into);
   }
-  const skills = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { skills, skipped, waiting };
+  const skills = [...into.byName.values()].sort(byName);
+  return { skills, skipped: into.skipped, waiting, disabled: into.disabled.sort(byName), shadowed: into.shadowed };
 }
 
 /** The skills for `cwd`, sorted by name: the user's, and the project's once it is trusted. */
