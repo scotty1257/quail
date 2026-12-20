@@ -4,8 +4,13 @@ import { delimiter, join } from 'node:path';
 import { listModels } from '../llm/client';
 import { isLocalHost } from '../util/http';
 
-/** The `ollama` binary: on PATH, or inside the macOS app. */
+/**
+ * The `ollama` binary: QUAIL_OLLAMA_BIN when set (the test setup points it at a missing file, so no test can leave a
+ * real `ollama serve` running), else on PATH, else inside the macOS app.
+ */
 function findOllama(): string | undefined {
+  const override = process.env.QUAIL_OLLAMA_BIN;
+  if (override) return existsSync(override) ? override : undefined;
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     const p = join(dir, 'ollama');
     if (dir && existsSync(p)) return p;

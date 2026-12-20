@@ -22,6 +22,9 @@ process.env.QUAIL_CONFIG_DIR = join(config, 'quail');
 process.env.QUAIL_DATA_DIR = join(data, 'quail');
 // No test builds the real Swift screen helper (seconds of swiftc per test file): a test that wants one stubs this.
 process.env.QUAIL_SCREEN_HELPER = join(home, 'no-screen-helper');
+// No test starts the real `ollama serve`: a fake server that goes away mid-turn would otherwise leave a detached one
+// running on its port long after the run.
+process.env.QUAIL_OLLAMA_BIN = join(home, 'no-ollama');
 delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;
 delete process.env.QUAIL_VOICE_DIR;
