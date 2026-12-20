@@ -71,8 +71,8 @@ function readLines(text: string): ReadLine[] {
 
 /**
  * The text cut into prose and code runs whose texts concatenate to exactly `text`. Each fence line (with its newline)
- * is a code run of its own, marked `fence`, with no language; the body between two fences is one code run in the opener's language. A block left
- * open runs to the end of the text.
+ * is a code run of its own, marked `fence`, with no language; the body between two fences is one code run in the
+ * opener's language. A block left open runs to the end of the text.
  */
 export function codeSegments(text: string): TextSegment[] {
   const out: TextSegment[] = [];
@@ -104,9 +104,9 @@ export function hasFence(text: string): boolean {
 }
 
 /**
- * Whether the caret is inside an open block, where Enter adds a line and Tab indents: on a body line, or at the end of
- * the opening fence line (so the Enter after typing ```ts starts the body). On the closing line the block is closed,
- * so Enter sends again.
+ * Whether the caret is inside an open block, where Enter adds a line and Tab indents: on a body line, at the end of
+ * the opening fence line (so the Enter after typing ```ts starts the body), or on the closing line before its end.
+ * At the end of the closing line the block is closed, so Enter sends again.
  */
 export function insideFence(text: string, caret: number): boolean {
   let start = 0;
@@ -114,6 +114,9 @@ export function insideFence(text: string, caret: number): boolean {
     const end = start + bare(line).length;
     if (caret <= end) {
       if (role === 'body') return true;
+      // On a fence line, only its end decides: after an opener the body is next, after a closer the block is done.
+      // Elsewhere on a closer the caret is still in the block, where Enter pushes the fence down a line.
+      if (role === 'closer') return caret < end;
       return role === 'opener' && caret === end;
     }
     start += line.length;
@@ -147,22 +150,57 @@ export function fencedPaste(value: string, caret: number, pasted: string, end = 
   return `${lead}\`\`\`\n${pasted.replace(/\r?\n$/, '')}\n\`\`\`${trail}`;
 }
 
-/** The box after Tab in a block: two spaces at the caret, over the selection when there is one. */
-export function indentAt(value: string, start: number, end: number): { value: string; caret: number } {
-  return { value: value.slice(0, start) + INDENT + value.slice(end), caret: start + INDENT.length };
+/** The box after Tab or Shift+Tab in a block, with the selection to put back: a caret is a selection of nothing. */
+export interface Indented {
+  value: string;
+  start: number;
+  end: number;
 }
 
 /**
- * The box after Shift+Tab in a block: up to two spaces taken from the start of the caret's line, and the caret moved
- * back by as many, never before the line's start.
+ * Where each line a selection touches starts: every line from the one `start` is on to the one `end` is on, except
+ * a last line the selection only reaches the start of (a drag down to the start of a line leaves that line alone).
  */
-export function outdentAt(value: string, caret: number): { value: string; caret: number } {
-  const lineStart = value.lastIndexOf('\n', caret - 1) + 1;
-  const removed = /^ {0,2}/.exec(value.slice(lineStart))?.[0].length ?? 0;
-  return {
-    value: value.slice(0, lineStart) + value.slice(lineStart + removed),
-    caret: Math.max(lineStart, caret - removed),
-  };
+function touchedLineStarts(value: string, start: number, end: number): number[] {
+  const last = end > start && value[end - 1] === '\n' ? end - 1 : end;
+  const starts = [value.lastIndexOf('\n', start - 1) + 1];
+  for (let at = value.indexOf('\n', starts[0]); at !== -1 && at < last; at = value.indexOf('\n', at + 1)) {
+    starts.push(at + 1);
+  }
+  return starts;
+}
+
+/**
+ * The box after Tab in a block. A caret gets two spaces where it is; a selection, in one line or over several, gets
+ * two spaces at the start of every line it touches and stays on the same words, so Tab again indents them again.
+ */
+export function indentAt(value: string, start: number, end: number): Indented {
+  if (start === end) {
+    const caret = start + INDENT.length;
+    return { value: value.slice(0, start) + INDENT + value.slice(end), start: caret, end: caret };
+  }
+  const lines = touchedLineStarts(value, start, end);
+  let out = value;
+  for (const at of [...lines].reverse()) out = out.slice(0, at) + INDENT + out.slice(at);
+  // A position moves with the indents put in before it; one at a line's very start stays, keeping the indent in.
+  const moved = (p: number) => p + INDENT.length * lines.filter((at) => at < p).length;
+  return { value: out, start: moved(start), end: moved(end) };
+}
+
+/**
+ * The box after Shift+Tab in a block: up to two leading spaces taken from every line the caret or selection
+ * touches, and the selection moved back with them, never before its line's start. When there is nothing to take,
+ * the selection stays as it was.
+ */
+export function outdentAt(value: string, start: number, end: number): Indented {
+  const cuts = touchedLineStarts(value, start, end).map((at) => ({
+    at,
+    length: /^ {0,2}/.exec(value.slice(at))?.[0].length ?? 0,
+  }));
+  let out = value;
+  for (const cut of [...cuts].reverse()) out = out.slice(0, cut.at) + out.slice(cut.at + cut.length);
+  const moved = (p: number) => cuts.reduce((q, cut) => q - Math.min(cut.length, Math.max(0, p - cut.at)), p);
+  return { value: out, start: moved(start), end: moved(end) };
 }
 
 /**

@@ -98,10 +98,16 @@ describe('insideFence', () => {
     expect(insideFence('see\n```ts', 2)).toBe(false);
   });
 
-  it('is false once the block is closed: on the closing line and after it', () => {
+  it('is false once the block is closed: at the end of the closing line and after it', () => {
     const text = '```ts\nx\n```\nmore';
     expect(insideFence(text, 11)).toBe(false);
     expect(insideFence(text, text.length)).toBe(false);
+  });
+
+  it('is true elsewhere on the closing line, where Enter would push the fence down a line', () => {
+    const text = '```ts\nx\n```\nmore';
+    expect(insideFence(text, 8)).toBe(true);
+    expect(insideFence(text, 10)).toBe(true);
   });
 
   it('is false with no fence', () => {
@@ -154,20 +160,37 @@ describe('fencedPaste', () => {
 });
 
 describe('indentAt and outdentAt', () => {
-  it('indent puts two spaces at the caret, replacing a selection', () => {
-    expect(indentAt('ab', 1, 1)).toEqual({ value: 'a  b', caret: 3 });
-    expect(indentAt('abcd', 1, 3)).toEqual({ value: 'a  d', caret: 3 });
+  it('indent puts two spaces at a caret', () => {
+    expect(indentAt('ab', 1, 1)).toEqual({ value: 'a  b', start: 3, end: 3 });
+  });
+
+  it('indent with a selection in one line indents that line and keeps the selection on its words', () => {
+    expect(indentAt('x\nabcd', 3, 5)).toEqual({ value: 'x\n  abcd', start: 5, end: 7 });
+  });
+
+  it('indent with a selection over lines indents every line it touches, and keeps them selected', () => {
+    // From the start of the first line to the start of the third: the third is not touched.
+    expect(indentAt('a\nb\nc', 0, 4)).toEqual({ value: '  a\n  b\nc', start: 0, end: 8 });
+    expect(indentAt('a\nb\nc', 1, 5)).toEqual({ value: '  a\n  b\n  c', start: 3, end: 11 });
   });
 
   it('outdent takes up to two spaces from the start of the caret’s line, and the caret back with them', () => {
-    expect(outdentAt('x\n    y', 7)).toEqual({ value: 'x\n  y', caret: 5 });
-    expect(outdentAt('x\n y', 4)).toEqual({ value: 'x\ny', caret: 3 });
-    expect(outdentAt('x\ny', 3)).toEqual({ value: 'x\ny', caret: 3 });
+    expect(outdentAt('x\n    y', 7, 7)).toEqual({ value: 'x\n  y', start: 5, end: 5 });
+    expect(outdentAt('x\n y', 4, 4)).toEqual({ value: 'x\ny', start: 3, end: 3 });
   });
 
   it('outdent never moves the caret before its line', () => {
-    expect(outdentAt('x\n    y', 3)).toEqual({ value: 'x\n  y', caret: 2 });
-    expect(outdentAt('    y', 0)).toEqual({ value: '  y', caret: 0 });
+    expect(outdentAt('x\n    y', 3, 3)).toEqual({ value: 'x\n  y', start: 2, end: 2 });
+    expect(outdentAt('    y', 0, 0)).toEqual({ value: '  y', start: 0, end: 0 });
+  });
+
+  it('outdent with a selection over lines outdents every line it touches, each by what it has', () => {
+    expect(outdentAt('    a\n b\nc', 2, 10)).toEqual({ value: '  a\nb\nc', start: 0, end: 7 });
+  });
+
+  it('outdent that takes nothing leaves the text and the selection as they were', () => {
+    expect(outdentAt('a\nb', 0, 3)).toEqual({ value: 'a\nb', start: 0, end: 3 });
+    expect(outdentAt('x\ny', 3, 3)).toEqual({ value: 'x\ny', start: 3, end: 3 });
   });
 });
 

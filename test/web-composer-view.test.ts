@@ -242,8 +242,10 @@ describe('code typed between fences in the box', () => {
     expect(copy.startsWith('<div class="composer-mirror" aria-hidden="true">see\n')).toBe(true);
   });
 
-  it('gives a final empty line its height, as the field does', () => {
-    expect(mirror(holding('```\nx\n'))).toMatch(/\n(<\/span>)* <\/div>$/);
+  it('gives a final empty line its height, as the field does, on the code fill while its block is open', () => {
+    expect(mirror(holding('```\nx\n'))).toMatch(/x\n <\/span><\/div>$/);
+    expect(mirror(holding('```ts\n'))).toMatch(/```ts\n<\/span> <\/span><\/div>$/);
+    expect(mirror(holding('```\nx\n```\n'))).toMatch(/```\n<\/span><\/span> <\/div>$/);
     expect(mirror(holding('```\nx'))).toMatch(/x(<\/span>)*<\/div>$/);
   });
 

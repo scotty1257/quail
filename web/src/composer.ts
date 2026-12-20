@@ -41,16 +41,21 @@ export type ComposerAction =
  * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn
  * runs brings back the last queued message. Inside an open ``` block Enter adds a line (busy or not) and Tab and
  * Shift+Tab indent and outdent, as an editor's would, until Escape lets Tab leave the box; an open menu and an input
- * method still come first. Pure, so the tests call it without a browser.
+ * method still come first. Command+Enter (Control+Enter) sends from anywhere, so a block left open can still be sent
+ * from the keyboard. Pure, so the tests call it without a browser.
  */
 export function composerKey(
-  e: { key: string; shiftKey: boolean; composing: boolean },
+  e: { key: string; shiftKey: boolean; composing: boolean; metaKey?: boolean; ctrlKey?: boolean },
   state: ComposerState,
 ): ComposerAction {
   if (e.composing || state.held) return { type: 'none' };
   if (state.menu !== 'none') {
     if (e.key === 'Escape') return { type: 'closeMenu' };
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
+  }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+    if (state.text.trim() === '') return { type: 'none' };
+    return { type: state.busy ? 'queue' : 'send' };
   }
   if (state.inFence) {
     if (e.key === 'Enter') return { type: 'newline' };
@@ -76,9 +81,15 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
 /**
  * Whether Tab leaves the box after this key (ComposerState.tabLeaves), given whether it did before: Escape in an open
  * block with no menu open frees Tab to move the focus as usual, and any key but Tab or a modifier traps it again. An
- * Escape that closes a menu only closes the menu.
+ * Escape that closes a menu only closes the menu, and the keys of an input method's composition (its Escape cancels
+ * the composition) change nothing. The composer also traps Tab again when the box loses the focus.
  */
-export function tabLeavesAfter(key: string, o: { inFence: boolean; menuOpen: boolean }, was: boolean): boolean {
+export function tabLeavesAfter(
+  key: string,
+  o: { inFence: boolean; menuOpen: boolean; composing: boolean },
+  was: boolean,
+): boolean {
+  if (o.composing) return was;
   if (key === 'Escape') return o.inFence && !o.menuOpen;
   if (key === 'Tab' || MODIFIER_KEYS.has(key)) return was;
   return false;

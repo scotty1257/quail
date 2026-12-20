@@ -422,7 +422,7 @@ describe('contrast', () => {
     expect(unreadableText(CSS)).toEqual([]);
   });
 
-  it('reads see-through words only where the element that draws them sets a colour of its own, read in their place', () => {
+  it('skips see-through words only where the element that draws them sets a colour of its own', () => {
     const rules = rulesOf(CSS);
     for (const by of Object.values(DRAWN_BY)) {
       expect(

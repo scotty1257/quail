@@ -26,6 +26,7 @@ import {
   editBetween,
   fencedPaste,
   hasFence,
+  type Indented,
   indentAt,
   insideFence,
   outdentAt,
@@ -377,13 +378,18 @@ function CodeText({ text, lang }: { text: string; lang?: string }): ReactNode {
  *
  * It only lines up while it is laid out exactly as the field is (app.css: the same box, face, padding and wrapping,
  * over the field's own box), and while it is scrolled where the field is (the composer copies scrollTop). A final
- * newline gets a space after it, since the field gives the empty line after it a height and a block of text does not.
+ * newline gets a space after it, since the field gives the empty line after it a height and a block of text does not;
+ * while a block is still open there, the space goes inside it, so the new line is on the code fill from the start.
  * A screen reader hears the field alone.
  */
 export function ComposerMirror({ text, mirrorRef }: { text: string; mirrorRef?: Ref<HTMLDivElement> }): ReactNode {
+  const parts = mirrorParts(text);
+  const tail = text.endsWith('\n') ? ' ' : null;
+  // The last part is an open block's opener or body exactly when the empty last line is in that block.
+  const tailInBlock = tail !== null && insideFence(text, text.length);
   return (
     <div ref={mirrorRef} className="composer-mirror" aria-hidden="true">
-      {mirrorParts(text).map((part, i) =>
+      {parts.map((part, i) =>
         part.code ? (
           <span key={i} className="composer-code">
             {part.lines.map((line, j) =>
@@ -395,37 +401,38 @@ export function ComposerMirror({ text, mirrorRef }: { text: string; mirrorRef?: 
                 <CodeText key={j} text={line.text} lang={line.lang} />
               ),
             )}
+            {tailInBlock && i === parts.length - 1 ? tail : null}
           </span>
         ) : (
           part.text
         ),
       )}
-      {text.endsWith('\n') ? ' ' : null}
+      {tailInBlock ? null : tail}
     </div>
   );
 }
 
 /**
  * Puts `next` in the box as the browser's own typing would, so Command+Z undoes it like a key: the one changed range
- * (editBetween) goes through insertText, and the caret lands at `caret`. Where insertText is refused, the composer
- * takes the text instead (its undo history lost, as a paste the page held back loses it).
+ * (editBetween) goes through insertText, and the selection is set to `start`..`end` (a caret when they are equal).
+ * When the text would not change, nothing is touched, the selection included. Where insertText is refused, the
+ * composer takes the text instead (its undo history lost, as a paste the page held back loses it).
  */
-function editBox(box: HTMLTextAreaElement, next: { value: string; caret: number }, fallback: () => void) {
+function editBox(box: HTMLTextAreaElement, next: Indented, fallback: () => void) {
+  if (next.value === box.value) return;
   const edit = editBetween(box.value, next.value);
-  if (edit.start !== edit.end || edit.insert !== '') {
-    box.setSelectionRange(edit.start, edit.end);
-    const done = edit.insert
-      ? box.ownerDocument.execCommand('insertText', false, edit.insert)
-      : box.ownerDocument.execCommand('delete');
-    if (!done) {
-      fallback();
-      // The fallback's text reaches the field when React draws it, which puts the caret at the end: set it after.
-      // Only then: a frame that comes late (a hidden window) would pull the caret back from keys typed since.
-      requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
-      return;
-    }
+  box.setSelectionRange(edit.start, edit.end);
+  const done = edit.insert
+    ? box.ownerDocument.execCommand('insertText', false, edit.insert)
+    : box.ownerDocument.execCommand('delete');
+  if (!done) {
+    fallback();
+    // The fallback's text reaches the field when React draws it, which puts the caret at the end: set it after.
+    // Only then: a frame that comes late (a hidden window) would pull the caret back from keys typed since.
+    requestAnimationFrame(() => box.setSelectionRange(next.start, next.end));
+    return;
   }
-  box.setSelectionRange(next.caret, next.caret);
+  box.setSelectionRange(next.start, next.end);
 }
 
 /**
@@ -553,7 +560,8 @@ export function Composer({
       if (files.length > 0 || !text || words(now) === text) return;
       e.preventDefault();
       const next = pastedText(now, selection, words(now));
-      return editBox(box, next, () => composer.type(next.value, next.caret));
+      const at = { value: next.value, start: next.caret, end: next.caret };
+      return editBox(box, at, () => composer.type(next.value, next.caret));
     }
     e.preventDefault();
     if (from === 'event') return void composer.attach(files);
@@ -698,9 +706,10 @@ export function Composer({
     const box = e.currentTarget;
     const inFence = insideFence(text, box.selectionStart);
     const leaves = tabLeaves.current;
-    tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none' }, leaves);
+    const composing = e.nativeEvent.isComposing;
+    tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none', composing }, leaves);
     const action = composerKey(
-      { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
+      { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
       { text, busy, menu, held, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
     );
     switch (action.type) {
@@ -710,8 +719,8 @@ export function Composer({
         const next =
           action.type === 'indent'
             ? indentAt(text, box.selectionStart, box.selectionEnd)
-            : outdentAt(text, box.selectionStart);
-        return editBox(box, next, () => composer.type(next.value, next.caret));
+            : outdentAt(text, box.selectionStart, box.selectionEnd);
+        return editBox(box, next, () => composer.type(next.value, next.end));
       }
       case 'send':
       case 'queue':
@@ -807,7 +816,11 @@ export function Composer({
               // The menu floats over the page, so it closes when the box loses the focus, and comes back with it. A
               // press on a row keeps the focus in the box (holdFocus); where the focus goes to a row anyway (a screen
               // reader), the menu stays, so the row can still be picked.
-              onBlur={(e) => composer.blurred(menuRef.current?.contains(e.relatedTarget) ?? false)}
+              // Tab freed by Escape is trapped again once the focus has gone (tabLeavesAfter).
+              onBlur={(e) => {
+                tabLeaves.current = false;
+                composer.blurred(menuRef.current?.contains(e.relatedTarget) ?? false);
+              }}
               onFocus={(e) => composer.focused(e.currentTarget.selectionStart ?? text.length)}
               onDragOver={(e: DragEvent) => e.preventDefault()}
               onDrop={(e: DragEvent) => {

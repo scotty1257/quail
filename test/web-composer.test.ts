@@ -18,10 +18,12 @@ import {
 } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
-const key = (k: string, o: { shiftKey?: boolean; composing?: boolean } = {}) => ({
+const key = (k: string, o: { shiftKey?: boolean; composing?: boolean; metaKey?: boolean; ctrlKey?: boolean } = {}) => ({
   key: k,
   shiftKey: o.shiftKey ?? false,
   composing: o.composing ?? false,
+  metaKey: o.metaKey ?? false,
+  ctrlKey: o.ctrlKey ?? false,
 });
 
 describe('composerKey', () => {
@@ -71,14 +73,38 @@ describe('composerKey', () => {
   });
 
   it('Escape in a fence lets Tab leave the box until another key is typed; modifiers and Tab keep it', () => {
-    const fence = { inFence: true, menuOpen: false };
+    const fence = { inFence: true, menuOpen: false, composing: false };
     expect(tabLeavesAfter('Escape', fence, false)).toBe(true);
     for (const k of ['Tab', 'Shift', 'Control', 'Alt', 'Meta']) expect(tabLeavesAfter(k, fence, true)).toBe(true);
     expect(tabLeavesAfter('a', fence, true)).toBe(false);
     expect(tabLeavesAfter('Enter', fence, true)).toBe(false);
     // Escape that closes a menu, or Escape outside a block, frees nothing.
-    expect(tabLeavesAfter('Escape', { inFence: true, menuOpen: true }, false)).toBe(false);
-    expect(tabLeavesAfter('Escape', { inFence: false, menuOpen: false }, false)).toBe(false);
+    expect(tabLeavesAfter('Escape', { ...fence, menuOpen: true }, false)).toBe(false);
+    expect(tabLeavesAfter('Escape', { ...fence, inFence: false }, false)).toBe(false);
+  });
+
+  it('keys an input method is composing with neither free Tab nor trap it again', () => {
+    const composing = { inFence: true, menuOpen: false, composing: true };
+    expect(tabLeavesAfter('Escape', composing, false)).toBe(false);
+    expect(tabLeavesAfter('a', composing, true)).toBe(true);
+  });
+
+  it('Command+Enter and Control+Enter send anywhere in the box, an open block included, and queue while busy', () => {
+    for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+      expect(composerKey(key('Enter', mod), state())).toEqual({ type: 'send' });
+      expect(composerKey(key('Enter', mod), state({ text: '```\nx', inFence: true }))).toEqual({ type: 'send' });
+      expect(composerKey(key('Enter', mod), state({ text: '```\nx', inFence: true, busy: true }))).toEqual({
+        type: 'queue',
+      });
+    }
+  });
+
+  it('Command+Enter does nothing on an empty box, while composing or while home holds the box, and picks a row', () => {
+    const cmd = { metaKey: true };
+    expect(composerKey(key('Enter', cmd), state({ text: '  ', inFence: true }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter', { ...cmd, composing: true }), state({ inFence: true }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter', cmd), state({ held: true }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter', cmd), state({ menu: 'files', inFence: true }))).toEqual({ type: 'pick' });
   });
 
   it('outside a fence, Enter, Tab and Shift+Tab do what they always did', () => {
