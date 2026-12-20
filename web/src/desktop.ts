@@ -278,3 +278,16 @@ export function windowView(
 export function recordsFolder(o: { fromRoot?: boolean }): boolean {
   return !o.fromRoot;
 }
+
+/**
+ * The folder a window reports as its `cwd` (DesktopBridge.state): a conversation's own, home's terminal folder on
+ * home, and none on any other page. The app opens a terminal only in a folder its window reported.
+ */
+export function windowCwd(
+  page: Route['page'],
+  conversationCwd: string | undefined,
+  homeCwd: string | undefined,
+): string | undefined {
+  if (page === 'conversation') return conversationCwd;
+  return page === 'home' ? homeCwd : undefined;
+}

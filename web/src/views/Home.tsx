@@ -1,10 +1,12 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
-import type { DesktopBridge, RecentFolder } from '../desktop';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
+import { Terminal as TerminalIcon } from '../icons';
 import {
   chosenModel,
   modelLabel,
@@ -15,6 +17,8 @@ import {
   writePickedModel,
 } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
+import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, whenReported } from '../terminal/home';
+import { setTerminalOpen, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { browserStorage } from '../theme';
 import { useGreeting } from '../useGreeting';
 import { SuggestionChips } from './Brand';
@@ -22,6 +26,8 @@ import { Composer } from './Composer';
 import { HomeBird } from './HomeBird';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
+import { SideRow } from './SideRow';
+import { TerminalPane, TerminalWaiting } from './Terminal';
 
 /** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
 export type { Mode };
@@ -101,6 +107,8 @@ export interface StartSteps {
  */
 export async function startConversation(steps: StartSteps, o: StartOptions, handover?: Handover): Promise<void> {
   const sessionId = await steps.open(o);
+  // Before home leaves the screen, so its pane lets go of a terminal that is no longer its own.
+  carryHomeTerminal(sessionId, o.cwd);
   if (handover) setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
   steps.show(sessionId);
 }
@@ -215,6 +223,29 @@ export function HomePage({
     );
   };
 
+  // The Quail app's terminal, on home as in a conversation: it opens in the folder a conversation started now would
+  // use, and moves into that conversation when the first message starts it (startConversation). quail web has none.
+  const shell = desktopBridge()?.terminal;
+  const terminalShown = useSyncExternalStore(
+    subscribeTerminal,
+    () => terminalOpen(HOME_TERMINAL),
+    () => terminalOpen(HOME_TERMINAL),
+  );
+  const terminalWhere = homeTerminalFolder({ mode, project }, data?.roots, loaded.error !== undefined);
+  const terminalCwd = 'cwd' in terminalWhere ? terminalWhere.cwd : undefined;
+  useEffect(() => {
+    if (!shell) return;
+    setHomeFolder(terminalCwd);
+    return () => setHomeFolder(undefined);
+  }, [shell, terminalCwd]);
+  useEffect(() => {
+    if (!shell) return;
+    return desktopBridge()?.onCommand((c) => {
+      if (c.kind === 'toggleTerminal') toggleTerminal(HOME_TERMINAL);
+    });
+  }, [shell]);
+  const closeTerminal = useCallback(() => setTerminalOpen(HOME_TERMINAL, false), []);
+
   // Mode, Project, then Model: the mode decides the model's default, so it is chosen first.
   const pickers = (
     <>
@@ -261,10 +292,21 @@ export function HomePage({
       >
         <span className="home-model-name">{modelName}</span>
       </Button>
+      {shell && (
+        <IconButton
+          className="composer-pick"
+          size="sm"
+          variant="ghost"
+          label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
+          tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
+          icon={<Icon icon={TerminalIcon} />}
+          onClick={() => toggleTerminal(HOME_TERMINAL)}
+        />
+      )}
     </>
   );
 
-  return (
+  const page = (
     <div className="home">
       <h1 className="sr-only">New conversation</h1>
       <HomeBird />
@@ -301,4 +343,24 @@ export function HomePage({
       <SuggestionChips mode={mode} disabled={!data || starting} onPick={suggest} onBriefing={briefing} />
     </div>
   );
+  if (!shell) return page;
+  // The pane stands beside home as it does beside a transcript, in SideRow's column; home keeps its place in the row.
+  const pane =
+    terminalCwd === undefined ? (
+      <TerminalWaiting
+        key="terminal"
+        text={'waiting' in terminalWhere ? terminalWhere.waiting : ''}
+        onClose={closeTerminal}
+      />
+    ) : (
+      <TerminalPane
+        key="terminal"
+        terminal={shell}
+        cwd={terminalCwd}
+        owner={HOME_TERMINAL}
+        before={whenReported}
+        onClose={closeTerminal}
+      />
+    );
+  return <SideRow chat={page} side={terminalShown ? pane : undefined} />;
 }

@@ -961,6 +961,13 @@ describe('menuTemplate', () => {
     expect(m.sent).toEqual([{ kind: 'toggleDiff' }]);
   });
 
+  it("toggles home's terminal from View in its folder, where Changes and Reveal, which need a conversation, stay off", () => {
+    const m = menu({ focused: state({ cwd: '/w' }) });
+    expect(m.find('Terminal').enabled).toBe(true);
+    expect(m.find('Changes').enabled).toBe(false);
+    expect(m.find('Reveal in Finder').enabled).toBe(false);
+  });
+
   it('gives no two menu items the same shortcut', () => {
     const accelerators = items(menu().template).flatMap((item) => (item.accelerator ? [item.accelerator] : []));
     expect(new Set(accelerators).size).toBe(accelerators.length);
@@ -1017,7 +1024,7 @@ describe('menuTemplate', () => {
   });
 
   it('has no Quail menu elsewhere: Settings and Quit sit in File, and Reveal is Show in Folder', () => {
-    const m = menu({ focused: state({ cwd: '/w' }) }, 'linux');
+    const m = menu({ focused: state({ sessionId: 'a', cwd: '/w' }) }, 'linux');
     expect(m.template.map((i) => i.label)).toEqual(['File', 'Edit', 'Conversation', 'View', 'Window']);
     const file = items(m.template[0].submenu as MenuItemConstructorOptions[]);
     expect(file.map((i) => i.role ?? i.label)).toEqual(expect.arrayContaining(['Settings…', 'quit']));

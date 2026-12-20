@@ -8,6 +8,7 @@ import { setDraft } from '../draft';
 import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
+import { type LiveTerminal, liveTerminals, type Phase } from '../terminal/live';
 import {
   coalescedResize,
   exitLine,
@@ -17,15 +18,8 @@ import {
   TERMINAL_MODULE,
   terminalKeyAction,
 } from '../terminal/pane';
-import { TERMINAL_FONT, TERMINAL_FONT_SIZE, terminalColors } from '../terminal/theme';
+import { TERMINAL_FONT, TERMINAL_FONT_SIZE, type TerminalColors, terminalColors } from '../terminal/theme';
 import { useTheme } from '../theme';
-
-/** Where the pane is: drawing, running a shell, showing a shell that ended, or saying why it couldn't start. */
-type Phase =
-  | { kind: 'starting' }
-  | { kind: 'running' }
-  | { kind: 'exited'; code: number }
-  | { kind: 'failed'; error: string };
 
 /**
  * The emulator's module, fetched on first use from its own file (TERMINAL_MODULE): a path rather than a specifier,
@@ -42,39 +36,166 @@ function codeFont(el: Element): string {
 }
 
 /**
- * The conversation's terminal (the Quail app only): a login shell in the conversation's folder, run by the main
- * process and drawn here by the emulator. Keys go to the shell over the terminal's own port, output comes back on it.
- * ⌘C copies a selection, ⌘V pastes, ⌘K clears, and Attach to message (⌘⇧A) puts the selection or the screen in the
- * composer for the owner to send. The shell ends when the pane closes.
+ * Starts a shell in `cwd` and the emulator that draws it, in an element of its own that the pane showing it puts in
+ * its box (liveTerminals keeps it, so it can move from home's pane to a conversation's). `before` holds the shell
+ * back until the app will let it open there. The element must be in the page before the first await is over, which
+ * the pane sees to by placing it straight away.
+ */
+function startTerminal(
+  terminal: TerminalBridge,
+  cwd: string,
+  colors: () => TerminalColors,
+  before?: (cwd: string) => Promise<void>,
+): LiveTerminal {
+  const element = document.createElement('div');
+  element.className = 'terminal-screen';
+  let gone = false;
+  let emulator: Emulator | undefined;
+  const undo: (() => void)[] = [];
+  const watchers = new Set<(phase: Phase) => void>();
+  const live: LiveTerminal = {
+    cwd,
+    element,
+    phase: { kind: 'starting' },
+    onAttach: () => {},
+    emulator: () => emulator,
+    watch(fn) {
+      watchers.add(fn);
+      fn(live.phase);
+      return () => void watchers.delete(fn);
+    },
+    end() {
+      if (gone) return;
+      gone = true;
+      for (const fn of undo.reverse()) fn();
+      element.remove();
+    },
+  };
+  const setPhase = (phase: Phase) => {
+    if (gone) return;
+    live.phase = phase;
+    for (const fn of [...watchers]) fn(phase);
+  };
+
+  const rendezvous = portRendezvous({ source: window, origin: location.origin, type: TERMINAL_PORT_MESSAGE });
+  const onMessage = (ev: MessageEvent) => rendezvous.onMessage(ev);
+  window.addEventListener('message', onMessage);
+  undo.push(() => {
+    window.removeEventListener('message', onMessage);
+    rendezvous.dispose();
+  });
+
+  const start = async () => {
+    const { createEmulator } = await loadEmulator();
+    const fontFamily = codeFont(element);
+    await document.fonts?.load(`${TERMINAL_FONT_SIZE}px ${fontFamily}`).catch(() => {});
+    if (gone) return;
+    const emu = await createEmulator(element, { colors: colors(), fontFamily, fontSize: TERMINAL_FONT_SIZE });
+    if (gone) return emu.dispose();
+    emulator = emu;
+    undo.push(() => {
+      emulator = undefined;
+      emu.dispose();
+    });
+    await before?.(cwd);
+    if (gone) return;
+    const size = emu.fit();
+    const opened = await terminal.open({ cwd, ...size });
+    if (gone) {
+      if (opened.ok) terminal.close(opened.id);
+      return;
+    }
+    if (!opened.ok) return setPhase({ kind: 'failed', error: opened.error });
+    undo.push(() => terminal.close(opened.id));
+    const port = await rendezvous.portFor(opened.id);
+    if (gone) return port?.close();
+    if (!port) {
+      // The shell runs with nothing to draw it: end it rather than leave it waiting.
+      terminal.close(opened.id);
+      return setPhase({ kind: 'failed', error: PORT_NEVER_CAME });
+    }
+    undo.push(() => port.close());
+    port.onmessage = (m) => {
+      const message = readPortMessage(m.data);
+      if (!message) return;
+      if ('output' in message) return emu.write(message.output);
+      setPhase({ kind: 'exited', code: message.exit });
+    };
+    port.start();
+    undo.push(emu.onData((data) => port.postMessage(data)));
+    emu.onKey((e) => {
+      const action = terminalKeyAction(e, emu.hasSelection());
+      if (action === 'copy') void navigator.clipboard?.writeText(emu.getSelection());
+      else if (action === 'clear') emu.clear();
+      else if (action === 'attach') live.onAttach();
+      return action !== undefined;
+    });
+    // The emulator refits every frame the box changes size (dragging the side column's handle, or moving to another
+    // page's column); the shell hears of it at most every RESIZE_WAIT_MS, and always of the last size.
+    const resize = coalescedResize(size, (next) => terminal.resize(opened.id, next.cols, next.rows));
+    const observer = new ResizeObserver(() => resize.push(emu.fit()));
+    observer.observe(element);
+    undo.push(() => {
+      observer.disconnect();
+      resize.dispose();
+    });
+    setPhase({ kind: 'running' });
+    emu.focus();
+  };
+  start().catch((e: unknown) =>
+    setPhase({ kind: 'failed', error: `The terminal could not start: ${e instanceof Error ? e.message : String(e)}` }),
+  );
+  return live;
+}
+
+/**
+ * A terminal pane (the Quail app only): a login shell run by the main process and drawn here by the emulator. Keys go
+ * to the shell over the terminal's own port, output comes back on it. ⌘C copies a selection, ⌘V pastes, ⌘K clears,
+ * and Attach to message (⌘⇧A) puts the selection or the screen in the composer for the owner to send. The shell is
+ * `owner`'s in liveTerminals: it ends when the pane closes, unless it was handed on first (home's, to the
+ * conversation it starts). The folder is read when the shell starts: a later `cwd` leaves the running shell alone,
+ * and Restart starts the next one there.
  */
 export function TerminalPane({
   terminal,
   cwd,
-  sessionId,
+  owner,
+  draftFor,
+  before,
   onClose,
 }: {
   terminal: TerminalBridge;
-  /** The conversation's folder: the shell starts there. */
+  /** The folder the shell starts in. */
   cwd: string;
-  sessionId: string;
+  /** Whose terminal this is: a conversation's session id, or HOME_TERMINAL. */
+  owner: string;
+  /** The conversation whose composer Attach to message fills; none on home, whose composer takes it. */
+  draftFor?: string;
+  /** Holds the shell back until the app will open it in its folder (home's, whenReported). */
+  before?: (cwd: string) => Promise<void>;
   onClose: () => void;
 }): ReactNode {
   const host = useRef<HTMLDivElement>(null);
-  const emulator = useRef<Emulator | undefined>(undefined);
+  const [live, setLive] = useState<LiveTerminal>();
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   // Each Restart is a new run: a new emulator and a new shell.
   const [run, setRun] = useState(0);
   const theme = useTheme();
   const themeNow = useRef(theme);
   themeNow.current = theme;
+  const cwdNow = useRef(cwd);
+  cwdNow.current = cwd;
+  const beforeNow = useRef(before);
+  beforeNow.current = before;
+  const where = live?.cwd ?? cwd;
 
   const attach = useCallback(() => {
-    const emu = emulator.current;
+    const emu = live?.emulator();
     if (!emu) return;
     const selection = emu.hasSelection() ? emu.getSelection() : undefined;
-    const block = attachBlock({ selection, ...emu.text() }, { cwd, home: homeOf(cwd) });
-    if (block) setDraft(block, sessionId, { append: true });
-  }, [cwd, sessionId]);
+    const block = attachBlock({ selection, ...emu.text() }, { cwd: where, home: homeOf(where) });
+    if (block) setDraft(block, draftFor, { append: true });
+  }, [live, where, draftFor]);
   const attachNow = useRef(attach);
   attachNow.current = attach;
 
@@ -82,98 +203,32 @@ export function TerminalPane({
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    let gone = false;
-    const undo: (() => void)[] = [];
-    const rendezvous = portRendezvous({ source: window, origin: location.origin, type: TERMINAL_PORT_MESSAGE });
-    const onMessage = (ev: MessageEvent) => rendezvous.onMessage(ev);
-    window.addEventListener('message', onMessage);
-    undo.push(() => {
-      window.removeEventListener('message', onMessage);
-      rendezvous.dispose();
-    });
-
-    const start = async () => {
-      const { createEmulator } = await loadEmulator();
-      const fontFamily = codeFont(el);
-      await document.fonts?.load(`${TERMINAL_FONT_SIZE}px ${fontFamily}`).catch(() => {});
-      if (gone) return;
-      const emu = await createEmulator(el, {
-        colors: terminalColors(themeNow.current),
-        fontFamily,
-        fontSize: TERMINAL_FONT_SIZE,
-      });
-      if (gone) return emu.dispose();
-      emulator.current = emu;
-      undo.push(() => {
-        emulator.current = undefined;
-        emu.dispose();
-      });
-      const size = emu.fit();
-      const opened = await terminal.open({ cwd, ...size });
-      if (gone) {
-        if (opened.ok) terminal.close(opened.id);
-        return;
-      }
-      if (!opened.ok) return setPhase({ kind: 'failed', error: opened.error });
-      undo.push(() => terminal.close(opened.id));
-      const port = await rendezvous.portFor(opened.id);
-      if (gone) return port?.close();
-      if (!port) {
-        // The shell runs with nothing to draw it: end it rather than leave it waiting.
-        terminal.close(opened.id);
-        return setPhase({ kind: 'failed', error: PORT_NEVER_CAME });
-      }
-      undo.push(() => port.close());
-      port.onmessage = (m) => {
-        const message = readPortMessage(m.data);
-        if (!message) return;
-        if ('output' in message) return emu.write(message.output);
-        setPhase({ kind: 'exited', code: message.exit });
-      };
-      port.start();
-      undo.push(emu.onData((data) => port.postMessage(data)));
-      emu.onKey((e) => {
-        const action = terminalKeyAction(e, emu.hasSelection());
-        if (action === 'copy') void navigator.clipboard?.writeText(emu.getSelection());
-        else if (action === 'clear') emu.clear();
-        else if (action === 'attach') attachNow.current();
-        return action !== undefined;
-      });
-      // The emulator refits every frame the box changes size (dragging the side column's handle); the shell hears
-      // of it at most every RESIZE_WAIT_MS, and always of the last size.
-      const resize = coalescedResize(size, (next) => terminal.resize(opened.id, next.cols, next.rows));
-      const observer = new ResizeObserver(() => resize.push(emu.fit()));
-      observer.observe(el);
-      undo.push(() => {
-        observer.disconnect();
-        resize.dispose();
-      });
-      setPhase({ kind: 'running' });
-      emu.focus();
-    };
-    setPhase({ kind: 'starting' });
-    start().catch((e: unknown) => {
-      if (!gone)
-        setPhase({
-          kind: 'failed',
-          error: `The terminal could not start: ${e instanceof Error ? e.message : String(e)}`,
-        });
-    });
+    const colors = () => terminalColors(themeNow.current);
+    const t = liveTerminals.acquire(owner, cwdNow.current, () =>
+      startTerminal(terminal, cwdNow.current, colors, beforeNow.current),
+    );
+    el.appendChild(t.element);
+    t.emulator()?.setColors(colors());
+    t.onAttach = () => attachNow.current();
+    setLive(t);
+    const stop = t.watch(setPhase);
     return () => {
-      gone = true;
-      for (const fn of undo.reverse()) fn();
+      stop();
+      t.onAttach = () => {};
+      if (t.element.parentNode === el) el.removeChild(t.element);
+      liveTerminals.release(owner, t);
     };
-  }, [terminal, cwd, run]);
+  }, [terminal, owner, run]);
 
-  useEffect(() => emulator.current?.setColors(terminalColors(theme)), [theme]);
+  useEffect(() => live?.emulator()?.setColors(terminalColors(theme)), [theme, live]);
 
-  const live = phase.kind === 'running' || phase.kind === 'exited';
+  const shellShown = phase.kind === 'running' || phase.kind === 'exited';
   return (
     <section className="terminal-pane" aria-label="Terminal">
       <div className="terminal-bar">
         <span className="terminal-where">
           <Icon icon={TerminalIcon} />
-          <bdi>{tildePath(cwd, homeOf(cwd))}</bdi>
+          <bdi>{tildePath(where, homeOf(where))}</bdi>
         </span>
         <span className="terminal-actions">
           <IconButton
@@ -181,7 +236,7 @@ export function TerminalPane({
             variant="ghost"
             label="Attach to message (⌘⇧A)"
             tooltip="Attach to message (⌘⇧A while the terminal has focus)"
-            isDisabled={!live}
+            isDisabled={!shellShown}
             icon={<Icon icon={Attachment} />}
             onClick={attach}
           />
@@ -212,7 +267,36 @@ export function TerminalPane({
           />
         </div>
       )}
-      <div className="terminal-screen" ref={host} />
+      <div className="terminal-host" ref={host} />
+    </section>
+  );
+}
+
+/**
+ * The terminal pane before it knows its folder (home, while the server's folders load): the bar with Close, and the
+ * sentence that says why there is no shell yet, rather than a shell in a guessed folder.
+ */
+export function TerminalWaiting({ text, onClose }: { text: string; onClose: () => void }): ReactNode {
+  return (
+    <section className="terminal-pane" aria-label="Terminal">
+      <div className="terminal-bar">
+        <span className="terminal-where">
+          <Icon icon={TerminalIcon} />
+        </span>
+        <span className="terminal-actions">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label="Close the terminal"
+            tooltip="Close (⌃`)"
+            icon={<Icon icon={Xmark} />}
+            onClick={onClose}
+          />
+        </span>
+      </div>
+      <p className="terminal-waiting" role="status">
+        {text}
+      </p>
     </section>
   );
 }

@@ -14,6 +14,7 @@ import {
   offlineText,
   recordsFolder,
   runCommand,
+  windowCwd,
   windowView,
 } from './desktop';
 import { leave } from './foot';
@@ -23,6 +24,7 @@ import { RECENT_LIMIT, recentItems } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
+import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { startTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
@@ -275,9 +277,14 @@ function useDesktopWindow(
   const waiting = useSyncExternalStore(subscribe, () => view0().pending);
   const approvalWaiting = waiting !== undefined;
   const held = useSyncExternalStore(subscribeAllowHeld, allowHeld);
+  // On home the folder is the one its terminal opens in, so the app lets a terminal open there (never a recent folder).
+  const homeCwd = useSyncExternalStore(subscribeHomeFolder, homeFolder);
+  const reported = windowCwd(route.page, cwd, homeCwd);
   useEffect(() => {
-    bridge?.state({ sessionId, cwd, canStop, approvalWaiting, allowHeld: held });
-  }, [sessionId, cwd, canStop, approvalWaiting, held]);
+    if (!bridge) return;
+    bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held });
+    if (reported !== undefined) noteReported(reported);
+  }, [sessionId, reported, canStop, approvalWaiting, held]);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});

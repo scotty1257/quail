@@ -116,7 +116,7 @@ function conversationMenu(
       {
         label: mac ? 'Reveal in Finder' : 'Show in Folder',
         accelerator: 'CmdOrCtrl+Shift+R',
-        enabled: focused?.cwd !== undefined,
+        enabled: focused?.sessionId !== undefined && focused.cwd !== undefined,
         click: () => send({ kind: 'reveal' }),
       },
     ],
@@ -124,9 +124,9 @@ function conversationMenu(
 }
 
 /**
- * View: Terminal (⌃`, as VS Code's) shows or hides the conversation's terminal pane, and Changes (⌃⇧G, as VS Code's
- * Source Control) its Changes pane, each enabled when the focused window shows a conversation in a folder. Then
- * reload, zoom and full screen.
+ * View: Terminal (⌃`, as VS Code's) shows or hides the terminal pane, enabled when the focused window shows a folder
+ * (a conversation's, or on home the one its terminal opens in), and Changes (⌃⇧G, as VS Code's Source Control) the
+ * Changes pane, enabled only for a conversation in a folder. Then reload, zoom and full screen.
  */
 function viewMenu(
   focused: WindowState | undefined,
@@ -145,7 +145,7 @@ function viewMenu(
       {
         label: 'Changes',
         accelerator: 'Ctrl+Shift+G',
-        enabled: focused?.cwd !== undefined,
+        enabled: focused?.sessionId !== undefined && focused.cwd !== undefined,
         click: () => send({ kind: 'toggleDiff' }),
       },
       separator,

@@ -1,0 +1,235 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DesktopBridge, DesktopCommand, TerminalBridge } from '../web/src/desktop';
+import { windowCwd } from '../web/src/desktop';
+import {
+  carryHomeTerminal,
+  HOME_TERMINAL,
+  homeFolder,
+  homeTerminalFolder,
+  noteReported,
+  setHomeFolder,
+  whenReported,
+} from '../web/src/terminal/home';
+import { type Owned, terminalRegistry } from '../web/src/terminal/live';
+import { setTerminalOpen, terminalOpen } from '../web/src/terminal/pane';
+import { HomePage, startConversation } from '../web/src/views/Home';
+
+/** A terminal that only records whether it was ended. */
+function fake(cwd: string): Owned & { ended: boolean } {
+  const t = {
+    cwd,
+    ended: false,
+    end() {
+      t.ended = true;
+    },
+  };
+  return t;
+}
+
+describe("the folder home's terminal opens in", () => {
+  const roots = ['/Users/me/projects', '/Users/me/other'];
+
+  it('is the picked project in Code and Work', () => {
+    expect(homeTerminalFolder({ mode: 'code', project: '/Users/me/src/quail' }, roots)).toEqual({
+      cwd: '/Users/me/src/quail',
+    });
+    expect(homeTerminalFolder({ mode: 'work', project: '/Users/me/src/quail' }, undefined)).toEqual({
+      cwd: '/Users/me/src/quail',
+    });
+  });
+
+  it('is the first root with no project, as a conversation started from home would be', () => {
+    expect(homeTerminalFolder({ mode: 'code', project: '' }, roots)).toEqual({ cwd: '/Users/me/projects' });
+    // A chat has no project, whatever the picker held.
+    expect(homeTerminalFolder({ mode: 'chat', project: '/Users/me/src/quail' }, roots)).toEqual({
+      cwd: '/Users/me/projects',
+    });
+  });
+
+  it('says so rather than guessing while the folders are still loading, or when they failed to', () => {
+    const loading = homeTerminalFolder({ mode: 'code', project: '' }, undefined);
+    expect(loading).toEqual({ waiting: expect.stringMatching(/still loading/) });
+    const failed = homeTerminalFolder({ mode: 'code', project: '' }, undefined, true);
+    expect(failed).toEqual({ waiting: expect.stringMatching(/Retry/) });
+    expect(homeTerminalFolder({ mode: 'code', project: '' }, [])).toEqual({
+      waiting: expect.stringMatching(/QUAIL_PROJECTS_DIR/),
+    });
+  });
+});
+
+describe('the registry of live terminals', () => {
+  it('gives an owner its running terminal again, and makes one only when it has none', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const make = vi.fn(() => fake('/w'));
+    const first = r.acquire('s', '/w', make);
+    expect(r.acquire('s', '/w', make)).toBe(first);
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a terminal when the pane that owns it lets go', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const t = r.acquire('s', '/w', () => fake('/w'));
+    r.release('s', t);
+    expect(t.ended).toBe(true);
+    expect(r.get('s')).toBeUndefined();
+  });
+
+  it('moves a terminal to a new owner with the shell still running, so the old pane letting go leaves it alone', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    expect(r.hand(HOME_TERMINAL, 's', '/w')).toBe(true);
+    r.release(HOME_TERMINAL, t);
+    expect(t.ended).toBe(false);
+    const make = vi.fn(() => fake('/w'));
+    expect(r.acquire('s', '/w', make)).toBe(t);
+    expect(make).not.toHaveBeenCalled();
+  });
+
+  it('ends the terminal instead of moving it when the new owner works in another folder', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    expect(r.hand(HOME_TERMINAL, 's', '/elsewhere')).toBe(false);
+    expect(t.ended).toBe(true);
+    expect(r.get(HOME_TERMINAL)).toBeUndefined();
+    expect(r.get('s')).toBeUndefined();
+  });
+
+  it('starts afresh when the owner asks in a folder its terminal is not in', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const old = r.acquire('s', '/w', () => fake('/w'));
+    const next = r.acquire('s', '/v', () => fake('/v'));
+    expect(old.ended).toBe(true);
+    expect(next).not.toBe(old);
+    expect(r.get('s')).toBe(next);
+  });
+
+  it('moves nothing when there is nothing to move', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    expect(r.hand(HOME_TERMINAL, 's', '/w')).toBe(false);
+  });
+});
+
+describe("carrying home's terminal into the conversation it starts", () => {
+  afterEach(() => {
+    setTerminalOpen(HOME_TERMINAL, false);
+    setTerminalOpen('s', false);
+  });
+
+  it('moves the shell and shows the conversation its terminal, and home no longer shows one', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    setTerminalOpen(HOME_TERMINAL, true);
+    expect(carryHomeTerminal('s', '/w', r)).toBe(true);
+    expect(r.get('s')).toBe(t);
+    expect(t.ended).toBe(false);
+    expect(terminalOpen('s')).toBe(true);
+    expect(terminalOpen(HOME_TERMINAL)).toBe(false);
+  });
+
+  it("ends home's shell when the conversation opened in another folder, and opens it no terminal", () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    setTerminalOpen(HOME_TERMINAL, true);
+    expect(carryHomeTerminal('s', '/v', r)).toBe(false);
+    expect(t.ended).toBe(true);
+    expect(terminalOpen('s')).toBe(false);
+    expect(terminalOpen(HOME_TERMINAL)).toBe(false);
+  });
+
+  it('leaves everything alone when home has no shell', () => {
+    const r = terminalRegistry<ReturnType<typeof fake>>();
+    setTerminalOpen(HOME_TERMINAL, true);
+    expect(carryHomeTerminal('s', '/w', r)).toBe(false);
+    expect(terminalOpen('s')).toBe(false);
+  });
+
+  it('happens before the conversation shows, while home is still on screen', async () => {
+    const shown: boolean[] = [];
+    // The window's own registry: startConversation carries what home has there.
+    const { liveTerminals } = await import('../web/src/terminal/live');
+    const t = fake('/w');
+    liveTerminals.acquire(HOME_TERMINAL, '/w', () => t as never);
+    await startConversation(
+      { open: async () => 's', show: () => shown.push(liveTerminals.get('s') === (t as never)) },
+      { cwd: '/w', mode: 'code' },
+    );
+    expect(shown).toEqual([true]);
+    liveTerminals.end('s');
+    expect(t.ended).toBe(true);
+  });
+});
+
+describe('the folder a window reports, which the app lets a terminal open in', () => {
+  it("is the conversation's on a conversation, home's on home, and none elsewhere", () => {
+    expect(windowCwd('conversation', '/c', '/h')).toBe('/c');
+    expect(windowCwd('home', undefined, '/h')).toBe('/h');
+    expect(windowCwd('settings', undefined, '/h')).toBeUndefined();
+  });
+
+  it("holds home's terminal back until the window has reported its folder, and only so long", async () => {
+    let opened = false;
+    const waiting = whenReported('/reported').then(() => {
+      opened = true;
+    });
+    await Promise.resolve();
+    expect(opened).toBe(false);
+    noteReported('/reported');
+    await waiting;
+    expect(opened).toBe(true);
+    // Once reported, a folder needs no second report.
+    await whenReported('/reported');
+    vi.useFakeTimers();
+    try {
+      const late = whenReported('/never', 100);
+      vi.advanceTimersByTime(100);
+      await late;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('home keeps its folder in a store the window reads', () => {
+    setHomeFolder('/h');
+    expect(homeFolder()).toBe('/h');
+    setHomeFolder(undefined);
+    expect(homeFolder()).toBeUndefined();
+  });
+});
+
+describe('the home page and the terminal', () => {
+  const terminal: TerminalBridge = { open: async () => ({ ok: true, id: 't1' }), resize: () => {}, close: () => {} };
+  const bridge = (o: Partial<DesktopBridge> = {}) =>
+    ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;
+  const page = () =>
+    renderToStaticMarkup(
+      createElement(HomePage, { request: (() => new Promise(() => {})) as never, onStart: async () => {} }),
+    );
+
+  afterEach(() => {
+    setTerminalOpen(HOME_TERMINAL, false);
+    vi.unstubAllGlobals();
+  });
+
+  it('offers nothing new in quail web, which has no bridge', () => {
+    setTerminalOpen(HOME_TERMINAL, true);
+    const out = page();
+    expect(out).not.toContain('terminal');
+    expect(out).not.toContain('conversation-row');
+  });
+
+  it('offers a button in the app, and once open a pane that says it is waiting for the folder', () => {
+    vi.stubGlobal('quailDesktop', bridge({ terminal }));
+    const closed = page();
+    expect(closed).toContain('aria-label="Show the terminal"');
+    expect(closed).not.toContain('terminal-pane');
+    setTerminalOpen(HOME_TERMINAL, true);
+    const open = page();
+    expect(open).toContain('aria-label="Hide the terminal"');
+    expect(open).toMatch(/<div class="conversation-row"><div class="home">/);
+    expect(open).toMatch(/<div class="conversation-side"[^>]*><section class="terminal-pane" aria-label="Terminal">/);
+    // The request never answers, so home doesn't know its folder yet.
+    expect(open).toMatch(/still loading/);
+  });
+});

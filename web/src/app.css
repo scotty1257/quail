@@ -2638,6 +2638,17 @@ button.row-title:disabled {
   }
 }
 
+/* Beside the terminal (the Quail app), home takes the row's width the column leaves, and stays centred in it. */
+.conversation-row > .home {
+  flex: 1 1 0;
+}
+
+/* Over the terminal in a narrow window, home shares the height with it rather than pushing it off the row. */
+.conversation-row.stacked > .home {
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
 /*
  * Beside the sidebar, home stays centred but never comes closer than 48px to the sidebar's edge (the main area's 16px
  * padding and 32px more): in a narrow window the column gives up width instead. On a phone the sidebar is a top bar
@@ -6911,6 +6922,18 @@ button.talk-speaking:focus-visible {
 
 .terminal-screen:focus-within {
   outline: none;
+}
+
+/* The pane's place for the emulator's own element, which moves with its shell from home's pane to a conversation's. */
+.terminal-host {
+  display: contents;
+}
+
+/* Home's pane before it knows its folder: the sentence that says so, in the bar's colour. */
+.terminal-waiting {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  color: var(--color-text-secondary);
 }
 
 .terminal-error {

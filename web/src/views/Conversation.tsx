@@ -24,6 +24,7 @@ import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
+import { liveTerminals } from '../terminal/live';
 import {
   type SidePane,
   setTerminalOpen,
@@ -191,6 +192,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     });
   }, [shell, sessionId]);
   const closeTerminal = useCallback(() => setTerminalOpen(sessionId, false), [sessionId]);
+  // A terminal home handed this conversation that its pane never showed (the page left first) ends with the page.
+  useEffect(() => () => liveTerminals.end(sessionId), [sessionId]);
   // The changes: shown per conversation, toggled by View ▸ Changes in the app or the corner's button. The patch comes
   // from the engine, so quail web has the pane too.
   const diffShown = useSyncExternalStore(
@@ -500,7 +503,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           key={`terminal:${sessionId}`}
           terminal={shell}
           cwd={cwd}
-          sessionId={sessionId}
+          owner={sessionId}
+          draftFor={sessionId}
           onClose={closeTerminal}
         />
       )
