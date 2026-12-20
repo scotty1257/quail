@@ -13,6 +13,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -397,7 +398,10 @@ export function Composer({
   const hints = composerHints({ busy, files: sessionId !== undefined, held, approvalWaiting, text });
   const hintsId = useId();
   const picker = useRef<HTMLInputElement>(null);
-  const dictation = useDictation({ request: connection.request, onText: insertWords, onError });
+  // Bound: a conversation passes the page's Connection, whose request is a method. Handed on bare, the clip called it
+  // with the wrong `this` and the mic failed with "Cannot read properties of undefined (reading 'set')".
+  const request = useMemo(() => connection.request.bind(connection), [connection]);
+  const dictation = useDictation({ request, onText: insertWords, onError });
 
   /** Dictated words go in at the caret, for editing before they are sent. */
   function insertWords(words: string) {
