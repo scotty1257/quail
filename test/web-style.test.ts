@@ -1234,6 +1234,11 @@ describe('the browser stylesheet', () => {
       expect(lengthPx('var(--quail-bubble-radius)')).toBe(14);
     });
 
+    it("pads the owner's bubble 8px by 12px, a step inside Astryx's 12px by 16px", () => {
+      expect(lengthPx(declared('.user-bubble', 'padding-block') ?? '')).toBe(8);
+      expect(lengthPx(declared('.user-bubble', 'padding-inline') ?? '')).toBe(12);
+    });
+
     it("sets both sides of the chat at the message size and line, a touch heavier than the interface's words", () => {
       expect(lengthPx('var(--quail-message-size)')).toBe(14);
       expect(themeValue('quail-message-leading')).toBe('1.75');

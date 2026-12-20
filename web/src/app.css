@@ -2963,6 +2963,9 @@ button.row-title:disabled {
   border: 1px solid var(--color-border);
   background-color: var(--quail-bubble-user);
   border-radius: var(--quail-bubble-radius);
+  /* A step tighter than Astryx's balanced bubble (12px by 16px), so a short message reads as a label, not a card. */
+  padding-block: var(--spacing-2);
+  padding-inline: var(--spacing-3);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
