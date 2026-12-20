@@ -14,6 +14,7 @@ import {
   queuedRecall,
   recalledFrom,
   sendLine,
+  tabLeavesAfter,
 } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
@@ -67,6 +68,17 @@ describe('composerKey', () => {
     expect(composerKey(key('Tab'), { ...fence, menu: 'files' })).toEqual({ type: 'pick' });
     expect(composerKey(key('Enter', { composing: true }), fence)).toEqual({ type: 'none' });
     expect(composerKey(key('Tab', { composing: true }), fence)).toEqual({ type: 'none' });
+  });
+
+  it('Escape in a fence lets Tab leave the box until another key is typed; modifiers and Tab keep it', () => {
+    const fence = { inFence: true, menuOpen: false };
+    expect(tabLeavesAfter('Escape', fence, false)).toBe(true);
+    for (const k of ['Tab', 'Shift', 'Control', 'Alt', 'Meta']) expect(tabLeavesAfter(k, fence, true)).toBe(true);
+    expect(tabLeavesAfter('a', fence, true)).toBe(false);
+    expect(tabLeavesAfter('Enter', fence, true)).toBe(false);
+    // Escape that closes a menu, or Escape outside a block, frees nothing.
+    expect(tabLeavesAfter('Escape', { inFence: true, menuOpen: true }, false)).toBe(false);
+    expect(tabLeavesAfter('Escape', { inFence: false, menuOpen: false }, false)).toBe(false);
   });
 
   it('outside a fence, Enter, Tab and Shift+Tab do what they always did', () => {

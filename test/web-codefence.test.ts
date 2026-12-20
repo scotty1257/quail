@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   codeSegments,
+  editBetween,
   fencedPaste,
   hasFence,
   indentAt,
@@ -31,12 +32,12 @@ describe('codeSegments', () => {
     expect(codeSegments('just words\nmore')).toEqual([{ text: 'just words\nmore', code: false }]);
   });
 
-  it('makes fence lines code with no language, and the body code in the opener’s language', () => {
+  it('makes fence lines code marked as fences, with no language, and the body code in the opener’s language', () => {
     expect(codeSegments('see\n```ts\nconst a = 1\n```\nafter')).toEqual([
       { text: 'see\n', code: false },
-      { text: '```ts\n', code: true },
+      { text: '```ts\n', code: true, fence: true },
       { text: 'const a = 1\n', code: true, lang: 'ts' },
-      { text: '```\n', code: true },
+      { text: '```\n', code: true, fence: true },
       { text: 'after', code: false },
     ]);
   });
@@ -44,7 +45,7 @@ describe('codeSegments', () => {
   it('runs an unclosed fence to the end', () => {
     expect(codeSegments('a\n```\nb\nc')).toEqual([
       { text: 'a\n', code: false },
-      { text: '```\n', code: true },
+      { text: '```\n', code: true, fence: true },
       { text: 'b\nc', code: true },
     ]);
   });
@@ -60,13 +61,13 @@ describe('codeSegments', () => {
 
   it('takes ``` in the middle of a line for prose, and allows up to three spaces before a fence', () => {
     expect(codeSegments('use ``` here')).toEqual([{ text: 'use ``` here', code: false }]);
-    expect(codeSegments('   ```\nx')[0]).toEqual({ text: '   ```\n', code: true });
+    expect(codeSegments('   ```\nx')[0]).toEqual({ text: '   ```\n', code: true, fence: true });
     expect(codeSegments('    ```\nx')).toEqual([{ text: '    ```\nx', code: false }]);
   });
 
   it('does not close a block on a fence line with a language, as markdown does not', () => {
     expect(codeSegments('```\na\n```ts\nb')).toEqual([
-      { text: '```\n', code: true },
+      { text: '```\n', code: true, fence: true },
       { text: 'a\n```ts\nb', code: true },
     ]);
   });
@@ -167,5 +168,24 @@ describe('indentAt and outdentAt', () => {
   it('outdent never moves the caret before its line', () => {
     expect(outdentAt('x\n    y', 3)).toEqual({ value: 'x\n  y', caret: 2 });
     expect(outdentAt('    y', 0)).toEqual({ value: '  y', caret: 0 });
+  });
+});
+
+describe('editBetween', () => {
+  const apply = (before: string, e: { start: number; end: number; insert: string }) =>
+    before.slice(0, e.start) + e.insert + before.slice(e.end);
+
+  it('is the one range to replace, and what with, that turns one text into the other', () => {
+    for (const [before, after] of [
+      ['ab', 'a  b'],
+      ['x\n    y', 'x\n  y'],
+      ['abcd', 'a  d'],
+      ['', '```\ncode\n```'],
+      ['same', 'same'],
+    ]) {
+      expect(apply(before, editBetween(before, after))).toBe(after);
+    }
+    expect(editBetween('x\n y', 'x\ny')).toEqual({ start: 2, end: 3, insert: '' });
+    expect(editBetween('ab', 'a  b')).toEqual({ start: 1, end: 1, insert: '  ' });
   });
 });

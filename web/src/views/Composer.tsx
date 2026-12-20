@@ -22,6 +22,16 @@ import {
 import { type Attachment, dataUrl, imageRoom } from '../attachment';
 import { attachItems, canCapture, imageFiles, pastedText, pasteSource } from '../capture';
 import {
+  codeSegments,
+  editBetween,
+  fencedPaste,
+  hasFence,
+  indentAt,
+  insideFence,
+  outdentAt,
+  type TextSegment,
+} from '../codefence';
+import {
   type ComposerHint,
   composerHints,
   composerKey,
@@ -31,12 +41,14 @@ import {
   holdFocus,
   insertSpoken,
   markKeyboardFocus,
+  tabLeavesAfter,
 } from '../composer';
 import { type ComposerAsk, composerAskStep, composerAsks } from '../composerask';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
+import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import {
   type Edges,
@@ -328,6 +340,94 @@ function KeyCaps({ id, hints }: { id: string; hints: readonly ComposerHint[] }):
   );
 }
 
+/** One part of the copy: prose, or a run of code segments (fences and bodies) drawn as one tinted block. */
+type MirrorPart = { code: false; text: string } | { code: true; lines: TextSegment[] };
+
+/** The box's segments with each run of code ones gathered into one part, so a block's tint runs from fence to fence. */
+function mirrorParts(text: string): MirrorPart[] {
+  const parts: MirrorPart[] = [];
+  for (const segment of codeSegments(text)) {
+    const last = parts.at(-1);
+    if (!segment.code) parts.push({ code: false, text: segment.text });
+    else if (last?.code) last.lines.push(segment);
+    else parts.push({ code: true, lines: [segment] });
+  }
+  return parts;
+}
+
+/** A block's body in the transcript's token colours: each token with a kind is a span the stylesheet colours. */
+function CodeText({ text, lang }: { text: string; lang?: string }): ReactNode {
+  // The copy is drawn again from the text on every key and holds no state, so a place is key enough here and below.
+  return highlight(text, lang).map((token, i) =>
+    token.kind ? (
+      <span key={i} className={`tok-${token.kind}`}>
+        {token.text}
+      </span>
+    ) : (
+      token.text
+    ),
+  );
+}
+
+/**
+ * The message box's text drawn again behind the field, while the text holds a ``` fence: the field's own words turn
+ * see-through (only its caret and selection show), and this copy shows them, each fenced block on the code fill in
+ * the transcript's colours. A textarea draws all its text in one face and colour, so the colours have to come from
+ * beside it; a contenteditable editor would have meant rebuilding the caret, input methods, undo and dictation.
+ *
+ * It only lines up while it is laid out exactly as the field is (app.css: the same box, face, padding and wrapping,
+ * over the field's own box), and while it is scrolled where the field is (the composer copies scrollTop). A final
+ * newline gets a space after it, since the field gives the empty line after it a height and a block of text does not.
+ * A screen reader hears the field alone.
+ */
+export function ComposerMirror({ text, mirrorRef }: { text: string; mirrorRef?: Ref<HTMLDivElement> }): ReactNode {
+  return (
+    <div ref={mirrorRef} className="composer-mirror" aria-hidden="true">
+      {mirrorParts(text).map((part, i) =>
+        part.code ? (
+          <span key={i} className="composer-code">
+            {part.lines.map((line, j) =>
+              line.fence ? (
+                <span key={j} className="composer-fence">
+                  {line.text}
+                </span>
+              ) : (
+                <CodeText key={j} text={line.text} lang={line.lang} />
+              ),
+            )}
+          </span>
+        ) : (
+          part.text
+        ),
+      )}
+      {text.endsWith('\n') ? ' ' : null}
+    </div>
+  );
+}
+
+/**
+ * Puts `next` in the box as the browser's own typing would, so Command+Z undoes it like a key: the one changed range
+ * (editBetween) goes through insertText, and the caret lands at `caret`. Where insertText is refused, the composer
+ * takes the text instead (its undo history lost, as a paste the page held back loses it).
+ */
+function editBox(box: HTMLTextAreaElement, next: { value: string; caret: number }, fallback: () => void) {
+  const edit = editBetween(box.value, next.value);
+  if (edit.start !== edit.end || edit.insert !== '') {
+    box.setSelectionRange(edit.start, edit.end);
+    const done = edit.insert
+      ? box.ownerDocument.execCommand('insertText', false, edit.insert)
+      : box.ownerDocument.execCommand('delete');
+    if (!done) {
+      fallback();
+      // The fallback's text reaches the field when React draws it, which puts the caret at the end: set it after.
+      // Only then: a frame that comes late (a hidden window) would pull the caret back from keys typed since.
+      requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
+      return;
+    }
+  }
+  box.setSelectionRange(next.caret, next.caret);
+}
+
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
@@ -397,6 +497,11 @@ export function Composer({
   const [placement, setPlacement] = useState<MenuPlacement>();
   const area = useRef<HTMLTextAreaElement>(null);
   const areaId = useId();
+  // Text with a ``` fence is drawn as code by a copy behind the field (ComposerMirror), which scrolls with it.
+  const code = hasFence(text);
+  const mirror = useRef<HTMLDivElement>(null);
+  /** Escape in an open block lets Tab leave the box until the next key (tabLeavesAfter). */
+  const tabLeaves = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
   // A phone's keyboard folds the box to one line (keyboardFold), which the short placeholders fit.
   const folded = useSyncExternalStore(watchKeyboardFold, isKeyboardFold, () => false);
@@ -438,17 +543,26 @@ export function Composer({
       types: [...e.clipboardData.types],
       bridge: typeof bridge?.clipboardImages === 'function',
     });
-    if (from === 'default') return;
-    e.preventDefault();
-    if (from === 'event') return void composer.attach(files);
     const text = e.clipboardData.getData('text/plain');
     const box = e.currentTarget;
     const selection = { start: box.selectionStart, end: box.selectionEnd };
+    /** The words as they go in: a paste that looks like code in a fence of its own (fencedPaste), else as it is. */
+    const words = (now: string) => fencedPaste(now, selection.start, text, selection.end) ?? text;
+    if (from === 'default') {
+      const now = composer.getSnapshot().text;
+      if (files.length > 0 || !text || words(now) === text) return;
+      e.preventDefault();
+      const next = pastedText(now, selection, words(now));
+      return editBox(box, next, () => composer.type(next.value, next.caret));
+    }
+    e.preventDefault();
+    if (from === 'event') return void composer.attach(files);
     void (async () => {
       const images = imageFiles(await bridge?.clipboardImages?.().catch(() => []));
       if (images.length > 0) return composer.attach(images);
       if (!text) return;
-      const next = pastedText(composer.getSnapshot().text, selection, text);
+      const now = composer.getSnapshot().text;
+      const next = pastedText(now, selection, words(now));
       composer.type(next.value, next.caret);
       requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
     })();
@@ -506,6 +620,11 @@ export function Composer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: listens again when voice arrives or the hold ends.
   useEffect(() => composerAsks.listen((ask) => onAsk.current(ask)), [voice, held]);
   useEffect(() => () => composer.dispose(), [composer]);
+  // The copy behind the field scrolls where the field is, after each change of text as after each scroll.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the field may scroll whenever the text changes.
+  useLayoutEffect(() => {
+    if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop;
+  }, [text, code]);
   // The box's edge turns the accent only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
   useEffect(() => (area.current ? markKeyboardFocus(area.current) : undefined), []);
 
@@ -576,11 +695,24 @@ export function Composer({
       e.preventDefault();
       return composer.moveSelection(e.key === 'ArrowDown' ? 1 : -1);
     }
+    const box = e.currentTarget;
+    const inFence = insideFence(text, box.selectionStart);
+    const leaves = tabLeaves.current;
+    tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none' }, leaves);
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
-      { text, busy, menu, held, cycle: onCycleMode !== undefined },
+      { text, busy, menu, held, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
     );
     switch (action.type) {
+      case 'indent':
+      case 'outdent': {
+        e.preventDefault();
+        const next =
+          action.type === 'indent'
+            ? indentAt(text, box.selectionStart, box.selectionEnd)
+            : outdentAt(text, box.selectionStart);
+        return editBox(box, next, () => composer.type(next.value, next.caret));
+      }
       case 'send':
       case 'queue':
         e.preventDefault();
@@ -655,10 +787,12 @@ export function Composer({
             <label htmlFor={areaId} className="sr-only">
               Message
             </label>
+            {code && <ComposerMirror text={text} mirrorRef={mirror} />}
             <textarea
               ref={area}
               id={areaId}
               className="composer-text"
+              data-code={code || undefined}
               value={text}
               rows={1}
               readOnly={held}
@@ -681,6 +815,9 @@ export function Composer({
                 void composer.attach(e.dataTransfer.files);
               }}
               onPaste={onPaste}
+              onScroll={(e) => {
+                if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+              }}
             />
             {hints.length > 0 && <KeyCaps id={hintsId} hints={hints} />}
           </div>

@@ -1188,12 +1188,14 @@ button.shell-account:focus-visible {
 /*
  * iOS Safari zooms the page when a text field under 16px takes focus, and Astryx's body size is 14px. Astryx's rules
  * sit in a cascade layer, so these unlayered ones win. `.composer-text` sets `font: inherit` later in the file, so
- * its entry carries the element name to outrank it.
+ * its entry carries the element name to outrank it; the copy of the box's code behind it (.composer-mirror) follows
+ * it, or the two would wrap at different places.
  */
 @media (pointer: coarse) {
   input,
   textarea,
-  textarea.composer-text {
+  textarea.composer-text,
+  .composer-row > .composer-mirror {
     font-size: var(--font-size-lg);
   }
 }
@@ -4891,19 +4893,23 @@ button.row-title:disabled {
   background-color: var(--quail-code-fill);
 }
 
-.code-block code::highlight(tok-keyword) {
+.code-block code::highlight(tok-keyword),
+.composer-mirror .tok-keyword {
   color: var(--color-syntax-keyword);
 }
 
-.code-block code::highlight(tok-string) {
+.code-block code::highlight(tok-string),
+.composer-mirror .tok-string {
   color: var(--color-syntax-string);
 }
 
-.code-block code::highlight(tok-number) {
+.code-block code::highlight(tok-number),
+.composer-mirror .tok-number {
   color: var(--color-syntax-number);
 }
 
-.code-block code::highlight(tok-comment) {
+.code-block code::highlight(tok-comment),
+.composer-mirror .tok-comment {
   color: var(--color-syntax-comment);
 }
 
@@ -4912,15 +4918,18 @@ button.row-title:disabled {
  * comment. Astryx's --color-syntax-added, -removed and -diff-header are line backgrounds (a faint tint, and
  * transparent), so as text colours they left the lines all but invisible.
  */
-.code-block code::highlight(tok-added) {
+.code-block code::highlight(tok-added),
+.composer-mirror .tok-added {
   color: var(--color-text-success);
 }
 
-.code-block code::highlight(tok-removed) {
+.code-block code::highlight(tok-removed),
+.composer-mirror .tok-removed {
   color: var(--color-text-error);
 }
 
-.code-block code::highlight(tok-meta) {
+.code-block code::highlight(tok-meta),
+.composer-mirror .tok-meta {
   color: var(--color-syntax-comment);
 }
 
@@ -5559,8 +5568,76 @@ button.row-title:disabled {
   background: transparent;
   color: var(--color-text-primary);
   font: inherit;
+  /*
+   * How the text wraps, said outright rather than left to the browser's textarea defaults, since the copy behind the
+   * box (.composer-mirror) has to wrap at the same places; the gutter keeps a scrollbar from narrowing one alone.
+   */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
   /* The box grows with its text where the browser can, and scrolls past its maximum. */
   field-sizing: content;
+}
+
+/*
+ * While the text holds a ``` fence (Composer.tsx), the box is set in the code face and its own words are see-through:
+ * the copy behind it draws them, the code in colour. The caret and a selection are still the box's. A selection's
+ * words are drawn by the box again, so they stand on the selection's fill rather than under it.
+ */
+.composer-text[data-code] {
+  color: transparent;
+  caret-color: var(--color-text-primary);
+  font-family: var(--font-family-code);
+}
+
+.composer-text[data-code]::selection {
+  color: var(--color-text-primary);
+}
+
+/*
+ * The copy of the box's text behind it while it holds code (ComposerMirror): over the box's own box (the row is the
+ * box's size, since the box is all it holds then), in the same face, padding and wrapping, so every line falls where
+ * the box's does, and scrolled where the box is. The box sits over it (position: relative, later in the row), so its
+ * caret and selection are drawn over the code's fill. The letter and word spacing and the rest are the ones a
+ * textarea resets for itself, so the copy takes them too rather than the page's. It takes no press and no selection.
+ */
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-3);
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-family: var(--font-family-code);
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: start;
+  text-indent: 0;
+  text-transform: none;
+  text-rendering: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  user-select: none;
+}
+
+/*
+ * A fenced block in the copy, fences and all, on the transcript's code fill. It is a block so the fill runs the box's
+ * width; it reaches into the box's side padding and pads itself back by as much, so its words stay where the box's are.
+ */
+.composer-code {
+  display: block;
+  margin-inline: calc(-1 * var(--spacing-3));
+  padding-inline: var(--spacing-3);
+  border-radius: var(--radius-inner);
+  background-color: var(--quail-code-fill);
+}
+
+/* The fence lines are markup, not code: muted, as a comment is. */
+.composer-fence {
+  color: var(--color-syntax-comment);
 }
 
 /*
@@ -5568,6 +5645,7 @@ button.row-title:disabled {
  * Send, as a start screen's box lays them out (Composer.tsx).
  */
 .composer-row {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: var(--spacing-1);
@@ -5575,6 +5653,7 @@ button.row-title:disabled {
 }
 
 .composer-row .composer-text {
+  position: relative;
   flex: 1;
   min-width: 0;
 }
@@ -5905,7 +5984,8 @@ button.row-title:disabled {
   border-radius: var(--quail-composer-radius);
 }
 
-.home .composer-text {
+.home .composer-text,
+.home .composer-mirror {
   font-size: var(--font-size-lg);
 }
 

@@ -196,6 +196,14 @@ const CURRENT_COLOUR_FROM: Record<string, string> = {
 };
 
 /**
+ * Words a rule makes see-through because another element draws them, by the selector of the one that does: its own
+ * colours are read in their place. The message box holding code is drawn by its copy behind it (ComposerMirror).
+ */
+const DRAWN_BY: Record<string, string> = {
+  '.composer-text[data-code]': '.composer-mirror',
+};
+
+/**
  * The colours a rule's text is painted in when it clips its background to the text (`background-clip: text` over
  * transparent ink, the home greeting's shimmer): each stop of its gradient, read on the ground under the element.
  * Undefined when the rule paints its text with `color` as usual.
@@ -220,6 +228,7 @@ function unreadableText(css: string): string[] {
     let colour = last(rule, 'color');
     if (!colour || INHERITS.test(colour)) continue;
     for (const selector of rule.selectors) {
+      if (colour === 'transparent' && DRAWN_BY[selector]) continue;
       const from = CURRENT_COLOUR_FROM[selector];
       const inherited =
         from &&
@@ -411,6 +420,16 @@ describe('contrast', () => {
 
   it('reads every colour quail sets on text on what is under it, in both themes', () => {
     expect(unreadableText(CSS)).toEqual([]);
+  });
+
+  it('reads see-through words only where the element that draws them sets a colour of its own, read in their place', () => {
+    const rules = rulesOf(CSS);
+    for (const by of Object.values(DRAWN_BY)) {
+      expect(
+        rules.some((r) => r.selectors.includes(by) && last(r, 'color')),
+        by,
+      ).toBe(true);
+    }
   });
 
   it('finds a focus ring that is taken away, or that does not show', () => {

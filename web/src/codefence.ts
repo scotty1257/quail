@@ -6,11 +6,15 @@
  * backticks at least as long as the opener's closes the block.
  */
 
-/** A run of the box's text: prose, or code (a fence line, or a block's body in the opener's language). */
+/**
+ * A run of the box's text: prose, or code. Code is a fence line (`fence`, which the copy dims) or a block's body, in
+ * the opener's language when it names one.
+ */
 export interface TextSegment {
   text: string;
   code: boolean;
   lang?: string;
+  fence?: true;
 }
 
 /** An opening fence line: its backticks and the info string after them, which names the language. */
@@ -67,7 +71,7 @@ function readLines(text: string): ReadLine[] {
 
 /**
  * The text cut into prose and code runs whose texts concatenate to exactly `text`. Each fence line (with its newline)
- * is a code run with no language; the body between two fences is one code run in the opener's language. A block left
+ * is a code run of its own, marked `fence`, with no language; the body between two fences is one code run in the opener's language. A block left
  * open runs to the end of the text.
  */
 export function codeSegments(text: string): TextSegment[] {
@@ -80,7 +84,7 @@ export function codeSegments(text: string): TextSegment[] {
   for (const { line, role, open } of readLines(text)) {
     if (role === 'opener' || role === 'closer') {
       flush();
-      out.push({ text: line, code: true });
+      out.push({ text: line, code: true, fence: true });
       continue;
     }
     const code = role === 'body';
@@ -159,4 +163,18 @@ export function outdentAt(value: string, caret: number): { value: string; caret:
     value: value.slice(0, lineStart) + value.slice(lineStart + removed),
     caret: Math.max(lineStart, caret - removed),
   };
+}
+
+/**
+ * The one range of `before` to replace, and the text to put there, that makes `after`: the composer hands it to the
+ * browser's own insertText, so Tab, Shift+Tab and a fenced paste can be undone with Command+Z like typing. Setting the
+ * field's value from script would leave the undo history behind.
+ */
+export function editBetween(before: string, after: string): { start: number; end: number; insert: string } {
+  const most = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < most && before[start] === after[start]) start += 1;
+  let tail = 0;
+  while (tail < most - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  return { start, end: before.length - tail, insert: after.slice(start, after.length - tail) };
 }

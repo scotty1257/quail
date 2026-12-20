@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { attachmentFrom } from '../web/src/attachment';
 import { createComposer } from '../web/src/composing';
 import { Attachments, Composer, ThumbnailFace, takeFiles, thumbnailKey } from '../web/src/views/Composer';
+import { declared } from './css';
 
 const render = (props: Partial<Parameters<typeof Composer>[0]> = {}) =>
   renderToStaticMarkup(
@@ -213,5 +214,77 @@ describe("the field's key caps", () => {
       expect(html).not.toContain('composer-keys');
       expect(html).not.toMatch(/<textarea[^>]*aria-describedby/);
     }
+  });
+});
+
+describe('code typed between fences in the box', () => {
+  /** The composer rendered holding `text`. */
+  const holding = (text: string) => {
+    const controller = createComposer({
+      connection: { request: (() => new Promise(() => {})) as never },
+      onError: () => {},
+    });
+    controller.type(text);
+    return render({ sessionId: 's1', controller });
+  };
+  const row = (html: string) => /<div class="composer-row">[\s\S]*?<\/textarea>/.exec(html)?.[0] ?? '';
+  const mirror = (html: string) => /<div class="composer-mirror"[^>]*>[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+
+  it('draws a copy behind the field, hidden from a screen reader, with the code coloured', () => {
+    const html = holding('see\n```ts\nconst a = 1\n```');
+    const inRow = row(html);
+    expect(inRow).toMatch(/<div class="composer-mirror" aria-hidden="true">/);
+    expect(inRow.indexOf('composer-mirror')).toBeLessThan(inRow.indexOf('<textarea'));
+    expect(inRow).toMatch(/<textarea[^>]*data-code="true"/);
+    const copy = mirror(html);
+    expect(copy).toContain('class="composer-code"');
+    expect(copy).toContain('<span class="tok-keyword">const</span>');
+    expect(copy.startsWith('<div class="composer-mirror" aria-hidden="true">see\n')).toBe(true);
+  });
+
+  it('gives a final empty line its height, as the field does', () => {
+    expect(mirror(holding('```\nx\n'))).toMatch(/\n(<\/span>)* <\/div>$/);
+    expect(mirror(holding('```\nx'))).toMatch(/x(<\/span>)*<\/div>$/);
+  });
+
+  it('draws no copy and keeps the field as it was while the text holds no fence', () => {
+    for (const text of ['plain words', 'use ``` here']) {
+      const html = holding(text);
+      expect(html).not.toContain('composer-mirror');
+      expect(html).not.toContain('data-code');
+    }
+  });
+});
+
+describe("the copy's styles", () => {
+  it("turn the field's words see-through while it holds code, and keep its caret", () => {
+    expect(declared('.composer-text[data-code]', 'color')).toBe('transparent');
+    expect(declared('.composer-text[data-code]', 'caret-color')).toBe('var(--color-text-primary)');
+  });
+
+  it('lay the copy out as the field is laid out, so each line wraps at the same place', () => {
+    for (const property of ['white-space', 'overflow-wrap', 'padding', 'scrollbar-gutter', 'box-sizing']) {
+      expect(declared('.composer-mirror', property), property).toBeDefined();
+      expect(declared('.composer-mirror', property), property).toBe(declared('.composer-text', property));
+    }
+  });
+
+  it("sets the copy in the field's face while it holds code", () => {
+    expect(declared('.composer-mirror', 'font-family')).toBe(declared('.composer-text[data-code]', 'font-family'));
+    expect(declared('.composer-mirror', 'font-family')).toBe('var(--font-family-code)');
+  });
+
+  it("follows the rules that size the field's words: home's and a finger's", () => {
+    expect(declared('.home .composer-mirror', 'font-size')).toBe(declared('.home .composer-text', 'font-size'));
+    expect(declared('.composer-row > .composer-mirror', 'font-size')).toBe(
+      declared('textarea.composer-text', 'font-size'),
+    );
+  });
+
+  it('stands over the field, takes no press, and scrolls only with it', () => {
+    expect(declared('.composer-row', 'position')).toBe('relative');
+    expect(declared('.composer-mirror', 'position')).toBe('absolute');
+    expect(declared('.composer-mirror', 'pointer-events')).toBe('none');
+    expect(declared('.composer-mirror', 'overflow')).toBe('hidden');
   });
 });

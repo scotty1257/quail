@@ -70,6 +70,20 @@ export function composerKey(
   return { type: 'none' };
 }
 
+/** Keys that only modify another: pressing Shift for Shift+Tab must not undo an Escape that freed Tab. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
+
+/**
+ * Whether Tab leaves the box after this key (ComposerState.tabLeaves), given whether it did before: Escape in an open
+ * block with no menu open frees Tab to move the focus as usual, and any key but Tab or a modifier traps it again. An
+ * Escape that closes a menu only closes the menu.
+ */
+export function tabLeavesAfter(key: string, o: { inFence: boolean; menuOpen: boolean }, was: boolean): boolean {
+  if (key === 'Escape') return o.inFence && !o.menuOpen;
+  if (key === 'Tab' || MODIFIER_KEYS.has(key)) return was;
+  return false;
+}
+
 export interface CommandEntry {
   name: string;
   aliases: string[];
