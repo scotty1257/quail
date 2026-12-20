@@ -68,6 +68,7 @@ import { autoVerify } from './checks';
 import {
   type CompactOutcome,
   compactionNeed,
+  compactionPoint,
   compactionPrompt,
   DIGEST_SCHEMA,
   digestBatches,
@@ -413,6 +414,7 @@ export class Session {
       model: this.model,
       budget: this.contextBudget,
       lastPromptTokens: this.lastPromptTokens,
+      compactionPoint: compactionPoint(this.contextBudget, this.config.compaction),
     };
   }
 

@@ -5,6 +5,7 @@ import type { Session } from '../agent/session';
 import { calibration } from '../llm/calibration';
 import { estimateTokens } from '../llm/tokens';
 import type { TelemetryRecord } from '.';
+import { addedContextBlocks, contextGrid, systemPromptParts } from './contextparts';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -255,16 +256,65 @@ export interface ContextInput {
   budget: number;
   /** What the server reported for the last request (0 = no request yet). */
   lastPromptTokens: number;
+  /** Where compaction starts (compactionPoint in src/agent/compaction.ts); undefined when the setting is unusable. */
+  compactionPoint?: number;
 }
 
 const kTok = (n: number) =>
   n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-const bar = (share: number, width = 16) => {
-  const full = Math.round(Math.max(0, Math.min(1, share)) * width);
-  return '█'.repeat(full) + '░'.repeat(width - full);
-};
 
-/** Where the context goes (/context): fixed prefix, then the conversation by kind, then the biggest items. */
+/** How many entries a /context list shows before it folds the rest into one line. */
+const LIST_MAX = 10;
+
+/** The grid's glyphs: block shades a monospace terminal draws, light to heavy for what fills the context. */
+const GLYPH = {
+  system: '█',
+  tools: '▓',
+  messages: '▒',
+  added: '░',
+  free: '·',
+  buffer: '×',
+} as const;
+
+/** One line per entry, largest first, then "…and N more" past LIST_MAX so a long tool list stays short. */
+function sizedList(entries: { name: string; tokens: number }[]): string[] {
+  const sorted = entries.filter((e) => e.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  const shown = sorted.slice(0, LIST_MAX).map((e) => `- ${kTok(e.tokens)} · ${e.name.replace(/\|/g, '\\|')}`);
+  const rest = sorted.slice(LIST_MAX);
+  if (rest.length) shown.push(`- …and ${rest.length} more, ${kTok(rest.reduce((a, e) => a + e.tokens, 0))} tokens`);
+  return shown;
+}
+
+/** A section of the report: a bold heading and its list, or nothing when the list has under two entries to compare. */
+function sizedSection(title: string, entries: { name: string; tokens: number }[]): string[] {
+  const list = sizedList(entries);
+  return list.length > 1 ? ['', `**${title}**`, '', ...list] : [];
+}
+
+/** The name of an Ollama-style tool object ({type:'function', function:{name}}), or "tool" when it has none. */
+function toolName(tool: unknown): string {
+  const t = tool as { function?: { name?: unknown }; name?: unknown };
+  const name = t?.function?.name ?? t?.name;
+  return typeof name === 'string' ? name : 'tool';
+}
+
+/** Tokens per tag across every user message's added blocks; what no tag accounts for is "other". */
+function addedByTag(
+  messages: ContextInput['messages'],
+  est: (text: string) => number,
+  added: number,
+): { name: string; tokens: number }[] {
+  const byTag = new Map<string, number>();
+  for (const m of messages) {
+    if (m.role !== 'user') continue;
+    for (const b of addedContextBlocks(m.content)) byTag.set(b.tag, (byTag.get(b.tag) ?? 0) + est(b.text));
+  }
+  const tagged = [...byTag].reduce((a, [, n]) => a + n, 0);
+  const entries = [...byTag].map(([tag, tokens]) => ({ name: `\`<${tag}>\``, tokens }));
+  return [...entries, { name: 'other', tokens: Math.max(0, added - tagged) }];
+}
+
+/** Where the context goes (/context): a grid of the budget, the categories, then the parts of each and the biggest items. */
 export function contextReport(c: ContextInput, strip: (content: string) => string): string {
   const est = (text: string) => (text ? estimateTokens(text, { model: c.model, headroom: 0 }) : 0);
   const parts = {
@@ -306,32 +356,62 @@ export function contextReport(c: ContextInput, strip: (content: string) => strin
     }
   });
   const total = Object.values(parts).reduce((a, b) => a + b, 0);
-  const rows: [string, number][] = [
-    ['System prompt', parts.system],
-    ['Tool schemas', parts.tools],
-    ['Earlier conversation (summary)', parts.summary],
-    ['Your messages', parts.typed],
-    ['Added context (time, git, memory…)', parts.added],
-    ['Replies', parts.replies],
-    ['Tool calls', parts.calls],
-    ['Tool results', parts.results],
-  ];
   const used = c.lastPromptTokens || total;
-  const lines = [
-    `**Context** — about ${kTok(used)} of ${kTok(c.budget)} usable tokens (${Math.round((used / c.budget) * 100)}%)${c.lastPromptTokens ? '' : ' · estimated, no request yet'}`,
-    '',
-    `\`${bar(used / c.budget, 30)}\``,
-    '',
-    '| | tokens | share |',
-    '|---|--:|---|',
-    ...rows
-      .filter(([, n]) => n > 0)
-      .map(
-        ([k, n]) =>
-          `| ${k} | ${kTok(n)} | \`${bar(total ? n / total : 0)}\` ${total ? Math.round((n / total) * 100) : 0}% |`,
-      ),
+  const point = c.compactionPoint !== undefined ? Math.min(c.compactionPoint, c.budget) : undefined;
+  const free = Math.max(0, (point ?? c.budget) - used);
+  const buffer = point !== undefined ? c.budget - point : 0;
+  const messages = parts.summary + parts.typed + parts.replies + parts.calls + parts.results;
+  // The estimates scaled to what the server reported, so the grid's used cells match the headline.
+  const scale = total ? used / total : 0;
+  const grid = contextGrid([
+    { glyph: GLYPH.system, tokens: parts.system * scale },
+    { glyph: GLYPH.tools, tokens: parts.tools * scale },
+    { glyph: GLYPH.messages, tokens: messages * scale },
+    { glyph: GLYPH.added, tokens: parts.added * scale },
+    { glyph: GLYPH.free, tokens: free },
+    { glyph: GLYPH.buffer, tokens: buffer },
+  ]);
+  const rows: [string, number][] = [
+    [`${GLYPH.system} System prompt`, parts.system],
+    [`${GLYPH.tools} Tool schemas`, parts.tools],
+    [`${GLYPH.messages} Earlier conversation (summary)`, parts.summary],
+    [`${GLYPH.messages} Your messages`, parts.typed],
+    [`${GLYPH.added} Added context (time, git, memory…)`, parts.added],
+    [`${GLYPH.messages} Replies`, parts.replies],
+    [`${GLYPH.messages} Tool calls`, parts.calls],
+    [`${GLYPH.messages} Tool results`, parts.results],
+    [`${GLYPH.free} Free space`, free],
+    [`${GLYPH.buffer} Compaction buffer`, buffer],
   ];
+  const share = (n: number) => `${Math.round((n / c.budget) * 100)}%`;
+  const lines = [
+    `**Context** — about ${kTok(used)} of ${kTok(c.budget)} usable tokens (${share(used)})${c.lastPromptTokens ? '' : ' · estimated, no request yet'}`,
+    '',
+    '```',
+    ...grid,
+    '```',
+    `${GLYPH.system} system prompt, ${GLYPH.tools} tool schemas, ${GLYPH.messages} messages, ${GLYPH.added} added context, ${GLYPH.free} free space, ${GLYPH.buffer} compaction buffer`,
+    '',
+    '| | tokens | of budget |',
+    '|---|--:|--:|',
+    ...rows.filter(([, n]) => n > 0).map(([k, n]) => `| ${k} | ${kTok(n)} | ${share(n)} |`),
+  ];
+  if (point !== undefined) lines.push('', `_quail summarizes older turns past ${kTok(point)} tokens._`);
   if (images) lines.push('', `_Plus ${images} image${images === 1 ? '' : 's'} (not counted above)._`);
+  lines.push(
+    ...sizedSection(
+      'System prompt',
+      systemPromptParts(c.system).map((p) => ({
+        name: p.name === 'More tools' ? 'More tools (names only; tool_search shows their parameters)' : p.name,
+        tokens: est(p.text),
+      })),
+    ),
+    ...sizedSection(
+      'Tool schemas',
+      c.tools.map((t) => ({ name: toolName(t), tokens: est(JSON.stringify(t)) })),
+    ),
+    ...sizedSection('Added context', addedByTag(c.messages, est, parts.added)),
+  );
   const top = big
     .filter((b) => b.tokens >= 200)
     .sort((a, b) => b.tokens - a.tokens)

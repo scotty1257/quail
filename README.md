@@ -75,7 +75,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 - `/retry` undoes the last turn (files included) and sends your message again.
 - `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it. With no number they offer the messages to pick from. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, the buttons under each of your messages do the same: Edit puts it back in the message box (Send replaces it and what follows, Cancel leaves it), Delete asks first and says how many messages go with it, and Retry runs the last one again.
 - `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
-- `/context` shows what fills the context: system prompt, tool schemas, your messages, replies and tool results, and the largest items.
+- `/context` shows where the context goes: a grid of the usable budget, the share each category takes, free space and the compaction buffer (with the point where quail starts summarizing), then the tokens of each tool schema, system prompt section and added-context block (`<project_files>`, `<git_status>`, …), largest first, and the largest items.
 
 **In the input box:**
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
