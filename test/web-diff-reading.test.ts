@@ -1,8 +1,8 @@
 import { act, createElement } from 'react';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffScope } from '../web/src/diffpane';
 import { type DiffReply, type Loaded, readingCue } from '../web/src/views/Diff';
-import { installFakeWindow } from './fake-dom';
+import { FakeEvent, installFakeWindow } from './fake-dom';
 
 /*
  * When the Changes pane reads: the hook runs in React's client renderer on a fake document, so its effects run as in
@@ -42,13 +42,27 @@ function fakeEngine() {
 
 type Reading = ReturnType<typeof useDiffReading>;
 
-function Probe(p: { connection: unknown; scope: DiffScope; busy: boolean; keep: (r: Reading) => void }) {
-  p.keep(useDiffReading({ connection: p.connection as never, sessionId: 's1', scope: p.scope, busy: p.busy }));
+function Probe(p: {
+  connection: unknown;
+  scope: DiffScope;
+  busy: boolean;
+  everyMs: number;
+  keep: (r: Reading) => void;
+}) {
+  p.keep(
+    useDiffReading({
+      connection: p.connection as never,
+      sessionId: 's1',
+      scope: p.scope,
+      busy: p.busy,
+      everyMs: p.everyMs,
+    }),
+  );
   return null;
 }
 
 /** The pane's hook on a page, with the way to change its scope and busy state and to read what it holds. */
-async function mount() {
+async function mount(everyMs = 1e9) {
   const engine = fakeEngine();
   let reading: Reading | undefined;
   const keep = (r: Reading) => {
@@ -56,7 +70,7 @@ async function mount() {
   };
   const root = createRoot(win.document.createElement('div') as unknown as Element);
   const draw = (scope: DiffScope, busy: boolean) =>
-    act(async () => root.render(createElement(Probe, { connection: engine.connection, scope, busy, keep })));
+    act(async () => root.render(createElement(Probe, { connection: engine.connection, scope, busy, everyMs, keep })));
   await draw('session', false);
   return {
     ...engine,
@@ -128,5 +142,94 @@ describe('when the changes pane reads', () => {
     expect(readingCue(page.loaded())).toBe('Reading…');
     await page.asked[1].answer(reply('Changes this session'));
     expect(readingCue(page.loaded())).toBe('');
+  });
+});
+
+describe('when the changes pane reads on its own', () => {
+  const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const setHidden = (hidden: boolean) =>
+    Object.defineProperty(win.document, 'visibilityState', {
+      value: hidden ? 'hidden' : 'visible',
+      configurable: true,
+    });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    setHidden(false);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    setHidden(false);
+  });
+
+  it('reads again every few seconds, quietly, and keeps what it shows when nothing changed', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    const shown = page.loaded();
+    await tick(2000);
+    expect(page.asked).toHaveLength(2);
+    // No "Reading…" for a read the owner didn't ask for.
+    expect(readingCue(page.loaded())).toBe('');
+    await page.asked[1].answer(reply('Changes this session'));
+    expect(page.loaded()).toBe(shown);
+  });
+
+  it('shows the new changes when a quiet read finds them', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    await tick(2000);
+    await page.asked[1].answer({ heading: 'Changes this session', patch: 'diff --git a/x b/x\n' });
+    expect(page.loaded()).toEqual({
+      reply: { heading: 'Changes this session', patch: 'diff --git a/x b/x\n' },
+      scope: 'session',
+      reading: false,
+    });
+  });
+
+  it('waits for one quiet read to answer before it starts another', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    await tick(2000);
+    await tick(2000);
+    expect(page.asked).toHaveLength(2);
+    await page.asked[1].answer(reply('Changes this session'));
+    await tick(2000);
+    expect(page.asked).toHaveLength(3);
+  });
+
+  it('keeps what it shows when a quiet read fails', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    const shown = page.loaded();
+    await tick(2000);
+    await page.asked[1].fail('git timed out');
+    expect(page.loaded()).toBe(shown);
+  });
+
+  it('drops a quiet answer that a Refresh overtook', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    await tick(2000);
+    await page.refresh();
+    await page.asked[2].answer(reply('Fresh'));
+    await page.asked[1].answer(reply('Old'));
+    expect(page.loaded().reply?.heading).toBe('Fresh');
+  });
+
+  it('does not read while the page is hidden, and reads as soon as it shows again', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    setHidden(true);
+    await tick(6000);
+    expect(page.asked).toHaveLength(1);
+    setHidden(false);
+    await act(async () => void win.document.dispatchEvent(new FakeEvent('visibilitychange')));
+    expect(page.asked).toHaveLength(2);
+  });
+
+  it('reads when the window takes the focus back', async () => {
+    const page = await mount(2000);
+    await page.asked[0].answer(reply('Changes this session'));
+    await act(async () => void win.dispatchEvent(new FakeEvent('focus')));
+    expect(page.asked).toHaveLength(2);
   });
 });

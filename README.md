@@ -1051,8 +1051,9 @@ command is running in one. quail web has no terminal.
 **Changes.** In code and work conversations, the button in the top-right corner (or View ▸ Changes, ⌃⇧G, in the app)
 opens a pane beside the transcript with the patch of what the conversation changed in its folder, the same ground
 `/diff` covers. **This session** compares with the conversation's first checkpoint and **Last turn** with the start of
-the latest turn; with no checkpoints it compares the working tree with git's `HEAD`. The pane reads again when a turn
-ends and when you press Refresh. Each file folds and shows its +/− counts and old and new line numbers. A patch too
+the latest turn; with no checkpoints it compares the working tree with git's `HEAD`. The pane follows the changes as
+they happen: it reads them again every two seconds while the window is in view (mid-turn edits and ones made in an
+editor show up without a Refresh), when a turn ends, and when you press Refresh. Each file folds and shows its +/− counts and old and new line numbers. A patch too
 large to send whole shows its first files and says the rest were left out; `/diff` in the terminal shows them all. quail
 web has the pane too, and there the chips under a turn's steps open it at the file they name.
 

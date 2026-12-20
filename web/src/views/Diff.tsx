@@ -40,26 +40,36 @@ export function readingCue(loaded: Loaded): string {
   return loaded.reading && loaded.reply ? 'Reading…' : '';
 }
 
+/** How often the open pane reads the changes again on its own, while the page is in view. */
+export const DIFF_AUTO_READ_MS = 2000;
+
 /**
  * The changes the pane shows, read from the engine when the pane opens, when the scope changes, on `refresh`, and
  * when a turn ends (`busy` going false). A reply that arrives after a newer request was made is dropped, so a slow
  * answer never replaces a fresher one. A hook of its own so a test can drive it without drawing the pane.
+ *
+ * Between those it also reads quietly (useQuietReads): edits land mid-turn, and in an editor or a `git commit` outside
+ * quail, and the pane should follow them without a Refresh.
  */
 export function useDiffReading({
   connection,
   sessionId,
   scope,
   busy,
+  everyMs = DIFF_AUTO_READ_MS,
 }: {
   connection: Pick<Connection, 'request'>;
   sessionId: string;
   scope: DiffScope;
   busy: boolean;
+  everyMs?: number;
 }): { loaded: Loaded; refresh: () => void } {
   const [loaded, setLoaded] = useState<Loaded>({ reading: true });
   // Each Refresh, and each turn that ends, is a new reading.
   const [reading, setReading] = useState(0);
   const wasBusy = useRef(busy);
+  // Bumped by every reading the owner sees, so a quiet answer from before one is dropped.
+  const generation = useRef(0);
 
   useEffect(() => {
     if (wasBusy.current && !busy) setReading((n) => n + 1);
@@ -69,6 +79,7 @@ export function useDiffReading({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reading` is Refresh's and a turn's end's way to read again.
   useEffect(() => {
     let stale = false;
+    generation.current += 1;
     setLoaded((l) => (l.scope === scope ? { reply: l.reply, scope, reading: true } : { reading: true }));
     connection.request('session.diff', { sessionId, scope }).then(
       (reply) => {
@@ -83,8 +94,67 @@ export function useDiffReading({
     };
   }, [connection, sessionId, scope, reading]);
 
+  useQuietReads({ connection, sessionId, scope, everyMs, generation, setLoaded });
+
   const refresh = useCallback(() => setReading((n) => n + 1), []);
   return { loaded, refresh };
+}
+
+/**
+ * Reads the changes every `everyMs` while the page is in view, and at once when it comes back into view or the window
+ * takes the focus. A quiet read shows no "Reading…" and keeps the reply on screen when nothing changed, so the pane
+ * doesn't redraw (or lose a folded file) every few seconds; a failure keeps what is shown, since the next read may
+ * well work. One waits for the last to answer, and an answer is dropped when a reading the owner sees started since
+ * or is under way.
+ */
+function useQuietReads({
+  connection,
+  sessionId,
+  scope,
+  everyMs,
+  generation,
+  setLoaded,
+}: {
+  connection: Pick<Connection, 'request'>;
+  sessionId: string;
+  scope: DiffScope;
+  everyMs: number;
+  generation: RefObject<number>;
+  setLoaded: (update: (l: Loaded) => Loaded) => void;
+}): void {
+  useEffect(() => {
+    let stopped = false;
+    let waiting = false;
+    const read = () => {
+      if (stopped || waiting || document.visibilityState === 'hidden') return;
+      waiting = true;
+      const startedAt = generation.current;
+      const settle = (apply: (l: Loaded) => Loaded) => {
+        waiting = false;
+        if (stopped || generation.current !== startedAt) return;
+        setLoaded((l) => (l.reading || l.scope !== scope ? l : apply(l)));
+      };
+      connection.request('session.diff', { sessionId, scope }).then(
+        (reply) => settle((l) => (sameReply(l.reply, reply) ? l : { reply, scope, reading: false })),
+        () => settle((l) => l),
+      );
+    };
+    const timer = setInterval(read, everyMs);
+    const onShow = () => read();
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', onShow);
+    };
+  }, [connection, sessionId, scope, everyMs, generation, setLoaded]);
+}
+
+/** Whether two replies show the same thing. */
+function sameReply(a: DiffReply | undefined, b: DiffReply): boolean {
+  return a !== undefined && a.heading === b.heading && a.patch === b.patch && a.truncated === b.truncated;
 }
 
 /**
