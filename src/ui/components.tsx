@@ -7,6 +7,7 @@ import { readShownImages } from '../interaction/images';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { fileLink, webLink } from '../links';
+import { ASK_USER } from '../tools/ask';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
@@ -296,6 +297,23 @@ export function ToolLine({
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   const oneRow = compactRow({ compact, running, result, outcome });
+  if (result && answeredQuestion({ name, running, result, outcome }))
+    return (
+      <Box marginBottom={compact ? 0 : 1}>
+        {/* Apart from the words, so the rows a long question wraps onto sit under the verb. */}
+        <Box flexShrink={0}>
+          <Text color={color}>{dot} </Text>
+        </Box>
+        <Text>
+          <Text bold color={theme.cream}>
+            {verb}
+          </Text>
+          <Text color={theme.muted}> {detab(label)}</Text>
+          <Text color={theme.faint}> → </Text>
+          <Text color={theme.text}>{compactSummary(result)}</Text>
+        </Text>
+      </Box>
+    );
   return (
     <Box flexDirection="column" marginBottom={running || oneRow ? 0 : 1}>
       <Box>
@@ -369,6 +387,23 @@ export function compactRow(o: {
   outcome: ToolOutcome;
 }): boolean {
   return Boolean(o.compact && !o.running && o.result && o.outcome === 'done');
+}
+
+/**
+ * Whether a call is a question (ask_user) that was put to the user, drawn as `Ask <question> → <answer>` and wrapped,
+ * never cut. Every other row cuts a long label in the middle and keeps its summary whole, which is right for a path
+ * or a command but left a question as "Which ba…app use?", or dropped it beside a long answer, and the question with
+ * its answer is what this row is kept for. How long the user took to answer is left out: it says nothing about the
+ * call. A refused question is drawn as any failed call, and so is one from before the conversation was reopened,
+ * whose answer is not kept (its result has no output).
+ */
+export function answeredQuestion(o: {
+  name: string;
+  running?: boolean;
+  result?: ToolResult;
+  outcome: ToolOutcome;
+}): boolean {
+  return o.name === ASK_USER && !o.running && o.outcome === 'done' && Boolean(o.result?.output);
 }
 
 /** A compact row's result: the call's summary on one line (`done` when it has none). */

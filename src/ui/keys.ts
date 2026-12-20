@@ -1,5 +1,6 @@
 import { useInput } from 'ink';
 import { type RefObject, useState } from 'react';
+import type { ApprovalRequest } from '../agent/session';
 import { routeInput } from '../interaction/input';
 import { stopSpeaking } from '../voice';
 import type { Followup } from './followups';
@@ -22,6 +23,16 @@ export function nextMode(
   if (s.planMode) return { auto: s.auto, planMode: false };
   if (s.auto) return { auto: false, planMode: true };
   return 'toggle-auto';
+}
+
+/**
+ * Whether turning auto mode on (shift+tab) also allows the request that is waiting, as it would have been allowed had
+ * auto mode been on when it was asked. Not a call that asks even in auto mode (it has a reason), not a plan, and
+ * never a question: 'yes' chooses none of its options, so the model would be told nobody answered and go on without
+ * the user's choice.
+ */
+export function autoAnswersWaiting(req: ApprovalRequest): boolean {
+  return !req.question && !req.reason && req.tool.name !== 'exit_plan';
 }
 
 /**

@@ -1,7 +1,7 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Draft, readyMessage, type Sender } from '../agent/ready';
-import { blockedByHook, type Session } from '../agent/session';
+import { type ApprovalAnswer, blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
 import { type CustomCommand, loadCommands } from '../custom/commands';
@@ -29,11 +29,12 @@ import { Header } from './header';
 import { loadHistory } from './history';
 import { TextInput } from './input';
 import { isLiveItem, useItemRenderer } from './items';
-import { guarded, nextMode, usePromptKeys } from './keys';
+import { autoAnswersWaiting, guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { mentionCandidates } from './mentions';
 import type { ModelBrowser } from './modelbrowser';
 import { ModelPanel } from './modelpanel';
+import { Question } from './question';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
@@ -330,6 +331,12 @@ export function App({
     },
   });
 
+  /** Hands the waiting approval or question its answer and closes the box. */
+  function answerApproval(answer: ApprovalAnswer) {
+    approval?.resolve(answer);
+    setApproval(null);
+  }
+
   function toggleAuto() {
     const s = sessionRef.current;
     s.auto = !s.auto;
@@ -337,10 +344,7 @@ export function App({
     const warning = autoModeWarning(s);
     if (warning) notice(warning, 'warn');
     rerender();
-    if (s.auto && approval && !approval.req.reason && approval.req.tool.name !== 'exit_plan') {
-      approval.resolve('yes');
-      setApproval(null);
-    }
+    if (s.auto && approval && autoAnswersWaiting(approval.req)) answerApproval('yes');
   }
 
   function setPlanMode(on: boolean) {
@@ -510,16 +514,15 @@ export function App({
             onClose={() => setSettings(false)}
           />
         ) : null}
-        {approval ? (
+        {approval?.req.question ? (
+          <Question req={approval.req} onAnswer={answerApproval} />
+        ) : approval ? (
           <Approval
             req={approval.req}
             autoAvailable={isProjectMode(session.mode)}
             width={width}
             maxPreviewLines={Math.max(6, (rows || 24) - 16)}
-            onAnswer={(a) => {
-              approval.resolve(a);
-              setApproval(null);
-            }}
+            onAnswer={answerApproval}
           />
         ) : null}
 
