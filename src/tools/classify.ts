@@ -1600,6 +1600,25 @@ const NETWORK_SUBCOMMANDS = subcommandMap([
   [['openssl'], ['s_client']],
 ]);
 
+/** The first word that isn't an option. */
+const firstWord = (words: string[]) => words.find((a) => !a.startsWith('-'));
+
+/**
+ * Forms of a NETWORK_SUBCOMMANDS pair that stay on this machine, by `program subcommand`, each given the words after
+ * the subcommand. They are what a developer runs all day (`git remote -v`, `pnpm exec tsc`), and each would otherwise
+ * ask once a conversation has read a secret. Narrow on purpose: any other form of the pair is still network.
+ */
+const LOCAL_FORMS = new Map<string, (rest: string[]) => boolean>([
+  // Lists the remotes' names and URLs from the config; `show`, `update`, `prune` and the rest contact them.
+  ['git remote', (rest) => rest.every((a) => a === '-v' || a === '--verbose') || firstWord(rest) === 'get-url'],
+  ['git submodule', (rest) => firstWord(rest) === 'status'],
+  // Packs a tree from this repository; `--remote` (git accepts any prefix of it, down to `--r`) asks another one.
+  ['git archive', (rest) => !rest.some((a) => /^--(r|e)/.test(a))],
+  // pnpm exec runs what is in node_modules/.bin and never installs, unlike `npm exec` and `pnpm dlx`.
+  ['pnpm exec', () => true],
+  ['go mod', (rest) => ['graph', 'why', 'verify', 'edit'].includes(firstWord(rest) ?? '')],
+]);
+
 /** Programs that run inline code (`python -c`, `node -e`), which can open a connection as easily as curl. */
 const INLINE_CODE = new Set(['python', 'python3', 'node', 'perl', 'ruby', 'deno', 'bun', 'php']);
 
@@ -1646,6 +1665,7 @@ function commandNetworkUse(argv: string[]): string | undefined {
   const words = pipModule ? args.slice(2) : args;
   const subs = NETWORK_SUBCOMMANDS.get(pipModule ? 'pip' : program);
   const sub = subs && words.find((a) => !a.startsWith('-') && subs.has(a));
+  if (sub && LOCAL_FORMS.get(`${program} ${sub}`)?.(words.slice(words.indexOf(sub) + 1))) return;
   if (sub) return `${pipModule ? 'pip' : program} ${sub} reaches the network`;
   if (runsInlineCode(argv)) return `${program} runs inline code, which can reach the network`;
 }

@@ -238,6 +238,35 @@ describe('commandNetworkReason: command lines that can send data out', () => {
     expect(commandRunsCode(command)).toBeTruthy();
   });
 
+  // Local forms of subcommands that are otherwise network; every neighbour that reaches out still counts.
+  it.each([
+    'git remote -v',
+    'git remote get-url origin',
+    'git submodule status',
+    'git archive HEAD -o /tmp/x.tar',
+    'pnpm exec tsc --noEmit',
+    'go mod graph',
+    'go mod why x',
+  ])('%s stays local', (command) => {
+    expect(commandNetworkReason(command)).toBeUndefined();
+  });
+
+  it.each([
+    'git remote show origin',
+    'git remote update',
+    'git remote -v update',
+    'git submodule update --init',
+    'git archive --remote=ssh://host/repo HEAD',
+    'git archive --rem ssh://host/repo HEAD',
+    'git archive --exec=x HEAD',
+    'pnpm dlx tsc',
+    'npm exec tsc',
+    'go mod tidy',
+    'go mod download',
+  ])('%s still reaches out', (command) => {
+    expect(commandNetworkReason(command)).toBeTruthy();
+  });
+
   it.each(['npm test', 'git status', 'git commit -m "fetch data"', 'ls -la', 'python3 script.py', 'rsync -a a/ b/'])(
     'not %s',
     (command) => {
