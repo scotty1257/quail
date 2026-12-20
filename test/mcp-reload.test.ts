@@ -126,6 +126,41 @@ describe('reloadMcp', () => {
     expect(client('a')?.alive).toBe(true);
   });
 
+  it('stops a removed server that had died without listing it as stopped', async () => {
+    await startMcpServersFrom({ a: fake({ FAKE_MCP_CALL: 'exit' }) }, 5000);
+    const dead = client('a')!;
+    await dead.callTool('echo', { text: 'x' }).catch(() => undefined);
+    await until(() => !dead.alive);
+    const r = await reloadMcp({}, 5000);
+    expect(r).toEqual({ started: [], kept: [], stopped: [], failed: [] });
+    expect(mcpClients()).toEqual([]);
+  });
+
+  it('does not report a start that a later reload superseded as a failure, nor flag the server failed', async () => {
+    // The first reload's client would miss its 500 ms start-up wait; the second reload replaces it while it waits.
+    const slow = fake({ FAKE_MCP_INIT_DELAY_MS: '1500' });
+    const first = reloadMcp({ a: slow }, 500);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await reloadMcp({ a: fake() }, 5000);
+    const r1 = await first;
+    expect(r1).toEqual({ started: [], kept: [], stopped: [], failed: [] });
+    expect(second).toEqual({ started: ['a'], kept: [], stopped: ['a'], failed: [] });
+    const now = client('a')!;
+    expect(now.alive).toBe(true);
+    now.stop();
+    await until(() => !now.alive);
+    expect(mcpStatus()[0]).toMatchObject({ name: 'a', state: 'stopped' });
+  });
+
+  it('stops the old client when the same server is started twice', async () => {
+    await startMcpServersFrom({ a: fake() }, 5000);
+    const first = client('a')!;
+    await startMcpServersFrom({ a: fake() }, 5000);
+    expect(client('a')).not.toBe(first);
+    expect(first.alive).toBe(false);
+    expect(client('a')?.alive).toBe(true);
+  });
+
   it('rebuilds the trusted set: a server that loses trust asks again', async () => {
     await startMcpServersFrom({ a: { ...fake(), trust: true } }, 5000);
     expect(mcpTools().find((t) => t.name === 'a_boom')?.risk).toBe('safe');

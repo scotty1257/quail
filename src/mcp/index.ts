@@ -91,8 +91,16 @@ function enabledServers(servers: Record<string, McpServerConfig>): [string, McpS
   return Object.entries(servers ?? {}).filter(([, s]) => s && s.enabled !== false && (s.command || s.url));
 }
 
-/** Start one server under `name`, replacing any client of that name; a failure is returned, not thrown. */
-async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): Promise<string | undefined> {
+/** How one start ended: up, failed with a reason, or superseded by a later start or reload of the same name. */
+type StartOutcome = { ok: true } | { ok: false; error: string } | { superseded: true };
+
+/**
+ * Start one server under `name`. A client already under that name is stopped first, so a second start never orphans
+ * its process. When a later start or reload replaces this client while it is still starting, its failure is that
+ * replacement's doing: it is reported as superseded, not as a failure, and leaves no failed flag on the name.
+ */
+async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): Promise<StartOutcome> {
+  clients.get(name)?.stop(RESTARTED);
   const c = new McpClient(name, cfg);
   clients.set(name, c);
   configKeys.set(name, serverKey(cfg));
@@ -100,25 +108,29 @@ async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): 
   try {
     // A positive startup_timeout (seconds) replaces the default wait; anything else keeps it.
     await c.start(cfg.startup_timeout && cfg.startup_timeout > 0 ? cfg.startup_timeout * 1000 : timeoutMs);
-    return undefined;
+    return clients.get(name) === c ? { ok: true } : { superseded: true };
   } catch (e) {
     c.error ??= (e as Error).message;
     c.stop();
+    if (clients.get(name) !== c) return { superseded: true };
     failedAtStart.add(name);
-    return c.error;
+    return { ok: false, error: c.error };
   }
 }
 
-/** Start `servers` in parallel; the failures, in the order they finished. */
+/** Start `servers` in parallel: the ones that came up, and the failures in the order they finished. */
 async function startAll(servers: [string, McpServerConfig][], timeoutMs: number) {
+  const started: string[] = [];
   const failed: { name: string; error: string }[] = [];
   await Promise.all(
     servers.map(async ([name, cfg]) => {
-      const error = await startOne(name, cfg, timeoutMs);
-      if (error !== undefined) failed.push({ name, error });
+      const r = await startOne(name, cfg, timeoutMs);
+      if ('superseded' in r) return;
+      if (r.ok) started.push(name);
+      else failed.push({ name, error: r.error });
     }),
   );
-  return failed;
+  return { started, failed };
 }
 
 /** The start-up warnings of the running servers plus name clashes between them, recorded in `skipped`. */
@@ -151,7 +163,7 @@ export async function startMcpServersFrom(
 ): Promise<McpStart> {
   const wanted = enabledServers(servers);
   for (const [name, s] of wanted) if (s.trust) trusted.add(name);
-  const failed = await startAll(wanted, timeoutMs);
+  const { failed } = await startAll(wanted, timeoutMs);
   const warnings = collectWarnings();
   stopOnExit();
   return { started: runningClients().map((c) => c.name), failed, warnings };
@@ -187,9 +199,9 @@ const RESTARTED = 'restarted with new settings; open a new conversation to use t
  * Bring the running servers in line with `servers` (Restart servers on the extensions page). A server that is running
  * with the same settings is kept, the same client, so open conversations go on using it. One that was removed,
  * changed or is no longer running is stopped with a reason: its calls in flight fail with that reason and later calls
- * get an error result. New and changed ones, and the dead ones, start in parallel. `stopped` names the removed ones
- * and the changed ones that were running; a dead one restarted is only in `started` (or `failed`). `trusted` and the warnings are
- * rebuilt from the new set.
+ * get an error result. New and changed ones, and the dead ones, start in parallel. `stopped` names only the removed
+ * and changed ones that were running when it stopped them; a dead one restarted is only in `started` (or `failed`).
+ * `trusted` and the warnings are rebuilt from the new set.
  */
 export async function reloadMcp(servers: Record<string, McpServerConfig>, timeoutMs = 10_000): Promise<McpReload> {
   const wanted = new Map(enabledServers(servers));
@@ -199,11 +211,12 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
   for (const [name, c] of clients) {
     const cfg = wanted.get(name);
     if (!cfg) {
+      const wasAlive = c.alive;
       c.stop(REMOVED);
       clients.delete(name);
       configKeys.delete(name);
       failedAtStart.delete(name);
-      stopped.push(name);
+      if (wasAlive) stopped.push(name);
     } else if (c.alive && configKeys.get(name) === serverKey(cfg)) {
       kept.push(name);
     } else {
@@ -215,12 +228,11 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
   for (const [name, cfg] of wanted) if (!clients.has(name)) toStart.push([name, cfg]);
   trusted.clear();
   for (const [name, s] of wanted) if (s.trust) trusted.add(name);
-  const failed = await startAll(toStart, timeoutMs);
+  const { started, failed } = await startAll(toStart, timeoutMs);
   skipped.clear();
   collectWarnings();
   stopOnExit();
-  const failedNames = new Set(failed.map((f) => f.name));
-  return { started: toStart.map(([n]) => n).filter((n) => !failedNames.has(n)), kept, stopped, failed };
+  return { started: started.sort(), kept, stopped, failed };
 }
 
 /** Each server quail knows of, running or not, for the extensions page. */
