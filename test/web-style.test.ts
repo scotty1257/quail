@@ -1119,6 +1119,16 @@ describe('the browser stylesheet', () => {
       });
     });
 
+    it("gives the greeting's clipped background room for Literata's descenders without moving the layout", () => {
+      // On a 1.2 line Literata's g, y and p reach about 2px below the box at 30px, and background-clip: text paints
+      // nothing outside the box, so the tails were cut off. Padding grows the painted area; an equal negative margin
+      // keeps the greeting where it was.
+      const top = (p: string) => declaredAtTop('.home-greeting', p);
+      const pad = /^(\d*\.?\d+)em$/.exec(top('padding-block') ?? '')?.[1];
+      expect(Number(pad)).toBeGreaterThanOrEqual(0.1);
+      expect(top('margin-block')).toBe(`-${pad}em`);
+    });
+
     it("declares the serif over the whole of its weight axis, and carries the Literata project's own licence", () => {
       const literata = /@font-face\s*\{([^}]*"Literata"[^}]*)\}/.exec(FONTS)?.[1] ?? '';
       // Literata's variable file carries opsz and wght; the page uses Regular to Bold of it.

@@ -185,6 +185,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- The home greeting in quail web and the Quail app no longer cuts off the tails of g, y and p at the bottom of its large serif letters.
 - Code blocks in an answer in quail web and the Quail app span the whole width of the reply again, instead of stopping at the width of the answer's longest paragraph (about three quarters of it).
 - In the desktop app the sidebar's top row and its foot no longer show as darker bands: the sidebar is one even, dark glass from top to bottom, with a soft sheen fading down from the top and a thin line of light along its edge with the chat.
 - `/clear` in the web page and the Quail app no longer breaks the conversation: the next message used to be refused with "No open conversation has that session id". The cleared conversation stays in your conversation list, and the page's title and context meter reset. `/clear` (here and in the terminal) now also starts `/rewind` over, so it lists only the new conversation's turns instead of the cleared one's.
