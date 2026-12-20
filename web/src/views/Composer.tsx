@@ -30,6 +30,7 @@ import {
   insertSpoken,
   markKeyboardFocus,
 } from '../composer';
+import { type ComposerAsk, composerAskStep, composerAsks } from '../composerask';
 import { type ComposerController, type SendTo, useComposerController, useComposerSnapshot } from '../composing';
 import type { Connection } from '../connection';
 import { blankIn } from '../draft';
@@ -450,6 +451,18 @@ export function Composer({
   // Drafts waiting for this composer are taken while it shows, for its conversation, and once home stops holding it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when the hold ends.
   useEffect(() => composer.connect({ focus: () => area.current?.focus() }), [composer, sessionId, held]);
+
+  // The desktop app's global shortcuts (composerask.ts): the box takes the keyboard, and Control+Option+D works the
+  // mic as its button does. Listening again when voice arrives takes a dictation ask that waited for it.
+  const onAsk = useRef<(ask: ComposerAsk) => boolean>(() => false);
+  onAsk.current = (ask) => {
+    area.current?.focus();
+    const step = composerAskStep(ask, { voice, held });
+    if (step === 'dictate') dictation.toggle();
+    return step !== 'wait';
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: listens again when voice arrives or the hold ends.
+  useEffect(() => composerAsks.listen((ask) => onAsk.current(ask)), [voice, held]);
   useEffect(() => () => composer.dispose(), [composer]);
   // The box's edge turns the accent only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
   useEffect(() => (area.current ? markKeyboardFocus(area.current) : undefined), []);

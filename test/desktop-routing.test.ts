@@ -111,6 +111,8 @@ const fake = await vi.hoisted(async () => {
       port2 = { close() {} };
     },
     Notification: { isSupported: () => false },
+    globalShortcut: { register: () => true, unregisterAll() {} },
+    nativeTheme: { themeSource: 'system', shouldUseDarkColors: false },
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     screen: { getAllDisplays: () => [] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },

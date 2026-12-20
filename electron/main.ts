@@ -18,6 +18,7 @@ import {
   app,
   BrowserWindow,
   dialog,
+  globalShortcut,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
@@ -28,6 +29,7 @@ import {
   type NativeImage,
   Notification,
   nativeImage,
+  nativeTheme,
   type OpenDialogOptions,
   powerMonitor,
   powerSaveBlocker,
@@ -47,6 +49,7 @@ import { QUAIL_VERSION } from '../src/version';
 import { TileSource } from '../src/web/tiles';
 import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
+import { storedTheme, themeStep, windowBackground } from './appearance';
 import {
   conversationHidden,
   conversationPath,
@@ -85,6 +88,7 @@ import {
   schemeTile,
 } from './scheme';
 import { fallbackEnv, loginShellEnv } from './shellenv';
+import { registerShortcuts, type ShortcutCommand } from './shortcuts';
 import { type SmokeResult, smokeLine, smokePortFrom, smokeTerminal, smokeTurn } from './smoke';
 import {
   asTerminalId,
@@ -149,6 +153,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: 
 const windowsFile = () => join(app.getPath('userData'), 'windows.json');
 const recentFile = () => join(app.getPath('userData'), 'recent.json');
 const keysFile = () => join(app.getPath('userData'), 'keys.json');
+const themeFile = () => join(app.getPath('userData'), 'theme.json');
 const engineLogFile = () => join(app.getPath('logs'), 'engine.log');
 
 /**
@@ -297,6 +302,7 @@ if (SMOKE) {
     wakeLock = undefined;
     tray?.destroy();
     tray = undefined;
+    globalShortcut.unregisterAll();
   });
   app.on('window-all-closed', () => {
     // Closing a window never stops work; on macOS the app also stays open with no window, as Mac apps do.
@@ -329,6 +335,8 @@ if (SMOKE) {
 async function launch(): Promise<void> {
   const staticRoot = builtClient();
   if (!staticRoot) return;
+  // Before any window: a new window's background and its title bar follow the theme it opens in.
+  applyStoredTheme();
   const tiles = new TileSource();
   protocol.handle(SCHEME, (request) => serve(staticRoot, tiles, request));
   // Pages get the clipboard, and the app's own pages the microphone alone (electron/permissions.ts). The first
@@ -364,6 +372,7 @@ async function launch(): Promise<void> {
   app.on('second-instance', bringForward);
   createTray();
   watchPower();
+  registerGlobalShortcuts();
 
   const shellEnv = await loginShellEnv({
     shell: process.env.SHELL,
@@ -494,6 +503,9 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
     minWidth: 420,
     minHeight: 320,
     ...placed,
+    // The page's colour until it paints. An app window's title bar options replace it with a clear background, which
+    // the vibrancy and the sidebar's glass draw through; an opaque one would hide them.
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
     ...titleBar.window,
     title: 'Quail',
     show: false,
@@ -727,6 +739,7 @@ function listenToPages(): void {
     const panel = glassPanel(width, win.getContentBounds().width, event.sender.getZoomFactor());
     GLASS.setGlass(win.getNativeWindowHandle(), panel);
   });
+  listen(IPC.theme, (_event, choice) => setTheme(choice));
   answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
   answer(IPC.keys, () => storedKeys.statuses(engineEnv));
   answer(IPC.setKey, (_event, name, value) => changeKey(storedKeys.set(name, value)));
@@ -896,6 +909,42 @@ function runTrayCommand(command: TrayCommand): void {
   }
   bringToFront(front);
   if (command === 'newConversation') inbox.send(front.webContents.id, { kind: 'newConversation' });
+}
+
+/**
+ * The global shortcuts (electron/shortcuts.ts), which work while another app is in front. One another app holds is
+ * skipped with a line in engine.log; the app goes on without it.
+ */
+function registerGlobalShortcuts(): void {
+  const notes = registerShortcuts((accelerator, fn) => globalShortcut.register(accelerator, fn), summon, new Date());
+  for (const note of notes) appendEngineLog(note);
+}
+
+/**
+ * A global shortcut: brings the app forward, with the front app window (or a new one on Home), and sends it the
+ * command. A new window's page hears it once it listens (CommandInbox); the page carries it to its message box.
+ */
+function summon(command: ShortcutCommand): void {
+  app.focus({ steal: true });
+  const front = frontWindow();
+  if (front) bringToFront(front);
+  inbox.send((front ?? createWindow('/')).webContents.id, { kind: command });
+}
+
+/** The theme theme.json remembers, in force before the first window opens. */
+function applyStoredTheme(): void {
+  nativeTheme.themeSource = storedTheme(readJson(themeFile()));
+}
+
+/**
+ * A page's theme choice (Settings): macOS draws title bars, menus, dialogs, the glass and the menu-bar icon's menu in
+ * it, and theme.json remembers it. Anything but system, light or dark is ignored.
+ */
+function setTheme(value: unknown): void {
+  const choice = themeStep(nativeTheme.themeSource, value);
+  if (!choice) return;
+  nativeTheme.themeSource = choice;
+  writeJson(themeFile(), { theme: choice });
 }
 
 /**

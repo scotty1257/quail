@@ -13,6 +13,7 @@ import {
   readTheme,
   resolveTheme,
   setTheme,
+  startTheme,
   subscribeTheme,
   systemTheme,
   THEME_COLOR,
@@ -151,6 +152,27 @@ describe('setTheme', () => {
     vi.stubGlobal('matchMedia', fakeMedia(true).matchMedia);
     setTheme('system');
     expect(getTheme()).toBe('dark');
+  });
+});
+
+describe('the desktop app hears the choice', () => {
+  it('is told the choice at start and on every change, so macOS draws its title bars and menus to match', () => {
+    const theme = vi.fn();
+    vi.stubGlobal('quailDesktop', { theme });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    setTheme('dark');
+    expect(theme).toHaveBeenLastCalledWith('dark');
+    startTheme()();
+    expect(theme).toHaveBeenLastCalledWith('dark');
+    setTheme('system');
+    expect(theme.mock.calls).toEqual([['dark'], ['dark'], ['system']]);
+  });
+
+  it('tells nothing to an app that predates the call, nor in a browser', () => {
+    vi.stubGlobal('quailDesktop', {});
+    expect(() => setTheme('light')).not.toThrow();
+    vi.stubGlobal('quailDesktop', undefined);
+    expect(() => setTheme('system')).not.toThrow();
   });
 });
 

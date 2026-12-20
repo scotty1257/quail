@@ -5,8 +5,10 @@
  * saves only the Markdown documents the main process opened in the asking window (electron/documents.ts).
  */
 
+import type { ComposerAsk } from './composerask';
 import type { Mode } from './pickers';
 import type { Route } from './router';
+import type { ThemeChoice } from './themecolor';
 
 /** A folder opened in the app, with the mode it was opened in: Home and Projects offer these, newest first. */
 export interface RecentFolder {
@@ -31,7 +33,11 @@ export type DesktopCommand =
   /** View ▸ Terminal: show or hide the conversation's terminal pane. */
   | { kind: 'toggleTerminal' }
   /** View ▸ Changes: show or hide the conversation's Changes pane. */
-  | { kind: 'toggleDiff' };
+  | { kind: 'toggleDiff' }
+  /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
+  | { kind: 'focusComposer' }
+  /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
+  | { kind: 'toggleDictation' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -118,6 +124,11 @@ export interface DesktopBridge {
   liquidGlass?: boolean;
   /** Puts the window's glass panel on the sidebar column, `width` CSS pixels wide, or takes it away (null). */
   glass?(width: number | null): void;
+  /**
+   * Settings' theme choice, so macOS draws the window's title bar, menus, dialogs and glass in the same scheme. The
+   * page sends it when it starts and whenever the choice changes (web/src/theme.ts).
+   */
+  theme?(choice: ThemeChoice): void;
   /**
    * The key variables quail reads and where each one's value comes from (electron/keys.ts). Never a value: a key goes
    * from the page to the Keychain, and no further back than this.
@@ -209,6 +220,8 @@ export function desktopBridge(): DesktopBridge | undefined {
  * it offers.
  */
 export interface CommandView {
+  /** The page the window shows: only home and a conversation have a message box. */
+  page?: Route['page'];
   sessionId?: string;
   cwd?: string;
   pending?: PendingView;
@@ -218,12 +231,16 @@ export interface CommandView {
   questionWaiting?: boolean;
 }
 
-/** What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open. */
+/**
+ * What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open, or what to
+ * ask of the message box.
+ */
 export interface CommandAction {
   request?: [method: string, params: Record<string, unknown>];
   go?: Route;
   reveal?: string;
   open?: { cwd: string; mode: string };
+  composer?: ComposerAsk;
 }
 
 /**
@@ -262,7 +279,22 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
     case 'toggleDiff':
       // The conversation view toggles its pane itself; there is no request to send.
       return undefined;
+    case 'focusComposer':
+      return composerAction('focus', view.page);
+    case 'toggleDictation':
+      return composerAction('dictate', view.page);
   }
+}
+
+/** The pages with a message box. */
+const COMPOSER_PAGES = new Set<Route['page']>(['home', 'conversation']);
+
+/**
+ * A global shortcut's ask of the message box. A page without one (Settings, Projects…) goes home first, where the box
+ * takes the ask once it mounts: the shortcut means "let me write to Quail", which is what Home is for.
+ */
+function composerAction(ask: ComposerAsk, page: Route['page'] | undefined): CommandAction {
+  return page && COMPOSER_PAGES.has(page) ? { composer: ask } : { go: { page: 'home' }, composer: ask };
 }
 
 /** What carrying out a menu command needs from the page. */
@@ -271,6 +303,8 @@ export interface CommandHandlers {
   go(route: Route): void;
   reveal(path: string): void;
   open(o: { cwd: string; mode: string }): Promise<void>;
+  /** Hands an ask to the page's message box, or keeps it for the next one to mount (composerask.ts). */
+  composer(ask: ComposerAsk): void;
   /** Shows an error on the page. */
   fail(message: string): void;
 }
@@ -286,6 +320,8 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   const failed = (e: unknown) => h.fail(e instanceof Error ? e.message : String(e));
   if (action.request) h.request(...action.request).catch(failed);
   if (action.go) h.go(action.go);
+  // After `go`: on its way home the page has no box yet, so the ask is kept for the one home mounts.
+  if (action.composer) h.composer(action.composer);
   if (action.reveal) h.reveal(action.reveal);
   if (action.open) h.open(action.open).catch(failed);
 }

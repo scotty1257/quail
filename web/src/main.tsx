@@ -6,6 +6,7 @@ import { allowHeld, subscribeAllowHeld } from './approval';
 import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
+import { composerAsks } from './composerask';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import {
   type CommandView,
@@ -291,7 +292,7 @@ function useDesktopWindow(
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
-  view.current = { sessionId, cwd, pending: waiting, questionWaiting };
+  view.current = { page: route.page, sessionId, cwd, pending: waiting, questionWaiting };
   const latest = useRef({ go, open, fail });
   latest.current = { go, open, fail };
   useEffect(
@@ -305,6 +306,7 @@ function useDesktopWindow(
             go: (next) => latest.current.go(next),
             reveal: (path) => bridge.reveal(path),
             open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
+            composer: (ask) => composerAsks.ask(ask),
             fail: (message) => latest.current.fail(message),
           },
         ),

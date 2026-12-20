@@ -1,9 +1,11 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: the fake Electron stands in for types this test never needs.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../electron/ipc';
+import { APP_ORIGIN } from '../electron/scheme';
+import { THEME_COLOR } from '../web/src/theme';
 
 /*
  * Quit in the desktop app, run through electron/main.ts against a fake Electron whose quit() follows Electron's order:
@@ -31,7 +33,14 @@ const fake = await vi.hoisted(async () => {
     wakeLocks: [] as string[],
     wakeReleased: [] as number[],
     tray: undefined as any,
+    /* The global shortcuts registered, by accelerator; those another app holds; whether all were let go. */
+    shortcuts: new Map<string, () => void>(),
+    heldElsewhere: [] as string[],
+    unregisteredAll: false,
+    /* app.focus({ steal: true }) calls. */
+    stole: 0,
   };
+  const nativeTheme = { themeSource: 'system', shouldUseDarkColors: false };
   const powerMonitor = new EventEmitter();
   const listeners = new Map<string, (...a: any[]) => void>();
   class Contents extends EventEmitter {
@@ -53,6 +62,8 @@ const fake = await vi.hoisted(async () => {
   class BrowserWindow extends EventEmitter {
     webContents = new Contents();
     dirty = false;
+    /* The theme macOS drew in when the window opened. */
+    themeAtOpen = nativeTheme.themeSource;
     constructor(readonly options: any) {
       super();
       windows.push(this);
@@ -94,7 +105,9 @@ const fake = await vi.hoisted(async () => {
     whenReady: () => Promise.resolve(),
     addRecentDocument() {},
     setBadgeCount() {},
-    focus() {},
+    focus(o?: { steal?: boolean }) {
+      if (o?.steal) state.stole++;
+    },
     exit() {},
     dock: { bounce() {}, hide() {} },
     /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
@@ -145,6 +158,18 @@ const fake = await vi.hoisted(async () => {
       port2 = { close() {} };
     },
     Notification: { isSupported: () => false },
+    globalShortcut: {
+      register: (accelerator: string, fn: () => void) => {
+        if (state.heldElsewhere.includes(accelerator)) return false;
+        state.shortcuts.set(accelerator, fn);
+        return true;
+      },
+      unregisterAll: () => {
+        state.shortcuts.clear();
+        state.unregisteredAll = true;
+      },
+    },
+    nativeTheme,
     nativeImage: {
       createFromBitmap: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
@@ -179,7 +204,7 @@ const fake = await vi.hoisted(async () => {
     systemPreferences: {},
     utilityProcess: { fork: forkChild },
   };
-  return { electron, app, windows, state, listeners, posted, powerMonitor };
+  return { electron, app, windows, state, listeners, posted, powerMonitor, nativeTheme };
 });
 
 vi.mock('electron', () => fake.electron);
@@ -227,8 +252,14 @@ beforeEach(() => {
     wakeLocks: [],
     wakeReleased: [],
     tray: undefined,
+    shortcuts: new Map(),
+    heldElsewhere: [],
+    unregisteredAll: false,
+    stole: 0,
   });
-  rmSync(join(process.env.HOME as string, 'windows.json'), { force: true });
+  Object.assign(fake.nativeTheme, { themeSource: 'system', shouldUseDarkColors: false });
+  for (const file of ['windows.json', 'theme.json', 'engine.log'])
+    rmSync(join(process.env.HOME as string, file), { force: true });
 });
 
 /* The app launched, with its Home window. */
@@ -403,5 +434,84 @@ describe('Sleep, wake and the menu-bar icon', () => {
     });
     expect(fake.state.tray.title).toBe('1');
     expect(fake.state.tray.menu[0].label).toBe('1 running · 1 waiting');
+  });
+});
+
+/* The commands a window has been sent by the menus or a shortcut. */
+const commandsTo = (win: any) =>
+  win.webContents.sent.filter((s: unknown[]) => s[0] === IPC.command).map((s: any) => s[1]);
+
+describe('The global shortcuts', () => {
+  it('registers both at launch and lets them go when the app quits', async () => {
+    await launchApp();
+    expect([...fake.state.shortcuts.keys()]).toEqual(['Control+Option+Space', 'Control+Option+D']);
+    await quit();
+    expect(fake.state.unregisteredAll).toBe(true);
+  });
+
+  it('brings the app forward and sends the front window the command', async () => {
+    const home = await launchApp();
+    fake.state.shortcuts.get('Control+Option+Space')?.();
+    fake.state.shortcuts.get('Control+Option+D')?.();
+    expect(fake.state.stole).toBe(2);
+    expect(commandsTo(home)).toEqual([{ kind: 'focusComposer' }, { kind: 'toggleDictation' }]);
+  });
+
+  it('opens a window on Home when none is open, which hears the command once its page listens', async () => {
+    const home = await launchApp();
+    home.close();
+    fake.state.shortcuts.get('Control+Option+D')?.();
+    const opened = fake.windows.at(-1);
+    expect(opened).not.toBe(home);
+    expect(opened.webContents.url).toBe(`${APP_ORIGIN}/`);
+    expect(commandsTo(opened)).toEqual([]);
+    fromPage(opened, IPC.state, { canStop: false, approvalWaiting: false });
+    expect(commandsTo(opened)).toEqual([{ kind: 'toggleDictation' }]);
+  });
+
+  it('skips a shortcut another app holds with a line in engine.log, and keeps the other', async () => {
+    fake.state.heldElsewhere = ['Control+Option+Space'];
+    await launchApp();
+    expect([...fake.state.shortcuts.keys()]).toEqual(['Control+Option+D']);
+    await settle();
+    const log = readFileSync(join(process.env.HOME as string, 'engine.log'), 'utf8');
+    expect(log).toContain('The shortcut Control+Option+Space is taken by another app');
+  });
+});
+
+describe('The theme', () => {
+  const themeFile = () => join(process.env.HOME as string, 'theme.json');
+
+  it("sets macOS's theme to the page's choice and remembers it", async () => {
+    const home = await launchApp();
+    fromPage(home, IPC.theme, 'dark');
+    expect(fake.nativeTheme.themeSource).toBe('dark');
+    expect(JSON.parse(readFileSync(themeFile(), 'utf8'))).toEqual({ theme: 'dark' });
+  });
+
+  it('ignores anything but system, light or dark', async () => {
+    const home = await launchApp();
+    fromPage(home, IPC.theme, 'sepia');
+    fromPage(home, IPC.theme, { theme: 'dark' });
+    expect(fake.nativeTheme.themeSource).toBe('system');
+    expect(existsSync(themeFile())).toBe(false);
+  });
+
+  it('applies the remembered choice at launch, before the first window opens', async () => {
+    writeFileSync(themeFile(), JSON.stringify({ theme: 'light' }));
+    const home = await launchApp();
+    expect(fake.nativeTheme.themeSource).toBe('light');
+    expect(home.themeAtOpen).toBe('light');
+  });
+
+  it("gives a document window the page's background in the scheme drawn, and leaves app windows clear for the glass", async () => {
+    const home = await launchApp();
+    expect(home.options.backgroundColor).toBe('#00000000');
+    fake.nativeTheme.shouldUseDarkColors = true;
+    editedDocument('dark.md');
+    expect(fake.windows.at(-1).options.backgroundColor).toBe(THEME_COLOR.dark);
+    fake.nativeTheme.shouldUseDarkColors = false;
+    editedDocument('light.md');
+    expect(fake.windows.at(-1).options.backgroundColor).toBe(THEME_COLOR.light);
   });
 });

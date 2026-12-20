@@ -103,6 +103,18 @@ use the microphone. If you say no, recording fails until you turn Quail on under
 ▸ Microphone. Only the app's own pages (`quail://app`) get the microphone, never the camera, and no other page gets
 either. macOS Dictation (Edit ▸ Start Dictation, or the Dictation key) still works in the message box too.
 
+**Shortcuts from anywhere.** Two shortcuts work while another app is in front. Control-Option-Space brings Quail
+forward, with the window you used last (or a new one on Home), and puts the cursor in its message box. Control-Option-D
+does the same and starts dictation there, as the mic button does; press it again to stop and write the words down. On
+a page with no message box (Settings, Projects, Conversations, Memory, Extensions) both go to Home and use its box.
+Dictation waits a few seconds for the engine to offer voice in a window that has just opened. A shortcut another app
+already holds is skipped, with a line in engine.log; free it there and reopen Quail to get it.
+
+**Theme.** Settings' theme (System, Light or Dark) sets the whole app's, not just the page's: title bars, menus,
+dialogs, the sidebar's glass and the menu-bar icon's menu follow a forced Light or Dark, and System follows the Mac.
+The app remembers the choice in `theme.json`, so the next launch opens its windows in it, and a new window shows the
+page's own colour before it draws, with no flash of the other scheme.
+
 **Closing a window never stops work.** The conversation keeps running in the engine and stays under Recent, and an
 approval waits for you however long you take. The app keeps running with no window open; click the Dock icon for a
 new one.
@@ -172,7 +184,7 @@ Quail's Screen Recording and Accessibility grants. That gives such a program no 
 could as well edit config.toml or `~/.zshrc`, which Quail runs.
 
 **Where it keeps things.** Open windows and recent folders are in `~/Library/Application Support/Quail`
-(`windows.json`, `recent.json`). The engine's output is in `~/Library/Logs/Quail/engine.log`. Everything else (config,
+(`windows.json`, `recent.json`, `theme.json`). The engine's output is in `~/Library/Logs/Quail/engine.log`. Everything else (config,
 sessions, memory, llama-server's log) is in quail's usual folders, shared with the terminal.
 
 ## Live checks

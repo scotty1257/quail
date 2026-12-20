@@ -192,6 +192,20 @@ describe('commandAction', () => {
     expect(commandAction({ kind: 'toggleTerminal' }, view)).toBeUndefined();
     expect(commandAction({ kind: 'toggleDiff' }, view)).toBeUndefined();
   });
+
+  it("asks a page's message box to take the keyboard or the mic, and goes home from a page with none", () => {
+    for (const page of ['home', 'conversation'] as const) {
+      expect(commandAction({ kind: 'focusComposer' }, { page })).toEqual({ composer: 'focus' });
+      expect(commandAction({ kind: 'toggleDictation' }, { page })).toEqual({ composer: 'dictate' });
+    }
+    for (const page of ['settings', 'sessions', 'projects', 'memory', 'extensions', undefined] as const) {
+      expect(commandAction({ kind: 'focusComposer' }, { page })).toEqual({ go: { page: 'home' }, composer: 'focus' });
+      expect(commandAction({ kind: 'toggleDictation' }, { page })).toEqual({
+        go: { page: 'home' },
+        composer: 'dictate',
+      });
+    }
+  });
 });
 
 describe('runCommand', () => {
@@ -208,10 +222,18 @@ describe('runCommand', () => {
         open: o.open ?? (async () => {}),
         go: (route: unknown) => void went.push(route),
         reveal: () => {},
+        composer: (ask: string) => void went.push(`composer ${ask}`),
         fail: (message: string) => void shown.push(message),
       },
     };
   };
+
+  it('goes home before asking for the message box, so the ask waits for the box home mounts', () => {
+    const { went, h } = handlers();
+    runCommand({ kind: 'toggleDictation' }, { page: 'settings' }, h);
+    runCommand({ kind: 'focusComposer' }, { page: 'conversation' }, h);
+    expect(went).toEqual([{ page: 'home' }, 'composer dictate', 'composer focus']);
+  });
 
   it('shows the refusal of a folder from ⌘O, Open Recent or the Dock, instead of doing nothing', async () => {
     const refusal = 'Quail can only work in folders inside /Users/me. /Volumes/disk/app is not one of them.';

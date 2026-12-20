@@ -1,25 +1,14 @@
 import { useSyncExternalStore } from 'react';
+import { desktopBridge } from './desktop';
+import { THEME_COLOR, type Theme, type ThemeChoice } from './themecolor';
 
-/** A colour scheme the page can be drawn in. */
-export type Theme = 'dark' | 'light';
-
-/**
- * What Settings stores: a scheme, or 'system' to follow the device. It is kept in this browser: the terminal's
- * ui.background describes a terminal.
- */
-export type ThemeChoice = 'system' | Theme;
+export { THEME_COLOR, type Theme, type ThemeChoice } from './themecolor';
 
 /** The localStorage key. web/theme.js reads the same key before the first paint. */
 export const THEME_KEY = 'quail.theme';
 
 /** The media query that says the device prefers dark. */
 export const DARK_QUERY = '(prefers-color-scheme: dark)';
-
-/**
- * Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page: Fjord's page
- * colour, --color-background-body (test/web-style.test.ts checks them against it).
- */
-export const THEME_COLOR: Record<Theme, string> = { dark: '#0f1717', light: '#dde6e6' };
 
 /** The part of `matchMedia` the theme uses, so a test can pass a fake. */
 export type MatchMedia = (
@@ -101,7 +90,16 @@ export function setTheme(next: ThemeChoice): void {
   }
   system = systemTheme();
   applyTheme(choice, getTheme());
+  tellDesktop(choice);
   notify();
+}
+
+/**
+ * Tells the desktop app the choice, so macOS draws its title bars, menus, dialogs and glass in a forced scheme too
+ * (electron/appearance.ts). Nothing in a browser, or in an app whose bridge predates the call.
+ */
+function tellDesktop(next: ThemeChoice): void {
+  desktopBridge()?.theme?.(next);
 }
 
 /**
@@ -127,10 +125,14 @@ export function watchSystemTheme(matchMedia: MatchMedia | undefined = browserMat
   return () => query.removeEventListener('change', onChange);
 }
 
-/** Applies the stored choice to the page and starts following the device. main.tsx calls it once. */
+/**
+ * Applies the stored choice to the page, tells the desktop app, and starts following the device. main.tsx calls it
+ * once.
+ */
 export function startTheme(): () => void {
   system = systemTheme();
   applyTheme(choice, getTheme());
+  tellDesktop(choice);
   return watchSystemTheme();
 }
 
