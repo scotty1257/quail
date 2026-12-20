@@ -2710,9 +2710,9 @@ describe("a turn's timeline", () => {
     expect(declaredAtTop('.tool-change:hover', 'border-color')).toBe('var(--quail-line)');
   });
 
-  it("indents the chips under the steps' words on the side the text starts, so a right-to-left page mirrors them", () => {
+  it('starts the chips on the chat edge, with space only above and below them', () => {
     expect(declaredAtTop('.tool-changes', 'margin')).toBeUndefined();
-    expect(declaredAtTop('.tool-changes', 'margin-inline-start')).toBe('var(--spacing-6)');
+    expect(declaredAtTop('.tool-changes', 'margin-inline-start')).toBeUndefined();
     expect(declaredAtTop('.tool-changes', 'margin-block')).toBe('var(--spacing-1)');
   });
 

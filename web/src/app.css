@@ -3226,12 +3226,10 @@ button.row-title:disabled {
 
 /*
  * The thought itself, in muted text in the rows' small type on Astryx's line for that size: unset, it took the
- * Collapsible's body size, larger than its own title and nearly the answer's. Its own indent is for the lone thought
- * of a chat turn's activity line, opened under the line's words.
+ * Collapsible's body size, larger than its own title and nearly the answer's.
  */
 .thinking-text {
   margin: 0;
-  padding-inline-start: var(--spacing-6);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   line-height: var(--text-supporting-leading);
@@ -3239,17 +3237,20 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-/* A thought row's text starts under its title's words, at the grid's --spacing-6. */
-.thinking .thinking-text {
-  padding-inline-start: var(--spacing-6);
+/* A thought's text starts under its title's words, on the chat edge. */
+.thinking .thinking-text,
+.activity .thinking-text {
+  padding-inline-start: 0;
 }
 
 /*
  * An activity line (chat and ask): one turn's thoughts and tool calls folded into a single disclosure. It is set like
  * a thought's title, small and grey, so the answer under it is what the eye lands on. Its words stay on one line and
- * are cut when they do not fit (a long address being read), and its steps open under it as the rows they are.
+ * are cut when they do not fit (a long address being read), and its steps open under it as the rows they are. The
+ * trigger hugs its words, so its chevron, at the end, follows them rather than standing at the column's far edge.
  */
 .activity > .astryx-collapsible-trigger {
+  width: fit-content;
   min-width: 0;
   max-width: 100%;
   min-block-size: var(--size-element-sm);
@@ -3794,16 +3795,15 @@ button.row-title:disabled {
 }
 
 /*
- * The files a turn changed, under its steps on the words' column: a chip each, its name then the lines added and
- * removed in the success and error colours, in figures of one width. Each is a button that opens the Changes pane at
- * its file; the chips wrap onto more lines in a narrow window.
+ * The files a turn changed, under its steps on the chat edge, where the answer's text starts: a chip each, its name
+ * then the lines added and removed in the success and error colours, in figures of one width. Each is a button that
+ * opens the Changes pane at its file; the chips wrap onto more lines in a narrow window.
  */
 .tool-changes {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-1-5);
   margin-block: var(--spacing-1);
-  margin-inline-start: var(--spacing-6);
   padding: 0;
   list-style: none;
 }

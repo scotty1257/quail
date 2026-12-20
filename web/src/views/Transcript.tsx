@@ -643,13 +643,14 @@ function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
 /**
  * One turn's steps as a single line (chat and ask), a disclosure like a tool row, closed until the owner opens it.
  * While it runs, the pulsing dots of live thinking come before the step at work, as a live thought's do; opened, it
- * shows the steps as the transcript draws them unfolded (a lone thought as its text).
+ * shows the steps as the transcript draws them unfolded (a lone thought as its text). Its chevron follows its words,
+ * so the words start on the chat edge with the answer's.
  */
 function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }): ReactNode {
   return (
     <Collapsible
       className={`activity activity-${row.phase}`}
-      chevronPosition="start"
+      chevronPosition="end"
       defaultIsOpen={false}
       trigger={
         <span className="activity-title">
@@ -759,8 +760,9 @@ function PlanList({ row }: { row: PlanRow }): ReactNode {
 
 /**
  * A thought, keyed on streaming so the row opens while it streams and folds once, when the thought is done. While it
- * streams, the pulsing dots of live thinking stand in the row's mark slot before its still words. Its chevron is at
- * the row's end, as a tool row's is, so its mark sits on the chat edge.
+ * streams, the pulsing dots of live thinking stand in the row's mark slot before its still words; once it is done the
+ * slot goes, so "Thought for 4 s" starts on the chat edge with the rest of the turn's text. Its chevron is at the
+ * row's end, as a tool row's is.
  */
 function Thinking({ row }: { row: ThinkingRow }): ReactNode {
   return (
@@ -771,10 +773,11 @@ function Thinking({ row }: { row: ThinkingRow }): ReactNode {
       defaultIsOpen={row.streaming}
       trigger={
         <span className="thinking-title">
-          {/* Empty once the thought is done, so the words stay where the live ones were. */}
-          <span className="mark-slot" aria-hidden="true">
-            {row.streaming && <LiveDots />}
-          </span>
+          {row.streaming && (
+            <span className="mark-slot" aria-hidden="true">
+              <LiveDots />
+            </span>
+          )}
           {row.title}
         </span>
       }

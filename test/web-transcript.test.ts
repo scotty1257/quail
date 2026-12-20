@@ -430,6 +430,16 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(steps).toContain('quail census 2026');
   });
 
+  it("starts the line's words on the chat edge, with the chevron after them", () => {
+    const out = draw([FIXTURES.user, thought('k1'), words('w9', 'A covey is a small flock.')]);
+    const line = out.slice(out.indexOf('data-kind="activity"'));
+    expect(line).toMatch(/^[^>]*>\s*<div [^>]*><button [^>]*data-chevron-position="end"/);
+    // The trigger hugs its words, so the chevron follows them rather than standing at the column's far edge.
+    expect(declaredAtTop('.activity > .astryx-collapsible-trigger', 'width')).toBe('fit-content');
+    // Opened, the thought reads from the same edge.
+    expect(declaredAtTop('.activity .thinking-text', 'padding-inline-start')).toBe('0');
+  });
+
   it('names the step at work while the turn runs, after three pulsing dots, in still words', () => {
     const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
     const out = draw(running, { live: true });
@@ -802,19 +812,15 @@ describe('tool rows, plan steps and thinking', () => {
   it('folds a finished thought to how long it took, with no dots and no shimmer', () => {
     const title = (ms?: number) => {
       const out = render([{ ...FIXTURES.thinking, streaming: false, ms } as Block]);
-      return out.match(
-        /<span class="thinking-title"><span class="mark-slot" aria-hidden="true"><\/span>([^<]*)<\/span>/,
-      )?.[1];
+      return out.match(/<span class="thinking-title">([^<]*)<\/span>/)?.[1];
     };
     expect(title(4200)).toBe('Thought for 4 s');
     expect(title(600)).toBe('Thought for a moment');
     // A thought whose frames carried no times says only that it happened.
     expect(title(undefined)).toBe('Thought');
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
-    // The dots' box stays, empty, so "Thought" starts where "Thinking…" did: on the tool rows' words.
-    expect(done).toContain(
-      '<span class="thinking-title"><span class="mark-slot" aria-hidden="true"></span>Thought</span>',
-    );
+    // Done, the dots' box goes, so "Thought" starts on the chat edge with the rest of the turn's text.
+    expect(done).toContain('<span class="thinking-title">Thought</span>');
     expect(done).not.toContain('Thinking…');
     expect(done).not.toMatch(/thinking-dots|twinkle|shimmer|role="progressbar"/);
     expect(done).toContain('aria-expanded="false"');
@@ -901,6 +907,8 @@ describe('the files a turn changed', () => {
     expect(group.indexOf('<ul class="tool-changes" aria-label="Files changed">')).toBeGreaterThan(
       group.lastIndexOf('data-kind="tool"'),
     );
+    // They start on the chat edge, where the answer's text does, not stood in under the steps' words.
+    expect(declaredAtTop('.tool-changes', 'margin-inline-start')).toBeUndefined();
     expect(out).toContain(
       '<li><button type="button" class="tool-change" title="src/parser.ts" aria-label="parser.ts, 12 lines added, 3 removed, open in Changes">' +
         '<span class="tool-change-name">parser.ts</span><span class="tool-change-added">+12</span><span class="tool-change-removed">−3</span></button></li>',
