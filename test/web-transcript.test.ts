@@ -1005,18 +1005,17 @@ describe('the status bar', () => {
       onToggleAuto: o.onToggleAuto ?? (() => {}),
     });
 
-  it('shows auto mode as a switch labelled "Auto-approve", on or off as the conversation is', () => {
+  it('shows auto mode as a switch labelled "Auto", on or off as the conversation is', () => {
     for (const auto of [false, true]) {
       const out = renderToStaticMarkup(withAuto({ auto }));
-      const id =
-        /<label for="([^"]+)" class="[^"]*\bastryx-switch-label\b[^"]*"><span[^>]*>Auto-approve<\/span><\/label>/.exec(
-          out,
-        )?.[1];
+      const id = /<label for="([^"]+)" class="[^"]*\bastryx-switch-label\b[^"]*"><span[^>]*>Auto<\/span><\/label>/.exec(
+        out,
+      )?.[1];
       expect(id, out).toBeTruthy();
       const input = new RegExp(`<input id="${id}" type="checkbox" role="switch"[^>]*>`).exec(out)?.[0] ?? '';
       expect(input).toBeTruthy();
       expect(input.includes('checked=""'), String(auto)).toBe(auto);
-      // The bare word is gone: what it does is in the label, and the switch looks pressable.
+      // The lower-case badge is gone: the label names the switch, and the switch looks pressable.
       expect(out).not.toMatch(/>auto</);
       expect(out).toContain('class="astryx-switch-field auto-switch"');
       expect(out).toContain('Approve edits and commands without asking');
@@ -1040,7 +1039,7 @@ describe('the status bar', () => {
       createElement(InRender, {
         draw: () => {
           toggle = nodes(withAuto({ auto: false, onToggleAuto: () => toggles++ })).find(
-            (n) => n.props.label === 'Auto-approve',
+            (n) => n.props.label === 'Auto',
           );
         },
       }),

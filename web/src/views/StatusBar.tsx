@@ -19,8 +19,7 @@ const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: 
 /**
  * The line under the composer, as in the terminal: mode, model and thinking as small icons, each named and tipped
  * with its current value, then the auto and plan switches. How full the context is has its own meter before Send
- * (ContextMeter). On a phone (`short`) the switches show a word each, so the line takes two rows of the footer
- * rather than three.
+ * (ContextMeter). The switches show a word each, "Auto" and "Plan", at every width.
  */
 export function StatusBar({
   status,
@@ -29,7 +28,6 @@ export function StatusBar({
   onTogglePlan,
   modelButton,
   onPickThink,
-  short = false,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
@@ -42,11 +40,6 @@ export function StatusBar({
   modelButton: RefObject<HTMLButtonElement | null>;
   /** Sets the thinking level; without it, or when the model offers no levels, there is no Thinking menu. */
   onPickThink?: (level: ThinkLevel) => void;
-  /**
-   * A phone's footer: the switches show "Auto" and "Plan", their full names still what a screen reader hears. At
-   * 390px the full words put each switch on a row of its own, three rows in all, and the composer took 195px.
-   */
-  short?: boolean;
 }): ReactNode {
   // The short name, from the catalogue the page last read when it holds this model, names the button. Its tooltip,
   // which describes it to a screen reader too, says the rest: the id it is routed on and what a press does.
@@ -67,24 +60,12 @@ export function StatusBar({
       />
       {onPickThink && <ThinkMenu status={status} onPick={onPickThink} />}
       {onToggleAuto ? (
-        <StatusSwitch
-          words={AUTO_SWITCH}
-          short={short}
-          on={status.auto}
-          waiting={approvalWaiting}
-          onToggle={onToggleAuto}
-        />
+        <StatusSwitch words={AUTO_SWITCH} on={status.auto} waiting={approvalWaiting} onToggle={onToggleAuto} />
       ) : (
         status.auto && <Badge variant="neutral" label="auto" />
       )}
       {onTogglePlan && status.mode === 'code' ? (
-        <StatusSwitch
-          words={PLAN_SWITCH}
-          short={short}
-          on={status.planMode}
-          waiting={approvalWaiting}
-          onToggle={onTogglePlan}
-        />
+        <StatusSwitch words={PLAN_SWITCH} on={status.planMode} waiting={approvalWaiting} onToggle={onTogglePlan} />
       ) : (
         status.planMode && <Badge variant="neutral" label="plan" />
       )}
@@ -111,7 +92,7 @@ function ModeIcon({ icon, label }: { icon: AppIcon; label: string }): ReactNode 
   );
 }
 
-/** A switch's words: its name, the word a phone shows for it, and its tooltip. */
+/** A switch's words: its full name for a screen reader, the word drawn beside it, and its tooltip. */
 interface SwitchWords {
   name: string;
   short: string;
@@ -119,8 +100,8 @@ interface SwitchWords {
 }
 
 /**
- * Auto mode, labelled with what it does: the terminal's shift+tab. A phone shows "Auto", which its name begins with,
- * so a voice command that says the word it sees still finds it.
+ * Auto mode, the terminal's shift+tab. The line shows "Auto", which its full name begins with, so a voice command
+ * that says the word it sees still finds it.
  */
 const AUTO_SWITCH: SwitchWords = {
   name: 'Auto-approve',
@@ -128,7 +109,7 @@ const AUTO_SWITCH: SwitchWords = {
   tip: 'Approve edits and commands without asking',
 };
 
-/** Plan mode, beside Auto-approve, the terminal's `/plan`: the model plans and asks before it edits. */
+/** Plan mode, beside Auto, the terminal's `/plan`: the model plans and asks before it edits. */
 const PLAN_SWITCH: SwitchWords = {
   name: 'Plan first',
   short: 'Plan',
@@ -140,18 +121,17 @@ const PLAN_SWITCH: SwitchWords = {
  * state, so a press asks the engine and the switch moves when its answer comes back. While an approval waits it is
  * off and says why: switching auto or plan mode then would answer that card by the back door.
  *
- * Short (a phone), it shows the short word and keeps the full name for a screen reader: the input is named by a
- * hidden copy of it (aria-labelledby, which a hidden element may serve), and the tooltip is the same either way.
+ * It shows the short word at every width, the owner's choice: the full words were longer than the line needs, and on a
+ * phone they put each switch on a row of its own. The full name stays for a screen reader: the input is named by a
+ * hidden copy of it (aria-labelledby, which a hidden element may serve).
  */
 function StatusSwitch({
   words,
-  short,
   on,
   waiting,
   onToggle,
 }: {
   words: SwitchWords;
-  short: boolean;
   on: boolean;
   waiting: boolean;
   onToggle: () => void;
@@ -160,8 +140,8 @@ function StatusSwitch({
   const toggle = (
     <Switch
       className="auto-switch"
-      label={short ? words.short : words.name}
-      aria-labelledby={short ? nameId : undefined}
+      label={words.short}
+      aria-labelledby={nameId}
       labelPosition="start"
       size="sm"
       value={on}
@@ -172,11 +152,9 @@ function StatusSwitch({
   );
   return (
     <>
-      {short && (
-        <span id={nameId} hidden>
-          {words.name}
-        </span>
-      )}
+      <span id={nameId} hidden>
+        {words.name}
+      </span>
       {waiting ? (
         toggle
       ) : (

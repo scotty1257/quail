@@ -212,8 +212,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     [sessionId, mode],
   );
   const closeDiff = useCallback(() => setDiffOpen(sessionId, false), [sessionId]);
-  // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice, and
-  // its footer is narrow (StatusBar's short switches).
+  // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
   const { isMobile } = useAppShellMobile();
 
   // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
@@ -402,8 +401,6 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     }
                     onToggleAuto={() => void takeStep({ kind: 'auto', on: !state.status.auto })}
                     onTogglePlan={() => void takeStep({ kind: 'plan', on: !state.status.planMode })}
-                    // A phone's footer holds the switches' short words, so the line takes two rows, not three.
-                    short={isMobile}
                   />
                 }
               />

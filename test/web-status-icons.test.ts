@@ -20,7 +20,7 @@ const status = (o: Partial<StatusLine> = {}): StatusLine => ({
 });
 
 /** The status line for a conversation: the model menu's button, the Thinking menu and both switches. */
-const bar = (o: Partial<StatusLine> = {}, short = false) =>
+const bar = (o: Partial<StatusLine> = {}) =>
   renderToStaticMarkup(
     createElement(StatusBar, {
       status: status(o),
@@ -28,7 +28,6 @@ const bar = (o: Partial<StatusLine> = {}, short = false) =>
       onPickThink: () => {},
       onToggleAuto: () => {},
       onTogglePlan: () => {},
-      short,
     }),
   );
 
@@ -130,7 +129,7 @@ describe('the status line', () => {
 
   it('puts them first, mode, model then thinking, and keeps the switches after them as they were', () => {
     const out = bar({ mode: 'code' });
-    const order = ['Mode: code', 'Model: Ornith 1.5 35B-A3B', 'Thinking: Low', '>Auto-approve<', '>Plan first<'];
+    const order = ['Mode: code', 'Model: Ornith 1.5 35B-A3B', 'Thinking: Low', '>Auto<', '>Plan<'];
     const places = order.map((needle) => out.indexOf(needle));
     expect(places.every((at) => at >= 0)).toBe(true);
     expect(places).toEqual([...places].sort((a, b) => a - b));
@@ -139,7 +138,7 @@ describe('the status line', () => {
   });
 });
 
-describe("the status line's switches on a phone", () => {
+describe("the status line's switches", () => {
   /** Each switch input in the line, with the label drawn beside it and the name a screen reader hears. */
   const switches = (out: string) =>
     [...out.matchAll(/<input id="([^"]+)" type="checkbox" role="switch"([^>]*)>/g)].map(([, id, attrs]) => {
@@ -149,21 +148,21 @@ describe("the status line's switches on a phone", () => {
       return { drawn, named };
     });
 
-  it('show a word each, so the line takes two rows of the footer, not three', () => {
+  it('show a word each, so on a phone the line takes two rows of the footer, not three', () => {
     // At 390px "Auto-approve" and "Plan first" each took a row of their own under the icons: the composer was 195px
     // and a docked card left 240px of transcript.
-    expect(switches(bar({ mode: 'code' }, true)).map((s) => s.drawn)).toEqual(['Auto', 'Plan']);
+    expect(switches(bar({ mode: 'code' })).map((s) => s.drawn)).toEqual(['Auto', 'Plan']);
   });
 
   it('keep their full names for a screen reader, each beginning with the word drawn', () => {
-    for (const { drawn, named } of switches(bar({ mode: 'code' }, true))) {
+    for (const { drawn, named } of switches(bar({ mode: 'code' }))) {
       expect(named?.startsWith(drawn ?? '-')).toBe(true);
     }
-    expect(switches(bar({ mode: 'code' }, true)).map((s) => s.named)).toEqual(['Auto-approve', 'Plan first']);
+    expect(switches(bar({ mode: 'code' })).map((s) => s.named)).toEqual(['Auto-approve', 'Plan first']);
   });
 
   it('keep their tooltips, and say why they are off while an approval waits', () => {
-    const tipped = tips(bar({ mode: 'code' }, true));
+    const tipped = tips(bar({ mode: 'code' }));
     expect(tipped).toContain('Approve edits and commands without asking');
     expect(tipped).toContain('Plan the change before editing anything');
     const waiting = renderToStaticMarkup(
@@ -173,15 +172,14 @@ describe("the status line's switches on a phone", () => {
         onToggleAuto: () => {},
         onTogglePlan: () => {},
         approvalWaiting: true,
-        short: true,
       }),
     );
     expect(switches(waiting).map((s) => s.named)).toEqual(['Auto-approve', 'Plan first']);
   });
 
-  it('stay whole on a wider window, named by the words drawn', () => {
+  it('say Auto and Plan on a wide window too, not their full names', () => {
     const wide = switches(bar({ mode: 'code' }));
-    expect(wide.map((s) => s.drawn)).toEqual(['Auto-approve', 'Plan first']);
-    expect(bar({ mode: 'code' })).not.toContain('aria-labelledby');
+    expect(wide.map((s) => s.drawn)).toEqual(['Auto', 'Plan']);
+    expect(wide.map((s) => s.named)).toEqual(['Auto-approve', 'Plan first']);
   });
 });

@@ -5909,7 +5909,7 @@ button.row-title:disabled {
 }
 
 /*
- * Auto mode in the status line: "Auto-approve", then Covey's pixel switch. The label is in the muted type of the
+ * Auto mode in the status line: "Auto", then Covey's pixel switch. The label is in the muted type of the
  * line's other words, so it reads as a setting beside the chips rather than as a heading; the switch shows the state.
  */
 .auto-switch .astryx-switch-label {

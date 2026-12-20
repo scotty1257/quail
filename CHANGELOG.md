@@ -81,6 +81,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - **quail web and the desktop app: models by name.** Models are shown by a readable name (Ornith 1.5 35B-A3B for smoke/Ornith-1.5-35B-A3B, or the name OpenRouter gives a hosted model) on the model button, in a turn's stats and in the Model dialog; the button's tooltip and the stats' details keep the whole id. The Model dialog opens with the model in use first, tagged "In use", then the loaded one, tagged "Loaded", then the rest; each row has the model's whole id under its name, the filter matches either, and a screen reader hears the tags. In Settings, each model setting is a button that opens the Model picker, so a typo can't save a model that doesn't exist; Subagent model has Clear to go back to the conversation's model.
 
 ### Changed
+- The status line's switches in quail web and the desktop app say "Auto" and "Plan" at every window size, not "Auto-approve" and "Plan first" on a wide screen. A screen reader still hears the full names.
 - The sidebar's text in quail web and the Quail app is 2px smaller (12px): its pages, Recent's conversations and the account, and Recent's panel beside the rail.
 - The Quail app's sidebar is more see-through: its frosted glass shows the sidebar colour at 65% (was 78%), so more of the desktop shows through.
 - The greeting on quail web's and the Quail app's start page is set in Fredoka, a rounded, playful face, with a soft purple shimmer sweeping across it every few seconds. With Reduce Motion on, it holds still.
