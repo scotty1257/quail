@@ -72,13 +72,19 @@ describe("home's suggestion chips", () => {
   const words = (button: string) => button.replace(/<[^>]*>/g, '').replace(/&#x27;/g, "'");
 
   it("are one labelled row of buttons, today's briefing first, then the mode's prompts", () => {
-    for (const mode of [undefined, 'code', 'work']) {
+    for (const mode of [undefined, 'chat', 'work', 'ask']) {
       const out = chips({ mode });
       expect(out).toMatch(/^<ul aria-label="Suggestions" class="suggestion-chips">/);
       expect(out.match(/<li>/g)).toHaveLength(buttons(out).length);
       expect(buttons(out).map(words)).toEqual(["Today's briefing", ...suggestionsFor(mode)]);
     }
     expect(badNesting(chips())).toEqual([]);
+  });
+
+  it("leaves today's briefing out in Code, which is for a project, and shows only Code's prompts", () => {
+    const out = chips({ mode: 'code' });
+    expect(buttons(out).map(words)).toEqual(suggestionsFor('code'));
+    expect(out.match(/<li>/g)).toHaveLength(buttons(out).length);
   });
 
   it("draws each chip as a secondary button in Astryx's own rounded shape, led by one muted icon", () => {

@@ -117,8 +117,8 @@ describe("the suggested prompts' icons", () => {
     for (const mode of [undefined, 'code', 'work']) {
       const out = html(createElement(SuggestionChips, { mode, onPick: () => {}, onBriefing: () => {} }));
       const rows = out.match(/<li\b.*?<\/li>/g) ?? [];
-      // Today's briefing, then the mode's prompts.
-      expect(rows).toHaveLength(suggestionsFor(mode).length + 1);
+      // Today's briefing (left out in Code), then the mode's prompts.
+      expect(rows).toHaveLength(suggestionsFor(mode).length + (mode === 'code' ? 0 : 1));
       for (const row of rows) {
         expect(row.match(/<svg\b/g), row).toHaveLength(1);
         expect(row).toMatch(/<svg[^>]*class="[^"]*\bsuggestion-icon\b[^"]*"[^>]*aria-hidden="true"/);

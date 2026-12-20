@@ -91,7 +91,7 @@ export function EmptyConversation({ mode }: { mode?: string }): ReactNode {
 }
 
 /**
- * Home's suggestions: one row of chips that wraps, today's briefing first, then the mode's prompts. A chip is a
+ * Home's suggestions: one row of chips that wraps, today's briefing first (except in Code), then the mode's prompts. A chip is a
  * secondary button (Covey's chip), led by a small muted icon that is decoration, so each is named by its words. The briefing opens a chat of its own (`onBriefing`); a prompt hands its text to `onPick` and
  * nothing is sent.
  */
@@ -107,8 +107,10 @@ export function SuggestionChips({
   /** The mode home's picker is on. */
   mode?: string;
 }): ReactNode {
+  // The briefing is a chat about the owner's day, so Code, which is for a project, leaves it out.
+  const briefing = mode === 'code' ? [] : [{ text: "Today's briefing", Glyph: Journal, press: onBriefing }];
   const chips = [
-    { text: "Today's briefing", Glyph: Journal, press: onBriefing },
+    ...briefing,
     ...suggestionsFor(mode).map((text) => ({ text, Glyph: suggestionIcon(text), press: () => onPick(text) })),
   ];
   return (
