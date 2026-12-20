@@ -1,12 +1,21 @@
 import { realpathSync } from 'node:fs';
-import { type Config, routeModel } from '../config';
-import type { TomlScalar } from '../config/edit';
+import { type Config, loadConfig, routeModel } from '../config';
+import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
+import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
+import { NAME as SKILL_NAME, scanSkills } from '../custom/skills';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
+import { buildCatalog } from '../extensions/catalog';
+import { effectiveMcpServers } from '../extensions/mcpservers';
+import { discoverPlugins } from '../extensions/plugins';
+import { readUserSkill, saveUserSkill, trashUserSkill } from '../extensions/skillfile';
+import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../extensions/state';
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
+import type { McpHost } from '../mcp/host';
+import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
 import { entitiesWithCounts, recordsAbout } from '../memory/classify';
 import { runMemoryCommand } from '../memory/commands';
@@ -26,6 +35,7 @@ import {
 import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
+import { tildify } from '../util/format';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
@@ -60,6 +70,14 @@ export const DATA_METHODS = [
   'projects.list',
   'projects.clone',
   'projects.remove',
+  'extensions.list',
+  'extensions.get',
+  'extensions.skill.save',
+  'extensions.skill.delete',
+  'extensions.mcp.save',
+  'extensions.mcp.remove',
+  'extensions.enable',
+  'extensions.restart',
 ] as const;
 
 export type DataMethod = (typeof DATA_METHODS)[number];
@@ -94,6 +112,8 @@ export interface DataContext {
   operator?: boolean;
   /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
   catalogFetch?: typeof fetch;
+  /** The engine's MCP servers, when it runs them (the desktop app); quail web runs none. */
+  mcp?: McpHost;
 }
 
 export type DataResult =
@@ -121,6 +141,8 @@ export async function serveData(ctx: DataContext, frame: DataRequest): Promise<D
 }
 
 async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResult> {
+  const refusal = operatorRefusal(ctx, frame);
+  if (refusal) return refusal;
   switch (frame.method) {
     case 'sessions.list':
       return sessionsList(frame.params);
@@ -185,7 +207,64 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
       return ok<'files.complete'>({ paths: completePaths(mentionPaths(cwd), frame.params.prefix) });
     }
+    case 'extensions.list':
+      return extensionsList(ctx, frame.params.sessionId);
+    case 'extensions.get':
+      return frame.params.kind === 'skill'
+        ? extensionsGetSkill(ctx, frame.params)
+        : extensionsGetServer(frame.params.name);
+    case 'extensions.skill.save': {
+      const { create, ...draft } = frame.params;
+      return sentenceOnThrow(() => {
+        const { file } = saveUserSkill(draft, create ? 'create' : 'update');
+        return ok<'extensions.skill.save'>({ saved: true, file: tildify(file) });
+      });
+    }
+    case 'extensions.skill.delete':
+      return sentenceOnThrow(() => {
+        trashUserSkill(frame.params.name);
+        return ok<'extensions.skill.delete'>({ deleted: true });
+      });
+    case 'extensions.mcp.save':
+      return extensionsMcpSave(frame.params);
+    case 'extensions.mcp.remove':
+      return extensionsMcpRemove(frame.params.name);
+    case 'extensions.enable':
+      return extensionsEnable(frame.params.kind, frame.params.id, frame.params.enabled);
+    case 'extensions.restart':
+      if (!ctx.mcp) return failure('unavailable', 'MCP servers run in the desktop app.');
+      return ok<'extensions.restart'>({ servers: await ctx.mcp.reload() });
   }
+}
+
+/**
+ * The Extensions page's methods only the desktop app (the operator) may call: every one that changes a file or the
+ * running servers. A browser on quail web reads the page and changes nothing, so a stolen session cookie can't add an
+ * MCP server (a command the machine runs) or switch a plugin on.
+ */
+const OPERATOR_METHODS: ReadonlySet<DataMethod> = new Set([
+  'extensions.skill.save',
+  'extensions.skill.delete',
+  'extensions.mcp.save',
+  'extensions.mcp.remove',
+  'extensions.enable',
+  'extensions.restart',
+]);
+
+/**
+ * The refusal for a client that isn't the operator calling an operator method, or reading a server's definition (its
+ * env and headers can hold literal secrets); undefined when the call may go on. Anything but an explicit
+ * `operator: true` is a browser.
+ */
+function operatorRefusal(ctx: DataContext, frame: DataRequest): DataResult | undefined {
+  if (ctx.operator === true) return undefined;
+  if (OPERATOR_METHODS.has(frame.method)) {
+    return failure('untrusted', 'Extensions can only be changed in the desktop app.');
+  }
+  if (frame.method === 'extensions.get' && frame.params.kind !== 'skill') {
+    return failure('untrusted', "An MCP server's settings can only be seen in the desktop app.");
+  }
+  return undefined;
 }
 
 /**
@@ -374,6 +453,153 @@ function configSet(config: Config, key: string, value: TomlScalar, operator: boo
     return failure('invalid', e instanceof Error ? e.message : String(e));
   }
   return ok<'config.set'>({ saved: true, applies: field.applies });
+}
+
+/** What a browser sees instead of a server's own error: its stderr or a url in the message can hold a secret. */
+const REDACTED_SERVER_ERROR = 'It failed to start; details are in the desktop app.';
+
+/**
+ * The Extensions page for this client: every skill, server and plugin, read fresh from disk, with the servers'
+ * running state when this engine runs them. The project's skills are listed only for a conversation this client
+ * follows. A browser gets each server's error replaced by a generic sentence.
+ */
+function extensionsList(ctx: DataContext, sessionId: string | undefined): DataResult {
+  const cwd = sessionId === undefined ? undefined : ctx.cwdOf(sessionId);
+  const catalog = buildCatalog(cwd, ctx.mcp?.status());
+  const operator = ctx.operator === true;
+  const servers = operator
+    ? catalog.servers
+    : catalog.servers.map((s) => (s.error === undefined ? s : { ...s, error: REDACTED_SERVER_ERROR }));
+  return ok<'extensions.list'>({ ...catalog, servers, canEdit: operator, mcpAvailable: ctx.mcp !== undefined });
+}
+
+/**
+ * One skill's text, found by origin and name among the skills a scan sees (loaded, turned off or shadowed); never by
+ * a path from the client. A user skill is read straight from its file, so one with a problem can still be opened and
+ * fixed. Only the operator's user skills are editable.
+ */
+function extensionsGetSkill(
+  ctx: DataContext,
+  params: { origin: string; name: string; sessionId?: string },
+): DataResult {
+  const { origin, name } = params;
+  if (!SKILL_NAME.test(name)) return failure('invalid', `"${name}" isn't a skill name.`);
+  const editable = origin === 'user' && ctx.operator === true;
+  if (origin === 'user') {
+    return sentenceOnThrow(() => {
+      const skill = readUserSkill(name);
+      return ok<'extensions.get'>({ kind: 'skill', ...skill, file: tildify(skill.file), editable });
+    });
+  }
+  const cwd = params.sessionId === undefined ? undefined : ctx.cwdOf(params.sessionId);
+  const scan = scanSkills(cwd);
+  const found = [...scan.skills, ...scan.disabled, ...scan.shadowed.map((s) => s.skill)].find(
+    (s) => s.origin === origin && s.name === name,
+  );
+  if (!found) return failure('notFound', `There is no skill ${origin}/${name}. Reload the Extensions page.`);
+  const { description, body, file } = found;
+  return ok<'extensions.get'>({ kind: 'skill', name, description, body, file: tildify(file), editable });
+}
+
+/** A config.toml server's whole definition, from the file as it is now, for its edit form (operator only). */
+function extensionsGetServer(name: string): DataResult {
+  const servers = loadConfig().mcp?.servers ?? {};
+  if (!Object.hasOwn(servers, name)) return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
+  return ok<'extensions.get'>({ kind: 'server', name, server: servers[name] });
+}
+
+/** The params of extensions.mcp.save: the server's name, whether it is new, and its definition. */
+type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['params'];
+
+/**
+ * Adds or replaces a config.toml server, checked against config.toml as it is now (never the engine's copy, which
+ * goes stale after a save). A new server may not take a name a plugin server already runs under: config.toml's
+ * would win and the plugin's would silently stop. Nothing starts until Restart servers.
+ */
+function extensionsMcpSave(params: McpSaveParams): DataResult {
+  const { name, create, ...fields } = params;
+  const cfg = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as McpServerConfig;
+  const config = loadConfig();
+  const exists = Object.hasOwn(config.mcp?.servers ?? {}, name);
+  if (create && exists) return failure('invalid', `There is already an MCP server named ${name}; pick another name.`);
+  if (!create && !exists) return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
+  if (create) {
+    const plugin = effectiveMcpServers(config).find((s) => s.name === name && s.origin !== 'config');
+    if (plugin) {
+      return failure(
+        'invalid',
+        `The ${plugin.origin.slice('plugin:'.length)} plugin has a server named ${name}; pick another name.`,
+      );
+    }
+  }
+  const problem = mcpServerProblem(name, cfg);
+  if (problem) return failure('invalid', problem);
+  return sentenceOnThrow(() => {
+    saveMcpServer(configPath(), name, cfg);
+    return ok<'extensions.mcp.save'>({ saved: true, applies: 'restart' });
+  });
+}
+
+/** Removes a config.toml server. A running one keeps running until Restart servers. */
+function extensionsMcpRemove(name: string): DataResult {
+  if (!Object.hasOwn(loadConfig().mcp?.servers ?? {}, name)) {
+    return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
+  }
+  return sentenceOnThrow(() => {
+    removeMcpServerFromFile(configPath(), name);
+    return ok<'extensions.mcp.remove'>({ removed: true });
+  });
+}
+
+/** A skill's origin as its on/off id spells it: one of the skill folders, or an installed plugin's. */
+const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
+
+/**
+ * Turns a skill, MCP server or plugin on or off for new conversations. A config.toml server's switch is its
+ * `enabled` key there; a plugin server's and a skill's are in extensions.json. Ids are checked against their forms
+ * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved.
+ */
+function extensionsEnable(kind: 'skill' | 'server' | 'plugin', id: string, enabled: boolean): DataResult {
+  /** Runs `write`, then replies with the new state. */
+  const save = (write: () => void) =>
+    sentenceOnThrow(() => {
+      write();
+      return ok<'extensions.enable'>({ enabled });
+    });
+  if (kind === 'skill') {
+    const at = id.lastIndexOf('/');
+    const origin = id.slice(0, at);
+    const name = id.slice(at + 1);
+    if (at < 0 || !SKILL_ORIGIN.test(origin) || !SKILL_NAME.test(name)) {
+      return failure('invalid', `"${id}" isn't a skill id; it is <origin>/<name>.`);
+    }
+    return save(() => setItemEnabled(skillItemId(origin, name), enabled));
+  }
+  if (kind === 'plugin') {
+    if (!discoverPlugins().plugins.some((p) => p.id === id)) {
+      return failure('notFound', `No installed Claude Code plugin is called ${id}.`);
+    }
+    return save(() => setPluginEnabled(id, enabled));
+  }
+  const server = effectiveMcpServers(loadConfig()).find((s) => s.name === id);
+  if (!server) return failure('notFound', `There is no MCP server named ${id}.`);
+  if (server.origin !== 'config') return save(() => setItemEnabled(mcpItemId(id), enabled));
+  if (!MCP_SERVER_NAME.test(id)) {
+    return failure('invalid', `The server ${id} has a name quail can't write; edit config.toml by hand.`);
+  }
+  return save(() => saveConfigValue(configPath(), `mcp.servers.${id}`, 'enabled', enabled));
+}
+
+/**
+ * Runs a call into the extension modules and replies with what it returns. They throw sentences written for the page
+ * (a clash, a link refused, a broken extensions.json), so a throw is that sentence as an `invalid` reply.
+ */
+function sentenceOnThrow(write: () => DataResult): DataResult {
+  try {
+    return write();
+  } catch (e) {
+    return failure('invalid', e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**

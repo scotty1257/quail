@@ -283,6 +283,28 @@ describe('the engine process', () => {
     expect(saved(code)).toContain('edit it');
   });
 
+  it('starts the MCP servers from its config, offers them to the pages, and stops them before closing the database', async () => {
+    const steps: string[] = [];
+    const config = testConfig();
+    let startedWith: Config | undefined;
+    const p = fakeParent();
+    engine = startEngine({
+      config,
+      parent: p.parent,
+      roots: [root],
+      closeDb: () => steps.push('closeDb'),
+      startMcp: (c) => {
+        startedWith = c;
+        return { ready: Promise.resolve(), status: () => [], reload: async () => [], stop: () => steps.push('stop') };
+      },
+    });
+    expect(startedWith).toBe(config);
+    const window = connect(p.send);
+    expect(await window.result('extensions.list', {})).toMatchObject({ mcpAvailable: true, canEdit: true });
+    await engine.shutdown();
+    expect(steps).toEqual(['stop', 'closeDb']);
+  });
+
   it('a second shutdown waits for the first, and closed is posted once', async () => {
     let closes = 0;
     const { posted, engine } = start({ closeDb: () => closes++ });

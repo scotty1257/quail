@@ -74,6 +74,31 @@ enum Methods {
         "projects.list": [],
         "projects.clone": [req("url", .nonEmptyString), opt("name", .nonEmptyString)],
         "projects.remove": [req("name", .nonEmptyString)],
+        // 1.12, hub only: the Extensions page. All but list and a skill's get are for the operator (the desktop app);
+        // the engine checks names and origins against what is on disk. extensions.get of a skill sends origin (and
+        // optionally sessionId); of a server, only name: the zod schema refuses the other mix, which this list can't say.
+        "extensions.list": [opt("sessionId", .nonEmptyString)],
+        "extensions.get": [
+            req("kind", .oneOf(["skill", "server"])), req("name", .text(min: 1, max: 64)),
+            opt("origin", .text(min: 1, max: 300)), opt("sessionId", .nonEmptyString),
+        ],
+        "extensions.skill.save": [
+            req("name", .text(min: 1, max: 64)), req("description", .text(min: 0, max: 1000)),
+            req("body", .text(min: 0, max: 262_144)), req("create", .bool),
+        ],
+        "extensions.skill.delete": [req("name", .text(min: 1, max: 64))],
+        "extensions.mcp.save": [
+            req("name", .text(min: 1, max: 64)), req("create", .bool), opt("command", .text(min: 0, max: 4096)),
+            opt("args", .arrayOf(.text(min: 0, max: 4096), min: 0, max: 100)), opt("env", .record),
+            opt("inheritEnv", .bool), opt("url", .text(min: 0, max: 4096)), opt("headers", .record),
+            opt("cwd", .text(min: 0, max: 4096)), opt("enabled", .bool), opt("trust", .bool),
+            opt("startup_timeout", .number),
+        ],
+        "extensions.mcp.remove": [req("name", .text(min: 1, max: 64))],
+        "extensions.enable": [
+            req("kind", .oneOf(["skill", "server", "plugin"])), req("id", .text(min: 1, max: 400)), req("enabled", .bool),
+        ],
+        "extensions.restart": [],
         // 1.4, hub only: the 3D viewer. The engine checks every piece name against the open part before the scene
         // changes, so these bound only the sizes. viewer.mesh is answered with a reply and then one binary message.
         "viewer.mesh": [sessionId],

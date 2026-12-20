@@ -1,6 +1,7 @@
 import type { Config } from '../src/config';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { SessionHub } from '../src/engine/hub';
+import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { closeDb as closeStore } from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
 import { ENGINE_SHUTDOWN_GUARD_MS, type EngineToMain, isAttentionKind, type MainToEngine } from './messages';
@@ -25,6 +26,8 @@ export interface EngineOptions {
   roots: string[];
   /** Closes the memory database at shutdown. Default closeDb from src/store/db; the tests pass a fake. */
   closeDb?: () => void;
+  /** Starts the MCP servers. Default createMcpHost, which starts those config.toml and enabled plugins define. */
+  startMcp?: (config: Config) => McpHost;
 }
 
 export interface Engine {
@@ -40,7 +43,10 @@ export interface Engine {
  * approval. A port that arrives once shutdown has begun is closed: a conversation it opened would never be saved.
  */
 export function startEngine(o: EngineOptions): Engine {
-  const hub = new SessionHub({ config: o.config, roots: o.roots });
+  // Started with the engine, so they are coming up while the first window loads; the hub waits for them before it
+  // builds a session.
+  const mcp = (o.startMcp ?? createMcpHost)(o.config);
+  const hub = new SessionHub({ config: o.config, roots: o.roots, mcp });
   const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
     const controller = frame.controller;
     if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });
@@ -48,7 +54,7 @@ export function startEngine(o: EngineOptions): Engine {
 
   let stopping: Promise<void> | undefined;
   const shutdown = () => {
-    stopping ??= closeEverything(hub, o.closeDb ?? closeStore, () => {
+    stopping ??= closeEverything(hub, mcp, o.closeDb ?? closeStore, () => {
       stopObserving();
       o.parent.post({ type: 'closed' });
     });
@@ -121,15 +127,21 @@ export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs 
 }
 
 /**
- * Saves and closes every conversation, then the database, then calls `done`. Each step runs even when an earlier one
- * failed, so a broken conversation can't keep the database open or the app from quitting. The attention frames
- * closing sends (an interrupted turn ending) still reach the main process, so its counts come back to zero.
+ * Saves and closes every conversation, stops the MCP servers, closes the database, then calls `done`. Each step runs
+ * even when an earlier one failed, so a broken conversation can't keep the database open or the app from quitting.
+ * The attention frames closing sends (an interrupted turn ending) still reach the main process, so its counts come
+ * back to zero.
  */
-async function closeEverything(hub: SessionHub, closeDb: () => void, done: () => void): Promise<void> {
+async function closeEverything(hub: SessionHub, mcp: McpHost, closeDb: () => void, done: () => void): Promise<void> {
   try {
     await hub.closeAll();
   } catch (e) {
     process.stderr.write(`The engine could not save every conversation: ${messageOf(e)}\n`);
+  }
+  try {
+    mcp.stop();
+  } catch (e) {
+    process.stderr.write(`The engine could not stop the MCP servers: ${messageOf(e)}\n`);
   }
   try {
     closeDb();

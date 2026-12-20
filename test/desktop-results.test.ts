@@ -8,12 +8,21 @@ import { decodeFrame } from '../src/engine/protocol/frames';
 import type { Method } from '../src/engine/protocol/intents';
 import type {
   Episode,
+  ExtensionPluginRow,
+  ExtensionServerRow,
+  ExtensionSkillRow,
+  ExtensionsList,
+  McpServerDefinition,
+  McpServerStatus,
   MemoryEvent,
   MemoryRecord,
   MethodResult,
   MethodResults,
   SessionRow,
 } from '../src/engine/protocol/results';
+import type { Catalog, CatalogPlugin, CatalogServer, CatalogSkill } from '../src/extensions/catalog';
+import type { McpStatus } from '../src/mcp';
+import type { McpServerConfig } from '../src/mcp/transport';
 import { storeEpisode } from '../src/memory/episodes';
 import * as store from '../src/store/db';
 import { addRecord, editRecord } from '../src/store/memory';
@@ -32,6 +41,15 @@ describe('method results', () => {
 
   it('declares results a reply frame can carry', () => {
     expectTypeOf<MethodResult<Method>>().toExtend<Record<string, unknown>>();
+  });
+
+  it('restates the Extensions rows the engine builds, so a catalog field the page reads cannot drift', () => {
+    expectTypeOf<Catalog>().toExtend<Omit<ExtensionsList, 'canEdit' | 'mcpAvailable'>>();
+    expectTypeOf<CatalogSkill>().toExtend<ExtensionSkillRow>();
+    expectTypeOf<CatalogServer>().toExtend<ExtensionServerRow>();
+    expectTypeOf<CatalogPlugin>().toExtend<ExtensionPluginRow>();
+    expectTypeOf<McpStatus>().toExtend<McpServerStatus>();
+    expectTypeOf<McpServerConfig>().toEqualTypeOf<McpServerDefinition>();
   });
 
   it("types the web client's request by its method", () => {

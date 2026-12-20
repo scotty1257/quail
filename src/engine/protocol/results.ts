@@ -171,6 +171,98 @@ export type ModelStatsRow = { model: string; backend: string; requests: number; 
 /** A project folder, as projects.list sends it. */
 export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };
 
+/** One skill on the Extensions page (src/extensions/catalog.ts CatalogSkill). */
+export type ExtensionSkillRow = {
+  name: string;
+  description: string;
+  /** `user`, `claude`, `agents`, `plugin:<id>` or `project`: with the name, the skill's id for extensions.enable. */
+  origin: string;
+  source: 'user' | 'project' | 'plugin';
+  file: string;
+  enabled: boolean;
+  active: boolean;
+  editable: boolean;
+  note?: string;
+};
+
+/** How one MCP server is running (src/mcp/index.ts McpStatus). */
+export type McpServerStatus = {
+  name: string;
+  state: 'running' | 'failed' | 'stopped';
+  error?: string;
+  tools: number;
+  resources: number;
+  prompts: number;
+  warnings: string[];
+  server?: string;
+};
+
+/**
+ * One MCP server on the Extensions page (src/extensions/catalog.ts CatalogServer): never an env or header value,
+ * only their names. A browser's `error` is a generic sentence, since a server's stderr can hold a secret.
+ */
+export type ExtensionServerRow = {
+  name: string;
+  origin: string;
+  transport: 'stdio' | 'http';
+  summary: string;
+  enabled: boolean;
+  active: boolean;
+  trust: boolean;
+  envKeys: string[];
+  headerKeys: string[];
+  editable: boolean;
+  state?: McpServerStatus['state'];
+  error?: string;
+  tools?: number;
+  note?: string;
+};
+
+/** One Claude Code plugin on the Extensions page (src/extensions/catalog.ts CatalogPlugin). */
+export type ExtensionPluginRow = {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author?: string;
+  enabled: boolean;
+  counts: { skills: number; commands: number; agents: number; servers: number };
+  problems: string[];
+};
+
+/**
+ * The Extensions page. `canEdit` is whether this client may change anything (only the desktop app may);
+ * `mcpAvailable` whether this engine runs MCP servers, so Restart servers means something (not on quail web).
+ */
+export type ExtensionsList = {
+  skills: ExtensionSkillRow[];
+  servers: ExtensionServerRow[];
+  plugins: ExtensionPluginRow[];
+  skippedPlugins: { id: string; reason: string }[];
+  broken?: string;
+  canEdit: boolean;
+  mcpAvailable: boolean;
+};
+
+/** A config.toml MCP server's whole definition (src/mcp/transport.ts McpServerConfig), for its edit form. */
+export type McpServerDefinition = {
+  command?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  args?: string[];
+  env?: Record<string, string>;
+  inheritEnv?: boolean;
+  cwd?: string;
+  enabled?: boolean;
+  trust?: boolean;
+  startup_timeout?: number;
+};
+
+/** extensions.get: one skill's text, or (operator only) one config server's definition. */
+export type ExtensionDetail =
+  | { kind: 'skill'; name: string; description: string; body: string; file: string; editable: boolean }
+  | { kind: 'server'; name: string; server: McpServerDefinition };
+
 /** Methods whose reply says nothing beyond ok. */
 type Empty = Record<string, never>;
 
@@ -225,6 +317,15 @@ export type MethodResults = {
   'projects.list': { projects: ProjectRow[] };
   'projects.clone': { project: { name: string; path: string } };
   'projects.remove': { removed: true };
+  'extensions.list': ExtensionsList;
+  'extensions.get': ExtensionDetail;
+  'extensions.skill.save': { saved: true; file: string };
+  'extensions.skill.delete': { deleted: true };
+  /** Saved to config.toml; it reaches the servers on extensions.restart, and new conversations after that. */
+  'extensions.mcp.save': { saved: true; applies: 'restart' };
+  'extensions.mcp.remove': { removed: true };
+  'extensions.enable': { enabled: boolean };
+  'extensions.restart': { servers: McpServerStatus[] };
   /** The mesh's id and size; its bytes follow as one binary message. */
   'viewer.mesh': { meshId: string; bytes: number };
   /** The picture's fingerprint, size and kind (sniffed from its bytes); its bytes follow as one binary message. */

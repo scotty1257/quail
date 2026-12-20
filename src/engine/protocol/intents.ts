@@ -178,6 +178,79 @@ function dataMethodSchemas() {
     'projects.list': z.strictObject({}),
     'projects.clone': z.strictObject({ url: z.string().min(1).max(2000), name: z.string().min(1).max(64).optional() }),
     'projects.remove': z.strictObject({ name: z.string().min(1).max(64) }),
+    ...extensionMethodSchemas(),
+  };
+}
+
+/**
+ * The Extensions page's methods (1.12, hub only). extensions.list and extensions.get (a skill) are for any client;
+ * the rest, and extensions.get of a server (its env and headers can hold literal secrets), only for the operator
+ * (the desktop app): src/engine/data.ts refuses them for anyone else. These bound sizes; the engine checks names,
+ * origins and definitions against what is on disk, and never takes a path from a client.
+ */
+function extensionMethodSchemas() {
+  /** Names in an env or headers table that a parsed object can't hold safely (zod drops `__proto__` without a word). */
+  const reserved = ['__proto__', 'constructor', 'prototype'];
+  /**
+   * An env or headers table: at most 64 text values. The raw object is checked before zod copies it, so a reserved
+   * name is refused rather than silently dropped.
+   */
+  const textTable = z
+    .unknown()
+    .refine(
+      (v) => typeof v !== 'object' || v === null || !reserved.some((k) => Object.hasOwn(v, k)),
+      'must not use __proto__, constructor or prototype as a name',
+    )
+    .pipe(
+      z
+        .record(z.string().min(1).max(256), z.string().max(8192))
+        .refine((t) => Object.keys(t).length <= 64, 'may hold at most 64 entries'),
+    );
+  const skillName = z.string().min(1).max(64);
+  const serverName = z.string().min(1).max(64);
+  return {
+    /** The page model; with a followed conversation's id, its project's skills too. */
+    'extensions.list': z.strictObject({ sessionId: sessionId.optional() }),
+    /** One skill's text (by origin and name), or one config.toml server's whole definition (operator). */
+    'extensions.get': z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('skill'),
+        origin: z.string().min(1).max(300),
+        name: skillName,
+        sessionId: sessionId.optional(),
+      }),
+      z.strictObject({ kind: z.literal('server'), name: serverName }),
+    ]),
+    'extensions.skill.save': z.strictObject({
+      name: skillName,
+      description: z.string().max(1000),
+      body: z.string().max(262_144),
+      create: z.boolean(),
+    }),
+    'extensions.skill.delete': z.strictObject({ name: skillName }),
+    'extensions.mcp.save': z.strictObject({
+      name: serverName,
+      create: z.boolean(),
+      command: z.string().max(4096).optional(),
+      args: z.array(z.string().max(4096)).max(100).optional(),
+      env: textTable.optional(),
+      inheritEnv: z.boolean().optional(),
+      url: z.string().max(4096).optional(),
+      headers: textTable.optional(),
+      cwd: z.string().max(4096).optional(),
+      enabled: z.boolean().optional(),
+      trust: z.boolean().optional(),
+      startup_timeout: z.number().max(86_400).optional(),
+    }),
+    'extensions.mcp.remove': z.strictObject({ name: serverName }),
+    /** A skill's id is `<origin>/<name>`, a server's its name, a plugin's `<name>@<marketplace>`. */
+    'extensions.enable': z.strictObject({
+      kind: z.enum(['skill', 'server', 'plugin']),
+      id: z.string().min(1).max(400),
+      enabled: z.boolean(),
+    }),
+    /** Restart servers: re-read the config and bring the running servers in line. */
+    'extensions.restart': z.strictObject({}),
   };
 }
 

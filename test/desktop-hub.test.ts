@@ -1014,3 +1014,23 @@ describe('the 3D viewer through the hub', () => {
     expect(!select.ok && select.error.code).toBe('untrusted');
   });
 });
+
+describe('MCP servers', () => {
+  it('opens no session until the MCP servers have started, since their tools are part of its prefix', async () => {
+    let up: () => void = () => {};
+    const ready = new Promise<void>((resolve) => {
+      up = resolve;
+    });
+    const mcp = { ready, status: () => [], reload: async () => [], stop: () => {} };
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root], mcp });
+    const a = client();
+    const opening = a.call('session.open', { cwd: projectDir(), mode: 'chat' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(a.frames.filter((f) => f.kind === 'reply')).toEqual([]);
+    // Data methods don't wait: the Extensions page can show the servers starting.
+    expect((await a.call('extensions.list', {})).ok).toBe(true);
+    up();
+    expect((await opening).ok).toBe(true);
+  });
+});

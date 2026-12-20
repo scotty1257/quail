@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r43","method":"extensions.skill.save","params":{"name":"release-notes","description":"Write release notes from the changelog","body":"Read CHANGELOG.md, then write the notes.","create":true}}

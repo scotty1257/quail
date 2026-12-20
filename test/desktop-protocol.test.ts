@@ -72,6 +72,15 @@ describe('valid and invalid frame fixtures', () => {
       'reply-ok.json',
       'request-config-set.json',
       'request-decision-answer.json',
+      'request-extensions-enable.json',
+      'request-extensions-get-server.json',
+      'request-extensions-get-skill.json',
+      'request-extensions-list.json',
+      'request-extensions-mcp-remove.json',
+      'request-extensions-mcp-save.json',
+      'request-extensions-restart.json',
+      'request-extensions-skill-delete.json',
+      'request-extensions-skill-save.json',
       'request-files-complete.json',
       'request-memory-edit.json',
       'request-mockup-html.json',
@@ -181,7 +190,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(58);
+    expect(Object.keys(methodSchemas)).toHaveLength(66);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
@@ -203,8 +212,38 @@ describe('request params are checked against their method', () => {
         'mockup.pick',
         'mockup.point',
         'mockup.keep',
+        'extensions.list',
+        'extensions.get',
+        'extensions.skill.save',
+        'extensions.skill.delete',
+        'extensions.mcp.save',
+        'extensions.mcp.remove',
+        'extensions.enable',
+        'extensions.restart',
       ]),
     );
+  });
+
+  it('bounds what the Extensions page may send, and refuses a reserved name in an env or headers table', () => {
+    const line = (method: string, params: unknown) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method, params });
+    const save = { name: 'gh', create: true, command: 'npx' };
+    expect(decodeFrame(line('extensions.mcp.save', { ...save, env: { TOKEN: '$TOKEN' } })).ok).toBe(true);
+    const many = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`K${i}`, 'v']));
+    expect(decodeFrame(line('extensions.mcp.save', { ...save, env: many })).ok).toBe(false);
+    expect(decodeFrame(line('extensions.mcp.save', { ...save, env: { A: 1 } })).ok).toBe(false);
+    // Written as text so JSON.parse makes an own __proto__ key, as a hostile client's frame would.
+    const proto = `{"kind":"request","requestId":"r1","method":"extensions.mcp.save","params":{"name":"gh","create":true,"command":"npx","headers":{"__proto__":"x"}}}`;
+    expect(decodeFrame(proto).ok).toBe(false);
+    expect(decodeFrame(line('extensions.mcp.save', { ...save, args: Array(101).fill('a') })).ok).toBe(false);
+    // A skill's get names an origin; a server's names only the server.
+    expect(decodeFrame(line('extensions.get', { kind: 'server', name: 'gh', origin: 'user' })).ok).toBe(false);
+    expect(decodeFrame(line('extensions.get', { kind: 'skill', name: 'tdd' })).ok).toBe(false);
+    expect(
+      decodeFrame(
+        line('extensions.skill.save', { name: 'a', description: 'd', body: 'b'.repeat(262_145), create: true }),
+      ).ok,
+    ).toBe(false);
   });
 
   it('caps what a viewer may send: 200 selected pieces, 400 visible, 200 hidden flags, 300 characters of error', () => {
@@ -246,8 +285,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.11 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 11 });
+  it('is 1.12 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 12 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

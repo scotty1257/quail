@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
+import type { McpHost } from '../mcp/host';
 import { realTarget } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
@@ -70,6 +71,11 @@ export interface HubOptions {
   clipIdleMs?: number;
   /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
   offeredModels?: HostOptions['offeredModels'];
+  /**
+   * The MCP servers this engine runs (the desktop app's). Every session waits for their first start, since their
+   * tools are part of the cached prompt prefix. Absent: the engine runs none (quail web).
+   */
+  mcp?: McpHost;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -172,9 +178,11 @@ export class SessionHub {
   private voiceState?: { service: VoiceService } | { off: string };
   /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
   private readonly offeredModels?: HostOptions['offeredModels'];
+  private readonly mcp?: McpHost;
 
   constructor(o: HubOptions) {
     this.config = o.config;
+    this.mcp = o.mcp;
     this.voiceOption = o.voice;
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
@@ -408,12 +416,15 @@ export class SessionHub {
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
       operator: client.operator,
+      mcp: this.mcp,
     };
   }
 
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {
     const refusal = this.folderRefusal(frame.params.cwd);
     if (refusal) return reply(client, frame.requestId, 'untrusted', refusal);
+    // The MCP tools are part of the prefix the session freezes: it must not be built before the servers are up.
+    await this.mcp?.ready;
     // Resuming or continuing a conversation that is running joins it: a second engine on one session would overwrite
     // its save.
     const resume = this.sessionToResume(frame.params);
@@ -590,6 +601,7 @@ export class SessionHub {
   private async reopen(sessionId: string): Promise<Reopened> {
     const saved = store.loadSessionById(sessionId);
     if (!saved || this.folderRefusal(saved.cwd)) return NO_SUCH_CONVERSATION;
+    await this.mcp?.ready;
     // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then. Only the
     // engine's reply to the open is kept, in case it is a refusal.
     let refusal: Refusal | undefined;

@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r45","method":"extensions.mcp.save","params":{"name":"github","create":true,"command":"npx","args":["-y","@modelcontextprotocol/server-github"],"env":{"GITHUB_TOKEN":"$GITHUB_TOKEN"},"startup_timeout":60}}
