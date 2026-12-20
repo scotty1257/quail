@@ -383,10 +383,10 @@
    */
   --quail-secondary-size: 0.6875rem;
   /*
-   * The sidebar's rows (its pages, Recent's conversations, the account) and Recent's panel beside the rail: 2px under
-   * the body text Astryx gives them, 12px where the body is 14px, so the list reads as quieter than the chat.
+   * The sidebar's rows (its pages, Recent's conversations, the account) and Recent's panel beside the rail: 3px under
+   * the body text Astryx gives them, 11px where the body is 14px, so the list reads as quieter than the chat.
    */
-  --quail-sidebar-size: calc(var(--text-body-size) - 0.125rem);
+  --quail-sidebar-size: calc(var(--text-body-size) - 0.1875rem);
   --quail-activity-size: 0.75rem;
   /*
    * Tooltips: dark in dark mode, a step over the borders, and light in light mode, the surface with a hairline and a
