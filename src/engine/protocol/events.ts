@@ -15,13 +15,28 @@ const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
 /** The answers an approval.requested may offer. `pick` (1.13) is offered only by a request that carries a question. */
 const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit', 'pick']);
 /**
+ * One line of a question, as readQuestion bounds it: never empty and at most `max` UTF-16 units, which is what
+ * headText cuts to. zod's `.max()` counts code points, which would let a line of emoji through at twice the cap, so
+ * the length is checked directly (as mapLabel's is).
+ */
+const questionLine = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .refine((line) => line.length <= max);
+
+/**
  * A question from ask_user (src/interaction/question.ts Question), as approval.requested carries it. Strict, with the
  * option count the tool accepts: a client draws one button per option and answers by its number, so a list it could
- * not have been asked refuses the frame.
+ * not have been asked refuses the frame. The text and each option are bounded as readQuestion bounds them, so a frame
+ * cannot fill a client's card with text the engine would never send, and every question readQuestion gives passes.
  */
 const questionSchema = z.strictObject({
-  text: z.string(),
-  options: z.array(z.string()).min(QUESTION_LIMITS.minOptions).max(QUESTION_LIMITS.maxOptions),
+  text: questionLine(QUESTION_LIMITS.questionChars),
+  options: z
+    .array(questionLine(QUESTION_LIMITS.optionChars))
+    .min(QUESTION_LIMITS.minOptions)
+    .max(QUESTION_LIMITS.maxOptions),
 });
 
 const planStepSchema = z.strictObject({

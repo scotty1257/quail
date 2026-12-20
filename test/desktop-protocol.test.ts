@@ -11,6 +11,7 @@ import {
   PROTOCOL,
   VOICE_LIMITS,
 } from '../src/engine/protocol';
+import { QUESTION_LIMITS, readQuestion } from '../src/interaction/question';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
 const FRAMES = join(ROOT, 'frames');
@@ -442,6 +443,55 @@ describe('a question and its pick (1.13)', () => {
     for (const n of [0, 1, 7]) {
       expect(decodeFrame(withQuestion({ text: 'Which?', options: options(n) })).ok, `${n} options`).toBe(false);
     }
+  });
+
+  it('refuses an empty or over-long question text, and an empty or over-long option', () => {
+    const { questionChars, optionChars } = QUESTION_LIMITS;
+    const bad: Array<[string, unknown]> = [
+      ['an empty text', { text: '', options: QUESTION.options }],
+      ['an over-long text', { text: 'q'.repeat(questionChars + 1), options: QUESTION.options }],
+      ['an empty option', { text: QUESTION.text, options: ['SQLite', ''] }],
+      ['an over-long option', { text: QUESTION.text, options: ['SQLite', 'o'.repeat(optionChars + 1)] }],
+      // The caps count UTF-16 units, as headText cuts: an emoji is two, so this is one over, not at the cap.
+      ['a text one unit over with an emoji', { text: `${'q'.repeat(questionChars - 1)}😀`, options: QUESTION.options }],
+      [
+        'an option one unit over with an emoji',
+        { text: QUESTION.text, options: ['SQLite', `${'o'.repeat(optionChars - 1)}😀`] },
+      ],
+    ];
+    for (const [what, question] of bad) expect(decodeFrame(withQuestion(question)).ok, what).toBe(false);
+    const atCaps = { text: 'q'.repeat(questionChars), options: ['o'.repeat(optionChars), 'b'] };
+    expect(decodeFrame(withQuestion(atCaps)).ok).toBe(true);
+  });
+
+  // The engine only ever sends a question readQuestion made, so the bounds must never refuse one of those.
+  it('takes every question readQuestion gives, at the caps and where a cap falls on an emoji', () => {
+    const { questionChars, optionChars } = QUESTION_LIMITS;
+    const sent = [
+      // Longer than the caps: cut to exactly the cap.
+      { question: 'q'.repeat(questionChars + 50), options: ['o'.repeat(optionChars + 50), 'b'] },
+      // Ends in an emoji that fits exactly.
+      { question: `${'q'.repeat(questionChars - 2)}😀`, options: [`${'o'.repeat(optionChars - 2)}😀`, 'b'] },
+      // The cap falls inside an emoji: cut one short, never half a character.
+      {
+        question: `${'q'.repeat(questionChars - 1)}😀 and more`,
+        options: [`${'o'.repeat(optionChars - 1)}😀 and more`, 'b'],
+      },
+      { question: '?', options: ['a', 'b'] },
+    ];
+    const lengths = sent.map((args) => {
+      const read = readQuestion(args);
+      if ('error' in read) throw new Error(read.error);
+      const result = decodeFrame(withQuestion(read.question));
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      return [read.question.text.length, read.question.options[0].length];
+    });
+    expect(lengths).toEqual([
+      [questionChars, optionChars],
+      [questionChars, optionChars],
+      [questionChars - 1, optionChars - 1],
+      [1, 1],
+    ]);
   });
 
   it('refuses a question with an unknown field, a missing one or the wrong type', () => {
