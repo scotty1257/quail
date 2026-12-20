@@ -1046,7 +1046,9 @@ the conversation's folder, beside the transcript. It is Ghostty's terminal core 
 engine, and quail never types in it. ⌘C copies a selection, ⌘V pastes, ⌘K clears. **Attach to message** (⌘⇧A while the
 terminal has focus) puts the selection, or the screen and up to 200 lines of scrollback, into the message box as a
 `text` block for you to trim and send. Closing the pane or the window ends its shell, and ⌘Q asks first while a
-command is running in one. quail web has no terminal.
+command is running in one. The terminal opens on Home too (⌃` or the terminal button after the Model picker), in the
+project you picked or, with none, the folder a new conversation would use; when your first message starts the
+conversation, the pane moves into it with the same shell still running. quail web has no terminal.
 
 **Changes.** In code and work conversations, the button in the top-right corner (or View ▸ Changes, ⌃⇧G, in the app)
 opens a pane beside the transcript with the patch of what the conversation changed in its folder, the same ground
