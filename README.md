@@ -270,7 +270,7 @@ anywhere else the address must be https. Set `web.origin` and `web.port` under `
 
 The page is built on Meta's Astryx design system in quail's own look, Fjord: cool teal-greys, deep in the dark theme, a plum accent and the terminal's pixel quail, with hairlines instead of shadows. Everything has rounded corners, controls included. Each of quail's turns sits on a faint tint, its tool steps on a timeline with an icon for each kind, each new exchange starts with a divider showing its time, and code blocks number their lines (Copy never takes the numbers). The top bar names a conversation as a path: its project folder, a slash and its title. While quail works, the egg in the busy line speckles in and the sidebar's quail pecks; a turn that ran a tool and took longer than 20 seconds ends with the egg hatching. A pending approval waits on top of the message box, joined to it, until you answer it. It asks a plain question over the command or change, set as code, and a row of buttons answers it: Allow once (⌘↩, Ctrl+Enter off a Mac), Always allow (for this session), Edit first and No (Esc), with More for always allowing in this project and telling Quail what to do instead. Point at a button for the terminal's exact words for what it grants; on a phone a line under the row says what Always allow grants. Reduce Motion stills all of it.
 The home page is a start screen: pick Chat, Code, Work or Ask in the composer (Code and Work also offer a project), type your first message and
-press Enter; the + at the left of the box attaches an image. Press an attached image to open it: you can zoom, highlight, write on, black out and crop it before you send it. What you see is what is sent (a black-out is solid black in the image itself); a photo is saved as a JPEG, and a screenshot too large for a PNG shows its slightly wider black-outs before you send it. Home greets you with a different line each visit, and the quail there chirps when you point at it or press it. On Projects, the egg in the nest is the main action: Clone a repository in the browser, Open a folder in the desktop app. On a wide window in the browser the sidebar is a rail of icons: New, Conversations, Projects and Memory, with the account (sign out) and the gear (Settings and Health) at its foot. Conversations opens your latest conversations over the chat, by day, pinned ones first, with a link to all of them. The Quail app's sidebar is the full one: the same pages named beside their icons, with your latest conversations listed under them. On a phone the menu's drawer lists them, and in the drawer and the Quail app's sidebar a click on the first day label folds the list. Each one's ⋯ menu (shown when you point at it) is the Conversations page's own: rename it in place, pin it, continue it, preview it or delete it. In chat and ask, what quail did on the way to an answer (searches, pages read, tool calls, thoughts) folds into one line such as "Searched the web 3 times, read 2 pages"; open it to see every step. Code and work conversations show every step. The Conversations page lists every saved conversation under the day it was last active (or, with Group by, under its project), pinned ones first, with a sentence about each. One search box (press / to reach it) searches titles and messages and shows the line it found; mode chips and a project selector narrow the list. A row's ⋯ menu pins it, renames it in place, continues it, previews it in a panel beside the list (↑ and ↓ move, Esc closes) and, last, deletes it; ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers the filters and the grouping. On a phone, open the
+press Enter; the + at the left of the box attaches an image. Press an attached image to open it: you can zoom, highlight, write on, black out and crop it before you send it. What you see is what is sent (a black-out is solid black in the image itself); a photo is saved as a JPEG, and a screenshot too large for a PNG shows its slightly wider black-outs before you send it. Home greets you with a different line each visit, and the quail there chirps when you point at it or press it. On Projects, the egg in the nest is the main action: Clone a repository in the browser, Open a folder in the desktop app. On a wide window in the browser the sidebar is a rail of icons: New, Conversations, Projects and Memory, with the account (sign out) and the gear (Settings, Extensions and Health) at its foot. Conversations opens your latest conversations over the chat, by day, pinned ones first, with a link to all of them. The Quail app's sidebar is the full one: the same pages named beside their icons, with your latest conversations listed under them. On a phone the menu's drawer lists them, and in the drawer and the Quail app's sidebar a click on the first day label folds the list. Each one's ⋯ menu (shown when you point at it) is the Conversations page's own: rename it in place, pin it, continue it, preview it or delete it. In chat and ask, what quail did on the way to an answer (searches, pages read, tool calls, thoughts) folds into one line such as "Searched the web 3 times, read 2 pages"; open it to see every step. Code and work conversations show every step. The Conversations page lists every saved conversation under the day it was last active (or, with Group by, under its project), pinned ones first, with a sentence about each. One search box (press / to reach it) searches titles and messages and shows the line it found; mode chips and a project selector narrow the list. A row's ⋯ menu pins it, renames it in place, continues it, previews it in a panel beside the list (↑ and ↓ move, Esc closes) and, last, deletes it; ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers the filters and the grouping. On a phone, open the
 menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The interface and the conversation are set in SF Pro, the system face; Literata for titles and JetBrains Mono for code ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`. Settings lists its sections beside the form (a selector above it on a phone), has a search box that finds a setting by name, config key or description, and lets you fold a section from its heading; folds are kept in that browser.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
@@ -386,6 +386,39 @@ Other files in a skill's folder (scripts, references) belong to the skill.
 - **Limits.** A `name` is lowercase letters, digits and dashes; a description is cut to one line of 200 characters;
   a `SKILL.md` over 256 KB is skipped. `quail doctor` lists skipped skills and why. Benchmarks and `quail eval` don't
   load your skills, so their results stay comparable.
+- **Turned-on Claude Code plugins** add their skills after your three folders. The Extensions page lists every skill,
+  turns each on or off, and writes your own (see "Extensions").
+
+### Extensions
+
+Gear ▸ Extensions, in quail web and the Quail app, lists everything quail can load into a conversation: skills, MCP
+servers and Claude Code plugins. A search box filters all three.
+
+- **Skills** are grouped by folder: yours in `~/.config/quail/skills`, then `~/.claude/skills`, `~/.agents/skills`,
+  each turned-on plugin, and the project. In the Quail app you can add, edit and delete your own skills (delete
+  moves the folder to `~/.config/quail/skills/.trash`); skills elsewhere open read-only. Turning a skill off lets the
+  next folder's skill of the same name load instead.
+- **MCP servers** come from `[mcp.servers.<name>]` in config.toml and from turned-on plugins. The Quail app adds,
+  edits and removes config.toml servers, keeping comments outside the server's own block (a comment inside it is
+  lost). A save reaches the running servers when you press **Restart servers**: servers whose settings didn't change
+  keep running, so open conversations keep their tools. Write a secret as `$NAME`, read from quail's environment;
+  the form warns when a value looks like a pasted token. A server it can't show one argument per line (an argument
+  with a line break) is left for you to edit in config.toml.
+- **Plugins** are the Claude Code plugins in `~/.claude/plugins` (`installed_plugins.json`). They are off until you
+  turn one on here, because a plugin can bring commands and MCP servers that run programs. A turned-on plugin's
+  skills, commands (`/<plugin>:<command>`), agents (`<plugin>:<agent>`) and MCP servers (`<plugin>-<server>`) count
+  as your own; its servers never run tools without asking, and a server in your config.toml wins a name clash.
+  quail ignores plugin hooks, and skips a plugin MCP server that uses `${VAR}` in its command line or url, a bare
+  `$NAME`, or a `${VAR:-default}` form, because quail would expand it differently from Claude Code. The page says
+  which and why.
+- **Switches.** A config.toml server's switch is its `enabled` key. Every other switch is kept in
+  `~/.config/quail/extensions.json`; if that file is broken, the page says so and won't overwrite it.
+- **When changes apply.** A conversation that is already running keeps its tools and skills (they are part of its
+  cached prompt), so every change applies to your next conversation.
+- **The Quail app starts your MCP servers** when it opens and waits at most 30 seconds for them before the first
+  conversation; a server still starting shows as starting and joins conversations opened after it is up.
+- **quail web** shows the lists read-only, with env and header values, command arguments and server errors hidden.
+  The cloud engine runs no MCP servers.
 
 ### Screen control (macOS)
 
@@ -526,7 +559,7 @@ a server holds at most 32 sessions (then 429: `DELETE /sessions/:id` ones you're
 
 ### MCP servers
 
-quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config:
+quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config, or from the Extensions page in the Quail app (see "Extensions"):
 
 ```toml
 [mcp.servers.notes]

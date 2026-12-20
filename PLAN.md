@@ -532,6 +532,15 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real in Quail.app with Ornith-35B (`will-frame-navigate` and `frame-ancestors quail://app`
      confirmed; pictures match the pane; a three-version set's prompt cost noted) and `quail bench verify` in chat
      and code mode.
+- [ ] **Extensions page: skills, MCP servers and plugins** (2026-12-19, owner request). One page (gear ▸ Extensions)
+  to create, edit and curate them; Claude Code plugins off until turned on; the desktop engine starts MCP servers.
+  Spec: docs/superpowers/specs/2026-12-19-extensions-page-design.md.
+  1. [x] TOML writer, MCP restart by reconciling, skill files, plugin discovery and state, loaders, catalog, data
+     methods (protocol 1.12), the page and its editors.
+  2. [ ] Tried for real in Quail.app: turn a real plugin on (superpowers, github), see its skills in the next
+     conversation, add and restart a stdio server, and `quail bench verify` with plugins on.
+  3. [ ] Later, if wanted: per-command and per-agent switches; plugin hooks; project skills on the page (it sends no
+     conversation, so they don't show); MCP servers in the cloud engine.
 
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something
