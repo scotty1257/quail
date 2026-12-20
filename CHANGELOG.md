@@ -81,7 +81,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 - The sidebar's text in quail web and the Quail app is 2px smaller (12px): its pages, Recent's conversations and the account, and Recent's panel beside the rail.
-- The Quail app's sidebar is more opaque: its frosted glass shows the sidebar colour at 90% (was 78%), so less of the desktop shows through.
+- The Quail app's sidebar is more see-through: its frosted glass shows the sidebar colour at 65% (was 78%), so more of the desktop shows through.
 - The greeting on quail web's and the Quail app's start page is set in Fredoka, a rounded, playful face, with a soft purple shimmer sweeping across it every few seconds. With Reduce Motion on, it holds still.
 - The Changes pane in quail web and the Quail app reloads on its own: it follows edits as a turn makes them, and ones you make in an editor or with git, without a Refresh. It checks every two seconds while the window is in view, and when you come back to it.
 - **Long files fit in one reply.** `watchdog.maxTokens` defaults to 32768 (was 8192), and at low or medium thinking the cap grows by the reasoning budget. A reply or tool call that keeps repeating itself is still cut off: the loop detector now reads tool-call arguments too, and stops one that repeats the same block for 8,000 characters.
