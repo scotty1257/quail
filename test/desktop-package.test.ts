@@ -174,6 +174,7 @@ describe('packagerOptions', () => {
       '/dist/desktop-glass.node',
       '/dist/cad-worker.js',
       '/dist/screen-helper.swift',
+      '/dist/quail_tts.py',
       '/dist/web',
       '/dist/web/index.html',
       '/dist/web/app.js',
