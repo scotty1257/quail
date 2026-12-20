@@ -16,6 +16,10 @@ export interface ComposerState {
   held?: boolean;
   /** Shift+Tab has somewhere to go: the mode has a next approval step and no approval waits (approvalmode.ts). */
   cycle?: boolean;
+  /** The caret is inside an open ``` block (codefence.ts insideFence): Enter adds a line, Tab indents. */
+  inFence?: boolean;
+  /** Escape was pressed in the block: Tab leaves the box as usual until the next key. */
+  tabLeaves?: boolean;
 }
 
 export type ComposerAction =
@@ -27,13 +31,17 @@ export type ComposerAction =
   | { type: 'openCommands' }
   | { type: 'pick' }
   | { type: 'closeMenu' }
-  | { type: 'cycleMode' };
+  | { type: 'cycleMode' }
+  | { type: 'indent' }
+  | { type: 'outdent' };
 
 /**
  * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs), Shift+Enter is
  * a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
  * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn
- * runs brings back the last queued message. Pure, so the tests call it without a browser.
+ * runs brings back the last queued message. Inside an open ``` block Enter adds a line (busy or not) and Tab and
+ * Shift+Tab indent and outdent, as an editor's would, until Escape lets Tab leave the box; an open menu and an input
+ * method still come first. Pure, so the tests call it without a browser.
  */
 export function composerKey(
   e: { key: string; shiftKey: boolean; composing: boolean },
@@ -43,6 +51,13 @@ export function composerKey(
   if (state.menu !== 'none') {
     if (e.key === 'Escape') return { type: 'closeMenu' };
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
+  }
+  if (state.inFence) {
+    if (e.key === 'Enter') return { type: 'newline' };
+    if (e.key === 'Tab') {
+      if (state.tabLeaves) return { type: 'none' };
+      return { type: e.shiftKey ? 'outdent' : 'indent' };
+    }
   }
   if (e.key === 'Tab' && e.shiftKey && state.menu === 'none' && state.cycle) return { type: 'cycleMode' };
   if (e.key === 'Enter') {

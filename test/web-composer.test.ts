@@ -45,6 +45,38 @@ describe('composerKey', () => {
     expect(composerKey(key('Enter'), state({ held: false }))).toEqual({ type: 'send' });
   });
 
+  it('inside an open code fence, Enter adds a line, busy or not, and Tab and Shift+Tab indent and outdent', () => {
+    const fence = state({ text: '```ts\nconst a', inFence: true, cycle: true });
+    expect(composerKey(key('Enter'), fence)).toEqual({ type: 'newline' });
+    expect(composerKey(key('Enter'), { ...fence, busy: true })).toEqual({ type: 'newline' });
+    expect(composerKey(key('Enter', { shiftKey: true }), fence)).toEqual({ type: 'newline' });
+    expect(composerKey(key('Tab'), fence)).toEqual({ type: 'indent' });
+    expect(composerKey(key('Tab', { shiftKey: true }), fence)).toEqual({ type: 'outdent' });
+  });
+
+  it('after Escape in a fence, Tab and Shift+Tab leave the box as usual', () => {
+    const left = state({ text: '```\nx', inFence: true, tabLeaves: true, cycle: true });
+    expect(composerKey(key('Tab'), left)).toEqual({ type: 'none' });
+    expect(composerKey(key('Tab', { shiftKey: true }), left)).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter'), left)).toEqual({ type: 'newline' });
+  });
+
+  it('in a fence, an open menu still takes Enter and Tab, and an input method still owns them', () => {
+    const fence = state({ text: '```\n@sr', inFence: true });
+    expect(composerKey(key('Enter'), { ...fence, menu: 'files' })).toEqual({ type: 'pick' });
+    expect(composerKey(key('Tab'), { ...fence, menu: 'files' })).toEqual({ type: 'pick' });
+    expect(composerKey(key('Enter', { composing: true }), fence)).toEqual({ type: 'none' });
+    expect(composerKey(key('Tab', { composing: true }), fence)).toEqual({ type: 'none' });
+  });
+
+  it('outside a fence, Enter, Tab and Shift+Tab do what they always did', () => {
+    const prose = state({ text: '```ts\nx\n```', inFence: false, cycle: true });
+    expect(composerKey(key('Enter'), prose)).toEqual({ type: 'send' });
+    expect(composerKey(key('Enter'), { ...prose, busy: true })).toEqual({ type: 'queue' });
+    expect(composerKey(key('Tab'), prose)).toEqual({ type: 'none' });
+    expect(composerKey(key('Tab', { shiftKey: true }), prose)).toEqual({ type: 'cycleMode' });
+  });
+
   it('sending while busy queues, and up brings the last queued message back', () => {
     expect(composerKey(key('Enter'), state({ busy: true }))).toEqual({ type: 'queue' });
     expect(composerKey(key('ArrowUp'), state({ busy: true, text: '' }))).toEqual({ type: 'recall' });
