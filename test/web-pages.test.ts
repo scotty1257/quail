@@ -440,6 +440,18 @@ describe('starting a conversation from home', () => {
     expect(log).toEqual(['open code in /srv/p', 'show s1 with {"text":"fix the test","images":["aGk="],"send":true}']);
   });
 
+  it('is not done until home has left the screen, so its composer stays held', async () => {
+    let left = () => {};
+    let done = false;
+    const steps = { open: async () => 's1', show: () => new Promise<void>((resolve) => (left = resolve)) };
+    const started = startConversation(steps, { cwd: '/srv/p', mode: 'chat' }).then(() => (done = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(done).toBe(false);
+    left();
+    await started;
+    expect(done).toBe(true);
+  });
+
   it("carries what was left in home's box into today's briefing, unsent", async () => {
     const { log, steps } = record();
     await startConversation(steps, { cwd: '/srv/p', mode: 'chat', today: true }, leftover('half a thought', []));

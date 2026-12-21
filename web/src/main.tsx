@@ -18,9 +18,10 @@ import {
   windowCwd,
   windowView,
 } from './desktop';
+import { sendWaitingFor } from './draft';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
-import { morphPage } from './morph';
+import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
 import { RECENT_LIMIT, recentItems } from './recent';
@@ -104,6 +105,22 @@ function watchAttention(): void {
   );
 }
 
+/**
+ * What a page turn waits for before the new page fades in: a conversation's transcript, and the first message when
+ * home handed it one, so neither pops in halfway through the move. Any other page comes in as it is drawn.
+ */
+function contentOf(route: Route): (() => Promise<void>) | undefined {
+  if (route.page !== 'conversation') return undefined;
+  const { id } = route;
+  // Asked now: the composer takes the message as soon as the conversation is drawn.
+  const awaitsMessage = sendWaitingFor(id);
+  const here = () => {
+    const state = conversations.get(id);
+    return state?.caughtUp === true && (!awaitsMessage || state.transcript.blocks.length > 0);
+  };
+  return () => settled(here, (fn) => conversations.subscribe(fn));
+}
+
 const STATE_TEXT: Record<ConnectionState, string> = {
   connecting: 'Connecting…',
   ready: '',
@@ -141,10 +158,23 @@ function App() {
     if (state === 'ready') saved.refresh();
   }, [state, route.page, openId, liveTitle]);
 
-  const go = useCallback((next: Route) => {
-    tabHistory().push(routePath(next));
-    setRoute(next);
+  // Every other page comes in through here, so each glides in the same way (morph.ts); flushSync draws the new page
+  // inside the transition's update, where the browser looks for it.
+  const shown = useRef(route);
+  const show = useCallback(async (next: Route, move?: PopStateEvent) => {
+    const morph = pageTurn(shown.current, next, move);
+    shown.current = next;
+    if (morph) await morphPage(morph, () => flushSync(() => setRoute(next)), contentOf(next));
+    else setRoute(next);
   }, []);
+
+  const go = useCallback(
+    (next: Route) => {
+      tabHistory().push(routePath(next));
+      return show(next);
+    },
+    [show],
+  );
 
   // AppShell's main area is the scroller and outlives the route, so a new page or conversation starts at its top.
   // A conversation then follows its own end through ChatLayout.
@@ -155,16 +185,19 @@ function App() {
   }, [pageKey]);
 
   // A search updates the address in place as the owner types, so Back leaves the page rather than undoing letters.
-  const search = useCallback((next: Route) => {
-    tabHistory().replace(routePath(next));
-    setRoute(next);
-  }, []);
+  const search = useCallback(
+    (next: Route) => {
+      tabHistory().replace(routePath(next));
+      void show(next);
+    },
+    [show],
+  );
 
   // Links inside the app change the page without a reload; the server serves index.html for every path anyway.
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (e: PopStateEvent) => {
       tabHistory().popped();
-      setRoute(routeFor(location.pathname + location.search));
+      void show(routeFor(location.pathname + location.search), e);
     };
     const onClick = (e: MouseEvent) => {
       const link = (e.target as HTMLElement).closest?.('a');
@@ -179,7 +212,7 @@ function App() {
       removeEventListener('popstate', onPop);
       document.removeEventListener('click', onClick);
     };
-  }, [go]);
+  }, [go, show]);
 
   // An error belongs to the page it happened on (a refused folder, a conversation that didn't attach).
   useEffect(() => {
@@ -201,9 +234,7 @@ function App() {
             }
             return id;
           },
-          // Home glides into the conversation rather than cutting to it; flushSync draws the new page inside the
-          // transition's update, where the browser looks for it.
-          show: (id) => morphPage('start', () => flushSync(() => go({ page: 'conversation', id }))),
+          show: (id) => go({ page: 'conversation', id }),
         },
         o,
         handover,

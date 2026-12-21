@@ -105,15 +105,16 @@ export function startFolder(
 export interface StartSteps {
   /** Opens the conversation and resolves with its id. */
   open: (o: StartOptions) => Promise<string>;
-  /** Shows the conversation in place of home. */
-  show: (sessionId: string) => void;
+  /** Shows the conversation in place of home, resolving once home has left the screen. */
+  show: (sessionId: string) => void | Promise<void>;
 }
 
 /**
  * Opens a conversation, leaves `handover` for its composer, then shows it. Home sends nothing itself: the
  * conversation's composer sends a first message when it mounts, which is no earlier than the conversation listens for
  * the effects a command asks for (/settings), and a failed send stays in that composer with its own error line. This
- * rejects only when the conversation did not open, so home's composer puts the text back and says why.
+ * rejects only when the conversation did not open, so home's composer puts the text back and says why. It is done
+ * only once home is gone: let go of a moment sooner, home's composer lit up again as it left.
  */
 export async function startConversation(steps: StartSteps, o: StartOptions, handover?: Handover): Promise<void> {
   const sessionId = await steps.open(o);
@@ -123,7 +124,7 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   if (handover && (handover.send || handover.text.trim() || handover.images.length)) {
     setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
   }
-  steps.show(sessionId);
+  await steps.show(sessionId);
 }
 
 /** The project picker's value for its last entry, which opens the native folder dialog instead of choosing a folder. */

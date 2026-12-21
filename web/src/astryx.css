@@ -277,12 +277,15 @@
   --quail-rise-card: 12px;
   --quail-rise-code: 8px;
   /*
-   * Home becoming the conversation it started (web/src/morph.ts): the composer glides from the middle of the page
-   * to its dock over --quail-morph, on --quail-ease; home fades out over --quail-fade-out while the conversation
-   * fades in under the moving composer, --quail-morph-lag after it starts, so the two pages never show half-and-half.
+   * One page becoming the next (web/src/morph.ts): a composer both pages have glides from its place on one to its
+   * place on the other over --quail-morph, easing in as well as out, since it crosses half the window in plain sight.
+   * The pages cross-fade over the shorter --quail-morph-fade, on a curve that is quick through the middle, where the
+   * words of both would be read at once.
    */
-  --quail-morph: 420ms;
-  --quail-morph-lag: 80ms;
+  --quail-morph: 460ms;
+  --quail-morph-ease: cubic-bezier(0.4, 0, 0.1, 1);
+  --quail-morph-fade: 280ms;
+  --quail-morph-fade-ease: cubic-bezier(0.6, 0, 0.4, 1);
   --quail-rise-notice: 6px;
   /* A dash this long covers Astryx's tick, a path of 10.3 units in its 10-unit box, so it can hide all of it. */
   --quail-tick-path: 11;

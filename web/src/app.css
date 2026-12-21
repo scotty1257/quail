@@ -7823,61 +7823,73 @@ button.talk-speaking:focus-visible {
 /* == Page morph == */
 
 /*
- * Home becoming the conversation it started (web/src/morph.ts sets data-morph="start" for the length of the view
- * transition). The composer is one element across the two pages: it glides from home's column down to its dock. The
- * main area is a layer of its own so that home fades out quickly and the conversation fades in a beat later under the
- * moving composer; the sidebar, outside it, stays still. Nothing here applies under Reduce Motion: morph.ts does not
- * start the transition then.
+ * One page becoming the next (web/src/morph.ts sets data-morph for the length of the view transition). The composer
+ * is one element across home and a conversation (data-morph="composer"), so it glides between home's column and the
+ * dock, whichever way the owner goes; between two conversations it stays where it is. To or from a page without one
+ * (data-morph="page") it fades as part of its page. The main area is a layer of its own, and the old page
+ * fades out by as much as the new one fades in. The sidebar, outside it, stays still. Nothing here applies under
+ * Reduce Motion: morph.ts does not start the transition then.
  */
-:root[data-morph="start"] [role="main"] {
+/*
+ * The browser pictures the whole window unless told not to. The rest of it (the sidebar, where a new conversation joins
+ * Recent) stays live instead: it changes at once and still takes a click, and in the Quail app, where it is
+ * see-through, two pictures of it no longer lie over each other and darken it until the end.
+ */
+:root[data-morph] {
+  view-transition-name: none;
+}
+
+:root[data-morph] [role="main"] {
   view-transition-name: quail-page;
 }
 
-:root[data-morph="start"] .home-compose .composer,
-:root[data-morph="start"] .dock .composer {
+:root[data-morph="composer"] .home-compose .composer,
+:root[data-morph="composer"] .dock .composer {
   view-transition-name: quail-composer;
 }
 
-:root[data-morph="start"]::view-transition-group(quail-composer) {
+/* The pictures' layer covers the window while it plays; a click on the sidebar goes through it. */
+:root[data-morph]::view-transition {
+  pointer-events: none;
+}
+
+/*
+ * The dock's composer is glass, and home's fades while it opens a conversation; a picture of either has no blur behind
+ * it, so home's chips showed through as the box passed over them. On the page's own colour it looks as it does at rest.
+ * The colour is the group's, not the image pair's: in there it would add to the two pictures (plus-lighter) as white.
+ */
+:root[data-morph]::view-transition-group(quail-composer) {
+  border-radius: var(--quail-composer-radius);
+  background-color: var(--quail-chat-fill);
   animation-duration: var(--quail-morph);
-  animation-timing-function: var(--quail-ease);
+  animation-timing-function: var(--quail-morph-ease);
 }
 
 /*
- * The two composers' pictures, at their own size and pinned to the box's top left, where the words start: scaled to
- * the moving box they spilled past its edges, and their lines of text drifted apart. They cross-fade together over
- * a short stretch early in the move, so the box stays solid and the two sets of words share the screen only briefly.
+ * The two composers' pictures both fill the moving box. Home's column is a little narrower than the dock's, so at
+ * their own sizes the two showed two right edges and two send buttons until one had faded.
  */
-:root[data-morph="start"]::view-transition-old(quail-composer),
-:root[data-morph="start"]::view-transition-new(quail-composer) {
+:root[data-morph]::view-transition-old(quail-composer),
+:root[data-morph]::view-transition-new(quail-composer) {
   block-size: 100%;
-  object-fit: none;
-  object-position: left top;
-}
-
-:root[data-morph="start"]::view-transition-old(quail-composer) {
-  animation: quail-morph-out calc(var(--quail-morph) * 0.25) linear calc(var(--quail-morph) * 0.1) both;
-}
-
-:root[data-morph="start"]::view-transition-new(quail-composer) {
-  animation: quail-morph-in calc(var(--quail-morph) * 0.25) linear calc(var(--quail-morph) * 0.1) both;
+  object-fit: fill;
 }
 
 /*
- * The rest of the window (the sidebar, where the new conversation joins Recent) changes at once, as it would without
- * the transition: the browser's own cross-fade doubled the rows while one pushed the others down.
+ * Both fades have one length and one curve and add up (plus-lighter), so what the two pages share holds its colour and
+ * the page is never empty between them: home used to be gone before the conversation had begun to show, which read as
+ * a flash. The blend is the browser's default, and setting the animation takes it away.
  */
-:root[data-morph="start"]::view-transition-old(root),
-:root[data-morph="start"]::view-transition-new(root) {
-  animation: none;
+:root[data-morph]::view-transition-old(quail-page),
+:root[data-morph]::view-transition-old(quail-composer) {
+  mix-blend-mode: plus-lighter;
+  animation: quail-morph-out var(--quail-morph-fade) var(--quail-morph-fade-ease) both;
 }
 
-:root[data-morph="start"]::view-transition-old(quail-page) {
-  animation: quail-morph-out var(--quail-fade-out) var(--quail-ease) both;
-}
-
-:root[data-morph="start"]::view-transition-new(quail-page) {
-  animation: quail-morph-in var(--quail-morph) var(--quail-ease) var(--quail-morph-lag) both;
+:root[data-morph]::view-transition-new(quail-page),
+:root[data-morph]::view-transition-new(quail-composer) {
+  mix-blend-mode: plus-lighter;
+  animation: quail-morph-in var(--quail-morph-fade) var(--quail-morph-fade-ease) both;
 }
 
 @keyframes quail-morph-out {
@@ -7894,11 +7906,11 @@ button.talk-speaking:focus-visible {
 
 /* morph.ts starts no transition under Reduce Motion; should one run anyway, nothing in it moves. */
 @media (prefers-reduced-motion: reduce) {
-  :root[data-morph="start"]::view-transition-group(quail-composer),
-  :root[data-morph="start"]::view-transition-old(quail-composer),
-  :root[data-morph="start"]::view-transition-new(quail-composer),
-  :root[data-morph="start"]::view-transition-old(quail-page),
-  :root[data-morph="start"]::view-transition-new(quail-page) {
+  :root[data-morph]::view-transition-group(quail-composer),
+  :root[data-morph]::view-transition-old(quail-composer),
+  :root[data-morph]::view-transition-new(quail-composer),
+  :root[data-morph]::view-transition-old(quail-page),
+  :root[data-morph]::view-transition-new(quail-page) {
     animation: none;
   }
 }

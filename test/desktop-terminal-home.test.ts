@@ -152,7 +152,7 @@ describe("carrying home's terminal into the conversation it starts", () => {
     const t = fake('/w');
     liveTerminals.acquire(HOME_TERMINAL, '/w', () => t as never);
     await startConversation(
-      { open: async () => 's', show: () => shown.push(liveTerminals.get('s') === (t as never)) },
+      { open: async () => 's', show: () => void shown.push(liveTerminals.get('s') === (t as never)) },
       { cwd: '/w', mode: 'code' },
     );
     expect(shown).toEqual([true]);
