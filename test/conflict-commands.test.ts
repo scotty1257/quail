@@ -37,6 +37,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     setEditing: vi.fn(),
     prepareSend: vi.fn(async () => ({ send: vi.fn() })),
     openModelBrowser: vi.fn(),
+    openContext: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
     openSettings: vi.fn(),

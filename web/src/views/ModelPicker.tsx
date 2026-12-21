@@ -1,7 +1,6 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
-import { Popover } from '@astryxdesign/core/Popover';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -23,20 +22,14 @@ import {
   type CostChoice,
   EMPTY_FILTER,
   EMPTY_TEXT,
-  followOpen,
   forgetModels,
   INCOMPLETE_TEXT,
   labOptions,
   liveLine,
-  MENU_HEIGHT,
-  MENU_WIDTH,
   type ModelList,
-  menuPlacement,
-  menuRoom,
   modelsToShow,
   moreRows,
   moveCursor,
-  NEVER_OPENED,
   PAGE,
   type PickerFilter,
   type PickerRow,
@@ -53,6 +46,7 @@ import {
 } from '../modelpicker';
 import { browserStorage } from '../theme';
 import { LabMark } from './LabMark';
+import { MenuPopover } from './MenuPopover';
 import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
 
 /** Asks the engine for the models a conversation can run on, with each mode's default. */
@@ -321,22 +315,10 @@ interface ModelPickerProps {
   onPick: (id: string) => void;
 }
 
-/** Where the menu opens and how tall it may be, read from its button's place in the window as it opens. */
-function placeMenu(anchor: HTMLElement | null): { placement: 'above' | 'below'; height: number } {
-  const viewport = typeof innerHeight === 'number' ? innerHeight : 0;
-  if (!anchor || viewport === 0) return { placement: 'below', height: MENU_HEIGHT };
-  const box = anchor.getBoundingClientRect();
-  const placement = menuPlacement(box, viewport, MENU_HEIGHT);
-  return { placement, height: menuRoom(box, viewport, placement, MENU_HEIGHT) };
-}
-
 /**
- * The model picker as a menu at the button that opens it, the same on home, in a conversation's status line and in
- * Settings. It opens below the button when there is room, else above (the composer sits at the window's bottom), and
- * is never taller than the room on that side: its list scrolls. Astryx's Popover owns the toggle on the button, so one
- * press opens it and the next closes it; the page hears both through `onOpen` and `onClose`. Escape, a press outside
- * and a pick close it, and the focus goes back to the button. Its contents mount afresh at each opening, so each
- * starts with no filter and the highlight on the current model, and stay while it shuts (followOpen).
+ * The model picker as a menu at the button that opens it (MenuPopover), the same on home, in a conversation's status
+ * line and in Settings. Its contents mount afresh at each opening, so each starts with no filter and the highlight on
+ * the current model.
  */
 export function ModelPicker({
   open,
@@ -346,41 +328,20 @@ export function ModelPicker({
   enabled = true,
   ...panel
 }: ModelPickerProps): ReactNode {
-  const [shown, setShown] = useState(() => followOpen(NEVER_OPENED, open));
-  // Set while rendering, not in an effect, so a new opening's contents are there when the menu opens.
-  if (shown.open !== open) setShown(followOpen(shown, open));
-  // Read at every render, not only once open: Popover's own toggle shows the layer in the press, before the page hears
-  // of it, so the side it opens on must already be right. One box read per render is cheap.
-  const { placement, height } = placeMenu(anchorRef.current);
-  const onOpenChange = (isOpen: boolean) => (isOpen ? onOpen() : onClose());
-  const onEscape = () => {
-    onClose();
-    anchorRef.current?.focus();
-  };
   return (
-    <Popover
-      anchorRef={anchorRef as RefObject<HTMLElement>}
-      isOpen={open}
-      onOpenChange={onOpenChange}
-      isEnabled={enabled}
-      placement={placement}
-      alignment="start"
-      width={MENU_WIDTH}
-      padding={0}
-      role="dialog"
-      isModal={false}
+    <MenuPopover
+      open={open}
+      onClose={onClose}
+      onOpen={onOpen}
+      anchorRef={anchorRef}
+      enabled={enabled}
       label="Choose a model"
       // The filter box decides: it takes the focus under a mouse, and not on a touch screen, where the keyboard would
       // cover the list (coarsePointer). Popover's own first-control focus would raise the keyboard there too.
       hasAutoFocus={false}
-      content={
-        // A set height, not a cap: a filter that leaves three rows must not shrink the menu, which above its button
-        // would move the filter box from under the cursor as the owner types.
-        <div className="model-menu-body" style={{ height: `${height}px` }}>
-          {shown.opening > 0 && <ModelPickerPanel key={shown.opening} {...panel} onEscape={onEscape} />}
-        </div>
-      }
-    />
+    >
+      {(onEscape) => <ModelPickerPanel {...panel} onEscape={onEscape} />}
+    </MenuPopover>
   );
 }
 

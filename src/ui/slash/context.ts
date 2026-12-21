@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { Session } from '../../agent/session';
+import type { ContextBreakdown } from '../../interaction/contextview';
 import type { ViewerShown } from '../../interaction/slash';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
@@ -60,6 +61,8 @@ export interface SlashContext {
   ) => Promise<{ send: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
+  /** Open the /context panel on where the context goes now. */
+  openContext: (b: ContextBreakdown) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;

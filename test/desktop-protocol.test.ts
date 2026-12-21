@@ -191,13 +191,23 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line({ sessionId: 's1', scope: 'session', path: '/etc' })).ok).toBe(false);
   });
 
+  it('decodes session.context for one conversation, and refuses a field it does not name', () => {
+    const line = (params: unknown) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method: 'session.context', params });
+    expect(decodeFrame(line({ sessionId: 's1' })).ok).toBe(true);
+    expect(decodeFrame(line({})).ok).toBe(false);
+    expect(decodeFrame(line({ sessionId: '' })).ok).toBe(false);
+    expect(decodeFrame(line({ sessionId: 's1', messages: true })).ok).toBe(false);
+  });
+
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(66);
+    expect(Object.keys(methodSchemas)).toHaveLength(67);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
         'session.share',
         'session.diff',
+        'session.context',
         'session.revise',
         'sessions.inspect',
         'sessions.pin',
@@ -287,8 +297,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.14 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 14 });
+  it('is 1.15 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 15 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

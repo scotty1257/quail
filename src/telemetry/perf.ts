@@ -1,11 +1,21 @@
 import { renderPinned } from '../agent/compaction';
 import type { FailureKind } from '../agent/failures';
-import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
+import {
+  CONTEXT_GLYPHS,
+  type ContextBreakdown,
+  type ContextCategoryId,
+  type ContextPart,
+  contextGrid,
+  contextHeadline,
+  contextNotes,
+  contextRows,
+  shareOf,
+  shortTokens,
+} from '../interaction/contextview';
 import { calibration } from '../llm/calibration';
-import { estimateTokens } from '../llm/tokens';
 import type { TelemetryRecord } from '.';
-import { addedContextBlocks, contextGrid, systemPromptParts } from './contextparts';
+import { type ContextInput, contextBreakdown } from './contextbreakdown';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -242,182 +252,61 @@ export function statsReport(
     .join('\n\n');
 }
 
-export interface ContextInput {
-  system: string;
-  tools: unknown[];
-  messages: readonly {
-    role: string;
-    content: string;
-    tool_calls?: unknown[];
-    tool_name?: string;
-    images?: unknown[];
-  }[];
-  model: string;
-  budget: number;
-  /** What the server reported for the last request (0 = no request yet). */
-  lastPromptTokens: number;
-  /** Where compaction starts (compactionPoint in src/agent/compaction.ts); undefined when the setting is unusable. */
-  compactionPoint?: number;
-}
-
-const kTok = (n: number) =>
-  n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-
 /** How many entries a /context list shows before it folds the rest into one line. */
 const LIST_MAX = 10;
 
-/** The grid's glyphs: block shades a monospace terminal draws, light to heavy for what fills the context. */
-const GLYPH = {
-  system: '█',
-  tools: '▓',
-  messages: '▒',
-  added: '░',
-  free: '·',
-  buffer: '×',
-} as const;
-
 /** One line per entry, largest first, then "…and N more" past LIST_MAX so a long tool list stays short. */
-function sizedList(entries: { name: string; tokens: number }[]): string[] {
-  const sorted = entries.filter((e) => e.tokens > 0).sort((a, b) => b.tokens - a.tokens);
-  const shown = sorted.slice(0, LIST_MAX).map((e) => `- ${kTok(e.tokens)} · ${e.name.replace(/\|/g, '\\|')}`);
-  const rest = sorted.slice(LIST_MAX);
-  if (rest.length) shown.push(`- …and ${rest.length} more, ${kTok(rest.reduce((a, e) => a + e.tokens, 0))} tokens`);
+function sizedList(entries: ContextPart[]): string[] {
+  const shown = entries.slice(0, LIST_MAX).map((e) => `- ${shortTokens(e.tokens)} · ${markdownName(e.name)}`);
+  const rest = entries.slice(LIST_MAX);
+  if (rest.length)
+    shown.push(`- …and ${rest.length} more, ${shortTokens(rest.reduce((a, e) => a + e.tokens, 0))} tokens`);
   return shown;
 }
 
+/** A name as Markdown shows it: a tag such as `<git_status>` as code, or it would be read as HTML and vanish. */
+const markdownName = (name: string) => (/^<[a-z_]+>$/.test(name) ? `\`${name}\`` : name.replace(/\|/g, '\\|'));
+
 /** A section of the report: a bold heading and its list, or nothing when the list has under two entries to compare. */
-function sizedSection(title: string, entries: { name: string; tokens: number }[]): string[] {
-  const list = sizedList(entries);
-  return list.length > 1 ? ['', `**${title}**`, '', ...list] : [];
+function sizedSection(title: string, entries: ContextPart[] = []): string[] {
+  return entries.length > 1 ? ['', `**${title}**`, '', ...sizedList(entries)] : [];
 }
 
-/** The name of an Ollama-style tool object ({type:'function', function:{name}}), or "tool" when it has none. */
-function toolName(tool: unknown): string {
-  const t = tool as { function?: { name?: unknown }; name?: unknown };
-  const name = t?.function?.name ?? t?.name;
-  return typeof name === 'string' ? name : 'tool';
-}
-
-/** Tokens per tag across every user message's added blocks; what no tag accounts for is "other". */
-function addedByTag(
-  messages: ContextInput['messages'],
-  est: (text: string) => number,
-  added: number,
-): { name: string; tokens: number }[] {
-  const byTag = new Map<string, number>();
-  for (const m of messages) {
-    if (m.role !== 'user') continue;
-    for (const b of addedContextBlocks(m.content)) byTag.set(b.tag, (byTag.get(b.tag) ?? 0) + est(b.text));
-  }
-  const tagged = [...byTag].reduce((a, [, n]) => a + n, 0);
-  const entries = [...byTag].map(([tag, tokens]) => ({ name: `\`<${tag}>\``, tokens }));
-  return [...entries, { name: 'other', tokens: Math.max(0, added - tagged) }];
-}
-
-/** Where the context goes (/context): a grid of the budget, the categories, then the parts of each and the biggest items. */
-export function contextReport(c: ContextInput, strip: (content: string) => string): string {
-  const est = (text: string) => (text ? estimateTokens(text, { model: c.model, headroom: 0 }) : 0);
-  const parts = {
-    system: est(c.system),
-    tools: est(JSON.stringify(c.tools)),
-    typed: 0,
-    added: 0,
-    summary: 0,
-    replies: 0,
-    calls: 0,
-    results: 0,
-  };
-  let images = 0;
-  const big: { what: string; tokens: number }[] = [];
-  c.messages.forEach((m, i) => {
-    images += m.images?.length ?? 0;
-    if (m.role === 'user') {
-      const typed = isHarnessMessage(m) ? '' : strip(m.content);
-      const all = est(m.content);
-      const t = Math.min(all, est(typed));
-      const summary = /^<conversation_summary>/.test(m.content)
-        ? est(m.content.match(/^<conversation_summary>[\s\S]*?<\/conversation_summary>/)?.[0] ?? '')
-        : 0;
-      parts.typed += t;
-      parts.summary += summary;
-      parts.added += Math.max(0, all - t - summary);
-      big.push({ what: `#${i} your message${all - t > 50 ? ' + context' : ''}`, tokens: all });
-    } else if (m.role === 'assistant') {
-      const r = est(m.content);
-      const k = m.tool_calls?.length ? est(JSON.stringify(m.tool_calls)) : 0;
-      parts.replies += r;
-      parts.calls += k;
-      big.push({ what: `#${i} reply`, tokens: r + k });
-    } else if (m.role === 'tool') {
-      const t = est(m.content);
-      parts.results += t;
-      const first = m.content.split('\n')[0].slice(0, 50);
-      big.push({ what: `#${i} ${m.tool_name ?? 'tool'} result${first ? ` — ${first}` : ''}`, tokens: t });
-    }
+/** The table's rows: the overview's, with the messages split into who wrote them. */
+function tableRows(b: ContextBreakdown): string[] {
+  return contextRows(b).flatMap((row) => {
+    const split = row.id === 'messages' ? row.parts : [row];
+    return split.map(
+      (r) => `| ${CONTEXT_GLYPHS[row.id]} ${r.name} | ${shortTokens(r.tokens)} | ${shareOf(r.tokens, b.budget)} |`,
+    );
   });
-  const total = Object.values(parts).reduce((a, b) => a + b, 0);
-  const used = c.lastPromptTokens || total;
-  const point = c.compactionPoint !== undefined ? Math.min(c.compactionPoint, c.budget) : undefined;
-  const free = Math.max(0, (point ?? c.budget) - used);
-  const buffer = point !== undefined ? c.budget - point : 0;
-  const messages = parts.summary + parts.typed + parts.replies + parts.calls + parts.results;
-  // The estimates scaled to what the server reported, so the grid's used cells match the headline.
-  const scale = total ? used / total : 0;
-  const grid = contextGrid([
-    { glyph: GLYPH.system, tokens: parts.system * scale },
-    { glyph: GLYPH.tools, tokens: parts.tools * scale },
-    { glyph: GLYPH.messages, tokens: messages * scale },
-    { glyph: GLYPH.added, tokens: parts.added * scale },
-    { glyph: GLYPH.free, tokens: free },
-    { glyph: GLYPH.buffer, tokens: buffer },
-  ]);
-  const rows: [string, number][] = [
-    [`${GLYPH.system} System prompt`, parts.system],
-    [`${GLYPH.tools} Tool schemas`, parts.tools],
-    [`${GLYPH.messages} Earlier conversation (summary)`, parts.summary],
-    [`${GLYPH.messages} Your messages`, parts.typed],
-    [`${GLYPH.added} Added context (time, git, memory…)`, parts.added],
-    [`${GLYPH.messages} Replies`, parts.replies],
-    [`${GLYPH.messages} Tool calls`, parts.calls],
-    [`${GLYPH.messages} Tool results`, parts.results],
-    [`${GLYPH.free} Free space`, free],
-    [`${GLYPH.buffer} Compaction buffer`, buffer],
-  ];
-  const share = (n: number) => `${Math.round((n / c.budget) * 100)}%`;
+}
+
+/**
+ * Where the context goes as Markdown, for a front end with no panel of its own: a grid of the budget, the categories,
+ * then the parts of each and the biggest items.
+ */
+export function contextReport(c: ContextInput, strip: (content: string) => string): string {
+  const b = contextBreakdown(c, strip);
+  const partsOf = (id: ContextCategoryId) => b.categories.find((x) => x.id === id)?.parts;
+  const g = CONTEXT_GLYPHS;
   const lines = [
-    `**Context** — about ${kTok(used)} of ${kTok(c.budget)} usable tokens (${share(used)})${c.lastPromptTokens ? '' : ' · estimated, no request yet'}`,
+    `**Context**: ${contextHeadline(b)}`,
     '',
     '```',
-    ...grid,
+    ...contextGrid(contextRows(b), { columns: 10, lines: 10 }).map((l) => l.map((id) => g[id]).join(' ')),
     '```',
-    `${GLYPH.system} system prompt, ${GLYPH.tools} tool schemas, ${GLYPH.messages} messages, ${GLYPH.added} added context, ${GLYPH.free} free space, ${GLYPH.buffer} compaction buffer`,
+    `${g.system} system prompt, ${g.tools} tool schemas, ${g.messages} messages, ${g.added} added context, ${g.free} free space, ${g.buffer} compaction buffer`,
     '',
     '| | tokens | of budget |',
     '|---|--:|--:|',
-    ...rows.filter(([, n]) => n > 0).map(([k, n]) => `| ${k} | ${kTok(n)} | ${share(n)} |`),
+    ...tableRows(b),
+    ...contextNotes(b).flatMap((note) => ['', `_${note}_`]),
+    ...sizedSection('System prompt', partsOf('system')),
+    ...sizedSection('Tool schemas', partsOf('tools')),
+    ...sizedSection('Added context', partsOf('added')),
   ];
-  if (point !== undefined) lines.push('', `_quail summarizes older turns past ${kTok(point)} tokens._`);
-  if (images) lines.push('', `_Plus ${images} image${images === 1 ? '' : 's'} (not counted above)._`);
-  lines.push(
-    ...sizedSection(
-      'System prompt',
-      systemPromptParts(c.system).map((p) => ({
-        name: p.name === 'More tools' ? 'More tools (names only; tool_search shows their parameters)' : p.name,
-        tokens: est(p.text),
-      })),
-    ),
-    ...sizedSection(
-      'Tool schemas',
-      c.tools.map((t) => ({ name: toolName(t), tokens: est(JSON.stringify(t)) })),
-    ),
-    ...sizedSection('Added context', addedByTag(c.messages, est, parts.added)),
-  );
-  const top = big
-    .filter((b) => b.tokens >= 200)
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 5);
-  if (top.length)
-    lines.push('', '**Largest items**', '', ...top.map((b) => `- ${kTok(b.tokens)} · ${b.what.replace(/\|/g, '\\|')}`));
+  if (b.largest.length) lines.push('', '**Largest items**', '', ...sizedList(b.largest));
   lines.push('', '_`/compact` summarizes older turns to free space._');
   return lines.join('\n');
 }

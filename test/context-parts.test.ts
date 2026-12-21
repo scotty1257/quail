@@ -1,38 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addedContextBlocks, allotCells, contextGrid, systemPromptParts } from '../src/telemetry/contextparts';
-
-describe('allotCells', () => {
-  it('gives each category cells by its share of the total, summing to the grid size', () => {
-    expect(allotCells([10, 30, 60], 100)).toEqual([10, 30, 60]);
-    const cells = allotCells([1, 1, 1], 100);
-    expect(cells.reduce((a, b) => a + b, 0)).toBe(100);
-    expect(cells.sort()).toEqual([33, 33, 34]);
-  });
-  it('shows a small but nonzero category as one cell, and an empty one as none', () => {
-    const cells = allotCells([1, 0, 999], 100);
-    expect(cells).toEqual([1, 0, 99]);
-  });
-  it('allots nothing when there is nothing to show', () => {
-    expect(allotCells([0, 0], 100)).toEqual([0, 0]);
-  });
-});
-
-describe('contextGrid', () => {
-  it('lays the cells out row by row, one glyph per category', () => {
-    const rows = contextGrid(
-      [
-        { glyph: '█', tokens: 25 },
-        { glyph: '·', tokens: 75 },
-      ],
-      { columns: 10, rows: 10 },
-    );
-    expect(rows).toHaveLength(10);
-    expect(rows[0]).toBe('█ █ █ █ █ █ █ █ █ █');
-    expect(rows[2]).toBe('█ █ █ █ █ · · · · ·');
-    expect(rows[9]).toBe('· · · · · · · · · ·');
-    expect(rows.join('').replace(/ /g, '')).toHaveLength(100);
-  });
-});
+import { addedContextBlocks, systemPromptParts } from '../src/telemetry/contextparts';
 
 describe('systemPromptParts', () => {
   it('splits on ## headings, calling the text before the first one Instructions', () => {

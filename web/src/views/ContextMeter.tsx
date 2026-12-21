@@ -1,8 +1,8 @@
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { memo, type ReactNode, useId } from 'react';
+import { memo, type ReactNode, type RefObject, useId } from 'react';
 import { keepPressOffTheBox } from '../composer';
-import { contextMeter } from '../context';
+import { contextMeter, UNMEASURED_METER } from '../context';
 import {
   RING_BOX,
   RING_RADIUS,
@@ -23,36 +23,45 @@ import { useTheme } from '../theme';
  * quail summarises the conversation. Nothing until the engine has a count. Without a window from the engine there is
  * nothing for a ring to be a share of, so it is the short count instead ("12.4k tokens").
  *
- * The ring has no words beside it: the count in full and what quail does about it are its tooltip (hover, focus,
- * tap). To a screen reader it is one picture whose name is that sentence, and Astryx gives a trigger no description
- * when the tooltip repeats its `aria-label`, so the count is read once. A `meter` role would read it twice: once as
- * the range's value and again from the tooltip.
+ * It is a button that opens where the context goes (SessionContextMenu, whose Popover owns the press). The ring has no
+ * words beside it: the count in full and what quail does about it are its tooltip (hover and focus). To a screen
+ * reader the button's name is that sentence, and Astryx gives a trigger no description when the tooltip repeats its
+ * `aria-label`, so the count is read once.
  *
- * Its props are the three numbers, and it is memoised, so the frames of a streaming reply do not draw it again.
+ * Its props are the three numbers, a ref and two flags, and it is memoised, so the frames of a streaming reply do not
+ * draw it again.
  */
 export const ContextMeter = memo(function ContextMeter({
   used,
   limit,
   compactAt,
+  buttonRef,
+  asked = false,
+  open = false,
 }: {
   used?: number;
   limit?: number;
   compactAt?: number;
+  /** The button's ref, for the menu that opens at it and owns its toggle. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+  /** The owner asked for the breakdown (/context), so there is a button for it even before the first count. */
+  asked?: boolean;
+  /** The menu is open: it says all the tooltip does and stands where the tooltip would. */
+  open?: boolean;
 }): ReactNode {
-  const view = contextMeter({ contextUsed: used, contextLimit: limit, contextCompactAt: compactAt });
+  const view =
+    contextMeter({ contextUsed: used, contextLimit: limit, contextCompactAt: compactAt }) ??
+    (asked ? UNMEASURED_METER : undefined);
   if (!view) return null;
   return (
     // Above: the composer sits at the foot of the window, with no room below it.
-    <Tooltip content={view.tip} placement="above" alignment="end" hasHoverIndication={false}>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click only stops at it (keepPressOffTheBox); a key does nothing here. */}
-      <div
+    <Tooltip content={view.tip} placement="above" alignment="end" hasHoverIndication={false} isEnabled={!open}>
+      <button
+        ref={buttonRef}
+        type="button"
         className="context-meter"
-        role="img"
         aria-label={view.tip}
-        // Focusable so a keyboard reaches the tooltip, the only place the count shows.
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: see above; it has no action, only a value to read.
-        tabIndex={0}
-        // A tap opens the tooltip and leaves the message box, and a phone's keyboard, alone.
+        // The press is the menu's: it leaves the message box, and a phone's keyboard, alone.
         onClick={keepPressOffTheBox}
       >
         {view.limit !== undefined && view.fill !== undefined ? (
@@ -62,7 +71,7 @@ export const ContextMeter = memo(function ContextMeter({
             <Text type="supporting">{view.text}</Text>
           </span>
         )}
-      </div>
+      </button>
     </Tooltip>
   );
 });

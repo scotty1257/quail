@@ -330,12 +330,24 @@ describe('the session hub', () => {
     expect(live).toEqual([expect.objectContaining({ sessionId, mode: 'chat', cwd, busy: false, clients: 1 })]);
   });
 
-  it('command.invoke runs /context and emits command.output', async () => {
+  it('command.invoke runs /perf and emits command.output', async () => {
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
-    expect(await a.result('command.invoke', { sessionId, line: '/context' })).toEqual({ ran: true });
+    expect(await a.result('command.invoke', { sessionId, line: '/perf' })).toEqual({ ran: true });
     const out = controllerOf(a.events(), 'command.output');
-    expect(String(out?.markdown)).toMatch(/context/i);
+    expect(String(out?.markdown)).toMatch(/requests/i);
+  });
+
+  it('/context opens the page’s own view, which reads session.context; only a client that follows it may', async () => {
+    const a = client();
+    const b = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    expect(await a.result('command.invoke', { sessionId, line: '/context' })).toEqual({ ran: true });
+    expect(controllerOf(a.events(), 'client.effect')).toMatchObject({ effect: 'open', surface: 'context' });
+    expect(controllerOf(a.events(), 'command.output')).toBeUndefined();
+    const context = await a.result('session.context', { sessionId });
+    expect(context).toMatchObject({ measured: false, categories: expect.any(Array) });
+    await expect(b.result('session.context', { sessionId })).rejects.toThrow();
   });
 
   it('/export html asks the client to save a page, with the name and type to save it as', async () => {

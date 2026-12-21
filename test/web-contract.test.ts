@@ -30,6 +30,7 @@ describe('what a command asks the page to open', () => {
     expect(surfaceAction('settings')).toEqual({ go: { page: 'settings' } });
     expect(surfaceAction('home')).toEqual({ go: { page: 'home' } });
     expect(surfaceAction('output')).toEqual({ show: 'output' });
+    expect(surfaceAction('context')).toEqual({ show: 'context' });
     expect(surfaceAction('connect', 'openrouter')).toEqual({
       error: expect.stringMatching(/secret.*fly secrets set/i),
     });

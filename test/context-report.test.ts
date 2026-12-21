@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stripContext } from '../src/attachments';
-import { type ContextInput, contextReport } from '../src/telemetry/perf';
+import type { ContextInput } from '../src/telemetry/contextbreakdown';
+import { contextReport } from '../src/telemetry/perf';
 
 const tool = (name: string, description: string) => ({
   type: 'function',
@@ -80,6 +81,15 @@ describe('contextReport', () => {
     );
     expect(many).toContain('- …and 4 more, ');
     expect(many).not.toContain('· t0\n');
+  });
+  it('scales the table to the measured prompt, so its rows agree with the headline', () => {
+    const measured = contextReport({ ...input, lastPromptTokens: 5000 }, stripContext);
+    expect(measured).toContain('About 5.0k of 10k usable tokens (50%)');
+    const rows = [...measured.matchAll(/^\| [█▓▒░] [^|]+\| ([\d.]+)(k?) \|/gm)].map(
+      ([, n, k]) => Number(n) * (k ? 1000 : 1),
+    );
+    // Each row is rounded to a tenth of a thousand.
+    expect(Math.abs(rows.reduce((a, n) => a + n, 0) - 5000)).toBeLessThan(200);
   });
   it('leaves out the buffer row when no compaction point is known', () => {
     const none = contextReport({ ...input, compactionPoint: undefined }, stripContext);

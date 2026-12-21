@@ -2098,14 +2098,14 @@
     "id": "slash:/context",
     "kind": "slash",
     "label": "where the context goes: prompt, tools, messages, results",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "The ring by Send opens where the context goes; /context opens it too",
     "scenario": "",
-    "test": "",
+    "test": "test/web-contextmenu.test.ts",
     "web": {
       "status": "native",
-      "destination": "Type it in the composer; the hub runs it and shows its output",
-      "test": "test/web-contract.test.ts"
+      "destination": "The ring by Send, or /context: a menu of where the context goes",
+      "test": "test/web-contextmenu.test.ts"
     }
   },
   {

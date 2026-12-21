@@ -240,7 +240,7 @@ describe('the engine process', () => {
     const sessionId = (await window.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
     await window.result('turn.submit', { sessionId, text: 'hi' });
     await waitFor(() => attentionOf(posted).find((m) => kindOf(m) === 'turn.ended'), 'the turn to end');
-    await window.result('command.invoke', { sessionId, line: '/context' });
+    await window.result('command.invoke', { sessionId, line: '/perf' });
 
     const controllerKinds = window.events().map((f) => (f.controller as { kind?: string } | undefined)?.kind);
     // The window saw the streamed answer (event frames) and a command's output (a controller kind that isn't attention).

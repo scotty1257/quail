@@ -240,3 +240,16 @@ install -g`) that answering `always` stops asking about for the rest of the sess
 it, as the terminal does ("Yes, and don't ask again for commands starting npm install -g this session"). It is sent only
 for such a rerun when it offers `always`. A rerun that remembers nothing (after a secret read, or when the command's
 program could be a file the model wrote) offers no `always` and has no `rerunPrefix`.
+
+## Protocol 1.15
+
+1.15 adds one method and one surface, and changes no earlier shape. `session.context` takes a `sessionId` and replies
+with where that conversation's context goes, as `/context` shows it in the terminal: `{ used, measured, budget,
+compactAt?, free, buffer, images, categories, largest }`. Each of `categories` is `{ id, name, tokens, parts }`, with
+an `id` of `system`, `tools`, `messages` or `added` and `parts` of `{ name, tokens }`, largest first. The categories'
+tokens add up to `used`, and each category's parts to the category. `measured` is false until a request has run, when
+the numbers are quail's estimate. It carries names and counts, not messages: the only text from the conversation is
+the first 50 characters of a tool result named in `largest`. It changes nothing and answers while a turn runs.
+
+On the hub, `/context` sends a `client.effect` that opens the surface `context`, and the page asks for
+`session.context` itself. The stdio helper still answers `/context` with a `command.output` report.

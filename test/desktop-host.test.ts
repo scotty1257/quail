@@ -12,6 +12,7 @@ import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { FrameTransport } from '../src/engine/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
+import type { ContextBreakdown } from '../src/interaction/contextview';
 import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
 import { stripContext } from '../src/interaction/strip';
@@ -1630,6 +1631,50 @@ describe('session.diff', () => {
       heading: 'Changes this session',
       patch: 'diff --git a/a b/a\n',
     });
+  });
+});
+
+describe('session.context', () => {
+  async function context(sessionId: string) {
+    const req = request('session.context', { sessionId });
+    await host.handle(req);
+    return replyFor(req.requestId);
+  }
+
+  it('says where the context goes, by name and count, adding up to what the server measured', async () => {
+    const { sessionId } = await openSession(mkdtempSync(join(tmpdir(), 'quail-context-')));
+    fake.script = [{ content: 'A secret-sounding answer.' }];
+    await submit(sessionId, 'my own words');
+    await waitForController('turn.ended');
+    const reply = await context(sessionId);
+    expect(reply.ok).toBe(true);
+    if (!reply.ok) return;
+    const b = reply.result as ContextBreakdown;
+    expect(b.measured).toBe(true);
+    expect(b.used).toBeGreaterThan(0);
+    expect(b.categories.reduce((a, c) => a + c.tokens, 0)).toBe(b.used);
+    // What was said stays out of it.
+    expect(JSON.stringify(b)).not.toMatch(/my own words|secret-sounding/);
+  });
+
+  it('answers notFound for a conversation that is not open', async () => {
+    expect(await context('nope')).toMatchObject({ ok: false, error: { code: 'notFound' } });
+  });
+
+  it('refuses when the context setting gives no budget to share out', async () => {
+    const { sessionId } = await openSession(mkdtempSync(join(tmpdir(), 'quail-context-')));
+    const budget = vi.spyOn(Session.prototype, 'contextBudget', 'get').mockReturnValue(Number.NaN);
+    const reply = await context(sessionId);
+    budget.mockRestore();
+    expect(reply).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(JSON.stringify(reply)).toContain('[context]');
+  });
+
+  it('/context through the stdio helper, whose app has no popover, still prints the report', async () => {
+    const { sessionId } = await openSession(mkdtempSync(join(tmpdir(), 'quail-context-')));
+    await host.handle(request('command.invoke', { sessionId, line: '/context' }));
+    const out = frames.find((f) => f.kind === 'event' && f.controller?.kind === 'command.output');
+    expect(JSON.stringify(out)).toContain('usable tokens');
   });
 });
 

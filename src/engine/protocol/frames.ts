@@ -36,6 +36,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('session.share'),
   requestFor('session.close'),
   requestFor('session.diff'),
+  requestFor('session.context'),
   requestFor('session.revise'),
   requestFor('turn.submit'),
   requestFor('turn.interrupt'),

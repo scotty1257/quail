@@ -307,7 +307,8 @@ export async function cmdDoctor(ctx: CommandContext) {
 }
 
 export function cmdContext(ctx: CommandContext) {
-  const s = ctx.host.session();
+  const { host } = ctx;
+  if (host.showContext) return host.showContext();
   // An estimate before the first turn: reading frozenPrefix here would freeze it with the regex repo map.
-  ctx.host.say(contextReport(s.contextSnapshot(), stripContext));
+  host.say(contextReport(host.session().contextSnapshot(), stripContext));
 }

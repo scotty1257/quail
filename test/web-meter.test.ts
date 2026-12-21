@@ -366,16 +366,14 @@ describe('the context meter', () => {
   const attr = (out: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(out)?.[1];
   const TIP = '12,400 of 131,072 tokens of context used. Quail summarises the conversation at 95.8k.';
 
-  it('is one picture a screen reader reads once: the count in whole numbers and what quail does about it', () => {
+  it('is one button a screen reader names once: the count in whole numbers and what quail does about it', () => {
     const out = meter({ used: 12_400, limit: 131_072, compactAt: 95_846 });
-    expect(out).toMatch(/<div class="context-meter" role="img" aria-label="/);
+    expect(out).toMatch(/<button type="button" class="context-meter" aria-label="/);
     expect(attr(out, 'aria-label')).toBe(TIP);
     // No second value beside the name: a range's value text would say the count again.
     for (const again of ['aria-valuetext', 'aria-valuenow', 'aria-describedby', 'role="meter"']) {
       expect(out).not.toContain(again);
     }
-    // Reachable by keyboard, so the count in full shows on focus where the short one has no room.
-    expect(attr(out, 'tabindex')).toBe('0');
   });
 
   it('gives its tooltip the very words of its name, which is how the tooltip knows it describes nothing more', () => {
@@ -389,9 +387,7 @@ describe('the context meter', () => {
 
   it('is a small ring and no words: the count is in its tooltip', () => {
     const out = meter({ used: 46_000, limit: 131_072 });
-    expect(out).toMatch(
-      /<div class="context-meter" role="img" aria-label="[^"]*" tabindex="0"><svg class="context-ring"/,
-    );
+    expect(out).toMatch(/<button type="button" class="context-meter" aria-label="[^"]*"><svg class="context-ring"/);
     expect(out).not.toContain('46.0k');
     expect(out).not.toContain('context-count');
   });
@@ -473,9 +469,7 @@ describe('the context meter', () => {
 
   it('is the count alone with no ring when there is no window, read and reached the same way', () => {
     const out = meter({ used: 12_400 });
-    expect(out).toMatch(
-      /<div class="context-meter" role="img" aria-label="12,400 tokens of context used" tabindex="0">/,
-    );
+    expect(out).toMatch(/<button type="button" class="context-meter" aria-label="12,400 tokens of context used">/);
     expect(out).not.toContain('<svg');
     expect(out).toContain('>12.4k tokens</span>');
   });
@@ -483,6 +477,13 @@ describe('the context meter', () => {
   it('draws nothing before the first reply is measured', () => {
     expect(meter({})).toBe('');
     expect(meter({ used: 0, limit: 131_072 })).toBe('');
+  });
+
+  it('draws an empty ring before then once /context asked, so the breakdown has a button to open at', () => {
+    const out = meter({ limit: 131_072, asked: true });
+    expect(attr(out, 'aria-label')).toBe('No tokens of context counted yet');
+    expect(out).toContain('stroke-dasharray="0.00 100"');
+    expect(attr(meter({ used: 46_000, limit: 131_072, asked: true }), 'aria-label')).toContain('46,000');
   });
 
   it('is drawn again only when one of its three numbers changes, not for every frame of streamed text', () => {

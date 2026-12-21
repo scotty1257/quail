@@ -46,6 +46,7 @@ import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
+import { SessionContextMenu, useContextMenu } from './ContextMenu';
 import { ContextMeter } from './ContextMeter';
 import { DiffPane } from './Diff';
 import { HatchHold } from './Hatch';
@@ -101,6 +102,10 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // The status line's model button, where the model menu opens and which toggles it.
   const modelButton = useRef<HTMLButtonElement>(null);
 
+  // Where the context goes, at the ring by Send or from /context.
+  const contextMenu = useContextMenu(state?.status.contextUsed);
+  const askContext = contextMenu.ask;
+
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
   // Frame numbers count per conversation, so what this page has seen is kept for the conversation it is showing.
   const effectSeen = useRef({ sessionId, seq: conversations.get(sessionId)?.lastSeq ?? 0 });
@@ -118,11 +123,15 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         clientEffect(f, (surface, arg) => {
           const action = surfaceAction(surface, arg);
           if ('go' in action) onGo?.(action.go);
-          else if ('show' in action) setShowOutput(true);
+          else if ('show' in action && action.show === 'context') {
+            askContext();
+            // /context can be home's first line: no message follows it, so the welcome need not wait for one.
+            setFirstOnItsWay(false);
+          } else if ('show' in action) setShowOutput(true);
           else setError(action.error);
         });
       }),
-    [connection, sessionId, onGo],
+    [connection, sessionId, onGo, askContext],
   );
 
   const follow = useFollowEnd();
@@ -394,6 +403,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     used={state.status.contextUsed}
                     limit={state.status.contextLimit}
                     compactAt={state.status.contextCompactAt}
+                    buttonRef={contextMenu.button}
+                    asked={contextMenu.asked}
+                    open={contextMenu.shown}
                   />
                 }
                 footer={
@@ -412,6 +424,17 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     onTogglePlan={() => void takeStep({ kind: 'plan', on: !state.status.planMode })}
                   />
                 }
+              />
+              {/* After the composer, whose ring it opens at: the menu looks for its button as it is drawn, so before it
+                  the press that follows the first count would find no menu. */}
+              <SessionContextMenu
+                connection={connection}
+                sessionId={sessionId}
+                open={contextMenu.shown}
+                blocked={state.prompt !== undefined}
+                onClose={contextMenu.close}
+                onOpen={contextMenu.open}
+                anchorRef={contextMenu.button}
               />
             </div>
           }

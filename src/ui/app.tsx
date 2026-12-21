@@ -6,6 +6,7 @@ import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
 import { type CustomCommand, loadCommands } from '../custom/commands';
 import { loadSkills } from '../custom/skills';
+import type { ContextBreakdown } from '../interaction/contextview';
 import { editRefusal, routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
@@ -22,6 +23,7 @@ import { INSET, Inset, MemoryReview, Select, useTicker } from './components';
 import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
+import { ContextPanel } from './contextpanel';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
 import { truncateEnd } from './graphemes';
@@ -103,6 +105,8 @@ export function App({
   const [picker, setPicker] = useState<Picker | null>(null);
   // /model: the model picker, with Find on Hugging Face and downloads.
   const [browser, setBrowser] = useState<ModelBrowser | null>(null);
+  // /context: where the context goes, as it was when the panel opened.
+  const [context, setContext] = useState<ContextBreakdown | null>(null);
   // /undo or /rewind found changes made outside quail and asks before overwriting them.
   const [conflict, setConflict] = useState<ConflictPrompt | null>(null);
   /** Close the conflict dialog, then act on the choice (a rewind replays the transcript, so the dialog goes first). */
@@ -289,6 +293,17 @@ export function App({
     }
   }
 
+  /**
+   * Opens a dialog in place of the /context panel. /context answers at once, so it can be opened while another command
+   * is still reading its list (/model's catalogues, /resume's sessions); both on screen would both take each key.
+   */
+  const inPlaceOfContext =
+    <A extends unknown[]>(open: (...args: A) => void) =>
+    (...args: A) => {
+      setContext(null);
+      open(...args);
+    };
+
   // ── slash commands ────────────────────────────────────────────────────────
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
@@ -302,16 +317,20 @@ export function App({
     clear,
     clearScreen,
     replay,
-    setPicker,
-    setEditing,
+    setPicker: inPlaceOfContext(setPicker),
+    setEditing: inPlaceOfContext(setEditing),
     prepareSend,
-    openModelBrowser: (b) => {
+    openModelBrowser: inPlaceOfContext((b) => {
       b.onClose = () => setBrowser(null);
       setBrowser(b);
+    }),
+    openContext: (b) => {
+      setBrowser(null);
+      setContext(b);
     },
-    setConflict,
-    setConnect,
-    openSettings: () => setSettings(true),
+    setConflict: inPlaceOfContext(setConflict),
+    setConnect: inPlaceOfContext(setConnect),
+    openSettings: inPlaceOfContext(() => setSettings(true)),
     requestExit,
     showLastOutput,
     toggleAuto,
@@ -454,10 +473,11 @@ export function App({
     review: !!review,
     connect: !!connect,
     closeConnect: () => setConnect(null),
-    picker: !!picker || !!browser || !!conflict || settings,
+    picker: !!picker || !!browser || !!context || !!conflict || settings,
     closePicker: () => {
       setPicker(null);
       setBrowser(null);
+      setContext(null);
       setSettings(false);
       if (conflict) answerConflict(conflict, 'cancel');
     },
@@ -556,6 +576,16 @@ export function App({
 
         {browser ? <ModelPanel browser={browser} width={width - 6} visible={Math.max(3, (rows || 24) - 16)} /> : null}
 
+        {/* It opens mid-turn too: while an approval waits it stands aside, or one Enter would answer both. */}
+        {context && !approval ? (
+          <ContextPanel
+            breakdown={context}
+            width={width - 4}
+            rows={Math.max(7, (rows || 24) - 14)}
+            onClose={() => setContext(null)}
+          />
+        ) : null}
+
         {review ? (
           <MemoryReview
             facts={review}
@@ -591,7 +621,16 @@ export function App({
               // A new box per edit, so it opens holding the message; the usual prompt comes back empty after it.
               key={editing ? `edit:${editing.id}:${editRedraws}` : 'prompt'}
               initialValue={editing?.text}
-              active={!approval && !picker && !browser && !conflict && !connect && !settings && phase !== 'remembering'}
+              active={
+                !approval &&
+                !picker &&
+                !browser &&
+                !context &&
+                !conflict &&
+                !connect &&
+                !settings &&
+                phase !== 'remembering'
+              }
               onSubmit={editing ? (text) => sendEdit(editing, text) : submit}
               // ↑ in the edit box offers messages only: a command from history is not something to send as one.
               history={editing ? messageHistory : history.current}

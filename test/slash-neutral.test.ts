@@ -53,6 +53,25 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
 }
 
 describe('commands without the terminal UI', () => {
+  it('/context opens the front end’s own view when it has one, and prints the report when it has none', async () => {
+    const contextSnapshot = () => ({
+      system: 'You are quail.',
+      tools: [],
+      messages: [],
+      model: 'small',
+      budget: 10_000,
+      lastPromptTokens: 0,
+    });
+    const headless = recordingHost({ contextSnapshot } as unknown as Partial<Session>);
+    expect(await runCommand(headless.host, '/context')).toBe('ran');
+    expect(headless.calls.said[0]).toContain('usable tokens');
+    const showContext = vi.fn();
+    const panel = recordingHost({}, { showContext });
+    expect(await runCommand(panel.host, '/context')).toBe('ran');
+    expect(showContext).toHaveBeenCalledTimes(1);
+    expect(panel.calls.said).toEqual([]);
+  });
+
   it('runs /help against a recording host', async () => {
     const { host, calls } = recordingHost();
     expect(await runCommand(host, '/help')).toBe('ran');

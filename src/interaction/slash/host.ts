@@ -63,6 +63,11 @@ export interface CommandHost {
    * Without it /model falls back to `pick`.
    */
   browseModels?(choices: ModelChoices): void;
+  /**
+   * Open the front end's own view of where the context goes (/context): the terminal's panel, the page's popover.
+   * Without it /context prints the Markdown report.
+   */
+  showContext?(): void;
   /** The models this engine offers, for checking a typed `/model <name>`. Defaults to the real list; the engine's tests replace it. */
   offeredModels?(wanted: string[]): Promise<OfferedModels>;
   /** Make another session the current one (/resume, /code, /chat). */

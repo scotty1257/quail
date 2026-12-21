@@ -38,6 +38,7 @@ import {
 import { createSession } from '../modes';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
+import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
@@ -250,6 +251,8 @@ export class SessionHost {
   private readonly mockups?: MockupBridge;
   private readonly offeredModels: (config: Config, wanted: string[]) => Promise<OfferedModels>;
   private readonly modelCheckMs: number;
+  /** Whether the session hub runs this host, so its clients are quail's own pages. */
+  private readonly hubServed: boolean;
   /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
   private opening = false;
   private live?: Live;
@@ -260,6 +263,7 @@ export class SessionHost {
     if (o.sendEffect) this.sendEffect = o.sendEffect;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
+    this.hubServed = viewers !== undefined;
     if (viewers)
       this.viewer = new ViewerBridge({
         emit: (controller) => {
@@ -356,6 +360,9 @@ export class SessionHost {
       case 'session.diff':
         // As /diff, which does not wait for idle: mid-turn it shows what the turn has changed so far.
         return changesOf(live.session, frame.params.scope);
+      case 'session.context':
+        // As /context, which does not wait for idle: mid-turn it counts what the conversation holds so far.
+        return contextOf(live.session);
       case 'session.revise':
         return this.revise(live, frame.params, sender, frame.requestId);
       case 'turn.submit':
@@ -720,6 +727,9 @@ export class SessionHost {
       confirm: (p) =>
         this.ask(live, { type: 'confirm', title: p.title, body: p.body, patch: p.patch, items: p.choices }),
       open: (surface, arg) => effect({ effect: 'open', surface, ...optional({ arg }) }),
+      // Only the hub's pages have the popover (they ask for session.context as it opens); the stdio helper's app
+      // doesn't know the surface, so there the command prints its report.
+      ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),
       replaceSession: (next) => {
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
@@ -1429,6 +1439,20 @@ async function changesOf(session: Session, scope: 'session' | 'turn'): Promise<S
   } catch (e) {
     return failure('unavailable', `Couldn't get the diff: ${messageOf(e)}`);
   }
+}
+
+/**
+ * What session.context replies. It reads the session and changes nothing. A budget that is not a count (an unusable
+ * [context] setting) is refused: every share on the page would be of nothing.
+ */
+function contextOf(session: Session): Served {
+  const context = sessionContext(session);
+  if (!Number.isSafeInteger(context.budget) || context.budget <= 0)
+    return failure(
+      'unavailable',
+      'quail does not know how much context this model has. Check [context] in config.toml.',
+    );
+  return ok<'session.context'>(context);
 }
 
 /**

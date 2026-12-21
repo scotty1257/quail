@@ -7,6 +7,7 @@ import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand } from '../mcp/prompts';
 import { flushCapture } from '../memory/capture';
 import { resolvePath } from '../pathutil';
+import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
@@ -101,6 +102,7 @@ export function commandHostFor(
       const deps = browserDeps(session.config, { select, notice: (m) => h.notice(m.text, m.tone) });
       h.openModelBrowser(new ModelBrowser(listEntries(local, others as SelectItem<string>[], session.model), deps));
     },
+    showContext: () => h.openContext(sessionContext(session)),
     replaceSession: (next) => {
       session = next;
       h.switchSession(next);

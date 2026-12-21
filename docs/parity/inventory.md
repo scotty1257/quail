@@ -30,6 +30,7 @@ Classifications:
 | session-command:code | session-command | code | Mode picker in a new window; one window per folder and mode |
 | slash:/auto | slash | toggle auto mode (approve edits & commands) | Auto switch under the message box; Conversation ▸ Auto Mode |
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
+| slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 
 ## engine-only
@@ -188,7 +189,6 @@ Classifications:
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
 | slash:/compact | slash | summarize the conversation to free context |  |
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
-| slash:/context | slash | where the context goes: prompt, tools, messages, results |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
 | slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) |  |
@@ -387,7 +387,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/code | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/compact | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/config | slash | Type it in the composer; the hub runs it and shows its output |
-| slash:/context | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/context | slash | The ring by Send, or /context: a menu of where the context goes |
 | slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/delete | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/diff | slash | Type it in the composer; the hub runs it and shows its output |

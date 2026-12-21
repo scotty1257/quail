@@ -34,6 +34,17 @@ export interface ContextMeterView {
   tip: string;
 }
 
+/**
+ * The meter before the engine has a count, for a conversation whose owner asked for its context (/context): an empty
+ * ring, so the breakdown has a button to open at.
+ */
+export const UNMEASURED_METER: ContextMeterView = {
+  used: 0,
+  limit: 0,
+  fill: 0,
+  tip: 'No tokens of context counted yet',
+};
+
 const whole = (n: number): string => n.toLocaleString('en');
 
 /**

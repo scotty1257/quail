@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { CommandArgs, CommandCategory } from '../../interaction/commands';
+import type { ContextBreakdown } from '../../interaction/contextview';
 import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
@@ -278,6 +279,8 @@ export type MethodResults = {
    * were left out to fit the frame.
    */
   'session.diff': { heading: string; patch: string; truncated?: true };
+  /** Names and counts only: the one text in it is the start of a tool result among the `largest`. */
+  'session.context': ContextBreakdown;
   'session.revise': { action: 'retry' | 'edit' | 'delete'; turn: number; later: number };
   /** `queued` when the message waits for the running turn, else the new turn's id. */
   'turn.submit': { turnId: string; queued?: undefined } | { queued: true; turnId?: undefined };

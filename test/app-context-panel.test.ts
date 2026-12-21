@@ -1,0 +1,216 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import type * as ModelList from '../src/interaction/modellist';
+import { createSession } from '../src/modes';
+import { App } from '../src/ui/app';
+import { FakeOllama } from './fake-ollama';
+
+/*
+ * /context in the running terminal app: the panel takes the keys where the /model picker does, in place of the prompt
+ * box, prints nothing into the transcript, and leaves a running turn and a waiting approval alone.
+ */
+const fake = new FakeOllama();
+
+/** What /model's list waits for before it is read: nothing, unless a test holds it back as a slow catalogue would. */
+const list = vi.hoisted(() => ({ held: Promise.resolve() as Promise<void> }));
+vi.mock('../src/interaction/modellist', async (original) => {
+  const real = await original<typeof ModelList>();
+  return {
+    ...real,
+    listModelChoices: async (...args: Parameters<typeof real.listModelChoices>) => {
+      await list.held;
+      return real.listModelChoices(...args);
+    },
+  };
+});
+
+beforeAll(async () => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-app-context-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  await fake.start();
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await fake.close();
+});
+beforeEach(async () => {
+  await fake.idle();
+  fake.reset();
+});
+
+const UP = '\x1b[A';
+const DOWN = '\x1b[B';
+const ESC = '\x1b';
+const CTRL_C = '\x03';
+const FOOTER = '↑↓ select · enter details · esc close';
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(check: () => boolean, what: string, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await wait(20);
+  }
+}
+
+/** The app in `mode` at a terminal size, with ways to press keys and read the last frame without its colours. */
+function app(o: { mode?: 'chat' | 'code'; columns?: number; rows?: number } = {}) {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+  stdin.isTTY = true;
+  stdin.setRawMode = () => stdin;
+  stdin.ref = () => stdin;
+  stdin.unref = () => stdin;
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+  stdout.columns = o.columns ?? 120;
+  stdout.rows = o.rows ?? 40;
+  let frame = '';
+  const write = stdout.write.bind(stdout);
+  stdout.write = ((chunk: string) => {
+    frame = String(chunk);
+    return write(chunk);
+  }) as typeof stdout.write;
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    memory: { ...DEFAULTS.memory, capture: 'off' },
+    models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
+  };
+  const cwd = mkdtempSync(join(tmpdir(), 'quail-app-context-cwd-'));
+  writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+  const session = createSession({ config, mode: o.mode ?? 'chat', cwd, model: 'small' });
+  const ink = render(createElement(App, { session, version: 'test', fullscreen: true }), {
+    stdin,
+    stdout,
+    debug: true,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
+  const plain = () => frame.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  const send = async (keys: string) => {
+    stdin.push(keys);
+    await wait(60);
+  };
+  const type = async (line: string) => {
+    await send(line);
+    await until(() => plain().includes(`› ${line}`), `${line} in the prompt box`);
+    await send('\r');
+  };
+  /** The prompt box is up and takes keys: it listens in an effect, after the first frame that shows it. */
+  const ready = async (placeholder: string) => {
+    await until(() => plain().includes(placeholder), 'the prompt');
+    await wait(200);
+  };
+  return { session, plain, ready, send, type, stop: () => ink.unmount() };
+}
+
+describe('/context in the terminal app', { timeout: 30_000 }, () => {
+  it.each([
+    [120, 40],
+    [80, 24],
+  ])('opens the panel at %i×%i inside the screen, and prints nothing', async (columns, rows) => {
+    const a = app({ columns, rows });
+    try {
+      await a.ready('Message quail');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel');
+      const lines = a.plain().split('\n');
+      expect(lines.length).toBeLessThanOrEqual(rows + 1);
+      for (const shown of ['usable tokens', '❯ █ System prompt', 'Compaction buffer', 'quail summarizes older turns'])
+        expect(a.plain()).toContain(shown);
+      expect(a.plain()).not.toContain('/compact` summarizes');
+      expect(a.session.conversation.view.messages).toEqual([]);
+      await a.send('\r');
+      await until(() => a.plain().includes('Context: System prompt'), 'the parts');
+      await a.send(ESC);
+      await until(() => a.plain().includes(FOOTER), 'the overview again');
+      await a.send(ESC);
+      await until(() => !a.plain().includes(FOOTER), 'the panel to close');
+      // The prompt has the keys again.
+      await a.send('hello');
+      expect(a.plain()).toContain('hello');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('closes on ctrl+c without arming the exit, and keeps typed keys from the prompt while open', async () => {
+    const a = app();
+    try {
+      await a.ready('Message quail');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel');
+      await a.send('zzz');
+      expect(a.plain()).not.toContain('zzz');
+      await a.send(CTRL_C);
+      await until(() => !a.plain().includes(FOOTER), 'the panel to close');
+      expect(a.plain()).not.toMatch(/again to (quit|exit)/i);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('leaves a running turn alone, and gives way to an approval so one Enter cannot answer it', async () => {
+    fake.responder = (req) => {
+      if (!req.tools?.length) return { content: 'Title' };
+      if (req.messages.some((m) => m.role === 'tool')) return { content: 'All done.' };
+      // The delay is before each word, so the call comes a couple of seconds after the turn starts.
+      return {
+        content: 'Making it now.',
+        tool_calls: [{ function: { name: 'run_command', arguments: { command: 'touch made.txt' } } }],
+        delayMs: 700,
+      };
+    };
+    const a = app({ mode: 'code' });
+    try {
+      await a.ready('Ask quail to build');
+      await a.type('make it');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel mid-turn');
+      await a.send(DOWN);
+      await a.send(UP);
+      await until(() => a.plain().includes('touch made.txt') && !a.plain().includes(FOOTER), 'the approval');
+      // The box listens for keys in an effect, after the frame that shows it.
+      await wait(200);
+      await a.send('y');
+      await until(() => a.plain().includes('All done.'), 'the turn to finish');
+      // The panel comes back as it was once the approval is answered.
+      expect(a.plain()).toContain(FOOTER);
+      await a.send(ESC);
+      await until(() => !a.plain().includes(FOOTER), 'the panel to close');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('gives way to the /model picker when its slow list arrives, so one key never moves both', async () => {
+    let arrive = () => {};
+    list.held = new Promise((r) => {
+      arrive = r;
+    });
+    const a = app();
+    try {
+      await a.ready('Message quail');
+      await a.type('/model');
+      await a.type('/context');
+      await until(() => a.plain().includes(FOOTER), 'the panel');
+      arrive();
+      await until(() => a.plain().includes('Choose a model'), 'the picker');
+      expect(a.plain()).not.toContain(FOOTER);
+      await a.send(ESC);
+      await until(() => !a.plain().includes('Choose a model'), 'the picker to close');
+      expect(a.plain()).not.toContain(FOOTER);
+    } finally {
+      list.held = Promise.resolve();
+      a.stop();
+    }
+  });
+});

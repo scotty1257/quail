@@ -613,6 +613,7 @@ describe('/edit and /delete in the terminal', () => {
       setEditing: vi.fn(),
       prepareSend: vi.fn(async (text: string) => ({ send: () => send(text) })),
       openModelBrowser: vi.fn(),
+      openContext: vi.fn(),
       setConflict: vi.fn(),
       setConnect: vi.fn(),
       openSettings: vi.fn(),

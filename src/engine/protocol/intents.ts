@@ -72,6 +72,11 @@ export const methodSchemas = {
    */
   'session.diff': z.strictObject({ sessionId, scope: z.enum(['session', 'turn']) }),
   /**
+   * 1.15: where the conversation's context goes, for the page's context popover: the tokens each category and its
+   * parts take, by name. Read-only, and answered mid-turn too.
+   */
+  'session.context': z.strictObject({ sessionId }),
+  /**
    * 1.3: change an idle conversation at a message the owner typed, named by the `turn` number its turn.ended
    * carried. `retry` runs the last message again (`turn`, when given, must be the last); `edit` sends `text` in the
    * message's place; `delete` removes it. Each takes everything after the message with it. The reply is
