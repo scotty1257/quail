@@ -729,13 +729,25 @@
 
 /*
  * The sidebar's foot: the account (avatar and name) takes the row and the gear sits at its end. In the rail the two
- * stack, centred on the icons above.
+ * stack, centred on the icons above. A hairline over it parts it from the list, which scrolls away under it.
+ * The line is inset by a row's own padding, as wide as the divider above Recent (.shell-divider).
  */
 .shell-foot {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
   min-width: 0;
+  padding-block-start: var(--spacing-2);
+}
+
+.shell-foot::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--spacing-2);
+  block-size: 1px;
+  background-color: var(--color-border);
 }
 
 .shell-foot-rail {

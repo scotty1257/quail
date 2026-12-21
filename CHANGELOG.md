@@ -97,6 +97,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Changed
 - quail web and the Quail app: in dark mode the sidebar is darker, closer to the chat's background.
+- quail web and the Quail app: a thin line above the account (This Mac in the app) and the settings gear parts them from the rest of the sidebar.
 - quail web's model button, under the message box, shows the running model's lab logo (the one its row has in the model menu) instead of a chip icon, or sparks for a model whose lab has no logo.
 - In quail web and the Quail app, Home no longer offers the Today's briefing chip while the Mode picker is on Code; the chip is back when you switch to Chat, Work or Ask.
 - **The model picker is roomier and scrolls through every model.** In quail web and the Quail app it opens wider and taller (560 by 600 where the window has room), and scrolling or the arrow keys load the rest of the list as you reach it, so all of OpenRouter's several hundred models are in reach, not only the first 50. Amazon, MiniMax, Particle AI, Perplexity, StepFun, TypeSafe and Xiaomi models now show their lab's logo.

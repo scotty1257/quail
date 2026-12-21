@@ -25,6 +25,7 @@ import {
   ShellNav,
   type ShellNavProps,
 } from '../web/src/views/Shell';
+import { declaredAtTop } from './css';
 
 /** The shell as a wide window draws it: the pages in the icon rail beside the page. */
 const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
@@ -656,6 +657,13 @@ describe("the sidebar's foot", () => {
     const html = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: NOW }] });
     expect(foot(html)).toContain('shell-account');
     expect(html.indexOf('shell-foot')).toBeGreaterThan(html.indexOf('href="/extensions"'));
+  });
+
+  it('is parted from the list above by a hairline, in the full sidebar, the rail and the drawer alike', () => {
+    expect(declaredAtTop('.shell-foot::before', 'block-size')).toBe('1px');
+    expect(declaredAtTop('.shell-foot::before', 'background-color')).toBe('var(--color-border)');
+    // As wide as the divider above Recent, so the drawer's two lines start and end together.
+    expect(declaredAtTop('.shell-foot::before', 'inset-inline')).toBe(declaredAtTop('.shell-divider', 'margin-inline'));
   });
 
   it('has an account row in the drawer: the initial in a circle and the name, opening a menu', () => {
