@@ -2529,8 +2529,8 @@ button.row-title:disabled {
    * Literata's descenders reach about 2px below a 1.2 line at this size, and background-clip: text paints only inside
    * the box, so the tails of g, y and p were cut off. The padding gives the paint room; the margin takes it back.
    */
-  padding-block: 0.2em;
-  margin-block: -0.2em;
+  padding-block: var(--spacing-1-5);
+  margin-block: calc(-1 * var(--spacing-1-5));
   padding-inline-start: var(--quail-home-inset);
   font-family: var(--font-family-display);
   font-size: var(--quail-greeting-size);

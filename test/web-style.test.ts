@@ -1124,9 +1124,9 @@ describe('the browser stylesheet', () => {
       // nothing outside the box, so the tails were cut off. Padding grows the painted area; an equal negative margin
       // keeps the greeting where it was.
       const top = (p: string) => declaredAtTop('.home-greeting', p);
-      const pad = /^(\d*\.?\d+)em$/.exec(top('padding-block') ?? '')?.[1];
-      expect(Number(pad)).toBeGreaterThanOrEqual(0.1);
-      expect(top('margin-block')).toBe(`-${pad}em`);
+      const pad = top('padding-block') ?? '';
+      expect(lengthPx(pad)).toBeGreaterThanOrEqual(3);
+      expect(top('margin-block')).toBe(`calc(-1 * ${pad})`);
     });
 
     it("declares the serif over the whole of its weight axis, and carries the Literata project's own licence", () => {
