@@ -110,7 +110,7 @@ export const FJORD: Record<'light' | 'dark', CoveyRoles> = {
   },
   dark: {
     page: '#0f1717',
-    side: '#1a2626',
+    side: '#151f1f',
     surface: '#1a2626',
     code: '#142020',
     fill: '#223131',

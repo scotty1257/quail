@@ -61,7 +61,7 @@ describe('palette', () => {
     });
     expect(FJORD.dark).toMatchObject({
       page: '#0f1717',
-      side: '#1a2626',
+      side: '#151f1f',
       surface: '#1a2626',
       fill: '#223131',
       line: '#2b3c3c',

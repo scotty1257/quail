@@ -30,13 +30,13 @@ export interface GlassPanel {
  * How the panel sits and what it's tinted, in CSS pixels at the page's 100% zoom. The inset and radius are app.css's
  * --quail-glass-inset (8px) and --quail-glass-radius (18px), which draw the chat-coloured margin around the panel: a
  * test holds them equal. 18 at an 8px inset keeps the panel's corners concentric with the window's. The tints are the
- * sidebar's glass before (astryx.css, --quail-sidebar-glass), so the sidebar stays as dark as the author chose.
+ * sidebar's CSS glass (astryx.css, --quail-sidebar-glass), so the sidebar is as dark on either: a test holds them equal.
  */
 export const SIDEBAR_GLASS = {
   inset: 8,
   radius: 18,
   tintLight: [0xf7 / 255, 1, 1, 0x9e / 255],
-  tintDark: [0x0c / 255, 0x21 / 255, 0x21 / 255, 0x9b / 255],
+  tintDark: [0x0d / 255, 0x1a / 255, 0x1a / 255, 0xb5 / 255],
 } as const;
 
 /**

@@ -1402,10 +1402,13 @@ describe('the surfaces and the one column', () => {
     light: { base: 113, through: 0.478 },
   };
 
-  /** The glass first solved to show the sidebar fill at 65%, which Astryx laid down twice: the sidebar the author chose. */
-  const CHOSEN_GLASS: Record<Theme, string> = { dark: '#0c21215f', light: '#f7ffff62' };
+  /** The sidebar's colour over the HUD material in front of a grey desktop of `behind` (0 to 255). */
+  const glassOver = (glass: string, theme: Theme, behind: number): string => {
+    const level = Math.round(HUD[theme].base + HUD[theme].through * behind);
+    return paint(glass, theme, `#${level.toString(16).padStart(2, '0').repeat(3)}`);
+  };
 
-  it.each(THEMES)('frosts the sidebar in the Quail app as dark as the glass it had laid twice, in %s', (theme) => {
+  it('frosts the sidebar in the Quail app once, as an image', () => {
     // Painted once, as an image: Astryx's nav and its sticky header and foot inherit the background colour, so a
     // translucent colour there was laid down again under each of them, and the header and foot came out darker.
     const selector = ':root[data-title-bar="hidden"] .astryx-app-shell-sidenav';
@@ -1413,16 +1416,33 @@ describe('the surfaces and the one column', () => {
     const image = declared(selector, 'background-image') ?? '';
     expect(image).toContain('linear-gradient(var(--quail-sidebar-glass), var(--quail-sidebar-glass))');
     expect(image.match(/--quail-sidebar-glass/g)).toHaveLength(2);
-    const grey = (v: number) => `#${Math.round(v).toString(16).padStart(2, '0').repeat(3)}`;
-    const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+  });
+
+  it('keeps the dark sidebar close to the chat: nearer than the surface colour, and its glass never under the page', () => {
+    const page = luminance(FJORD.dark.page);
+    const fill = luminance(token('quail-sidebar-fill').dark);
+    expect(fill - page).toBeLessThan((luminance(FJORD.dark.surface) - page) * 0.6);
+    // The glass the author found too light, over the same desktops.
+    const FORMER_GLASS = '#0c21219b';
     for (const behind of [0, 128, 255]) {
-      const material = grey(HUD[theme].base + HUD[theme].through * behind);
-      const shown = channels(paint('var(--quail-sidebar-glass)', theme, material));
-      const spec = channels(paint(CHOSEN_GLASS[theme], theme, paint(CHOSEN_GLASS[theme], theme, material)));
-      for (const [i, value] of shown.entries()) {
-        expect(Math.abs(value - spec[i]), `${theme} over ${grey(behind)}: ${shown} vs ${spec}`).toBeLessThanOrEqual(1);
-      }
+      const shown = luminance(glassOver('var(--quail-sidebar-glass)', 'dark', behind));
+      expect(shown, `over ${behind}`).toBeLessThan(luminance(glassOver(FORMER_GLASS, 'dark', behind)));
+      expect(shown, `over ${behind}`).toBeGreaterThanOrEqual(page);
     }
+  });
+
+  it("tints the Liquid Glass panel with the sidebar's own glass, in both themes", () => {
+    const hex = (tint: readonly number[]) =>
+      `#${tint
+        .map((c) =>
+          Math.round(c * 255)
+            .toString(16)
+            .padStart(2, '0'),
+        )
+        .join('')}`;
+    expect({ light: hex(SIDEBAR_GLASS.tintLight), dark: hex(SIDEBAR_GLASS.tintDark) }).toEqual(
+      token('quail-sidebar-glass'),
+    );
   });
 
   it('lays a sheen down the sidebar and a hairline of light on its edge with the chat, so it reads as glass', () => {

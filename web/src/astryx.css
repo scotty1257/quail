@@ -143,20 +143,21 @@
   --quail-popover-shadow: 0 14px 26px rgb(0 0 0 / 0.28);
 
   /*
-   * The surfaces. The sidebar is lighter than the chat in both themes: in the Quail app it is frosted glass (app.css),
-   * so what is behind the window tints it; a browser paints it solid. The chat fill is the main area's solid paint,
-   * and is the page colour itself (an alias), so no surface painted with the body can drift from it. The depth is
-   * outlined: what sits on the page stands off it by its fill and a hairline, with no shadow, so the composer is the
-   * surface colour edged in the border colour. Only what floats over the page (menus, popovers, tooltips) casts one.
+   * The surfaces. The sidebar is lighter than the chat in both themes, in the dark by only half a surface's step. In
+   * the Quail app it is frosted glass (app.css), so what is behind the window tints it; a browser paints it solid. The
+   * chat fill is the main area's solid paint, and is the page colour itself (an alias), so no surface painted with the
+   * body can drift from it. The depth is outlined: what sits on the page stands off it by its fill and a hairline, with
+   * no shadow, so the composer is the surface colour edged in the border colour. Only what floats over the page (menus,
+   * popovers, tooltips) casts one.
    */
-  --quail-sidebar-fill: light-dark(#f2f7f7, #1a2626);
+  --quail-sidebar-fill: light-dark(#f2f7f7, #151f1f);
   /*
    * The sidebar in the Quail app: laid over the window's HUD material, which blurs the desktop. The HUD material is
-   * itself a tinted layer (measured: 20 + 56% of what is behind in dark mode, 113 + 48% in light). This was first
-   * solved to show the fill at 65% (#0c21215f in dark), but Astryx laid it down twice, and the author chose that darker
-   * sidebar over the solved one. So this is that colour at the alpha the two layers made together, painted once.
+   * itself a tinted layer (measured: 20 + 56% of what is behind in dark mode, 113 + 48% in light). The dark one
+   * stays close to the chat, as the author asked: over a black desktop it is about the page colour, and over a lighter
+   * one it lifts off it. electron/glass.ts tints the Liquid Glass panel with the same two.
    */
-  --quail-sidebar-glass: light-dark(#f7ffff9e, #0c21219b);
+  --quail-sidebar-glass: light-dark(#f7ffff9e, #0d1a1ab5);
   /*
    * What makes the sidebar read as glass rather than a tint: light catching its top and fading down its length, and a
    * hairline of light along its edge with the chat.
