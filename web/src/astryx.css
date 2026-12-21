@@ -188,9 +188,9 @@
   --quail-composer-shadow-colour: light-dark(rgb(24 36 36 / 16%), rgb(0 0 0 / 45%));
   --quail-composer-shadow: 0 0.5rem 1.5rem -0.5rem var(--quail-composer-shadow-colour);
   /*
-   * The glass the owner's bubbles and the composer's box are drawn as, after the sidebar's: light catching the top
-   * and fading down (--quail-glass-sheen, an image over the fill), and a rim of light just inside the top edge
-   * (--quail-glass-rim, an inset line that follows the corners). Neither is a shadow cast on the page: the depth stays
+   * The glass the owner's bubbles, quail's turns and the composer's box are drawn as, after the sidebar's: light
+   * catching the top and fading down (--quail-glass-sheen, an image over the fill), and a rim of light just inside the
+   * top edge (--quail-glass-rim, an inset line that follows the corners). Neither is a shadow cast on the page: the depth stays
    * outlined. The sheen is the sidebar's. In the dark theme it lightens the ground under light words: the bubble's
    * words keep 7:1 under it at its strongest, and the composer keeps it in its padding, above the field.
    */

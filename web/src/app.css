@@ -3188,6 +3188,10 @@ button.row-title:disabled {
  * transcript's gap between them. On a phone, where the shell draws no sidebar, the padding is a step less, so a
  * tool's row keeps its width before it cuts its label.
  *
+ * It is glass as the owner's bubble is, on its own fainter fill: the sheen, the rim of light inside the top edge and
+ * the hairline (--quail-glass-* in astryx.css). The sheen fades out 144px down (or at the foot of a shorter turn), so
+ * a long turn has it at its top, not stretched thin over its whole length, and it holds still as the turn grows.
+ *
  * The tint darkens the light page a step, and the warning's words (a warning notice, a call that left a failed
  * check) had nothing to spare there: 4.66:1 on the page and 4.28:1 on the tint. Inside a turn the warning takes a
  * tenth of the ink, which moves it away from the ground in either theme, to 4.74:1 on the light tint. It goes by way
@@ -3197,8 +3201,11 @@ button.row-title:disabled {
 .turn-band {
   --quail-turn-warning: var(--color-text-warning);
   padding: var(--spacing-3);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   background-color: color-mix(in srgb, var(--color-text-primary) 4.5%, transparent);
+  background-image: linear-gradient(var(--quail-glass-sheen), transparent min(100%, calc(var(--spacing-12) * 3)));
+  box-shadow: var(--quail-glass-rim-shadow);
 }
 
 .astryx-app-shell:has(.astryx-app-shell-sidenav) .turn-band {
@@ -3222,7 +3229,7 @@ button.row-title:disabled {
 /*
  * The transcript is two-sided: the owner's bubble on the right in the muted fill, glassy and edged in a hairline of
  * the border colour and round at every corner (see --quail-bubble-* in astryx.css), and quail's words on the left
- * with no bubble (see .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the
+ * in the turn's own box (see .turn-band and .assistant). The owner's text keeps its line breaks and breaks long words, and is set in the
  * messages' type (--quail-message-*), so question and answer match.
  */
 .user-bubble {

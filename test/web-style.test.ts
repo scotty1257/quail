@@ -2496,7 +2496,7 @@ describe("quail's turns and its answers", () => {
   ];
   const MARKS = ['color-text-success', 'color-icon-secondary', 'color-text-disabled', 'color-icon-disabled'];
 
-  it.each(THEMES)("reads every colour a turn draws with on the turn's tint (%s)", (theme) => {
+  it.each(THEMES)("reads every colour a turn draws with on the turn's tint, under its sheen or not (%s)", (theme) => {
     const page = paint('var(--quail-chat-fill)', theme, token('color-background-body')[theme]);
     const fill = declaredAtTop('.turn-band', 'background-color');
     if (!fill) throw new Error('.turn-band paints no tint');
@@ -2505,13 +2505,27 @@ describe("quail's turns and its answers", () => {
     // The band's own properties read the theme's colours; the rows inside it read the band's.
     const outer = Object.fromEntries(Object.entries(ownVars('.turn-band')).map(([n, v]) => [n, paint(v, theme, band)]));
     const vars = { ...outer, ...ownVars('.turn-rows') };
-    const short = [...WORDS.map((n) => [n, 4.5] as const), ...MARKS.map((n) => [n, 3] as const)].flatMap(
-      ([name, least]) => {
-        const ratio = contrast(paint(`var(--${name})`, theme, band, vars), band);
-        return ratio < least ? [`--${name} ${ratio.toFixed(2)}:1`] : [];
-      },
+    const lit = paint('var(--quail-glass-sheen)', theme, band);
+    const least = [...WORDS.map((n) => [n, 4.5] as const), ...MARKS.map((n) => [n, 3] as const)];
+    const short = [band, lit].flatMap((ground) =>
+      least.flatMap(([name, bar]) => {
+        const ratio = contrast(paint(`var(--${name})`, theme, ground, vars), ground);
+        return ratio < bar ? [`--${name} on ${ground} ${ratio.toFixed(2)}:1`] : [];
+      }),
     );
     expect(short).toEqual([]);
+  });
+
+  it("draws quail's turn as glass: the bubbles' sheen near its top, their rim and their hairline", () => {
+    // The sheen stops 144px down, so a long turn has it at its top and not stretched thin over its whole length, and
+    // it does not move as the turn grows.
+    expect(declaredAtTop('.turn-band', 'background-image')).toBe(
+      'linear-gradient(var(--quail-glass-sheen), transparent min(100%, calc(var(--spacing-12) * 3)))',
+    );
+    expect(declaredAtTop('.turn-band', 'box-shadow')).toBe('var(--quail-glass-rim-shadow)');
+    expect(declaredAtTop('.turn-band', 'border')).toBe('1px solid var(--color-border)');
+    // Nothing scrolls behind a turn, so a blur would only cost frames.
+    expect(declaredAtTop('.turn-band', 'backdrop-filter')).toBeUndefined();
   });
 
   it('spaces the items of a list in an answer about 0.55em apart', () => {
