@@ -4,6 +4,7 @@ import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
+import { INTERRUPTED } from '../interaction/strip';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -340,7 +341,7 @@ export function useTurn({
       commitThought();
       if (text$.trim()) commitText(true);
       const err = e as Error;
-      if (err.name === 'AbortError' || ac.signal.aborted) notice('Interrupted', 'warn');
+      if (err.name === 'AbortError' || ac.signal.aborted) notice(INTERRUPTED, 'warn');
       else notice(err.message, 'error');
     } finally {
       if (opts.model) s.model = restore.model;

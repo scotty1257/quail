@@ -11,7 +11,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
-import { harnessNoteLine, stripContext } from './strip';
+import { harnessNoteLine, INTERRUPTED, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
 export type ShareFormat = 'html' | 'markdown';
@@ -95,10 +95,11 @@ function markdownDocument(messages: readonly Message[], title: string, date: Dat
     if (isHarnessMessage(m)) lines.push(`> ⚙ ${harnessNoteLine(m.content)}`, '');
     else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
     else if (m.role === 'assistant') {
-      const answer = withoutLeadingThinking(m.content);
+      const { text: answer, interrupted } = answerShown(m.content);
       if (answer.trim()) lines.push('## quail', '', answer, '');
       for (const c of m.tool_calls ?? [])
         lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
+      if (interrupted) lines.push(`_${INTERRUPTED}_`, '');
     }
   }
   return lines.join('\n');
@@ -132,6 +133,9 @@ function withoutLeadingThinking(content: string): string {
   return content.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, '');
 }
 
+/** An answer as a shared page shows it: without that reasoning, and without quail's own note when it was cut off. */
+const answerShown = (content: string) => replyShown(withoutLeadingThinking(content));
+
 function messageHtml(m: Message): string[] {
   if (isHarnessMessage(m)) return [`<p class="note">⚙ ${escapeHtml(harnessNoteLine(m.content))}</p>`];
   if (m.role === 'user') {
@@ -141,12 +145,13 @@ function messageHtml(m: Message): string[] {
   }
   if (m.role !== 'assistant') return [];
   const out: string[] = [];
-  const answer = withoutLeadingThinking(m.content);
+  const { text: answer, interrupted } = answerShown(m.content);
   if (answer.trim()) out.push(`<section class="quail">`, `<h2>quail</h2>`, markdownToHtml(answer), `</section>`);
   for (const c of m.tool_calls ?? [])
     out.push(
       `<p class="tool">🔧 <code>${escapeHtml(c.function.name)}</code> ${escapeHtml(toolArguments(c.function.arguments))}</p>`,
     );
+  if (interrupted) out.push(`<p class="note">${INTERRUPTED}</p>`);
   return out;
 }
 

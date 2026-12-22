@@ -111,3 +111,16 @@ export function harnessNoteLine(content: string): string {
  * `finally`). A reply that is only this note says nothing of its own, which a client folding a turn needs to know.
  */
 export const INTERRUPTED_NOTE = '[Interrupted by the user — stop here unless asked to continue.]';
+
+/** What a client shows where a reply was cut off, live and in a reopened or shared conversation. */
+export const INTERRUPTED = 'Interrupted';
+
+/**
+ * A stored reply as the owner should read it: its own words, and whether quail ended them with INTERRUPTED_NOTE. The
+ * note is for the model, so a client says INTERRUPTED in its place, as it did when the turn was stopped.
+ */
+export function replyShown(content: string): { text: string; interrupted: boolean } {
+  const words = content.trimEnd();
+  const interrupted = words.endsWith(INTERRUPTED_NOTE);
+  return { text: interrupted ? words.slice(0, -INTERRUPTED_NOTE.length).trimEnd() : content, interrupted };
+}

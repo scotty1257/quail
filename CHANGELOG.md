@@ -216,6 +216,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - In quail web and the Quail app, Esc in an approval's More menu closes the menu. It used to decline the call.
 - In quail web and the Quail app, sending a message after scrolling up takes you to it and its reply, the transcript stays at its end when the message box grows or a queued message appears, and Edit no longer jumps to the end: it marks the message and says what sending will replace.
 - In quail web and the Quail app, a turn you stopped says so instead of "1 step failed", a turn shows one time instead of two that disagree, and an error under the message box goes when the next message is sent.
+- A reopened or shared conversation no longer shows quail's own note to the model ("[Interrupted by the user — stop here…]") at the end of a reply you stopped. It says "Interrupted" there, as it did when you stopped it.
 - Summaries say "1 line" instead of "1 lines", and an edit that only adds shows "+4" instead of "+4 −0".
 - In quail web and the Quail app, a long command in a step is cut with an ellipsis instead of running past the edge, and diffs and commands show `!=` and `=>` as typed, not as ligatures.
 - The Quail app's terminal pane no longer hides the last three columns under its scrollbar.

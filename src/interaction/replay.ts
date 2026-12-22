@@ -7,6 +7,7 @@ import { ASK_USER } from '../tools/ask';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
 import { answerSummary } from './question';
+import { INTERRUPTED, replyShown } from './strip';
 
 /**
  * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
@@ -182,11 +183,13 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       if (isOwnerMessage(m)) number = ++typed;
       out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: shownText(m) } } });
     } else if (m.role === 'assistant') {
-      if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
+      const { text, interrupted } = replyShown(m.content);
+      if (text.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text } } });
       const results = replayedResults(messages, index);
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         out.push(...replayedToolCall(raw, byName, turnId, k, index, results[k]));
       }
+      if (interrupted) out.push({ turnId, body: { event: { type: 'notice', text: INTERRUPTED } } });
     }
   });
   if (turnId !== undefined) out.push(turnEnded(turnId, number));

@@ -5,6 +5,7 @@ import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { replayedCall, replayedResults } from '../interaction/replay';
+import { INTERRUPTED, replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
@@ -59,16 +60,17 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
       out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
     else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
     else if (m.role === 'assistant') {
-      if (m.content.trim()) {
+      const { text, interrupted } = replyShown(m.content);
+      if (text.trim()) {
         const sources = sourcesForItems(out, out.length - 1);
-        const rendered = renderMarkdown(m.content, width, { sources });
+        const rendered = renderMarkdown(text, width, { sources });
         const afterTool = out.at(-1)?.kind === 'tool' ? { afterTool: true as const } : {};
         out.push({
           kind: 'md',
           rendered,
           first: true,
           ...afterTool,
-          source: m.content,
+          source: text,
           width,
           ...(sources ? { sources } : {}),
         });
@@ -78,6 +80,7 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
         const call = replayedCall(raw, byName);
         out.push({ kind: 'tool', name: call.name, label: call.label, risk: call.risk, result: results[k], ms: 0 });
       }
+      if (interrupted) out.push({ kind: 'notice', text: INTERRUPTED, tone: 'warn' });
     }
   }
   return out;
