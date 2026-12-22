@@ -116,6 +116,10 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
     destination: 'The ring by Send opens where the context goes; /context opens it too',
     test: 'test/web-contextmenu.test.ts',
   },
+  'slash:/diff': {
+    destination: 'View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch',
+    test: 'test/desktop-hub.test.ts',
+  },
   'slash:/mcp': {
     destination: 'Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers',
     test: 'test/web-extensions-mounted.test.ts',
@@ -170,6 +174,10 @@ const WEB: Record<string, WebMapping> = {
   'slash:/context': native(
     'The ring by Send, or /context: a menu of where the context goes',
     'test/web-contextmenu.test.ts',
+  ),
+  'slash:/diff': native(
+    'The Changes button in the corner, or /diff: the Changes pane; /diff turn and /diff git print the patch',
+    'test/desktop-hub.test.ts',
   ),
   'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),

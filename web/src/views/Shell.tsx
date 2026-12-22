@@ -30,6 +30,8 @@ import {
   Sidebar,
   User,
 } from '../icons';
+import type { ChatActivity } from '../live';
+import type { Mode } from '../pickers';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { modeLabel, renameBlurCancels } from '../sessions';
@@ -262,7 +264,7 @@ function RecentRename({
  * One conversation's row under Recent: a dot in its mode's colour, its title, one line long, then its ⋯ menu, the
  * Conversations page's own. The dot is hidden from a screen reader, so the row's name says the mode after the title.
  * A conversation not saved yet (just started) has no menu: there is nothing to rename, pin or delete until it is.
- * Following its link calls `onPick`.
+ * Following its link calls `onPick`. A mark after the title says that it is running or waiting.
  */
 function RecentRow({
   item,
@@ -281,15 +283,35 @@ function RecentRow({
   return (
     <SideNavItem
       label={item.title}
-      aria-label={item.mode && `${item.title}, ${modeLabel(item.mode)}`}
+      aria-label={item.mode && rowName(item, item.mode)}
       icon={<span className="shell-recent-dot" data-mode={item.mode} aria-hidden="true" />}
       href={routePath({ page: 'conversation', id: item.id })}
       isSelected={item.id === currentId}
       onClick={onPick}
       className="shell-recent-title"
       data-recent={item.id}
+      endContent={item.activity && <ActivityMark activity={item.activity} />}
       actions={menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => setRenaming(true)} /> : undefined}
     />
+  );
+}
+
+/** A row's name for a screen reader, which reads it in place of the dot and the mark: title, mode, activity. */
+const rowName = (item: RecentItem, mode: Mode): string =>
+  [item.title, modeLabel(mode), item.activity && ACTIVITY_TEXT[item.activity]].filter(Boolean).join(', ');
+
+/** What each mark says to a pointer and, after the title, to a screen reader. */
+const ACTIVITY_TEXT: Record<ChatActivity, string> = { running: 'Running', waiting: 'Waiting for you' };
+
+/**
+ * A row's mark: an open ring that turns while the conversation runs, a filled dot while it waits for an answer. The
+ * shapes differ, so neither the colour nor the motion has to be seen to tell them apart.
+ */
+function ActivityMark({ activity }: { activity: ChatActivity }): ReactNode {
+  return (
+    <span className="shell-recent-mark" data-activity={activity} title={ACTIVITY_TEXT[activity]}>
+      <span className="sr-only">{ACTIVITY_TEXT[activity]}</span>
+    </span>
   );
 }
 

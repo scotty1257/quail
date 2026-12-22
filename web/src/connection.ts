@@ -6,6 +6,8 @@ import type { MethodResult } from '../../src/engine/protocol/results';
 import { PROTOCOL } from '../../src/engine/protocol/version';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
+/** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
+export type LiveFrame = Extract<Frame, { kind: 'live' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
 export type { MethodResult };
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
@@ -111,6 +113,7 @@ export class Connection {
     { resolve: (r: { result: Record<string, unknown>; bytes: ArrayBuffer }) => void; reject: (e: Error) => void }
   >();
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
+  private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
   private readonly followers = new Map<string, Follower>();
 
@@ -207,6 +210,12 @@ export class Connection {
     return () => this.eventListeners.delete(fn);
   }
 
+  /** Calls `fn` when a conversation, followed or not, starts or stops running or waiting (live.ts). */
+  onLive(fn: (frame: LiveFrame) => void): () => void {
+    this.liveListeners.add(fn);
+    return () => this.liveListeners.delete(fn);
+  }
+
   onState(fn: (state: ConnectionState) => void): () => void {
     this.stateListeners.add(fn);
     fn(this.state);
@@ -288,6 +297,7 @@ export class Connection {
       return;
     }
     if (frame.kind === 'event') for (const fn of this.eventListeners) fn(frame);
+    if (frame.kind === 'live') for (const fn of this.liveListeners) fn(frame);
     if (frame.kind === 'reject') {
       this.stopped = true;
       this.setState('offline');

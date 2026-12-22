@@ -78,6 +78,8 @@ export type LiveSession = {
   title: string | null;
   cwd: string;
   busy: boolean;
+  /** An approval or a question waits for the owner (1.19). */
+  waiting: boolean;
   clients: number;
 };
 

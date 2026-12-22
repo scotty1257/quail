@@ -7,7 +7,7 @@ import type WebSocket from 'ws';
 import { type Config, DEFAULTS } from '../src/config';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { SessionHub } from '../src/engine/hub';
-import { MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { decodePart } from '../src/model3d/wire';
 import { MAX_INVALID_FRAMES, serveSocket } from '../src/web/wschannel';
 
@@ -82,6 +82,22 @@ describe('serveChannel', () => {
     expect((await m.replyTo('early')).error?.code).toBe('invalid');
     m.send(hello);
     expect(m.posted.some((f) => f.kind === 'ready')).toBe(true);
+  });
+
+  it('says nothing of which conversations run until the client has said hello', () => {
+    const m = memoryPort();
+    let tell: (f: Frame) => void = () => {};
+    const attach: SessionHub['attach'] = (out) => {
+      tell = out.send;
+      return { handle: async () => {}, detach: () => {} };
+    };
+    serveChannel(m.port, { attach }, { operator: false });
+    const live = { kind: 'live' as const, sessionId: 's1', running: true, waiting: false };
+    tell(live);
+    expect(m.posted).toEqual([]);
+    m.send(hello);
+    tell(live);
+    expect(m.posted.at(-1)).toEqual(live);
   });
 
   it('does not offer voice in its ready frame when the hub has no speech', () => {

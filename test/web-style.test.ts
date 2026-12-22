@@ -750,12 +750,12 @@ describe('the browser stylesheet', () => {
     );
   });
 
-  it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
+  it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark, of a tool step and of a running row', () => {
     // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
     // toolbar's round button), the avatar, the dots (a Recent row's mode, the turn stats' cache
     // dot, live thinking's three, the dot in a neutral step's ring, the weather card's dot for now) and the rings (the
-    // model menu's placeholder mark
-    // where a lab's logo would be, a tool step's mark on the timeline) are the only things drawn fully round, whichever
+    // model menu's placeholder mark where a lab's logo would be, a tool step's mark on the timeline, a running or
+    // waiting conversation's in Recent) are the only things drawn fully round, whichever
     // way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
@@ -765,6 +765,7 @@ describe('the browser stylesheet', () => {
     expect(round).toEqual([
       '.shell-sidebar-toggle',
       '.shell-recent-dot',
+      '.shell-recent-mark',
       '.shell-avatar',
       '.thinking-dots > span',
       '.tool-ring',

@@ -1226,6 +1226,9 @@ describe('how full the context is', () => {
     }
   });
 
+  /** The count in the status frame that titles a new conversation as its first turn starts: nothing is in it yet. */
+  const TITLED = 0;
+
   it('a snapshot says what the conversation holds after a turn, as the engine counts it', async () => {
     host = hostWith(WINDOWS);
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
@@ -1238,7 +1241,7 @@ describe('how full the context is', () => {
     const [step] = steps();
     expect(step.measured).toBeGreaterThan(0);
     expect(snap.contextUsed).toBe(step.measured);
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured]);
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([TITLED, step.measured]);
   });
 
   it('tells the client the measured count after every step of a tool turn, never the estimate a request went out with', async () => {
@@ -1255,8 +1258,11 @@ describe('how full the context is', () => {
     expect(answered).toHaveLength(5);
     // Straight after each reply, in a status frame: the count the terminal's status line is drawn from.
     for (const step of answered) expect(step.told).toBe(step.measured);
-    // Those are the only status frames of the turn, so nothing a `request` event estimated was sent as the count.
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual(answered.map((step) => step.measured));
+    // Those are the only status frames after the title's, so nothing a `request` event estimated was sent as the count.
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([
+      TITLED,
+      ...answered.map((step) => step.measured),
+    ]);
     const estimates = eventFrames().flatMap((f) => (f.event?.type === 'request' ? [f.event.promptTokens] : []));
     expect(estimates).toHaveLength(5);
     for (const told of controllers('status.changed')) expect(estimates).not.toContain(told.contextUsed);
@@ -1416,6 +1422,7 @@ describe('how full the context is', () => {
     // then; the count the heavy model measured after its reply; and the first model's window once the turn is over.
     expect(contextLine()).toEqual([
       'turn.started',
+      `status small ${TITLED}/${WINDOWS.default}`,
       'request',
       'assistant',
       `status small ${first}/${WINDOWS.default}`,
@@ -1451,7 +1458,12 @@ describe('how full the context is', () => {
     await turnsEnded(2);
     const [, secondTry] = steps();
     // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured.
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([firstTry.measured, 0, secondTry.measured]);
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([
+      TITLED,
+      firstTry.measured,
+      0,
+      secondTry.measured,
+    ]);
     expect((await snapshot(sessionId)).contextUsed).toBe(secondTry.measured);
   });
 
@@ -1471,7 +1483,7 @@ describe('how full the context is', () => {
     await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
     await done;
     expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured, 0]);
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([TITLED, step.measured, 0]);
     expect((await snapshot(sessionId)).contextUsed).toBe(0);
   });
 

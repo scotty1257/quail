@@ -128,6 +128,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             askContext();
             // /context can be home's first line: no message follows it, so the welcome need not wait for one.
             setFirstOnItsWay(false);
+          } else if ('show' in action && action.show === 'changes') {
+            setDiffOpen(sessionId, true);
+            setFirstOnItsWay(false);
           } else if ('show' in action) setOutputAt(conversations.get(sessionId)?.transcript.turnId ?? null);
           else setError(action.error);
         });

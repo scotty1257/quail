@@ -118,6 +118,33 @@ describe('the app shell', () => {
     expect(panel({ recent: [], current: 'home' })).toMatch(/<a [^>]*data-page="sessions"/);
   });
 
+  it("marks a running and a waiting conversation in Recent with different shapes, named after the row's title", () => {
+    const recent = [
+      { id: 'a', title: 'Alpha', updated: NOW, activity: 'running' as const },
+      { id: 'b', title: 'Beta', updated: NOW, activity: 'waiting' as const },
+      { id: 'c', title: 'Gamma', updated: NOW },
+    ];
+    for (const html of [drawer({ current: 'home', recent }), panel({ current: 'home', recent })]) {
+      const words = (id: string) =>
+        html
+          .match(new RegExp(`<a [^>]*href="/c/${id}"[^>]*>([\\s\\S]*?)</a>`))?.[1]
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      expect(words('a')).toBe('Alpha Running');
+      expect(words('b')).toBe('Beta Waiting for you');
+      expect(words('c')).toBe('Gamma');
+    }
+    // The mode is in the row's name, which is read in place of what the row holds: it says the mark too.
+    const named = drawer({ current: 'home', recent: [{ ...recent[1], mode: 'code' as const }] });
+    expect(named).toContain('aria-label="Beta, Code, Waiting for you"');
+    // A ring open on one side, and a filled dot: told apart with no colour and nothing moving.
+    const mark = (activity: string) => `.shell-recent-mark[data-activity="${activity}"]`;
+    expect(declaredAtTop(mark('running'), 'border-block-end-color')).toBe('transparent');
+    expect(declaredAtTop(mark('running'), 'background-color')).toBeUndefined();
+    expect(declaredAtTop(mark('waiting'), 'background-color')).toBeDefined();
+  });
+
   describe('on a wide window, the icon rail', () => {
     it('lists New, Conversations, Projects and Extensions, each an icon named by its label, its tooltip', () => {
       const html = render({ current: 'extensions' });

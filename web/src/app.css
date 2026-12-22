@@ -666,6 +666,42 @@
   }
 }
 
+/*
+ * A running conversation's ring, open on one side so it reads as a ring at rest too, and a waiting one's filled dot.
+ * Both are drawn in the row's own colours, 3:1 on it and more; the shape tells them apart, not the colour.
+ */
+.shell-recent-mark {
+  box-sizing: border-box;
+  display: block;
+  flex: none;
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+  border: var(--focus-outline-width) solid var(--color-icon-secondary);
+  border-radius: 50%;
+}
+
+.shell-recent-mark[data-activity="running"] {
+  border-block-end-color: transparent;
+  animation: quail-mark-turn var(--quail-pulse) linear infinite;
+}
+
+.shell-recent-mark[data-activity="waiting"] {
+  border-color: var(--color-text-accent);
+  background-color: var(--color-text-accent);
+}
+
+@keyframes quail-mark-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-recent-mark[data-activity="running"] {
+    animation: none;
+  }
+}
+
 /* A row being renamed: its field stands where the row was, inside the rows' own inline padding. */
 .shell-recent-rename {
   padding-inline: var(--spacing-1);

@@ -72,9 +72,13 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   }
 }
 
-/** `/diff [turn|git]`: the changes this session (or since the last turn's start, or against HEAD) as a patch. */
+/**
+ * `/diff [turn|git]`: the changes this session (or since the last turn's start, or against HEAD) as a patch. Alone, it
+ * opens the front end's own view of them when it has one.
+ */
 export async function cmdDiff(ctx: CommandContext) {
   const { host, arg } = ctx;
+  if (!arg && host.showChanges) return host.showChanges();
   const scope = arg === 'turn' || arg === 'git' ? arg : 'session';
   let changes: Changes;
   try {

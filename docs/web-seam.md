@@ -47,6 +47,10 @@ true })`), never from anything a frame says, and the WebSocket transport never s
 hub tells the main process about approvals and turns in every conversation, which drives the Dock badge,
 notifications and Quit's question even for conversations no window shows.
 
+Every client is also told, in a `live` frame, when any conversation starts or stops running or waiting for its owner,
+so the sidebar marks the ones no window shows. The frame holds the conversation's id and those two facts, which
+`session.live` already tells any client; a conversation's events still go only to the clients that follow it.
+
 ## Signing in to quail web
 
 Two kinds of sign-in reach the server. A passkey sign-in (the session cookie) may do anything: open the socket,

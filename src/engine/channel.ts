@@ -49,7 +49,11 @@ export function serveChannel(
   const recheck = o.signedIn ? setInterval(signedOut, SIGN_IN_CHECK_MS) : undefined;
   recheck?.unref?.();
   let invalidCount = 0;
-  const send = (frame: Frame) => port.post(JSON.stringify(frame));
+  const send = (frame: Frame) => {
+    // The hub tells every attached client what runs; one that has not said hello yet is told nothing.
+    if (frame.kind === 'live' && !helloSeen) return;
+    port.post(JSON.stringify(frame));
+  };
   const binary =
     port.postBinary && port.maxBinaryBytes !== undefined
       ? { sendBinary: (bytes: Uint8Array) => port.postBinary?.(bytes), maxBinaryBytes: port.maxBinaryBytes }

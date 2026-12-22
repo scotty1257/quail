@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
 import { type Sender as MessageSender, type Readied, readyMessage } from '../agent/ready';
-import { type RefusalReason, userTurns } from '../agent/revise';
+import { type RefusalReason, titleFromText, userTurns } from '../agent/revise';
 import {
   type AgentEvent,
   type ApprovalAnswer,
@@ -229,6 +229,8 @@ export interface HostInfo {
   title: string | null;
   cwd: string;
   busy: boolean;
+  /** An approval or a question waits for the owner. */
+  waiting: boolean;
 }
 
 /**
@@ -733,6 +735,10 @@ export class SessionHost {
       // Only the hub's pages have the popover (they ask for session.context as it opens); the stdio helper's app
       // doesn't know the surface, so there the command prints its report.
       ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),
+      // The Changes pane, which the pages have for a conversation in a project (Code and Work); a chat has none.
+      ...(this.hubServed && (live.session.mode === 'code' || live.session.mode === 'work')
+        ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }
+        : {}),
       replaceSession: (next) => {
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
@@ -824,13 +830,16 @@ export class SessionHost {
     store.archiveSession(session.id, archivedId);
     reassignCapture(session.id, archivedId);
     session.clear({ archiveAs: archivedId });
-    this.statusChanged(live, { untitled: true });
+    this.statusChanged(live, { title: '' });
   }
 
-  /** Send the status line to every client; `busy` only when a command that holds the conversation starts or ends. */
-  private statusChanged(live: Live, o: { busy?: boolean; untitled?: boolean } = {}): void {
+  /**
+   * Send the status line to every client; `busy` only when a command that holds the conversation starts or ends, and
+   * `title` for a conversation that has none of its own yet (see statusFrame).
+   */
+  private statusChanged(live: Live, o: { busy?: boolean; title?: string } = {}): void {
     live.told = toldStatus(live.session);
-    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy, o.untitled));
+    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy, o.title));
   }
 
   /**
@@ -901,6 +910,7 @@ export class SessionHost {
       title: session.title,
       cwd: session.cwd,
       busy: held(live),
+      waiting: live.approvals.size > 0 || live.prompts.size > 0,
     };
   }
 
@@ -1056,6 +1066,10 @@ export class SessionHost {
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: label ?? text });
+    // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
+    // client heard of that before the model's first step ended, and it sat in the list as untitled until then.
+    const firstTitle = session.title === null ? titleFromText(label ?? text) : null;
+    if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
       const ready = await readied(session, input);
@@ -1091,6 +1105,8 @@ export class SessionHost {
     const typed = lastTyped(session);
     const stored = typed > typedBefore ? { turn: typed } : {};
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored });
+    // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
+    if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
     // output without another request to follow.
     this.contextChanged(live);
@@ -1307,14 +1323,15 @@ function held(live: Live): boolean {
 }
 
 /**
- * A status.changed frame for the session as it is now, saying `busy` when given. `untitled` sends an empty title, for
- * a conversation that just lost its one (/clear): the field is only ever sent when there is a title, so a client would
- * keep showing the old one, and every client treats an empty title as none.
+ * A status.changed frame for the session as it is now, saying `busy` when given. `title` stands in while the session
+ * has none: the first message's as its turn starts, or '' for a conversation that just lost its one (/clear). The
+ * field is only ever sent when there is a title, so without the '' a client would keep showing the old one; every
+ * client treats an empty title as none.
  */
 function statusFrame(
   session: Session,
   busy?: boolean,
-  untitled?: boolean,
+  title?: string,
 ): Extract<Controller, { kind: 'status.changed' }> {
   return {
     kind: 'status.changed',
@@ -1324,7 +1341,7 @@ function statusFrame(
     model: session.model,
     think: session.think,
     thinkLevels: levelsOf(session),
-    ...optional({ title: session.title ?? (untitled ? '' : undefined) }),
+    ...optional({ title: session.title ?? title }),
     ...contextFigures(session),
     ...optional({ busy }),
   };

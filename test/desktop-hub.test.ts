@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Session as SessionStub } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
 import { type ObservedEvent, SessionHub } from '../src/engine/hub';
@@ -329,6 +330,106 @@ describe('the session hub', () => {
     expect(reply.roots).toEqual([root]);
     const live = reply.sessions as Record<string, unknown>[];
     expect(live).toEqual([expect.objectContaining({ sessionId, mode: 'chat', cwd, busy: false, clients: 1 })]);
+  });
+
+  describe('says which conversations run or wait, to every client (protocol 1.19)', () => {
+    type LiveFrame = Extract<Frame, { kind: 'live' }>;
+    const marks = (frames: Frame[]) =>
+      frames.filter((f): f is LiveFrame => f.kind === 'live').map(({ running, waiting }) => ({ running, waiting }));
+
+    it('tells a client that follows nothing when a turn starts, waits, goes on and ends, with no words', async () => {
+      const a = client();
+      const elsewhere = client();
+      const cwd = projectDir();
+      const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+      expect(marks(elsewhere.frames)).toEqual([]);
+      scriptApprovalTurn(cwd);
+      await a.result('turn.submit', { sessionId, text: 'make it' });
+      const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'an approval');
+      expect(marks(elsewhere.frames)).toEqual([
+        { running: true, waiting: false },
+        { running: true, waiting: true },
+      ]);
+      expect((await elsewhere.result('session.live', {})).sessions).toEqual([
+        expect.objectContaining({ sessionId, busy: true, waiting: true }),
+      ]);
+      await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      expect(marks(elsewhere.frames).slice(2)).toEqual([
+        { running: true, waiting: false },
+        { running: false, waiting: false },
+      ]);
+      const told = elsewhere.frames.filter((f) => f.kind === 'live');
+      expect(told.every((f) => decodeFrame(JSON.stringify(f)).ok)).toBe(true);
+      expect(new Set(told.map((f) => (f as LiveFrame).sessionId))).toEqual(new Set([sessionId]));
+      expect(elsewhere.events()).toEqual([]);
+    });
+
+    it('rests a conversation that is closed while it waits, and tells a client that left nothing', async () => {
+      const a = client();
+      const gone = client();
+      const elsewhere = client();
+      const cwd = projectDir();
+      const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+      gone.conn.detach();
+      scriptApprovalTurn(cwd);
+      await a.result('turn.submit', { sessionId, text: 'make it' });
+      await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'an approval');
+      await a.result('session.close', { sessionId });
+      expect(marks(elsewhere.frames).at(-1)).toEqual({ running: false, waiting: false });
+      expect(gone.frames).toEqual([]);
+    });
+  });
+
+  it('titles a new conversation from its first message as the turn starts, as its save will', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    fake.script = [{ content: 'Hello.' }];
+    const text = `why   does\nthis fail ${'x'.repeat(80)}`;
+    await a.result('turn.submit', { sessionId, text });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    const kinds = a.events().map((f) => f.controller?.kind ?? f.event?.type);
+    const at = kinds.indexOf('status.changed');
+    expect(at).toBe(kinds.indexOf('turn.started') + 1);
+    const title = (a.events()[at].controller as { title?: string }).title;
+    expect(title).toBe(store.loadSessionById(sessionId)?.title);
+    expect(title).toMatch(/^why does this fail x+$/);
+    // A second message leaves the title alone.
+    fake.script = [{ content: 'Again.' }];
+    const seen = a.events().length;
+    await a.result('turn.submit', { sessionId, text: 'and now?' });
+    await waitFor(() => controllerOf(a.events().slice(seen), 'turn.ended'), 'the second turn to end');
+    const later = a
+      .events()
+      .slice(seen)
+      .filter((f) => f.controller?.kind === 'status.changed');
+    for (const f of later) expect((f.controller as { title?: string }).title).toBe(title);
+  });
+
+  it('takes the title back when the first message is refused, since nothing is saved under it', async () => {
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    vi.spyOn(SessionStub.prototype, 'run').mockImplementationOnce(async function* () {});
+    await a.result('turn.submit', { sessionId, text: 'never stored' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    const titles = a
+      .events()
+      .filter((f) => f.controller?.kind === 'status.changed')
+      .map((f) => (f.controller as { title?: string }).title);
+    expect(titles).toEqual(['never stored', '']);
+  });
+
+  it('/diff opens the Changes pane in a project, and prints the patch in a chat, which has no pane', async () => {
+    const a = client();
+    const code = (await a.result('session.open', { cwd: projectDir(), mode: 'code' })).sessionId as string;
+    await a.result('command.invoke', { sessionId: code, line: '/diff' });
+    expect(controllerOf(a.events(), 'client.effect')).toMatchObject({ effect: 'open', surface: 'changes' });
+    const b = client();
+    const chat = (await b.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await b.result('command.invoke', { sessionId: chat, line: '/diff' });
+    expect(controllerOf(b.events(), 'client.effect')).toBeUndefined();
+    expect(b.events().some((f) => f.event?.type === 'notice')).toBe(true);
   });
 
   it('command.invoke runs /perf and emits command.output', async () => {

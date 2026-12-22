@@ -1,5 +1,6 @@
 import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { diffOpen, setDiffOpen } from '../web/src/diffpane';
 import { effectFloor } from '../web/src/surface';
 import { installFakeWindow } from './fake-dom';
 
@@ -98,6 +99,13 @@ describe('after switching conversations', () => {
         });
     });
     expect(onGo).not.toHaveBeenCalled();
+    // /diff opens the Changes pane of the conversation it was typed in.
+    await act(async () => {
+      const controller = { kind: 'client.effect', effect: 'open', surface: 'changes' };
+      for (const fn of listeners) fn({ kind: 'event', sessionId: 'short', seq: 7, controller });
+    });
+    expect([diffOpen('short'), diffOpen('long')]).toEqual([true, false]);
+    setDiffOpen('short', false);
     await act(async () => root.unmount());
   });
 });

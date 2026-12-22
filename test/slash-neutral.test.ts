@@ -72,6 +72,21 @@ describe('commands without the terminal UI', () => {
     expect(panel.calls.said).toEqual([]);
   });
 
+  it('/diff opens the front end’s own view of the changes when it has one; with a scope it still prints the patch', async () => {
+    const showChanges = vi.fn();
+    const session = { cwd: '/w', history: { checkpoints: async () => [] } } as unknown as Partial<Session>;
+    const pane = recordingHost(session, { showChanges });
+    expect(await runCommand(pane.host, '/diff')).toBe('ran');
+    expect(showChanges).toHaveBeenCalledTimes(1);
+    expect(pane.calls.notices).toEqual([]);
+    expect(await runCommand(pane.host, '/diff turn')).toBe('ran');
+    expect(showChanges).toHaveBeenCalledTimes(1);
+    expect(pane.calls.notices).toHaveLength(1);
+    const headless = recordingHost(session);
+    expect(await runCommand(headless.host, '/diff')).toBe('ran');
+    expect(headless.calls.notices).toHaveLength(1);
+  });
+
   it('runs /help against a recording host', async () => {
     const { host, calls } = recordingHost();
     expect(await runCommand(host, '/help')).toBe('ran');

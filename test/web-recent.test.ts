@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { foldedDayLabel, RECENT_LIMIT, type RecentItem, recentGroups, recentItems } from '../web/src/recent';
+import {
+  foldedDayLabel,
+  RECENT_LIMIT,
+  type RecentItem,
+  recentGroups,
+  recentItems,
+  withActivity,
+} from '../web/src/recent';
 
 /** A saved row's `updated`: any fixed time, since recentItems only carries it. */
 const SAVED_AT = 1_700_000_000_000;
@@ -9,6 +16,21 @@ const rows = (n: number) =>
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('withActivity', () => {
+  it('marks the rows that run or wait, and leaves the rest as they are', () => {
+    const items = recentItems(rows(3));
+    const marked = withActivity(
+      items,
+      new Map([
+        ['s0', 'running' as const],
+        ['s2', 'waiting' as const],
+      ]),
+    );
+    expect(marked.map((r) => r.activity)).toEqual(['running', undefined, 'waiting']);
+    expect(marked[1]).toBe(items[1]);
+  });
 });
 
 describe('recentItems', () => {

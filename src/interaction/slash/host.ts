@@ -68,6 +68,8 @@ export interface CommandHost {
    * Without it /context prints the Markdown report.
    */
   showContext?(): void;
+  /** Open the front end's own view of what changed (/diff); without it, or given a scope, /diff prints the patch. */
+  showChanges?(): void;
   /** The models this engine offers, for checking a typed `/model <name>`. Defaults to the real list; the engine's tests replace it. */
   offeredModels?(wanted: string[]): Promise<OfferedModels>;
   /** Make another session the current one (/resume, /code, /chat). */

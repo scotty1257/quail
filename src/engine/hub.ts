@@ -109,6 +109,8 @@ export interface HubConnection {
 
 /** One running conversation: its host, the clients watching it, and its recent frames. */
 interface Conversation {
+  /** The id it is registered under in the hub. */
+  id: string;
   host: SessionHost;
   clients: Set<Client>;
   /** The newest event frames, oldest first, at most eventBuffer of them. */
@@ -123,6 +125,14 @@ interface Conversation {
   generation: string;
   idleTimer?: NodeJS.Timeout;
 }
+
+/** Whether a conversation is running, and whether an approval or a question waits for its owner. */
+interface Activity {
+  running: boolean;
+  waiting: boolean;
+}
+
+const AT_REST: Activity = { running: false, waiting: false };
 
 interface Client {
   id: number;
@@ -161,6 +171,10 @@ export class SessionHub {
    */
   private readonly inFlight = new Map<string, { client: Client; requestId: string }>();
   private clientCount = 0;
+  /** Every attached client, whatever it follows: each is told which conversations run or wait (tellActivity). */
+  private readonly attached = new Set<Client>();
+  /** What the clients were last told of each conversation that runs or waits; one at rest has no entry. */
+  private readonly active = new Map<string, Activity>();
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations a delete or a project removal has closed and is still working on: nothing may reopen them yet. */
@@ -201,6 +215,7 @@ export class SessionHub {
       following: new Set(),
       detached: false,
     };
+    this.attached.add(client);
     // A client that may talk is likely to soon: load the speech model now, so the first sentence isn't slow.
     this.voice()?.warm();
     return {
@@ -260,6 +275,7 @@ export class SessionHub {
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
     this.conversations.clear();
+    this.active.clear();
     this.opening.clear();
     for (const c of all) clearTimeout(c.idleTimer);
     await Promise.all(all.map((c) => c.host.closeAll()));
@@ -498,6 +514,7 @@ export class SessionHub {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
             const sessionId = frame.result.sessionId;
             conversation = {
+              id: sessionId,
               host,
               clients: new Set(opener.detached ? [] : [opener]),
               buffer: [],
@@ -654,6 +671,26 @@ export class SessionHub {
     }
     for (const client of conversation.clients) send(client, frame);
     this.tellObservers(conversation, frame);
+    this.tellActivity(conversation);
+  }
+
+  /**
+   * Tells every attached client when a conversation starts or stops running or waiting for its owner, so a list marks
+   * the ones no window shows. Any client may ask session.live for the same facts and more; this says two booleans and
+   * nothing of the conversation. One the hub no longer runs, or whose host has closed it, is at rest.
+   */
+  private tellActivity(conversation: Conversation): void {
+    const { id } = conversation;
+    const current = this.conversations.get(id);
+    // A new engine took the id over while this one was closing: its own frames speak for it.
+    if (current && current !== conversation) return;
+    const info = current?.host.info();
+    const now: Activity = { running: info?.busy ?? false, waiting: info?.waiting ?? false };
+    const told = this.active.get(id) ?? AT_REST;
+    if (now.running === told.running && now.waiting === told.waiting) return;
+    if (now.running || now.waiting) this.active.set(id, now);
+    else this.active.delete(id);
+    for (const client of this.attached) send(client, { kind: 'live', sessionId: id, ...now });
   }
 
   /**
@@ -675,6 +712,7 @@ export class SessionHub {
 
   private detach(client: Client): void {
     client.detached = true;
+    this.attached.delete(client);
     // Its clips' audio is removed and its pending speech stopped; nobody else may finish them.
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.dropClient(client.id);
     for (const sessionId of client.following) {
@@ -693,6 +731,7 @@ export class SessionHub {
       if (conversation.clients.size > 0) return;
       if (conversation.host.info()?.busy) return this.scheduleIdleClose(sessionId, conversation);
       this.conversations.delete(sessionId);
+      this.tellActivity(conversation);
       const closed = conversation.host.closeAll().finally(() => this.closing.delete(sessionId));
       this.closing.set(sessionId, closed);
     }, this.idleCloseMs);
@@ -716,6 +755,7 @@ export class SessionHub {
     held.push(sessionId);
     clearTimeout(conversation.idleTimer);
     this.conversations.delete(sessionId);
+    this.tellActivity(conversation);
     const closed = conversation.host.closeIfIdle().then(() => undefined);
     this.closing.set(
       sessionId,
@@ -737,6 +777,7 @@ export class SessionHub {
     if (!conversation || conversation.host.info() !== undefined) return;
     clearTimeout(conversation.idleTimer);
     this.conversations.delete(sessionId);
+    this.tellActivity(conversation);
     for (const client of conversation.clients) client.following.delete(sessionId);
   }
 

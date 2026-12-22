@@ -1,10 +1,12 @@
 import type { SessionRow } from '../../src/engine/protocol/results';
+import type { Activities, ChatActivity } from './live';
 import { type Mode, shownMode } from './pickers';
 
 /**
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
  * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days. `mode`
- * colours its dot, and is left out for a mode the page does not know.
+ * colours its dot, and is left out for a mode the page does not know. `activity` marks one the engine is working in,
+ * or that waits for its owner.
  */
 export interface RecentItem {
   id: string;
@@ -12,6 +14,15 @@ export interface RecentItem {
   updated?: number;
   pinned?: boolean;
   mode?: Mode;
+  activity?: ChatActivity;
+}
+
+/** Recent's rows with the mark each has now; one at rest has none. */
+export function withActivity(items: RecentItem[], activities: Activities): RecentItem[] {
+  return items.map((item) => {
+    const activity = activities.get(item.id);
+    return activity ? { ...item, activity } : item;
+  });
 }
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */

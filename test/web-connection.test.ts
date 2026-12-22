@@ -8,6 +8,7 @@ import { SessionHub } from '../src/engine/hub';
 import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import * as store from '../src/store/db';
 import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
+import { liveActivity } from '../web/src/live';
 import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
 import { FakeOllama } from './fake-ollama';
 
@@ -146,6 +147,41 @@ describe('Connection', () => {
     expect(connection.engineVersion).toBeUndefined();
     await connection.request('session.live', {});
     expect(connection.engineVersion).toBe('test');
+  });
+
+  it('marks conversations no page here shows as running, then waiting, then at rest, and none while offline', async () => {
+    const cwd = project();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    const edit = { path: 'a.txt', old_string: 'v1', new_string: 'v2' };
+    fake.script = [{ tool_calls: [{ function: { name: 'edit_file', arguments: edit } }] }, { content: 'done' }];
+    const other = connect().connection;
+    const elsewhere = new Conversations(other);
+    const id = await elsewhere.open({ cwd, mode: 'code' });
+
+    const here = connect();
+    const live = liveActivity(here.connection);
+    const seen: (string | undefined)[] = [];
+    live.subscribe(() => seen.push(live.view().get(id)));
+    await here.connection.request('session.live', {});
+    await elsewhere.submit(id, 'edit it');
+    await waitFor(() => (live.view().get(id) === 'waiting' ? 1 : undefined), 'the waiting mark');
+    expect(seen).toEqual(['running', 'waiting']);
+
+    // A page opened now learns it from session.live, and one that loses the engine shows nothing it can't know.
+    const late = connect();
+    const lateLive = liveActivity(late.connection);
+    await waitFor(() => (lateLive.view().get(id) === 'waiting' ? 1 : undefined), 'the mark on a new page');
+    const sizes: number[] = [];
+    lateLive.subscribe(() => sizes.push(lateLive.view().size));
+    late.sockets.at(-1)?.drop();
+    // Gone while offline, back once it has reconnected and asked again.
+    await waitFor(() => (sizes.length >= 2 ? 1 : undefined), 'the marks after a reconnect');
+    expect(sizes).toEqual([0, 1]);
+
+    const waiting = elsewhere.get(id)?.transcript.blocks.find((b) => b.kind === 'approval') as { decisionId: string };
+    await other.request('decision.answer', { sessionId: id, decisionId: waiting.decisionId, answer: 'no' });
+    await waitFor(() => (live.view().size === 0 ? 1 : undefined), 'the marks to go');
+    expect(seen).toEqual(['running', 'waiting', 'running', undefined]);
   });
 
   it('reconnect resumes without duplicate blocks', async () => {

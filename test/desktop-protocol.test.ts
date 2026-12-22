@@ -68,6 +68,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-viewer-scene.json',
       'event-viewer-snapshot-requested.json',
       'hello.json',
+      'live.json',
       'log.json',
       'ready-hub.json',
       'ready.json',

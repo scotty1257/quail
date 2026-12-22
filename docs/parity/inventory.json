@@ -2154,14 +2154,14 @@
     "id": "slash:/diff",
     "kind": "slash",
     "label": "what changed this session (/diff turn: last turn · /diff git: vs. HEAD)",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch",
     "scenario": "",
-    "test": "",
+    "test": "test/desktop-hub.test.ts",
     "web": {
       "status": "native",
-      "destination": "Type it in the composer; the hub runs it and shows its output",
-      "test": "test/web-contract.test.ts"
+      "destination": "The Changes button in the corner, or /diff: the Changes pane; /diff turn and /diff git print the patch",
+      "test": "test/desktop-hub.test.ts"
     }
   },
   {

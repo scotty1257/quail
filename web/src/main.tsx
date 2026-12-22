@@ -22,10 +22,11 @@ import { sendWaitingFor } from './draft';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
+import { liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
-import { RECENT_LIMIT, recentItems } from './recent';
+import { RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
@@ -72,6 +73,11 @@ const conversations = new Conversations(connection);
 const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
+/** Which conversations run or wait for an answer, for the marks in Recent. */
+const live = liveActivity(connection);
+
+/** How long after a turn starts its first message is saved, so a new conversation is in the list by then. */
+const FIRST_SAVE_MS = 1500;
 
 /** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
 const NOTIFY_AFTER_S = 20;
@@ -163,6 +169,17 @@ function App() {
   useEffect(() => {
     if (state === 'ready') saved.refresh();
   }, [state, route.page, openId, liveTitle]);
+
+  // A conversation that starts, stops or waits is marked in Recent, whichever window it is open in, and its row is
+  // brought up to date. A new one is saved a moment after its turn starts, so the list is read once more then.
+  const activities = useSyncExternalStore(live.subscribe, live.view);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of the marks is the trigger
+  useEffect(() => {
+    if (state !== 'ready') return;
+    saved.refresh();
+    const again = setTimeout(() => saved.refresh(), FIRST_SAVE_MS);
+    return () => clearTimeout(again);
+  }, [state, activities]);
 
   // Every other page comes in through here, so each glides in the same way (morph.ts); flushSync draws the new page
   // inside the transition's update, where the browser looks for it.
@@ -270,9 +287,12 @@ function App() {
       current={route.page}
       notice={(state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined}
       error={error}
-      recent={recentItems(
-        savedRows.slice(0, RECENT_LIMIT),
-        openId ? { id: openId, title: liveTitle, mode: liveMode } : undefined,
+      recent={withActivity(
+        recentItems(
+          savedRows.slice(0, RECENT_LIMIT),
+          openId ? { id: openId, title: liveTitle, mode: liveMode } : undefined,
+        ),
+        activities,
       )}
       currentId={openId}
       recentMenu={recentMenu.menu}

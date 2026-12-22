@@ -261,12 +261,13 @@ export function touchedPlan(messages: readonly Message[]): boolean {
   return called(messages, (name) => traitsByName(name).touchesPlan);
 }
 
-/**
- * The title a conversation gets from its first message: what the owner typed (or its label, for a prompt quail
- * wrote), on one line, cut to 70 characters.
- */
+/** The title a message's text gives a conversation, on one line, cut to 70 characters; null when it says nothing. */
+export function titleFromText(text: string): string | null {
+  return stripContext(text).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
+}
+
+/** The title a conversation gets from its first message: what the owner typed, or its label for a prompt quail wrote. */
 export function titleFrom(messages: readonly Message[]): string | null {
   const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m));
-  const text = first ? shownText(first) : '';
-  return stripContext(text).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
+  return first ? titleFromText(shownText(first)) : null;
 }

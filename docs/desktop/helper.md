@@ -285,7 +285,20 @@ conversation carries the forecast its result was saved with.
 
 ## Protocol 1.19
 
-1.19 adds one event and changes no earlier shape. `tool_draft` says the model is writing a tool call that has not
+1.19 adds one event, one frame from the hub, one field and one surface, and changes no earlier shape. The `live` frame,
+`{ kind: "live", sessionId, running, waiting }`, says that a conversation started or stopped running, or started or
+stopped waiting for its owner (an approval or a question). The hub sends it to every client that has said hello,
+whether or not it follows the conversation, only when one of the two changes, so a list can mark conversations no
+window shows. It carries no sequence number and is never replayed: a client that connects asks `session.live`, whose
+rows now carry `waiting` beside `busy`. It says nothing else about the conversation. The stdio helper never sends it.
+
+On the hub, `/diff` with no scope sends a `client.effect` that opens the surface `changes` for a Code or Work
+conversation. `/diff turn`, `/diff git`, a chat, and the stdio helper still print the patch.
+
+A new conversation's first `turn.started` is followed at once by a `status.changed` whose `title` is the one its save
+will give it. If the message is refused, a `status.changed` with an empty title follows `turn.ended`.
+
+The `tool_draft` event says the model is writing a tool call that has not
 started: `{ type: "tool_draft", name, label? }`. `name` is the tool. `label` is the file the call is for; it comes in a
 second event, once the arguments name it, so a call sends at most two. A client shows it as its live line ("Writing
 src/store.js…") and forgets it when the call starts, the request is retried or the turn ends. It is never saved or

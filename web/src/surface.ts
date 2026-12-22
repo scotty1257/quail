@@ -1,12 +1,13 @@
 import type { Route } from './router';
 
 /** What the page does when a command asks it to open something (a client.effect `open`). */
-export type SurfaceAction = { go: Route } | { show: 'output' | 'context' } | { error: string };
+export type SurfaceAction = { go: Route } | { show: 'output' | 'context' | 'changes' } | { error: string };
 
 /**
  * The page's answer to a command's `open`: /settings goes to the Settings page, /exit (`home`) leaves for home,
- * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send. /connect would take a provider key, which on the cloud engine is a
- * server secret, so the page says where it is set instead.
+ * /output shows the last tool output in place, /context opens the context's breakdown at the ring by Send, and /diff
+ * the Changes pane. /connect would take a provider key, which on the cloud engine is a server secret, so the page says
+ * where it is set instead.
  */
 export function surfaceAction(surface: string, arg?: string): SurfaceAction {
   switch (surface) {
@@ -16,6 +17,7 @@ export function surfaceAction(surface: string, arg?: string): SurfaceAction {
       return { go: { page: 'home' } };
     case 'output':
     case 'context':
+    case 'changes':
       return { show: surface };
     case 'connect': {
       const key = `${(arg || 'openrouter').toUpperCase()}_API_KEY`;

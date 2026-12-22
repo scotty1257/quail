@@ -31,6 +31,7 @@ Classifications:
 | slash:/auto | slash | toggle auto mode (approve edits & commands) | Auto switch under the message box; Conversation ▸ Auto Mode |
 | slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results | The ring by Send opens where the context goes; /context opens it too |
+| slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) | View ▸ Changes, or /diff: the Changes pane; /diff turn and /diff git print the patch |
 | slash:/mcp | slash | MCP servers and their tools | Gear ▸ Extensions: MCP servers with how each runs, on/off, add, edit, remove and Restart servers |
 
 ## engine-only
@@ -192,7 +193,6 @@ Classifications:
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
 | slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
-| slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) |  |
 | slash:/doctor | slash | check Ollama, models, config, git, sandbox and terminal |  |
 | slash:/edit | slash | put a message you sent back in the prompt to change and send again: /edit [n] |  |
 | slash:/exit | slash | quit |  |
@@ -392,7 +392,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/context | slash | The ring by Send, or /context: a menu of where the context goes |
 | slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/delete | slash | Type it in the composer; the hub runs it and shows its output |
-| slash:/diff | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/diff | slash | The Changes button in the corner, or /diff: the Changes pane; /diff turn and /diff git print the patch |
 | slash:/doctor | slash | Health page, and /doctor in the composer |
 | slash:/edit | slash | Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one |
 | slash:/exit | slash | /exit leaves the conversation for the home page |
