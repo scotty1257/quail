@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CustomCommand } from '../src/custom/commands';
-import { ownCommandList, ownCommands } from '../src/custom/owncommands';
+import { ownCommandList, ownCommands, ownHelpRows } from '../src/custom/owncommands';
 import type { Skill } from '../src/custom/skills';
 import type { PromptCommand } from '../src/mcp/prompts';
 import { skillsDir } from '../src/paths';
@@ -62,6 +62,22 @@ describe('ownCommandList', () => {
   it('leaves out a skill a built-in or a custom command takes, and a custom command named like a built-in', () => {
     const list = ownCommandList([command('/release'), command('/model')], [skill('help'), skill('release')], []);
     expect(list).toEqual([{ name: '/release', help: 'run /release', source: 'command' }]);
+  });
+});
+
+describe('ownHelpRows', () => {
+  it("marks each row with where it came from, a custom command by its folder, in command.list's order", () => {
+    const rows = ownHelpRows(
+      [command('/deploy', 'project'), command('/tools:lint', 'plugin'), command('/help')],
+      [skill('release'), skill('model')],
+      [prompt('/github:issues')],
+    );
+    expect(rows).toEqual([
+      ['/deploy', 'run /deploy (project)'],
+      ['/tools:lint', 'run /tools:lint (plugin)'],
+      ['/release', 'release things (skill)'],
+      ['/github:issues', 'prompt /github:issues (mcp)'],
+    ]);
   });
 });
 

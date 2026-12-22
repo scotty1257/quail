@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../custom/commands';
+import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
@@ -218,14 +219,7 @@ export function helpList(
   skills: Skill[] = [],
   prompts: PromptCommand[] = [],
 ): [string, string][] {
-  return [
-    ...BUILTIN,
-    ...custom
-      .filter((c) => !findCommand(c.name))
-      .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
-    ...slashSkills(skills, custom).map((k) => [skillSlashName(k), `${k.description} (skill)`] as [string, string]),
-    ...prompts.map((p) => [p.name, `${p.description} (mcp)`] as [string, string]),
-  ];
+  return [...BUILTIN, ...ownHelpRows(custom, skills, prompts)];
 }
 
 /**

@@ -13,7 +13,7 @@ import {
 } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
-import { ownCommands } from '../custom/owncommands';
+import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
 import { acceptedAnswers } from '../interaction/approvals';
@@ -722,7 +722,7 @@ export class SessionHost {
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
         ...COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
-        ...ownCommands(live.session.cwd).map((c) => [c.name, `${c.help} (${c.source})`] as [string, string]),
+        ...ownHelp(live.session.cwd),
       ],
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),

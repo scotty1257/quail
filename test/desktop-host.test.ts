@@ -1611,6 +1611,16 @@ describe("session host: the owner's skills and commands (protocol 1.16)", () => 
     const output = controllers('command.output').map((c) => String(c.markdown));
     expect(output.join('\n')).toContain('`/demo` — A user skill. (skill)');
   });
+
+  it("/help marks a project's command (project), as the terminal does, even before the project is trusted", async () => {
+    mkdirSync(join(project, '.quail', 'commands'), { recursive: true });
+    writeFileSync(join(project, '.quail', 'commands', 'ship.md'), '---\ndescription: Ship it.\n---\nShip it now.\n');
+    const { sessionId } = await openSession(project, { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/help' });
+    await host.handle(inv);
+    const output = controllers('command.output').map((c) => String(c.markdown));
+    expect(output.join('\n')).toContain('`/ship` — Ship it. (project)');
+  });
 });
 
 describe('which queued message queue.recall takes', () => {
