@@ -322,7 +322,7 @@ describe('a draft waiting for the composer', () => {
 });
 
 describe('the menu', () => {
-  it('opens the commands on / while the box has the focus, and asks for them once a page', async () => {
+  it('opens the commands on / while the box has the focus, and asks for them once while the box starts with /', async () => {
     const p = composer();
     p.c.focused(0);
     p.c.type('/');
@@ -347,6 +347,83 @@ describe('the menu', () => {
     p.c.type('/h');
     await tick();
     expect(p.snap().rows.map((r) => r.label)).toEqual(['/help']);
+  });
+
+  it('lists your skills after the built-ins, asking for this conversation’s', async () => {
+    const own = [{ name: '/better-ui', help: 'Polishes surfaces and icons.', source: 'skill' }];
+    const p = composer({ answer: (m) => (m === 'command.list' ? { commands: COMMANDS, own } : {}) });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().sections.map((s) => s.heading)).toEqual(['Model', 'Skills', 'Help']);
+    p.c.type('/b');
+    await tick();
+    p.c.type('/be');
+    await tick();
+    expect(p.snap().rows).toEqual([
+      { value: '/better-ui ', label: '/better-ui', hint: 'Polishes surfaces and icons.' },
+    ]);
+    expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }]);
+  });
+
+  it('asks again each time the menu opens, so a skill added since shows', async () => {
+    const p = composer();
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    p.c.type('/h');
+    await tick();
+    p.c.type('');
+    await tick();
+    p.c.type('/');
+    await tick();
+    expect(p.sent('command.list')).toHaveLength(2);
+    p.c.type('/help');
+    await p.c.submit();
+    p.c.type('/');
+    await tick();
+    expect(p.sent('command.list')).toHaveLength(3);
+  });
+
+  it('asks again when the conversation changes while the menu is open', async () => {
+    const p = composer();
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    p.c.setContext({ sessionId: 's2', busy: false, held: false, queue: [] });
+    p.c.type('/h');
+    await tick();
+    expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }, { sessionId: 's2' }]);
+  });
+
+  it('asks on home without a conversation, for your own skills alone', async () => {
+    const p = composer({ ctx: { sessionId: undefined } });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().menu).toBe('commands');
+    expect(p.sent('command.list')).toEqual([{}]);
+  });
+
+  it('falls back to the list without a conversation when the engine refuses the conversation', async () => {
+    const p = composer({
+      answer: (m, params) =>
+        m === 'command.list' && params.sessionId ? Promise.reject(new Error('not found')) : { commands: COMMANDS },
+    });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    await tick();
+    expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }, {}]);
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/help']);
+  });
+
+  it('reads an engine that sends no list of your own as built-ins alone', async () => {
+    const p = composer({ answer: (m) => (m === 'command.list' ? { commands: COMMANDS, own: 'garbled' } : {}) });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/help']);
   });
 
   it('moves the highlight round the ends, and closes', async () => {

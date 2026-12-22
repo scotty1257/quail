@@ -95,10 +95,15 @@ export function tabLeavesAfter(
   return false;
 }
 
+/**
+ * A command the slash menu can offer. A built-in has no `source`; the user's own (a skill, a custom command, an MCP
+ * prompt, from command.list's `own`) say which they are, so the menu heads them apart, and have no aliases.
+ */
 export interface CommandEntry {
   name: string;
   aliases: string[];
   help: string;
+  source?: 'skill' | 'command' | 'mcp';
 }
 
 /** The commands whose name or an alias starts with what was typed, in list order; nothing unless it starts with `/`. */

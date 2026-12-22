@@ -14,23 +14,51 @@ import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
  * is tested with a fake connection and no React.
  */
 
-/** Commands are the same for every conversation; asked for once per page, and again after a failure. */
-let commandList: Promise<CommandEntry[]> | undefined;
+/**
+ * A command.list reply as the page reads it. `own` (protocol 1.16) is the user's skills, custom commands and MCP
+ * prompts; an older engine leaves it out. Typed here until the protocol's own result type carries it.
+ */
+type CommandListReply = { commands: CommandEntry[]; own?: unknown };
 
-function commands(connection: Pick<Connection, 'request'>): Promise<CommandEntry[]> {
-  commandList ??= connection
-    .request('command.list', {})
-    .then((r) => r.commands)
-    .catch(() => {
-      commandList = undefined;
-      return [];
-    });
-  return commandList;
+/** One of `own`'s entries, read defensively: anything that is not a named slash command with words is dropped. */
+function ownEntry(o: unknown): CommandEntry | undefined {
+  if (!o || typeof o !== 'object') return undefined;
+  const { name, help, source } = o as Record<string, unknown>;
+  if (typeof name !== 'string' || !name.startsWith('/')) return undefined;
+  if (source !== 'skill' && source !== 'command' && source !== 'mcp') return undefined;
+  return { name, aliases: [], help: typeof help === 'string' ? help : '', source };
 }
 
-/** Lets go of the page's command list, as a reload does; each test starts this way. */
+/** The built-ins, then the user's own that no built-in name takes (the engine already leaves those out). */
+function mergedCommands(r: CommandListReply): CommandEntry[] {
+  const own = Array.isArray(r.own) ? r.own.map(ownEntry).filter((c) => c !== undefined) : [];
+  const taken = new Set(r.commands.flatMap((c) => [c.name, ...c.aliases]));
+  return [...r.commands, ...own.filter((c) => !taken.has(c.name))];
+}
+
+/**
+ * Asks the engine for the commands `sessionId`'s menu offers: that conversation's skills (a trusted project's
+ * included), or on home the user's alone. When the engine refuses the conversation (one this page no longer follows,
+ * or an engine before 1.16 that takes no `sessionId`), the list without one, so the built-ins always show. Rejects
+ * only when that fails too.
+ */
+async function askForCommands(connection: Pick<Connection, 'request'>, sessionId?: string): Promise<CommandEntry[]> {
+  const ask = (params: { sessionId?: string }) =>
+    // Protocol 1.16 adds `sessionId` to command.list's params; the cast goes once src/engine/protocol carries it.
+    connection.request('command.list', params as never) as Promise<CommandListReply>;
+  const reply = sessionId ? await ask({ sessionId }).catch(() => ask({})) : await ask({});
+  return mergedCommands(reply);
+}
+
+/**
+ * Raised by forgetCommands: a composer's list from before it is asked for again, as after a reload. Each test starts
+ * this way.
+ */
+let generation = 0;
+
+/** Lets go of every composer's command list, so the next look asks the engine afresh. */
 export function forgetCommands(): void {
-  commandList = undefined;
+  generation += 1;
 }
 
 /** An image file as the base64 the model takes (no data: prefix). */
@@ -182,11 +210,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
-   * How many times the menu has been looked for. A look that waits on the engine (the first command list, a path
+   * How many times the menu has been looked for. A look that waits on the engine (the command list, a path
    * search) is stale once a later one begins, and its answer is dropped: a pick, say, looks again for the line it put
    * in the box.
    */
   let looks = 0;
+  /**
+   * The commands for this opening of the slash menu, and the conversation and generation they were asked for. Kept
+   * while the box starts with `/`, so typing a name asks once; dropped when it no longer does, so the next opening
+   * asks again and shows a skill added or turned off since.
+   */
+  let listed: { sessionId?: string; generation: number; list: Promise<CommandEntry[]> } | undefined;
   const listeners = new Set<() => void>();
 
   /** Tells the page about the change: onDraftChange first, when the box's words or images changed, then the view. */
@@ -198,8 +232,26 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     for (const fn of [...listeners]) fn();
   }
 
+  /** The commands for the menu now: this opening's, or asked for. A failed ask is dropped, so the next look retries. */
+  function commands(): Promise<CommandEntry[]> {
+    const { sessionId } = ctx;
+    if (listed && listed.sessionId === sessionId && listed.generation === generation) return listed.list;
+    const asked = {
+      sessionId,
+      generation,
+      list: askForCommands(connection, sessionId).catch(() => {
+        if (listed === asked) listed = undefined;
+        return [];
+      }),
+    };
+    listed = asked;
+    return asked.list;
+  }
+
   /** Changes the state without telling anyone yet. */
   function change(next: Partial<ComposerSnapshot>) {
+    // The menu has closed for good once the box stops starting with /: a send, a pick of a path, the owner's edit.
+    if (next.text !== undefined && !next.text.startsWith('/')) listed = undefined;
     const attached = next.attached ?? snap.attached;
     const sections = next.sections ?? snap.sections;
     snap = {
@@ -225,7 +277,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   async function lookup(value: string, caret: number) {
     const look = ++looks;
     if (value.startsWith('/') && !value.includes(' ')) {
-      const all = await commands(connection);
+      const all = await commands();
       if (look !== looks) return;
       if (!focusedNow) return set({ menu: 'none' });
       const found = commandMenu(all, value, ctx.sessionId ? 'conversation' : 'home');

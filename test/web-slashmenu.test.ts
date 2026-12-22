@@ -248,6 +248,68 @@ describe('the order of the slash menu', () => {
   });
 });
 
+describe('your skills, commands and MCP prompts in the slash menu', () => {
+  /** What the engine's `own` list adds, as the page merges it after the built-ins. */
+  const OWN = [
+    { name: '/review', aliases: [], help: 'Review the staged diff.', source: 'command' as const },
+    { name: '/better-ui', aliases: [], help: 'Polishes surfaces and icons.', source: 'skill' as const },
+    {
+      name: '/better-accessibility',
+      aliases: [],
+      help: 'Reviews keyboard and focus behavior.',
+      source: 'skill' as const,
+    },
+    { name: '/github:pr', aliases: [], help: 'Summarize a pull request.', source: 'mcp' as const },
+  ];
+  const LIST = [...ALL, ...OWN];
+  const rowsUnder = (heading: string, place: 'home' | 'conversation') =>
+    commandMenu(LIST, '/', place).find((s) => s.heading === heading)?.rows;
+
+  it('heads them Skills and Your commands, after the built-in groups and before Help, on home and in a conversation', () => {
+    for (const place of ['home', 'conversation'] as const) {
+      expect(
+        commandMenu(LIST, '/', place)
+          .map((s) => s.heading)
+          .slice(-3),
+        place,
+      ).toEqual(['Skills', 'Your commands', 'Help']);
+      expect(rowsUnder('Skills', place), place).toEqual([
+        { value: '/better-ui ', label: '/better-ui', hint: 'Polishes surfaces and icons.' },
+        {
+          value: '/better-accessibility ',
+          label: '/better-accessibility',
+          hint: 'Reviews keyboard and focus behavior.',
+        },
+      ]);
+      expect(
+        rowsUnder('Your commands', place)?.map((r) => r.label),
+        place,
+      ).toEqual(['/review', '/github:pr']);
+    }
+  });
+
+  it('puts them after More, which holds a built-in the web has no place for', () => {
+    const added = { name: '/brew', aliases: [], help: 'make tea' };
+    const headings = commandMenu([...LIST, added], '/', 'conversation').map((s) => s.heading);
+    expect(headings.slice(-4)).toEqual(['More', 'Skills', 'Your commands', 'Help']);
+  });
+
+  it('finds a skill by the start of its name, with its description beside it', () => {
+    expect(commandMenu(LIST, '/bet', 'conversation')).toEqual([
+      {
+        rows: [
+          { value: '/better-ui ', label: '/better-ui', hint: 'Polishes surfaces and icons.' },
+          {
+            value: '/better-accessibility ',
+            label: '/better-accessibility',
+            hint: 'Reviews keyboard and focus behavior.',
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 describe('the room the menu floats in', () => {
   it('runs from the box to the nearest edge of the window or of a scrolling area round it', () => {
     const box = { top: 500, bottom: 560 };

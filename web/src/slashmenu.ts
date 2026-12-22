@@ -46,8 +46,9 @@ export function offeredCommands(list: CommandEntry[], place: MenuPlace): Command
 }
 
 /**
- * The headings the slash menu groups its commands under, in the order it shows them. More holds a command the web has
- * no place for (one the engine added since), so Help stays last.
+ * The headings the slash menu groups its commands under, in the order it shows them. More holds a built-in the web has
+ * no place for (one the engine added since); Skills and Your commands (custom commands and MCP prompts) hold the
+ * user's own, after every built-in group but Help, which stays last.
  */
 const GROUPS = [
   'Modes',
@@ -57,6 +58,8 @@ const GROUPS = [
   'Tools and memory',
   'Settings',
   'More',
+  'Skills',
+  'Your commands',
   'Help',
 ] as const;
 
@@ -147,7 +150,8 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
 
 /** The words beside a command in the menu: the web's own for `place`, or the terminal's help when it has none. */
 export function commandHint(c: CommandEntry, place: MenuPlace): string {
-  const web = WEB_COMMANDS[c.name];
+  // The user's own command has only its own description, whatever its name.
+  const web = c.source ? undefined : WEB_COMMANDS[c.name];
   if (!web) return c.help;
   return (place === 'home' && web.home) || web.here;
 }
@@ -166,21 +170,30 @@ function headingIn(group: Group, place: MenuPlace): string {
   return place === 'home' && group === 'This conversation' ? 'The new conversation' : group;
 }
 
-/** Where a command sits in the grouped menu: its place in WEB_COMMANDS, after all of them when it has none. */
+/** The heading a command goes under: the user's own by what they are, a built-in by WEB_COMMANDS, else More. */
+function groupOf(c: CommandEntry): Group {
+  if (c.source === 'skill') return 'Skills';
+  if (c.source) return 'Your commands';
+  return WEB_COMMANDS[c.name]?.group ?? 'More';
+}
+
+/**
+ * Where a command sits in the grouped menu: its place in WEB_COMMANDS, after all of them when it has none (the user's
+ * own then keep the engine's order).
+ */
 const ORDER = new Map(Object.keys(WEB_COMMANDS).map((name, i) => [name, i]));
-const placeOf = (c: CommandEntry) => ORDER.get(c.name) ?? ORDER.size;
+const placeOf = (c: CommandEntry) => (c.source ? undefined : ORDER.get(c.name)) ?? ORDER.size;
 
 /**
  * The slash menu for what has been typed, in `place`. With only `/`, every command offered there, under its heading
- * (Modes, Model, This conversation, … Help; see headingIn) in the web's order, a heading with nothing under it left
- * out. Once a name is being typed, the matches alone, with no headings, in the engine's order; nothing when none
+ * (Modes, Model, This conversation, … Skills, Your commands, Help; see headingIn) in the web's order, the user's own in
+ * the engine's, a heading with nothing under it left out. Once a name is being typed, the matches alone, with no headings, in the engine's order; nothing when none
  * match.
  */
 export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
   const matches = commandMatches(offeredCommands(list, place), typed);
   const row = (c: CommandEntry): MenuRow => ({ value: `${c.name} `, label: c.name, hint: commandHint(c, place) });
   if (typed !== '/') return matches.length ? [{ rows: matches.map(row) }] : [];
-  const groupOf = (c: CommandEntry): Group => WEB_COMMANDS[c.name]?.group ?? 'More';
   const ordered = [...matches].sort((a, b) => placeOf(a) - placeOf(b));
   return GROUPS.map((group) => ({
     heading: headingIn(group, place),
