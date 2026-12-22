@@ -332,11 +332,13 @@ In `ask` and `chat` modes quail can answer questions about where you are and whe
 | `location` | Where am I? Where is X, what time is it there, how far away is it? | OpenStreetMap (Nominatim), Open-Meteo |
 | `places` | Coffee, pharmacies, Thai food, EV chargers, parks… near you or near a place, with distance, address, hours, phone and website | OpenStreetMap (Nominatim, Overpass as a fallback) |
 | `route` | Distance, travel time and turn-by-turn directions by car, bike or on foot | OpenStreetMap routing (OSRM) |
-| `weather` | Current conditions and up to 7 days of forecast | Open-Meteo |
+| `weather` | Current conditions and up to 7 days of forecast, shown as a weather card (1 day for "what's the weather like", 3 for the next couple of days, 4 for the next few, 7 for next week) | Open-Meteo |
 
 Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
 
 Places and routes are drawn on a map in the page (quail web and the desktop app): numbered markers, the route's line, and a legend with each place's distance and direction that opens it in Apple Maps. A place found by `places` also shows its kind, address, today's hours (open them for the whole week), phone and website, as far as OpenStreetMap knows them; clicking a marker scrolls to its row. Hours quail can't put in words are shown as OpenStreetMap writes them, and it never says "open now", because the data misses holidays. Pan and zoom by dragging, with two fingers, Ctrl and the wheel, or the arrow and plus/minus keys. OpenStreetMap streets are drawn under it. The engine (quail web's server, or the desktop app) fetches the tiles from tile.openstreetmap.org, sends only signed-in browsers a tile, and keeps each one in `~/.local/share/quail/tiles` for seven days, so the page itself talks to no other site. If the tiles can't load, the places still show on a grid. In the terminal, a place or route result ends with an "Open in Maps" link.
+
+A forecast is drawn as a weather card. In the page, quail's pixel quail stands out in today's weather (an umbrella in the rain, snow on its head, the moon at night), over the temperature now and a bar from the day's low to its high; a longer forecast adds a row a day, every day's range on one scale. It moves only while it's on screen and holds still under Reduce Motion. The terminal draws the same icon in half-block characters, with a row a day.
 
 ### Shell: `??`
 
