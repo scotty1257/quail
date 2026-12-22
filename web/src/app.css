@@ -4856,6 +4856,21 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/* A change's lines, in the Changes pane's colours (.diff-add, .diff-del). */
+.approval-preview .diff-add {
+  color: var(--color-text-success);
+}
+
+.approval-preview .diff-del {
+  color: var(--color-text-error);
+}
+
+/* A plan is prose: the Markdown of an answer in the preview's box, so its lines break where Markdown says. */
+.approval-plan {
+  font-family: inherit;
+  white-space: normal;
+}
+
 .approval-reason {
   color: var(--color-text-warning);
 }
@@ -5091,6 +5106,33 @@ button.row-title:disabled {
 /* In the dock the preview takes at most a quarter of the window, so on a laptop the whole card fits the dock's half. */
 .approval-dock .approval-preview {
   max-height: min(calc(var(--spacing-8) * 8), calc(var(--viewport-height, 100dvh) / 4));
+}
+
+/*
+ * A waiting plan is read before it is answered, so it may take most of the window: the composer's column stops
+ * short of its top by the top bar (two on a phone) and a line or two of the transcript, or, in a window too low for
+ * that, takes half of it and a composer. The dock alone gives way in the column, so a long draft or a queue takes
+ * from the plan and pushes nothing off the window. The plan has no scroll of its own there: the dock scrolls the card,
+ * from the question down (showNewest), under the buttons held on its edge. With
+ * a phone's keyboard up the card stays the small one below.
+ */
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) {
+  max-block-size: max(
+    calc(var(--viewport-height, 100dvh) - var(--spacing-10) * 4),
+    calc(var(--viewport-height, 100dvh) / 2 + var(--spacing-10) * 3)
+  );
+}
+
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) > .approval-dock {
+  max-block-size: none;
+}
+
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) > :not(.approval-dock) {
+  flex-shrink: 0;
+}
+
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) .approval-plan {
+  max-height: none;
 }
 
 /* The keyboard's tighter card (above), from its preview down: the reason, the grant line, the fold and the preview. */

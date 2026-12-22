@@ -537,6 +537,34 @@ describe('the browser stylesheet', () => {
     );
   });
 
+  it('colours a change on the card as the Changes pane does', () => {
+    for (const kind of ['diff-add', 'diff-del']) {
+      const inPane = declared(`.${kind} .diff-text`, 'color');
+      expect(inPane, kind).toBeDefined();
+      expect(declared(`.approval-preview .${kind}`, 'color'), kind).toBe(inPane);
+    }
+  });
+
+  it('gives a waiting plan most of the window, the buttons held in view, and never less than another card gets', () => {
+    // The composer's column is held under the top bar and the dock alone gives way in it, so a tall composer (a long
+    // draft, a queue) takes from the plan and pushes nothing off the window.
+    const column = ':root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan)';
+    const height = (vh: number) => lengthPx(declared(column, 'max-block-size') ?? '', { 'viewport-height': `${vh}px` });
+    // Measured in Chromium: the composer with its status row, and the seam over it.
+    const COMPOSER = 108;
+    for (const vh of [760, 900, 1200]) expect((height(vh) - COMPOSER) / vh, `${vh} tall`).toBeGreaterThan(0.6);
+    for (const vh of [300, 360, 390, 560, 760]) {
+      expect(height(vh) - COMPOSER, `${vh} tall`).toBeGreaterThanOrEqual(vh / 2 - 1);
+      expect(height(vh), `${vh} tall`).toBeLessThan(vh);
+    }
+    expect(declared(`${column} > .approval-dock`, 'max-block-size')).toBe('none');
+    // It gives way because it scrolls: a box that does may shrink under its content.
+    expect(declared('.approval-dock', 'overflow-y')).toBe('auto');
+    expect(declared(`${column} > :not(.approval-dock)`, 'flex-shrink')).toBe('0');
+    // The plan has no scroll of its own there: the dock scrolls it, under the buttons held on its edge.
+    expect(declared(`${column} .approval-plan`, 'max-height')).toBe('none');
+  });
+
   describe("a docked card with a phone's keyboard up", () => {
     const up = ':root[data-keyboard-up] .approval-dock';
     /** What the top-level rules for `selector`, as written, set, merged in sheet order. */

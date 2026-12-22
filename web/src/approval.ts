@@ -93,30 +93,40 @@ export function questionButtons(block: Approval): QuestionButton[] {
 const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
 
 /**
- * An Astryx tooltip on screen: a popover with the tooltip role. The copy it fades out as it closes is inert, and
- * takes no key.
+ * What is open over the page, wherever the focus is: an Astryx popover (a menu such as the card's More, the model
+ * picker, the context's breakdown, a tooltip), a dialog element, and a dialog drawn in the page (a command's
+ * question, Compare). The copy a popover fades out as it closes is inert, and takes no key; a popover's own dialog
+ * role stays in the page while it is shut, so only `:popover-open` speaks for it.
  */
-const OPEN_TOOLTIP = '[role="tooltip"]:popover-open:not([inert])';
+const OPEN_LAYERS = [
+  ':popover-open:not([inert])',
+  'dialog[open]:not([inert])',
+  '[role="dialog"]:not([popover], [popover] *, dialog, dialog *, [inert], [inert] *)',
+];
 
 /**
- * Whether a tooltip is open on the page of `el`. A tooltip is not around what has the focus (it opens on a hover too),
- * so the page is asked. A browser that can't match `:popover-open` has no Popover API, so it shows no tooltip as one.
+ * Whether anything is open over the page of `el` (OPEN_LAYERS). It need not be around what has the focus: a tooltip
+ * opens on a hover, and a menu opened with the pointer can leave the focus in the message box. Each selector is asked
+ * alone, so a browser that can't match `:popover-open` (it has no Popover API, so nothing open is one) still sees the
+ * dialogs.
  */
-function tooltipOpen(el: { ownerDocument?: { querySelector?: (selector: string) => unknown } | null }): boolean {
+function layerOpen(el: { ownerDocument?: { querySelector?: (selector: string) => unknown } | null }): boolean {
   const query = el.ownerDocument?.querySelector;
   if (typeof query !== 'function') return false;
-  try {
-    return query.call(el.ownerDocument, OPEN_TOOLTIP) != null;
-  } catch {
-    return false;
-  }
+  return OPEN_LAYERS.some((selector) => {
+    try {
+      return query.call(el.ownerDocument, selector) != null;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
  * Whether Escape pressed on `target` is someone else's: a text field the owner is typing in, anything inside an
- * open dialog, menu or marked element (ESCAPE_OWNERS), or an open tooltip, which Escape closes (Astryx's layers take
- * it top first). The card's listener runs first, in the capture phase, so without this it would decline the approval
- * before the dialog or the tooltip ever saw the key: on a hovered Always allow, the first Escape would say No.
+ * open dialog, menu or marked element (ESCAPE_OWNERS), or whatever is open over the page, which Escape closes
+ * (Astryx's layers take it top first). The card's listener runs first, in the capture phase, so without this it would
+ * decline the approval before the menu or the tooltip ever saw the key: with More open, Escape would say No.
  */
 function escapeIsTaken(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false;
@@ -128,13 +138,13 @@ function escapeIsTaken(target: unknown): boolean {
   };
   if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && el.value) return true;
   if (typeof el.closest === 'function' && el.closest(ESCAPE_OWNERS) != null) return true;
-  return tooltipOpen(el);
+  return layerOpen(el);
 }
 
 /**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
  * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
- * (escapeIsTaken). With the Edit or the note form `open` no key answers: the owner has chosen to change the command
+ * (escapeIsTaken) or is only repeating while held: the press that closed a menu must not go on to decline. With the Edit or the note form `open` no key answers: the owner has chosen to change the command
  * or to decline with words, so Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined
  * when the key does nothing.
  *
@@ -143,12 +153,12 @@ function escapeIsTaken(target: unknown): boolean {
  * its choices.
  */
 export function approvalKey(
-  e: { key: string; ctrlKey: boolean; metaKey: boolean; target?: unknown },
+  e: { key: string; ctrlKey: boolean; metaKey: boolean; repeat?: boolean; target?: unknown },
   block: Approval,
   open?: 'edit' | 'feedback',
 ): 'yes' | 'no' | undefined {
   if (block.answer !== undefined || open !== undefined || block.question) return undefined;
-  if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
+  if (e.key === 'Escape' && block.choices.includes('no')) return e.repeat || escapeIsTaken(e.target) ? undefined : 'no';
   if (isAllowKey(e) && block.choices.includes('yes')) return 'yes';
   return undefined;
 }
@@ -232,14 +242,49 @@ export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview'>
   return named ? undefined : block.label;
 }
 
+/** A line of a change, by its sign: added or removed. Undefined for any other line. */
+export type DiffLineKind = 'add' | 'del';
+
 /**
- * Why quail asks even in auto mode, as one sentence in the terminal's words. Reasons have no common grammar (a verb
- * phrase, an "it …" clause, a noun phrase), so the reason follows a colon as given, never rewritten; a full stop is
- * added only when it doesn't already end a sentence.
+ * Whether a line of the engine's numbered diff (renderDiff in src/tools/edit.ts) is added or removed. The sign is
+ * the one a single space after the line's number, `  14 + code`; an unchanged line has three spaces there, so code that
+ * itself starts with + or - is not taken for a change.
  */
-export function reasonSentence(reason: string): string {
-  const said = reason.trim();
-  return `Needs your OK even in auto mode: ${said}${/[.!?]$/.test(said) ? '' : '.'}`;
+export function diffLineKind(line: string): DiffLineKind | undefined {
+  const sign = /^ *\d+ ([+-])(?: |$)/.exec(line)?.[1];
+  if (sign === undefined) return undefined;
+  return sign === '+' ? 'add' : 'del';
+}
+
+/** The tools whose preview is the engine's numbered diff. Only theirs is read for signs, never a command. */
+const DIFF_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
+
+/** What a card shows under its question: a plan as Markdown, a change as a diff, anything else as plain code. */
+export interface ApprovalPreview {
+  kind: 'plan' | 'diff' | 'code';
+  text: string;
+}
+
+/** The card's preview (approvalCode), with how to draw it. Undefined when there is nothing to show. */
+export function approvalPreview(block: Pick<Approval, 'tool' | 'label' | 'preview'>): ApprovalPreview | undefined {
+  const text = approvalCode(block);
+  if (text === undefined) return undefined;
+  if (block.tool === 'exit_plan') return { kind: 'plan', text };
+  return { kind: DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };
+}
+
+/** The app's name where a reason speaks of it ("so quail cannot see …"), never a folder or a file of that name. */
+const NAMED_IN_REASON = /(?<![\w/.~-])quail(?= can(?:not|'t)\b)/g;
+
+/**
+ * Why quail asks, as one sentence in the terminal's words, which names auto mode only while it is on (`auto`): off,
+ * quail asks before most calls anyway. Reasons have no common grammar (a verb phrase, an "it …" clause, a noun
+ * phrase), so the reason follows a colon as given, but for the app's name; a full stop is added only when it doesn't
+ * already end a sentence.
+ */
+export function reasonSentence(reason: string, auto: boolean): string {
+  const said = reason.trim().replace(NAMED_IN_REASON, 'Quail');
+  return `Needs your OK${auto ? ' even in auto mode' : ''}: ${said}${/[.!?]$/.test(said) ? '' : '.'}`;
 }
 
 /**
@@ -256,47 +301,59 @@ export interface ApprovalAction {
 
 /** The card's answers: a row of buttons, and the rarer answers in its More menu, in the terminal's words. */
 export interface ApprovalActions {
-  /** Allow once, Always allow, Edit first and No, in that order, each only when the frame offers its answer. */
+  /**
+   * Allow once, Always allow, Edit first and No, in that order, each only when the frame offers its answer, and the
+   * project rule or the note when it alone would be under More.
+   */
   buttons: ApprovalAction[];
-  /** The project rule, then the note; empty when the frame offers neither, and the card then draws no More. */
+  /** The project rule, then the note, when the frame offers both; else empty, and the card draws no More. */
   more: { answer: ButtonAnswer; label: string }[];
 }
 
-/** The answers the row holds, in its order, with their short names; the author chose these four. */
+/**
+ * The answers the row can hold, in its order, with their short names. The project rule and the note (MORE) are in it
+ * only when one of them is offered without the other: a menu of one is a click for nothing.
+ */
 const ROW: readonly (readonly [ButtonAnswer, string])[] = [
   ['yes', 'Allow once'],
   ['always', 'Always allow'],
+  ['project', 'Allow in this project'],
   ['edit', 'Edit first'],
   ['no', 'No'],
+  ['feedback', 'No, with a note'],
 ];
 
 /**
- * A plan's names for its two yeses: it is not a call to allow once or always. Its "always" approves the plan and
- * switches to auto mode, which "Always allow" would hide; "Yes" approves it and goes on asking.
+ * A plan's own names: it is not a call to allow once or always. Its "always" approves the plan and switches to auto
+ * mode, which "Always allow" would hide; "Yes" approves it and goes on asking. Its note keeps planning.
  */
-const PLAN_NAMES: Partial<Record<ButtonAnswer, string>> = { yes: 'Approve', always: 'Auto-approve edits' };
+const PLAN_NAMES: Partial<Record<ButtonAnswer, string>> = {
+  yes: 'Approve',
+  always: 'Auto-approve edits',
+  feedback: 'Change the plan',
+};
 
 /** The answers the More menu holds, in its order. */
 const MORE: readonly ButtonAnswer[] = ['project', 'feedback'];
 
 /**
  * The card's answers, built on approvalButtons so they are exactly the ones the frame offers, labelled as the terminal
- * labels them: a row of short-named buttons in a fixed order (Allow once, Always allow, Edit first, No), each carrying
- * the terminal's wording, and a More menu with the project rule and the note in full.
+ * labels them: a row of short-named buttons in a fixed order (ROW), each carrying the terminal's wording, and a More
+ * menu with the project rule and the note in full when both are offered.
  */
 export function approvalActions(block: Approval): ApprovalActions {
   const offered = new Map(approvalButtons(block).map((b) => [b.answer, b.label]));
   const names = block.tool === 'exit_plan' ? PLAN_NAMES : {};
+  const rarer = MORE.filter((answer) => offered.has(answer));
+  const inMenu = rarer.length > 1 ? rarer : [];
   const buttons = ROW.flatMap(([answer, name]): ApprovalAction[] => {
+    if (inMenu.includes(answer)) return [];
     const wording = offered.get(answer);
     if (wording === undefined) return [];
     const label = names[answer] ?? name;
     return [wording === 'Yes' || wording === 'No' ? { answer, label } : { answer, label, wording }];
   });
-  const more = MORE.flatMap((answer) => {
-    const label = offered.get(answer);
-    return label === undefined ? [] : [{ answer, label }];
-  });
+  const more = inMenu.map((answer) => ({ answer, label: offered.get(answer) ?? TERMINAL_WORDING[answer] }));
   return { buttons, more };
 }
 
@@ -321,8 +378,11 @@ export function keptWith(kept: ReadonlySet<string>, decisionId: string, keep: bo
   return next;
 }
 
-/** What an answered approval's line is read from: how it was answered and, for a question, which option won. */
-type Answered = Pick<Approval, 'answer' | 'question' | 'picked'>;
+/**
+ * What an answered approval's line is read from: how it was answered, for which tool (a plan's answers agree to
+ * something else) and, for a question, which option won.
+ */
+type Answered = Pick<Approval, 'answer' | 'question' | 'picked' | 'tool'>;
 
 /** How each answer to an approval reads. */
 const APPROVAL_TEXT: Record<string, string> = {
@@ -333,6 +393,18 @@ const APPROVAL_TEXT: Record<string, string> = {
   feedback: 'Declined with a note',
   edit: 'Allowed after an edit',
   expired: 'Timed out without an answer',
+};
+
+/**
+ * How each answer to a plan reads, as the terminal says it (src/ui/turn.tsx, and the summaries in
+ * src/agent/toolrunner.ts): its "always" turns auto mode on.
+ */
+const PLAN_TEXT: Record<string, string> = {
+  yes: 'Plan approved, edits ask first',
+  always: 'Plan approved, auto mode on',
+  no: 'Plan rejected',
+  feedback: 'Plan changes requested',
+  expired: APPROVAL_TEXT.expired,
 };
 
 /**
@@ -358,7 +430,7 @@ function chosenOption(block: Answered): string | undefined {
 export function answeredText(block: Answered): string {
   const option = chosenOption(block);
   if (option !== undefined) return `Chose: ${option}`;
-  const text = block.question ? QUESTION_TEXT : APPROVAL_TEXT;
+  const text = block.question ? QUESTION_TEXT : block.tool === 'exit_plan' ? PLAN_TEXT : APPROVAL_TEXT;
   return text[block.answer ?? ''] ?? 'Answered';
 }
 

@@ -547,6 +547,7 @@ export function App({
           <Approval
             req={approval.req}
             autoAvailable={isProjectMode(session.mode)}
+            auto={session.auto}
             width={width}
             maxPreviewLines={Math.max(6, (rows || 24) - 16)}
             onAnswer={answerApproval}

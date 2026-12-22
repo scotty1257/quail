@@ -286,7 +286,7 @@ describe('the approval dock’s boxes', () => {
   it('keeps Escape in a docked Edit or note box from the dock’s column, where it would leave a message edit', async () => {
     const p = await page([approval(1), approval(2)]);
     await p.press('step 1', 'Edit first');
-    await p.press('step 2', 'No, tell Quail what to do instead');
+    await p.press('step 2', 'No, with a note');
     const boxes = p.dock()?.querySelectorAll('textarea') ?? [];
     expect(boxes).toHaveLength(2);
     for (const box of boxes) {

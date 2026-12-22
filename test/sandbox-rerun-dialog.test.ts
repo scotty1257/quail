@@ -37,10 +37,10 @@ const request = (over: Partial<NonNullable<ApprovalRequest['sandboxBlocked']>> =
   sandboxBlocked: { path: '/opt/homebrew/lib/node_modules/node-gyp', prefix: 'npm install -g', ...over },
 });
 
-async function show(req: ApprovalRequest) {
+async function show(req: ApprovalRequest, auto = false) {
   const t = terminal();
   const answers: ApprovalAnswer[] = [];
-  const app = render(createElement(Approval, { req, onAnswer: (a) => answers.push(a), autoAvailable: true }), {
+  const app = render(createElement(Approval, { req, onAnswer: (a) => answers.push(a), autoAvailable: true, auto }), {
     stdin: t.stdin,
     stdout: t.stdout,
     debug: true,
@@ -49,6 +49,19 @@ async function show(req: ApprovalRequest) {
   await wait(50);
   return { ...t, answers, app };
 }
+
+describe('why the approval box asks', () => {
+  it('names auto mode only while it is on', async () => {
+    const req = { ...request(), sandboxBlocked: undefined, reason: 'deletes files' };
+    const off = await show(req);
+    expect(off.text()).toContain('▲ Needs your OK: deletes files');
+    expect(off.text()).not.toContain('even in auto mode');
+    off.app.unmount();
+    const on = await show(req, true);
+    expect(on.text()).toContain('▲ Needs your OK even in auto mode: deletes files');
+    on.app.unmount();
+  });
+});
 
 describe('the rerun dialog', () => {
   it('says the sandbox blocked the command, where, and offers yes / always for the prefix / no', async () => {

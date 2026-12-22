@@ -2,20 +2,22 @@ import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import {
   type ApprovalAction,
   type ApprovalActions,
+  type ApprovalPreview,
   allowHeld,
   allowKeyName,
   answeredMark,
   answeredText,
   approvalActions,
-  approvalCode,
   approvalKey,
+  approvalPreview,
   approvalQuestion,
   type ButtonAnswer,
+  diffLineKind,
   dockedApprovals,
   holdAllow,
   isAllowKey,
@@ -26,6 +28,7 @@ import {
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
 import { NavArrowDown } from '../icons';
+import { Markdown } from '../markdown';
 import { folderName } from './page';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -65,8 +68,7 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
 
 /**
  * An approval the agent waits on, in a faint box: the question, what would run (or the diff, or the plan), why quail
- * asks even in auto mode, and a row of buttons holding exactly the answers the engine offered, the rarer ones under
- * More. Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest
+ * asks, and a row of buttons holding exactly the answers the engine offered, the rarer ones under More. Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest
  * waiting card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the
  * focus). Only a form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box. A card
  * sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
@@ -83,6 +85,7 @@ export function ApprovalCard({
   onAnswer,
   autoFocus,
   folder,
+  auto = false,
   onKeep,
   rises,
 }: {
@@ -91,6 +94,8 @@ export function ApprovalCard({
   autoFocus: boolean;
   /** The conversation's working folder, which the question names when a command runs there. */
   folder?: string;
+  /** Whether auto mode is on, which the reason then names. */
+  auto?: boolean;
   /** The dock's: told while this card's answer, sent from here, has yet to show (see KeepCard). */
   onKeep?: KeepCard;
   /** The dock's: the card arrived live, so it rises into place there as a card does in the transcript. */
@@ -196,7 +201,7 @@ export function ApprovalCard({
   // An answer given here also waits for its fold, so the line doesn't cut it short.
   const settled = !waiting && (mine === undefined || mine.folded);
   // A question has nothing to preview: its options are its buttons.
-  const code = question ? undefined : approvalCode(block);
+  const preview = question ? undefined : approvalPreview(block);
   const form = formWords(open, question !== undefined);
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
@@ -218,8 +223,9 @@ export function ApprovalCard({
       <p className="approval-question">
         {question ? question.text : approvalQuestion(block, folder && folderName(folder))}
       </p>
-      {code !== undefined && <pre className="approval-preview">{code}</pre>}
-      {block.reason && <p className="approval-reason">{reasonSentence(block.reason)}</p>}
+      {preview && <Preview {...preview} />}
+      {/* Answered, it says nothing of auto mode: the block doesn't keep whether it was on when quail asked. */}
+      {block.reason && <p className="approval-reason">{reasonSentence(block.reason, auto && !settled)}</p>}
       {settled ? (
         <AnsweredLine block={block} />
       ) : (
@@ -270,6 +276,34 @@ export function ApprovalCard({
       )}
     </section>
   );
+}
+
+/**
+ * What would run or change, waiting or answered: a plan as an answer's Markdown is drawn, a change with its added and
+ * removed lines in the Changes pane's colours (each keeps its sign, so colour is not the only cue), anything else as
+ * it is.
+ */
+function Preview({ kind, text }: ApprovalPreview): ReactNode {
+  if (kind === 'plan')
+    return (
+      <div className="approval-preview approval-plan">
+        <Markdown text={text} />
+      </div>
+    );
+  return <pre className="approval-preview">{kind === 'diff' ? diffLines(text) : text}</pre>;
+}
+
+/** A diff's lines, the changed ones each in a span of its kind; read together they are the text as it came. */
+function diffLines(text: string): ReactNode[] {
+  return text.split('\n').map((line, i) => {
+    const kind = diffLineKind(line);
+    return (
+      <Fragment key={i}>
+        {i > 0 && '\n'}
+        {kind ? <span className={`diff-${kind}`}>{line}</span> : line}
+      </Fragment>
+    );
+  });
 }
 
 /** What a card's form says: its field's name and placeholder, and its send button's words and look. */
@@ -356,7 +390,7 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
  * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips (`aria-keyshortcuts` says it) and a
  * touch screen hides (the stylesheet's `pointer: coarse`): a phone's keyboard has no ⌘ or Esc.
  *
- * Under the row, a line says what Always allow grants, in the tooltip's words. Only a touch screen shows it (the
+ * Under the row, a line says what Always allow (or the project's rule, in the row) grants, in the tooltip's words. Only a touch screen shows it (the
  * stylesheet's `pointer: coarse`): there a tap acts at once, and Astryx opens no tooltip on a tap that acts, so the
  * grant would otherwise go unread. A screen reader skips it, having the same words as the button's description.
  */
@@ -369,7 +403,7 @@ function Actions({
   ownsKeys: boolean;
   onChoose: (answer: ButtonAnswer) => void;
 }): ReactNode {
-  const grant = actions.buttons.find((b) => b.answer === 'always');
+  const grant = actions.buttons.find((b) => b.answer === 'always' || b.answer === 'project');
   return (
     <>
       <div className="approval-actions">
@@ -467,6 +501,7 @@ export function ApprovalDock({
   onAnswer,
   onKeep,
   folder,
+  auto,
   session,
   caughtUp,
 }: {
@@ -474,6 +509,7 @@ export function ApprovalDock({
   onAnswer: SendAnswer;
   onKeep: KeepCard;
   folder?: string;
+  auto?: boolean;
   session: string;
   caughtUp: boolean;
 }): ReactNode {
@@ -494,6 +530,7 @@ export function ApprovalDock({
           onAnswer={onAnswer}
           autoFocus={block.id === owner}
           folder={folder}
+          auto={auto}
           onKeep={onKeep}
           rises={arrived.has(block.id)}
         />

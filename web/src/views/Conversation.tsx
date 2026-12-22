@@ -388,6 +388,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 onAnswer={answer}
                 onKeep={dock.keep}
                 folder={state.status.cwd}
+                auto={state.status.auto}
                 session={sessionId}
                 caughtUp={state.caughtUp}
               />

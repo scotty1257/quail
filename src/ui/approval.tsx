@@ -23,12 +23,15 @@ export function Approval({
   req,
   onAnswer,
   autoAvailable,
+  auto,
   width = 80,
   maxPreviewLines = 30,
 }: {
   req: ApprovalRequest;
   onAnswer: (a: ApprovalAnswer) => void;
   autoAvailable: boolean;
+  /** Whether auto mode is on: only then does the reason say that quail asks in spite of it. */
+  auto: boolean;
   width?: number;
   /** Preview rows that fit on screen with the question and options; longer previews scroll (PgUp/PgDn). */
   maxPreviewLines?: number;
@@ -146,7 +149,9 @@ export function Approval({
         </Box>
       ) : req.reason ? (
         <Box marginBottom={1}>
-          <Text color={theme.warn}>▲ Needs your OK even in auto mode: {req.reason}</Text>
+          <Text color={theme.warn}>
+            ▲ Needs your OK{auto ? ' even in auto mode' : ''}: {req.reason}
+          </Text>
         </Box>
       ) : null}
       {editing ? (
