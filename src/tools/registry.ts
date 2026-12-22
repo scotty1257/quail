@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Config } from '../config';
 import type { Source } from '../interaction/citations';
 import type { MapDisplay } from '../interaction/map';
+import type { WeatherDisplay } from '../interaction/weather';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
@@ -127,6 +128,11 @@ export interface ToolResult {
    * the terminal prints each path and the page draws the file.
    */
   shownImages?: ShownImage[];
+  /**
+   * The forecast the weather tool fetched, for the clients' weather card, built with buildWeatherDisplay. Like `map`,
+   * the model never sees it.
+   */
+  weather?: WeatherDisplay;
 }
 
 /** A picture a tool saved for the user to see: its absolute path, and its type from its bytes. */

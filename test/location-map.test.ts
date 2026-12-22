@@ -371,18 +371,109 @@ describe('route', () => {
   });
 });
 
+/** A full Open-Meteo reply for Portland, two days, with the fields the weather tool asks for. */
+const METEO = {
+  timezone: 'America/Los_Angeles',
+  utc_offset_seconds: -28800,
+  current: {
+    time: '2026-12-21T09:15',
+    temperature_2m: 7.4,
+    apparent_temperature: 4.6,
+    weather_code: 61,
+    wind_speed_10m: 13.7,
+    precipitation: 0.4,
+    relative_humidity_2m: 91,
+    is_day: 1,
+  },
+  daily: {
+    time: ['2026-12-21', '2026-12-22'],
+    weather_code: [61, 2],
+    temperature_2m_max: [9.2, 11.5],
+    temperature_2m_min: [5.6, 3.4],
+    precipitation_probability_max: [80, 20],
+    sunrise: ['2026-12-21T07:50', '2026-12-22T07:51'],
+    sunset: ['2026-12-21T16:31', '2026-12-22T16:32'],
+  },
+};
+
+/** Every Open-Meteo address the weather tool asked for in the last run. */
+let meteoAsked: URL[] = [];
+
+/** Answers Open-Meteo with `body` and the geocoder with Portland, for one test. */
+function meteoReplies(body: unknown) {
+  meteoAsked = [];
+  vi.stubGlobal('fetch', async (input: string | URL) => {
+    const url = new URL(String(input));
+    if (url.host === 'api.open-meteo.com') meteoAsked.push(url);
+    return new Response(JSON.stringify(url.host === 'api.open-meteo.com' ? body : [PORTLAND]), { status: 200 });
+  });
+}
+
+const CARD_LINE =
+  "The user sees these numbers on a weather card: answer in a sentence or two about what they mean for the user's plans, without repeating them.";
+
 describe('weather', () => {
-  it('carries no map: a forecast is not a place to look at', async () => {
-    vi.stubGlobal('fetch', async (input: string | URL) => {
-      const url = new URL(String(input));
-      const body =
-        url.host === 'api.open-meteo.com'
-          ? { timezone: 'America/Los_Angeles', utc_offset_seconds: -28800 }
-          : [PORTLAND];
-      return new Response(JSON.stringify(body), { status: 200 });
-    });
+  it('carries a weather card and no map: a forecast is not a place to look at', async () => {
+    meteoReplies(METEO);
+    const before = Date.now();
     const result = await run('weather', {});
     expect(result.output).toContain('Weather for Portland, Oregon');
     expect(result.map).toBeUndefined();
+    expect(result.weather).toEqual({
+      kind: 'weather',
+      place: 'Portland, Oregon',
+      imperial: false,
+      at: expect.any(Number),
+      now: { temp: 7, feels: 5, code: 61, wind: 14, day: true },
+      days: [
+        { date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunset: '16:31' },
+        { date: '2026-12-22', code: 2, hi: 12, lo: 3, rain: 20, sunset: '16:32' },
+      ],
+    });
+    expect(result.weather?.at).toBeGreaterThanOrEqual(before);
+    expect(result.weather?.at).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('asks for is_day and one day by default', async () => {
+    meteoReplies(METEO);
+    await run('weather', {});
+    expect(meteoAsked).toHaveLength(1);
+    expect(meteoAsked[0].searchParams.get('current')?.split(',')).toContain('is_day');
+    expect(meteoAsked[0].searchParams.get('forecast_days')).toBe('1');
+  });
+
+  it('names the days on the row only when there is more than one', () => {
+    const tool = locationTools.find((t) => t.name === 'weather');
+    expect(tool?.label?.({ days: 1 } as never)).toBe('here');
+    expect(tool?.label?.({ place: 'Leeds', days: 4 } as never)).toBe('Leeds · 4 days');
+  });
+
+  it('asks for the days the model chose', async () => {
+    meteoReplies(METEO);
+    await run('weather', { days: 7 });
+    expect(meteoAsked[0].searchParams.get('forecast_days')).toBe('7');
+  });
+
+  it('tells the model the user sees the numbers on a card, in its closing line', async () => {
+    meteoReplies(METEO);
+    const result = await run('weather', {});
+    const lines = result.output.split('\n');
+    expect(lines.at(-1)).toBe(CARD_LINE);
+    expect(lines[1]).toBe('Now: light rain, 7°C (feels 5°C), humidity 91%, wind 14 km/h, precipitation 0.4 mm');
+  });
+
+  it('shows no card, and says nothing of one, when the reply has no daily forecast', async () => {
+    meteoReplies({ timezone: 'America/Los_Angeles', utc_offset_seconds: -28800, current: METEO.current });
+    const result = await run('weather', {});
+    expect(result.weather).toBeUndefined();
+    expect(result.output).not.toContain('weather card');
+  });
+
+  it('shows no card for a reply with nothing in it', async () => {
+    meteoReplies({ timezone: 'America/Los_Angeles', utc_offset_seconds: -28800 });
+    const result = await run('weather', {});
+    expect(result.output).toContain('Weather for Portland, Oregon');
+    expect(result.map).toBeUndefined();
+    expect(result.weather).toBeUndefined();
   });
 });

@@ -6,6 +6,7 @@ import { readSources } from './citations';
 import { readShownImages } from './images';
 import { readMapDisplay } from './map';
 import { stripContext } from './strip';
+import { readWeatherDisplay } from './weather';
 
 /**
  * Folds one replay frame into the transcript. Both clients draw the same rows from this, so a turn looks the same in
@@ -336,9 +337,9 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
 
 /**
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
- * the tool has finished, because the summary replaces it. A result's map, sources and pictures are read here and
- * nowhere later, so a client only ever draws checked ones: a value that is not exactly a map (or a source list or
- * picture list), or one on a failed call, leaves the row without.
+ * the tool has finished, because the summary replaces it. A result's map, sources, pictures and forecast are read here
+ * and nowhere later, so a client only ever draws checked ones: a value that is not exactly a map (or a source list,
+ * picture list or forecast), or one on a failed call, leaves the row without.
  * A failure wins over a warning, should a result ever say both.
  */
 function endTool(
@@ -353,6 +354,7 @@ function endTool(
       map?: unknown;
       sources?: unknown;
       shownImages?: unknown;
+      weather?: unknown;
     };
     ms: number;
   },
@@ -368,6 +370,7 @@ function endTool(
   const map = end.result?.isError ? undefined : readMapDisplay(end.result?.map);
   const sources = end.result?.isError ? undefined : readSources(end.result?.sources);
   const shownImages = end.result?.isError ? undefined : readShownImages(end.result?.shownImages);
+  const weather = end.result?.isError ? undefined : readWeatherDisplay(end.result?.weather);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -379,6 +382,7 @@ function endTool(
       ...(map ? { map } : {}),
       ...(sources ? { sources } : {}),
       ...(shownImages ? { shownImages } : {}),
+      ...(weather ? { weather } : {}),
     }),
   );
 }

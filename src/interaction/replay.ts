@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
-import { saidAt, shownImages, shownMap, shownSources, shownText } from '../agent/request';
+import { saidAt, shownImages, shownMap, shownSources, shownText, shownWeather } from '../agent/request';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
@@ -71,8 +71,8 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
  * it was repaired, reads as interrupted too. An edit or a write ends as its saved result says it did (replayedEdit), so
  * a reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as
  * it did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
- * kept, and with the map a place result found, the sources a search found and the pictures a tool made. A call whose
- * result is missing ends as "earlier" too.
+ * kept, and with the map a place result found, the sources a search found, the pictures a tool made and the forecast a
+ * weather result fetched. A call whose result is missing ends as "earlier" too.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
@@ -86,12 +86,14 @@ export function replayedResults(messages: readonly Message[], index: number): To
     const map = result ? shownMap(result) : undefined;
     const sources = result ? shownSources(result) : undefined;
     const images = result ? shownImages(result) : undefined;
+    const weather = result ? shownWeather(result) : undefined;
     return {
       output: '',
       summary: 'earlier',
       ...(map ? { map } : {}),
       ...(sources ? { sources } : {}),
       ...(images ? { shownImages: images } : {}),
+      ...(weather ? { weather } : {}),
     };
   });
 }

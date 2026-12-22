@@ -2,6 +2,7 @@ import type { Message, Tool, ToolCall } from 'ollama';
 import { readSources, type Source } from '../interaction/citations';
 import { readShownImages } from '../interaction/images';
 import { type MapDisplay, readMapDisplay } from '../interaction/map';
+import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather';
 import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
 import type { MessageKind } from './kind';
@@ -77,7 +78,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 /**
  * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970) on
  * the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the pages a
- * search found (`sources`), and the pictures it made (`shownImages`). They are for the transcript a client draws.
+ * search found (`sources`), the pictures it made (`shownImages`) and the forecast a weather result fetched (`weather`).
+ * They are for the transcript a client draws.
  * None reaches a model: canonicalMessage copies only the fields below, so the request and the cached prefix are the
  * same bytes with or without them.
  *
@@ -99,6 +101,7 @@ export type StoredMessage = Message & {
   map?: MapDisplay;
   sources?: Source[];
   shownImages?: ShownImage[];
+  weather?: WeatherDisplay;
   ownWords?: string;
   unread?: string[];
   label?: string;
@@ -132,6 +135,11 @@ export function shownSources(m: Message): Source[] | undefined {
 /** The pictures a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownImages(m: Message): ShownImage[] | undefined {
   return m.role === 'tool' ? readShownImages((m as StoredMessage).shownImages) : undefined;
+}
+
+/** The forecast a stored weather result carries, or undefined; read as strictly as a frame, like shownMap. */
+export function shownWeather(m: Message): WeatherDisplay | undefined {
+  return m.role === 'tool' ? readWeatherDisplay((m as StoredMessage).weather) : undefined;
 }
 
 /**

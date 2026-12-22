@@ -57,6 +57,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-tool-end-map-route.json',
       'event-tool-end-map.json',
       'event-tool-end-sources.json',
+      'event-tool-end-weather.json',
       'event-tool-start.json',
       'event-transcript-reset.json',
       'event-turn-ended-numbered.json',
@@ -297,8 +298,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.17 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 17 });
+  it('is 1.18 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 18 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

@@ -5,6 +5,15 @@ import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedetails';
 import { QUESTION_LIMITS } from '../../interaction/question';
+import {
+  isWeatherDate,
+  SUNSET_PATTERN,
+  WEATHER_MAX_CODE,
+  WEATHER_MAX_DAYS,
+  WEATHER_MAX_LABEL,
+  WEATHER_MAX_TEMP,
+  WEATHER_MAX_WIND,
+} from '../../interaction/weather';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
@@ -119,6 +128,45 @@ const mapDisplaySchema = z
   })
   .refine((map) => map.points.length > 0 || map.origin !== undefined);
 
+/** A temperature on a weather card, in °C or °F. */
+const weatherTemp = z.number().min(-WEATHER_MAX_TEMP).max(WEATHER_MAX_TEMP);
+/** A WMO weather code. */
+const weatherCode = z.number().int().min(0).max(WEATHER_MAX_CODE);
+
+/**
+ * The forecast a weather result carries for the clients' weather card (1.18; src/interaction/weather.ts
+ * WeatherDisplay, whose readWeatherDisplay applies the same rules by hand for the page). Strict like the map: a client
+ * draws this, so an unknown key, a number out of range or a date that is not a real day refuses the frame.
+ */
+const weatherDisplaySchema = z.strictObject({
+  kind: z.literal('weather'),
+  place: mapLabel.refine((text) => text.length <= WEATHER_MAX_LABEL),
+  imperial: z.boolean(),
+  at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  now: z
+    .strictObject({
+      temp: weatherTemp,
+      feels: weatherTemp,
+      code: weatherCode,
+      wind: z.number().min(0).max(WEATHER_MAX_WIND),
+      day: z.boolean(),
+    })
+    .optional(),
+  days: z
+    .array(
+      z.strictObject({
+        date: z.string().refine(isWeatherDate),
+        code: weatherCode,
+        hi: weatherTemp,
+        lo: weatherTemp,
+        rain: z.number().min(0).max(100),
+        sunset: z.string().regex(SUNSET_PATTERN),
+      }),
+    )
+    .min(1)
+    .max(WEATHER_MAX_DAYS),
+});
+
 /**
  * The sources a search result carries for the clients (src/interaction/citations.ts Source), numbered by position.
  * Strict like the map, and by the same predicates readSources uses, so the two never disagree: a client links to
@@ -133,8 +181,8 @@ const sourcesSchema = z
 const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime: z.enum(SHOWN_IMAGE_MIMES) }));
 
 /**
- * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources and pictures it found for the
- * clients.
+ * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources, pictures and forecast
+ * (`weather`, 1.18) it found for the clients.
  */
 const toolResultSchema = z.looseObject({
   output: z.string(),
@@ -142,6 +190,7 @@ const toolResultSchema = z.looseObject({
   map: mapDisplaySchema.optional(),
   sources: sourcesSchema.optional(),
   shownImages: shownImagesSchema.optional(),
+  weather: weatherDisplaySchema.optional(),
 });
 
 /**

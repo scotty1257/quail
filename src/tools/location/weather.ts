@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildWeatherDisplay } from '../../interaction/weather';
 import { defineTool, traitsFor } from '../registry';
 import { type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
@@ -50,13 +51,15 @@ export type Meteo = {
     wind_speed_10m: number;
     precipitation: number;
     relative_humidity_2m: number;
+    /** 1 between sunrise and sunset, 0 at night: the card draws a moon for a clear night. */
+    is_day: number;
   };
   daily?: {
     time: string[];
     weather_code: number[];
     temperature_2m_max: number[];
     temperature_2m_min: number[];
-    precipitation_probability_max: number[];
+    precipitation_probability_max: (number | null)[];
     sunrise: string[];
     sunset: string[];
   };
@@ -70,7 +73,8 @@ export async function meteo(p: Place, days: number, signal: AbortSignal): Promis
     longitude: String(p.lon),
     timezone: 'auto',
     forecast_days: String(days),
-    current: 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,relative_humidity_2m',
+    current:
+      'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,relative_humidity_2m,is_day',
     daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
     ...(imp ? { temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch' } : {}),
   });
@@ -85,6 +89,13 @@ export function localTime(offsetSec: number, now = Date.now()): string {
 
 const hhmm = (iso: string) => iso.slice(11, 16);
 
+/**
+ * The text's closing line when the result carries a card: the numbers are already on screen, so the answer should say
+ * what they mean rather than read them out again.
+ */
+export const WEATHER_CARD_LINE =
+  "The user sees these numbers on a weather card: answer in a sentence or two about what they mean for the user's plans, without repeating them.";
+
 /** `weather`: current conditions and a daily forecast. */
 export const weatherTool = defineTool({
   name: 'weather',
@@ -92,12 +103,18 @@ export const weatherTool = defineTool({
     "Current weather and a daily forecast (up to 7 days) for the user's location or a named place: conditions, temperatures, chance of rain, sunrise and sunset.",
   schema: z.object({
     place: z.string().optional().describe("Leave out for the user's location"),
-    days: z.number().int().min(1).max(7).optional().describe('Days of forecast (default 3)'),
+    days: z
+      .number()
+      .int()
+      .min(1)
+      .max(7)
+      .optional()
+      .describe('Days from today: 1 today (default), 2 tomorrow, 3 next couple of days, 4 next few days, 7 next week'),
   }),
   risk: 'network',
   traits: traitsFor({}),
-  label: (a) => `${a.place || 'here'}${a.days ? ` · ${a.days} days` : ''}`,
-  async run({ place, days = 3 }, ctx) {
+  label: (a) => `${a.place || 'here'}${a.days && a.days > 1 ? ` · ${a.days} days` : ''}`,
+  async run({ place, days = 1 }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);
     const m = await meteo(p, days, ctx.signal);
     const imp = imperial();
@@ -121,8 +138,11 @@ export const weatherTool = defineTool({
           `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}, rain chance ${d.precipitation_probability_max[i] ?? 0}%, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
         );
       }
+    const weather = buildWeatherDisplay({ place: p.label, reply: m, imperial: imp, at: Date.now() });
+    if (weather) lines.push(WEATHER_CARD_LINE);
     return {
       output: lines.join('\n'),
+      ...(weather ? { weather } : {}),
       summary: c ? `${weatherText(c.weather_code)}, ${Math.round(c.temperature_2m)}${deg}` : `${days}-day forecast`,
     };
   },

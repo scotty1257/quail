@@ -3,6 +3,7 @@ import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { Source } from './citations';
 import type { MapDisplay } from './map';
 import type { Question } from './question';
+import type { WeatherDisplay } from './weather';
 
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
@@ -64,6 +65,8 @@ export type Block =
       sources?: Source[];
       /** The pictures a finished call made, checked by readShownImages; the page draws them under the row. */
       shownImages?: ShownImage[];
+      /** The forecast a finished weather call fetched, checked by readWeatherDisplay; the page draws its card. */
+      weather?: WeatherDisplay;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**

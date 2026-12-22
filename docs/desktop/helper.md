@@ -269,3 +269,16 @@ without it. An engine before 1.16 refuses the parameter as `invalid`.
 
 A project skill typed before it is trusted (`command.invoke`) is refused with a sentence saying it waits for `/trust`,
 not as an unknown command, and `/help` in a client lists the owner's commands as the terminal does.
+
+## Protocol 1.18
+
+1.18 adds one optional field and changes no earlier shape. A `tool_end` event's `result` carries an optional `weather`
+when the `weather` tool fetched a forecast, for a client's weather card: `{ kind: "weather", place, imperial, at, now?,
+days }`. `place` is a label held to the map label's rules (one line, at most 80 UTF-16 units). `imperial` says the
+numbers are °F and mph, else °C and km/h. `at` is when it was fetched, in whole milliseconds since 1970. `now` is `{
+temp, feels, code, wind, day }`, and `days` is 1 to 7 of `{ date, code, hi, lo, rain, sunset }`, today first. `date`
+is a real day written `YYYY-MM-DD` and `sunset` is `HH:MM` on a 24-hour clock, both in the place's own time. `code`
+is a WMO weather code, a whole number from 0 to 99. Temperatures are from -200 to 200, `wind` from 0 to 500 and `rain`
+(the chance of rain or snow) from 0 to 100. `day` is false at night. Like the map it is strict: a frame whose forecast
+has an unknown key or a value out of range is refused. The model never sees it, and a line replayed from a saved
+conversation carries the forecast its result was saved with.
