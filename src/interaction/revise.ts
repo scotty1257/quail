@@ -125,7 +125,7 @@ function whatHappened(plan: Revision): string {
 
 /** Why /retry won't put files back in a conversation saved compacted before its positions were kept (#211). */
 const UNKNOWN_POSITIONS_RETRY =
-  "Didn't retry: this conversation was summarised before quail kept track of where its turns begin, so it can't tell which files to put back. /edit sends the message again and leaves the files as they are.";
+  "Didn't retry: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which files to put back. /edit sends the message again and leaves the files as they are.";
 
 /**
  * Put the files back as they were before the turn at `at` (/retry), and return how many changed and the sentences
@@ -183,6 +183,6 @@ async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const left = `The files ${turns} changed are as ${they} left them.`;
   if (cp) return `${left} /rewind puts them back.`;
   if (!s.conversation.view.numbering.known)
-    return `${left} /rewind cannot put them back in a conversation summarised by an older quail.`;
+    return `${left} /rewind cannot put them back in a conversation summarized by an older quail.`;
   return `${left} No checkpoint was taken before ${them}, so /rewind cannot put them back.`;
 }

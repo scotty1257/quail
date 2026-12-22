@@ -603,9 +603,9 @@ export class Session {
   /** What to tell the user when old turns were dropped to make room: folded into the summary, or lost. */
   private droppedTurnsNotice(d: { turns: number; summarised: boolean }): string {
     const turns = `${d.turns} oldest turn${d.turns === 1 ? '' : 's'}`;
-    if (d.summarised) return `Context full — summarised the ${turns} into the conversation summary.`;
+    if (d.summarised) return `Context full — summarized the ${turns} into the conversation summary.`;
     const kept = this.conversation.view.summary ? ', keeping the summary of what came before' : '';
-    return `Context full — dropped the ${turns}${kept}. /compact summarises instead.`;
+    return `Context full — dropped the ${turns}${kept}. /compact summarizes instead.`;
   }
 
   /** What to tell the user when the context is full and there is no old tool output left to drop. */

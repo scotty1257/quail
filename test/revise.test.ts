@@ -133,7 +133,7 @@ describe('planning a revision', () => {
         ok: false,
         reason: 'compacted',
         message:
-          "Message 1 was summarised to save context, so it can't be changed any more. The oldest message still whole is 3.",
+          "Message 1 was summarized to save context, so it can't be changed any more. The oldest message still whole is 3.",
       },
     );
     expect(planRevision({ messages: kept, numbering: { turns: 2 } }, { action: 'delete', turn: 3 })).toMatchObject({
@@ -827,10 +827,10 @@ describe('cutting a session', () => {
         const messages = [...old.conversation.view.messages];
         const refused = await reviseConversation(host, { action: 'retry' });
         expect(refused).toMatchObject({ ok: false, reason: 'files' });
-        if (!refused.ok) expect(refused.message).toMatch(/summarised.*before.*\/edit/);
+        if (!refused.ok) expect(refused.message).toMatch(/summarized.*before.*\/edit/);
         expect(await runCommand(host, '/rewind')).toBe('ran');
         expect(host.pick).not.toHaveBeenCalled();
-        expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/summarised/), 'warn');
+        expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/summarized/), 'warn');
         expect(old.conversation.view.messages).toEqual(messages);
         expect(on(old, 'one.txt')).toBe(true);
       });
@@ -883,7 +883,7 @@ describe('cutting a session', () => {
           const host = hostOf(s);
           expect(await reviseConversation(host, { action: 'delete' })).toMatchObject({ ok: true });
           expect(host.notice).toHaveBeenCalledWith(
-            'Deleted message 1. The files that turn changed are as it left them. /rewind cannot put them back in a conversation summarised by an older quail.',
+            'Deleted message 1. The files that turn changed are as it left them. /rewind cannot put them back in a conversation summarized by an older quail.',
             'ok',
           );
         });

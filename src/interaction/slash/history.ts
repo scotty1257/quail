@@ -224,7 +224,7 @@ export async function cmdRewind(ctx: CommandContext) {
   // Its checkpoints' positions may name other turns than they were taken before (#211): refuse rather than guess.
   if (!s.conversation.view.numbering.known)
     return notice(
-      "Rewind can't be used here: this conversation was summarised before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
+      "Rewind can't be used here: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
     );
   const sha = await host.pick({
@@ -293,7 +293,7 @@ async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: string[] = []
       : '';
     const conversation =
       at === undefined
-        ? 'the conversation from before that turn was already summarised, so it was left as it is'
+        ? 'the conversation from before that turn was already summarized, so it was left as it is'
         : 'conversation trimmed';
     notice(`Rewound to before “${cp.label}” — ${report.summary}${left}, ${conversation}`, 'ok');
     if (report.lines.length) host.say(report.lines.join('\n'));

@@ -672,7 +672,7 @@ describe('compaction in the loop', () => {
       const evs = await go(s, 'go on');
       expect(evs).toContainEqual({
         type: 'notice',
-        text: expect.stringMatching(/^Context full — summarised the \d+ oldest turns into the conversation summary\.$/),
+        text: expect.stringMatching(/^Context full — summarized the \d+ oldest turns into the conversation summary\.$/),
       });
     });
 

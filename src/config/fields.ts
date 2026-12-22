@@ -341,7 +341,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'ui.background',
     section: 'Interface',
     label: 'Terminal background',
-    help: 'Whether quail picks colours for a dark or a light terminal.',
+    help: 'Whether quail picks colors for a dark or a light terminal.',
     kind: 'choice',
     choices: ['auto', 'dark', 'light'],
     applies: 'restart',

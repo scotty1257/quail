@@ -554,7 +554,7 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     expect(restore).toHaveBeenCalledOnce();
     expect(cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toContain(
-      'the conversation from before that turn was already summarised, so it was left as it is',
+      'the conversation from before that turn was already summarized, so it was left as it is',
     );
   });
 

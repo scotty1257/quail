@@ -192,7 +192,7 @@ export function compactNotice(outcome: CompactOutcome): { text: string; tone: 'o
   if (outcome === 'nothing') return { text: 'Nothing to compact yet', tone: 'info' };
   if (outcome === 'changed')
     return {
-      text: 'The conversation changed while it was being summarised, so it was left as it is. Run /compact again.',
+      text: 'The conversation changed while it was being summarized, so it was left as it is. Run /compact again.',
       tone: 'warn',
     };
   return {

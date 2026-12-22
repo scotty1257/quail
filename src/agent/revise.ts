@@ -146,7 +146,7 @@ export function findTurn(
   if (Number.isInteger(wanted) && wanted >= 1 && wanted <= s.numbering.turns) {
     return refusal(
       'compacted',
-      `Message ${wanted} was summarised to save context, so it can't be changed any more. The oldest message still whole is ${turns[0].number}.`,
+      `Message ${wanted} was summarized to save context, so it can't be changed any more. The oldest message still whole is ${turns[0].number}.`,
     );
   }
   return refusal(
