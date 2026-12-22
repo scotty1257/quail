@@ -458,6 +458,26 @@ describe('starting a conversation from home', () => {
     box();
   });
 
+  it.each([
+    ['a sent message', true],
+    ['what was left in the box', false],
+  ])('keeps a new draft typed on home while the conversation for %s was opening', async (_what, send) => {
+    const box = unsentStore.live(undefined, { add: () => {}, error: () => {} });
+    let opened: (id: string) => void = () => {};
+    const started = startConversation(
+      { open: () => new Promise((resolve) => (opened = resolve)), show: () => {} },
+      { cwd: '/srv/p', mode: 'chat' },
+      { text: 'the first', images: [], send },
+    );
+    unsentStore.keep(undefined, { text: 'a new idea', attached: [] });
+    opened('s9');
+    await started;
+    expect(unsentStore.get()?.text).toBe('a new idea');
+    takeDraft('s9');
+    unsentStore.keep(undefined, { text: '', attached: [] });
+    box();
+  });
+
   it('is not done until home has left the screen, so its composer stays held', async () => {
     let left = () => {};
     let done = false;

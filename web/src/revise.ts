@@ -1,6 +1,7 @@
 import type { Block } from '../../src/interaction/blocks';
 import { routeInput } from '../../src/interaction/input';
 import { asideIds } from './activity';
+import { type Late, mergeLate } from './unsent';
 
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
@@ -230,6 +231,8 @@ export interface Revising {
 export type RevisingEvent =
   /** The composer's box changed. */
   | { type: 'typed'; held: Held }
+  /** Something came late to the draft an edit set aside: a failed send, a queued message taken back, an image. */
+  | { type: 'late'; late: Late }
   /** Edit under a message; `blocks` is the transcript as the owner saw it then. */
   | { type: 'edit'; message: Extract<Block, { kind: 'user' }>; blocks: Block[] }
   /** Escape in the composer, or the bar's Cancel. */
@@ -277,6 +280,10 @@ function step(state: Revising, event: RevisingEvent): RevisingStep {
       if (!state.editing || !editEndsOn(event.held.text, sending)) return { state: next };
       return { state: { ...next, editing: undefined }, fill: putBack(state.editing, event.held) };
     }
+    case 'late': {
+      if (!state.editing) return { state };
+      return { state: { ...state, editing: { ...state.editing, aside: joined(state.editing.aside, event.late) } } };
+    }
     case 'edit':
       return startEdit(state, event.message, event.blocks);
     case 'cancel':
@@ -323,6 +330,15 @@ function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, b
   if (!open) return { state: next, fill: { text: message.text, images: [] } };
   if (state.held.text.trim() !== open.original.trim()) return { state: next };
   return { state: next, fill: { text: message.text, images: state.held.images } };
+}
+
+/** The draft an edit set aside once something late has joined it, as it would have joined the box (mergeLate). */
+function joined(aside: Held, late: Late): Held {
+  const images = late.attached.map((a) => a.data);
+  return {
+    text: mergeLate({ text: aside.text, attached: [] }, late).text,
+    images: late.after ? [...aside.images, ...images] : [...images, ...aside.images],
+  };
 }
 
 /**

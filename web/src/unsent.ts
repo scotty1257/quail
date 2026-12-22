@@ -11,6 +11,17 @@ import { failedText, filledText } from './draft';
 export interface Unsent {
   text: string;
   attached: Attachment[];
+  /** How many images were let go to fit the cap (trim), until the box that shows this has said so. */
+  dropped?: number;
+}
+
+/** What the box says in place of images let go to fit the cap, or undefined when none were. */
+export function droppedLine(unsent: Unsent | undefined): string | undefined {
+  const n = unsent?.dropped ?? 0;
+  if (n === 0) return undefined;
+  const why = 'let go, because unsent images were taking up too much room.';
+  if (n === 1) return `An image you had attached here was ${why} Attach it again.`;
+  return `${n} images you had attached here were ${why} Attach them again.`;
 }
 
 /**
@@ -23,13 +34,15 @@ export interface Late extends Unsent {
 
 /** What a box holds once something late has joined it: neither side loses anything. */
 export function mergeLate(box: Unsent, late: Late): Unsent {
+  const dropped = box.dropped ? { dropped: box.dropped } : {};
   if (late.after) {
     const text = late.text ? filledText(box.text, { text: late.text, append: true }) : box.text;
-    return { text, attached: [...box.attached, ...late.attached] };
+    return { text, attached: [...box.attached, ...late.attached], ...dropped };
   }
   return {
     text: late.text ? failedText(late.text, box.text) : box.text,
     attached: [...late.attached, ...box.attached],
+    ...dropped,
   };
 }
 
@@ -64,21 +77,23 @@ const HOME = '';
 const kept = new Map<string, Unsent>();
 const live = new Map<string, LiveBox>();
 const failures = new Map<string, string>();
+/** Conversations deleted here: what is still on its way back to one has no box to return to. */
+const deleted = new Set<string>();
 /**
  * The sign-in ended: the requests it cut off fail a moment later and would bring their messages back. Nothing is
  * kept until a box is drawn again, which takes a new sign-in.
  */
 let closed = false;
 
-/** Lets the images of the drafts changed longest ago go until the rest fit; their words stay. */
+/** Lets the images of the drafts changed longest ago go until the rest fit; their words stay, and how many went. */
 function trim(): void {
   const size = (u: Unsent) => u.attached.reduce((sum, a) => sum + a.data.length, 0);
   let total = [...kept.values()].reduce((sum, u) => sum + size(u), 0);
   for (const [key, unsent] of [...kept]) {
     if (total <= MAX_UNSENT_CHARS) return;
     total -= size(unsent);
-    if (unsent.text === '') kept.delete(key);
-    else if (unsent.attached.length) kept.set(key, { text: unsent.text, attached: [] });
+    const dropped = (unsent.dropped ?? 0) + unsent.attached.length;
+    if (unsent.attached.length) kept.set(key, { text: unsent.text, attached: [], dropped });
   }
 }
 
@@ -103,7 +118,7 @@ export const unsentStore: UnsentStore = {
     };
   },
   arrive: (sessionId = HOME, late) => {
-    if (closed) return;
+    if (closed || deleted.has(sessionId)) return;
     const box = live.get(sessionId);
     if (box) box.add(late);
     else unsentStore.keep(sessionId, mergeLate(kept.get(sessionId) ?? { text: '', attached: [] }, late));
@@ -112,27 +127,33 @@ export const unsentStore: UnsentStore = {
     if (closed) return;
     const own = live.get(sessionId);
     const other = [...live.values()].at(-1);
+    if (deleted.has(sessionId)) return other?.error(DELETED_UNSENT);
     if (own) own.error(message);
     else if (other) other.error(elsewhere);
     else failures.set(sessionId, message);
   },
 };
 
-/** Drops home's unsent message: it went with the conversation home opened. */
-export function forgetHomeUnsent(): void {
-  kept.delete(HOME);
+/** What a send says when its conversation was deleted while it was out. */
+const DELETED_UNSENT = 'A message was not sent, because its conversation was deleted.';
+
+/** Drops home's unsent `text`: it went with the conversation home opened. Anything typed there since stays. */
+export function forgetHomeUnsent(text: string): void {
+  if (kept.get(HOME)?.text === text) kept.delete(HOME);
 }
 
 /** Drops a conversation's unsent message: the conversation was deleted. One that only closed can be opened again. */
 export function forgetUnsentIn(sessionId: string): void {
   kept.delete(sessionId);
   failures.delete(sessionId);
+  deleted.add(sessionId);
 }
 
 /** Drops every unsent message: the sign-in ended. */
 export function forgetUnsent(): void {
   kept.clear();
   failures.clear();
+  deleted.clear();
   closed = true;
 }
 

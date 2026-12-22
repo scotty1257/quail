@@ -151,7 +151,8 @@ export function useRevisions({
       const { state, fill } = reviseStep(before, event);
       store.current = state;
       const { composer } = latest.current;
-      composer.divert(state.editing ? divert : undefined);
+      if (state.editing) composer.divert(divert, (late) => step({ type: 'late', late }));
+      else composer.divert(undefined);
       if (fill) composer.fill(fill, { replace: true });
       if (redrawn(before, state)) redraw();
     },

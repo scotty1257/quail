@@ -493,6 +493,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 live={state.status.busy}
                 draft={state.draft}
                 editing={revisions.editing}
+                covered={state.prompt !== undefined || comparing !== undefined}
                 actionsFor={actionsFor}
                 onError={setError}
                 sentImages={sentImages(sessionId, blocks)}

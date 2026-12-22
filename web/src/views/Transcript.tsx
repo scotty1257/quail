@@ -118,6 +118,7 @@ export function Transcript({
   mode = 'work',
   live = false,
   draft,
+  covered = false,
   marked: startsMarked,
   sentImages,
   readImage,
@@ -162,6 +163,8 @@ export function Transcript({
   readImage?: ReadToolImage;
   /** The owner's message being edited in the composer. */
   editing?: string;
+  /** Something over the transcript is waiting for Escape (a question card, Compare): the Copy mark leaves it the key. */
+  covered?: boolean;
   /** The conversation shown: what arrived live is told apart per conversation, whose block ids can be the same. */
   session?: string;
   /** The page has caught up with the conversation's replay (Conversations.caughtUp); until then nothing moves. */
@@ -173,9 +176,10 @@ export function Transcript({
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
-  const markedNow = useRef(marked);
-  markedNow.current = marked;
-  useEffect(() => (list.current ? markOnClick(list.current, markedNow, setMarked) : undefined), []);
+  /** The mark Escape puts out: none while something over the transcript has the key. */
+  const markForEscape = useRef(marked);
+  markForEscape.current = covered ? undefined : marked;
+  useEffect(() => (list.current ? markOnClick(list.current, markForEscape, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
   const fromDock = useOnceDocked(session, docked);
   const all = transcriptRows({

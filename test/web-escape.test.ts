@@ -29,7 +29,21 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
 }));
 vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null, Bird: () => null }));
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
-const page = vi.hoisted(() => ({ speaking: false, shown: [] as unknown[], followed: 0 }));
+const page = vi.hoisted(() => ({
+  speaking: false,
+  shown: [] as unknown[],
+  followed: 0,
+  compare: undefined as ((set: string) => void) | undefined,
+}));
+vi.mock('../web/src/views/Mockups', () => ({
+  useMockupSource: () => page,
+  usePictureTaker: () => {},
+  MockupsPane: (p: { onCompare: (set: string) => void }) => {
+    page.compare = p.onCompare;
+    return null;
+  },
+}));
+vi.mock('../web/src/views/MockupCompare', () => ({ MockupCompare: () => null }));
 vi.mock('../web/src/voice/speaker', async (original) => ({
   ...(await original<object>()),
   useSpeaking: () => page.speaking,
@@ -215,7 +229,7 @@ describe('Escape on the conversation page', () => {
     await act(async () =>
       root.render(createElement(Conversation, { connection, conversations, sessionId: 's' } as never)),
     );
-    const become = (more: { busy?: boolean; prompt?: unknown }) =>
+    const become = (more: { busy?: boolean; prompt?: unknown; mockups?: unknown }) =>
       act(async () => {
         const { busy = state.status.busy, ...rest } = more;
         state = { ...state, ...rest, status: { ...state.status, busy } } as typeof state;
@@ -261,6 +275,31 @@ describe('Escape on the conversation page', () => {
     expect(page.shown.map((el) => (el as FakeNode).dataset.message)).toContain('u1');
     await p.become({ busy: true });
     await p.press();
+    expect(p.stops()).toBe(0);
+  });
+
+  it('leaves the Copy mark, and the turn, to a question card or Compare over the transcript', async () => {
+    const p = await open();
+    await p.become({ busy: true, mockups: { sets: [{ name: 'home', versions: [] }] } });
+    const answer = p.node.querySelector('[data-message="a1"]');
+    await p.click(answer);
+    const press = async () => {
+      const e = new FakeEvent('keydown', { key: 'Escape' });
+      let claimedByMark = false;
+      const last = (key: FakeEvent) => {
+        claimedByMark = key.defaultPrevented;
+      };
+      win.document.addEventListener('keydown', last);
+      await act(async () => void win.document.body.dispatchEvent(e));
+      win.document.removeEventListener('keydown', last);
+      return claimedByMark;
+    };
+    await p.become({ prompt: { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Which?', items: [] } });
+    expect(await press()).toBe(false);
+    await p.become({ prompt: undefined });
+    await act(async () => page.compare?.('home'));
+    expect(await press()).toBe(false);
+    expect(answer?.hasAttribute('data-marked')).toBe(true);
     expect(p.stops()).toBe(0);
   });
 

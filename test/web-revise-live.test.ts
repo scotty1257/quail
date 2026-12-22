@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { type ComposerController, createComposer } from '../web/src/composing';
+import { forgetUnsent, unsentStore } from '../web/src/unsent';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -64,5 +65,101 @@ describe('Edit through the composer', () => {
     expect(requests).toEqual([['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }]]);
     expect(composer.getSnapshot().text).toBe('my unsent note');
     await act(async () => root.unmount());
+  });
+
+  /** A page whose sends fail when told to and whose files are read when told to, with Edit pressed on demand. */
+  async function page() {
+    let refuse: (e: Error) => void = () => {};
+    let read: (data: string) => void = () => {};
+    const connection = {
+      request: (method: string) => {
+        if (method === 'session.revise') return Promise.resolve({});
+        if (method === 'queue.recall') return Promise.resolve({ text: 'queued words', images: [] });
+        return new Promise((_, reject) => (refuse = reject));
+      },
+    };
+    const composer = createComposer({
+      connection: connection as never,
+      onError: () => {},
+      unsent: unsentStore,
+      readFile: () => new Promise((resolve) => (read = resolve)),
+    });
+    composer.setContext({ sessionId: 's1', busy: false, held: false, queue: ['queued words'] });
+    const disconnect = composer.connect({ focus: () => {} });
+    let revisions: Revisions | undefined;
+    const keep = (r: Revisions) => {
+      revisions = r;
+    };
+    const root = createRoot(win.document.createElement('div') as unknown as Element);
+    await act(async () => root.render(createElement(Probe, { connection, composer, keep })));
+    const edit = () =>
+      act(async () => {
+        const button = revisions?.actionsFor(BLOCKS[0] as never).find((a) => a.id === 'edit');
+        if (button && 'onAct' in button) button.onAct();
+      });
+    const cancel = () =>
+      act(async () =>
+        revisions?.onDockKeyDown({ key: 'Escape', defaultPrevented: false, preventDefault: () => {} } as never),
+      );
+    const close = async () => {
+      disconnect();
+      composer.dispose();
+      await act(async () => root.unmount());
+      forgetUnsent();
+    };
+    const box = () => ({ text: composer.getSnapshot().text, images: composer.getSnapshot().images });
+    return {
+      composer,
+      edit,
+      cancel,
+      close,
+      box,
+      refuse: () => refuse(new Error('offline')),
+      read: (d: string) => read(d),
+    };
+  }
+  const shot = () => new File(['x'], 'shot.png', { type: 'image/png' });
+
+  it.each(['cancelled', 'sent'])('gives back a send that failed during the edit once the edit is %s', async (end) => {
+    const p = await page();
+    p.composer.fill({ text: 'first try', images: ['IMG'] });
+    const sending = p.composer.submit();
+    p.composer.type('typed since');
+    await p.edit();
+    p.refuse();
+    await act(async () => sending);
+    expect(p.box()).toEqual({ text: 'Fix the parser', images: [] });
+    // Kept too, for an owner who leaves without ending the edit.
+    expect(unsentStore.get('s1')?.text).toBe('first try\n\ntyped since');
+    if (end === 'cancelled') await p.cancel();
+    else await act(async () => p.composer.submit());
+    expect(p.box()).toEqual({ text: 'first try\n\ntyped since', images: ['IMG'] });
+    await p.close();
+  });
+
+  it('sets aside a queued message taken back and an image picked before the edit, not one picked during it', async () => {
+    const p = await page();
+    const before = p.composer.attach([shot()]);
+    await p.edit();
+    p.read('BEFORE');
+    await act(async () => before);
+    await act(async () => p.composer.takeQueued(0));
+    expect(p.box()).toEqual({ text: 'Fix the parser', images: [] });
+    const during = p.composer.attach([shot()]);
+    p.read('DURING');
+    await act(async () => during);
+    expect(p.box().images).toEqual(['DURING']);
+    await p.cancel();
+    expect(p.box()).toEqual({ text: 'queued words', images: ['BEFORE', 'DURING'] });
+    await p.close();
+  });
+
+  it('puts the words of an edit that was refused back in the edit', async () => {
+    const p = await page();
+    await p.edit();
+    await act(async () => p.composer.type('/not a message'));
+    await act(async () => p.composer.submit());
+    expect(p.box().text).toBe('/not a message');
+    await p.close();
   });
 });

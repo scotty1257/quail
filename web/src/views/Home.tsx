@@ -126,7 +126,8 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   if (handover?.talk) startTalkIn(sessionId);
   if (handover && (handover.send || handover.text.trim() || handover.images.length)) {
     setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
-    forgetHomeUnsent();
+    // A send emptied the box itself, so what it holds by now is newer; what was only carried over may be there still.
+    if (!handover.send) forgetHomeUnsent(handover.text);
   }
   await steps.show(sessionId);
 }

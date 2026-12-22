@@ -5,7 +5,7 @@ import { createComposer } from '../web/src/composing';
 import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
 import { leave } from '../web/src/foot';
-import { forgetUnsent, forgetUnsentOnSignOut, MAX_UNSENT_CHARS, unsentStore } from '../web/src/unsent';
+import { forgetUnsent, forgetUnsentIn, forgetUnsentOnSignOut, MAX_UNSENT_CHARS, unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -180,6 +180,30 @@ describe('an unsent message', () => {
     const kept = ['a', 'b', 'c'].map((id) => unsentStore.get(id));
     expect(kept.map((k) => k?.text)).toEqual(['draft a', 'draft b', 'draft c']);
     expect(kept.map((k) => k?.attached.length)).toEqual([0, 1, 1]);
+    // It says so where the draft is shown, once.
+    const errors: string[] = [];
+    const onError = (m: string) => errors.push(m);
+    composer('b', { onError }).leave();
+    expect(errors).toEqual([]);
+    composer('a', { onError }).leave();
+    composer('a', { onError }).leave();
+    expect(errors).toEqual([
+      'An image you had attached here was let go, because unsent images were taking up too much room. Attach it again.',
+    ]);
+  });
+
+  it('says images went from a box that held nothing else, and keeps saying it until the box is shown', () => {
+    const half = 'A'.repeat(MAX_UNSENT_CHARS / 2);
+    const errors: string[] = [];
+    unsentStore.live('elsewhere', { add: () => {}, error: () => {} })();
+    for (const id of ['a', 'b', 'c']) {
+      const attached = [1, 2].map((n) => ({ id: `${id}${n}`, name: 'Image', mime: 'image/png', data: half.slice(n) }));
+      unsentStore.keep(id, { text: '', attached });
+    }
+    composer('a', { onError: (m) => errors.push(m) });
+    expect(errors).toEqual([
+      '2 images you had attached here were let go, because unsent images were taking up too much room. Attach them again.',
+    ]);
   });
 });
 
@@ -224,6 +248,25 @@ describe('a composer the owner has left', () => {
     ]);
     b.leave();
     expect(composer('a').text()).toBe('first try');
+  });
+
+  it('does not say a message is back in a conversation deleted while its send was out', async () => {
+    const errors: string[] = [];
+    const fail = sendingFromA(errors);
+    composer('b', { onError: (m) => errors.push(m) });
+    forgetUnsentIn('a');
+    await fail();
+    expect(errors).toEqual(['A message was not sent, because its conversation was deleted.']);
+    expect(unsentStore.get('a')).toBeUndefined();
+  });
+
+  it('shows a send that failed between the first draw of the next box and its connecting', async () => {
+    const fail = sendingFromA();
+    const c = createComposer({ connection: {} as never, onError: () => {}, unsent: unsentStore });
+    c.setContext({ sessionId: 'a', busy: false, held: false, queue: [] });
+    await fail();
+    drawn.push(c.connect({ focus: () => {} }));
+    expect(c.getSnapshot().text).toBe('first try');
   });
 
   it('says it once the conversation is opened again when no box is on the page', async () => {
