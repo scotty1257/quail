@@ -550,6 +550,39 @@ describe('a notice', () => {
     expect(plain).not.toHaveProperty('chip');
   });
 
+  it('drops all a failed request produced, also a thought that ended when a call or the words began', () => {
+    const request = { type: 'request', promptTokens: 9, newTokens: 9 };
+    const cutOff = { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
+    const then = [
+      { type: 'tool_draft', name: 'write_file' },
+      { type: 'text', text: 'Writing it' },
+    ];
+    for (const next of then) {
+      const events = [
+        request,
+        { type: 'thinking', text: 'Kept' },
+        { type: 'assistant', message: { role: 'assistant', content: 'Step one.' }, stats: {} },
+        request,
+        { type: 'thinking', text: 'Abandoned' },
+        next,
+        cutOff,
+        request,
+        { type: 'thinking', text: 'Again' },
+      ];
+      const state = replay([
+        { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'go' } },
+        ...events.map((event, i) => ({ seq: i + 2, event })),
+      ] as unknown as Frame[]);
+      expect(summarise(state)).toEqual([
+        ['user', 'go'],
+        ['thinking', 'Kept'],
+        ['assistant', 'Step one.'],
+        ['notice', 'The reply was cut off — trying again'],
+        ['thinking', 'Again'],
+      ]);
+    }
+  });
+
   it('keeps the tone of a notice that discards the text streamed before it', () => {
     const state = replay([
       started,

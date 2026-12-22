@@ -179,6 +179,8 @@ export interface TranscriptState {
   outcome: 'done' | 'interrupted' | 'error' | null;
   /** How many user messages had harness context (`<context>` and similar) hidden from their text. */
   hiddenDropped: number;
+  /** The seq of the newest model request: a notice that discards drops what came of it. Missing before the first. */
+  requestSeq?: number;
 }
 
 /** The starting point for `replay`: no blocks, no turn, nothing seen. */

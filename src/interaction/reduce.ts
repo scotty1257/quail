@@ -39,6 +39,9 @@ function idFor(turnId: string, seq: number): string {
   return `${turnId}:${seq}`;
 }
 
+/** The seq of the frame that made a block, from its id (idFor). */
+const seqOf = (block: Block): number => Number(block.id.slice(block.id.lastIndexOf(':') + 1));
+
 function withBlocks(state: TranscriptState, blocks: Block[]): TranscriptState {
   return { ...state, blocks };
 }
@@ -192,7 +195,7 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
   const id = idFor(turn, frame.seq);
   switch (event?.type) {
     case 'request':
-      return withBlocks(state, withoutRunningCompaction(state.blocks));
+      return { ...state, blocks: withoutRunningCompaction(state.blocks), requestSeq: frame.seq };
     case 'checkpoint':
       return state;
     case 'mode':
@@ -257,14 +260,16 @@ function endDraft(state: TranscriptState, turn: string): TranscriptState {
 /**
  * Thinking streams into one block. It stays open until the text or the final reply starts. It takes the time of its
  * first delta, and how long it has taken is measured to its latest one, which is all a client that sees only frames
- * can know of it ("Thought for 4 s").
+ * can know of it ("Thought for 4 s"). A slash command can print its output in the middle of a thought: the thought
+ * goes on where it was, rather than as a second one under the output.
  */
 function appendThinking(state: TranscriptState, id: string, text: string, at: { at?: number }): TranscriptState {
   const turn = turnOf(state);
-  const last = state.blocks[state.blocks.length - 1];
+  const index = findLastIndex(state.blocks, (b) => b.kind !== 'output');
+  const last = state.blocks[index];
   if (last?.kind === 'thinking' && last.streaming && last.turnId === turn) {
     const ms = last.at !== undefined && at.at !== undefined ? { ms: Math.max(0, at.at - last.at) } : {};
-    return withBlocks(state, state.blocks.with(-1, { ...last, text: last.text + text, ...ms }));
+    return withBlocks(state, state.blocks.with(index, { ...last, text: last.text + text, ...ms }));
   }
   const timed = at.at === undefined ? {} : { at: at.at, ms: 0 };
   return append(state, { id, kind: 'thinking', turnId: turn, text, streaming: true, ...timed });
@@ -310,8 +315,9 @@ function finishAssistant(state: TranscriptState, id: string, message: Message, a
 }
 
 /**
- * A notice that discards means the step is being redone, so the text streamed for it is dropped (a watchdog
- * retry). The notice stays, so the reader sees why the text vanished. Its tone, topic and chip are copied in both
+ * A notice that discards means the step is being redone, so what its request produced is dropped (a watchdog
+ * retry): the text still streaming, and the thought before it, which ended when the text or a tool call began. The
+ * notice stays, so the reader sees why the text vanished. Its tone, topic and chip are copied in both
  * cases.
  */
 function addNotice(
@@ -322,11 +328,15 @@ function addNotice(
   const turn = turnOf(state);
   const look = noticeLook(event);
   if (event.discard) {
-    const kept = state.blocks.filter((b) => !(isStreaming(b) && b.turnId === turn));
+    const kept = state.blocks.filter((b) => !(b.turnId === turn && (isStreaming(b) || isRequestThought(state, b))));
     return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false, ...look }]);
   }
   return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true, ...look });
 }
+
+/** A thought of the newest model request, streaming or over. */
+const isRequestThought = (state: TranscriptState, b: Block): boolean =>
+  b.kind === 'thinking' && state.requestSeq !== undefined && seqOf(b) > state.requestSeq;
 
 /**
  * A notice's tone, topic and chip as a block keeps them. Only the values there are: an unknown tone from some other

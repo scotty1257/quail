@@ -34,7 +34,9 @@ function transcriptOf(stream: string): string {
     .split('\n')
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as Frame);
-  return `${JSON.stringify(sortKeys(replay(frames)), null, 2)}\n`;
+  // requestSeq is the reducer's own note of where a request began: no row shows it, so it is no part of a transcript.
+  const { requestSeq: _requestSeq, ...transcript } = replay(frames);
+  return `${JSON.stringify(sortKeys(transcript), null, 2)}\n`;
 }
 
 const streams = readdirSync(streamsDir)
