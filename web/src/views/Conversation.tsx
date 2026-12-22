@@ -152,9 +152,13 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // What the owner sends goes in at the end, so the transcript goes there with it. A message queued behind a running
   // turn shows above the box instead, and the reader keeps their place.
   const busyNow = state?.status.busy ?? false;
+  // Only once the engine has taken it: a refused edit leaves the reader at the message they are editing.
   const leaving = () => {
-    if (!busyNow) follow.jump();
-    return sending();
+    const taken = sending();
+    return () => {
+      if (!busyNow) follow.jump();
+      taken();
+    };
   };
   // The composer's state lives here, so Edit can fill the box and send in its place.
   const composer = useComposerController({ connection, onError: setError, onSending: leaving });

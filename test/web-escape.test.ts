@@ -326,6 +326,7 @@ describe('Escape on the conversation page', () => {
     const box = p.node.querySelector('.composer-text');
     await act(async () => void box?.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
     await vi.waitFor(() => expect(p.sent()).toContain('and the tests'));
+    await act(async () => {});
     expect(page.followed).toBe(followed);
   });
 });

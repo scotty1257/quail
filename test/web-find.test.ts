@@ -203,6 +203,22 @@ describe.runIf(process.platform === 'darwin')('the find bar', () => {
     expect(got).toEqual(['4 of 4', '4 of 5']);
   }, 60_000);
 
+  it('starts again from what is in view when another conversation is opened', async () => {
+    const got = await page(`
+      const far = document.getElementById('far');
+      far.textContent = 'needle one, needle two';
+      await menu('find');
+      await type('needle');
+      await menu('findPrevious');
+      const before = count();
+      location.hash = 'another';
+      far.innerHTML = '<b>needle</b> one, <b>needle</b> two, needle three';
+      await wait(); await wait();
+      return [before, count()];
+    `);
+    expect(got).toEqual(['4 of 4', '3 of 5']);
+  }, 60_000);
+
   it('stops each match clear of the top bar, the bar itself and the dock, and leaves one already clear alone', async () => {
     const got = await page(
       `

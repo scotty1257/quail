@@ -1,5 +1,5 @@
 import { isHarnessMessage } from '../agent/kind';
-import { stripContext } from './strip';
+import { replyShown, stripContext } from './strip';
 
 /** About how long a conversation's description is, in characters: one line of a list on a wide screen. */
 export const DESCRIPTION_CHARS = 120;
@@ -193,7 +193,10 @@ export function inspectConversation(messages: { role: string; content: string; k
     if (m.role === 'user' && !isHarnessMessage(m)) {
       const typed = stripContext(m.content).trim();
       if (typed) read.push({ role: 'user', text: typed });
-    } else if (m.role === 'assistant' && m.content.trim()) read.push({ role: 'assistant', text: m.content.trim() });
+    } else if (m.role === 'assistant') {
+      const said = replyShown(m.content).text.trim();
+      if (said) read.push({ role: 'assistant', text: said });
+    }
   }
   const first = read.find((m) => m.role === 'user');
   const last = read.at(-1);

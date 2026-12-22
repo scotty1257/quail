@@ -9,6 +9,7 @@ import { ago, tildify } from '../../util/format';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
+import { replyShown } from '../strip';
 import type { CommandContext } from './host';
 
 /** What each switch says once it is done; `model` is the " Model → x." part, empty when the model stayed. */
@@ -80,7 +81,10 @@ export function cmdCopy(ctx: CommandContext) {
   const { host, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const last = [...s.conversation.view.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
+  // The newest answer with words of its own: a reply stopped before its first word holds only quail's note.
+  const last = s.conversation.view.messages.findLast(
+    (m) => m.role === 'assistant' && replyShown(m.content).text.trim(),
+  );
   if (!last) return notice('Nothing to copy yet', 'info');
   if (arg === 'html') {
     // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
@@ -91,7 +95,7 @@ export function cmdCopy(ctx: CommandContext) {
       'ok',
     );
   }
-  const pick = pickCopy(last.content, arg);
+  const pick = pickCopy(replyShown(last.content).text, arg);
   if (pick.kind === 'info') return notice(pick.text, 'info');
   if (pick.kind === 'list') {
     host.say(pick.md);

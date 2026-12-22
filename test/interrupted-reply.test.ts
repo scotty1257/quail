@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import type { Frame } from '../src/interaction/blocks';
+import { inspectConversation } from '../src/interaction/describe';
 import { replay } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import { shareDocument } from '../src/interaction/share';
@@ -46,6 +47,11 @@ describe('a reply the owner stopped', () => {
     expect(copy).toContain('Quails are small.');
     expect(copy).toMatch(/[_>]Interrupted[_<]/);
     expect(copy).not.toContain('stop here unless asked');
+  });
+
+  it('is glanced at by its own words', () => {
+    expect(inspectConversation(cutOff(`Half.\n\n${INTERRUPTED_NOTE}`)).last?.text).toBe('Half.');
+    expect(inspectConversation(cutOff(INTERRUPTED_NOTE)).last?.text).toBe('an essay');
   });
 
   it('keeps an answer that quotes the note further in as it is', () => {

@@ -42,7 +42,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   /** The latest matches and the one stood on, read by the menu's commands and the page's observer. */
-  const now = useRef<{ matches: Range[]; at: number; place?: FindPlace; query: string }>({
+  const now = useRef<{ matches: Range[]; at: number; place?: FindPlace; page?: string; query: string }>({
     matches: [],
     at: -1,
     query: '',
@@ -53,7 +53,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
 
   const stand = useCallback((matches: Range[], at: number, reveal: boolean) => {
     const match = matches[at];
-    now.current = { ...now.current, matches, at, place: match && placeOf(match, at) };
+    now.current = { ...now.current, matches, at, place: match && placeOf(match, at), page: location.href };
     paintMatches(matches, match);
     if (reveal && match) revealMatch(match, bar.current);
     setFound({ at, count: matches.length });
@@ -61,11 +61,13 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
 
   const search = useCallback(
     (reveal: boolean) => {
-      const { place, query: wanted } = now.current;
+      const { place, page, query: wanted } = now.current;
+      // Another conversation or page: the match stood on, and its number, say nothing about this one.
+      const from = page === location.href ? place : undefined;
       stale.current = false;
       const root = searched();
       const matches = findMatches(root, wanted, bar.current);
-      stand(matches, startingMatch(matches, place, Math.max(0, root.getBoundingClientRect().top)), reveal);
+      stand(matches, startingMatch(matches, from, Math.max(0, root.getBoundingClientRect().top)), reveal);
     },
     [stand],
   );

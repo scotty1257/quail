@@ -6,6 +6,7 @@ import { Conversation } from '../src/agent/conversation';
 import type { Session } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
+import { INTERRUPTED_NOTE } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { FakeOpenAI } from './fake-openai';
 
@@ -301,6 +302,17 @@ describe('commands without the terminal UI', () => {
       expect(text).not.toContain('an earlier answer');
       expect(text).not.toContain('question');
       expect(calls.notices.at(-1)).toEqual([expect.stringMatching(/^Copied answer as HTML \(/), 'ok']);
+    });
+
+    it('/copy leaves out the note a stopped reply ends with, and passes over one that is only the note', async () => {
+      const copied = async (...replies: string[]) => {
+        const messages = replies.map((content) => ({ role: 'assistant', content }));
+        const { host } = recordingHost({ conversation: Conversation.load({ messages }) } as never);
+        await runCommand(host, '/copy');
+        return vi.mocked(host.copy).mock.calls[0][0];
+      };
+      expect(await copied('Whole.', `Half.\n\n${INTERRUPTED_NOTE}`)).toBe('Half.');
+      expect(await copied('Whole.', INTERRUPTED_NOTE)).toBe('Whole.');
     });
 
     it('/copy html says so when there is no answer yet', async () => {
