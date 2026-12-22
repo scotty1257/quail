@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeSpans } from '../src/util/codespans';
+import { codeSpans } from '../src/interaction/codespans';
 
 describe('codeSpans', () => {
   it('cuts a line at its code, without the backticks', () => {

@@ -13,8 +13,8 @@ import {
 } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
+import { codeSpans } from '../../../src/interaction/codespans';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
-import { codeSpans } from '../../../src/util/codespans';
 import type { Draft, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
