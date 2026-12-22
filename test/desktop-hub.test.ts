@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
 import { type ObservedEvent, SessionHub } from '../src/engine/hub';
@@ -11,6 +11,7 @@ import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { createMcpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
+import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
@@ -336,6 +337,31 @@ describe('the session hub', () => {
     expect(await a.result('command.invoke', { sessionId, line: '/perf' })).toEqual({ ran: true });
     const out = controllerOf(a.events(), 'command.output');
     expect(String(out?.markdown)).toMatch(/requests/i);
+  });
+
+  describe("command.list's own list (protocol 1.16)", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("lists a followed conversation's trusted project skills, and refuses a conversation the client does not follow", async () => {
+      vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-hub-own-')));
+      const cwd = projectDir();
+      mkdirSync(join(cwd, '.quail', 'skills', 'proj'), { recursive: true });
+      writeFileSync(
+        join(cwd, '.quail', 'skills', 'proj', 'SKILL.md'),
+        '---\nname: proj\ndescription: A project skill.\n---\nDo it.\n',
+      );
+      trustProject(cwd);
+      const a = client();
+      const b = client();
+      const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+      const listed = await a.result('command.list', { sessionId });
+      expect(listed.own).toEqual([{ name: '/proj', help: 'A project skill.', source: 'skill' }]);
+      expect((await a.result('command.list', {})).own).toEqual([]);
+      const refused = await b.call('command.list', { sessionId });
+      expect(refused.ok === false && refused.error.code).toBe('notFound');
+      const unknown = await a.call('command.list', { sessionId: 'no-such-session' });
+      expect(unknown.ok === false && unknown.error.code).toBe('notFound');
+    });
   });
 
   it('/context opens the page’s own view, which reads session.context; only a client that follows it may', async () => {

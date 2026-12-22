@@ -19,7 +19,7 @@ import { isInside } from '../tools/fs';
 import type { ShownImage } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { type DataContext, isDataRequest, serveData } from './data';
-import { type HostInfo, type HostOptions, SessionHost } from './host';
+import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult } from './protocol/results';
@@ -297,9 +297,17 @@ export class SessionHub {
           ok: true,
           result: { sessions: this.live(), roots: this.roots } satisfies MethodResult<'session.live'>,
         });
-      case 'command.list':
-        // Any host answers this the same way; a throwaway one keeps the list in one place.
-        return new SessionHost({ config: this.config, send: (f) => send(client, f) }).handle(frame);
+      case 'command.list': {
+        // A conversation's project commands only for a client that follows it; any other id is refused, never home's.
+        const { sessionId } = frame.params;
+        const cwd =
+          sessionId !== undefined && client.following.has(sessionId)
+            ? this.conversations.get(sessionId)?.host.info()?.cwd
+            : undefined;
+        if (sessionId !== undefined && cwd === undefined)
+          return reply(client, frame.requestId, 'notFound', 'No open conversation has that session id.');
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: commandList(cwd) });
+      }
     }
     if (isDataRequest(frame)) {
       // The conversations a data method closed stay closed until it has finished (a delete's rows go after its closes).

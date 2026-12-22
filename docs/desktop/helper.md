@@ -253,3 +253,19 @@ the first 50 characters of a tool result named in `largest`. It changes nothing 
 
 On the hub, `/context` sends a `client.effect` that opens the surface `context`, and the page asks for
 `session.context` itself. The stdio helper still answers `/context` with a `command.output` report.
+
+## Protocol 1.16
+
+1.16 adds one optional parameter and one optional field, and changes no earlier shape. `command.list` takes an
+optional `sessionId`, and its reply adds `own`: the skills, custom commands and MCP prompts that `/name` runs, as
+`{ name, help, source }` with a `source` of `skill`, `command` or `mcp`. The order and the rules are the terminal's
+`/help`: custom commands no built-in takes, then skills no built-in or custom command takes, then MCP prompts. `help`
+is the description alone. `commands` still holds only the built-ins.
+
+Without `sessionId` the list holds the user's and turned-on plugins' commands and skills, never a project's. With it,
+it adds that conversation's project commands, and its project skills once the project is trusted. A `sessionId` that
+names no conversation, or on the hub one the client doesn't follow, is refused as `notFound`; a client then asks again
+without it. An engine before 1.16 refuses the parameter as `invalid`.
+
+A project skill typed before it is trusted (`command.invoke`) is refused with a sentence saying it waits for `/trust`,
+not as an unknown command, and `/help` in a client lists the owner's commands as the terminal does.

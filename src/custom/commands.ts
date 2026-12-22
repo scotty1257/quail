@@ -85,8 +85,11 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
   };
 }
 
-/** The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier. */
-export function loadCommands(cwd: string): CustomCommand[] {
+/**
+ * The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier.
+ * With no `cwd` (a client's message box before a conversation exists) there is no project, so none of its commands.
+ */
+export function loadCommands(cwd?: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
   const folders: { dir: string; source: CustomCommand['source']; prefix?: string; root?: string }[] = [
     { dir: commandsDir(), source: 'user' },
@@ -95,7 +98,7 @@ export function loadCommands(cwd: string): CustomCommand[] {
         ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${slug(p.name)}:`, root: p.root }]
         : [],
     ),
-    { dir: join(cwd, '.quail', 'commands'), source: 'project' },
+    ...(cwd === undefined ? [] : [{ dir: join(cwd, '.quail', 'commands'), source: 'project' as const }]),
   ];
   for (const { dir, source, prefix, root } of folders) {
     if (!existsSync(dir)) continue;

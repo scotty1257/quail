@@ -114,7 +114,8 @@ export const methodSchemas = {
     z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
   ]),
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
-  'command.list': z.strictObject({}),
+  /** With a `sessionId` (1.16), the reply's `own` list adds that conversation's project commands and skills. */
+  'command.list': z.strictObject({ sessionId: sessionId.optional() }),
   'command.invoke': z.strictObject({ sessionId, line: z.string() }),
   /**
    * Hub (1.1): follow a conversation the hub is running, from the frame after `afterSeq`. The reply is a snapshot;

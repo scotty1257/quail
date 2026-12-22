@@ -13,8 +13,9 @@ import {
 } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
-import { skillMessage, skillSlashName, slashSkills } from '../custom/skillcommand';
-import { loadSkills } from '../custom/skills';
+import { ownCommands } from '../custom/owncommands';
+import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
+import { loadSkills, scanSkills } from '../custom/skills';
 import { acceptedAnswers } from '../interaction/approvals';
 import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
@@ -324,17 +325,10 @@ export class SessionHost {
   private async serve(frame: RequestFrame, sender: Sender): Promise<Served> {
     if (frame.method === 'session.open') return this.open(frame.params);
     if (frame.method === 'command.list') {
-      return ok<'command.list'>({
-        commands: COMMAND_DESCRIPTORS.map((d) => ({
-          name: d.name,
-          aliases: [...d.aliases],
-          help: d.help,
-          waitsForIdle: d.waitsForIdle,
-          category: d.category,
-          args: d.args,
-          destination: d.destination,
-        })),
-      });
+      const { sessionId } = frame.params;
+      if (sessionId === undefined) return ok<'command.list'>(commandList(undefined));
+      const live = this.liveFor(sessionId);
+      return live ? ok<'command.list'>(commandList(live.session.cwd)) : notFound();
     }
     if (
       frame.method === 'session.live' ||
@@ -664,7 +658,13 @@ export class SessionHost {
    */
   private async invokePrompt(live: Live, line: string, cmd: string): Promise<Served> {
     const prompt = await expandPromptCommand(line, mcpPromptCommands());
-    if (!prompt) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
+    // A project skill waiting for /trust is named, not unknown: /help may have listed it before it was edited.
+    const cwd = live.session.cwd;
+    if (!prompt)
+      return failure(
+        'invalid',
+        waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`,
+      );
     if ('error' in prompt) return failure('invalid', prompt.error);
     this.startTurn(live, { text: prompt.text, line });
     return ok<'command.invoke'>({ ran: true, turn: true });
@@ -720,7 +720,10 @@ export class SessionHost {
       session: () => live.session,
       busy: () => held(live),
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
-      commands: () => COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
+      commands: () => [
+        ...COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
+        ...ownCommands(live.session.cwd).map((c) => [c.name, `${c.help} (${c.source})`] as [string, string]),
+      ],
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
       pick: (p) => this.ask(live, { type: 'pick', ...p }),
@@ -1487,6 +1490,26 @@ function ok<M extends Method = never>(result: NoInfer<MethodResult<M>>, after?: 
 
 function failure(code: ErrorCode, message: string): Served {
   return { ok: false, error: { code, message } };
+}
+
+/**
+ * command.list's reply: the built-ins as the shared descriptors give them, and the owner's own commands for a
+ * conversation in `cwd` (undefined: no conversation, so no project's). The hub resolves `cwd` from a conversation the
+ * client follows; this host from its one live conversation.
+ */
+export function commandList(cwd: string | undefined): MethodResult<'command.list'> {
+  return {
+    commands: COMMAND_DESCRIPTORS.map((d) => ({
+      name: d.name,
+      aliases: [...d.aliases],
+      help: d.help,
+      waitsForIdle: d.waitsForIdle,
+      category: d.category,
+      args: d.args,
+      destination: d.destination,
+    })),
+    own: ownCommands(cwd),
+  };
 }
 
 function notFound(): Served {

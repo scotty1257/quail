@@ -92,6 +92,12 @@ export type CommandEntry = {
   destination: string;
 };
 
+/**
+ * A skill, custom command or MCP prompt that `/name` runs, as command.list's `own` list sends it (1.16). `help` is its
+ * description alone; `source` says which kind, so a client can group them apart from the built-ins.
+ */
+export type OwnCommand = { name: string; help: string; source: 'skill' | 'command' | 'mcp' };
+
 /** A saved conversation, as sessions.list sends it. */
 export type SessionRow = {
   id: string;
@@ -289,7 +295,11 @@ export type MethodResults = {
   /** The recalled message, or `text: null` when none is queued under that name any more. */
   'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };
   'decision.answer': { accepted: true };
-  'command.list': { commands: CommandEntry[] };
+  /**
+   * `commands` are the built-ins. `own` (1.16) are the owner's skills, custom commands and MCP prompts, in the
+   * terminal's /help order: the user's and plugins' always, and the project's for the conversation `sessionId` names.
+   */
+  'command.list': { commands: CommandEntry[]; own?: OwnCommand[] };
   /** `turn` when the command became a turn (a custom command, a skill, an MCP prompt). */
   'command.invoke': { ran: true; turn?: true };
   'session.attach': AttachResult;

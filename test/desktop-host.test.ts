@@ -19,6 +19,8 @@ import { stripContext } from '../src/interaction/strip';
 import { forgetThinkMarks, rememberAlwaysThinks } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { startMcp, stopMcp } from '../src/mcp';
+import { skillsDir } from '../src/paths';
+import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { addRecord } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
@@ -1534,6 +1536,80 @@ describe('session host: MCP prompts', () => {
     expect(reply).toMatchObject({ ok: false, error: { code: 'invalid' } });
     if (!reply.ok) expect(reply.error.message).toContain('Usage: /fake:greet <name> [style]');
     expect(controllers('turn.started')).toEqual([]);
+  });
+
+  it("lists the servers' prompts in command.list's own list", async () => {
+    const list = request('command.list', {});
+    await host.handle(list);
+    const reply = replyFor(list.requestId);
+    if (!reply.ok) throw new Error(reply.error.message);
+    expect(reply.result.own).toContainEqual(expect.objectContaining({ name: '/fake:greet', source: 'mcp' }));
+  });
+});
+
+describe("session host: the owner's skills and commands (protocol 1.16)", () => {
+  /** Writes `<dir>/<name>/SKILL.md` with that name and description. */
+  function writeSkill(dir: string, name: string, description: string): void {
+    mkdirSync(join(dir, name), { recursive: true });
+    writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nDo it.\n`);
+  }
+
+  let project: string;
+  beforeEach(() => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-desktop-own-')));
+    writeSkill(skillsDir(), 'demo', 'A user skill.');
+    project = projectDir();
+    writeSkill(join(project, '.quail', 'skills'), 'proj', 'A project skill.');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function commandList(params: { sessionId?: string }) {
+    const list = request('command.list', params);
+    await host.handle(list);
+    return replyFor(list.requestId);
+  }
+
+  const ownNames = (reply: ReplyFrame) => (reply.ok ? (reply.result.own as { name: string }[]).map((c) => c.name) : []);
+
+  it("keeps the built-ins as they were and adds the user's skills, without a conversation", async () => {
+    const reply = await commandList({});
+    expect(reply.ok).toBe(true);
+    if (!reply.ok) return;
+    expect((reply.result.commands as { name: string }[]).map((c) => c.name)).toEqual(
+      COMMAND_DESCRIPTORS.map((d) => d.name),
+    );
+    expect(reply.result.own).toEqual([{ name: '/demo', help: 'A user skill.', source: 'skill' }]);
+  });
+
+  it("adds a trusted project's skills for the conversation's id, and refuses another id", async () => {
+    trustProject(project);
+    const { sessionId } = await openSession(project, { mode: 'chat' });
+    expect(ownNames(await commandList({ sessionId }))).toEqual(['/demo', '/proj']);
+    expect(ownNames(await commandList({}))).toEqual(['/demo']);
+    const other = await commandList({ sessionId: 'no-such-session' });
+    expect(other).toMatchObject({ ok: false, error: { code: 'notFound' } });
+  });
+
+  it('leaves out an untrusted project skill, and says it waits for /trust when typed', async () => {
+    const { sessionId } = await openSession(project, { mode: 'chat' });
+    expect(ownNames(await commandList({ sessionId }))).toEqual(['/demo']);
+    const inv = request('command.invoke', { sessionId, line: '/proj' });
+    await host.handle(inv);
+    const reply = replyFor(inv.requestId);
+    expect(reply).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    if (!reply.ok) {
+      expect(reply.error.message).toContain("isn't trusted as it is now");
+      expect(reply.error.message).not.toContain('Unknown command');
+    }
+  });
+
+  it('/help lists the skills the way the terminal does', async () => {
+    const { sessionId } = await openSession(project, { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/help' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true });
+    const output = controllers('command.output').map((c) => String(c.markdown));
+    expect(output.join('\n')).toContain('`/demo` — A user skill. (skill)');
   });
 });
 
