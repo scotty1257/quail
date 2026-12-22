@@ -1438,13 +1438,14 @@ describe("the page's styles", () => {
     expect(PREVIEW_PANEL_FITS).toBe(32 * 15 + 32 + 384 + 16);
   });
 
+  const MODES_SHOWN = ['chat', 'code', 'work', 'ask'];
+  const apart = (a: string, b: string) => {
+    const [x, y] = [toOklab(a), toOklab(b)];
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) * 100;
+  };
+
   it('reads the mode tags apart at a glance: no two closer than 8 in OKLab (ΔE × 100), in either theme', () => {
     // A distance in OKLab follows how far apart two colours look. Each tag's contrast is the stylesheet rules' job.
-    const MODES_SHOWN = ['chat', 'code', 'work', 'ask'];
-    const apart = (a: string, b: string) => {
-      const [x, y] = [toOklab(a), toOklab(b)];
-      return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) * 100;
-    };
     for (const [i, one] of MODES_SHOWN.entries()) {
       for (const other of MODES_SHOWN.slice(i + 1)) {
         for (const theme of THEMES) {
@@ -1452,6 +1453,13 @@ describe("the page's styles", () => {
           expect(distance, `${one} and ${other} in the ${theme} theme`).toBeGreaterThanOrEqual(8);
         }
       }
+    }
+  });
+
+  it.each(THEMES)('keeps every mode clear of the error red, which Send in code mode once matched, in %s', (theme) => {
+    for (const mode of MODES_SHOWN) {
+      const distance = apart(token(`quail-mode-${mode}`)[theme], token('color-error')[theme]);
+      expect(distance, mode).toBeGreaterThanOrEqual(8);
     }
   });
 });

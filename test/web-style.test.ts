@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Button } from '@astryxdesign/core/Button';
+import { ChatSendButton } from '@astryxdesign/core/Chat';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -69,6 +70,17 @@ const MAIN = readFileSync(join(ROOT, 'web', 'src', 'main.tsx'), 'utf8');
 const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
 /** The surface of the account's and the gear's menus in the rail: the Astryx popover that holds .shell-rail-menu. */
 const RAIL_MENU = '[popover] > .astryx-popover:has(> .shell-rail-menu)';
+
+/** The colour an accent of the conversation takes: its mode's, or the plum accent where the mode is not known. */
+const MODE_ACCENT = 'var(--quail-mode, var(--color-accent))';
+/** What `--quail-mode` is in each mode, for painting a rule that reads it, and with no mode set. */
+const MODE_VARS: [mode: string, vars: Record<string, string>][] = [
+  ...['chat', 'code', 'work', 'ask'].map((m): [string, Record<string, string>] => [
+    m,
+    { 'quail-mode': `var(--quail-mode-${m})` },
+  ]),
+  ['no mode', {}],
+];
 
 /** Every .tsx file under `dir`. */
 const views = (dir: string) => filesUnder(dir, (n) => n.endsWith('.tsx'));
@@ -1363,6 +1375,94 @@ describe('the browser stylesheet', () => {
   });
 });
 
+describe("the mode's colour", () => {
+  const SEND = '.astryx-chat-send-button[data-variant="primary"]';
+
+  it('comes from one rule for each mode, which sets nothing else, so an approval docked there keeps its plum', () => {
+    for (const mode of ['chat', 'code', 'work', 'ask']) {
+      const rules = rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes(`[data-mode="${mode}"]`)));
+      expect(rules.map((r) => [r.selectors, decls(r.body)])).toEqual([
+        [[`[data-mode="${mode}"]`], [['--quail-mode', `var(--quail-mode-${mode})`]]],
+      ]);
+    }
+    // Only these take it. A button of a card in the dock is an Astryx button, and none of these names one.
+    const readers = rulesOf(CSS)
+      .filter((r) => r.body.includes('var(--quail-mode,'))
+      .flatMap((r) => r.selectors);
+    expect(readers).toEqual([
+      '.session-mode',
+      '.exchange-divider::before',
+      '.exchange-divider::after',
+      '.astryx-chat-composer > :has(.composer-text[data-keyboard-focus])',
+      SEND,
+      '.astryx-chat-send-button[aria-disabled="true"]',
+      '.home .composer-pick.mode-pick',
+      '.home .composer-pick.mode-pick:hover',
+      '.mode-icon',
+    ]);
+  });
+
+  it.each(THEMES)('reads the arrow on Send at 4.5:1 at rest, hovered and pressed in every mode, in %s', (theme) => {
+    // Astryx lays its hover and press over the fill; the theme's press is a solid that would hide the fill and leave a
+    // white arrow on pale grey.
+    const box = token('quail-composer-fill')[theme];
+    const pressed = declaredAtTop(SEND, '--color-overlay-pressed') ?? 'var(--color-overlay-pressed)';
+    for (const [mode, vars] of MODE_VARS) {
+      const rest = paint(declaredAtTop(SEND, 'background-color') ?? '', theme, box, vars);
+      const states = {
+        rest,
+        hovered: paint('var(--color-overlay-hover)', theme, rest),
+        down: paint(pressed, theme, rest),
+      };
+      for (const [state, fill] of Object.entries(states)) {
+        const ratio = contrast(token('color-on-accent')[theme], fill);
+        expect(ratio, `${mode} ${state}`).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const ground of [box, token('color-background-body')[theme]]) {
+        expect(contrast(rest, ground), `${mode} on ${ground}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('leaves Stop its neutral fill: Astryx draws Send as a primary button and Stop as a secondary one', () => {
+    const drawn = (isStopShown: boolean) =>
+      renderToStaticMarkup(createElement(ChatSendButton, { isStopShown, isDisabled: false }));
+    expect(drawn(false)).toContain('data-variant="primary"');
+    expect(drawn(true)).toContain('data-variant="secondary"');
+    expect(declared('.astryx-chat-send-button', 'background-color')).toBeUndefined();
+  });
+
+  it.each(THEMES)(
+    "reads the Mode picker's word in its colour at 4.5:1 at rest and under the pointer, in %s",
+    (theme) => {
+      const pick = '.home .composer-pick.mode-pick';
+      const box = token('quail-composer-fill')[theme];
+      for (const [mode, vars] of MODE_VARS) {
+        const hovered = paint(declared(`${pick}:hover`, 'background-color') ?? '', theme, box, vars);
+        for (const ground of [box, hovered]) {
+          const word = paint(declaredAtTop(pick, 'color') ?? '', theme, ground, vars);
+          expect(contrast(word, ground), `${mode} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    },
+  );
+
+  it("tints an exchange's hairlines, and keeps its time muted", () => {
+    expect(declared('.exchange-divider', 'color')).toBe('var(--color-text-secondary)');
+    for (const theme of THEMES) {
+      const page = token('color-background-body')[theme];
+      const line = (declared('.exchange-divider::before', 'border-block-start') ?? '').replace('1px solid ', '');
+      const plain = paint('var(--color-border)', theme, page);
+      for (const [mode, vars] of MODE_VARS) {
+        const tinted = paint(line, theme, page, vars);
+        expect(tinted, mode).not.toBe(plain);
+        // Still a hairline: fainter than the mode's own colour, which marks what can be pressed.
+        expect(contrast(tinted, page), mode).toBeLessThan(contrast(paint(MODE_ACCENT, theme, page, vars), page));
+      }
+    }
+  });
+});
+
 describe('the surfaces and the one column', () => {
   it('draws no line between the sidebar and the main area', () => {
     for (const r of rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes('.astryx-app-shell-sidenav')))) {
@@ -1904,18 +2004,21 @@ describe('the surfaces and the one column', () => {
     });
 
     it.each(THEMES)(
-      "turns the box's hairline the accent only when Tab put the focus in it, 3:1 on the glass and the page, in %s",
+      "turns the box's hairline the mode's colour only when Tab put the focus in it, 3:1 on the glass and the page, in %s",
       (theme) => {
         // Tab landed in the box with only the caret to say so. The edge the box already has changes: nothing moves.
         const tabbed = `.astryx-chat-composer > :has(.composer-text[${KEYBOARD_FOCUS}])`;
         const edge = declared(tabbed, 'border-color') ?? '';
-        expect(edge).toBe('var(--color-accent)');
+        expect(edge).toBe(MODE_ACCENT);
         const page = token('color-background-body')[theme];
-        expect(contrast(paint(edge, theme, page), page), 'on the page').toBeGreaterThanOrEqual(3);
         const grounds = { ...under(theme), opaque: token('quail-composer-fill')[theme] };
-        for (const [name, ground] of Object.entries(grounds)) {
-          const glass = name === 'opaque' ? ground : paint('var(--quail-composer-glass)', theme, ground);
-          expect(contrast(paint(edge, theme, glass), glass), `on the glass over ${name}`).toBeGreaterThanOrEqual(3);
+        for (const [mode, vars] of MODE_VARS) {
+          expect(contrast(paint(edge, theme, page, vars), page), `${mode} on the page`).toBeGreaterThanOrEqual(3);
+          for (const [name, ground] of Object.entries(grounds)) {
+            const glass = name === 'opaque' ? ground : paint('var(--quail-composer-glass)', theme, ground);
+            const ratio = contrast(paint(edge, theme, glass, vars), glass);
+            expect(ratio, `${mode} on the glass over ${name}`).toBeGreaterThanOrEqual(3);
+          }
         }
       },
     );

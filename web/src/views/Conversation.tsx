@@ -18,7 +18,7 @@ import { type FollowHandle, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
-import { showsProject } from '../pickers';
+import { shownMode, showsProject } from '../pickers';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -345,7 +345,12 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           />
         )}
       </ChatCorner>
-      <div className="conversation" ref={fadeUnderTopBar} inert={comparing !== undefined}>
+      <div
+        className="conversation"
+        data-mode={shownMode(state.status.mode)}
+        ref={fadeUnderTopBar}
+        inert={comparing !== undefined}
+      >
         <ChatLayout
           scrollButton={<JumpToLatest behind={follow.behind} onJump={follow.jump} />}
           composer={

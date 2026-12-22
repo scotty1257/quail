@@ -56,6 +56,21 @@ function home() {
 }
 
 describe('the home page', () => {
+  it('says which mode is picked, for the accents that take its colour, and nothing for one it does not know', () => {
+    const shown = (startMode: string) =>
+      renderToStaticMarkup(
+        createElement(HomePage, {
+          request: (() => new Promise(() => {})) as never,
+          onStart: async () => {},
+          startMode: startMode as never,
+        }),
+      ).match(/<div class="home"[^>]*>/)?.[0];
+    for (const mode of ['chat', 'code', 'work', 'ask']) {
+      expect(shown(mode)).toBe(`<div class="home" data-mode="${mode}">`);
+    }
+    expect(shown('plan')).toBe('<div class="home">');
+  });
+
   it('fills the composer with a picked suggestion, unsent, and opens nothing', () => {
     takeDraft();
     const { starts } = home();
@@ -177,7 +192,7 @@ describe('the home page', () => {
   it('keeps the large quail over the greeting, with no egg in the top right corner: the column is all there is', () => {
     const { html } = home();
     // In a conversation the egg sits beside the context meter and Share; on home it was alone in an empty corner.
-    expect(html).toMatch(/^<div class="home">/);
+    expect(html).toMatch(/^<div class="home" data-mode="chat">/);
     expect(html).not.toContain('pixel-egg');
     expect(html).not.toContain('chat-corner');
     expect(html).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);

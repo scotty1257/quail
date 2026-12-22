@@ -18,7 +18,10 @@ import { ThinkMenu } from './ThinkMenu';
 /** The model button's mark, in px: the 16 of the line's other icons (an sm button's), not a menu row's 20. */
 const MODEL_MARK_SIZE = 16;
 
-/** Each mode's mark in the status line: Iconoir's pictures of a chat, code, a page and a question. */
+/**
+ * Each mode's mark in the status line: Iconoir's pictures of a chat, code, a page and a question. A mode the page does
+ * not know (an engine newer than the page) is drawn as a chat, in the plum accent; its label still says which it is.
+ */
 const MODE_ICONS: Record<Mode, AppIcon> = { chat: ChatBubble, code: Code, work: Page, ask: ChatBubbleQuestion };
 
 /**
@@ -59,7 +62,7 @@ export function StatusBar({
   const modelIcon = labMark(lab) ? <LabMark lab={lab} size={MODEL_MARK_SIZE} /> : <Icon icon={Sparks} />;
   return (
     <div className="status">
-      <ModeIcon icon={MODE_ICONS[status.mode]} label={modeLabel(status.mode)} />
+      <ModeIcon icon={MODE_ICONS[status.mode] ?? ChatBubble} label={modeLabel(status.mode)} />
       <IconButton
         ref={modelButton}
         className="status-icon"

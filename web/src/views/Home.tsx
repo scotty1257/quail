@@ -16,7 +16,7 @@ import {
   readPickedModel,
   writePickedModel,
 } from '../modelpicker';
-import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
+import { MODES, type Mode, pickMode, projectFor, shownMode, showsProject } from '../pickers';
 import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, whenReported } from '../terminal/home';
 import { setTerminalOpen, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { browserStorage } from '../theme';
@@ -280,7 +280,7 @@ export function HomePage({
         isLabelHidden
         size="sm"
         variant="ghost"
-        controlClassName="composer-pick"
+        controlClassName="composer-pick mode-pick"
         value={mode}
         onChange={(v) => v && chooseMode(v as Mode)}
         options={MODES}
@@ -333,7 +333,7 @@ export function HomePage({
   );
 
   const page = (
-    <div className="home">
+    <div className="home" data-mode={shownMode(mode)}>
       <h1 className="sr-only">New conversation</h1>
       <HomeBird />
       <Text as="p" type="display-3" className="home-greeting">

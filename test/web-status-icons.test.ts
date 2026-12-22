@@ -64,7 +64,7 @@ describe("the status line's names", () => {
 });
 
 describe('the status line', () => {
-  it('shows the mode as a small icon in the accent, named and tipped with the mode, reached by the keyboard', () => {
+  it('shows the mode as a small icon in its colour, named and tipped with the mode, reached by the keyboard', () => {
     const out = bar();
     const mode = control(out, 'Mode: code');
     expect(mode).toMatch(/^<span class="mode-icon" role="img" aria-label="Mode: code" tabindex="0">/);
@@ -72,16 +72,19 @@ describe('the status line', () => {
     // The tip says the words of its name, so Astryx adds no description and the mode is read once.
     expect(tips(out)).toContain('Mode: code');
     expect(mode).not.toContain('aria-describedby');
-    // The accent marks the mode, as the brief gives it the plum.
-    expect(declared('.mode-icon', 'color')).toBe('var(--color-icon-accent)');
-    expect(declared('.mode-icon', 'background-color')).toBe('var(--color-accent-muted)');
+    // The conversation says which mode it is in (data-mode); one the page does not know leaves the icon the accent.
+    expect(declared('.mode-icon', 'color')).toBe('var(--quail-mode, var(--color-accent))');
   });
 
   it.each(THEMES)('draws the mode and the other icons at 3:1 over the composer, in %s', (theme) => {
     // The composer's glass over the page: the ground the status line sits on.
     const glass = paint('var(--quail-composer-glass)', theme, token('color-background-body')[theme]);
-    const fill = paint('var(--color-accent-muted)', theme, glass);
-    expect(contrast(paint('var(--color-icon-accent)', theme, fill), fill)).toBeGreaterThanOrEqual(3);
+    for (const mode of ['chat', 'code', 'work', 'ask', undefined]) {
+      const vars: Record<string, string> = mode ? { 'quail-mode': `var(--quail-mode-${mode})` } : {};
+      const fill = paint(declared('.mode-icon', 'background-color') ?? '', theme, glass, vars);
+      const ink = paint(declared('.mode-icon', 'color') ?? '', theme, fill, vars);
+      expect(contrast(ink, fill), mode).toBeGreaterThanOrEqual(3);
+    }
     expect(contrast(paint('var(--color-icon-secondary)', theme, glass), glass)).toBeGreaterThanOrEqual(3);
     expect(declared('.status-icon', 'color')).toBe('var(--color-icon-secondary)');
   });

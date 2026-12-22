@@ -45,6 +45,43 @@ beforeAll(async () => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
+describe("a conversation's mode", () => {
+  it('is on its element for the accents to read, follows the live status, and is left out when unknown', async () => {
+    const state = emptyConversation();
+    let changed = () => {};
+    const connection = {
+      onEvent: () => () => {},
+      onState: () => () => {},
+      offers: () => false,
+      capabilities: [],
+      request: async () => ({}),
+    } as never;
+    let shown = state;
+    const conversations = {
+      subscribe: (fn: () => void) => {
+        changed = fn;
+        return () => {};
+      },
+      get: () => shown,
+      resets: () => 0,
+    } as never;
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId: 'm' })));
+    const modeAfter = async (mode: string) => {
+      shown = { ...state, status: { ...state.status, mode: mode as never } };
+      await act(async () => changed());
+      return container.querySelector('.conversation')?.getAttribute('data-mode') ?? undefined;
+    };
+    expect(await modeAfter('chat')).toBe('chat');
+    // `/code` typed in a chat: the status changes and every accent with it.
+    expect(await modeAfter('code')).toBe('code');
+    expect(await modeAfter('plan')).toBeUndefined();
+    await act(async () => root.unmount());
+  });
+});
+
 describe('after switching conversations', () => {
   it("the box does not send one conversation's unsent message to another", async () => {
     const sent: unknown[] = [];

@@ -14,7 +14,7 @@
  * map as page to the body, surface to cards and popovers, code to quail's code fill (code, a tool's output, the
  * terminal pane, a diff) and Astryx's syntax background, fill to the muted and gray fills (chips, secondary buttons,
  * dropdown triggers, badges), line to borders, ink and muted to text and icons, the plum accent to links, the focus
- * ring, primary buttons, the mode chip and selected states, and sel to the pressed and selected fill.
+ * ring, primary buttons, chat mode and selected states, and sel to the pressed and selected fill.
  * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {
@@ -303,20 +303,21 @@
   --quail-map-lit: light-dark(#9a4b2c, #d08a63);
 
   /*
-   * A conversation's mode, on its tag in the Conversations list: four colours that read apart at a glance. Chat is
-   * the plum accent, code the rust of a command (RISK's exec), work the ok green and ask the amber of a change (RISK's
-   * write). Measured as distance in OKLab (ΔE × 100), the closest pair is code and ask, 9.7 apart in the light theme
-   * and 8.2 in the dark; every other pair is 11.6 or more (plum and the rust, the nearest to the accent, are 13.9 and
-   * 11.9). Left out: the chestnut flank (the keyword colour), 5.9 from the rust and 5.7 from the amber in the light
-   * theme, too close to tell apart on a small tag, and the teal of the network, 2.4 from the green. A tag is filled
-   * with its colour at --quail-mode-tint over the surface, and each colour reads at 4.5:1 or more on that fill in both
-   * themes; test/web-sessions.test.ts measures both.
+   * A conversation's mode: four colours that read apart at a glance, on its tag in the Conversations list and on the
+   * accents of home and of the conversation itself (--quail-mode in app.css). Chat is the plum accent, code a burnt
+   * orange, work the ok green and ask a gold. Code was the rust of a command (RISK's exec), 2.3 from the error red in
+   * the light theme and 0.8 in the dark: on a tag that passed, but a red Send reads as a warning. The orange made room
+   * by moving ask from the amber of a change (RISK's write) toward yellow in the light theme. Measured as distance in
+   * OKLab (ΔE × 100), code is 8.4 from the error red in the light theme and 8.1 in the dark, and the closest pair is
+   * code and ask in the light theme, 8.6 apart; every other pair is 9.6 or more. A tag is filled with its colour at
+   * --quail-mode-tint over the surface, and each colour reads at 4.5:1 or more on that fill, on every page ground and
+   * under --color-on-accent, in both themes; test/web-sessions.test.ts and the stylesheet tests measure them.
    */
   --quail-mode-chat: light-dark(#6b3a72, #d3a6da);
-  --quail-mode-code: light-dark(#8f3320, #ec9a83);
+  --quail-mode-code: light-dark(#985200, #dc8a48);
   --quail-mode-work: light-dark(#2f6f4a, #9fd1ae);
-  --quail-mode-ask: light-dark(#8a5a12, #e3b46a);
-  --quail-mode-tint: 12%;
+  --quail-mode-ask: light-dark(#69570b, #e3b46a);
+  --quail-mode-tint: 14%;
 
   /*
    * A tool step's kind, the colour of its ring and icon on the turn's timeline (web/src/steps.ts). Reading is the

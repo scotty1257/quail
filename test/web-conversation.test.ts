@@ -31,7 +31,7 @@ const asked = (status: Parameters<typeof emptyConversation>[0]) =>
   );
 
 /** The corner's row: from its start to the conversation under it. */
-const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
+const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation"[^>]*>/.exec(out)?.[1] ?? '';
 
 describe("the conversation's heading", () => {
   it('is its title, or what the sidebar calls an untitled one', () => {

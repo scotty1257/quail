@@ -20,6 +20,14 @@ export function isMode(value: unknown): value is Mode {
 }
 
 /**
+ * The mode an element says it is in (data-mode), which the stylesheet gives that mode's colour. Undefined for one the
+ * page does not know, or before the engine has said: no attribute, so the accents stay plum.
+ */
+export function shownMode(value: unknown): Mode | undefined {
+  return isMode(value) ? value : undefined;
+}
+
+/**
  * Whether a mode works in a project. Code and Work do (work is code's project, approvals and auto mode, for
  * documents and research); a chat and a question open in the server's first folder.
  */

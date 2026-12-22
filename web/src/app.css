@@ -2361,36 +2361,45 @@ button.row-title:disabled {
 }
 
 /*
+ * A mode's colour (--quail-mode-* in astryx.css), for whatever says which mode it is in: a tag, home, a conversation.
+ * The accents inside read --quail-mode with the plum accent as their fallback, so a mode the page does not know, or a
+ * status still on its way, leaves them as they were. --color-accent itself keeps its value: the links, the focus
+ * rings and the buttons of an approval docked in the conversation read that one.
+ */
+[data-mode="chat"] {
+  --quail-mode: var(--quail-mode-chat);
+}
+
+[data-mode="code"] {
+  --quail-mode: var(--quail-mode-code);
+}
+
+[data-mode="work"] {
+  --quail-mode: var(--quail-mode-work);
+}
+
+[data-mode="ask"] {
+  --quail-mode: var(--quail-mode-ask);
+}
+
+/*
  * A row's mode, as a small tag at the start of its meta line: round at a tag's 4.2px, as a badge is, and each
- * mode in its own colour (--quail-mode-* in astryx.css) on a tint of it over the surface (--quail-mode-tint), 4.5:1
- * or more in both themes. A mode without a colour of its own is muted.
+ * mode in its own colour on a tint of it over the surface (--quail-mode-tint), 4.5:1 or more in both themes. A mode
+ * without a colour of its own is muted.
  */
 .session-mode {
-  --quail-mode: var(--color-text-secondary);
   display: inline-flex;
   align-items: center;
   padding-inline: var(--spacing-1-5);
   border-radius: var(--radius-inner);
-  color: var(--quail-mode);
-  background-color: color-mix(in srgb, var(--quail-mode) var(--quail-mode-tint), var(--color-background-surface));
+  color: var(--quail-mode, var(--color-text-secondary));
+  background-color: color-mix(
+    in srgb,
+    var(--quail-mode, var(--color-text-secondary)) var(--quail-mode-tint),
+    var(--color-background-surface)
+  );
   font-weight: var(--font-weight-medium);
   line-height: var(--text-supporting-leading);
-}
-
-.session-mode[data-mode="chat"] {
-  --quail-mode: var(--quail-mode-chat);
-}
-
-.session-mode[data-mode="code"] {
-  --quail-mode: var(--quail-mode-code);
-}
-
-.session-mode[data-mode="work"] {
-  --quail-mode: var(--quail-mode-work);
-}
-
-.session-mode[data-mode="ask"] {
-  --quail-mode: var(--quail-mode-ask);
 }
 
 .session-actions {
@@ -3152,7 +3161,8 @@ button.row-title:disabled {
 
 /*
  * The divider before a later exchange: its time, small and in the secondary colour as a message's own time is, with
- * a hairline running out from it to either side of the column, 1px of the border colour as every outlined edge is.
+ * a hairline running out from it to either side of the column, 1px of the border colour warmed by the mode's: enough
+ * to carry the mode down the transcript, and still a line and not a rule.
  */
 .exchange-divider {
   display: flex;
@@ -3168,7 +3178,7 @@ button.row-title:disabled {
 .exchange-divider::after {
   content: "";
   flex: 1;
-  border-block-start: 1px solid var(--color-border);
+  border-block-start: 1px solid color-mix(in srgb, var(--quail-mode, var(--color-accent)) 45%, var(--color-border));
 }
 
 /*
@@ -5986,7 +5996,7 @@ button.row-title:disabled {
  *
  * A ring round the whole composer on focus said where typing goes too loudly, every time the page opened, so the
  * rule also wins over Astryx's accent border, inset ring and keyboard outline on focus, taking the ring's box-shadow
- * away; only Tab into the box turns its edge the accent (below). The plus, the mic, Send and the chips inside the box
+ * away; only Tab into the box turns its edge the mode's colour (below). The plus, the mic, Send and the chips inside the box
  * still ring themselves. In the ring's place is the glass's rim of light inside the top edge, and over the fill its
  * sheen fades down, as on the sidebar and the owner's bubbles (--quail-glass-* in astryx.css). The sheen fades out
  * within the box's own padding (Astryx's 12px), above the field: the glass is already the least that keeps the muted
@@ -6001,14 +6011,14 @@ button.row-title:disabled {
 }
 
 /*
- * Tabbed into, the message box's hairline turns the accent: Tab and Shift+Tab landed in it with only the caret to say
+ * Tabbed into, the message box's hairline turns the mode's colour: Tab and Shift+Tab landed in it with only the caret to say
  * so. Only from the keyboard (markKeyboardFocus marks the field): a page opens with the box focused, and a press or a
  * tap focuses it, and the edge at rest says enough then; a textarea matches :focus-visible on any focus, so that
- * cannot tell them apart. It is the edge the box already has, so nothing moves or grows, and the accent stands 3:1
- * off the glass and off the page in both themes. The buttons in the box ring themselves.
+ * cannot tell them apart. It is the edge the box already has, so nothing moves or grows, and each mode's
+ * colour stands 3:1 off the glass and off the page in both themes. The buttons in the box ring themselves.
  */
 .astryx-chat-composer > :has(.composer-text[data-keyboard-focus]) {
-  border-color: var(--color-accent);
+  border-color: var(--quail-mode, var(--color-accent));
 }
 
 /*
@@ -6088,13 +6098,23 @@ button.row-title:disabled {
 }
 
 /*
+ * Send is filled in the mode's colour. Only Send: Stop is the same element drawn as Astryx's secondary button, and
+ * stays neutral. The press takes --quail-solid-pressed, as a destructive button's does: the theme's own is a solid
+ * that would hide the fill and leave a white arrow on pale grey.
+ */
+.astryx-chat-send-button[data-variant="primary"] {
+  --color-overlay-pressed: var(--quail-solid-pressed);
+  background-color: var(--quail-mode, var(--color-accent));
+}
+
+/*
  * Send with nothing to send: Astryx fades the whole button to half, its focus ring with it, so Tab landed on a ring
  * barely there. The fade is the fill's and the arrow's instead, at the same half, and the ring a keyboard brings is
  * drawn at full strength.
  */
 .astryx-chat-send-button[aria-disabled="true"] {
   opacity: 1;
-  background-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+  background-color: color-mix(in srgb, var(--quail-mode, var(--color-accent)) 50%, transparent);
 }
 
 .astryx-chat-send-button[aria-disabled="true"] > * {
@@ -6241,7 +6261,8 @@ button.row-title:disabled {
 /*
  * On home the box is the page's one thing to do, so it stands further off the page, as a start screen's box does:
  * less round, more room inside and its words a size up. Its choices (Mode, Project, Model)
- * are bare words with a chevron rather than filled chips, and take a fill only under the pointer.
+ * are bare words with a chevron rather than filled chips, muted but for Mode's (below), and take a fill only under
+ * the pointer.
  */
 .home .astryx-chat-composer > :has(.composer-text) {
   border-radius: var(--quail-composer-radius);
@@ -6255,6 +6276,25 @@ button.row-title:disabled {
 .home .composer-pick:not(:hover) {
   background-color: transparent;
   color: var(--color-text-secondary);
+}
+
+/*
+ * The Mode picker's word is in the mode's colour, as the mode's icon is in a conversation: it is the choice that turns
+ * Send and the box's edge. Its fill under the pointer is the mode's tint, since the other choices' (sel) would take
+ * the orange and the green under 4.5:1.
+ */
+.home .composer-pick.mode-pick {
+  color: var(--quail-mode, var(--color-accent));
+}
+
+@media (hover: hover) {
+  .home .composer-pick.mode-pick:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--quail-mode, var(--color-accent)) var(--quail-mode-tint),
+      var(--quail-composer-fill)
+    );
+  }
 }
 
 /*
@@ -6352,8 +6392,8 @@ button.row-title:disabled {
 
 /*
  * Mode, model and thinking are small icons, each the size of a small icon button, so the three sit in a row of one
- * height; their names and tooltips carry the values. The mode carries the accent, one of the few places quail's plum
- * shows: its picture in the accent on the accent's muted fill. The model and thinking are ghost buttons, their
+ * height; their names and tooltips carry the values. The mode is drawn in its own colour on a tint of it over the
+ * composer's surface, as its tag is in the Conversations list. The model and thinking are ghost buttons, their
  * pictures muted as the composer's other buttons are. The mode is a picture a keyboard reaches for its tooltip; the
  * ring stands off them.
  */
@@ -6370,8 +6410,12 @@ button.row-title:disabled {
 }
 
 .mode-icon {
-  background-color: var(--color-accent-muted);
-  color: var(--color-icon-accent);
+  background-color: color-mix(
+    in srgb,
+    var(--quail-mode, var(--color-accent)) var(--quail-mode-tint),
+    var(--quail-composer-fill)
+  );
+  color: var(--quail-mode, var(--color-accent));
 }
 
 .mode-icon:focus-visible {

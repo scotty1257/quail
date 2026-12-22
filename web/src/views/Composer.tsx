@@ -633,7 +633,7 @@ export function Composer({
   useLayoutEffect(() => {
     if (mirror.current && area.current) mirror.current.scrollTop = area.current.scrollTop;
   }, [text, code]);
-  // The box's edge turns the accent only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
+  // The box's edge turns the mode's colour only when Tab put the focus in it (markKeyboardFocus), not on open or a press.
   useEffect(() => (area.current ? markKeyboardFocus(area.current) : undefined), []);
 
   // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view, with its group's

@@ -519,7 +519,7 @@ describe('the conversation page', () => {
       frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
       0,
     );
-  const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation">/.exec(out)?.[1] ?? '';
+  const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation"[^>]*>/.exec(out)?.[1] ?? '';
 
   /** The composer's footer row: from the status line to the end of Send (or Stop, while the turn runs). */
   const footer = (out: string) => out.slice(out.indexOf('<div class="status">'));
