@@ -54,6 +54,7 @@ const FIXTURES: Record<Block['kind'], Block> = {
     risk: 'exec',
     choices: ['yes', 'always', 'no'],
   },
+  output: { id: 'j', kind: 'output', turnId: t, markdown: 'The **help** text' },
 };
 
 const render = (blocks: Block[]) =>
@@ -77,6 +78,7 @@ describe('the transcript', () => {
       compaction: '87% full',
       escalation: 'two failed edits',
       approval: 'npm test',
+      output: 'The <strong>help</strong> text',
     };
     expect(out).toContain(words[kind]);
   });
@@ -91,7 +93,7 @@ describe('the transcript', () => {
   it('offers the answers an approval allows, and shows the one given', () => {
     expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*?>Allow once<\/span>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
-    expect(answered).not.toContain('<button');
+    expect(answered).not.toContain('Allow once');
     expect(answered).toContain('Allowed');
   });
 
@@ -451,9 +453,11 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(out).toContain('activity activity-running');
     // The words are said once: the dots are hidden from a screen reader, and nothing shimmers a copy of the words.
     expect(out).toContain(
-      `<span class="activity-title">${DOTS}<span class="activity-text">Searching the web: quail census 2026</span></span>`,
+      `<span class="activity-title">${DOTS}<span class="activity-text" title="Searching the web for quail census 2026…">Searching the web for quail census 2026…</span></span>`,
     );
-    expect(count(out, 'Searching the web: quail census 2026')).toBe(1);
+    // Said again only at the end of the opened steps, for the eye alone: opened, the line itself scrolls away.
+    expect(count(out, '>Searching the web for quail census 2026…<')).toBe(2);
+    expect(count(out, '<li class="activity-live" aria-hidden="true">')).toBe(1);
     expect(out).not.toMatch(/twinkle|shimmer/);
     expect(out).toContain('aria-expanded="false"');
     // The same blocks with no turn running are a summary, with the cut-off step said.
@@ -490,7 +494,9 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     expect(asking.slice(0, asking.indexOf('<ol class="activity-steps">'))).not.toContain('thinking-dots');
     const allowed = draw([FIXTURES.user, fetching, { ...card, answer: 'yes' } as Block], { live: true });
     expect(allowed).toContain('activity activity-running');
-    expect(allowed).toContain(`${DOTS}<span class="activity-text">Reading https://example.org/private</span>`);
+    expect(allowed).toContain(
+      `${DOTS}<span class="activity-text" title="Reading https://example.org/private…">Reading`,
+    );
   });
 
   it('opens a turn that only thought straight to the thought, with no second row to open', () => {

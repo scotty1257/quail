@@ -3,6 +3,7 @@ import { FRAME_MS, verbAt } from '../../../src/art/motion';
 import { Egg } from '../pixel/Egg';
 import { useFrame } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
+import { LiveDots } from './LiveDots';
 
 /**
  * The line shown while quail works: the egg speckling in, then a bird word ("Pecking…") with a light sweeping across
@@ -15,6 +16,18 @@ export function BusyLine({ seed }: { seed: number }): ReactNode {
   return (
     <p className="busy-line" role="status">
       <Egg className="egg-busy" mode="busy" /> <Shimmer text={`${verbAt(seed, Date.now() - shownAt)}…`} frame={frame} />
+    </p>
+  );
+}
+
+/** The busy line while the model writes a tool call: live thinking's dots, then what it writes ("Writing a.ts…"). */
+export function DraftLine({ text }: { text: string }): ReactNode {
+  return (
+    <p className="draft-line" role="status">
+      <LiveDots />
+      <span className="activity-text" title={text}>
+        {text}
+      </span>
     </p>
   );
 }

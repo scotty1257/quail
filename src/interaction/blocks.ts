@@ -117,9 +117,13 @@ export type Block =
        * 'expired'.
        */
       answer?: string;
+      /** With answer 'feedback': the words the owner left, a note for a declined call or their own answer to a question. */
+      note?: string;
       /** With answer 'pick': the number of the option chosen, 1 first, as `question.options` lists them. */
       picked?: number;
-    };
+    }
+  /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
+  | { id: string; kind: 'output'; turnId: string; markdown: string };
 
 /**
  * The turn id of the `n`th turn of a replayed conversation (replayFrames). A live turn's id never takes this form,
@@ -151,6 +155,8 @@ export type ControllerLine =
   /** The answer as the engine settled it: a plain word, or an object for a note, an edited command or a pick. */
   | { kind: 'approval.answered'; decisionId: string; answer: ApprovalAnswer }
   | { kind: 'approval.expired'; decisionId: string }
+  /** A slash command printed this Markdown. */
+  | { kind: 'command.output'; markdown: string }
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 

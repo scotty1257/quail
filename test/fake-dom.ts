@@ -320,6 +320,9 @@ export class FakeNode {
     return null;
   }
   querySelectorAll(selectors: string): FakeNode[] {
+    // Astryx's Collapsible looks for its chevron among its trigger's own children.
+    const child = /^:scope > ([^\s,]+)$/.exec(selectors)?.[1];
+    if (child) return this.childNodes.filter((n) => n.nodeType === ELEMENT_NODE && n.matches(child));
     return this.findAll((n) => n.matches(selectors));
   }
   querySelector(selectors: string): FakeNode | null {

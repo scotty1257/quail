@@ -44,15 +44,16 @@ export interface LineCounts {
 const SGR = /\x1b\[[0-9;]*m/g;
 
 /**
- * The counts in an edit's summary: edit_file's and write_file's `+12 -3`, or write_file's `created, 40 lines` for a
- * new file, before any ` · 1 error` a failed check after the edit added (src/agent/feedback.ts). Undefined for any
+ * The counts in an edit's summary: edit_file's and write_file's `+12 -3` (a side with no lines is left out: `+12`), or
+ * write_file's `created, 40 lines` for a new file, before any ` · 1 error` a failed check after the edit added (src/agent/feedback.ts). Undefined for any
  * other summary, and for `earlier`, which is all a call reopened from a save reports: the saved conversation does not
  * keep what a tool said (src/interaction/replay.ts).
  */
 export function editCounts(summary: string | undefined): LineCounts | undefined {
   const plain = editSaid(summary);
-  const changed = /^\+(\d+) -(\d+)$/.exec(plain);
-  if (changed) return { added: Number(changed[1]), removed: Number(changed[2]) };
+  if (plain === 'no lines changed') return { added: 0, removed: 0 };
+  const changed = /^(?:\+(\d+))?(?:(?:^| )-(\d+))?$/.exec(plain);
+  if (plain && changed) return { added: Number(changed[1] ?? 0), removed: Number(changed[2] ?? 0) };
   const created = CREATED.exec(plain);
   return created ? { added: Number(created[1]), removed: 0 } : undefined;
 }
@@ -67,14 +68,12 @@ const CREATED = /^created, (\d+) lines?$/;
  * A file a turn changed. `name` is what its chip shows: the file's name, or as much of its path as tells it from
  * another changed file of the same name. `counts` are the lines its edits reported, summed call by call, and undefined
  * when any of them reported none. Summed, not net: a line one edit added and the next removed counts in both, where
- * the Changes pane, comparing the files, counts neither. `created` is set when the turn's first change to it was the
- * write that created it. `label` names the chip for a screen reader (changeLabel).
+ * the Changes pane, comparing the files, counts neither. `label` names the chip for a screen reader (changeLabel).
  */
 export interface FileChange {
   path: string;
   name: string;
   counts?: LineCounts;
-  created?: true;
   label: string;
 }
 
@@ -89,11 +88,9 @@ const EDITS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 export function turnChanges(calls: readonly ToolBlock[]): FileChange[] {
   // Each file's counts so far; undefined once one of its calls reported none.
   const files = new Map<string, LineCounts | undefined>();
-  const created = new Set<string>();
   for (const call of calls) {
     if (!changedAFile(call)) continue;
     const path = editedPath(call.label);
-    if (!files.has(path) && CREATED.test(editSaid(call.summary))) created.add(path);
     const before = files.has(path) ? files.get(path) : { added: 0, removed: 0 };
     const counts = editCounts(call.summary);
     files.set(path, before && counts ? sum(before, counts) : undefined);
@@ -102,8 +99,7 @@ export function turnChanges(calls: readonly ToolBlock[]): FileChange[] {
   return paths.map((path) => {
     const counts = files.get(path);
     const name = shortName(path, paths);
-    const made = created.has(path) ? { created: true as const } : {};
-    return { path, name, ...(counts ? { counts } : {}), ...made, label: changeLabel(name, counts) };
+    return { path, name, ...(counts ? { counts } : {}), label: changeLabel(name, counts) };
   });
 }
 

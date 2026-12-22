@@ -1,0 +1,58 @@
+import { Collapsible } from '@astryxdesign/core/Collapsible';
+import type { ReactNode } from 'react';
+import type { Block } from '../../../src/interaction/blocks';
+import {
+  answeredAsk,
+  answeredMark,
+  answeredText,
+  approvalPreview,
+  approvalQuestion,
+  reasonSentence,
+} from '../approval';
+import { Preview } from './ApprovalCard';
+import { folderName } from './page';
+
+/**
+ * An approval or a question once it is answered: one line of what was asked and the answer ("✓ Edit src/store.js ·
+ * Allowed"). The steps beside it already show the diff or the command, so the card opens to them rather than
+ * repeating them. The owner's own words (a note on a decline, an answer to a question) stay in view under the line.
+ */
+export function AnsweredCard({
+  block,
+  folder,
+}: {
+  block: Extract<Block, { kind: 'approval' }>;
+  /** The conversation's working folder, which the opened card names when a command ran there. */
+  folder?: string;
+}): ReactNode {
+  const mark = answeredMark(block);
+  const asked = answeredAsk(block);
+  const preview = block.question ? undefined : approvalPreview(block);
+  return (
+    <div className="answered" data-answered={block.answer}>
+      <Collapsible
+        chevronPosition="end"
+        defaultIsOpen={false}
+        trigger={
+          <span className="answered-line">
+            <span className="sr-only">{block.question ? 'Question: ' : 'Approval: '}</span>
+            {mark && <span aria-hidden="true">{mark}</span>}
+            {asked && (
+              <span className="answered-ask" title={asked}>
+                {asked}
+              </span>
+            )}
+            <span className="answered-answer">{asked ? ` · ${answeredText(block)}` : answeredText(block)}</span>
+          </span>
+        }
+      >
+        <div className="answered-card">
+          <p>{block.question ? block.question.text : approvalQuestion(block, folder && folderName(folder))}</p>
+          {preview && <Preview {...preview} />}
+          {block.reason && <p>{reasonSentence(block.reason, false)}</p>}
+        </div>
+      </Collapsible>
+      {block.note && <p className="answered-note">{block.note}</p>}
+    </div>
+  );
+}

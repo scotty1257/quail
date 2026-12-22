@@ -135,6 +135,15 @@ describe('the conversation page', () => {
     engineVersion: '0.4.0',
   } as unknown as Connection;
   /** The page for a hand-built state, caught up unless it says not, its phase worked out as the store would. */
+  /** A conversation in which a slash command printed `markdown`. */
+  const printed = (markdown: string) =>
+    applyFrame(
+      emptyConversation(),
+      { sessionId: 's', seq: 1, controller: { kind: 'command.output', markdown } } as unknown as Parameters<
+        typeof applyFrame
+      >[1],
+      0,
+    );
   const page = (built: ReturnType<typeof emptyConversation>, caughtUp = true) => {
     const state = withPhase({ ...built, caughtUp }, 's');
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
@@ -165,7 +174,7 @@ describe('the conversation page', () => {
   });
 
   it('drops the welcome once a command has printed something', () => {
-    const out = page({ ...emptyConversation(), outputs: ['The help text'] });
+    const out = page(printed('The help text'));
     expect(out).toContain('The help text');
     expect(out).not.toContain('empty-conversation');
   });
@@ -183,7 +192,7 @@ describe('the conversation page', () => {
     });
 
     it('stays there once the transcript has something in it, outside the part that scrolls', () => {
-      const out = page({ ...emptyConversation(), outputs: ['The help text'] });
+      const out = page(printed('The help text'));
       expect(out).toMatch(corner);
       expect(count(out, 'pixel-egg')).toBe(0);
       // The transcript and the command's output are inside the conversation, which starts after the row closes.

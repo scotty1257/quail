@@ -1,3 +1,4 @@
+import { Card } from '@astryxdesign/core/Card';
 import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import {
@@ -13,7 +14,7 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
-import type { TurnImage, TurnMap, TurnWeather } from '../activity';
+import type { Draft, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
@@ -38,6 +39,7 @@ import {
   transcriptParts,
   transcriptRows,
   type UserRow,
+  withoutDocked,
 } from '../rows';
 import type { StepKind } from '../steps';
 import { messageTime } from '../time';
@@ -51,7 +53,9 @@ import {
   type StatsView,
   type Timeline,
 } from '../turnfoot';
+import { AnsweredCard } from './AnsweredCard';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
+import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { SentImages } from './SentImages';
@@ -111,6 +115,7 @@ export function Transcript({
   lastOutput,
   mode = 'work',
   live = false,
+  draft,
   marked: startsMarked,
   sentImages,
   readImage,
@@ -145,6 +150,8 @@ export function Transcript({
   mode?: string;
   /** A turn is running: the newest turn's activity line names the step at work. */
   live?: boolean;
+  /** The tool call the model is writing now: the running line names it. */
+  draft?: Draft;
   /** The message that starts out marked; a click sets it from then on (the tests pass one). */
   marked?: string;
   /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
@@ -167,16 +174,18 @@ export function Transcript({
   useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
   const fromDock = useOnceDocked(session, docked);
-  const rows = transcriptRows({
+  const all = transcriptRows({
     blocks,
     mode,
     live,
+    draft,
     stats: stats?.turns,
     turnModels,
     models: rememberedModels()?.models,
     lastOutput,
     sentImages,
-  }).filter((row) => !(row.kind === 'approval' && docked?.has(row.id)));
+  });
+  const rows = withoutDocked(all, docked);
   const parts = transcriptParts(rows, { tail: Boolean(tail) });
   const drawing: Drawing = {
     onAnswer,
@@ -386,7 +395,14 @@ function RowBody({
     case 'compaction':
     case 'escalation':
       return <SystemLine row={row} />;
+    case 'output':
+      return (
+        <Card className="command-output">
+          <Markdown text={row.markdown} />
+        </Card>
+      );
     case 'approval':
+      if (row.block.answer !== undefined) return <AnsweredCard block={row.block} folder={drawing.folder} />;
       return (
         <ApprovalCard block={row.block} onAnswer={drawing.onAnswer} autoFocus={row.focused} folder={drawing.folder} />
       );
@@ -451,7 +467,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
 /**
  * The files a turn changed, a chip each: its name, then the lines added and removed in the success and error colours.
  * The counts are each call's summed (see FileChange), so a line added and then removed counts in both where the pane
- * counts neither. A file the turn created, with nothing removed since, shows its added lines alone, not "−0". Each is
+ * counts neither. A side with no lines is left out: "+4", not "+4 −0". Each is
  * a button that opens the conversation's Changes pane at the file (asked for by its path from the conversation's
  * `folder`, inFolder), named for a screen reader in words (see changeLabel) and with the whole path as its tooltip. A
  * file with no counts (a turn reopened from its save) has its name alone.
@@ -472,10 +488,8 @@ function ChangeChips(props: { changes: TurnChanges; session: string; folder?: st
             <span className="tool-change-name">{file.name}</span>
             {file.counts && (
               <>
-                <span className="tool-change-added">+{file.counts.added}</span>
-                {!(file.created && file.counts.removed === 0) && (
-                  <span className="tool-change-removed">−{file.counts.removed}</span>
-                )}
+                {file.counts.added > 0 && <span className="tool-change-added">+{file.counts.added}</span>}
+                {file.counts.removed > 0 && <span className="tool-change-removed">−{file.counts.removed}</span>}
               </>
             )}
           </button>
@@ -628,20 +642,6 @@ function TurnStatsLine({ view }: { view: StatsView }): ReactNode {
   );
 }
 
-/**
- * The mark of live thinking: three small dots that pulse in turn, before the step at work. The stylesheet moves them
- * (and holds them still under Reduce Motion); a screen reader skips them and hears the words beside them once.
- */
-function LiveDots(): ReactNode {
-  return (
-    <span className="thinking-dots" aria-hidden="true">
-      <span />
-      <span />
-      <span />
-    </span>
-  );
-}
-
 /** A closed line's words: what the steps did, then what failed (as an error), then what the owner declined or stopped. */
 function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
   const { text, failed, unrun } = title;
@@ -656,11 +656,20 @@ function ActivityTitle({ title }: { title: ActivityRow['title'] }): ReactNode {
   );
 }
 
+/** Whether some steps end on a live thought, whose own row has the moving dots. */
+const endsThinking = (steps: readonly TranscriptRow[]): boolean => {
+  const last = steps.at(-1);
+  return last?.kind === 'thinking' && last.streaming;
+};
+
 /**
  * One turn's steps as a single line (chat, ask and code), a disclosure like a tool row, closed until the owner opens it.
  * While it runs, the pulsing dots of live thinking come before the step at work, as a live thought's do; opened, it
  * shows the steps as the transcript draws them unfolded (a lone thought as its text). Its chevron follows its words,
  * so the words start on the chat edge with the answer's.
+ *
+ * Opened while it runs, a long turn's steps push the line itself off the screen, so what it says stands at their end
+ * too. A screen reader hears it once, from the line.
  */
 function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }): ReactNode {
   return (
@@ -674,7 +683,9 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
             {row.phase === 'running' ? (
               <>
                 <LiveDots />
-                <span className="activity-text">{row.title.text}</span>
+                <span className="activity-text" title={row.title.text}>
+                  {row.title.text}
+                </span>
               </>
             ) : (
               <ActivityTitle title={row.title} />
@@ -687,6 +698,12 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
         ) : (
           <ol className="activity-steps">
             <Rows rows={row.steps} drawing={drawing} />
+            {row.phase === 'running' && !endsThinking(row.steps) && (
+              <li className="activity-live" aria-hidden="true">
+                <LiveDots />
+                <span className="activity-text">{row.title.text}</span>
+              </li>
+            )}
           </ol>
         )}
       </Collapsible>
@@ -1024,6 +1041,8 @@ function KindIcon({ kind }: { kind: StepKind }): ReactNode {
 }
 
 /** What a step's state is called for a screen reader, after its ring. */
+const STATE_WORD: Partial<Record<ToolCallRow['state'], string>> = { done: 'Done', stopped: 'Stopped' };
+
 /**
  * A step's mark on the turn's timeline: a ring in its kind's colour holding its kind's icon, hollow once the step is
  * done and filled while it runs or waits (the stylesheet draws both by the row), or a trouble mark in the status
@@ -1033,7 +1052,7 @@ function KindIcon({ kind }: { kind: StepKind }): ReactNode {
 function StepMark({ call }: { call: ToolCallRow }): ReactNode {
   const { state } = call;
   const trouble = state === 'warning' || state === 'error' ? TROUBLE_MARK[state] : undefined;
-  const word = trouble?.word ?? (call.waiting ? 'Waiting for your answer' : state === 'done' ? 'Done' : undefined);
+  const word = trouble?.word ?? (call.waiting ? 'Waiting for your answer' : STATE_WORD[state]);
   return (
     <span className="mark-slot">
       <span className="tool-ring" aria-hidden="true">

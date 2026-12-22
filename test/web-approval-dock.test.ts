@@ -152,6 +152,11 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
   /** The cards in a part of the page, in order, each by the command it shows. */
   const cards = (part: FakeNode | null) =>
     part?.querySelectorAll('.approval').map((c) => c.querySelector('.approval-preview')?.textContent) ?? [];
+  /** The answered cards in the transcript, folded to a line, by the command each one asked about. */
+  const folded = () =>
+    transcript()
+      ?.querySelectorAll('.answered')
+      .map((c) => c.querySelector('.approval-preview')?.textContent) ?? [];
   return {
     answers,
     dockKeys,
@@ -159,8 +164,8 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
     fire,
     dock,
     docked: () => cards(dock()),
-    inline: () => cards(transcript()),
-    answered: () => transcript()?.querySelector('.approval-answer')?.textContent,
+    inline: () => [...cards(transcript()), ...folded()],
+    answered: () => transcript()?.querySelector('.answered-answer')?.textContent,
     /** The classes of each docked card, and of what moves into place in the transcript. */
     dockClasses: () =>
       dock()
@@ -205,7 +210,7 @@ describe('the approval dock', () => {
     await p.foldEnds();
     expect(p.docked()).toEqual([]);
     expect(p.inline()).toEqual(['step 1', 'step 2']);
-    expect(p.answered()).toBe('✓ Allowed');
+    expect(p.answered()).toBe(' · Allowed');
   });
 
   it('keeps the card docked, folded, while the engine has yet to answer', async () => {
@@ -233,7 +238,7 @@ describe('the approval dock', () => {
     expect(p.docked()).toEqual(['step 1']);
     await p.render([approval(1, { answer: 'yes' })]);
     expect(p.docked()).toEqual([]);
-    expect(p.answered()).toBe('✓ Allowed');
+    expect(p.answered()).toBe(' · Allowed');
   });
 
   it('keeps a card whose answer did not reach the engine docked, and live', async () => {

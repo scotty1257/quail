@@ -35,6 +35,13 @@ describe('the lines an edit reported', () => {
     expect(editCounts('created, 40 lines')).toEqual({ added: 40, removed: 0 });
   });
 
+  it('reads a summary with one side left out, as an edit that only added or only removed says it', () => {
+    expect(editCounts('+12')).toEqual({ added: 12, removed: 0 });
+    expect(editCounts('-3')).toEqual({ added: 0, removed: 3 });
+    expect(editCounts('\x1b[32m+2\x1b[39m · 3 errors')).toEqual({ added: 2, removed: 0 });
+    expect(editCounts('no lines changed')).toEqual({ added: 0, removed: 0 });
+  });
+
   it('reads them before what a failed check after the edit added (src/agent/feedback.ts)', () => {
     expect(editCounts('+12 -3 · 1 error')).toEqual({ added: 12, removed: 3 });
     expect(editCounts('\x1b[32m+2\x1b[39m \x1b[31m-1\x1b[39m · 3 errors')).toEqual({ added: 2, removed: 1 });
@@ -43,7 +50,7 @@ describe('the lines an edit reported', () => {
 
   it('knows none from a call reopened from a save, or a summary that says something else', () => {
     // A resumed conversation replays every call as "earlier": what the tool reported is not kept.
-    for (const summary of [undefined, 'earlier', 'already applied', 'done · 1 error', '+12', '12 -3']) {
+    for (const summary of [undefined, 'earlier', 'already applied', 'done · 1 error', '+', '12 -3']) {
       expect(editCounts(summary), String(summary)).toBeUndefined();
     }
   });
@@ -61,21 +68,6 @@ describe('the files a turn changed', () => {
       ['src/parser.ts', 'parser.ts', { added: 12, removed: 3 }],
       ['test/parser.test.ts', 'parser.test.ts', { added: 30, removed: 0 }],
     ]);
-    // The test file is new this turn; the parser was there before it.
-    expect(files.map((f) => f.created)).toEqual([undefined, true]);
-  });
-
-  it('marks a file created only when the write that created it was its first change of the turn', () => {
-    const [rewritten] = turnChanges([
-      call('edit_file', 'src/a.ts', '+1 -1'),
-      call('write_file', 'src/a.ts', 'created, 3 lines'),
-    ]);
-    expect(rewritten.created).toBeUndefined();
-    const [made] = turnChanges([
-      call('write_file', 'src/a.ts', 'created, 3 lines · check failed', { state: 'warning' }),
-      call('edit_file', 'src/a.ts', '+1 -1'),
-    ]);
-    expect(made).toMatchObject({ created: true, counts: { added: 4, removed: 1 } });
   });
 
   it('leaves out a call that changed nothing: one that failed, was declined or is still running', () => {

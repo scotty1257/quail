@@ -2,12 +2,13 @@ import type { Block } from '../../src/interaction/blocks';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 import type { WeatherDisplay } from '../../src/interaction/weather';
+import { countOf } from '../../src/util/count';
 
 /**
  * What a turn does on the way to its answer: a thought, a tool call, or an aside said before a tool call ("Let me
- * look.").
+ * look."). A card the owner allowed is one too (allowedCard): it stands before the step it allowed.
  */
-export type Step = Extract<Block, { kind: 'thinking' | 'tool' | 'assistant' }>;
+export type Step = Extract<Block, { kind: 'thinking' | 'tool' | 'assistant' | 'approval' }>;
 
 /**
  * One turn's steps, folded into a single line of the transcript. `id` comes from the first step, so the line is the
@@ -33,6 +34,48 @@ export interface Activity {
  */
 export function foldsActivity(mode: string): boolean {
   return mode === 'chat' || mode === 'ask' || mode === 'code';
+}
+
+type Approval = Extract<Block, { kind: 'approval' }>;
+
+/** The answers that let a call go ahead. */
+const ALLOWS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'edit']);
+
+/** An approval the owner allowed: a step like the call it allowed, which says what was done. */
+const allowedCard = (block: Block): block is Approval =>
+  block.kind === 'approval' && block.question === undefined && ALLOWS.has(block.answer ?? '');
+
+/**
+ * A card that is settled and says something no step does: a decline, whose note must stay in view, one that timed out,
+ * or an answered question. It keeps a row of its own, and parts the turn's line there, so what came before it reads
+ * before it and what came after reads after.
+ */
+const standingCard = (block: Block): block is Approval =>
+  block.kind === 'approval' && block.answer !== undefined && !allowedCard(block);
+
+/**
+ * One turn in the stretches its standing cards part it into, each ending with its card. The call the card was about
+ * ends right after it was answered ("declined"), so that call stays in the card's own stretch, before it: a line of
+ * its own after the card would only say the decline again.
+ */
+function stretches(turn: readonly Block[]): Block[][] {
+  const out: Block[][] = [[]];
+  for (let i = 0; i < turn.length; i++) {
+    const block = turn[i];
+    const stretch = out[out.length - 1];
+    if (!standingCard(block)) {
+      stretch.push(block);
+      continue;
+    }
+    const next = turn[i + 1];
+    if (next?.kind === 'tool' && next.name === block.tool && next.state !== 'running') {
+      stretch.push(next);
+      i++;
+    }
+    stretch.push(block);
+    out.push([]);
+  }
+  return out.filter((stretch) => stretch.length > 0);
 }
 
 /** The blocks of one turn, from the owner's message (or the turn's first block) up to the next one. */
@@ -126,9 +169,10 @@ export function asideIds(blocks: Block[], live = false): Set<string> {
 
 /**
  * The transcript with each turn's steps folded into one activity line, placed where the turn's first step was.
- * Thoughts and tool calls are always steps; a reply is one when it is an aside before a tool call (see asidesOf).
- * Everything else keeps its place: the owner's message, the answer (also one that called a tool), and the rows that
- * are never folded (an approval card, a notice, the plan, compaction, an escalation). A call that only echoes the
+ * Thoughts, tool calls and the cards the owner allowed are always steps; a reply is one when it is an aside before a
+ * tool call (see asidesOf). Everything else keeps its place: the owner's message, the answer (also one that called a
+ * tool), and the rows that are never folded (a card that waits, a notice, the plan, a command's output, compaction, an
+ * escalation). A declined card or an answered question parts the line in two (see stretches). A call that only echoes the
  * plan list is left out altogether (see echoesPlan), with the reply that made it when that reply did nothing else.
  * A turn with no steps is returned as it is. `live` says a turn is running, which can only be the newest.
  */
@@ -139,25 +183,36 @@ export function foldActivity(blocks: Block[], live = false): (Block | Activity)[
     const asides = asidesOf(turn, live && latest);
     const leftOut = (b: Block) => echoesPlan(b, turn) || onlyPlans(b, turn);
     const isStep = (b: Block): b is Step =>
-      !leftOut(b) && (b.kind === 'thinking' || b.kind === 'tool' || asides.includes(b as Reply));
-    const steps = turn.filter(isStep);
-    if (steps.length === 0) return turn.filter((b) => !leftOut(b));
-    const lastStep = turn.lastIndexOf(steps[steps.length - 1]);
-    const activity: Activity = {
-      kind: 'activity',
-      id: `activity:${steps[0].id}`,
-      turnId: steps[0].turnId,
-      steps,
-      latest,
-      answered: turn.slice(lastStep + 1).some(saysSomething),
-      waiting: turn.some((b) => b.kind === 'approval' && b.answer === undefined),
-    };
-    const rows: (Block | Activity)[] = [];
-    for (const block of turn) {
-      if (block === steps[0]) rows.push(activity);
-      else if (!isStep(block) && !leftOut(block)) rows.push(block);
-    }
-    return rows;
+      !leftOut(b) && (b.kind === 'thinking' || b.kind === 'tool' || allowedCard(b) || asides.includes(b as Reply));
+    const parts = stretches(turn);
+    return parts.flatMap((part, p) =>
+      foldStretch(
+        part.filter((b) => !leftOut(b)),
+        isStep,
+        latest && p === parts.length - 1,
+      ),
+    );
+  });
+}
+
+/** One stretch of a turn with its steps in one activity line, at the place of the first; as it is with no steps. */
+function foldStretch(blocks: Block[], isStep: (b: Block) => b is Step, latest: boolean): (Block | Activity)[] {
+  const steps = blocks.filter(isStep);
+  // A card alone is not worth a line: the call it allowed is on its way.
+  if (steps.every((b) => b.kind === 'approval')) return blocks;
+  const lastStep = blocks.lastIndexOf(steps[steps.length - 1]);
+  const activity: Activity = {
+    kind: 'activity',
+    id: `activity:${steps[0].id}`,
+    turnId: steps[0].turnId,
+    steps,
+    latest,
+    answered: blocks.slice(lastStep + 1).some(saysSomething),
+    waiting: blocks.some((b) => b.kind === 'approval' && b.answer === undefined),
+  };
+  return blocks.flatMap((block): (Block | Activity)[] => {
+    if (block === steps[0]) return [activity];
+    return isStep(block) ? [] : [block];
   });
 }
 
@@ -175,18 +230,39 @@ export function activityPhase(activity: Activity, live: boolean): 'running' | 'w
   return activity.answered ? 'done' : 'running';
 }
 
+/** The tool call the model is writing: the tool, and its label (the file) once that is known. */
+export interface Draft {
+  name: string;
+  label?: string;
+}
+
 /**
- * What the line names while it runs: the tool at work, or "Thinking…" while a thought streams and between steps,
- * when the model is deciding what to do next.
+ * What the line names while it runs, in the words the step's own row leads with (toolRowVerb): the tool at work
+ * ("Running npm test…"), the call the model is writing (`draft`), or "Thinking…" while a thought streams and between
+ * steps, when the model is deciding what to do next. All of it, however long: the stylesheet cuts it to one line.
  */
-export function currentStep(steps: Step[]): string {
+export function currentStep(steps: Step[], draft?: Draft): string {
   const running = steps.find((s): s is ToolStep => isTool(s) && s.state === 'running');
-  if (!running) return 'Thinking…';
-  const given = running.label.trim();
-  if (running.name === 'web_search') return given ? `Searching the web: ${given}` : 'Searching the web';
-  if (running.name === 'generate_image') return 'Making a picture';
-  if (running.name === 'fetch_url') return given ? `Reading ${given}` : 'Reading a page';
-  return given ? `Using ${running.name}: ${given}` : `Using ${running.name}`;
+  if (running) return stepWords(running.name, running.label);
+  return draft ? draftWords(draft) : 'Thinking…';
+}
+
+/** A running tool's verb and what it acts on, on one line. With nothing named, the verb drops the word that led to it. */
+function stepWords(name: string, label = ''): string {
+  const verb = toolRowVerb(name, 'running');
+  const given = label.trim().replace(/\s+/g, ' ');
+  return `${given ? `${verb} ${given}` : verb.replace(/ (?:for|of)$/, '')}…`;
+}
+
+/**
+ * How the page says the model is writing a tool call. A file being written is what takes the time, so it is named as
+ * its row will be; the arguments of any other call are short, and saying it runs already would not be true.
+ */
+export function draftWords(draft: Draft): string {
+  if (draft.name === 'write_file' || draft.name === 'edit_file') return stepWords(draft.name, draft.label || 'a file');
+  if (draft.name === 'run_command') return 'Writing a command…';
+  if (draft.name === 'plan' || draft.name === 'exit_plan') return 'Writing a plan…';
+  return 'Preparing the next step…';
 }
 
 /**
@@ -197,6 +273,13 @@ export type CallPhase = 'running' | 'done' | 'unrun';
 
 /** The summaries a call that never ran ends with: declined at its approval, or interrupted before it started. */
 const UNRUN: ReadonlySet<string> = new Set(['declined', 'interrupted']);
+
+/**
+ * Whether the owner stopped a call: before it ran ("interrupted"), or while it did (run_command's "interrupted · 12
+ * lines", src/tools/shell.ts). The engine ends both as failed calls, but nothing went wrong.
+ */
+export const wasStopped = (t: { state: ToolStep['state']; summary?: string }): boolean =>
+  t.state === 'error' && /^interrupted(?: · |$)/.test(t.summary ?? '');
 
 /** A tool call's phase (see CallPhase). */
 export function callPhase(t: ToolStep): CallPhase {
@@ -243,10 +326,9 @@ export const verbHidesName = (name: string): boolean => name in TOOL_VERBS;
 
 const times = (n: number): string => (n === 1 ? '' : ` ${n} times`);
 const often = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
-const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** The file an edit changed: its label is the path, with "(2 edits)" after it when one call made several. */
-export const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, '');
+export const editedPath = (label: string) => label.replace(/ \(\d+ edits?\)$/, '');
 
 /**
  * How each tool quail words is said in a summary, most telling first: what it did, given its calls. Reads, edits and
@@ -254,14 +336,14 @@ export const editedPath = (label: string) => label.replace(/ \(\d+ edits\)$/, ''
  */
 const DEEDS: readonly [name: string, said: (calls: ToolStep[]) => string][] = [
   ['web_search', (calls) => `searched the web${times(calls.length)}`],
-  ['generate_image', (calls) => `made ${counted(calls.length, 'picture', 'pictures')}`],
-  ['fetch_url', (calls) => `read ${counted(calls.length, 'page', 'pages')}`],
+  ['generate_image', (calls) => `made ${countOf(calls.length, 'picture', 'pictures')}`],
+  ['fetch_url', (calls) => `read ${countOf(calls.length, 'page', 'pages')}`],
   ['grep', (calls) => `searched ${often(calls.length)}`],
-  ['read_file', (calls) => `read ${counted(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
-  ['list_dir', (calls) => `listed ${counted(calls.length, 'folder', 'folders')}`],
-  ['edit_file', (calls) => `edited ${counted(new Set(calls.map((c) => editedPath(c.label))).size, 'file', 'files')}`],
-  ['write_file', (calls) => `wrote ${counted(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
-  ['run_command', (calls) => `ran ${counted(calls.length, 'command', 'commands')}`],
+  ['read_file', (calls) => `read ${countOf(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
+  ['list_dir', (calls) => `listed ${countOf(calls.length, 'folder', 'folders')}`],
+  ['edit_file', (calls) => `edited ${countOf(new Set(calls.map((c) => editedPath(c.label))).size, 'file', 'files')}`],
+  ['write_file', (calls) => `wrote ${countOf(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
+  ['run_command', (calls) => `ran ${countOf(calls.length, 'command', 'commands')}`],
 ];
 const WORDED = new Set(DEEDS.map(([name]) => name));
 
@@ -324,7 +406,7 @@ export function foldRun(run: readonly RunStep[], holdNewestAside = false): RunPi
   ];
 }
 
-const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${n} ${n === 1 ? 'step' : 'steps'} ${what}`);
+const stepsThat = (n: number, what: string): string => (n === 0 ? '' : `${countOf(n, 'step')} ${what}`);
 
 /**
  * How long quail thought, as a folded thought and an activity line say it: in whole seconds ("Thought for 4 s"),
@@ -354,8 +436,8 @@ function thinkingMs(steps: Step[]): number | undefined {
  *
  * What did not finish is said beside it, so the closed line shows it. `failed` is what went wrong on its own and is
  * drawn as an error. `unrun` is what the owner did: a declined approval ends its tool call with the summary
- * "declined", and a call stopped before it ran with "interrupted" (a step still marked running in a line that is no
- * longer running was cut off with its turn); those are no error, so they are drawn like the rest of the line.
+ * "declined", and a call stopped before or while it ran with "interrupted" (wasStopped; a step still marked running
+ * in a line that is no longer running was cut off with its turn); those are no error, so they are drawn like the rest of the line.
  */
 export function activitySummary(steps: Step[]): { text: string; failed?: string; unrun?: string } {
   const tools = steps.filter(isTool);
@@ -364,7 +446,7 @@ export function activitySummary(steps: Step[]): { text: string; failed?: string;
   const said = deedsSentence(tools.filter((t) => t.state === 'done' || t.state === 'warning'));
   const count = (test: (t: ToolStep) => boolean) => tools.filter(test).length;
   const failed = stepsThat(
-    count((t) => t.state === 'error' && t.summary !== 'declined' && t.summary !== 'interrupted'),
+    count((t) => t.state === 'error' && t.summary !== 'declined' && !wasStopped(t)),
     'failed',
   );
   const unrun = [
@@ -373,7 +455,7 @@ export function activitySummary(steps: Step[]): { text: string; failed?: string;
       'declined',
     ),
     stepsThat(
-      count((t) => t.state === 'running' || (t.state === 'error' && t.summary === 'interrupted')),
+      count((t) => t.state === 'running' || wasStopped(t)),
       'stopped',
     ),
   ]

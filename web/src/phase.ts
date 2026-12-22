@@ -1,5 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
-import { activityPhase, foldActivity, foldsActivity } from './activity';
+import { activityPhase, type Draft, draftWords, foldActivity, foldsActivity } from './activity';
 import type { EventFrame } from './connection';
 
 /**
@@ -16,8 +16,10 @@ export const HATCH_AFTER_MS = 20_000;
 const TURN_STRIDE = 7;
 
 /**
- * A turn this page watched start live, by the page's own clock, and when it watched it end. Only a turn that started
- * while the page was caught up is one: a replay's turns, and a turn a reconnect cut into, never are.
+ * A turn this page watched start live, and when it watched it end: by the engine's clock when its frames carry their
+ * times, as the turn's stats are (foldTurnStats), so the hatch and the stats never name two times for one turn. The
+ * page's own clock runs late by however far the page is behind the frames, so it is only used without them. Only a
+ * turn that started while the page was caught up is one: a replay's turns, and a turn a reconnect cut into, never are.
  */
 export interface WatchedTurn {
   turnId: string;
@@ -28,11 +30,13 @@ export interface WatchedTurn {
 /**
  * The busy line under the transcript (the egg and the turn's bird word). `seed` is where its words start along VERBS
  * (see verbAt in src/art/motion.ts). `held` says it shows only if the turn outlasts BUSY_HOLD_MS: the answer is
- * complete and the turn has not ended, which it usually does at once.
+ * complete and the turn has not ended, which it usually does at once. `text` is there while the model writes a tool
+ * call ("Writing test/due.test.js…"): the line says it, after live thinking's dots, in place of a bird word.
  */
 export interface BusyLine {
   seed: number;
   held: boolean;
+  text?: string;
 }
 
 /** A finished turn the egg hatches for, and how long it ran. */
@@ -70,6 +74,8 @@ export interface PhaseInput {
   /** The page has caught up with the conversation's replay, so what it sees now is live. */
   caughtUp: boolean;
   blocks: Block[];
+  /** The tool call the model is writing now (the store's `draft`). */
+  draft?: Draft;
   /** How the last turn ended, from its turn.ended; undefined once the next starts. */
   ended?: { turnId: string; outcome: string };
   turn?: WatchedTurn;
@@ -90,8 +96,8 @@ export function phaseOf(i: PhaseInput): Phase {
 }
 
 /**
- * The turn the page is watching after one frame, at `now` by the page's clock. A turn.started begins one and clears
- * the last; the turn.ended of that turn says when it ended. A command that holds an idle conversation (/compact) is
+ * The turn the page is watching after one frame, at the frame's own time, or `now` by the page's clock without one.
+ * A turn.started begins one and clears the last; the turn.ended of that turn says when it ended. A command that holds an idle conversation (/compact) is
  * not a turn, but it does put the last turn's hatch out of date, so it clears it. A rebuilt transcript has no turn the
  * page watched. The caller drops the result while the page is catching up (see phaseOf).
  */
@@ -100,11 +106,12 @@ export function watchTurn(
   o: { busy: boolean; frame: EventFrame; now: number },
 ): WatchedTurn | undefined {
   const c = o.frame.controller;
+  const at = o.frame.at ?? o.now;
   switch (c?.kind) {
     case 'turn.started':
-      return { turnId: c.turnId, startedAt: o.now };
+      return { turnId: c.turnId, startedAt: at };
     case 'turn.ended':
-      return turn && turn.turnId === c.turnId && turn.endedAt === undefined ? { ...turn, endedAt: o.now } : turn;
+      return turn && turn.turnId === c.turnId && turn.endedAt === undefined ? { ...turn, endedAt: at } : turn;
     case 'transcript.reset':
       return undefined;
     case 'status.changed':
@@ -128,10 +135,13 @@ function hatchOf(
   const ms = turn.endedAt - turn.startedAt;
   if (ms <= HATCH_AFTER_MS) return undefined;
   if (!blocks.some((b) => b.kind === 'tool' && b.turnId === turn.turnId)) return undefined;
-  const last = blocks.at(-1);
+  const last = lastSaid(blocks);
   if (last?.kind !== 'assistant' || last.text.trim() === '' || last.streaming) return undefined;
   return { turnId: turn.turnId, seconds: ms / 1000 };
 }
+
+/** The newest block of the turn itself: a slash command can print its output while the turn runs, or after it. */
+const lastSaid = (blocks: readonly Block[]): Block | undefined => blocks.findLast((b) => b.kind !== 'output');
 
 /**
  * The busy line while a turn runs and no approval waits, or undefined when it hides.
@@ -140,24 +150,33 @@ function hatchOf(
  * and again when the turn goes on after some words (the reply called tools, or a new model request went out).
  *
  * Hidden while the last block is an answer receiving text, because the words arriving already say quail is working
- * and the gradient beside them only distracts; and while a chat turn's activity line is running, which already
- * pulses and names the step: one line moves, not two.
+ * and the gradient beside them only distracts; and while a folded turn's activity line is running at the end of the
+ * turn, which already pulses and names the step: one line moves, not two. With other rows after that line (a notice,
+ * an answer that went on to call a tool) it can be off the screen, so the busy line shows too.
+ *
+ * While the model writes a tool call the words before it have stopped, though nothing has closed them yet: the line
+ * shows, naming the call.
  *
  * Held once the answer is complete and the turn has not ended: the line shows only if that lasts BUSY_HOLD_MS.
  */
 function busyLineOf(i: PhaseInput): BusyLine | undefined {
   if (foldsActivity(i.mode) && hasRunningActivity(i.blocks)) return undefined;
   const seed = busySeed(i.sessionId, i.blocks.filter((b) => b.kind === 'user').length);
+  if (i.draft) return { seed, held: false, text: draftWords(i.draft) };
   if (i.awaiting) return { seed, held: false };
-  const last = i.blocks.at(-1);
+  const last = lastSaid(i.blocks);
   if (last?.kind !== 'assistant' || last.text.trim() === '') return { seed, held: false };
   if (last.streaming) return undefined;
   return { seed, held: last.toolCalls.length === 0 };
 }
 
-/** Whether a running turn's folded transcript has a running activity line. That line is animated. */
+/**
+ * Whether a running turn's folded transcript ends on a running activity line, which is animated. The plan may follow
+ * it: a few short lines, which leave the activity line in view.
+ */
 function hasRunningActivity(blocks: Block[]): boolean {
-  return foldActivity(blocks, true).some((row) => row.kind === 'activity' && activityPhase(row, true) === 'running');
+  const last = foldActivity(blocks, true).findLast((row) => row.kind !== 'plan');
+  return last?.kind === 'activity' && activityPhase(last, true) === 'running';
 }
 
 /**

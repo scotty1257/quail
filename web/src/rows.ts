@@ -12,6 +12,7 @@ import {
   asideIds,
   callPhase,
   currentStep,
+  type Draft,
   deedsSentence,
   echoesPlan,
   foldActivity,
@@ -28,6 +29,7 @@ import {
   turnMaps,
   turnWeathers,
   verbHidesName,
+  wasStopped,
 } from './activity';
 import type { DiffScope } from './diffpane';
 import { isMode, showsProject } from './pickers';
@@ -131,12 +133,21 @@ export interface ApprovalRow {
   focused: boolean;
 }
 
+/** The Markdown a slash command printed, where it was printed. */
+export interface OutputRow {
+  kind: 'output';
+  id: string;
+  turnId: string;
+  markdown: string;
+}
+
 /** One tool call's line, worded and timed. */
 export interface ToolCallRow {
   id: string;
   name: string;
   label: string;
-  state: ToolBlock['state'];
+  /** The block's, or 'stopped' for one the owner stopped (wasStopped), which is no failure and is not drawn as one. */
+  state: ToolBlock['state'] | 'stopped';
   /** What it does, which gives its mark on the turn's timeline an icon and a colour (stepKind). */
   kind: StepKind;
   /**
@@ -264,6 +275,7 @@ export type TranscriptRow =
   | PlanRow
   | SystemRow
   | ApprovalRow
+  | OutputRow
   | ToolsRow
   | ActivityRow
   | MapRow
@@ -302,6 +314,8 @@ export interface RowsInput {
   mode: string;
   /** A turn is running (the phase is anything but idle): the newest turn's line may be, and its asides are steps. */
   live: boolean;
+  /** The tool call the model is writing now: the running line names it. */
+  draft?: Draft;
   /** How each turn performed: a finished turn's answer gets its stats. Left out, no turn has them. */
   stats?: TurnStatsState['turns'];
   /** The model each finished turn used, which leads its stats. */
@@ -357,6 +371,20 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
   };
   const rows = rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
   return isMode(input.mode) && showsProject(input.mode) ? withChanges(rows, blocks) : rows;
+}
+
+/**
+ * The rows without the approvals the composer's dock is drawing (useApprovalDock), at the transcript's own level and
+ * among a folded turn's steps: one answered there stays there until its buttons have folded away.
+ */
+export function withoutDocked(rows: TranscriptRow[], docked: ReadonlySet<string> | undefined): TranscriptRow[] {
+  if (!docked?.size) return rows;
+  const kept = (row: TranscriptRow) => !(row.kind === 'approval' && docked.has(row.id));
+  return rows
+    .filter(kept)
+    .map((row) =>
+      row.kind === 'activity' && !row.steps.every(kept) ? { ...row, steps: row.steps.filter(kept) } : row,
+    );
 }
 
 /**
@@ -532,11 +560,12 @@ function groupRows(rows: (Block | Activity)[], asides: ReadonlySet<string>): Gro
 }
 
 const turnOf = (g: Group) => (Array.isArray(g) ? (g.at(-1)?.turnId ?? '') : g.turnId);
-const isNotice = (g: Group) => !Array.isArray(g) && g.kind === 'notice';
+/** A notice or a command's output: it can come after the turn it stands in is over, and is no part of its answer. */
+const isNotice = (g: Group) => !Array.isArray(g) && (g.kind === 'notice' || g.kind === 'output');
 
 /**
  * The groups a turn's own stats line goes after, for a turn with no answer row to carry them: each turn's last group
- * that is not a notice. The engine can send a notice after the turn has ended (what it remembered, a conversation
+ * that is not a notice or a command's output. The engine can send a notice after the turn has ended (what it remembered, a conversation
  * reopened from its save), and the reducer gives it the finished turn's id; anchored on the last row, the line would
  * jump under it. A turn of notices alone takes its last one.
  */
@@ -686,12 +715,18 @@ function runTime(calls: ToolBlock[]): string {
 /** One tool call's line. Only the newest call can open to the full output the store keeps. */
 function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
   const output = block.id === ctx.lastToolId ? ctx.lastOutput : undefined;
-  const detail = block.state === 'running' ? (block.progress ?? 'running') : block.summary;
+  const stopped = wasStopped(block);
+  const detail =
+    block.state === 'running'
+      ? (block.progress ?? 'running')
+      : stopped
+        ? block.summary?.replace(/^interrupted/, 'stopped')
+        : block.summary;
   return {
     id: block.id,
     name: block.name,
     label: block.label,
-    state: block.state,
+    state: stopped ? 'stopped' : block.state,
     kind: stepKind(block.name),
     waiting: block.state === 'running' && ctx.asking.has(block.turnId),
     verb: toolRowVerb(block.name, callPhase(block)),
@@ -711,7 +746,7 @@ function activityRow(activity: Activity, ctx: Context): ActivityRow {
   const phase = activityPhase(activity, ctx.live);
   const title =
     phase === 'running'
-      ? { text: currentStep(activity.steps) }
+      ? { text: currentStep(activity.steps, ctx.input.draft) }
       : phase === 'waiting'
         ? { text: 'Waiting for your answer' }
         : activitySummary(activity.steps);
@@ -802,6 +837,8 @@ function blockRow(block: Exclude<Block, ToolBlock>, ctx: Context): TranscriptRow
       };
     case 'approval':
       return { kind: 'approval', id, turnId, block, focused: id === ctx.waiting };
+    case 'output':
+      return { kind: 'output', id, turnId, markdown: block.markdown };
   }
 }
 

@@ -16,7 +16,6 @@ import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
 import { type FollowHandle, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
-import { Markdown } from '../markdown';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import type { Route } from '../router';
@@ -44,7 +43,7 @@ import { useTalk } from '../voice/useTalk';
 import { ApprovalDock, useApprovalDock } from './ApprovalCard';
 import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
-import { BusyLine, Held } from './BusyLine';
+import { BusyLine, DraftLine, Held } from './BusyLine';
 import { Composer } from './Composer';
 import { SessionContextMenu, useContextMenu } from './ContextMenu';
 import { ContextMeter } from './ContextMeter';
@@ -95,7 +94,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     () => conversations.get(sessionId),
   );
   const [error, setError] = useState<string>();
-  const [showOutput, setShowOutput] = useState(false);
+  // The last tool's output, opened by /output at the end of the transcript: the turn it was opened after (null before
+  // the first). The next turn closes it, or that turn would run above it.
+  const [outputAt, setOutputAt] = useState<string | null>();
   const [pickingModel, setPickingModel] = useState(false);
   const closeModelPicker = useCallback(() => setPickingModel(false), []);
   const openModelPicker = useCallback(() => setPickingModel(true), []);
@@ -127,11 +128,11 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             askContext();
             // /context can be home's first line: no message follows it, so the welcome need not wait for one.
             setFirstOnItsWay(false);
-          } else if ('show' in action) setShowOutput(true);
+          } else if ('show' in action) setOutputAt(conversations.get(sessionId)?.transcript.turnId ?? null);
           else setError(action.error);
         });
       }),
-    [connection, sessionId, onGo, askContext],
+    [connection, sessionId, onGo, askContext, conversations],
   );
 
   const follow = useFollowEnd();
@@ -285,13 +286,16 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       <Held ms={BUSY_HOLD_MS}>
         <BusyLine seed={line.seed} />
       </Held>
+    ) : line.text !== undefined ? (
+      <DraftLine text={line.text} />
     ) : (
       <BusyLine seed={line.seed} />
     ));
   // Where the busy line was, the egg hatches, and its line fades out a few seconds later. In the transcript both are
   // the newest turn's last row; before the first block, they follow the welcome.
   const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
-  const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
+  const showOutput = outputAt !== undefined && outputAt === state.transcript.turnId;
+  const empty = blocks.length === 0 && !showOutput;
 
   const heading = conversationHeading(state.status);
   // Only a conversation in a project folder has changes to show (code and work mode).
@@ -335,7 +339,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             onClick={() => toggleTerminal(sessionId)}
           />
         )}
-        {blocks.length > 0 && (
+        {blocks.some((b) => b.kind !== 'output') && (
           <ShareMenu
             what="conversation"
             target={conversationTarget(request, sessionId)}
@@ -463,6 +467,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 lastOutput={state.lastOutput}
                 mode={state.status.mode}
                 live={state.status.busy}
+                draft={state.draft}
                 editing={revisions.editing}
                 actionsFor={actionsFor}
                 onError={setError}
@@ -475,11 +480,6 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 turnModels={state.turnModels}
                 tail={tail}
               />
-              {state.outputs.map((markdown, i) => (
-                <Card key={i} className="command-output">
-                  <Markdown text={markdown} />
-                </Card>
-              ))}
               {showOutput && (
                 <Card className="command-output" role="region" aria-label="Last tool output">
                   {state.lastOutput ? (
@@ -494,7 +494,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                       No tool has run in this conversation yet.
                     </Text>
                   )}
-                  <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
+                  <Button variant="ghost" size="sm" label="Close" onClick={() => setOutputAt(undefined)} />
                 </Card>
               )}
             </Followed>

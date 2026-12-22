@@ -3643,7 +3643,9 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-.activity > .astryx-collapsible-trigger > :last-child {
+/* The words' span, not the chevron after it: unable to shrink, a long command ran past the reply's right edge. */
+.activity > .astryx-collapsible-trigger > :not(.astryx-icon),
+.answered > .astryx-collapsible > .astryx-collapsible-trigger > :not(.astryx-icon) {
   min-width: 0;
 }
 
@@ -3734,6 +3736,22 @@ button.row-title:disabled {
 
 .activity-steps > li {
   min-width: 0;
+}
+
+/*
+ * The live line in its two other places: at the end of a running turn's opened steps, and as the turn's last row while
+ * the model writes a tool call. Set as the activity line is, one line cut with an ellipsis.
+ */
+.activity-live,
+.draft-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--quail-activity-size);
+  font-weight: var(--font-weight-medium);
 }
 
 /*
@@ -3885,6 +3903,16 @@ button.row-title:disabled {
 
 .tool > .astryx-collapsible > .astryx-collapsible-trigger {
   min-block-size: var(--size-element-sm);
+}
+
+/* An answered card's line (.answered-line, with the approvals) opens as an activity line does. */
+.answered > .astryx-collapsible > .astryx-collapsible-trigger {
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  min-block-size: var(--size-element-sm);
+  font-size: var(--quail-activity-size);
+  font-weight: var(--font-weight-medium);
 }
 
 .tool-cell {
@@ -4875,6 +4903,53 @@ button.row-title:disabled {
   color: var(--color-text-warning);
 }
 
+/*
+ * An answered card outside the dock: one quiet line, like an activity line, of what was asked and the answer. A long
+ * command is cut and the answer never is. Opened, it shows what was asked in full; the owner's own words stay under it.
+ */
+.answered-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  white-space: pre;
+}
+
+.answered-line > [aria-hidden="true"] {
+  flex: none;
+  margin-inline-end: var(--spacing-1);
+}
+
+.answered-ask {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.answered-answer {
+  flex: none;
+}
+
+.answered-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding-block: var(--spacing-1);
+  color: var(--color-text-secondary);
+}
+
+.answered-card > p,
+.answered-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.answered-note {
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+}
+
 /* Answered, the card no longer asks for attention: its question and reason go to the secondary colour. */
 .approval[data-answered] .approval-question,
 .approval[data-answered] .approval-reason {
@@ -5263,6 +5338,11 @@ button.row-title:disabled {
 .command-output {
   margin-block-start: var(--spacing-3);
   overflow-wrap: anywhere;
+}
+
+/* In the transcript it is a row, and the rows' own gap parts it from its neighbours. */
+.row-output > .command-output {
+  margin-block-start: 0;
 }
 
 .command-output .code-block {

@@ -284,7 +284,7 @@ export function ApprovalCard({
  * removed lines in the Changes pane's colours (each keeps its sign, so colour is not the only cue), anything else as
  * it is.
  */
-function Preview({ kind, text }: ApprovalPreview): ReactNode {
+export function Preview({ kind, text }: ApprovalPreview): ReactNode {
   if (kind === 'plan')
     return (
       <div className="approval-preview approval-plan">

@@ -104,6 +104,14 @@ function applyController(
       return answerApproval(state, line.decisionId, settledAs(line.answer));
     case 'approval.expired':
       return answerApproval(state, line.decisionId, { answer: 'expired' });
+    // In the order it came, like every other block: kept apart, it stayed under the messages sent after it.
+    case 'command.output':
+      return append(state, {
+        id: idFor(turnOf(state), seq),
+        kind: 'output',
+        turnId: turnOf(state),
+        markdown: line.markdown,
+      });
     case 'transcript.reset':
       return EMPTY_TRANSCRIPT;
     default:
@@ -148,24 +156,25 @@ function endTurn(blocks: Block[], line: { turnId: string; turn?: number }): Bloc
   });
 }
 
-/** How an approval block was settled: the name of its answer, and the option number when the answer was a pick. */
+/** How an approval block was settled: the name of its answer, a pick's option number, and the owner's own words. */
 interface Settled {
   answer: string;
   picked?: number;
+  note?: string;
 }
 
 /**
  * An answer from the wire as its block shows it. A plain answer is its own name; an object answer is named by its
  * key, because a client words the outcome from the name alone ("Declined with a note") and must never take the
- * object for one. A pick keeps its option number beside the name. Anything else is 'unknown': the engine said the
- * decision is settled, so the block stops offering buttons even when this build cannot say how it was answered.
+ * object for one. A pick keeps its option number beside the name, and a note its words. Anything else is 'unknown':
+ * the engine said the decision is settled, so the block stops offering buttons even when this build cannot say how it was answered.
  */
 function settledAs(answer: unknown): Settled {
   if (typeof answer === 'string') return { answer };
   if (typeof answer !== 'object' || answer === null) return { answer: 'unknown' };
   const { pick, feedback, edit } = answer as { pick?: unknown; feedback?: unknown; edit?: unknown };
   if (typeof pick === 'number' && Number.isInteger(pick) && pick >= 1) return { answer: 'pick', picked: pick };
-  if (typeof feedback === 'string') return { answer: 'feedback' };
+  if (typeof feedback === 'string') return { answer: 'feedback', ...(feedback.trim() ? { note: feedback } : {}) };
   if (typeof edit === 'object' && edit !== null) return { answer: 'edit' };
   return { answer: 'unknown' };
 }
@@ -207,6 +216,9 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
         risk: event.risk,
         state: 'running',
       });
+    // The model has stopped thinking and is writing a call: the store keeps which one, and the thought is over.
+    case 'tool_draft':
+      return withBlocks(state, closeStreamingThinking(state.blocks));
     case 'tool_progress':
       return setToolProgress(state, event.id, event.text);
     case 'tool_end':

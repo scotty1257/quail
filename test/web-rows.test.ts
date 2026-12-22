@@ -267,7 +267,7 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
     const live = activity(chat(running, { live: true }));
     expect(live.phase).toBe('running');
-    expect(live.title).toEqual({ text: 'Searching the web: quail census 2026' });
+    expect(live.title).toEqual({ text: 'Searching the web for quail census 2026…' });
     const stopped = activity(chat(running));
     expect(stopped.phase).toBe('done');
     expect(stopped.title).toEqual({ text: '', unrun: '1 step stopped' });
@@ -286,11 +286,11 @@ describe("a turn's steps folded into one line (chat and ask)", () => {
     const asking = chat([user, fetching, card], { live: true });
     expect(activity(asking).phase).toBe('waiting');
     expect(activity(asking).title).toEqual({ text: 'Waiting for your answer' });
-    // The card is never folded: it is a row of its own after the line.
+    // The card is not folded while it waits: it is a row of its own after the line.
     expect(kinds(asking)).toEqual(['user', 'activity', 'approval']);
     const allowed = activity(chat([user, fetching, { ...card, answer: 'yes' } as Block], { live: true }));
     expect(allowed.phase).toBe('running');
-    expect(allowed.title).toEqual({ text: 'Reading https://example.org/private' });
+    expect(allowed.title).toEqual({ text: 'Reading https://example.org/private…' });
   });
 
   it('keeps an answer that also called a tool outside the line, while the turn runs and after', () => {

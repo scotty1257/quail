@@ -5,6 +5,7 @@ import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
 import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
+import type { Draft } from './activity';
 import type { Connection, EventFrame, MethodParams } from './connection';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
@@ -66,8 +67,6 @@ export interface ConversationState {
   prompt?: PromptRequest;
   /** Messages waiting to run after the current turn. */
   queue: string[];
-  /** Markdown slash commands printed, newest last; display only. */
-  outputs: string[];
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
   /**
@@ -75,6 +74,11 @@ export interface ConversationState {
    * shows through it, whatever the transcript ends with.
    */
   awaiting: boolean;
+  /**
+   * The tool call the model is writing now, from tool_draft: its words have stopped and nothing else says what quail
+   * is doing. Gone once the reply or anything after it arrives.
+   */
+  draft?: Draft;
   /** How the last turn ended, from its turn.ended; cleared when the next turn starts. */
   ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error' };
   /**
@@ -111,7 +115,6 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     status: { mode: 'chat', model: '', auto: false, planMode: false, busy: false, ...status },
     pending: [],
     queue: [],
-    outputs: [],
     awaiting: false,
     phase: { kind: 'idle' },
     lastSeq: 0,
@@ -151,6 +154,7 @@ function phased(s: ConversationState, sessionId: string, turn: WatchedTurn | und
     awaiting: s.awaiting,
     caughtUp: s.caughtUp,
     blocks: s.transcript.blocks,
+    draft: s.draft,
     ended: s.ended,
     turn,
   });
@@ -168,6 +172,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     transcript: reduce(base, line),
     stats: foldTurnStats(s.stats, f),
     awaiting: awaitingAfter(s, f),
+    draft: draftAfter(s, f),
     lastSeq: f.seq,
   };
   if (f.event?.type === 'tool_end') {
@@ -190,7 +195,7 @@ export function isWorking(state: ConversationState | undefined): boolean {
 }
 
 /** The frames that mean a model request produced something, or will not: they end the wait for the first token. */
-const ANSWERS_A_REQUEST = new Set(['thinking', 'text', 'assistant', 'tool_start', 'notice']);
+const ANSWERS_A_REQUEST = new Set(['thinking', 'text', 'assistant', 'tool_start', 'tool_draft', 'notice']);
 const ENDS_A_TURN = new Set(['turn.ended', 'transcript.reset']);
 
 /**
@@ -203,6 +208,17 @@ function awaitingAfter(s: ConversationState, f: EventFrame): boolean {
   if (f.event && ANSWERS_A_REQUEST.has(f.event.type)) return false;
   if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return false;
   return s.awaiting;
+}
+
+/**
+ * The tool call the model is writing after this frame. A tool_draft names one; what a request sends or does next ends
+ * it, as do a new request and the end of the turn. Anything else (the queue, the status line) leaves it.
+ */
+function draftAfter(s: ConversationState, f: EventFrame): Draft | undefined {
+  if (f.event?.type === 'tool_draft') return { name: f.event.name, label: f.event.label };
+  if (f.event && (f.event.type === 'request' || ANSWERS_A_REQUEST.has(f.event.type))) return undefined;
+  if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return undefined;
+  return s.draft;
 }
 
 function applyController(s: ConversationState, c: Controller): ConversationState {
@@ -257,8 +273,6 @@ function applyController(s: ConversationState, c: Controller): ConversationState
         },
       };
     }
-    case 'command.output':
-      return { ...s, outputs: [...s.outputs, c.markdown] };
     case 'viewer.scene':
       return { ...s, viewer: { scene: c.scene, meshId: c.meshId } };
     case 'mockups.changed':

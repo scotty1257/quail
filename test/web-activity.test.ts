@@ -140,7 +140,7 @@ describe('folding a turn into one activity line', () => {
     expect(after.id).toBe(before.id);
   });
 
-  it('never folds an approval: the card stays a row of its own after the line', () => {
+  it('never folds an approval that waits: the card stays a row of its own after the line', () => {
     const blocks = [
       user(),
       search('a'),
@@ -163,8 +163,9 @@ describe('folding a turn into one activity line', () => {
       said('Here it is.'),
     ];
     const rows = foldActivity(blocks);
-    expect(kinds(rows)).toEqual(['user', 'activity', 'approval', 'assistant']);
-    expect(only(rows).steps).toEqual([blocks[1], blocks[2], blocks[4]]);
+    expect(kinds(rows)).toEqual(['user', 'activity', 'assistant']);
+    // The card the owner allowed is one of the steps, in its place among them.
+    expect(only(rows).steps).toEqual(blocks.slice(1, 5));
   });
 
   it('leaves notices, the plan, compaction and escalation as their own rows', () => {
@@ -388,16 +389,16 @@ describe("the line's summary, once the answer has arrived", () => {
 describe('the step the line names while the turn runs', () => {
   it('names the search or the page being read', () => {
     expect(currentStep([thought(), search('quail census 2026', { state: 'running' })])).toBe(
-      'Searching the web: quail census 2026',
+      'Searching the web for quail census 2026…',
     );
     expect(currentStep([search('a'), read('https://example.org/report', { state: 'running' })])).toBe(
-      'Reading https://example.org/report',
+      'Reading https://example.org/report…',
     );
   });
 
   it('names another tool with what it was given, or alone when it was given nothing', () => {
-    expect(currentStep([tool('calculate', '2 + 2', { state: 'running' })])).toBe('Using calculate: 2 + 2');
-    expect(currentStep([tool('now', '', { state: 'running' })])).toBe('Using now');
+    expect(currentStep([tool('calculate', '2 + 2', { state: 'running' })])).toBe('Calculating 2 + 2…');
+    expect(currentStep([tool('now', '', { state: 'running' })])).toBe('Checking the time…');
   });
 
   it('says quail is thinking while a thought streams and between steps, when the model is deciding what next', () => {
@@ -408,7 +409,7 @@ describe('the step the line names while the turn runs', () => {
 
   it('names the first of several tools running at once', () => {
     expect(currentStep([search('a', { state: 'running' }), search('b', { state: 'running' })])).toBe(
-      'Searching the web: a',
+      'Searching the web for a…',
     );
   });
 });

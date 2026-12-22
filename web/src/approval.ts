@@ -1,6 +1,7 @@
 import { approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
 import { pickedOption } from '../../src/interaction/question';
+import { toolRowVerb } from './activity';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
@@ -393,6 +394,17 @@ export function keptWith(kept: ReadonlySet<string>, decisionId: string, keep: bo
 }
 
 /**
+ * What was asked, as an answered card's one line says it: the call in the words of a row that has yet to run
+ * ("Edit src/store.js", "Run npm test") or the question itself. Undefined for a plan, whose answer names it ("Plan
+ * approved, edits ask first").
+ */
+export function answeredAsk(block: Pick<Approval, 'tool' | 'label' | 'question'>): string | undefined {
+  if (block.question) return block.question.text;
+  if (block.tool === 'exit_plan') return undefined;
+  return `${toolRowVerb(block.tool, 'unrun')} ${block.label}`.trim();
+}
+
+/**
  * What an answered approval's line is read from: how it was answered, for which tool (a plan's answers agree to
  * something else) and, for a question, which option won.
  */
@@ -423,7 +435,7 @@ const PLAN_TEXT: Record<string, string> = {
 
 /**
  * How each answer to a question reads, a pick apart (it names its option). The same answer means something else
- * here: 'feedback' is the owner's own answer, whose words the block does not carry, and 'no' a skip (or Stop while it
+ * here: 'feedback' is the owner's own answer, whose words the card shows under its line, and 'no' a skip (or Stop while it
  * waited), after which the model chooses for itself.
  */
 const QUESTION_TEXT: Record<string, string> = {

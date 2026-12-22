@@ -36,6 +36,8 @@ function pairFor(b: Block): [string, string | number] {
       return ['escalation', `${b.from}>${b.to}`];
     case 'approval':
       return ['approval', `${b.tool}:${b.answer ?? ''}`];
+    case 'output':
+      return ['output', b.markdown];
   }
 }
 
