@@ -26,6 +26,7 @@ slash command typed in the composer, every page and every approval, is in the br
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
 | `!cmd` in the message box | (none: an input rule, not an inventory id) | The terminal runs it in your shell; the Mac app has no `!` handling either. The cloud engine has no way to run a shell line you typed, and sending it to the model as a message would pass it off as one. The page keeps your text and says so. | Ask Quail to run the command: it asks before it does. Or run it in the terminal. |
+| Find in the page (⌘F) | (none: a menu item of the Quail app, not an inventory id) | A browser has its own Find, and a page that took ⌘F would hide it. The app's window has none, so there the page draws a bar. | Press ⌘F: the browser's Find searches the page. |
 
 ## The model list
 

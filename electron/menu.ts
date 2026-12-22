@@ -69,7 +69,7 @@ export function menuTemplate(
   return [
     ...(mac ? [appMenu] : []),
     file,
-    { role: 'editMenu', label: 'Edit' },
+    editMenu(mac, send),
     conversationMenu(s.focused, mac, send),
     viewMenu(s.focused, s.development === true, send),
     { role: 'windowMenu', label: 'Window' },
@@ -87,6 +87,50 @@ function exportItems(focused: WindowState | undefined, send: (c: MenuCommand) =>
     { label: 'Export as HTML…', enabled, click: () => send({ kind: 'export', format: 'html' }) },
   ];
 }
+
+/**
+ * Edit: what Electron's own editMenu role holds, written out because a role takes no items of ours, then Find…, Find
+ * Next and Find Previous, which the page's find bar answers (web/src/views/Find.tsx).
+ */
+function editMenu(mac: boolean, send: (c: MenuCommand) => void): MenuItemConstructorOptions {
+  const substitutions: MenuItemConstructorOptions[] = [
+    { role: 'showSubstitutions' },
+    separator,
+    { role: 'toggleSmartQuotes' },
+    { role: 'toggleSmartDashes' },
+    { role: 'toggleTextReplacement' },
+  ];
+  return {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      separator,
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      ...(mac ? [{ role: 'pasteAndMatchStyle' } as const] : []),
+      { role: 'delete' },
+      { role: 'selectAll' },
+      separator,
+      { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => send({ kind: 'find' }) },
+      { label: 'Find Next', accelerator: 'CmdOrCtrl+G', click: () => send({ kind: 'findNext' }) },
+      { label: 'Find Previous', accelerator: 'CmdOrCtrl+Shift+G', click: () => send({ kind: 'findPrevious' }) },
+      ...(mac
+        ? [
+            separator,
+            { label: 'Substitutions', submenu: substitutions },
+            { label: 'Speech', submenu: [{ role: 'startSpeaking' } as const, { role: 'stopSpeaking' } as const] },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** The commands a document window answers itself; any other goes to an app window (sendToFocusedWindow in main.ts). */
+const DOCUMENT_COMMANDS = new Set<DesktopCommand['kind']>(['save', 'find', 'findNext', 'findPrevious']);
+
+export const isForDocuments = (command: DesktopCommand): boolean => DOCUMENT_COMMANDS.has(command.kind);
 
 /**
  * Stop, Allow Once, Decline and Reveal, each enabled only when the focused window's page says it applies. While a

@@ -170,6 +170,12 @@ Markdown… and Export as HTML…, which save the conversation in front as `/exp
 Conversation menu has Stop (⌘.),
 Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled when the conversation in front can use it.
 
+**Find.** Edit ▸ Find… (⌘F) opens a small bar at the top right of the window that marks every match in the page and
+counts them. Find Next (⌘G) or Return goes on, Find Previous (⇧⌘G) or ⇧Return goes back, and Escape closes the bar and
+puts the keyboard back where it was. It searches what the page shows, in any case: a conversation, a Settings page, the
+Changes pane or a document, but not the sidebar, the terminal pane, text boxes or anything folded away. The bar is the
+page's own (`web/src/views/Find.tsx`), not Electron's `findInPage`, which would match the bar's text and the sidebar's.
+
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
 stops what the engine started: background commands, MCP servers and language servers. A save that hangs gets five
 seconds before the engine exits anyway. The next launch reopens the windows that were open, on the pages they showed.

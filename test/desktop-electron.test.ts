@@ -17,7 +17,7 @@ import {
 import { documentPagePath } from '../electron/documents';
 import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs, SHUTDOWN_WAIT_MS } from '../electron/engineproc';
 import { droppedFolder, linkAction } from '../electron/links';
-import { type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
+import { isForDocuments, type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
 import {
   asEngineToMain,
   DEFAULT_NOTIFY,
@@ -41,7 +41,13 @@ import {
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
 import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
-import { HIDDEN_TITLE_BAR_ARG, LIQUID_GLASS_ARG, type WindowState } from '../web/src/desktop';
+import {
+  commandAction,
+  type DesktopCommand,
+  HIDDEN_TITLE_BAR_ARG,
+  LIQUID_GLASS_ARG,
+  type WindowState,
+} from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 
 describe('linkAction', () => {
@@ -1036,6 +1042,26 @@ describe('menuTemplate', () => {
       { kind: 'openFolder', path: '/Users/me/src/quail', mode: 'code' },
       { kind: 'openFolder', path: '/Volumes/data/notes', mode: 'chat' },
     ]);
+  });
+
+  it('finds in the page from Edit, which keeps every item the standard menu has', () => {
+    const m = menu();
+    const edit = m.template.find((i) => i.label === 'Edit')?.submenu as MenuItemConstructorOptions[];
+    expect(edit.flatMap((i) => i.role ?? i.label ?? [])).toEqual([
+      ...['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'selectAll'],
+      ...['Find…', 'Find Next', 'Find Previous', 'Substitutions', 'Speech'],
+    ]);
+    expect(['Find…', 'Find Next', 'Find Previous'].map((l) => m.find(l).accelerator)).toEqual([
+      'CmdOrCtrl+F',
+      'CmdOrCtrl+G',
+      'CmdOrCtrl+Shift+G',
+    ]);
+    for (const label of ['Find…', 'Find Next', 'Find Previous']) m.click(label);
+    expect(m.sent).toEqual([{ kind: 'find' }, { kind: 'findNext' }, { kind: 'findPrevious' }]);
+    // A document window has a page to find in too; New Conversation still goes to an app window.
+    expect(m.sent.every((c) => typeof c !== 'string' && isForDocuments(c))).toBe(true);
+    expect(isForDocuments({ kind: 'newConversation' })).toBe(false);
+    for (const c of m.sent) expect(commandAction(c as DesktopCommand, { sessionId: 'a' })).toBeUndefined();
   });
 
   it('says so when there are no recent folders', () => {

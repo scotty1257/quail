@@ -34,6 +34,10 @@ export type DesktopCommand =
   | { kind: 'toggleTerminal' }
   /** View ▸ Changes: show or hide the conversation's Changes pane. */
   | { kind: 'toggleDiff' }
+  /** Edit ▸ Find…, Find Next and Find Previous: the find bar over the page (views/Find.tsx), in any window. */
+  | { kind: 'find' }
+  | { kind: 'findNext' }
+  | { kind: 'findPrevious' }
   /** Control+Option+Space, from anywhere on the Mac: put the keyboard in the message box (composerask.ts). */
   | { kind: 'focusComposer' }
   /** Control+Option+D, from anywhere on the Mac: start or stop dictation in the message box, as the mic button does. */
@@ -305,6 +309,11 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
         : undefined;
     case 'save':
       // A document page handles Save itself; nothing else has anything to save.
+      return undefined;
+    case 'find':
+    case 'findNext':
+    case 'findPrevious':
+      // The find bar listens for these itself.
       return undefined;
     case 'toggleTerminal':
     case 'toggleDiff':

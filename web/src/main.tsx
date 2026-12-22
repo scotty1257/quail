@@ -37,6 +37,7 @@ import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { DocumentPage } from './views/Document';
 import { ExtensionsPage } from './views/Extensions';
+import { FindBar } from './views/Find';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
@@ -447,5 +448,6 @@ if (root)
   createRoot(root).render(
     <Root>
       {bridge && documentPath !== undefined ? <DocumentPage path={documentPath} desktop={bridge} /> : <App />}
+      {bridge && <FindBar desktop={bridge} />}
     </Root>,
   );

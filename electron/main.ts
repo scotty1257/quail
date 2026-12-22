@@ -77,7 +77,7 @@ import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
 import { IPC } from './ipc';
 import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
-import { type MenuCommand, menuTemplate } from './menu';
+import { isForDocuments, type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { allowPermission, microphoneCheck, microphoneGrant } from './permissions';
 import { type DoneEvent, doneStep, suspendNote, type TrayCommand, trayMenu, trayState, wakeLockStep } from './presence';
@@ -1107,16 +1107,16 @@ function runMenuCommand(command: MenuCommand): void {
 }
 
 /**
- * A page's command goes to the focused window; only ⌘S is for a document window, so with one in front any other goes
- * to the app window focused last (brought forward), or opens one when only documents are open.
+ * A page's command goes to the focused window; only Save and Find are for a document window, so with one in front
+ * any other goes to the app window focused last (brought forward), or opens one when only documents are open.
  */
 function sendToFocusedWindow(command: DesktopCommand): void {
   const focused = BrowserWindow.getFocusedWindow();
-  if (focused && (command.kind === 'save' || !isDocumentWindow(focused))) {
+  if (focused && (isForDocuments(command) || !isDocumentWindow(focused))) {
     inbox.send(focused.webContents.id, command);
     return;
   }
-  if (command.kind === 'save') return;
+  if (isForDocuments(command)) return;
   const win = focused ? frontWindow() : undefined;
   if (win) {
     bringToFront(win);

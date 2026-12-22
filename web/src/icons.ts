@@ -29,6 +29,7 @@ import {
   NavArrowDown as NavArrowDownGlyph,
   NavArrowLeft as NavArrowLeftGlyph,
   NavArrowRight as NavArrowRightGlyph,
+  NavArrowUp as NavArrowUpGlyph,
   OpenBook as OpenBookGlyph,
   OpenSelectHandGesture as OpenSelectHandGestureGlyph,
   Page as PageGlyph,
@@ -113,6 +114,7 @@ export const MultiBubble = iconoir(MultiBubbleGlyph, 'multi-bubble');
 export const NavArrowDown = iconoir(NavArrowDownGlyph, 'nav-arrow-down');
 export const NavArrowLeft = iconoir(NavArrowLeftGlyph, 'nav-arrow-left');
 export const NavArrowRight = iconoir(NavArrowRightGlyph, 'nav-arrow-right');
+export const NavArrowUp = iconoir(NavArrowUpGlyph, 'nav-arrow-up');
 export const OpenBook = iconoir(OpenBookGlyph, 'open-book');
 export const OpenSelectHandGesture = iconoir(OpenSelectHandGestureGlyph, 'open-select-hand-gesture');
 export const Page = iconoir(PageGlyph, 'page');
