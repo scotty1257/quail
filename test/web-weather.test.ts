@@ -319,3 +319,29 @@ describe('the words over the sky', () => {
     expect(out).toContain(`<figcaption class="sr-only">${long.place}: 46°`);
   });
 });
+
+describe('the sun and the moon', () => {
+  const overlaps = (a: SceneRect, b: SceneRect) =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it('sit in the quail’s corner at every width, clear of the words, and never on the bird', () => {
+    // Frames 0 to 15 swap the long and short rays; 44 to 47 are a clear day's bob.
+    const frames = [...Array.from({ length: 16 }, (_, f) => f), 44, 45, 46, 47];
+    for (const W of [115, 160, 200])
+      for (const kind of ['clear', 'partly', 'night'] as const)
+        for (const theme of ['light', 'dark'] as const)
+          for (const f of frames) {
+            const rects = weatherScene(W, kind, theme, f);
+            const lights = rects.filter((r) => r.part === 'sun' || r.part === 'moon');
+            expect(lights.length, `${W} ${kind}`).toBeGreaterThan(0);
+            const bird = rects.filter((r) => ['quail', 'pole', 'umbrella', 'cap'].includes(r.part));
+            for (const light of lights) {
+              expect(light.x, `${W} ${kind} ${f}`).toBeGreaterThanOrEqual(W - QUAIL_ROOM);
+              expect(
+                bird.filter((b) => overlaps(light, b)),
+                `${W} ${kind} ${theme} ${f}`,
+              ).toEqual([]);
+            }
+          }
+  });
+});

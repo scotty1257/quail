@@ -107,6 +107,14 @@ const rnd = (n: number) => {
  */
 export const QUAIL_ROOM = 52;
 
+/**
+ * The sun's and the moon's centres, in art pixels in from the right edge and down from the top: in the quail's room,
+ * right of its head and above its bill, where neither touches the bird in any frame (its bob included) and the sun's
+ * rays on the right are cut by the card's edge. Mockup: the middle of the sky, where a long place ran under them.
+ */
+const SUN_AT = { x: 8, y: 7 };
+const MOON_AT = { x: 8, y: 8 };
+
 /** Where the ground starts, from the top. */
 const groundY = SCENE_H - 6;
 /** The quail's top left: it stands on the ground, QUAIL_ROOM art pixels in from the right. */
@@ -156,7 +164,8 @@ export function weatherScene(width: number, kind: WeatherKind, theme: Theme, fra
   R(0, 0, W, H, sky[0], 'sky');
   R(0, H - 22, W, 22, sky[1], 'sky');
 
-  if (kind === 'clear' || kind === 'partly') sun(R, W - 72, 14, dark, f);
+  // The sun and the moon sit in the quail's corner, right of its head, so nothing bright is ever under the words.
+  if (kind === 'clear' || kind === 'partly') sun(R, W - SUN_AT.x, SUN_AT.y, dark, f);
   if (night) stars(R, W, H, f);
 
   // Clouds drift a pixel every 16 frames, behind the bird. A clear day has one small one; a storm's are darker.
@@ -240,10 +249,10 @@ function stars(R: Pen, W: number, H: number, f: number) {
     const y = Math.floor(rnd(i + 90) * (H - 20));
     R(x, y, 1, 1, ((f >> 3) + i) % 9 ? '#8ea3c2' : '#f4efe6', 'star');
   }
-  const cx = W - 70;
+  const cx = W - MOON_AT.x;
   for (let y = -8; y <= 8; y++)
     for (let x = -8; x <= 8; x++)
-      if (x * x + y * y <= 60 && (x - 4) ** 2 + (y + 3) ** 2 > 46) R(cx + x, 13 + y, 1, 1, '#e9dcc4', 'moon');
+      if (x * x + y * y <= 60 && (x - 4) ** 2 + (y + 3) ** 2 > 46) R(cx + x, MOON_AT.y + y, 1, 1, '#e9dcc4', 'moon');
 }
 
 /**
