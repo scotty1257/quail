@@ -16,12 +16,27 @@ describe("a message's time", () => {
     const built = vi.spyOn(Intl, 'DateTimeFormat');
     try {
       for (let min = 0; min < 20; min++) messageTime(local(2026, 12, 13, 14, min), now, 'en-CA');
-      const once = built.mock.calls.length;
+      // Those with a shape; the one without reads which zone the clock is in.
+      const shaped = () => built.mock.calls.filter(([, shape]) => shape).length;
+      const once = shaped();
       expect(once).toBeLessThanOrEqual(3);
       expect(messageTime(local(2025, 12, 13, 14, 5), now, 'en-CA')?.text).toContain('2025');
-      expect(built.mock.calls.length).toBeLessThanOrEqual(4);
+      expect(shaped()).toBeLessThanOrEqual(4);
     } finally {
       built.mockRestore();
+    }
+  });
+
+  it('follows the clock to another zone, even one with the same time today', () => {
+    const july = Date.UTC(2026, 6, 1, 12);
+    const winter = Date.UTC(2026, 11, 13, 12);
+    try {
+      vi.stubEnv('TZ', 'America/New_York');
+      expect(messageTime(july, winter, 'en-GB')?.text).toBe('1 Jul, 08:00');
+      vi.stubEnv('TZ', 'America/Bogota');
+      expect(messageTime(july, winter, 'en-GB')?.text).toBe('1 Jul, 07:00');
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

@@ -24,11 +24,11 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /**
  * The formatter for one shape of time in one locale, built once: building one costs about 50 µs, and every message on
- * the page asks for three. A formatter keeps the time zone it was built in, so `offset` (the clock's own, in minutes)
- * is part of its key and a Mac that travels gets new ones.
+ * the page asks for three. A formatter keeps the time zone it was built in, so the zone is part of its key and a Mac
+ * that travels gets new ones. The clock's offset wouldn't do: two zones can share one in winter and not in summer.
  */
-function formatter(shape: Shape, locale: string | undefined, offset: number): Intl.DateTimeFormat {
-  const key = `${shape} ${locale ?? ''} ${offset}`;
+function formatter(shape: Shape, locale: string | undefined, zone: string): Intl.DateTimeFormat {
+  const key = `${shape} ${locale ?? ''} ${zone}`;
   let made = formatters.get(key);
   if (!made) {
     made = new Intl.DateTimeFormat(locale, SHAPES[shape]);
@@ -36,6 +36,9 @@ function formatter(shape: Shape, locale: string | undefined, offset: number): In
   }
   return made;
 }
+
+/** The zone the reader's clock is in now, such as Europe/Paris. */
+export const timeZone = (): string => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
  * When a message was said, written the way the reader's locale writes it (the browser's own when `locale` is left
@@ -52,7 +55,8 @@ export function messageTime(at: number | undefined, now: number, locale?: string
   const today = new Date(now);
   const sameYear = said.getFullYear() === today.getFullYear();
   const sameDay = sameYear && said.getMonth() === today.getMonth() && said.getDate() === today.getDate();
-  const write = (shape: Shape) => formatter(shape, locale, today.getTimezoneOffset()).format(said);
+  const zone = timeZone();
+  const write = (shape: Shape) => formatter(shape, locale, zone).format(said);
   const clock = write('clock');
   return {
     text: sameDay ? clock : `${write(sameYear ? 'day' : 'dayAndYear')}, ${clock}`,

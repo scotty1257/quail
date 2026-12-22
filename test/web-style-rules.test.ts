@@ -980,6 +980,13 @@ function unkeyedAfterHas(css: string): string[] {
     });
 }
 
+describe('the phone drawer', () => {
+  it('lets neither its rows nor the divider above Recent shrink away when the list is long', () => {
+    const drawer = rulesOf(CSS).flatMap((r) => r.selectors.filter((x) => x.includes('nav:has(.shell-foot)) >')));
+    expect(drawer).toEqual([':where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > :where(div, hr)']);
+  });
+});
+
 describe('what a rule after :has() is for', () => {
   /*
    * Chromium keeps one list of what any rule's `:has()` reaches past its own element. An entry that names nothing makes

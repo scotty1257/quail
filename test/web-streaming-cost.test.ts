@@ -227,6 +227,80 @@ describe('a delta to the last answer', () => {
   });
 });
 
+describe('a row already drawn', () => {
+  async function shown() {
+    const { store, connection, send } = await follow();
+    send(started(1));
+    send(answered('answer 1'));
+    send(ended(1));
+    const root = createRoot(win.document.createElement('div') as unknown as Element);
+    await act(async () =>
+      root.render(createElement(Conversation, { connection, conversations: store, sessionId: 's' })),
+    );
+    return { send, close: () => act(async () => root.unmount()) };
+  }
+
+  it('has its buttons turned off while a command such as /compact holds the conversation, and on again after', async () => {
+    const page = await shown();
+    const reasons = () => drawn.findLast((d) => d.copy === 'question 1')?.reasons;
+    expect(reasons()).toEqual([undefined, undefined]);
+    await act(async () =>
+      page.send({
+        controller: {
+          kind: 'status.changed',
+          mode: 'code',
+          model: 'm',
+          think: 'off',
+          auto: false,
+          planMode: false,
+          busy: true,
+        },
+      }),
+    );
+    expect(reasons()).toEqual([expect.any(String), expect.any(String)]);
+    await act(async () =>
+      page.send({
+        controller: {
+          kind: 'status.changed',
+          mode: 'code',
+          model: 'm',
+          think: 'off',
+          auto: false,
+          planMode: false,
+          busy: false,
+        },
+      }),
+    );
+    expect(reasons()).toEqual([undefined, undefined]);
+    await page.close();
+  });
+
+  it('is drawn again once midnight has passed, for its time to name its day', async () => {
+    const page = await shown();
+    const say = (words: string) =>
+      act(async () => {
+        page.send(text(words));
+        frame();
+      });
+    await act(async () => {
+      page.send(started(2));
+      page.send(text('Once '));
+      frame();
+    });
+    drawn.length = 0;
+    await say('upon ');
+    expect(drawn).toEqual([]);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+    try {
+      await say('a time');
+      expect(drawn.map((d) => d.copy)).toEqual(expect.arrayContaining(['question 1', 'answer 1']));
+    } finally {
+      now.mockRestore();
+      await page.close();
+    }
+  });
+});
+
 describe('keepSame', () => {
   it('gives back the last value when nothing changed, and keeps the unchanged parts when something did', () => {
     const seen = new Set(['x']);

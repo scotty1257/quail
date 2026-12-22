@@ -46,7 +46,7 @@ import {
   withoutDocked,
 } from '../rows';
 import type { StepKind } from '../steps';
-import { messageTime } from '../time';
+import { messageTime, timeZone } from '../time';
 import type { ReadToolImage } from '../toolimages';
 import {
   type Metric,
@@ -105,7 +105,10 @@ interface Drawing {
   row: MessageRow;
   /** The owner's messages whose exchange divider shows their time: their own rows keep it for a screen reader only. */
   dated: ReadonlySet<string>;
-  /** The reader's day. A message's time names its day once that is over, so a new day draws every row again. */
+  /**
+   * The reader's day and time zone. A message's time names its day once that is over and is told in the zone the
+   * reader is in, so a new day or zone draws every row again.
+   */
   day: string;
 }
 
@@ -210,7 +213,7 @@ export function Transcript({
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
     dated: new Set(parts.flatMap((p) => (p.kind === 'message' && p.divider !== undefined ? [p.row.id] : []))),
-    day: new Date(now ?? Date.now()).toDateString(),
+    day: `${new Date(now ?? Date.now()).toDateString()} ${timeZone()}`,
   };
   return (
     <ol className="transcript" ref={list}>

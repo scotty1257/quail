@@ -815,12 +815,12 @@
 }
 
 /*
- * :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. The div
- * is named for speed: a rule that ends in no element or class after a :has() makes the browser restyle the whole page
+ * :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. The rows
+ * and the divider between them are named for speed: a rule that ends in no element or class after a :has() makes the browser restyle the whole page
  * for every element added to it (test/web-style-rules.test.ts), so each such rule here names one, in a :where() that
  * leaves its weight as it was.
  */
-:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > :where(div) {
+:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > :where(div, hr) {
   flex: none;
 }
 
