@@ -191,7 +191,7 @@ describe('an answered card', () => {
     ]);
     expect(rowsOf(state).map((r) => r.kind)).toEqual(['user', 'activity', 'approval', 'plan', 'activity']);
     const html = draw(state);
-    expectInOrder(html, ['Implement the plan', '1. Add parsePriority', 'Editing src/store.js…']);
+    expectInOrder(html, ['Plan approved, auto mode on', '<li>Add parsePriority</li>', 'Editing src/store.js…']);
   });
 
   it('stays out of the transcript while the dock still draws it, also among a turn’s steps', () => {

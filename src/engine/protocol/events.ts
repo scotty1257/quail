@@ -217,7 +217,7 @@ const agentEventSchemas = {
     ms: z.number(),
     risk: riskSchema.optional(),
   }),
-  /** 1.18: the model is writing a call of this tool; `label` (its file) comes in a second event once it is known. */
+  /** 1.19: the model is writing a call of this tool; `label` (its file) comes in a second event once it is known. */
   tool_draft: z.strictObject({ type: z.literal('tool_draft'), name: z.string(), label: z.string().optional() }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
   /**

@@ -282,3 +282,11 @@ is a WMO weather code, a whole number from 0 to 99. Temperatures are from -200 t
 (the chance of rain or snow) from 0 to 100. `day` is false at night. Like the map it is strict: a frame whose forecast
 has an unknown key or a value out of range is refused. The model never sees it, and a line replayed from a saved
 conversation carries the forecast its result was saved with.
+
+## Protocol 1.19
+
+1.19 adds one event and changes no earlier shape. `tool_draft` says the model is writing a tool call that has not
+started: `{ type: "tool_draft", name, label? }`. `name` is the tool. `label` is the file the call is for; it comes in a
+second event, once the arguments name it, so a call sends at most two. A client shows it as its live line ("Writing
+src/store.js…") and forgets it when the call starts, the request is retried or the turn ends. It is never saved or
+replayed.
