@@ -13,7 +13,7 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
-import type { TurnImage, TurnMap } from '../activity';
+import type { TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
@@ -56,6 +56,7 @@ import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { SentImages } from './SentImages';
 import { ToolImages } from './ToolImages';
+import { WeatherView } from './WeatherView';
 
 /** A message: the owner's own words, or one of quail's replies. */
 export type MessageBlock = Extract<Block, { kind: 'user' | 'assistant' }>;
@@ -329,6 +330,12 @@ function RowItem({ row, drawing }: { row: TranscriptRow; drawing: Drawing }): Re
           <MapView map={row.map} locale={drawing.row.locale} />
         </li>
       );
+    case 'weather':
+      return (
+        <li className={drawing.arrived.has(row.toolId) ? 'row-weather rise-card' : 'row-weather'} data-kind="weather">
+          <WeatherView weather={row.weather} now={drawing.row.now} locale={drawing.row.locale} />
+        </li>
+      );
     case 'images':
       return (
         <li className="row-images" data-kind="images">
@@ -363,7 +370,7 @@ function RowBody({
   row,
   drawing,
 }: {
-  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'images' | 'turn-stats' }>;
+  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'images' | 'turn-stats' }>;
   drawing: Drawing;
 }): ReactNode {
   switch (row.kind) {
@@ -411,6 +418,12 @@ export function rowClass(row: TranscriptRow, arrived: Arrivals['arrived']): stri
 const pieceMaps = (maps: readonly TurnMap[], drawing: Drawing) =>
   maps.map(({ id, map }) => <MapView key={`map-${id}`} map={map} locale={drawing.row.locale} />);
 
+/** The weather cards of a piece of a tool group, drawn after its maps: a forecast is part of the answer too. */
+const pieceWeathers = (weathers: readonly TurnWeather[], drawing: Drawing) =>
+  weathers.map(({ id, weather }) => (
+    <WeatherView key={`weather-${id}`} weather={weather} now={drawing.row.now} locale={drawing.row.locale} />
+  ));
+
 /** The pictures of a piece of a tool group, drawn after it like its maps. */
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
@@ -426,6 +439,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
         <Fragment key={p.kind === 'run' ? p.id : p.call.id}>
           {p.kind === 'run' ? <ToolRun piece={p} drawing={drawing} /> : <ToolCall call={p.call} drawing={drawing} />}
           {pieceMaps(p.maps, drawing)}
+          {pieceWeathers(p.weathers, drawing)}
           {pieceImages(p.images, drawing)}
         </Fragment>
       ))}

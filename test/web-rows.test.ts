@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import type { MapDisplay } from '../src/interaction/map';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
+import type { WeatherDisplay } from '../src/interaction/weather';
 import {
   type ActivityRow,
   type AnswerRow,
@@ -757,6 +758,62 @@ describe('the maps a turn found', () => {
     const blocks = [user, places('p1', { state: 'error' }), places('p2', { state: 'running' }), reply];
     expect(ofKind(chat(blocks), 'map')).toEqual([]);
     expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.maps)).toEqual([]);
+  });
+});
+
+describe('the weather a turn fetched', () => {
+  const FORECAST: WeatherDisplay = {
+    kind: 'weather',
+    place: 'Portland, Oregon',
+    imperial: true,
+    at: Date.UTC(2026, 11, 20, 17, 14),
+    now: { temp: 46, feels: 43, code: 63, wind: 12, day: true },
+    days: [{ date: '2026-12-20', code: 63, hi: 49, lo: 42, rain: 85, sunset: '16:30' }],
+  };
+  const weather = (id: string, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name: 'weather', label: 'Portland', summary: '46°F rain', weather: FORECAST, ...over });
+  const reply = words('w', 'Take an umbrella.');
+
+  it('goes under its tool row where every step is a row (code and work)', () => {
+    const list = rows([user, weather('k1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
+    expect(ofKind(list, 'tools')[0].pieces[0].weathers).toEqual([{ id: 'k1', weather: FORECAST }]);
+  });
+
+  it('is a row of its own in chat, after the activity line and above the answer, never in the fold', () => {
+    const list = chat([user, weather('k1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'activity', 'weather', 'assistant']);
+    expect(ofKind(list, 'weather')[0]).toMatchObject({ id: 'weather-k1', turnId: t, weather: FORECAST });
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces[0].weathers).toEqual([]);
+  });
+
+  it('comes after the maps of the same turn and before its pictures', () => {
+    const map = tool({
+      id: 'p1',
+      callId: 'p1',
+      name: 'places',
+      map: { kind: 'map', points: [], origin: { lat: 1, lon: 2, label: 'Here' } },
+    });
+    const picture = tool({
+      id: 'g1',
+      callId: 'g1',
+      name: 'generate_image',
+      shownImages: [{ path: '/a.png', mime: 'image/png' }],
+    });
+    expect(kinds(chat([user, picture, weather('k1'), map, reply]))).toEqual([
+      'user',
+      'activity',
+      'map',
+      'weather',
+      'images',
+      'assistant',
+    ]);
+  });
+
+  it('draws none for a failed call or one still running', () => {
+    const blocks = [user, weather('k1', { state: 'error' }), weather('k2', { state: 'running' }), reply];
+    expect(ofKind(chat(blocks), 'weather')).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.weathers)).toEqual([]);
   });
 });
 

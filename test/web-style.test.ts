@@ -686,7 +686,8 @@ describe('the browser stylesheet', () => {
   it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
     // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
     // toolbar's round button), the avatar, the dots (a Recent row's mode, the turn stats' cache
-    // dot, live thinking's three, the dot in a neutral step's ring) and the rings (the model menu's placeholder mark
+    // dot, live thinking's three, the dot in a neutral step's ring, the weather card's dot for now) and the rings (the
+    // model menu's placeholder mark
     // where a lab's logo would be, a tool step's mark on the timeline) are the only things drawn fully round, whichever
     // way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
@@ -702,6 +703,7 @@ describe('the browser stylesheet', () => {
       '.tool-ring',
       '.tool-dot',
       '.turn-stats-dot',
+      '.weather-now-dot',
       '.lab-mark-none',
     ]);
   });
@@ -1785,6 +1787,8 @@ describe('the surfaces and the one column', () => {
       '.queued-edit',
       '.session-quote',
       'button.talk-speaking',
+      // The weather card's range bars: the track the warm fill runs along, as a chip sits on the surface.
+      '.weather-bar',
     ];
 
     it('paints code and output in the code colour and chips in the muted fill, which differ', () => {

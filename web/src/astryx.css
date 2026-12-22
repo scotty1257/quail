@@ -434,6 +434,15 @@
   --quail-title-size: 1.75rem;
   --quail-display-leading: 1.2;
   --quail-tracking-title: -0.015em;
+  /*
+   * The weather card: the temperature now in Literata at 56px, 44px on a phone's column, and the card's facts and
+   * rows at 13px, between the activity line and the messages. Its rain and snow chances are the search colour,
+   * Fjord's slate blue, which reads at 4.5:1 on the surface in both themes.
+   */
+  --quail-weather-temp: 3.5rem;
+  --quail-weather-temp-narrow: 2.75rem;
+  --quail-weather-size: 0.8125rem;
+  --quail-weather-rain: var(--quail-kind-search);
   /* The brand and the phone bar's conversation title: 21px on a 1.25 line, tracking -0.01em. */
   --quail-brand-size: 1.3125rem;
   --quail-brand-leading: 1.25;

@@ -1,6 +1,7 @@
 import type { Block } from '../../src/interaction/blocks';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
+import type { WeatherDisplay } from '../../src/interaction/weather';
 
 /**
  * What a turn does on the way to its answer: a thought, a tool call, or an aside said before a tool call ("Let me
@@ -421,6 +422,22 @@ export function turnMaps(steps: Step[]): TurnMap[] {
     const more = (other: MapDisplay, j: number) => j > i || other.route !== undefined || !covers(map, other);
     return !found.some((other, j) => j !== i && covers(other.map, map) && more(other.map, j));
   });
+}
+
+/** A forecast one weather call fetched, keyed by its row like a map. */
+export interface TurnWeather {
+  id: string;
+  weather: WeatherDisplay;
+}
+
+/**
+ * The weather cards a turn shows, one per finished weather call, in the order the calls returned, as `turnMaps` does
+ * for maps: the card is part of the answer, and a closed fold would hide it. A failed or running call has none.
+ */
+export function turnWeathers(steps: Step[]): TurnWeather[] {
+  return steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.weather ? [{ id: step.id, weather: step.weather }] : [],
+  );
 }
 
 /** A picture a tool showed: where it was saved and its type. Taken from the block, as the page imports no tool code. */

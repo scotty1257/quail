@@ -1373,6 +1373,26 @@ describe('row markup', () => {
     expect(out).toMatch(/<li class="row-map" data-kind="map"><figure class="map"/);
   });
 
+  it('draws a weather row as its own list item, in chat and under the tool row in code', () => {
+    const weather = {
+      kind: 'weather',
+      place: 'Portland, Oregon',
+      imperial: true,
+      at: Date.UTC(2026, 11, 20, 17, 14),
+      days: [{ date: '2026-12-20', code: 63, hi: 49, lo: 42, rain: 85, sunset: '16:30' }],
+    };
+    const draw = (mode: string) =>
+      renderToStaticMarkup(
+        createElement(Transcript, {
+          blocks: [FIXTURES.user, tool({ name: 'weather', weather }), FIXTURES.assistant],
+          onAnswer: async () => true,
+          mode,
+        }),
+      );
+    expect(draw('chat')).toMatch(/<li class="row-weather" data-kind="weather"><figure class="weather"/);
+    expect(draw('work')).toMatch(/<li class="tools">.*<figure class="weather"/);
+  });
+
   describe('tool images', () => {
     const shown = (n: number) =>
       Array.from({ length: n }, (_, i) => ({

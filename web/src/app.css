@@ -5455,6 +5455,192 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/*
+ * The weather card (WeatherView): a pixel scene of the quail out in the weather, the temperature, condition and place
+ * over its sky, then a one-day forecast's facts and range or a row a day. The scene is a canvas of whole art pixels,
+ * 4px each (--quail-pixel), 3px in a phone's column ([data-narrow], which the view sets from the card's width), as
+ * many as cover the card; the card clips the last. The sky is one flat colour per kind (web/src/pixel/weatherscene.ts),
+ * light in the light theme and dark in the dark, so the words over it are the page's own ink, which
+ * test/web-weather.test.ts holds to 4.5:1 on every sky. A clear night is dark in both themes, so there the scene draws
+ * in the dark scheme and the ink follows it. The scene moves by the frame clock, not by CSS, so reduced motion holds
+ * its first frame there (frame.ts) and nothing here needs stopping.
+ */
+.weather {
+  --weather-hairline: calc(var(--spacing-0-5) / 2);
+  --quail-pixel: calc(var(--spacing-0-5) * 2);
+
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.weather[data-narrow] {
+  --quail-pixel: calc(var(--spacing-0-5) * 1.5);
+}
+
+/* Under a tool row (code and work) the card stands a little clear of the rows above and below it, as a map does. */
+.tools > .weather {
+  margin-block: var(--spacing-2);
+}
+
+.row-weather {
+  min-width: 0;
+}
+
+.weather-card {
+  overflow: hidden;
+  border: var(--weather-hairline) solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+  font-size: var(--quail-weather-size);
+}
+
+.weather-scene {
+  position: relative;
+  overflow: hidden;
+  block-size: calc(var(--quail-pixel) * 46);
+}
+
+.weather-scene[data-night] {
+  color-scheme: dark;
+}
+
+.weather-sky {
+  display: block;
+  inline-size: calc(var(--quail-pixel) * var(--weather-art-w));
+  block-size: calc(var(--quail-pixel) * 46);
+  image-rendering: pixelated;
+}
+
+.weather-headline {
+  position: absolute;
+  inset-block-start: var(--spacing-4);
+  inset-inline-start: var(--spacing-5);
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--quail-message-size);
+  line-height: 1.4;
+}
+
+.weather[data-narrow] .weather-headline {
+  inset-block-start: var(--spacing-3);
+  inset-inline-start: var(--spacing-3);
+}
+
+.weather-temp {
+  margin-block-end: var(--spacing-1-5);
+  font-family: var(--font-family-display);
+  font-size: var(--quail-weather-temp);
+  font-weight: var(--quail-weight-title);
+  line-height: 1;
+  letter-spacing: var(--quail-tracking-display);
+}
+
+.weather[data-narrow] .weather-temp {
+  font-size: var(--quail-weather-temp-narrow);
+}
+
+.weather-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-0-5) var(--spacing-5);
+  margin: 0;
+  padding: var(--spacing-3) var(--spacing-5);
+  list-style: none;
+  color: var(--color-text-secondary);
+}
+
+.weather-wet,
+.weather-facts > .weather-wet {
+  color: var(--quail-weather-rain);
+}
+
+.weather-range {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0 var(--spacing-5) var(--spacing-3);
+}
+
+.weather-low {
+  color: var(--color-text-secondary);
+  text-align: end;
+}
+
+/* A range on the card's scale: the fill from low to high in the warm colour, and the accent dot for now. */
+.weather-bar {
+  position: relative;
+  block-size: var(--spacing-1-5);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-muted);
+}
+
+.weather-bar-fill {
+  position: absolute;
+  inset-block: 0;
+  border-radius: var(--radius-inner);
+  background-color: var(--color-warning);
+}
+
+.weather-now-dot {
+  position: absolute;
+  top: 50%;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background-color: var(--color-accent);
+  box-shadow: 0 0 0 var(--spacing-0-5) var(--color-background-surface);
+}
+
+/* A row a day, on one grid so the names, chances, temperatures and bars line up down the card. */
+.weather-days {
+  display: grid;
+  grid-template-columns: auto auto auto auto minmax(var(--spacing-10), 1fr) auto;
+  column-gap: var(--spacing-3);
+  margin: 0;
+  padding: var(--spacing-1-5) var(--spacing-5);
+  border-block-start: var(--weather-hairline) solid var(--color-border);
+  list-style: none;
+}
+
+.weather-day {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding-block: var(--spacing-1);
+}
+
+/* The day's icon: 14 by 14 art pixels at 2px each. */
+.weather-icon {
+  inline-size: calc(var(--spacing-0-5) * 14);
+  block-size: calc(var(--spacing-0-5) * 14);
+}
+
+.weather-age {
+  margin: 0;
+  padding: 0 var(--spacing-5) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.weather[data-narrow] :is(.weather-facts, .weather-days) {
+  padding-inline: var(--spacing-3);
+}
+
+.weather[data-narrow] :is(.weather-range, .weather-age) {
+  padding-inline: var(--spacing-3);
+}
+
+.weather[data-narrow] .weather-days {
+  column-gap: var(--spacing-2);
+}
+
 .map-frame {
   position: relative;
   overflow: hidden;

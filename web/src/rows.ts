@@ -3,6 +3,7 @@ import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { MapDisplay } from '../../src/interaction/map';
 import type { ModelChoice } from '../../src/interaction/models';
 import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats';
+import type { WeatherDisplay } from '../../src/interaction/weather';
 import { duration } from '../../src/util/duration';
 import {
   type Activity,
@@ -20,10 +21,12 @@ import {
   type ShownImage,
   type TurnImage,
   type TurnMap,
+  type TurnWeather,
   thoughtWords,
   toolRowVerb,
   turnImages,
   turnMaps,
+  turnWeathers,
   verbHidesName,
 } from './activity';
 import type { DiffScope } from './diffpane';
@@ -160,10 +163,10 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
  * A piece of a run of tool calls: one call, or (work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
  * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the maps of its
- * calls, and the pictures they showed, drawn after it.
+ * calls, their weather cards and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
-  | { kind: 'call'; call: ToolCallRow; maps: TurnMap[]; images: TurnImage[] }
+  | { kind: 'call'; call: ToolCallRow; maps: TurnMap[]; weathers: TurnWeather[]; images: TurnImage[] }
   | {
       kind: 'run';
       id: string;
@@ -172,6 +175,7 @@ export type ToolPiece =
       time: string;
       steps: RunStepRow[];
       maps: TurnMap[];
+      weathers: TurnWeather[];
       images: TurnImage[];
     };
 
@@ -224,6 +228,18 @@ export interface MapRow {
   map: MapDisplay;
 }
 
+/**
+ * A forecast a folded turn fetched, on a row of its own after its maps and so above the answer. `toolId` is the call's
+ * block, which says whether the card arrived live.
+ */
+export interface WeatherRow {
+  kind: 'weather';
+  id: string;
+  turnId: string;
+  toolId: string;
+  weather: WeatherDisplay;
+}
+
 /** The pictures a folded turn's tools showed, on a row of their own after its activity line and so above the answer. */
 export interface ImagesRow {
   kind: 'images';
@@ -251,6 +267,7 @@ export type TranscriptRow =
   | ToolsRow
   | ActivityRow
   | MapRow
+  | WeatherRow
   | ImagesRow
   | TurnStatsRow;
 
@@ -569,10 +586,10 @@ function heldRun(groups: readonly Group[], ctx: Context): number {
   return turnOf(groups[i]) === turnNow && !asideAfter ? i : -1;
 }
 
-/** The rows one group becomes: a run's rows, an activity line and its maps, or a block. */
+/** The rows one group becomes: a run's rows, an activity line with its maps, weather and pictures, or a block. */
 function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   if (Array.isArray(g)) return runRows(g, ctx, top, held);
-  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g), ...imageRows(g)];
+  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g), ...weatherRows(g), ...imageRows(g)];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
@@ -589,6 +606,8 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const calls = run.filter((b) => b.kind === 'tool');
   const shown = new Map(top ? turnMaps(calls).map((m) => [m.id, m]) : []);
   const mapsOf = (of: readonly RunStep[]) => of.flatMap((b) => shown.get(b.id) ?? []);
+  const forecasts = new Map(top ? turnWeathers(calls).map((w) => [w.id, w]) : []);
+  const weathersOf = (of: readonly RunStep[]) => of.flatMap((b) => forecasts.get(b.id) ?? []);
   const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
   const imagesOf = (of: readonly RunStep[]) => of.flatMap((b) => pictures.get(b.id) ?? []);
   const out: TranscriptRow[] = [];
@@ -602,10 +621,14 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
     kind: 'call',
     call: toolCallRow(call, ctx),
     maps: mapsOf([call]),
+    weathers: weathersOf([call]),
     images: imagesOf([call]),
   });
   for (const p of all) {
-    if (p.kind === 'fold') pieces.push(foldPiece(p.steps, ctx, mapsOf(p.steps), imagesOf(p.steps)));
+    if (p.kind === 'fold')
+      pieces.push(
+        foldPiece(p.steps, ctx, { maps: mapsOf(p.steps), weathers: weathersOf(p.steps), images: imagesOf(p.steps) }),
+      );
     else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
     else {
       flush();
@@ -629,7 +652,11 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
  * its first call's, never an aside's: a leading aside joins the line only once it is no longer held out (see
  * foldRun), and a line keyed by it would be remounted then, closing it under the owner.
  */
-function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[], images: TurnImage[]): ToolPiece {
+function foldPiece(
+  steps: RunStep[],
+  ctx: Context,
+  shown: { maps: TurnMap[]; weathers: TurnWeather[]; images: TurnImage[] },
+): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
     kind: 'run',
@@ -643,8 +670,7 @@ function foldPiece(steps: RunStep[], ctx: Context, maps: TurnMap[], images: Turn
           ? { kind: 'call', call: toolCallRow(s, ctx) }
           : { kind: 'aside', answer: { ...answerRow(s, ctx), actions: false } },
     ),
-    maps,
-    images,
+    ...shown,
   };
 }
 
@@ -711,6 +737,17 @@ function mapRows(activity: Activity): MapRow[] {
     id: `map-${id}`,
     turnId: activity.turnId,
     map,
+  }));
+}
+
+/** The forecasts a folded turn fetched, a card each, after its maps and so above the answer, as maps are. */
+function weatherRows(activity: Activity): WeatherRow[] {
+  return turnWeathers(activity.steps).map(({ id, weather }) => ({
+    kind: 'weather',
+    id: `weather-${id}`,
+    turnId: activity.turnId,
+    toolId: id,
+    weather,
   }));
 }
 
