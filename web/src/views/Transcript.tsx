@@ -14,6 +14,7 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
+import { codeSpans } from '../../../src/util/codespans';
 import type { Draft, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
@@ -798,7 +799,7 @@ function PlanList({ row }: { row: PlanRow }): ReactNode {
           </span>
           <span className="mark-line-text">
             <span className="sr-only">{STEP_WORDS[step.status]}: </span>
-            {step.text}
+            {codeSpans(step.text).map((s, k) => (s.code ? <code key={k}>{s.text}</code> : s.text))}
           </span>
         </li>
       ))}

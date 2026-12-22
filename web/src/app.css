@@ -3848,6 +3848,12 @@ button.row-title:disabled {
   list-style: none;
 }
 
+/* A step's `code` keeps the code face, without an answer's box: the steps are small and close together. */
+.plan code {
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-inline);
+}
+
 .plan .step {
   color: var(--color-text-secondary);
 }

@@ -9,6 +9,7 @@ import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
+import { codeSpans } from '../util/codespans';
 import { countOf } from '../util/count';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
@@ -547,7 +548,11 @@ function PlanView({ steps }: { steps: PlanStep[] }) {
             color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted}
             strikethrough={st.status === 'done'}
           >
-            {st.text}
+            {codeSpans(st.text).map((s, k) => (
+              <Text key={k} color={s.code && st.status !== 'done' ? theme.code : undefined}>
+                {s.text}
+              </Text>
+            ))}
           </Text>
         </Text>
       ))}

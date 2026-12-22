@@ -788,7 +788,7 @@ describe('tool rows, plan steps and thinking', () => {
         steps: [
           { text: 'a', status: 'done' },
           { text: 'b', status: 'in_progress' },
-          { text: 'c', status: 'pending' },
+          { text: '`npm test`', status: 'pending' },
         ],
       } as Block,
     ]);
@@ -801,7 +801,7 @@ describe('tool rows, plan steps and thinking', () => {
       `<span class="mark-line-text"><span class="sr-only">${word}: </span>${text}</span></li>`;
     expect(out).toContain(step('done', '✓', 'Done', 'a'));
     expect(out).toContain(step('in_progress', '▸', 'In progress', 'b'));
-    expect(out).toContain(step('pending', '○', 'To do', 'c'));
+    expect(out).toContain(step('pending', '○', 'To do', '<code>npm test</code>'));
   });
 
   it('opens a thinking row with three pulsing dots and a still "Thinking…" while it streams', () => {
