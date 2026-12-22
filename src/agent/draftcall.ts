@@ -9,19 +9,14 @@ const PATH_ARGUMENT = /"path"\s*:\s*("(?:[^"\\]|\\.)*")/;
 /** How far into the arguments a path is looked for: a model that writes the file first is not searched for ever. */
 const HEAD_CHARS = 2000;
 
-/** What the drafts of one reply have already said. */
-interface Told {
-  index: number;
-  label: boolean;
-}
-
 /**
  * Turns the calls a reply is writing (the backend's progress events, one per token) into tool_draft events: one when a
  * call's name is known, and one more when its file is. Every other token gives nothing, so a long file does not flood
- * the clients. One per request.
+ * the clients. A server may interleave the calls of one reply, so what was said is kept for each. One per request.
  */
 export class DraftedCalls {
-  private told?: Told;
+  /** By the call's index: whether its label has been said. A call not here has not been named yet. */
+  private readonly told = new Map<number, boolean>();
 
   constructor(private readonly byName: Map<string, ToolDef>) {}
 
@@ -29,12 +24,13 @@ export class DraftedCalls {
   next(call: DraftedCall | undefined): AgentEvent | undefined {
     // Some servers send a name in pieces: it is whole once the arguments start.
     if (!call?.name || !call.args) return undefined;
-    const isNew = this.told?.index !== call.index;
-    if (!isNew && (this.told?.label || call.args.length > HEAD_CHARS)) return undefined;
+    const labelled = this.told.get(call.index);
+    const isNew = labelled === undefined;
+    if (labelled || (!isNew && call.args.length > HEAD_CHARS)) return undefined;
     const { name } = resolveToolName(call.name, this.byName);
     const label = draftLabel(this.byName.get(name), call.args);
     if (!isNew && label === undefined) return undefined;
-    this.told = { index: call.index, label: label !== undefined };
+    this.told.set(call.index, label !== undefined);
     return { type: 'tool_draft', name, ...(label === undefined ? {} : { label }) };
   }
 }

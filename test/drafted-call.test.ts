@@ -55,6 +55,17 @@ describe('the call a reply is writing', () => {
   });
 });
 
+describe('calls whose arguments arrive interleaved', () => {
+  it('are each said once by name and once by file', () => {
+    const drafts = new DraftedCalls(TOOLS);
+    const pieces = ['{', '{"path": "a.js", ', '{"path": "a.js", "content": "x', '{"path": "a.js", "content": "xy'];
+    const events = pieces.flatMap((args) =>
+      [0, 1].flatMap((index) => drafts.next({ index, name: 'write_file', args }) ?? []),
+    );
+    expect(events.map((e) => ('label' in e ? e.label : undefined))).toEqual([undefined, undefined, 'a.js', 'a.js']);
+  });
+});
+
 describe('a turn whose model writes a file', () => {
   const llama = new FakeOpenAI('llama');
   beforeAll(async () => {
