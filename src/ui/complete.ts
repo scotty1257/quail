@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { mentionRank } from '../interaction/mentionpaths';
 
 export interface Suggestion {
   /** Text that replaces the token. */
@@ -14,16 +14,16 @@ export interface Completion {
   items: Suggestion[];
 }
 
-/** Score a fuzzy match of `q` in `path`: lower is better, undefined = no match. */
+/**
+ * Score a fuzzy match of `q` in `path`: lower is better, undefined = no match. What names the path comes first, as the
+ * page's menu ranks it (mentionRank), the shorter path before the longer; then its letters in order with gaps.
+ */
 export function fuzzyScore(q: string, path: string): number | undefined {
   const query = q.toLowerCase();
   const p = path.toLowerCase();
-  const base = basename(p);
   if (!query) return path.split('/').length * 10 + path.length / 100;
-  if (base.startsWith(query)) return 0 + p.length / 1000;
-  if (base.includes(query)) return 1 + p.length / 1000;
-  if (p.startsWith(query)) return 2 + p.length / 1000;
-  if (p.includes(query)) return 3 + p.length / 1000;
+  const rank = mentionRank(query, p);
+  if (rank !== undefined) return rank + p.length / 1000;
   // Subsequence: every character in order.
   let i = 0;
   let gaps = 0;
@@ -35,7 +35,7 @@ export function fuzzyScore(q: string, path: string): number | undefined {
       i++;
     }
   }
-  return i === query.length ? 4 + gaps + p.length / 1000 : undefined;
+  return i === query.length ? 5 + gaps + p.length / 1000 : undefined;
 }
 
 /**

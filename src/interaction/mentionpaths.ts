@@ -46,14 +46,41 @@ export function withDirs(files: string[]): string[] {
 }
 
 /**
- * The paths in `cwd` that start with `prefix` (case ignored), at most `limit`, for a client's @-mention menu. The
- * list is relative to `cwd` and comes from git or a shallow walk of it, so nothing outside is ever listed; a prefix
+ * How well `typed` names `path`, both in lower case: 0 when the path starts with it, 1 when the file's (or folder's)
+ * own name does, 2 when a folder on the way or a path from one does (`views/comp`), 3 when the name contains it, 4
+ * when the path does; undefined when it is nowhere in it. The terminal's completer and the page's menu both rank by
+ * this, so a file is found by its name without knowing its folder.
+ */
+export function mentionRank(typed: string, path: string): 0 | 1 | 2 | 3 | 4 | undefined {
+  const at = path.indexOf(typed);
+  if (at < 0) return undefined;
+  if (at === 0) return 0;
+  // A folder's path ends with /, which is not the start of a name.
+  const nameAt = path.lastIndexOf('/', path.length - 2) + 1;
+  if (path.startsWith(typed, nameAt)) return 1;
+  if (path.includes(`/${typed}`)) return 2;
+  return path.includes(typed, nameAt) ? 3 : 4;
+}
+
+/**
+ * The paths in `cwd` that `prefix` names (case ignored), best first (mentionRank), at most `limit`, for a client's
+ * @-mention menu. Paths that start with it keep the list's order, so a folder reads as it is listed; the rest go
+ * shortest first, so a file near the top comes before one with the same name deep down. The list is relative to `cwd` and comes from git or a shallow walk of it, so nothing outside is ever listed; a prefix
  * that tries to leave (absolute, or with a `..` segment) gets nothing rather than a filtered guess.
  */
 export function completePaths(paths: string[], prefix: string, limit = 50): string[] {
   if (prefix.startsWith('/') || prefix.startsWith('~') || prefix.split('/').includes('..')) return [];
   const want = prefix.toLowerCase();
-  return paths.filter((p) => p.toLowerCase().startsWith(want)).slice(0, limit);
+  const ranked: string[][] = [[], [], [], [], []];
+  for (const path of paths) {
+    const rank = mentionRank(want, path.toLowerCase());
+    if (rank === undefined) continue;
+    ranked[rank].push(path);
+    // Nothing ranks above a path that starts with it, so a full list of those is the answer.
+    if (rank === 0 && ranked[0].length >= limit) return ranked[0];
+  }
+  const [starts, ...rest] = ranked;
+  return [...starts, ...rest.flatMap((group) => group.sort((a, b) => a.length - b.length))].slice(0, limit);
 }
 
 /** How long a folder's file list is reused before it is listed again: new files show up within this long. */
