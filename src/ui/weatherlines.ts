@@ -90,13 +90,13 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /**
- * A day row's name: "Today" for the first, then the short weekday of its YYYY-MM-DD date. The date is the place's
- * own, so it is read in UTC: the viewer's time zone must not move it a day.
+ * A day row's name: the short weekday and date of its YYYY-MM-DD date, "Tue 22 Dec", with "Today, " before it when
+ * `today`. The date is the place's own, so it is read in UTC: the viewer's time zone must not move it a day.
  */
-export function dayName(date: string, index: number): string {
-  if (index === 0) return 'Today';
+export function dayName(date: string, today: boolean): string {
   const [y, m, d] = date.split('-').map(Number);
-  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const weekday = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${today ? 'Today, ' : ''}${weekday} ${d} ${MONTHS[m - 1]}`;
 }
 
 /** A forecast older than this says when it was fetched, as the page's card does. */
@@ -143,18 +143,21 @@ function factLines(w: WeatherDisplay): WeatherLine[] {
 }
 
 /** A day as one sentence, for a screen reader: no columns or bar to read out. */
-function plainDay(day: WeatherDay, i: number): WeatherLine {
+function plainDay(day: WeatherDay, today: boolean): WeatherLine {
   const rain = showsRain(day) ? `, ${Math.round(day.rain)}% chance of ${chanceOf(day)}` : '';
   const word = KIND_WORD[weatherKind(day.code, true)].toLowerCase();
-  return [{ text: `${dayName(day.date, i)}: ${word}${rain}, low ${deg(day.lo)}, high ${deg(day.hi)}`, tone: 'text' }];
+  return [
+    { text: `${dayName(day.date, today)}: ${word}${rain}, low ${deg(day.lo)}, high ${deg(day.hi)}`, tone: 'text' },
+  ];
 }
 
 /**
  * The day rows: name, condition, chance of rain, low, bar, high. Every bar is on one scale from the coldest low to the
  * warmest high, so a warm day's warm part sits right and a cold day's left. The bar takes what `width` leaves, up to
- * BAR_MAX; when that is under BAR_MIN the condition words go, and the bar keeps at least BAR_MIN / 2.
+ * BAR_MAX; when that is under BAR_MIN "Today, " goes first, then the condition words, and the bar keeps at least
+ * BAR_MIN / 2. The first day is today unless the forecast is `stale`.
  */
-function dayRows(days: readonly WeatherDay[], width: number): WeatherLine[] {
+function dayRows(days: readonly WeatherDay[], width: number, stale: boolean): WeatherLine[] {
   const lo = Math.min(...days.map((d) => Math.round(d.lo)));
   const hi = Math.max(...days.map((d) => Math.round(d.hi)));
   const words = days.map((d) => KIND_WORD[weatherKind(d.code, true)]);
@@ -162,14 +165,20 @@ function dayRows(days: readonly WeatherDay[], width: number): WeatherLine[] {
   const rainW = days.some(showsRain) ? 6 : 0;
   const loW = Math.max(...days.map((d) => String(Math.round(d.lo)).length));
   const hiW = Math.max(...days.map((d) => String(Math.round(d.hi)).length));
-  const fixed = 6 + rainW + loW + 2 + 1 + hiW + 1;
+  const numbersW = rainW + loW + 2 + 1 + hiW + 1;
+  const named = (today: boolean) => days.map((d, i) => dayName(d.date, today && i === 0));
+  const widthOf = (names: string[]) => Math.max(...names.map((name) => name.length)) + 2;
+  const full = named(!stale);
+  const names = width - widthOf(full) - numbersW - wordW >= BAR_MIN ? full : named(false);
+  const nameW = widthOf(names);
+  const fixed = nameW + numbersW;
   const withWords = width - fixed - wordW >= BAR_MIN;
   const n = Math.max(BAR_MIN / 2, Math.min(BAR_MAX, width - fixed - (withWords ? wordW : 0)));
   const at = (v: number) => Math.round(((Math.round(v) - lo) / (hi - lo || 1)) * n);
   return days.map((d, i) => {
     const start = Math.min(at(d.lo), n - 1);
     const end = Math.min(n, Math.max(at(d.hi), start + 1));
-    const line: WeatherLine = [{ text: dayName(d.date, i).padEnd(6), tone: 'text' }];
+    const line: WeatherLine = [{ text: names[i].padEnd(nameW), tone: 'text' }];
     if (withWords) line.push({ text: words[i].padEnd(wordW), tone: 'text' });
     const rain = showsRain(d) ? `${Math.round(d.rain)}%` : '';
     if (rainW) line.push({ text: rain.padStart(4).padEnd(rainW), tone: 'accent' });
@@ -194,12 +203,12 @@ export function weatherCard(
 ): WeatherCardLines {
   const plain = o.plain ?? false;
   const kind = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(w.days[0].code, true);
-  const card: WeatherCardLines = {
-    facts: factLines(w),
-    days: w.days.length < 2 ? [] : plain ? w.days.map(plainDay) : dayRows(w.days, o.width),
-  };
+  const stale = o.now - w.at > STALE_MS;
+  const dayLines = () =>
+    plain ? w.days.map((d, i) => plainDay(d, i === 0 && !stale)) : dayRows(w.days, o.width, stale);
+  const card: WeatherCardLines = { facts: factLines(w), days: w.days.length < 2 ? [] : dayLines() };
   if (!plain && (o.art ?? true))
     card.icon = halfBlocks(weatherIcon(kind, 0), o.light ? WEATHER_ICON_LIGHT : WEATHER_ICON_DARK);
-  if (o.now - w.at > STALE_MS) card.stale = `Forecast from ${fetchedAt(w.at)}`;
+  if (stale) card.stale = `Forecast from ${fetchedAt(w.at)}`;
   return card;
 }

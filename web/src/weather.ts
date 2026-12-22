@@ -112,13 +112,18 @@ const scale = (lo: number, hi: number) => (v: number) => clamp(((v - lo) / (hi -
 const fallsAs = (code: number) => (weatherKind(code, true) === 'snow' ? 'snow' : 'rain');
 
 /**
- * A day's name: "Today" for the first day of a fresh forecast, else the short weekday of the date. The date is read in
- * UTC, so the reader's own time zone can never move it a day: it is the place's calendar day, as Open-Meteo gives it.
+ * A day's name: its short weekday and date as the reader's locale writes them ("Mon 21 Dec", "Mon, Dec 21"), with
+ * "Today, " before the first day of a fresh forecast. The date is read in UTC, so the reader's own time zone can never move it a day: it is the place's calendar day, as Open-Meteo gives it.
  */
 export function dayName(date: string, index: number, locale?: string, stale = false): string {
-  if (index === 0 && !stale) return 'Today';
   const [y, m, d] = date.split('-').map(Number);
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d));
+  const day = new Intl.DateTimeFormat(locale, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  }).format(Date.UTC(y, m - 1, d));
+  return index === 0 && !stale ? `Today, ${day}` : day;
 }
 
 /** A sunset of HH:MM in the place's own time, written as the reader's locale writes a time (16:30, 4:30 PM). */

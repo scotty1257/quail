@@ -103,8 +103,17 @@ describe('the card for one day', () => {
 describe('the card for a week', () => {
   const view = card(WEEK);
 
-  it('names the days Today, then by their own dates', () => {
-    expect(view.days.map((d) => d.name)).toEqual(['Today', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+  it('gives each day its weekday and date, and says which is today', () => {
+    expect(view.days.map((d) => d.name)).toEqual([
+      'Today, Sun 20 Dec',
+      'Mon 21 Dec',
+      'Tue 22 Dec',
+      'Wed 23 Dec',
+      'Thu 24 Dec',
+      'Fri 25 Dec',
+      'Sat 26 Dec',
+    ]);
+    expect(draw(WEEK)).toContain('<span>Mon 21 Dec</span>');
   });
 
   it('puts every bar on one scale, from the coldest low to the warmest high', () => {
@@ -144,10 +153,10 @@ describe('the card for a week', () => {
   it('names a day from its date in UTC, so the reader’s time zone cannot move it', () => {
     for (const tz of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'UTC']) {
       vi.stubEnv('TZ', tz);
-      expect(dayName('2026-12-21', 1, 'en-US')).toBe('Mon');
-      expect(dayName('2026-12-26', 6, 'en-US')).toBe('Sat');
+      expect(dayName('2026-12-21', 1, 'en-US')).toBe('Mon, Dec 21');
+      expect(dayName('2026-12-26', 6, 'en-US')).toBe('Sat, Dec 26');
     }
-    expect(dayName('2026-12-21', 0, 'en-US')).toBe('Today');
+    expect(dayName('2026-12-21', 0, 'en-US')).toBe('Today, Mon, Dec 21');
   });
 
   afterEach(() => {
@@ -164,7 +173,7 @@ describe('an old forecast', () => {
   });
 
   it('names its first day by the date, since that day may no longer be today', () => {
-    expect(card(WEEK, AT + 26 * 60 * 60_000).days[0].name).toBe('Sun');
+    expect(card(WEEK, AT + 26 * 60 * 60_000).days[0].name).toBe('Sun 20 Dec');
   });
 });
 
@@ -174,8 +183,8 @@ describe('what a screen reader hears', () => {
     expect(out).toMatch(/<div class="weather-card" aria-hidden="true"><div class="weather-scene"><canvas /);
     const summary = out.match(/<figcaption class="sr-only">(.*?)<\/figcaption>/)?.[1] ?? '';
     expect(summary).toContain('Portland, Oregon: 46°, rain.');
-    expect(summary).toContain('Today: rain, low 42°, high 49°, 85% chance of rain.');
-    expect(summary).toContain('Fri: snow, low 28°, high 36°, 60% chance of snow.');
+    expect(summary).toContain('Today, Sun 20 Dec: rain, low 42°, high 49°, 85% chance of rain.');
+    expect(summary).toContain('Fri 25 Dec: snow, low 28°, high 36°, 60% chance of snow.');
   });
 
   it('reads the facts of a one-day card', () => {

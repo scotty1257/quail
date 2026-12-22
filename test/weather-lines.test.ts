@@ -70,10 +70,10 @@ describe('the icon as half blocks', () => {
 });
 
 describe('day names', () => {
-  it('calls the first day Today and the rest by their short weekday, read in UTC', () => {
-    expect(dayName('2026-12-21', 0)).toBe('Today');
-    expect(dayName('2026-12-22', 1)).toBe('Tue');
-    expect(dayName('2026-12-27', 6)).toBe('Sun');
+  it('gives each day its short weekday and date, read in UTC, and says which is today', () => {
+    expect(dayName('2026-12-21', true)).toBe('Today, Mon 21 Dec');
+    expect(dayName('2026-12-22', false)).toBe('Tue 22 Dec');
+    expect(dayName('2027-01-03', false)).toBe('Sun 3 Jan');
   });
 });
 
@@ -115,10 +115,17 @@ describe('the card for a week', () => {
   const card = weatherCard(week, { width: 80, now: AT });
   const rows = card.days.map(text);
 
-  it('has a row a day, named Today and then by weekday', () => {
-    expect(rows).toHaveLength(7);
-    expect(rows.map((r) => r.split(' ')[0])).toEqual(['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
-    expect(rows[0]).toMatch(/^Today\s+Rain\s+85%\s+42° [─━]+ 49°$/);
+  it('has a row a day, each with its weekday and date', () => {
+    expect(rows.map((r) => r.split(/\s{2,}/)[0])).toEqual([
+      'Today, Mon 21 Dec',
+      'Tue 22 Dec',
+      'Wed 23 Dec',
+      'Thu 24 Dec',
+      'Fri 25 Dec',
+      'Sat 26 Dec',
+      'Sun 27 Dec',
+    ]);
+    expect(rows[0]).toMatch(/^Today, Mon 21 Dec\s+Rain\s+85%\s+42° [─━]+ 49°$/);
     expect(rows[3]).toContain('Snow');
     expect(rows[4]).toContain('Thunderstorms');
   });
@@ -157,6 +164,15 @@ describe('the card for a week', () => {
     expect(stringWidth(tiny[0])).toBeLessThanOrEqual(40);
     expect(tiny[0]).not.toContain('Rain');
     expect(tiny[0]).toMatch(/━/);
+    // "Today, " goes before the condition words do; the weekday and date always stay.
+    expect(narrow[0]).toMatch(/^Mon 21 Dec /);
+    expect(tiny[0]).toMatch(/^Mon 21 Dec /);
+  });
+
+  it('does not call the first day today once the forecast is old', () => {
+    const later = AT + 26 * 3_600_000;
+    expect(text(weatherCard(week, { width: 80, now: later }).days[0])).toMatch(/^Mon 21 Dec /);
+    expect(text(weatherCard(week, { width: 80, now: later, plain: true }).days[0])).toMatch(/^Mon 21 Dec: rain/);
   });
 });
 
@@ -190,7 +206,7 @@ describe('the card under a weather row', () => {
 
   it('adds a row a day for a week', () => {
     const out = render(props({ output: 'text', summary: 'rain, 46°F', weather: week }));
-    for (const name of ['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) expect(out).toMatch(new RegExp(`${name} `));
+    for (const name of ['Today, Mon 21 Dec', 'Tue 22 Dec', 'Sun 27 Dec']) expect(out).toContain(`${name} `);
     expect(out).toContain('━');
   });
 
@@ -228,8 +244,8 @@ describe('the card under a weather row', () => {
     const out = render(props({ output: 'text', summary: 'rain, 46°F', weather: week }));
     expect(out).not.toMatch(/[▀▄─━]/);
     expect(out).toContain('46° rain');
-    expect(out).toContain('Today: rain, 85% chance of rain, low 42°, high 49°');
-    expect(out).toContain('Tue: overcast, low 40°, high 50°');
+    expect(out).toContain('Today, Mon 21 Dec: rain, 85% chance of rain, low 42°, high 49°');
+    expect(out).toContain('Tue 22 Dec: overcast, low 40°, high 50°');
   });
 
   it('leaves the icon out when the terminal has no colour', () => {

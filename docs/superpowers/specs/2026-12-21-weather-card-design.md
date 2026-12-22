@@ -31,7 +31,7 @@ summary on the tool row.
   horizontal range bar: "Low 42°" on the left, then the bar, then "High 49°", with an accent dot at the temperature
   now.
 - **Two to seven days.** In place of the facts and range, one row a day:
-  - the day's name ("Today", then "Mon", "Tue" and so on, from the forecast's own dates)
+  - the day's name ("Today, Mon 21 Dec", then "Tue 22 Dec" and so on, from the forecast's own dates)
   - a 14×14 pixel icon for the day's condition, which moves
   - the chance of rain or snow, in the rain colour, shown only when it is 20% or more
   - the low, a range bar and the high
