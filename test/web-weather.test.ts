@@ -4,10 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WEATHER_ICON_DARK, weatherIcon } from '../src/art/weather';
 import { WEATHER_KINDS, type WeatherDisplay } from '../src/interaction/weather';
 import { PixelArt } from '../web/src/pixel/Art';
-import { SCENE_H, type SceneRect, SKY, sceneShelter, weatherScene } from '../web/src/pixel/weatherscene';
+import { QUAIL_ROOM, SCENE_H, type SceneRect, SKY, sceneShelter, weatherScene } from '../web/src/pixel/weatherscene';
 import { WeatherView } from '../web/src/views/WeatherView';
 import { artPixel, artWidth, dayName, forecastFrom, weatherCard } from '../web/src/weather';
-import { contrast, token } from './css';
+import { contrast, declared, lengthPx, token } from './css';
 
 /** Sunday 20 December 2026, 17:14 UTC. */
 const AT = Date.UTC(2026, 11, 20, 17, 14);
@@ -283,5 +283,39 @@ describe('the scene', () => {
         for (const sky of SKY[theme][kind])
           expect(contrast(words, sky), `${theme} ${kind} ${sky}`).toBeGreaterThan(4.5);
       }
+  });
+});
+
+describe('the words over the sky', () => {
+  it('keeps the quail, its umbrella and its snow cap within QUAIL_ROOM art pixels of the right edge', () => {
+    for (const W of [115, 160, 200])
+      for (const kind of WEATHER_KINDS)
+        for (const r of weatherScene(W, kind, 'dark', 0))
+          if (['quail', 'pole', 'umbrella', 'cap'].includes(r.part))
+            expect(r.x, `${kind} ${r.part}`).toBeGreaterThanOrEqual(W - QUAIL_ROOM);
+  });
+
+  it('stop short of the quail at every art pixel size, so a long place never runs over the bird', () => {
+    const end = declared('.weather-headline', 'inset-inline-end');
+    expect(end).toBeDefined();
+    for (const pixel of ['calc(var(--spacing-0-5) * 2)', 'calc(var(--spacing-0-5) * 1.5)']) {
+      const px = lengthPx(pixel);
+      expect(lengthPx(end ?? '', { 'quail-pixel': pixel })).toBeGreaterThanOrEqual(QUAIL_ROOM * px);
+    }
+    expect(declared('.weather[data-narrow] .weather-headline', 'inset-inline-end')).toBeUndefined();
+  });
+
+  it('keeps the condition and the place to one line each, cut with an ellipsis', () => {
+    for (const selector of ['.weather-condition', '.weather-place']) {
+      expect(declared(selector, 'white-space'), selector).toBe('nowrap');
+      expect(declared(selector, 'overflow'), selector).toBe('hidden');
+      expect(declared(selector, 'text-overflow'), selector).toBe('ellipsis');
+    }
+    const long = { ...ONE, place: 'San Francisco, California, United States of America, North America' };
+    const out = draw(long);
+    expect(out).toContain(`<span class="weather-place">${long.place}</span>`);
+    expect(out).toContain('<span class="weather-condition">Rain</span>');
+    // The summary keeps the whole name, for a screen reader.
+    expect(out).toContain(`<figcaption class="sr-only">${long.place}: 46°`);
   });
 });

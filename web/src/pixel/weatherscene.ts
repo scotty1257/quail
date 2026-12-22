@@ -101,10 +101,16 @@ const rnd = (n: number) => {
   return x - Math.floor(x);
 };
 
+/**
+ * The art pixels at the scene's right edge that the quail, its umbrella and its snow cap stand in. The words over the
+ * sky stop this far from the card's right edge (app.css, .weather-headline), so a long place never runs over the bird.
+ */
+export const QUAIL_ROOM = 52;
+
 /** Where the ground starts, from the top. */
 const groundY = SCENE_H - 6;
-/** The quail's top left: it stands on the ground, 52 art pixels in from the right. */
-const birdAt = (width: number) => ({ x: width - 52, y: groundY - 31 });
+/** The quail's top left: it stands on the ground, QUAIL_ROOM art pixels in from the right. */
+const birdAt = (width: number) => ({ x: width - QUAIL_ROOM, y: groundY - 31 });
 
 /**
  * The part of the scene the umbrella shelters, in art pixels: the canopy's columns, from its top down. No drop or

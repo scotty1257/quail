@@ -5512,10 +5512,17 @@ button.row-title:disabled {
   image-rendering: pixelated;
 }
 
+/*
+ * The words over the sky stop short of the quail: it stands in the scene's last 52 art pixels (QUAIL_ROOM in
+ * weatherscene.ts), measured from the canvas's right edge, which is at or past the card's, so the bird starts no
+ * nearer than this. The condition and the place keep to one line each, cut with an ellipsis; the summary a screen
+ * reader hears has them whole.
+ */
 .weather-headline {
   position: absolute;
   inset-block-start: var(--spacing-4);
   inset-inline-start: var(--spacing-5);
+  inset-inline-end: calc(var(--quail-pixel) * 52 + var(--spacing-2));
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -5527,6 +5534,13 @@ button.row-title:disabled {
 .weather[data-narrow] .weather-headline {
   inset-block-start: var(--spacing-3);
   inset-inline-start: var(--spacing-3);
+}
+
+.weather-condition,
+.weather-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .weather-temp {

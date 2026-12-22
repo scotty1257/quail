@@ -148,8 +148,8 @@ export function WeatherView({
           <SceneCanvas width={artWidth(width)} kind={view.scene} theme={theme} frame={frame} />
           <p className="weather-headline">
             <b className="weather-temp">{view.temp}</b>
-            <span>{view.condition}</span>
-            <span>{view.place}</span>
+            <span className="weather-condition">{view.condition}</span>
+            <span className="weather-place">{view.place}</span>
           </p>
         </div>
         {view.range ? (
