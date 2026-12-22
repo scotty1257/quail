@@ -5,6 +5,8 @@
  * CSS custom highlights, painted over the text with nothing added to it, so React's tree and a selection are untouched.
  */
 
+import { readerJumped } from './follow';
+
 /** The most matches kept: a letter or two in a long conversation has more than anyone steps through. */
 export const MAX_MATCHES = 2000;
 
@@ -93,15 +95,37 @@ class InlineText {
 }
 
 /**
- * Which match to stand on after a search: the first at or after the one stood on before, else the first at or below
- * the top of what is in view, else the first. -1 with none.
+ * Where a match stands, kept as its text node, the offset in it and its place in the count. A live Range won't do:
+ * React gives a text node that grows its whole new text, and that moves every range in it to the node's start.
  */
-export function startingMatch(matches: readonly Range[], before: Range | undefined, top: number): number {
+export interface FindPlace {
+  node: Node;
+  offset: number;
+  at: number;
+}
+
+export const placeOf = (match: Range, at: number): FindPlace => ({
+  node: match.startContainer,
+  offset: match.startOffset,
+  at,
+});
+
+/**
+ * Which match to stand on after a search: the first at or after the place stood on before, or when its text was drawn
+ * again in new elements the one with the same number, for text streams in below it. Without such a place, the first at
+ * or below the top of what is in view, else the first. -1 with none.
+ */
+export function startingMatch(matches: readonly Range[], before: FindPlace | undefined, top: number): number {
   if (matches.length === 0) return -1;
-  if (before?.startContainer.isConnected) {
-    const at = matches.findIndex((m) => m.compareBoundaryPoints(Range.START_TO_START, before) >= 0);
-    return Math.max(0, at);
+  if (before?.node.isConnected) {
+    const place = document.createRange();
+    place.setStart(before.node, Math.min(before.offset, before.node.nodeValue?.length ?? 0));
+    return Math.max(
+      0,
+      matches.findIndex((m) => m.compareBoundaryPoints(Range.START_TO_START, place) >= 0),
+    );
   }
+  if (before && before.at < matches.length) return before.at;
   return Math.max(
     0,
     matches.findIndex((m) => m.getBoundingClientRect().bottom >= top),
@@ -132,17 +156,52 @@ export function paintMatches(matches: readonly Range[], current: Range | undefin
   CSS.highlights.set(CURRENT, on);
 }
 
-/** Scrolls each scroller around a match just enough to bring it to the middle, when it is not in view already. */
-export function revealMatch(match: Range): void {
-  for (let el = match.startContainer.parentElement; el; el = el.parentElement) {
+/** How far inside a scroller a match should stand: the height of the fade under a conversation's top bar. */
+const CLEAR_PX = 48;
+/** The gap between the match and the find bar or the dock. */
+const GAP_PX = 8;
+
+/**
+ * Scrolls each scroller around a match, when the match is not comfortably in the part of it that shows, to bring it to
+ * the middle of that part: clear of the fade under the top bar, the find bar, and the dock with its cards. It jumps
+ * rather than glides, as Find does in a browser, so Reduce Motion has nothing to stop. The move is the reader's, so a
+ * transcript that is following a reply stays where Find put it.
+ */
+export function revealMatch(match: Range, bar?: Element | null): void {
+  const start = match.startContainer.parentElement;
+  const dock = start?.closest(DOCK);
+  for (let el = start; el; el = el.parentElement) {
+    // The dock floats over the transcript: its own text is in view wherever the transcript is.
+    if (dock && !dock.contains(el)) return;
     const { overflowX, overflowY } = getComputedStyle(el);
-    const box = el.getBoundingClientRect();
     const at = match.getBoundingClientRect();
-    if (scrolls(overflowY) && el.scrollHeight > el.clientHeight && (at.top < box.top || at.bottom > box.bottom))
-      el.scrollTop += (at.top + at.bottom - box.top - box.bottom) / 2;
+    const was = el.scrollTop;
+    if (scrolls(overflowY) && el.scrollHeight > el.clientHeight) {
+      const { top, bottom } = clearPart(el, bar);
+      if (at.top < top || at.bottom > bottom) scrollBy(el, 0, (at.top + at.bottom - top - bottom) / 2);
+    }
+    const box = el.getBoundingClientRect();
     if (scrolls(overflowX) && el.scrollWidth > el.clientWidth && (at.left < box.left || at.right > box.right))
-      el.scrollLeft += (at.left + at.right - box.left - box.right) / 2;
+      scrollBy(el, (at.left + at.right - box.left - box.right) / 2, 0);
+    if (el.scrollTop !== was) readerJumped(el);
   }
 }
+
+/** What floats over a conversation's end: the composer and the cards docked on it (views/Conversation.tsx). */
+const DOCK = '.dock';
+
+/** The part of a scroller nothing covers, less a margin that a short one keeps small. */
+function clearPart(scroller: Element, bar: Element | null | undefined): { top: number; bottom: number } {
+  const box = scroller.getBoundingClientRect();
+  const margin = Math.min(CLEAR_PX, box.height / 4);
+  const covered = bar ? bar.getBoundingClientRect().bottom + GAP_PX : 0;
+  const top = Math.max(box.top + margin, covered);
+  const dock = scroller.querySelector(DOCK)?.getBoundingClientRect().top;
+  const bottom = Math.min(box.bottom - margin, dock === undefined ? box.bottom : dock - GAP_PX);
+  // A tall card can leave less than a line: the match then goes right under the top.
+  return { top, bottom: Math.max(top, bottom) };
+}
+
+const scrollBy = (el: Element, left: number, top: number) => el.scrollBy({ left, top, behavior: 'instant' });
 
 const scrolls = (overflow: string) => overflow === 'auto' || overflow === 'scroll';

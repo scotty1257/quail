@@ -64,11 +64,16 @@ export function restartableServer(config: Config, model: string): RestartableSer
 }
 
 /**
- * What the owner reads as the server is started: a lost connection only for one that had answered since quail
- * started. One that was never up is only starting, which is routine, and no warning.
+ * What the owner reads as the server is started: only starting, which is routine and no warning, for one that was
+ * never up: nothing listened at its address (the connection was refused) and it hasn't answered since quail started.
+ * Anything else is a lost connection, a server that took the first message and crashed too.
  */
-export function restartNotice(server: RestartableServer): { text: string; tone?: 'info'; discard?: true } {
-  if (!serverSeen(server.address)) return { text: `Starting ${server.name}…`, tone: 'info' };
+export function restartNotice(
+  server: RestartableServer,
+  failed: Error,
+): { text: string; tone?: 'info'; discard?: true } {
+  const refused = failed instanceof BackendError && failed.code === 'ECONNREFUSED';
+  if (refused && !serverSeen(server.address)) return { text: `Starting ${server.name}…`, tone: 'info' };
   return { text: `Lost the connection to ${server.name} — restarting it and trying again`, discard: true };
 }
 

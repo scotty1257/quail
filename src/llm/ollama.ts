@@ -7,6 +7,7 @@ import {
   type BackendEvent,
   type Capabilities,
   type ChatRequest,
+  connectCode,
   isAbort,
   isBadToolCall,
   NO_CAPS,
@@ -35,8 +36,8 @@ interface DoneChunk {
 }
 
 export class OllamaUnavailable extends BackendError {
-  constructor(message: string) {
-    super(message, 'unavailable');
+  constructor(message: string, code?: string) {
+    super(message, 'unavailable', undefined, code);
   }
 }
 
@@ -76,7 +77,7 @@ export function mapOllamaError(e: unknown, host: string): Error {
       'server',
       (e as { status_code?: number })?.status_code,
     );
-  const code = (e as { cause?: { code?: string } })?.cause?.code;
+  const code = connectCode(e);
   // Refused, or the server went away mid-response (it was stopped or crashed).
   if (
     /ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET|terminated|other side closed|socket hang up/i.test(msg) ||
@@ -85,6 +86,7 @@ export function mapOllamaError(e: unknown, host: string): Error {
   )
     return new OllamaUnavailable(
       `Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`,
+      code,
     );
   const status = (e as { status_code?: number })?.status_code;
   if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);

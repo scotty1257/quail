@@ -304,8 +304,8 @@ const rowName = (item: RecentItem, mode: Mode): string =>
 const ACTIVITY_TEXT: Record<ChatActivity, string> = { running: 'Running', waiting: 'Waiting for you' };
 
 /**
- * A row's mark: an open ring that turns while the conversation runs, a filled dot while it waits for an answer. The
- * shapes differ, so neither the colour nor the motion has to be seen to tell them apart.
+ * A row's mark: an open ring that turns while the conversation runs, a filled diamond while it waits for an answer.
+ * The shapes differ, so neither the colour nor the motion has to be seen to tell them apart.
  */
 function ActivityMark({ activity }: { activity: ChatActivity }): ReactNode {
   return (

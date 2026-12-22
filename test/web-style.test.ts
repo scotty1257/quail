@@ -754,8 +754,8 @@ describe('the browser stylesheet', () => {
     // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
     // toolbar's round button), the avatar, the dots (a Recent row's mode, the turn stats' cache
     // dot, live thinking's three, the dot in a neutral step's ring, the weather card's dot for now) and the rings (the
-    // model menu's placeholder mark where a lab's logo would be, a tool step's mark on the timeline, a running or
-    // waiting conversation's in Recent) are the only things drawn fully round, whichever
+    // model menu's placeholder mark where a lab's logo would be, a tool step's mark on the timeline, a running
+    // conversation's in Recent) are the only things drawn fully round, whichever
     // way a rule writes it.
     expect(themeValue('radius-full')).toBeUndefined();
     expect(CSS).not.toContain('--radius-full');
@@ -765,7 +765,7 @@ describe('the browser stylesheet', () => {
     expect(round).toEqual([
       '.shell-sidebar-toggle',
       '.shell-recent-dot',
-      '.shell-recent-mark',
+      '.shell-recent-mark[data-activity="running"]',
       '.shell-avatar',
       '.thinking-dots > span',
       '.tool-ring',
@@ -1060,6 +1060,22 @@ describe('the browser stylesheet', () => {
     );
     expect(contrast(token('color-text-accent')[theme], muted), 'text-accent on the tint').toBeGreaterThanOrEqual(4.5);
     expect(contrast(token('color-text-primary')[theme], muted), 'ink on the tint').toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(THEMES)('marks the match Find is on solidly, and the others faintly, in the %s theme', (theme) => {
+    const fill = (name: string) => declaredAtTop(`::highlight(${name})`, 'background-color') ?? '';
+    for (const ground of ['color-background-body', 'color-background-surface', 'quail-code-fill']) {
+      const page = token(ground)[theme];
+      const current = paint(fill('quail-find-current'), theme, page);
+      const other = paint(fill('quail-find'), theme, page);
+      const words = paint(declaredAtTop('::highlight(quail-find-current)', 'color') ?? '', theme, current);
+      expect(contrast(words, current), `${ground}: its words`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(current, page), `${ground}: on the page`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(current, other), `${ground}: beside the others`).toBeGreaterThanOrEqual(4.5);
+      // The others show, and no more.
+      expect(contrast(other, page), `${ground}: the others`).toBeGreaterThan(1.1);
+      expect(contrast(other, page), `${ground}: the others`).toBeLessThan(1.35);
+    }
   });
 
   it.each(THEMES)('stands the selected sidebar row out from the sidebar more than a hovered one, in %s', (theme) => {

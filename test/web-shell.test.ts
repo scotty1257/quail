@@ -138,11 +138,16 @@ describe('the app shell', () => {
     // The mode is in the row's name, which is read in place of what the row holds: it says the mark too.
     const named = drawer({ current: 'home', recent: [{ ...recent[1], mode: 'code' as const }] });
     expect(named).toContain('aria-label="Beta, Code, Waiting for you"');
-    // A ring open on one side, and a filled dot: told apart with no colour and nothing moving.
+    // A ring open on one side, and a diamond: told apart with no colour and nothing moving, and neither is the
+    // filled circle in the row's mode colour that every row starts with.
     const mark = (activity: string) => `.shell-recent-mark[data-activity="${activity}"]`;
     expect(declaredAtTop(mark('running'), 'border-block-end-color')).toBe('transparent');
     expect(declaredAtTop(mark('running'), 'background-color')).toBeUndefined();
-    expect(declaredAtTop(mark('waiting'), 'background-color')).toBeDefined();
+    expect(declaredAtTop('.shell-recent-mark', 'border-radius')).toBeUndefined();
+    expect(declaredAtTop(mark('waiting'), 'border-radius')).toBeUndefined();
+    expect(declaredAtTop(mark('waiting'), 'rotate')).toBe('45deg');
+    // No mode's colour: ink, where chat's dot is the accent.
+    expect(declaredAtTop(mark('waiting'), 'background-color')).toBe('var(--color-text-primary)');
   });
 
   describe('on a wide window, the icon rail', () => {

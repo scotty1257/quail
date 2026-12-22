@@ -150,10 +150,18 @@ export class BackendError extends Error {
     message: string,
     readonly kind: BackendErrorKind,
     readonly status?: number,
+    /** Why the connection failed, as Node names it (ECONNREFUSED, ECONNRESET…), when that is what went wrong. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'BackendError';
   }
+}
+
+/** The code of a failed fetch, which keeps it in its cause: 'ECONNREFUSED' when nothing listens at the address. */
+export function connectCode(e: unknown): string | undefined {
+  const code = (e as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+  return typeof code === 'string' ? code : undefined;
 }
 
 /** The error every backend throws when its signal aborts the request. */

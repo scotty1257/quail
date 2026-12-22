@@ -3,7 +3,16 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopBridge } from '../desktop';
-import { countText, findMatches, paintMatches, revealMatch, startingMatch, stepMatch } from '../find';
+import {
+  countText,
+  type FindPlace,
+  findMatches,
+  paintMatches,
+  placeOf,
+  revealMatch,
+  startingMatch,
+  stepMatch,
+} from '../find';
 import { NavArrowDown, NavArrowUp, Xmark } from '../icons';
 
 /** How long the page may go on changing (a reply streaming in) before the marks and the count are brought up to date. */
@@ -33,32 +42,41 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   /** The latest matches and the one stood on, read by the menu's commands and the page's observer. */
-  const now = useRef<{ matches: Range[]; at: number; query: string }>({ matches: [], at: -1, query: '' });
+  const now = useRef<{ matches: Range[]; at: number; place?: FindPlace; query: string }>({
+    matches: [],
+    at: -1,
+    query: '',
+  });
+  /** The page changed since the last search, so the matches may no longer be where they were. */
+  const stale = useRef(false);
   const cameFrom = useRef<Element | null>(null);
 
   const stand = useCallback((matches: Range[], at: number, reveal: boolean) => {
-    now.current = { ...now.current, matches, at };
-    paintMatches(matches, matches[at]);
-    if (reveal && matches[at]) revealMatch(matches[at]);
+    const match = matches[at];
+    now.current = { ...now.current, matches, at, place: match && placeOf(match, at) };
+    paintMatches(matches, match);
+    if (reveal && match) revealMatch(match, bar.current);
     setFound({ at, count: matches.length });
   }, []);
 
   const search = useCallback(
     (reveal: boolean) => {
-      const { matches: old, at, query: wanted } = now.current;
+      const { place, query: wanted } = now.current;
+      stale.current = false;
       const root = searched();
       const matches = findMatches(root, wanted, bar.current);
-      stand(matches, startingMatch(matches, old[at], Math.max(0, root.getBoundingClientRect().top)), reveal);
+      stand(matches, startingMatch(matches, place, Math.max(0, root.getBoundingClientRect().top)), reveal);
     },
     [stand],
   );
 
   const step = useCallback(
     (by: 1 | -1) => {
+      if (stale.current) search(false);
       const { matches, at } = now.current;
       stand(matches, stepMatch(at, by, matches.length), true);
     },
-    [stand],
+    [search, stand],
   );
 
   const show = useCallback(() => {
@@ -72,7 +90,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
 
   const close = useCallback(() => {
     setOpen(false);
-    now.current = { ...now.current, matches: [], at: -1 };
+    now.current = { ...now.current, matches: [], at: -1, place: undefined };
     paintMatches([], undefined);
     setFound(NOTHING);
     const back = cameFrom.current;
@@ -102,7 +120,9 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
     search(true);
     let due: ReturnType<typeof setTimeout> | undefined;
     const changed = new MutationObserver((records) => {
-      if (due !== undefined || records.every((r) => bar.current?.contains(r.target))) return;
+      if (records.every((r) => bar.current?.contains(r.target))) return;
+      stale.current = true;
+      if (due !== undefined) return;
       due = setTimeout(() => {
         due = undefined;
         search(false);

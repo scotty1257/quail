@@ -186,6 +186,11 @@ const READER_JUMP = 'quail-reader-jump';
 /** Scrolls `el` into view as the reader's own move: unless the page is still at its end, it stops following it. */
 export function showToReader(el: Element): void {
   el.scrollIntoView({ block: 'nearest' });
+  readerJumped(el);
+}
+
+/** Says that what `el` holds, or is in, was just scrolled for the reader (Find): the end is followed only from there. */
+export function readerJumped(el: Element): void {
   el.dispatchEvent(new CustomEvent(READER_JUMP, { bubbles: true }));
 }
 

@@ -59,7 +59,23 @@ const HELPERS = `
   const current = () => [...(CSS.highlights.get('quail-find-current') ?? [])].map((r) => r.toString()).join('|');
   await wait();`;
 
-const page = (script: string) => inPage({ entry: ENTRY, body: BODY, script: `${HELPERS}\n${script}` });
+const page = (script: string, body = BODY, css = '.find-bar { position: fixed; top: 0; right: 0; }') =>
+  inPage({ entry: ENTRY, body, css, script: `${HELPERS}\n${script}` });
+
+/** A conversation's shape: a scroller under the top bar, with the dock floating over its end, and the bar in place. */
+const CONVERSATION = `
+  <div role="main">
+    <div class="scroller">
+      <div class="lines">${Array.from({ length: 60 }, (_, i) => `<p>${i % 6 === 1 ? 'needle' : 'line'} ${i}</p>`).join('')}</div>
+      <div class="dock"><p>needle in the dock</p></div>
+    </div>
+  </div>`;
+const CONVERSATION_CSS = `
+  body { margin: 0; }
+  .find-bar { position: fixed; top: 48px; right: 16px; width: 384px; height: 38px; }
+  .scroller { position: absolute; top: 48px; left: 0; right: 0; height: 500px; overflow-y: auto; }
+  .scroller p { margin: 0; height: 30px; }
+  .dock { position: sticky; bottom: 0; height: 150px; background: #fff; }`;
 
 describe('the count and the steps', () => {
   it('says where you are, that there is nothing, or nothing at all before you type', () => {
@@ -150,5 +166,78 @@ describe.runIf(process.platform === 'darwin')('the find bar', () => {
     expect(got.before).toEqual({ count: '2 of 3', top: 0 });
     expect(got.after).toMatchObject({ count: '3 of 4', current: 'needle' });
     expect(got.gone).toBe('No matches');
+  }, 60_000);
+
+  it('keeps its place while the text it stands in streams, and Find Next goes on from there', async () => {
+    const got = await page(`
+      const text = document.getElementById('far').firstChild;
+      text.data = 'needle one, needle two, needle three';
+      await menu('find');
+      await type('needle');
+      await menu('findPrevious');
+      const seen = [count()];
+      // React gives a growing text node its whole new text, which drops every range in it to the node's start.
+      for (const more of [' and', ' and needle four']) { text.data += more; await wait(); await wait(); seen.push(count()); }
+      // Asked before the page has been read again: the step still goes on from where the reader stands.
+      text.data += ', needle five';
+      await new Promise((r) => setTimeout(r));
+      for (const fn of fns) fn({ kind: 'findNext' });
+      await wait(); await wait(); seen.push(count());
+      return seen;
+    `);
+    expect(got).toEqual(['5 of 5', '5 of 5', '5 of 6', '6 of 7']);
+  }, 60_000);
+
+  it('keeps its place when the streamed text is drawn again in new elements', async () => {
+    const got = await page(`
+      const far = document.getElementById('far');
+      far.textContent = 'needle one, needle two';
+      await menu('find');
+      await type('needle');
+      await menu('findPrevious');
+      const before = count();
+      far.innerHTML = '<b>needle</b> one, <b>needle</b> two, needle three';
+      await wait(); await wait();
+      return [before, count()];
+    `);
+    expect(got).toEqual(['4 of 4', '4 of 5']);
+  }, 60_000);
+
+  it('stops each match clear of the top bar, the bar itself and the dock, and leaves one already clear alone', async () => {
+    const got = await page(
+      `
+      await menu('find');
+      await type('needle');
+      const scroller = document.querySelector('.scroller');
+      const jumps = [];
+      scroller.addEventListener('quail-reader-jump', () => jumps.push(count()));
+      const dock = document.querySelector('.dock').getBoundingClientRect().top;
+      const at = [];
+      for (const kind of [...Array(9).fill('findNext'), ...Array(9).fill('findPrevious')]) {
+        const was = scroller.scrollTop;
+        await menu(kind);
+        const [range] = CSS.highlights.get('quail-find-current');
+        const box = range.getBoundingClientRect();
+        at.push({ top: box.top, bottom: box.bottom, moved: scroller.scrollTop - was });
+      }
+      const end = scroller.scrollTop;
+      await menu('findPrevious');
+      const inDock = { text: current(), moved: scroller.scrollTop - end };
+      return { at, dock, bar: bar().getBoundingClientRect().bottom, jumps: jumps.length, inDock };
+      `,
+      CONVERSATION,
+      CONVERSATION_CSS,
+    );
+    // The first match is on the second line, which the page can't scroll any lower than it is.
+    const clear = got.at.slice(0, 17);
+    for (const m of clear) {
+      expect(m.top).toBeGreaterThan(Math.max(got.bar, 48 + 48));
+      expect(m.bottom).toBeLessThan(got.dock);
+    }
+    expect(clear.some((m: { moved: number }) => m.moved === 0)).toBe(true);
+    // The transcript is told each move is the reader's, so a streaming reply doesn't pull it back to the end.
+    expect(got.jumps).toBe(got.at.filter((m: { moved: number }) => m.moved !== 0).length);
+    // The dock's own text is in view wherever the transcript is.
+    expect(got.inDock.moved).toBe(0);
   }, 60_000);
 });

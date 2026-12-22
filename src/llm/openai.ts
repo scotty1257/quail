@@ -6,6 +6,7 @@ import {
   type BackendEvent,
   type Capabilities,
   type ChatRequest,
+  connectCode,
   type DraftedCall,
   isAbort,
   isBadToolCall,
@@ -395,7 +396,7 @@ export class OpenAIBackend implements Backend {
       if (e instanceof BackendError) throw e;
       const timeout = timeoutPhase(e);
       if (timeout) throw timeoutError(`${r.provider} at ${r.baseUrl}`, timeout, addressSetting(r));
-      throw new BackendError(`Can't reach ${r.provider} at ${r.baseUrl}.`, 'unavailable');
+      throw new BackendError(`Can't reach ${r.provider} at ${r.baseUrl}.`, 'unavailable', undefined, connectCode(e));
     }
     if (!res.ok || !res.body) await fail(res, r);
 

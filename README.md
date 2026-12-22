@@ -1130,7 +1130,7 @@ web has the pane too, and there the chips under a turn's steps open it at the fi
 ⌘G and ⇧⌘G step through and Esc closes it. Text in a folded step is not searched until you open the step.
 
 **Keeping several conversations going.** The sidebar marks a conversation that is running with a ring and one that
-waits for your answer with a dot, whether or not a window shows it. What you typed in a message box is kept, until you
+waits for your answer with a diamond, whether or not a window shows it. What you typed in a message box is kept, until you
 quit, when you open another conversation. Esc stops the turn when nothing else is open to close; a message that was
 queued behind it then has a Send button. Home opens in the mode and folder you last started in.
 

@@ -1428,7 +1428,7 @@ export class Session {
     if (failed) {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
-      yield { type: 'notice', ...restartNotice(server) };
+      yield { type: 'notice', ...restartNotice(server, failed) };
       await server.restart(failed);
       state.partial = '';
       this.nextStep = 'retry';

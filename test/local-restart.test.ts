@@ -79,6 +79,14 @@ describe('llama-server stopping in the middle of a turn', () => {
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'good morning' });
   });
 
+  it('that was up all along and drops the first message is a lost connection, not a start', async () => {
+    const s = await session(true);
+    start.ensure.mockResolvedValue(undefined);
+    llama.script = [{ dropConnection: true }, { content: 'back again' }];
+    const notices = (await run(s, 'hi')).filter((e) => e.type === 'notice');
+    expect(notices).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Lost the connection/) })]);
+  });
+
   it('that was up when quail last asked is a lost connection, on the first message too', async () => {
     const s = await session(true);
     expect(await llamaHealth(port)).toBe('ok');

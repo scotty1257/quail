@@ -667,8 +667,9 @@
 }
 
 /*
- * A running conversation's ring, open on one side so it reads as a ring at rest too, and a waiting one's filled dot.
- * Both are drawn in the row's own colours, 3:1 on it and more; the shape tells them apart, not the colour.
+ * A running conversation's ring, open on one side so it reads as a ring at rest too, and a waiting one's filled
+ * diamond. The shape tells them apart, and from the round dot in the mode's colour at the row's start; the diamond is
+ * ink, which no mode's dot is.
  */
 .shell-recent-mark {
   box-sizing: border-box;
@@ -676,18 +677,18 @@
   flex: none;
   width: var(--spacing-2);
   height: var(--spacing-2);
-  border: var(--focus-outline-width) solid var(--color-icon-secondary);
-  border-radius: 50%;
 }
 
 .shell-recent-mark[data-activity="running"] {
+  border: var(--focus-outline-width) solid var(--color-icon-secondary);
+  border-radius: 50%;
   border-block-end-color: transparent;
   animation: quail-mark-turn var(--quail-pulse) linear infinite;
 }
 
 .shell-recent-mark[data-activity="waiting"] {
-  border-color: var(--color-text-accent);
-  background-color: var(--color-text-accent);
+  background-color: var(--color-text-primary);
+  rotate: 45deg;
 }
 
 @keyframes quail-mark-turn {
@@ -8749,7 +8750,7 @@ button.talk-speaking:focus-visible {
 
 /* The matches, and the one the bar is on: a strong fill with its own ink, so it stands out among the pale ones. */
 ::highlight(quail-find) {
-  background-color: var(--color-accent-muted);
+  background-color: color-mix(in srgb, var(--color-accent) var(--quail-mode-tint), transparent);
 }
 
 ::highlight(quail-find-current) {
