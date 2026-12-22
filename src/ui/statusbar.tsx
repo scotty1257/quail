@@ -137,6 +137,16 @@ export function barState(
   };
 }
 
+/**
+ * The colour of a mode's name, close to the one the web app gives that mode. Read from `theme` when called, so the
+ * light palette applies.
+ */
+export function modeColor(mode: 'chat' | 'code' | 'work'): string {
+  if (mode === 'code') return theme.accent2Text;
+  if (mode === 'work') return theme.okText;
+  return theme.accent;
+}
+
 /** The badge for how actions are approved, as a filled pill. */
 function badgeSeg(badge: BarState['badge']): Seg | undefined {
   if (badge === 'plan') return { text: ' ⏸ plan ', bg: theme.think, color: theme.onAccent, bold: true };
@@ -171,7 +181,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group(
       'mode',
       10,
-      b.mode && { text: b.mode, color: theme.muted, bold: true },
+      b.mode && { text: b.mode, color: modeColor(b.mode), bold: true },
       !!b.mode && !!badge && { text: '  ' },
       badge,
     ),

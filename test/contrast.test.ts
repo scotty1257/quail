@@ -77,6 +77,35 @@ describe('the status bar is readable', () => {
   });
 });
 
+describe('the status bar’s mode name', () => {
+  const modes = ['chat', 'code', 'work'] as const;
+  /** The colour the bar gives the mode's name, with auto on so the filled badge sits beside it. */
+  const nameColour = (mode: (typeof modes)[number]) => {
+    const state: BarState = {
+      mode,
+      badge: 'auto',
+      model: 'm',
+      think: false,
+      ctxPct: 0,
+      tokens: 0,
+      jobs: 0,
+      untrusted: false,
+      netAsks: false,
+    };
+    const group = statusGroups(state)[0].find((g) => g.key === 'mode');
+    return group?.segs.find((s) => s.text === mode)?.color ?? '';
+  };
+
+  it.each(['dark', 'light'] as const)('has a colour per mode, each 4.5:1 on the %s bar', (palette) => {
+    if (palette === 'light') applyLightPalette();
+    expect(modes.map(nameColour)).toEqual([theme.accent, theme.accent2Text, theme.okText]);
+    expect(new Set(modes.map(nameColour)).size).toBe(modes.length);
+    for (const mode of modes) {
+      expect(contrast(nameColour(mode), theme.bar), `${mode} on ${theme.bar}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
 describe('Covey reads at WCAG contrast', () => {
   it.each(['light', 'dark'] as const)('reads Covey text at 4.5:1 in the %s theme', (mode) => {
     const c = COVEY[mode];

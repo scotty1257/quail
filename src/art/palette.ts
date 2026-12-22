@@ -161,6 +161,12 @@ export const DARK_PALETTE = {
    */
   mistText: '#8ea3c2',
   buffText: '#d8bd8e',
+  /**
+   * accent2 and ok as text on the status bar (the names of code and work mode): the same in the dark, a step darker in
+   * the light palette, where they reach only 4.4:1 and 4.3:1 on the bar.
+   */
+  accent2Text: '#d08a63',
+  okText: COVEY.dark.ok,
   /** Text on an accent-coloured pill. */
   onAccent: COVEY.dark.onAccent,
   /** The header card's diagonal gradient, top left to bottom right. */
@@ -200,6 +206,9 @@ export const LIGHT_PALETTE: Palette = {
   /** 4.8:1 or more on the light bar and page, where mist and buff reach 3.5:1. */
   mistText: '#4a5d7a',
   buffText: '#70542c',
+  /** 4.7:1 or more on the light bar. */
+  accent2Text: '#94472a',
+  okText: '#2b6744',
   onAccent: COVEY.light.onAccent,
   card1: '#efeae3',
   card2: '#ebe4da',
