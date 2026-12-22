@@ -9,6 +9,7 @@ import type { Location, Position } from '../lsp/protocol';
 import { resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
+import { countOf } from '../util/count';
 import { blockedFiles, rel, secretPathReason } from './fs';
 import { defineTool, type ToolContext, traitsFor, truncate } from './registry';
 
@@ -197,7 +198,7 @@ export const codeNavTool = defineTool({
       if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };
       return {
         output: tags.defs.map((d) => `${'  '.repeat(d.depth)}${d.line}: ${d.signature}`).join('\n'),
-        summary: `${tags.defs.length} symbols`,
+        summary: countOf(tags.defs.length, 'symbol'),
       };
     }
 
@@ -349,7 +350,7 @@ export const apiDocsTool = defineTool({
         .join('\n');
       return {
         output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${q} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`,
-        summary: `${members.length} members`,
+        summary: countOf(members.length, 'member'),
       };
     }
     const hits = idx.search(q, Math.min(a.limit ?? 5, 15));

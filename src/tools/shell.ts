@@ -10,6 +10,7 @@ import {
   stopProcessGroup,
   takePendingKills,
 } from '../sandbox';
+import { countOf } from '../util/count';
 import { tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
 import { defineTool, traitsFor, truncate } from './registry';
@@ -268,7 +269,7 @@ export const jobsTool = defineTool({
     if (j.offline && failed) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
-      summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${running ? 'running' : `exit ${j.exitCode}`}`,
+      summary: `${countOf(fresh.trim() ? fresh.trim().split('\n').length : 0, 'new line')} · ${running ? 'running' : `exit ${j.exitCode}`}`,
       progressed: running || !!fresh.trim(),
       idle: running && !fresh.trim(),
     };
@@ -401,7 +402,7 @@ export const runCommandTool = defineTool({
           output: `${body}${notes}\n${status}`,
           ...(summary && { fullOutput: `${full}${notes}\n${status}` }),
           isError: !!stopped || code !== 0 || !!blocked,
-          summary: `${stopped || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
+          summary: `${stopped || `exit ${code}`} · ${countOf(lines, 'line')}${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
           sandboxBlocked: blocked,
         });

@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import type { ShownImage, ToolResult } from '../tools/registry';
 import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from '../tools/toolimages';
+import { countOf } from '../util/count';
 import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
 import { StdioTransport } from './stdio';
@@ -519,7 +520,7 @@ async function callResult(r: CallReply, o?: CallImageOptions): Promise<ToolResul
   return {
     output: output || '(no output)',
     isError: !!r.isError,
-    summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines`,
+    summary: r.isError ? first.slice(0, 80) || 'error' : countOf(output.split('\n').length, 'line'),
     ...(shownImages.length ? { shownImages } : {}),
     ...(toModel.length ? { images: toModel } : {}),
   };
@@ -544,7 +545,7 @@ function resourceResult(uri: string, contents: ResourceContents[]): ToolResult {
       : parts.map((p) => `<resource uri="${p.uri}">\n${p.body}\n</resource>`).join('\n');
   if (!output.trim()) return { output: '(empty resource)', isError: false, summary: 'empty' };
   const binary = contents.every((c) => c.text === undefined);
-  return { output, isError: false, summary: binary ? 'binary' : `${output.split('\n').length} lines` };
+  return { output, isError: false, summary: binary ? 'binary' : countOf(output.split('\n').length, 'line') };
 }
 
 /** One part of a resource: its text, or a note naming binary content and its size. */

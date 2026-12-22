@@ -7,6 +7,7 @@ import { structuredPatch } from 'diff';
 import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
 import { realTarget, resolvePath } from '../pathutil';
+import { countOf } from '../util/count';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, type ToolContext, traitsFor } from './registry';
@@ -874,7 +875,7 @@ export const editFileTool = defineTool({
     planMode: 'hidden',
     labelPath: true,
   }),
-  label: (a) => rel(a.path) + (Array.isArray(a.edits) && a.edits.length ? ` (${a.edits.length} edits)` : ''),
+  label: (a) => rel(a.path) + (Array.isArray(a.edits) && a.edits.length ? ` (${countOf(a.edits.length, 'edit')})` : ''),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const file = await load(targetPath(ctx.cwd, a.path), a.path);
@@ -911,7 +912,7 @@ export const editFileTool = defineTool({
     const d = renderDiff(a.path, before, m.result);
     return {
       output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
-      summary: `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
+      summary: changedLines(d),
       display: d.text,
     };
   },
@@ -989,14 +990,20 @@ export const writeFileTool = defineTool({
       output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).`,
       // The diff's count, not `lines`, which counts one more for a file that ends in a newline: quail web's chip for
       // the file reads this, and it should agree with the Changes pane.
-      summary:
-        before === null
-          ? `created, ${d.added} line${d.added === 1 ? '' : 's'}`
-          : `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
+      summary: before === null ? `created, ${countOf(d.added, 'line')}` : changedLines(d),
       display: d.text,
     };
   },
 });
+
+/**
+ * An edit's summary: the lines it added and removed, a side with none left out ("+4", not "+4 -0"). Quail web reads
+ * the counts back from it (editCounts in web/src/steps.ts).
+ */
+export function changedLines(d: { added: number; removed: number }): string {
+  const sides = [d.added > 0 && chalk.green(`+${d.added}`), d.removed > 0 && chalk.red(`-${d.removed}`)];
+  return sides.filter(Boolean).join(' ') || 'no lines changed';
+}
 
 /**
  * write_file with append: adds `content` to the end of the file, creating it when it is missing. Not held to
@@ -1029,10 +1036,7 @@ async function appendTo(
   const total = lineCount(after);
   return {
     output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).`,
-    summary:
-      file.state === 'text'
-        ? `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`
-        : `created, ${d.added} line${d.added === 1 ? '' : 's'}`,
+    summary: file.state === 'text' ? changedLines(d) : `created, ${countOf(d.added, 'line')}`,
     display: d.text,
   };
 }

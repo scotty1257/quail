@@ -6,6 +6,7 @@ import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
+import { countOf } from '../util/count';
 import { defineTool, traitsFor } from './registry';
 
 const when = (ms: number) =>
@@ -108,7 +109,7 @@ export const notesTool = defineTool({
     const hits = store.searchNotes(text ?? '');
     return {
       output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
-      summary: `${hits.length} notes`,
+      summary: countOf(hits.length, 'note'),
     };
   },
 });

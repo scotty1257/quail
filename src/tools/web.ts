@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Config } from '../config';
 import { storedKey } from '../config/credentials';
 import { buildSources } from '../interaction/citations';
+import { countOf } from '../util/count';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
 import { defineTool, type ToolResult, traitsFor, truncate } from './registry';
@@ -258,7 +259,7 @@ export const webSearchTool = defineTool({
       .join('\n\n');
     return {
       output: out,
-      summary: `${hits.length} results`,
+      summary: countOf(hits.length, 'result'),
       display: hits.map((h) => `${h.title} — ${h.url}`).join('\n'),
       sources: buildSources(hits),
     };

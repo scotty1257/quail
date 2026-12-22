@@ -24,6 +24,7 @@ import {
 } from '../model3d/scene';
 import type { ReadPartFile, Viewer3d } from '../model3d/viewer';
 import { resolvePath } from '../pathutil';
+import { countOf } from '../util/count';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 import { displayPath, readTaintReason, secretPathReason } from './sensitive';
 
@@ -367,7 +368,7 @@ async function runView3d(a: Args, ctx: ToolContext): Promise<ToolResult> {
       const shown = displayPath(ctx.cwd, abs);
       return {
         output: `Opened ${shown}.\n${describePart(part)}\nSnapshot with numbers faces to see which face is which.`,
-        summary: `${part.faces.length} faces`,
+        summary: countOf(part.faces.length, 'face'),
       };
     }
     const { part, scene } = viewer;

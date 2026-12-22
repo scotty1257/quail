@@ -11,6 +11,7 @@ import type { Offline } from '../sandbox';
 import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
 import { condenseOutput } from '../tools/testoutput';
+import { countOf } from '../util/count';
 import type { AgentEvent } from './events';
 
 /**
@@ -157,7 +158,7 @@ export async function* runVerify(
     result: {
       output: r.output,
       isError: !r.ok,
-      summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
+      summary: r.ok ? `passed · ${countOf(lines, 'line')}` : `failed (exit ${r.code})`,
       display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
     },
   };

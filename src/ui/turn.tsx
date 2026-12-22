@@ -8,6 +8,7 @@ import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
+import { countOf } from '../util/count';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { truncateEnd } from './graphemes';
@@ -397,7 +398,7 @@ export function useTurn({
         result: {
           output: out,
           isError: r.code !== 0,
-          summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`,
+          summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${countOf(lines, 'line')} · added to context`,
           display: out ? out.split('\n').slice(-12).join('\n') : undefined,
         },
       });

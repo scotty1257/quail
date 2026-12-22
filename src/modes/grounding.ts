@@ -4,6 +4,7 @@ import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
 import { truncate } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
+import { countOf } from '../util/count';
 import { completeFast } from '../util/llm';
 
 export interface SearchPlan {
@@ -100,7 +101,7 @@ export async function* groundTurn(
     label: plan.query,
     ms: Date.now() - started,
     // The same numbering as the [n] blocks below, so the answer's citations link to these pages.
-    result: { output: '', summary: `${hits.length} results`, sources: buildSources(hits) },
+    result: { output: '', summary: countOf(hits.length, 'result'), sources: buildSources(hits) },
   };
   if (!hits.length) return;
 
@@ -127,7 +128,7 @@ export async function* groundTurn(
     name: 'fetch_url',
     label: top.map((h) => new URL(h.url).hostname).join(', '),
     ms: Date.now() - fetchStart,
-    result: { output: '', summary: `read ${pages.filter(Boolean).length} pages` },
+    result: { output: '', summary: `read ${countOf(pages.filter(Boolean).length, 'page')}` },
   };
 
   const sources = hits.map((h, i) => {

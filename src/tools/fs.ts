@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
+import { countOf } from '../util/count';
 import { notFoundHint } from './nearfiles';
 import { defineTool, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -158,13 +159,16 @@ export const readFileTool = defineTool({
       // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
       // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
       if (slice.length <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS)
-        return { output: `(unchanged since you last read it)\n${output}`, summary: `${slice.length} lines, unchanged` };
+        return {
+          output: `(unchanged since you last read it)\n${output}`,
+          summary: `${countOf(slice.length, 'line')}, unchanged`,
+        };
       return {
         output: `${path} (lines ${start}-${start + slice.length - 1}) is unchanged since you last read it — that output is already above in this conversation. Use it; don't read this file again unless you edit it.`,
         summary: 'already read',
       };
     }
-    return { output, summary: `${slice.length} lines` };
+    return { output, summary: countOf(slice.length, 'line') };
   },
 });
 
@@ -232,7 +236,10 @@ export const listDirTool = defineTool({
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();
       const skipped = out.length ? '' : skippedFolderNote(pattern);
-      return { output: (out.sort().join('\n') || `No matches.${skipped}`) + note, summary: `${out.length} matches` };
+      return {
+        output: (out.sort().join('\n') || `No matches.${skipped}`) + note,
+        summary: countOf(out.length, 'match', 'matches'),
+      };
     }
     const lines: string[] = [];
     let count = 0;
@@ -256,7 +263,7 @@ export const listDirTool = defineTool({
     }
     await walk(root, depth, '');
     if (count >= 400) lines.push('… (truncated)');
-    return { output: (lines.join('\n') || '(empty)') + blocked.note(), summary: `${count} entries` };
+    return { output: (lines.join('\n') || '(empty)') + blocked.note(), summary: countOf(count, 'entry', 'entries') };
   },
 });
 
@@ -371,7 +378,7 @@ async function searchWithRg(
   const cut = cutNote(lines.length, overCap, stopped, dropped);
   return {
     output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
-    summary: `${lines.length}${overCap.length || stopped || dropped ? '+' : ''} matches`,
+    summary: countOf(lines.length, 'match', 'matches', overCap.length > 0 || !!stopped || !!dropped),
   };
 }
 
@@ -630,6 +637,6 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
     : '';
   return {
     output: notes + (shown.join('\n') || 'No matches.') + note + blocked.note(),
-    summary: `${shown.length}${cut ? '+' : ''} matches`,
+    summary: countOf(shown.length, 'match', 'matches', !!cut),
   };
 }

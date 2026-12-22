@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Skill } from '../custom/skills';
 import { realRoot, realTarget, within } from '../pathutil';
+import { countOf } from '../util/count';
 import { readSmallFile } from '../util/smallfile';
 import { defineTool, type ToolDef, traitsFor, truncate } from './registry';
 import { secretReadReason } from './sensitive';
@@ -104,7 +105,7 @@ function readSkillFile(skill: Skill, file: string, cwd: string) {
   if ('problem' in read) return { output: `Couldn't read ${file}: ${read.problem}.`, isError: true };
   if (read.text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
   const lines = read.text.split('\n').length;
-  return { output: truncate(read.text, MAX_OUTPUT_CHARS), summary: `${lines} lines` };
+  return { output: truncate(read.text, MAX_OUTPUT_CHARS), summary: countOf(lines, 'line') };
 }
 
 /**

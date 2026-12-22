@@ -20,6 +20,7 @@ import {
   toScreenPoint,
   typeText,
 } from '../screen';
+import { countOf } from '../util/count';
 import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from './registry';
 
 /** The tool's name. */
@@ -356,13 +357,13 @@ async function runAction(
   switch (a.action) {
     case 'apps': {
       const apps = await listApps(o);
-      return { output: formatApps(apps), summary: `${apps.length} apps` };
+      return { output: formatApps(apps), summary: countOf(apps.length, 'app') };
     }
     case 'look': {
       const app = await appNamedOrFront(a.app, o);
       const tree = await readTree({ pid: app.pid, max: LOOK_MAX_ELEMENTS }, o);
       state.look = { app, snapshot: tree.snapshot, elements: new Map(tree.elements.map((e) => [e.n, e])) };
-      return { output: formatLook(app, tree), summary: `${tree.elements.length} elements in ${app.name}` };
+      return { output: formatLook(app, tree), summary: `${countOf(tree.elements.length, 'element')} in ${app.name}` };
     }
     case 'screenshot': {
       if (!(await canSeeImages()))
