@@ -6,6 +6,7 @@ import {
   type BackendEvent,
   type Capabilities,
   type ChatRequest,
+  type DraftedCall,
   isAbort,
   isBadToolCall,
   NO_CAPS,
@@ -468,6 +469,7 @@ export class OpenAIBackend implements Backend {
         }
       }
       let args = '';
+      let drafted: DraftedCall | undefined;
       for (const tc of d.tool_calls ?? []) {
         const i = deltaSlot(tc, calls);
         calls[i] ??= { name: '', args: '' };
@@ -478,8 +480,9 @@ export class OpenAIBackend implements Backend {
           calls[i].args += tc.function.arguments;
           args += tc.function.arguments;
         }
+        drafted = { index: i, name: calls[i].name, args: calls[i].args };
       }
-      if (d.tool_calls?.length) yield { type: 'progress', args };
+      if (d.tool_calls?.length) yield { type: 'progress', args, ...(drafted ? { call: drafted } : {}) };
     };
 
     const reader = res.body!.getReader();

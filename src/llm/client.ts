@@ -3,6 +3,7 @@ import {
   abortError,
   type Backend,
   BackendError,
+  type DraftedCall,
   isAbort,
   type RequestMetrics,
   type Sampling,
@@ -36,9 +37,9 @@ export type StreamEvent =
   | { type: 'text'; text: string }
   /**
    * Generation goes on with nothing to show (tool-call arguments streaming, as `args`): keeps the watchdog from
-   * tripping on a stall, and lets it see a call that repeats itself.
+   * tripping on a stall, and lets it see a call that repeats itself. `call` is the call being written.
    */
-  | { type: 'progress'; args?: string }
+  | { type: 'progress'; args?: string; call?: DraftedCall }
   | { type: 'done'; message: Message; stats: Stats };
 
 export interface ChatOptions {

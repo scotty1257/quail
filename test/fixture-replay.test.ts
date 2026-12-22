@@ -45,6 +45,7 @@ const EVENT_SHAPES: Record<AgentEvent['type'], (e: Loose) => boolean> = {
   assistant: (e) => isRec(e.message) && isRec(e.stats),
   tool_start: (e) => isStr(e.id) && isStr(e.name) && isStr(e.label),
   tool_end: (e) => isStr(e.id) && isStr(e.name) && isStr(e.label) && isRec(e.result) && isNum(e.ms),
+  tool_draft: (e) => isStr(e.name) && (e.label === undefined || isStr(e.label)),
   compacting: () => true,
   compacted: (e) => isNum(e.before),
   escalated: (e) => isStr(e.from) && isStr(e.to) && isStr(e.reason),

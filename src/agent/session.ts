@@ -89,6 +89,7 @@ import {
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
 import { continuation, standalone, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo } from './conversation';
+import { DraftedCalls } from './draftcall';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -1303,6 +1304,7 @@ export class Session {
     const limits = this.config.watchdog;
     const cap = decodeCap(limits, this.model, levelOf(stepThink));
     const watch = new Watchdog(limits.requestSec, opts.signal);
+    const drafts = new DraftedCalls(state.byName);
     const started = Date.now();
     let reply: Message | undefined;
     let cutOffAt: LengthStop | undefined;
@@ -1374,8 +1376,11 @@ export class Session {
             reasoning,
             reloadCause: reload?.cause,
           });
-        } else if (ev.type === 'progress') watch.progress('', ev.args);
-        else {
+        } else if (ev.type === 'progress') {
+          watch.progress('', ev.args);
+          const draft = drafts.next(ev.call);
+          if (draft) yield draft;
+        } else {
           if (ev.type === 'text') state.partial += ev.text;
           watch.progress(ev.text);
           yield ev;

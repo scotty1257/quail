@@ -65,6 +65,8 @@ let agentEventFields: [String: [Field]] = [
         req("type", .literal("tool_end")), req("id", .string), req("name", .string), req("label", .string),
         req("result", toolResult), req("ms", .number), opt("risk", .oneOf(risks)),
     ],
+    // 1.18: the model is writing a call of this tool; `label` comes in a second event once its file is known.
+    "tool_draft": [req("type", .literal("tool_draft")), req("name", .string), opt("label", .string)],
     "compacting": [req("type", .literal("compacting"))],
     // `before` is how full the usable context was, as a share (0.867 is 87%; above 1 when it overflowed).
     "compacted": [req("type", .literal("compacted")), req("before", .share)],

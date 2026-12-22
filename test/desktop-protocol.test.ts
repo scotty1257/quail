@@ -54,6 +54,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-status-changed-busy.json',
       'event-status-changed-context.json',
       'event-status-changed-title.json',
+      'event-tool-draft.json',
       'event-tool-end-map-route.json',
       'event-tool-end-map.json',
       'event-tool-end-sources.json',

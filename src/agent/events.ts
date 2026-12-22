@@ -54,6 +54,11 @@ export type AgentEvent =
    */
   | { type: 'tool_start'; id: string; name: string; label: string; risk?: Risk }
   | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number; risk?: Risk }
+  /**
+   * The model is writing a tool call's arguments, which can take a minute for a file and shows nothing else. Sent when
+   * the call's name is known and again when its label is, never per token, and never kept in the transcript.
+   */
+  | { type: 'tool_draft'; name: string; label?: string }
   | { type: 'compacting' }
   /** `before` is `contextUsage` when the summary started: a share of the usable context (0.867 is 87%), not a count. */
   | { type: 'compacted'; before: number }

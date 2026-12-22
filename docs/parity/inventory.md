@@ -49,6 +49,7 @@ Classifications:
 | event:request | event | request |  |
 | event:text | event | text |  |
 | event:thinking | event | thinking |  |
+| event:tool_draft | event | tool_draft |  |
 | event:tool_end | event | tool_end |  |
 | event:tool_progress | event | tool_progress |  |
 | event:tool_start | event | tool_start |  |
@@ -359,6 +360,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | event:request | event | Context use in the status line |
 | event:text | event | The transcript |
 | event:thinking | event | The transcript |
+| event:tool_draft | event | The transcript |
 | event:tool_end | event | The transcript |
 | event:tool_progress | event | The transcript |
 | event:tool_start | event | The transcript |

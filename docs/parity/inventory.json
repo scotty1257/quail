@@ -1304,6 +1304,20 @@
     }
   },
   {
+    "id": "event:tool_draft",
+    "kind": "event",
+    "label": "tool_draft",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
+  },
+  {
     "id": "event:tool_end",
     "kind": "event",
     "label": "tool_end",

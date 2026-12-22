@@ -102,15 +102,23 @@ export interface RequestMetrics {
   doneReason?: string;
 }
 
+/** A tool call the model is still writing: its place in the reply, its name, and its argument text so far. */
+export interface DraftedCall {
+  index: number;
+  name: string;
+  args: string;
+}
+
 export type BackendEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
   /**
    * The server is still generating but sent nothing to show (a tool call's arguments streaming in, as `args`). It
    * exists for the turn watchdog, which would otherwise take a long, healthy call for a stalled request, and which
-   * reads `args` for a call that keeps writing the same thing.
+   * reads `args` for a call that keeps writing the same thing. `call` is the call being written as far as it has come
+   * (`index` counts the reply's calls, `args` is all of its arguments so far), so a client can say what it is.
    */
-  | { type: 'progress'; args?: string }
+  | { type: 'progress'; args?: string; call?: DraftedCall }
   | {
       type: 'done';
       content: string;

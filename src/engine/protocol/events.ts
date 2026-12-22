@@ -217,6 +217,8 @@ const agentEventSchemas = {
     ms: z.number(),
     risk: riskSchema.optional(),
   }),
+  /** 1.18: the model is writing a call of this tool; `label` (its file) comes in a second event once it is known. */
+  tool_draft: z.strictObject({ type: z.literal('tool_draft'), name: z.string(), label: z.string().optional() }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
   /**
    * `before` is how full the usable context was when the summary started, as a share: `Session.contextUsage`, so
@@ -259,6 +261,7 @@ export const agentEventSchema = z.discriminatedUnion('type', [
   agentEventSchemas.assistant,
   agentEventSchemas.tool_start,
   agentEventSchemas.tool_end,
+  agentEventSchemas.tool_draft,
   agentEventSchemas.compacting,
   agentEventSchemas.compacted,
   agentEventSchemas.escalated,
