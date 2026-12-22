@@ -42,6 +42,7 @@ import { stopLspIn } from '../lsp';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import { localSampling } from '../models/local';
+import { noteServerSeen } from '../models/seen';
 import { canSandbox } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule } from '../settings';
 import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
@@ -108,7 +109,7 @@ import {
   type ReasoningReplay,
   type StoredMessage,
 } from './request';
-import { restartableServer } from './restart';
+import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { withSpokenContext } from './spoken';
@@ -1313,6 +1314,7 @@ export class Session {
     let stop: LengthStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
+    let heard = false;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -1332,6 +1334,12 @@ export class Session {
         extraToolNames: this.surface?.extras.map((t) => t.name),
         signal: watch.signal,
       })) {
+        // The server answered: from here on, one that can't be reached is a lost connection (restartNotice).
+        if (!heard) {
+          heard = true;
+          const server = restartableServer(this.config, this.model);
+          if (server) noteServerSeen(server.address);
+        }
         if (ev.type === 'done') {
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
@@ -1420,11 +1428,7 @@ export class Session {
     if (failed) {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
-      yield {
-        type: 'notice',
-        text: `Lost the connection to ${server.name} — restarting it and trying again`,
-        discard: true,
-      };
+      yield { type: 'notice', ...restartNotice(server) };
       await server.restart(failed);
       state.partial = '';
       this.nextStep = 'retry';

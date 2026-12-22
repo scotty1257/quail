@@ -5,6 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { llamaHealth } from '../src/models/llamastart';
+import { forgetServersSeen } from '../src/models/seen';
 import { FakeOpenAI } from './fake-openai';
 
 /** quail's own llama-server, stopped mid-turn: started again from [local] (here: the fake, brought back up). */
@@ -24,6 +26,7 @@ afterAll(() => llama.close());
 afterEach(() => {
   setProviders(DEFAULT_PROVIDERS);
   start.ensure.mockReset();
+  forgetServersSeen();
   llama.reset();
 });
 
@@ -50,6 +53,8 @@ async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
 describe('llama-server stopping in the middle of a turn', () => {
   it('is started again from [local] and the step is retried', async () => {
     const s = await session(true);
+    llama.script = [{ content: 'hello' }];
+    await run(s, 'hi');
     llama.close();
     start.ensure.mockImplementation(async () => {
       await llama.start(port);
@@ -60,6 +65,30 @@ describe('llama-server stopping in the middle of a turn', () => {
     expect(start.ensure.mock.calls[0][0]).toMatchObject({ port });
     expect(evs.some((e) => e.type === 'notice' && /Lost the connection to llama-server/.test(e.text))).toBe(true);
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'back again' });
+  });
+
+  it('that was never up is started, and the notice says that, not that a connection was lost', async () => {
+    const s = await session(true);
+    llama.close();
+    start.ensure.mockImplementation(async () => {
+      await llama.start(port);
+    });
+    llama.script = [{ content: 'good morning' }];
+    const notices = (await run(s, 'hi')).filter((e) => e.type === 'notice');
+    expect(notices).toEqual([{ type: 'notice', text: 'Starting llama-server…', tone: 'info' }]);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'good morning' });
+  });
+
+  it('that was up when quail last asked is a lost connection, on the first message too', async () => {
+    const s = await session(true);
+    expect(await llamaHealth(port)).toBe('ok');
+    llama.close();
+    start.ensure.mockImplementation(async () => {
+      await llama.start(port);
+    });
+    llama.script = [{ content: 'back again' }];
+    const notices = (await run(s, 'hi')).filter((e) => e.type === 'notice');
+    expect(notices).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Lost the connection/) })]);
   });
 
   it('ends the turn with why when it cannot be started', async () => {

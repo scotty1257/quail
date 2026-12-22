@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { listModels } from '../llm/client';
 import { isLocalHost } from '../util/http';
+import { noteServerSeen } from './seen';
 
 /**
  * The `ollama` binary: QUAIL_OLLAMA_BIN when set (the test setup points it at a missing file, so no test can leave a
@@ -48,6 +49,7 @@ export async function startOllama(
     await new Promise((r) => setTimeout(r, 300));
     try {
       await listModels(host);
+      noteServerSeen(host);
       return true;
     } catch {}
   }

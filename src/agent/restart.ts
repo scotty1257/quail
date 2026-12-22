@@ -3,11 +3,14 @@ import { BackendError } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { startableProvider } from '../models/providerstart';
+import { localAddress, serverSeen } from '../models/seen';
 
 /** A local server quail may start again when it stops in the middle of a turn. */
 export interface RestartableServer {
-  /** For the notice: "Lost the connection to <name>". */
+  /** For the notice: "Starting <name>…", "Lost the connection to <name>". */
   name: string;
+  /** Where it answers, as src/models/seen.ts knows it. */
+  address: string;
   /** Start it and wait until it answers; throws (`failed`, or why the start failed) when it can't. */
   restart(failed: Error): Promise<void>;
 }
@@ -24,6 +27,7 @@ export function restartableServer(config: Config, model: string): RestartableSer
     return local.start
       ? {
           name: 'llama-server',
+          address: localAddress(local.port),
           async restart() {
             const { ensureLlamaServer } = await import('../models/llamastart');
             try {
@@ -38,6 +42,7 @@ export function restartableServer(config: Config, model: string): RestartableSer
   if (provider)
     return {
       name: `the server for ${provider.name}`,
+      address: localAddress(provider.port),
       async restart() {
         const { ensureProviderServer } = await import('../models/providerstart');
         try {
@@ -50,11 +55,21 @@ export function restartableServer(config: Config, model: string): RestartableSer
   if (remoteModel(model) || !config.startOllama) return undefined;
   return {
     name: 'Ollama',
+    address: config.host,
     async restart(failed) {
       const { startOllama } = await import('../models/ollamastart');
       if (!(await startOllama(config.host))) throw failed;
     },
   };
+}
+
+/**
+ * What the owner reads as the server is started: a lost connection only for one that had answered since quail
+ * started. One that was never up is only starting, which is routine, and no warning.
+ */
+export function restartNotice(server: RestartableServer): { text: string; tone?: 'info'; discard?: true } {
+  if (!serverSeen(server.address)) return { text: `Starting ${server.name}…`, tone: 'info' };
+  return { text: `Lost the connection to ${server.name} — restarting it and trying again`, discard: true };
 }
 
 /** The provider's start command, or undefined when it has none or quail won't run the one it has. */

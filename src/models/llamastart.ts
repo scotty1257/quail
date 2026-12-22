@@ -10,6 +10,7 @@ import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { mtpModelIds, NO_FLASH_ATTN_CTX, noFlashAttnModelIds, qwen4ModelIds } from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
+import { localAddress, noteServerSeen } from './seen';
 
 /**
  * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the models folder, the port
@@ -113,7 +114,10 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(timeoutMs) });
     await res.body?.cancel();
-    if (res.ok) return 'ok';
+    if (res.ok) {
+      noteServerSeen(localAddress(port));
+      return 'ok';
+    }
     return res.status === 503 ? 'loading' : 'down';
   } catch {
     return 'down';
