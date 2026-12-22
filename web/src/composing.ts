@@ -16,7 +16,7 @@ import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 
 /**
  * A command.list reply as the page reads it. `own` (protocol 1.16) is the user's skills, custom commands and MCP
- * prompts, read defensively since it is optional. Typed here until the protocol's own result type carries it.
+ * prompts, read entry by entry so one odd entry drops alone instead of emptying the menu.
  */
 type CommandListReply = { commands: CommandEntry[]; own?: unknown };
 
@@ -42,9 +42,7 @@ function mergedCommands(r: CommandListReply): CommandEntry[] {
  * longer follows), the list without one, so the built-ins always show. Rejects only when that fails too.
  */
 async function askForCommands(connection: Pick<Connection, 'request'>, sessionId?: string): Promise<CommandEntry[]> {
-  const ask = (params: { sessionId?: string }) =>
-    // Protocol 1.16 adds `sessionId` to command.list's params; the cast goes once src/engine/protocol carries it.
-    connection.request('command.list', params as never) as Promise<CommandListReply>;
+  const ask = (params: { sessionId?: string }) => connection.request('command.list', params);
   const reply = sessionId ? await ask({ sessionId }).catch(() => ask({})) : await ask({});
   return mergedCommands(reply);
 }
