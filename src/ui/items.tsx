@@ -87,6 +87,7 @@ export function useItemRenderer({
             ms={it.ms}
             expanded={expanded}
             compact={compact}
+            width={width}
           />
         );
       case 'notice':

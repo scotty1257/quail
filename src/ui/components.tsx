@@ -6,6 +6,7 @@ import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { readShownImages } from '../interaction/images';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
+import { readWeatherDisplay } from '../interaction/weather';
 import { fileLink, webLink } from '../links';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
@@ -14,7 +15,8 @@ import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
-import { riskColor, screenReader, spinner, theme, toolVerb } from './theme';
+import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
+import { iconRuns, type WeatherLine, weatherCard } from './weatherlines';
 
 export { duration, tildify };
 
@@ -272,6 +274,7 @@ export function ToolLine({
   detail,
   expanded,
   compact,
+  width = 80,
 }: {
   name: string;
   label: string;
@@ -288,6 +291,8 @@ export function ToolLine({
   expanded?: boolean;
   /** A call that went fine is one row with its summary, no display and no blank line after it (see compactRow). */
   compact?: boolean;
+  /** The columns the row may take, for a weather card's day bars; 80 when not given. */
+  width?: number;
 }) {
   const outcome = toolOutcome(result);
   const color = outcomeColor(outcome) ?? riskColor[risk];
@@ -363,6 +368,7 @@ export function ToolLine({
           </Text>
           <MapsLink result={result} />
           <ImagesLink result={result} />
+          <WeatherCard result={result} width={width - 2} />
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
@@ -370,6 +376,7 @@ export function ToolLine({
         <Box paddingLeft={2} flexDirection="column">
           <MapsLink result={result} />
           <ImagesLink result={result} />
+          <WeatherCard result={result} width={width - 2} />
         </Box>
       ) : null}
     </Box>
@@ -449,6 +456,63 @@ function ImagesLink({ result }: { result: ToolResult }) {
         </Box>
       ))}
     </>
+  );
+}
+
+function WeatherLineText({ line }: { line: WeatherLine }) {
+  return (
+    <Text>
+      {line.map((seg, i) => (
+        <Text key={i} color={theme[seg.tone]}>
+          {seg.text}
+        </Text>
+      ))}
+    </Text>
+  );
+}
+
+/**
+ * The weather card under a weather result: the icon in half blocks beside the weather now, a row a day for a longer
+ * forecast and, for a reopened one, when it was fetched (see weatherCard). The forecast is read again here, so a
+ * result replayed from a saved conversation is checked like a live one, and a failed call has no card. A screen
+ * reader gets the lines without the icon, and a terminal without colour the lines without it too.
+ */
+function WeatherCard({ result, width }: { result: ToolResult; width: number }) {
+  const weather = result.isError ? undefined : readWeatherDisplay(result.weather);
+  if (!weather) return null;
+  const plain = screenReader();
+  const card = weatherCard(weather, { width, now: Date.now(), plain, art: chalk.level > 0, light: look.light });
+  return (
+    <Box flexDirection="column">
+      <Box alignItems="center">
+        {card.icon ? (
+          <Box flexDirection="column" flexShrink={0} marginRight={3}>
+            {card.icon.map((line, i) => (
+              <Text key={i}>
+                {iconRuns(line).map((run, j) => (
+                  <Text key={j} color={run.fg} backgroundColor={run.bg}>
+                    {run.text}
+                  </Text>
+                ))}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        <Box flexDirection="column">
+          {card.facts.map((line, i) => (
+            <WeatherLineText key={i} line={line} />
+          ))}
+        </Box>
+      </Box>
+      {card.days.length ? (
+        <Box flexDirection="column" marginTop={1}>
+          {card.days.map((line, i) => (
+            <WeatherLineText key={i} line={line} />
+          ))}
+        </Box>
+      ) : null}
+      {card.stale ? <Text color={theme.faint}>{card.stale}</Text> : null}
+    </Box>
   );
 }
 
