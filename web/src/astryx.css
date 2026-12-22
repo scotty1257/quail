@@ -14,7 +14,8 @@
  * map as page to the body, surface to cards and popovers, code to quail's code fill (code, a tool's output, the
  * terminal pane, a diff) and Astryx's syntax background, fill to the muted and gray fills (chips, secondary buttons,
  * dropdown triggers, badges), line to borders, ink and muted to text and icons, the plum accent to links, the focus
- * ring, primary buttons, chat mode and selected states, and sel to the pressed and selected fill.
+ * ring, primary buttons, chat mode and selected states, and sel to the pressed and selected fill. Send is the one
+ * primary button that isn't always plum: it takes its mode's colour, and a page's selected row its page's.
  * test/web-style.test.ts checks every value against palette.ts.
  */
 [data-astryx-theme] {

@@ -138,8 +138,8 @@ export function barState(
 }
 
 /**
- * The colour of a mode's name, close to the one the web app gives that mode. Read from `theme` when called, so the
- * light palette applies.
+ * The colour of a mode's name, from Covey: its slate-blue accent for chat (quail web has its own accent there, plum),
+ * chestnut for code and green for work. Read from `theme` when called, so the light palette applies.
  */
 export function modeColor(mode: 'chat' | 'code' | 'work'): string {
   if (mode === 'code') return theme.accent2Text;
