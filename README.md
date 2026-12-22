@@ -391,8 +391,9 @@ Other files in a skill's folder (scripts, references) belong to the skill.
   task that matches one it loads the instructions with the `skill` tool, which can also read the skill's other
   files. Only the names and descriptions are always in its prompt; the list is read when the session starts, so a
   new skill appears in the next session.
-- **You can run one yourself:** `/release 2.1.0`. Skills appear in `/help` and tab completion marked "(skill)". A
-  built-in or custom command with the same name wins; `quail doctor` says when one hides a skill.
+- **You can run one yourself:** `/release 2.1.0`. Skills appear in `/help` and tab completion marked "(skill)", and in
+  the `/` menu of quail web and the Quail app under Skills (a project's once you trust it). A built-in or custom
+  command with the same name wins; `quail doctor` says when one hides a skill.
 - **Trust.** A project's skills stay off until you trust the project, and changing, adding or removing a project
   `SKILL.md`, or any other file in a skill's folder (its scripts, references and assets), needs `/trust` again. Reading a secret
   file (such as a `.env`) through a skill counts as reading a secret, so later network calls ask first.
