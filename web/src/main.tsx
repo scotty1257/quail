@@ -141,6 +141,11 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
+  // Its live mode too: `/code` recolours its dot at once, and a new conversation has one before its first save.
+  const liveMode = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (openId ? conversations.get(openId)?.status.mode : undefined),
+  );
   // The heading's bird pecks while quail works on the conversation on screen; it rests while an approval waits on the
   // owner, and with no conversation open.
   const working = useSyncExternalStore(
@@ -264,7 +269,10 @@ function App() {
       current={route.page}
       notice={(state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined}
       error={error}
-      recent={recentItems(savedRows.slice(0, RECENT_LIMIT), openId ? { id: openId, title: liveTitle } : undefined)}
+      recent={recentItems(
+        savedRows.slice(0, RECENT_LIMIT),
+        openId ? { id: openId, title: liveTitle, mode: liveMode } : undefined,
+      )}
       currentId={openId}
       recentMenu={recentMenu.menu}
       working={working}

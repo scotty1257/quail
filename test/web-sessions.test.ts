@@ -1154,7 +1154,9 @@ const page = (over: Record<string, unknown> = {}) =>
 describe('the page', () => {
   it('is the standard reading width, not the wide one: its search and row buttons stay near the titles', () => {
     // In a row of its own, which Preview joins as a panel when there is room for it.
-    expect(page()).toMatch(/^<div class="session-browse"><div class="page-frame page-frame-form">/);
+    expect(page()).toMatch(
+      /^<div class="session-browse"><div class="page-frame page-frame-form" data-page="sessions">/,
+    );
   });
 
   it('puts the count in the title, after a pause for a screen reader, and says when it changes', () => {

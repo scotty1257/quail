@@ -320,6 +320,17 @@
   --quail-mode-tint: 14%;
 
   /*
+   * A page's own colour, on its icon in the sidebar and beside its heading: New the plum accent, Conversations the
+   * search blue, Projects the green of work and Extensions the gold of ask. The selected row's fill and the heading's
+   * tile are the colour at --quail-mode-tint. Each icon reads at 3:1 or more on the sidebar and on that tint in both
+   * themes, the app's glass over a black or a white desktop included (test/web-style.test.ts).
+   */
+  --quail-page-home: var(--color-accent);
+  --quail-page-sessions: light-dark(#2f5288, #9ab6e0);
+  --quail-page-projects: var(--quail-mode-work);
+  --quail-page-extensions: var(--quail-mode-ask);
+
+  /*
    * A tool step's kind, the colour of its ring and icon on the turn's timeline (web/src/steps.ts). Reading is the
    * success green and editing the plum-pink of the author's design; searching is the blue the terminal draws a
    * read-only tool in (RISK's safe), running a command is ink, and any other step the rows' grey. The design searched

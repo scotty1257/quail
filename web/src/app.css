@@ -634,8 +634,20 @@
 }
 
 /*
- * A conversation's row is one of Astryx's own, like a page's, with no icon: its title starts where the day labels do.
- * Its ⋯ (the Conversations page's row menu) shows only while the row is pointed at or has the keyboard, or while its
+ * A conversation's row is one of Astryx's own, like a page's, with a dot in its mode's colour where a page has its
+ * icon: the dot stands under the day labels' first letter. A row whose mode is not known keeps the dot's room and
+ * draws none, so the titles stay in one column. The mode is in the row's name too, for a reader the colour is lost on.
+ */
+.shell-recent-dot {
+  flex: none;
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  border-radius: 50%;
+  background-color: var(--quail-mode, transparent);
+}
+
+/*
+ * A row's ⋯ (the Conversations page's row menu) shows only while the row is pointed at or has the keyboard, or while its
  * menu is open, as a row's ⋯ does on that page; a touch screen has no hover to find it with, so there it always shows.
  */
 .shell-recent-more {
@@ -846,9 +858,10 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
- * so the accent stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row
- * keeps this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
+ * The selected row in the sidebar: a neutral step up from the sidebar, with its text in the primary colour. The open
+ * conversation's row keeps it, under its mode's dot; a page's row takes a tint of its own colour (below). This
+ * unlayered rule beats Astryx's layered hover, so the selected row keeps this fill under the pointer, and other rows
+ * hover with the lighter --color-overlay-hover: the two stay apart.
  *
  * Its fill eases in when it is chosen; the row it leaves clears at once, so the two never show as selected together.
  */
@@ -864,7 +877,39 @@ button.shell-account:focus-visible {
   }
 }
 
-/* On Settings, Memory and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
+/*
+ * A page's colour (--quail-page-* in astryx.css), for its row in the sidebar and for the page itself, which names
+ * itself on its frame.
+ */
+[data-page="home"] {
+  --quail-page: var(--quail-page-home);
+}
+
+[data-page="sessions"] {
+  --quail-page: var(--quail-page-sessions);
+}
+
+[data-page="projects"] {
+  --quail-page: var(--quail-page-projects);
+}
+
+[data-page="extensions"] {
+  --quail-page: var(--quail-page-extensions);
+}
+
+/*
+ * A page's icon is in its colour in the rail, the full sidebar and the drawer alike; its words stay ink. The selected
+ * row's tint is see-through, so on the app's glass it colours the glass and does not cover it.
+ */
+:where(.astryx-side-nav-item)[data-page] > .astryx-icon {
+  color: var(--quail-page);
+}
+
+.astryx-side-nav-item[data-page][data-selected] {
+  background-color: color-mix(in srgb, var(--quail-page) var(--quail-mode-tint), transparent);
+}
+
+/* On Settings, Memory and Health the gear stands for the page: the neutral fill, as it has no colour of its own. */
 .shell-gear[aria-current="page"] {
   background-color: var(--color-overlay-pressed);
   color: var(--color-text-primary);
@@ -1133,6 +1178,32 @@ button.shell-account:focus-visible {
   display: flex;
   align-items: flex-end;
   min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
+}
+
+/*
+ * A page's icon before its title, on a rounded tile of its colour over the surface: the sidebar's icon again, so the
+ * page is known by it. The title's box ends on the baseline, so the tile hangs below that by half of what it is taller
+ * than the title's capitals (1cap, in the title's own face), which centres it on them.
+ */
+.page-tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--spacing-8);
+  block-size: var(--spacing-8);
+  margin-block-end: calc((1cap - var(--spacing-8)) / 2);
+  margin-inline-end: var(--spacing-3);
+  border-radius: var(--radius-element);
+  background-color: color-mix(in srgb, var(--quail-page) var(--quail-mode-tint), var(--color-background-surface));
+  color: var(--quail-page);
+  font-family: var(--font-family-display);
+  font-size: var(--quail-title-size);
+}
+
+.page-tile > svg {
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
 }
 
 /* A long title wraps inside its box instead of widening the row. */
@@ -1545,6 +1616,21 @@ button.context-meter[aria-expanded="true"] {
   max-width: var(--quail-page-width);
   padding-block: var(--spacing-8);
   text-align: center;
+}
+
+/*
+ * On a page with a colour of its own, what stands for "nothing here" sits on that page's tint: the small nest, and
+ * Projects' egg while there is no project, whose button already has the padding and the corners.
+ */
+[data-page] .empty-state > .nest-sm {
+  box-sizing: content-box;
+  padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-container);
+  background-color: color-mix(in srgb, var(--quail-page) var(--quail-mode-tint), var(--color-background-surface));
+}
+
+[data-page] .nest-button:has(> .nest-hint) {
+  background-color: color-mix(in srgb, var(--quail-page) var(--quail-mode-tint), var(--color-background-surface));
 }
 
 .empty-state-text {
@@ -2235,7 +2321,7 @@ button.row-title:disabled {
   background-color: var(--quail-page-hover);
 }
 
-/* A selected row takes the neutral fill of a selected sidebar row, not the accent. */
+/* A selected row takes the neutral fill of the open conversation's row in the sidebar, not the accent. */
 .session-row[data-selected] {
   background-color: var(--color-overlay-pressed);
 }

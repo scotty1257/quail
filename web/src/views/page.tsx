@@ -5,6 +5,7 @@ import { Spinner } from '@astryxdesign/core/Spinner';
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { afterPageLoad } from '../arrive';
 import type { Connection } from '../connection';
+import { type NavPage, PAGE_ICON } from '../sidebar';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
 export type Request = Connection['request'];
@@ -43,10 +44,12 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
  * area. `form` (the default) is a reading width for lists and forms; `wide` gives tables and transcripts more room.
  * On a wide page whose buttons act on the fields under the title, `headWidth="form"` caps the title's line at the
  * fields' width, so the buttons end where the fields do rather than at the far side of the page. The shell already
- * is the page's main landmark, so this is a plain div.
+ * is the page's main landmark, so this is a plain div. `page` is for one the sidebar lists: its icon stands before the
+ * title, and the page has its colour (data-page in app.css).
  */
 export function Page({
   title,
+  page,
   count,
   actions,
   width = 'form',
@@ -54,6 +57,7 @@ export function Page({
   children,
 }: {
   title: string;
+  page?: NavPage;
   /**
    * A count after the title, in smaller muted type ("Conversations 7"). It is part of the heading, after a pause for
    * a screen reader, and is said again when it changes, as a filter narrows the list.
@@ -64,11 +68,17 @@ export function Page({
   headWidth?: 'form';
   children: ReactNode;
 }) {
+  const PageIcon = page && PAGE_ICON[page];
   return (
-    <div className={`page-frame page-frame-${width}`}>
+    <div className={`page-frame page-frame-${width}`} data-page={page}>
       <header className={headWidth === 'form' ? 'page-head page-head-form' : 'page-head'}>
         {/* The title's own box carries the height that stands it on the title line (app.css), wherever buttons wrap. */}
         <div className="page-title">
+          {PageIcon && (
+            <span className="page-tile" aria-hidden="true">
+              <PageIcon />
+            </span>
+          )}
           <Heading level={1}>
             {title}
             {count !== undefined && (

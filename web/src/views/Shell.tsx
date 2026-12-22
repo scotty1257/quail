@@ -21,37 +21,33 @@ import {
   Activity,
   type AppIcon,
   Brain,
-  ChatPlusIn,
-  Folder,
   Laptop,
   LogOut,
   MoreHoriz,
-  MultiBubble,
   NavArrowDown,
   NavArrowRight,
-  Puzzle,
   Settings,
   Sidebar,
   User,
 } from '../icons';
 import { foldedDayLabel, type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
-import { renameBlurCancels } from '../sessions';
-import { disclosure, marksPage, type NavPage, setCollapsed, useCollapsible } from '../sidebar';
+import { modeLabel, renameBlurCancels } from '../sessions';
+import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { RisingBanner, saveAndClose, usePending } from './page';
 import { rowMenu } from './Sessions';
 
 /**
- * The pages, with Iconoir icons (icons.ts), like every icon of the app's own. Each is passed as a component, not an
- * element, so Astryx sizes and colours it as it does its own (and a selected row's icon follows the row). Settings,
+ * The pages, in the order the sidebar lists them. Their icons (PAGE_ICON) are passed as components, not elements, so
+ * Astryx sizes them as it does its own; the row's data-page gives the icon its page's colour (app.css). Settings,
  * Memory and Health are not here: the gear in the sidebar's foot opens them.
  */
-const NAV: [NavPage, string, AppIcon][] = [
-  ['home', 'New', ChatPlusIn],
-  ['sessions', 'Conversations', MultiBubble],
-  ['projects', 'Projects', Folder],
-  ['extensions', 'Extensions', Puzzle],
+const NAV: [NavPage, string][] = [
+  ['home', 'New'],
+  ['sessions', 'Conversations'],
+  ['projects', 'Projects'],
+  ['extensions', 'Extensions'],
 ];
 
 /**
@@ -263,9 +259,10 @@ function RecentRename({
 }
 
 /**
- * One conversation's row under Recent: its title, one line long, from where the day labels start, then its ⋯ menu,
- * the Conversations page's own. A conversation not saved yet (just started) has no menu: there is nothing to rename,
- * pin or delete until it is. Following its link calls `onPick`.
+ * One conversation's row under Recent: a dot in its mode's colour, its title, one line long, then its ⋯ menu, the
+ * Conversations page's own. The dot is hidden from a screen reader, so the row's name says the mode after the title.
+ * A conversation not saved yet (just started) has no menu: there is nothing to rename, pin or delete until it is.
+ * Following its link calls `onPick`.
  */
 function RecentRow({
   item,
@@ -284,6 +281,8 @@ function RecentRow({
   return (
     <SideNavItem
       label={item.title}
+      aria-label={item.mode && `${item.title}, ${modeLabel(item.mode)}`}
+      icon={<span className="shell-recent-dot" data-mode={item.mode} aria-hidden="true" />}
       href={routePath({ page: 'conversation', id: item.id })}
       isSelected={item.id === currentId}
       onClick={onPick}
@@ -427,7 +426,8 @@ export function RecentList({ current, ...props }: RecentProps & { current: Route
       <hr className="shell-divider" />
       <SideNavItem
         label="All conversations"
-        icon={MultiBubble}
+        icon={PAGE_ICON.sessions}
+        data-page="sessions"
         href={routePath({ page: 'sessions' })}
         isSelected={current === 'sessions'}
         onClick={props.onPick}
@@ -448,33 +448,21 @@ type PanelTrigger = Pick<UsePopoverReturn, 'toggle' | 'triggerRef' | 'triggerPro
 function PageItem({
   page,
   label,
-  icon,
   current,
   panel,
 }: {
   page: NavPage;
   label: string;
-  icon: AppIcon;
   current: Route['page'];
   panel?: PanelTrigger;
 }): ReactNode {
   const isRail = useSideNavCollapse().isCollapsed;
   const isSelected = marksPage(page, current, isRail);
-  const size = isRail ? 'lg' : 'md';
+  const row = { label, icon: PAGE_ICON[page], size: isRail ? 'lg' : 'md', isSelected, 'data-page': page } as const;
   if (isRail && page === 'sessions' && panel) {
-    return (
-      <SideNavItem
-        ref={panel.triggerRef}
-        label={label}
-        icon={icon}
-        size={size}
-        isSelected={isSelected}
-        onClick={panel.toggle}
-        {...panel.triggerProps}
-      />
-    );
+    return <SideNavItem ref={panel.triggerRef} {...row} onClick={panel.toggle} {...panel.triggerProps} />;
   }
-  return <SideNavItem label={label} icon={icon} size={size} href={routePath({ page })} isSelected={isSelected} />;
+  return <SideNavItem {...row} href={routePath({ page })} />;
 }
 
 /** Where the shell stands, as Recent's panel watches it: the page, the open conversation, and a phone's width. */
@@ -702,8 +690,8 @@ export function ShellNav({
       collapsible={sidebarFor(client)}
     >
       <SideNavSection title="Pages" isHeaderHidden>
-        {NAV.map(([page, label, icon]) => (
-          <PageItem key={page} page={page} label={label} icon={icon} current={current} panel={panel} />
+        {NAV.map(([page, label]) => (
+          <PageItem key={page} page={page} label={label} current={current} panel={panel} />
         ))}
       </SideNavSection>
       {recent && recent.length > 0 && <Recent recent={recent} currentId={currentId} menu={recentMenu} />}

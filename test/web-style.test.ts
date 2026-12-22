@@ -685,7 +685,7 @@ describe('the browser stylesheet', () => {
 
   it('draws nothing as a pill but the sidebar button, the avatar, the dots, and the rings of a lab with no mark and of a tool step', () => {
     // --radius-full keeps Astryx's value and quail's rules never read it; the desktop app's sidebar button (a Mac
-    // toolbar's round button), the avatar, the dots (the turn stats' cache
+    // toolbar's round button), the avatar, the dots (a Recent row's mode, the turn stats' cache
     // dot, live thinking's three, the dot in a neutral step's ring) and the rings (the model menu's placeholder mark
     // where a lab's logo would be, a tool step's mark on the timeline) are the only things drawn fully round, whichever
     // way a rule writes it.
@@ -696,6 +696,7 @@ describe('the browser stylesheet', () => {
       .flatMap((r) => r.selectors);
     expect(round).toEqual([
       '.shell-sidebar-toggle',
+      '.shell-recent-dot',
       '.shell-avatar',
       '.thinking-dots > span',
       '.tool-ring',
@@ -1390,6 +1391,7 @@ describe("the mode's colour", () => {
       .filter((r) => r.body.includes('var(--quail-mode,'))
       .flatMap((r) => r.selectors);
     expect(readers).toEqual([
+      '.shell-recent-dot',
       '.session-mode',
       '.exchange-divider::before',
       '.exchange-divider::after',
@@ -1529,6 +1531,80 @@ describe('the surfaces and the one column', () => {
       expect(shown, `over ${behind}`).toBeLessThan(luminance(glassOver(FORMER_GLASS, 'dark', behind)));
       expect(shown, `over ${behind}`).toBeGreaterThanOrEqual(page);
     }
+  });
+
+  describe("the pages' colours in the sidebar", () => {
+    const PAGES = ['home', 'sessions', 'projects', 'extensions'];
+    const ROW = '.astryx-side-nav-item[data-page]';
+    /** Everything a sidebar row sits on: a browser's fill, the drawer's and the panel's, and the app's glass. */
+    const grounds = (theme: Theme): [string, string][] => [
+      ['the fill', token('quail-sidebar-fill')[theme]],
+      ['the surface', token('color-background-surface')[theme]],
+      ...[0, 128, 255].map((behind): [string, string] => [
+        `glass over ${behind}`,
+        glassOver('var(--quail-sidebar-glass)', theme, behind),
+      ]),
+    ];
+
+    it('gives each page its token, by one rule', () => {
+      for (const page of PAGES) {
+        const rules = rulesOf(CSS).filter((r) => r.selectors.some((s) => s.includes(`[data-page="${page}"]`)));
+        expect(rules.map((r) => decls(r.body))).toEqual([[['--quail-page', `var(--quail-page-${page})`]]]);
+      }
+    });
+
+    it.each(THEMES)('draws each icon at 3:1 and the words at 4.5:1, at rest and selected, in %s', (theme) => {
+      for (const page of PAGES) {
+        const vars = { 'quail-page': `var(--quail-page-${page})` };
+        for (const [name, ground] of grounds(theme)) {
+          const tint = paint(declared(`${ROW}[data-selected]`, 'background-color') ?? '', theme, ground, vars);
+          for (const under of [ground, tint]) {
+            const icon = paint(
+              declared(':where(.astryx-side-nav-item)[data-page] > .astryx-icon', 'color') ?? '',
+              theme,
+              under,
+              vars,
+            );
+            expect(contrast(icon, under), `${page} on ${name}`).toBeGreaterThanOrEqual(3);
+          }
+          expect(contrast(token('color-text-primary')[theme], tint), `words on ${name}`).toBeGreaterThanOrEqual(4.5);
+        }
+        // The selected row stands out more than a hovered one.
+        const fill = token('quail-sidebar-fill')[theme];
+        const selected = paint(declared(`${ROW}[data-selected]`, 'background-color') ?? '', theme, fill, vars);
+        const hovered = paintToken('color-overlay-hover', theme, fill);
+        expect(contrast(selected, fill), page).toBeGreaterThan(contrast(hovered, fill) * 1.05);
+      }
+    });
+
+    it.each(THEMES)("draws a Recent row's dot at 3:1, on the sidebar and on the open row, in %s", (theme) => {
+      const dot = declared('.shell-recent-dot', 'background-color') ?? '';
+      const open = declared('.astryx-side-nav-item[data-selected]', 'background-color') ?? '';
+      for (const [mode, vars] of MODE_VARS.filter(([m]) => m !== 'no mode')) {
+        for (const [name, ground] of grounds(theme)) {
+          for (const under of [ground, paint(open, theme, ground)]) {
+            expect(contrast(paint(dot, theme, under, vars), under), `${mode} on ${name}`).toBeGreaterThanOrEqual(3);
+          }
+        }
+      }
+      // With no mode there is no dot, only its room.
+      const fill = token('quail-sidebar-fill')[theme];
+      expect(paint(dot, theme, fill)).toBe(fill);
+    });
+
+    it.each(THEMES)("stands a page's icon, its nest and what an empty page says on its tint, in %s", (theme) => {
+      const page = token('color-background-body')[theme];
+      const fills = ['.page-tile', '[data-page] .empty-state > .nest-sm', '[data-page] .nest-button:has(> .nest-hint)'];
+      for (const name of PAGES) {
+        const vars = { 'quail-page': `var(--quail-page-${name})` };
+        for (const selector of fills) {
+          const tint = paint(declared(selector, 'background-color') ?? '', theme, page, vars);
+          expect(tint, selector).not.toBe(page);
+          expect(contrast(paint(declared('.page-tile', 'color') ?? '', theme, tint, vars), tint)).toBeGreaterThan(3);
+          expect(contrast(token('color-text-secondary')[theme], tint), selector).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
   });
 
   it("tints the Liquid Glass panel with the sidebar's own glass, in both themes", () => {

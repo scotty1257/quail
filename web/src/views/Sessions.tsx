@@ -1118,6 +1118,7 @@ export function SessionsPage({
     <div className="session-browse" ref={browse}>
       <Page
         title="Conversations"
+        page="sessions"
         count={state === 'list' ? countLine({ shown: shown.length, total: pool.length, newest }) : undefined}
         // The sidebar's New, with its icon: the page about conversations can start one.
         actions={<Button variant="primary" label="New conversation" href="/" icon={<Icon icon={ChatPlusIn} />} />}

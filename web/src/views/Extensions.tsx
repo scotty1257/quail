@@ -521,7 +521,7 @@ export function ExtensionsPage({ request }: { request: Request }): ReactNode {
     list.reload();
   });
   return (
-    <Page title="Extensions">
+    <Page title="Extensions" page="extensions">
       <LoadError what="extensions" error={list.error} onRetry={list.reload} />
       {!list.data && !list.error && <Loading text="Loading extensions…" />}
       {list.data && <ExtensionsView list={list.data} actions={actions} changed={changed} />}

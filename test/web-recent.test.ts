@@ -40,6 +40,29 @@ describe('recentItems', () => {
     expect(recentItems(rows(2), { id: 's1' }).map((r) => r.title)).toEqual(['T0', 'T1']);
   });
 
+  it("carries each saved row's mode, and leaves out one the page does not know", () => {
+    const saved = [
+      { id: 'a', title: 'A', updated: 2, mode: 'work' },
+      { id: 'b', title: 'B', updated: 1, mode: 'plan' },
+    ];
+    expect(recentItems(saved)).toEqual([
+      { id: 'a', title: 'A', updated: 2, mode: 'work' },
+      { id: 'b', title: 'B', updated: 1 },
+    ]);
+  });
+
+  it('gives the open conversation its live mode: a new one is not saved yet, and /code changes a saved one', () => {
+    const saved = [{ id: 'a', title: 'A', updated: 2, mode: 'chat' }];
+    expect(recentItems(saved, { id: 'new', title: 'N', mode: 'code' })[0]).toEqual({
+      id: 'new',
+      title: 'N',
+      mode: 'code',
+    });
+    expect(recentItems(saved, { id: 'a', mode: 'code' })[0].mode).toBe('code');
+    // Until the engine has reported a status, the saved mode stands.
+    expect(recentItems(saved, { id: 'a' })[0].mode).toBe('chat');
+  });
+
   it('falls back to the saved title when the live one is empty, as after /clear', () => {
     expect(recentItems(rows(2), { id: 's1', title: '' }).map((r) => r.title)).toEqual(['T0', 'T1']);
     expect(recentItems(rows(2), { id: 's1', title: '  ' }).map((r) => r.title)).toEqual(['T0', 'T1']);

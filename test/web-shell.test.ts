@@ -105,6 +105,19 @@ describe('the app shell', () => {
     expect(render({ current: 'home' })).toMatch(/<div[^>]*class="[^"]*\bastryx-app-shell\b/);
   });
 
+  it('names its page on each row, for the page colour, in the rail and in the drawer', () => {
+    const pages = ['home', 'sessions', 'projects', 'extensions'];
+    for (const html of [render({ current: 'home' }), drawer({ current: 'home' })]) {
+      const named = [...html.matchAll(/<(?:a|button)\b[^>]*\bastryx-side-nav-item\b[^>]*>/g)]
+        .map((m) => m[0].match(/data-page="([^"]*)"/)?.[1])
+        .filter(Boolean);
+      expect(named).toEqual(expect.arrayContaining(pages));
+      // The stylesheet finds the icon by Astryx's class, straight inside the row.
+      expect(html).toMatch(/<a [^>]*data-page="home"[^>]*><svg[^>]*class="[^"]*\bastryx-icon\b/);
+    }
+    expect(panel({ recent: [], current: 'home' })).toMatch(/<a [^>]*data-page="sessions"/);
+  });
+
   describe('on a wide window, the icon rail', () => {
     it('lists New, Conversations, Projects and Extensions, each an icon named by its label, its tooltip', () => {
       const html = render({ current: 'extensions' });
@@ -430,6 +443,21 @@ describe('the app shell', () => {
       // Text order follows the groups: Today's title comes before the next label.
       expect(list.indexOf('Alpha')).toBeLessThan(list.indexOf('Last 7 days'));
       expect(list.indexOf('Beta')).toBeLessThan(list.indexOf('Older'));
+    });
+
+    it("starts each row with a dot in its mode's colour and says the mode in its name; no mode, an empty dot", () => {
+      const recent = [
+        { id: 'a', title: 'Alpha', updated: NOW, mode: 'code' as const },
+        { id: 'b', title: 'Beta', updated: NOW },
+      ];
+      for (const html of [drawer({ current: 'home', recent }), panel({ recent, current: 'home' })]) {
+        const [alpha, beta] = navItems(html).filter((i) => i.href?.startsWith('/c/'));
+        expect(alpha.inner).toMatch(/^<span class="shell-recent-dot" data-mode="code" aria-hidden="true"><\/span>/);
+        expect(alpha.tag).toContain('aria-label="Alpha, Code"');
+        // The dot keeps its room, so the titles stay on one line down the list.
+        expect(beta.inner).toMatch(/^<span class="shell-recent-dot" aria-hidden="true"><\/span>/);
+        expect(beta.tag).not.toContain('aria-label');
+      }
     });
 
     describe("a row's ⋯ menu", () => {

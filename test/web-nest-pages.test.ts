@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryView } from '../web/src/views/Memory';
 import { NestAction, NothingYet } from '../web/src/views/Nest';
 import { cloneProject, LocalProjectsView, ProjectsPage, ProjectsView } from '../web/src/views/Projects';
+import { Page } from '../web/src/views/page';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
@@ -56,6 +57,28 @@ describe('the egg in the nest', () => {
     );
     expect(open?.[1]).toContain('aria-expanded="true"');
     expect(open?.[1]).toContain('aria-controls="f"');
+  });
+});
+
+describe("a page's own colour", () => {
+  it('is named on its frame, and its icon stands on a tile before the title, hidden from a screen reader', () => {
+    const icons = { sessions: 'multi-bubble', projects: 'folder', extensions: 'puzzle' } as const;
+    for (const [page, icon] of Object.entries(icons)) {
+      const out = html(createElement(Page, { title: 'T', page: page as keyof typeof icons } as never));
+      expect(out).toMatch(new RegExp(`^<div class="page-frame page-frame-form" data-page="${page}">`));
+      const tile = `<div class="page-title"><span class="page-tile" aria-hidden="true"><svg[^>]*iconoir-${icon}[^>]*>`;
+      expect(out).toMatch(new RegExp(tile));
+      expect(out.indexOf('page-tile')).toBeLessThan(out.indexOf('<h1'));
+    }
+    expect(html(createElement(ProjectsPage, { request: never, onOpen: noop } as never))).toContain(
+      'data-page="projects"',
+    );
+  });
+
+  it('is left out of a page the sidebar does not list', () => {
+    const out = html(createElement(Page, { title: 'Memory' } as never));
+    expect(out).not.toContain('data-page');
+    expect(out).not.toContain('page-tile');
   });
 });
 

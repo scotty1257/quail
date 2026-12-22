@@ -1,18 +1,29 @@
 import type { SessionRow } from '../../src/engine/protocol/results';
+import { type Mode, shownMode } from './pickers';
 
 /**
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
- * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days.
+ * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days. `mode`
+ * colours its dot, and is left out for a mode the page does not know.
  */
 export interface RecentItem {
   id: string;
   title: string;
   updated?: number;
   pinned?: boolean;
+  mode?: Mode;
 }
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
-export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt'>;
+export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt'> &
+  Partial<Pick<SessionRow, 'mode'>>;
+
+/** The open conversation, as much of its live state as Recent needs; its title and mode are absent until it reports. */
+interface OpenConversation {
+  id: string;
+  title?: string | null;
+  mode?: string;
+}
 
 /**
  * How many conversations Recent lists, in the phone's drawer and in the rail's panel, and so asks the
@@ -22,19 +33,26 @@ export const RECENT_LIMIT = 8;
 
 const UNTITLED = 'Untitled conversation';
 
+/** A row's `mode`, or nothing to spread into it when the page does not know the mode. */
+const modeOf = (value: string | undefined): { mode?: Mode } => {
+  const mode = shownMode(value);
+  return mode ? { mode } : {};
+};
+
 const nameOf = (title: string | null | undefined): string => title?.trim() || UNTITLED;
 
 /**
  * The rail's list: the pinned conversations and then the newest saved ones, in the order sessions.list sends them,
  * with the open one always present. A conversation that has not been saved yet (just started) is not in sessions.list,
- * so it is put first after the pinned ones; its live title wins over the saved one.
+ * so it is put first after the pinned ones; its live title and mode win over the saved ones.
  */
-export function recentItems(saved: SavedConversation[], current?: { id: string; title?: string | null }): RecentItem[] {
+export function recentItems(saved: SavedConversation[], current?: OpenConversation): RecentItem[] {
   const rows: RecentItem[] = saved.map((s) => ({
     id: s.id,
     title: nameOf(current?.id === s.id ? current.title?.trim() || s.title : s.title),
     updated: s.updated,
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
+    ...modeOf(current?.id === s.id ? (current.mode ?? s.mode) : s.mode),
   }));
   if (!current) return rows.slice(0, RECENT_LIMIT);
   if (rows.some((r) => r.id === current.id)) {
@@ -47,7 +65,10 @@ export function recentItems(saved: SavedConversation[], current?: { id: string; 
   }
   const pinned = rows.filter((r) => r.pinned);
   const rest = rows.filter((r) => !r.pinned);
-  return [...pinned, { id: current.id, title: nameOf(current.title) }, ...rest].slice(0, RECENT_LIMIT);
+  return [...pinned, { id: current.id, title: nameOf(current.title), ...modeOf(current.mode) }, ...rest].slice(
+    0,
+    RECENT_LIMIT,
+  );
 }
 
 /** The groups Recent lists its conversations under: the pinned ones, then by date, newest first. */

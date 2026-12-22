@@ -246,7 +246,7 @@ export function ProjectsPage({
       fail,
     });
   return (
-    <Page title="Projects" width="wide">
+    <Page title="Projects" page="projects" width="wide">
       <ProjectsView
         projects={projects.data}
         cloneOpen={cloneOpen}
@@ -397,7 +397,7 @@ export function LocalProjectsPage({
     if (start) await open(start);
   };
   return (
-    <Page title="Projects" width="wide">
+    <Page title="Projects" page="projects" width="wide">
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="folders" error={folders.error} onRetry={folders.reload} />
       {!folders.data && !folders.error && <Loading text="Loading folders…" />}
