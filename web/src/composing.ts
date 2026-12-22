@@ -16,11 +16,11 @@ import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 
 /**
  * A command.list reply as the page reads it. `own` (protocol 1.16) is the user's skills, custom commands and MCP
- * prompts; an older engine leaves it out. Typed here until the protocol's own result type carries it.
+ * prompts, read defensively since it is optional. Typed here until the protocol's own result type carries it.
  */
 type CommandListReply = { commands: CommandEntry[]; own?: unknown };
 
-/** One of `own`'s entries, read defensively: anything that is not a named slash command with words is dropped. */
+/** One of `own`'s entries, read defensively: anything but a `/name` of a known source is dropped; no help is ''. */
 function ownEntry(o: unknown): CommandEntry | undefined {
   if (!o || typeof o !== 'object') return undefined;
   const { name, help, source } = o as Record<string, unknown>;
@@ -38,9 +38,8 @@ function mergedCommands(r: CommandListReply): CommandEntry[] {
 
 /**
  * Asks the engine for the commands `sessionId`'s menu offers: that conversation's skills (a trusted project's
- * included), or on home the user's alone. When the engine refuses the conversation (one this page no longer follows,
- * or an engine before 1.16 that takes no `sessionId`), the list without one, so the built-ins always show. Rejects
- * only when that fails too.
+ * included), or on home the user's alone. When the engine refuses the conversation (notFound: one this page no
+ * longer follows), the list without one, so the built-ins always show. Rejects only when that fails too.
  */
 async function askForCommands(connection: Pick<Connection, 'request'>, sessionId?: string): Promise<CommandEntry[]> {
   const ask = (params: { sessionId?: string }) =>

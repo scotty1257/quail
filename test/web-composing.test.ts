@@ -418,12 +418,33 @@ describe('the menu', () => {
     expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/help']);
   });
 
-  it('reads an engine that sends no list of your own as built-ins alone', async () => {
+  it('reads a reply whose list of your own is not a list as built-ins alone', async () => {
     const p = composer({ answer: (m) => (m === 'command.list' ? { commands: COMMANDS, own: 'garbled' } : {}) });
     p.c.focused(0);
     p.c.type('/');
     await tick();
     expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/help']);
+  });
+
+  it('drops an entry of your own that a built-in name or alias takes, or that is malformed', async () => {
+    const commands = [
+      { name: '/help', aliases: ['/?'], help: 'show commands and shortcuts' },
+      { name: '/model', aliases: [], help: 'switch model' },
+    ];
+    const own = [
+      { name: '/model', help: 'A skill named like a built-in.', source: 'skill' },
+      { name: '/?', help: 'A command named like an alias.', source: 'command' },
+      null,
+      { name: 'demo', help: 'No slash.', source: 'skill' },
+      { name: '/odd', help: 'Unknown source.', source: 'plugin' },
+      { name: '/demo', source: 'skill' },
+    ];
+    const p = composer({ answer: (m) => (m === 'command.list' ? { commands, own } : {}) });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/demo', '/help']);
+    expect(p.snap().rows.find((r) => r.label === '/demo')?.hint).toBe('');
   });
 
   it('moves the highlight round the ends, and closes', async () => {

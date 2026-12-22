@@ -187,8 +187,8 @@ const placeOf = (c: CommandEntry) => (c.source ? undefined : ORDER.get(c.name)) 
 /**
  * The slash menu for what has been typed, in `place`. With only `/`, every command offered there, under its heading
  * (Modes, Model, This conversation, … Skills, Your commands, Help; see headingIn) in the web's order, the user's own in
- * the engine's, a heading with nothing under it left out. Once a name is being typed, the matches alone, with no headings, in the engine's order; nothing when none
- * match.
+ * the engine's, a heading with nothing under it left out. Once a name is being typed, the matches alone, with no
+ * headings, in the engine's order; nothing when none match.
  */
 export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
   const matches = commandMatches(offeredCommands(list, place), typed);
