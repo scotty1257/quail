@@ -915,6 +915,31 @@ function inlineTriggerTitles(titles: string[], css: string): string[] {
   return titles.filter((name) => declared(`.${name}`, 'display', css) !== 'flex');
 }
 
+describe('ligatures', () => {
+  /** The selectors that set the code face in `css` and are missing from the one rule that turns ligatures off. */
+  function ligated(css: string): string[] {
+    const rules = rulesOf(css);
+    const off = new Set(
+      rules.filter((r) => declaration(r, 'font-variant-ligatures') === 'none').flatMap((r) => r.selectors),
+    );
+    return rules
+      .filter((r) => /--font-family-code/.test(declaration(r, 'font-family') ?? declaration(r, 'font') ?? ''))
+      .flatMap((r) => r.selectors)
+      .filter((s) => !off.has(s) && !/(^|[\s>])(code|pre|kbd|samp)$/.test(s));
+  }
+  const declaration = (r: Rule, property: string) => decls(r.body).find(([p]) => p === property)?.[1];
+
+  it('finds a selector in the code face that no ligature rule names', () => {
+    const face = 'font-family: var(--font-family-code)';
+    expect(ligated(`.a { ${face} } .b { ${face} } .b { font-variant-ligatures: none }`)).toEqual(['.a']);
+  });
+
+  it('are off wherever code or a command is shown: != is not drawn as another glyph', () => {
+    expect(ligated(`${CSS}\n${ASTRYX}`)).toEqual([]);
+    expect(rulesOf(`${CSS}\n${ASTRYX}`).filter((r) => declaration(r, 'font-variant-ligatures'))).toHaveLength(1);
+  });
+});
+
 describe('disclosure titles', () => {
   it('finds a trigger title that is inline, or has no display of its own', () => {
     expect(inlineTriggerTitles(['x-title'], '.x-title { display: inline-flex }')).toEqual(['x-title']);

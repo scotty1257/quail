@@ -6,6 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type Ref, useRef, useState } from 'react';
 import type { ProjectRow } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
+import { FolderPath } from './FolderPath';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
@@ -322,7 +323,7 @@ function LocalFolderItem({
       }
       description={
         <Text type="supporting">
-          {folder.mode} · {folder.path}
+          {folder.mode} · <FolderPath path={folder.path} />
         </Text>
       }
       endContent={

@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
+import { readHomeStart, rememberedFolder } from '../homestart';
 import { Terminal as TerminalIcon } from '../icons';
 import {
   chosenModel,
@@ -24,6 +25,7 @@ import { useGreeting } from '../useGreeting';
 import { startTalkIn } from '../voice/talkstart';
 import { SuggestionChips } from './Brand';
 import { Composer } from './Composer';
+import { FolderPath } from './FolderPath';
 import { HomeBird } from './HomeBird';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
@@ -138,7 +140,7 @@ export function folderName(path: string): string {
 /** The app's folder picker: the recent folders by name with the path as the hint, then Choose folder…. */
 export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
   return [
-    ...recent.map((f) => ({ value: f.path, label: folderName(f.path), description: f.path })),
+    ...recent.map((f) => ({ value: f.path, label: folderName(f.path), description: <FolderPath path={f.path} /> })),
     { value: CHOOSE_FOLDER, label: 'Choose folder…' },
   ];
 }
@@ -156,21 +158,23 @@ export function HomePage({
   request,
   onStart,
   desktop,
-  startMode = 'chat',
+  startMode,
   voice = false,
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
   /** In the desktop app: the picker lists recent folders and the folder dialog, not the server's projects. */
   desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
-  /** The mode the picker starts on: a chat unless told otherwise. */
+  /** The mode the picker starts on, with no folder; without it, home opens on the last start (readHomeStart). */
   startMode?: Mode;
   /** The engine offers voice: the composer has its mic button, and a Talk button that opens a conversation in Talk. */
   voice?: boolean;
 }): ReactNode {
-  const [mode, setMode] = useState<Mode>(startMode);
+  const [last] = useState(() => (startMode ? { mode: startMode } : readHomeStart(browserStorage())));
+  const [mode, setMode] = useState<Mode>(last.mode);
   const opening = useGreeting();
-  const [project, setProject] = useState('');
+  // The folder picked on this page ('' for none); until one is, the last start's shows (below).
+  const [pickedProject, setProject] = useState<string>();
   // The model: the one the owner picked last (here or in a conversation), whatever the mode, until they pick
   // another; the mode's default, which follows the Mode picker, only before any pick or once the pick is gone.
   const [remembered, setRemembered] = useState(() => readPickedModel(browserStorage()));
@@ -187,7 +191,18 @@ export function HomePage({
   // Folders picked in the dialog that are not in the recent list yet, newest first.
   const [picked, setPicked] = useState<string[]>([]);
   const recentPaths = recent.data?.map((f) => f.path) ?? [];
-  const folders = [...picked.filter((p) => !recentPaths.includes(p)), ...recentPaths];
+  // The last start's folder holds only while the picker still offers it; a folder deleted since falls back to none.
+  const lastCwd = showsProject(last.mode) ? last.cwd : undefined;
+  const offered = desktop ? recent.data?.map((f) => f.path) : data?.projects.map((p) => p.path);
+  const lastFolder =
+    pickedProject === undefined && lastCwd
+      ? rememberedFolder(lastCwd, offered, (desktop ? recent.error : loaded.error) !== undefined)
+      : 'gone';
+  // Shown while the list loads, so the picker doesn't blink, but nothing opens in it before it is known to be there.
+  const unchecked = lastFolder === 'unknown' ? lastCwd : undefined;
+  const project = pickedProject ?? (lastFolder === 'gone' ? '' : (lastCwd ?? ''));
+  const listed = [...picked.filter((p) => !recentPaths.includes(p)), ...recentPaths];
+  const folders = unchecked ? [unchecked, ...listed] : listed;
   const choose = async (value: string) => {
     if (value !== CHOOSE_FOLDER) return setProject(value);
     const path = await desktop?.chooseFolder();
@@ -199,11 +214,14 @@ export function HomePage({
   const chooseMode = (next: Mode) => {
     const picked = pickMode({ mode, project }, next);
     setMode(picked.mode);
-    setProject(picked.project);
+    if (picked.project !== project) setProject(picked.project);
   };
   const [starting, run] = usePending();
   const connection = useMemo(() => ({ request }), [request]);
-  const folder = (chosen: string) => startFolder(chosen, data?.roots, loaded.error !== undefined);
+  const folder = (chosen: string) =>
+    chosen && chosen === unchecked
+      ? startFolder('', undefined)
+      : startFolder(chosen, data?.roots, loaded.error !== undefined);
   // What is in the box now, carried into today's briefing so nothing typed here is lost when the page moves on.
   const box = useRef<{ text: string; images: string[] }>({ text: '', images: [] });
   const onDraftChange = useCallback((text: string, images: string[]) => {
@@ -257,7 +275,10 @@ export function HomePage({
     () => terminalOpen(HOME_TERMINAL),
     () => terminalOpen(HOME_TERMINAL),
   );
-  const terminalWhere = homeTerminalFolder({ mode, project }, data?.roots, loaded.error !== undefined);
+  const terminalWhere =
+    unchecked && showsProject(mode)
+      ? homeTerminalFolder({ mode, project: '' }, undefined)
+      : homeTerminalFolder({ mode, project }, data?.roots, loaded.error !== undefined);
   const terminalCwd = 'cwd' in terminalWhere ? terminalWhere.cwd : undefined;
   useEffect(() => {
     if (!shell) return;
@@ -300,7 +321,8 @@ export function HomePage({
             { value: '', label: 'No project' },
             ...(desktop
               ? folderChoices(folders.map((path) => ({ path })))
-              : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
+              : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ??
+                (unchecked ? [{ value: unchecked, label: folderName(unchecked) }] : []))),
           ]}
         />
       )}

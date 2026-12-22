@@ -254,8 +254,8 @@ describe('opening a project in work mode', () => {
           onForget: noop,
         }),
       );
-      expect(page).toContain('work · /Users/me/notes');
-      expect(page).toContain('code · /Users/me/src/site');
+      expect(page).toContain('work · <span title="/Users/me/notes">~/notes</span>');
+      expect(page).toContain('code · <span title="/Users/me/src/site">~/src/site</span>');
     });
   });
 });

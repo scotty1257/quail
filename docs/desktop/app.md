@@ -70,7 +70,8 @@ takes images) starts one there, in that window. Each of these, and Projects ▸ 
 a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work
 mode, pick Work on Home and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code
 and Work its folder picker lists recent folders and Choose folder…; a conversation with no folder starts in your home
-folder. Projects lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation,
+folder. Home opens in the mode and folder you last started a conversation with, across a relaunch (today's briefing
+doesn't count); a folder that is gone, or that you made Quail forget, goes back to No project. Projects lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation,
 as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another
 volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
 

@@ -716,19 +716,22 @@ export function chooseTheme(value: string | null): void {
   if (theme) setTheme(theme.value);
 }
 
-/** What a search reads of the Theme selector. It has no config key: the choice is kept in this browser. */
-export const THEME_SETTING: Searchable = {
+/** Where a choice with no config key is kept, in the words of the program showing it: the app, or a browser. */
+const keptIn = (inApp: boolean) => (inApp ? 'Kept in this app' : 'Kept in this browser');
+
+/** What a search reads of the Theme selector. It has no config key: the page keeps the choice in its own storage. */
+export const themeSetting = (inApp: boolean): Searchable => ({
   label: 'Theme',
   key: '',
-  help: "System follows this device's light or dark setting. Kept in this browser; the terminal has its own setting, ui.background.",
-};
+  help: `System follows this device's light or dark setting. ${keptIn(inApp)}; the terminal has its own setting, ui.background.`,
+});
 
-/** The Theme selector, showing the choice `theme`; a choice is stored in this browser. */
-export function ThemeSelector({ theme }: { theme: ThemeChoice }): ReactNode {
+/** The Theme selector, showing the choice `theme`; a choice is stored by the page. */
+export function ThemeSelector({ theme, setting }: { theme: ThemeChoice; setting: Searchable }): ReactNode {
   return (
     <Selector
-      label={THEME_SETTING.label}
-      description={THEME_SETTING.help}
+      label={setting.label}
+      description={setting.help}
       options={THEME_OPTIONS}
       variant="secondary"
       controlClassName="field-select"
@@ -739,18 +742,18 @@ export function ThemeSelector({ theme }: { theme: ThemeChoice }): ReactNode {
 }
 
 /** What a search reads of the Read answers aloud switch. It has no config key: the choice is kept on this device. */
-export const READ_ALOUD_SETTING: Searchable = {
+export const readAloudSetting = (inApp: boolean): Searchable => ({
   label: 'Read answers aloud',
   key: '',
-  help: "Quail speaks each finished answer on this device, even outside Talk. Kept in this browser; the terminal's voice.speak is its own.",
-};
+  help: `Quail speaks each finished answer on this device, even outside Talk. ${keptIn(inApp)}; the terminal's voice.speak is its own.`,
+});
 
 /** The Read answers aloud switch, showing `on`; a change is stored on this device. */
-export function ReadAloudSwitch({ on }: { on: boolean }): ReactNode {
+export function ReadAloudSwitch({ on, setting }: { on: boolean; setting: Searchable }): ReactNode {
   return (
     <Switch
-      label={READ_ALOUD_SETTING.label}
-      description={READ_ALOUD_SETTING.help}
+      label={setting.label}
+      description={setting.help}
       size="sm"
       value={on}
       onChange={(checked) => setReadAloud(checked)}
@@ -1143,22 +1146,25 @@ export function SettingsPage({
       },
       (e: Error) => e.message,
     );
+  const inApp = desktop !== undefined;
+  const themeItem = themeSetting(inApp);
+  const readAloudItem = readAloudSetting(inApp);
   const appearance: PageSection = {
     title: 'Appearance',
-    items: [THEME_SETTING],
+    items: [themeItem],
     body: () => (
       <div className="field-row field-block">
-        <ThemeSelector theme={theme} />
+        <ThemeSelector theme={theme} setting={themeItem} />
       </div>
     ),
   };
   const voiceSection: PageSection = {
     title: 'Voice',
-    items: [READ_ALOUD_SETTING],
+    items: [readAloudItem],
     keywords: 'speech speak read aloud talk microphone',
     body: () => (
       <div className="field-row field-block">
-        <ReadAloudSwitch on={readAloud} />
+        <ReadAloudSwitch on={readAloud} setting={readAloudItem} />
       </div>
     ),
   };

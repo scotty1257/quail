@@ -509,11 +509,29 @@ h3 {
   letter-spacing: var(--quail-tracking-heading);
 }
 
-/* Code is shown as typed: JetBrains Mono's ligatures would draw != and => as other glyphs. */
+/*
+ * Code is shown as typed: JetBrains Mono's ligatures would draw != and => as other glyphs. Every rule in app.css that
+ * sets the code face is named here (test/web-style-rules.test.ts finds one that isn't): the tool rows' chips, the
+ * diffs, the approval's command. The terminal draws a cell at a time, so it has none.
+ */
 code,
 pre,
 kbd,
-samp {
+samp,
+.session-search-key,
+.doc-editor,
+.tool-label,
+.tool-change-name,
+.tool-more,
+.approval-preview,
+.code,
+.code-lines,
+.composer-text[data-code],
+.composer-mirror,
+.terminal-where,
+.terminal-exited,
+.diff-file-head,
+.diff-lines {
   font-variant-ligatures: none;
 }
 

@@ -694,6 +694,19 @@ describe('the settings page', () => {
     expect(isHidden(tag(passkeys, 'settings-appearance'))).toBe(true);
   });
 
+  it('says a choice is kept in the app when it is the app, and in the browser when it is not', () => {
+    const never = (() => new Promise(() => {})) as never;
+    const desktop = { openSettingsFile: () => {}, engineInfo: never };
+    const page = (props: object) =>
+      renderToStaticMarkup(createElement(SettingsPage, { request: never, voice: true, ...props }));
+    const app = page({ desktop });
+    expect(app.match(/Kept in this app/g)).toHaveLength(2);
+    expect(app).not.toContain('this browser');
+    const browser = page({});
+    expect(browser.match(/Kept in this browser/g)).toHaveLength(2);
+    expect(browser).not.toContain('Kept in this app');
+  });
+
   it('finds the sections that are not settings by what they are for', () => {
     const never = (() => new Promise(() => {})) as never;
     const desktop = { openSettingsFile: () => {}, engineInfo: never };

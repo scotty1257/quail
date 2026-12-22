@@ -21,7 +21,7 @@ import {
   type ThemeChoice,
   watchSystemTheme,
 } from '../web/src/theme';
-import { chooseTheme, SettingsPage, THEME_OPTIONS, ThemeSelector } from '../web/src/views/Settings';
+import { chooseTheme, SettingsPage, THEME_OPTIONS, ThemeSelector, themeSetting } from '../web/src/views/Settings';
 
 const storing = (value: string | null) => ({ getItem: () => value });
 const throwing = () => {
@@ -270,7 +270,7 @@ describe('the settings page', () => {
     // Static rendering reads useThemeChoice's server value (system), so a stored choice is checked on the selector.
     const shown = (theme: ThemeChoice) =>
       /role="combobox"[^>]*><span[^>]*>([^<]*)<\/span>/.exec(
-        renderToStaticMarkup(createElement(ThemeSelector, { theme })),
+        renderToStaticMarkup(createElement(ThemeSelector, { theme, setting: themeSetting(false) })),
       )?.[1];
     expect(shown('light')).toBe('Light');
     expect(shown('dark')).toBe('Dark');

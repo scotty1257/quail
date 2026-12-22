@@ -74,6 +74,58 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(after.screen[0]).toBe('$ half-typed more');
   }, 60_000);
 
+  it('leaves room for the scrollbar beside the last column, before and after there is scrollback', async () => {
+    const got = await inTerminal(`
+      const box = document.getElementById('t');
+      const canvas = box.querySelector('canvas');
+      const bar = () => box.querySelector('.terminal-scrollbar').getBoundingClientRect();
+      const right = () => canvas.getBoundingClientRect().right;
+      const before = { size, right: right(), bar: bar().left };
+      // Red text in the last column of every row, and in the rows that scroll away.
+      const line = ' '.repeat(size.cols - 1) + '\\x1b[41m \\x1b[0m';
+      for (let i = 0; i < 100; i++) emu.write(line + '\\r\\n');
+      emu.write(line);
+      await wait();
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true, cancelable: true }));
+      await wait(); await wait();
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const cell = canvas.getBoundingClientRect().width / size.cols;
+      const pixel = canvas.getContext('2d').getImageData((canvas.getBoundingClientRect().width - cell / 2) * scale, 60 * scale, 1, 1).data;
+      const thumb = box.querySelector('.terminal-scrollbar > *').getBoundingClientRect();
+      return { before, after: { size: emu.fit(), right: right(), bar: bar().left }, pixel: [...pixel], thumb: { h: thumb.height, right: thumb.right }, box: box.getBoundingClientRect().right };
+    `);
+    expect(got.before.right).toBeLessThanOrEqual(got.before.bar);
+    expect(got.after).toEqual(got.before);
+    // The last column still shows its own red, not the bar's background.
+    expect(got.pixel[0]).toBeGreaterThan(got.pixel[2] + 60);
+    expect(got.thumb.h).toBeGreaterThan(0);
+    expect(got.thumb.right).toBeLessThanOrEqual(got.box);
+  }, 60_000);
+
+  it("scrolls by the bar, and a press on the last column is the text's, not the bar's", async () => {
+    const got = await inTerminal(`
+      for (let i = 0; i < 200; i++) emu.write('line ' + i + '\\r\\n');
+      await wait();
+      const box = document.getElementById('t');
+      const canvas = box.querySelector('canvas');
+      const bar = box.querySelector('.terminal-scrollbar');
+      const thumbTop = () => bar.firstElementChild.getBoundingClientRect().top;
+      const atEnd = thumbTop();
+      const grid = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: grid.right - 6, clientY: grid.top + 20, bubbles: true, cancelable: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await wait();
+      const afterText = thumbTop();
+      const b = bar.getBoundingClientRect();
+      bar.dispatchEvent(new PointerEvent('pointerdown', { clientX: b.left + 4, clientY: b.top + 5, button: 0, pointerId: 1, bubbles: true, cancelable: true }));
+      bar.dispatchEvent(new PointerEvent('pointerup', { clientX: b.left + 4, clientY: b.top + 5, pointerId: 1, bubbles: true }));
+      await wait();
+      return { atEnd, afterText, afterBar: thumbTop() };
+    `);
+    expect(got.afterText).toBe(got.atEnd);
+    expect(got.afterBar).toBeLessThan(got.atEnd - 100);
+  }, 60_000);
+
   it('⌘K leaves a full-screen program alone', async () => {
     const after = await inTerminal(`
       emu.write('shell line\\r\\n\\x1b[?1049h\\x1b[Hvim screen');

@@ -21,6 +21,7 @@ import {
 import { sendWaitingFor } from './draft';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
+import { rememberHomeStart } from './homestart';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
@@ -29,7 +30,7 @@ import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } 
 import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
-import { startTheme } from './theme';
+import { browserStorage, startTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
@@ -234,9 +235,9 @@ function App() {
         {
           open: async ({ fromRoot, ...params }) => {
             const id = await conversations.open(params);
-            if (bridge && recordsFolder({ fromRoot })) {
-              bridge.opened({ path: params.cwd, mode: conversations.get(id)?.status.mode ?? params.mode });
-            }
+            const mode = conversations.get(id)?.status.mode ?? params.mode;
+            if (bridge && recordsFolder({ fromRoot })) bridge.opened({ path: params.cwd, mode });
+            rememberHomeStart(browserStorage(), { ...params, mode, fromRoot });
             return id;
           },
           show: (id) => go({ page: 'conversation', id }),

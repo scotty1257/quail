@@ -1,6 +1,6 @@
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
@@ -1408,8 +1408,12 @@ describe("the desktop app's pages", () => {
     expect(choices.map((c) => c.label)).toEqual(['site', 'notes', 'Choose folder…']);
     expect(choices[0]).toMatchObject({
       value: '/Users/me/My Projects/site',
-      description: '/Users/me/My Projects/site',
     });
+    // The home folder is ~, as the terminal's bar writes it; the whole path is the hint's title.
+    const hint = choices[0] as { description?: ReactNode };
+    expect(html(createElement('p', null, hint.description))).toBe(
+      '<p><span title="/Users/me/My Projects/site">~/My Projects/site</span></p>',
+    );
     expect(choices[2].value).toBe(CHOOSE_FOLDER);
     // Home still starts without a folder, which falls back to the home folder.
     const out = html(
@@ -1431,7 +1435,7 @@ describe("the desktop app's pages", () => {
       }),
     );
     expect(out).toContain('site');
-    expect(out).toContain('/Users/me/My Projects/site');
+    expect(out).toContain('<span title="/Users/me/My Projects/site">~/My Projects/site</span>');
     expect(out.match(/>Continue</g)).toHaveLength(2);
     expect(out.match(/>Reveal in Finder</g)).toHaveLength(2);
     expect(out.match(/>Forget</g)).toHaveLength(2);

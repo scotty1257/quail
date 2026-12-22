@@ -12,6 +12,7 @@
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { clearSequence, joinRows, type Row, selectedText } from './lines';
+import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import type { TerminalColors } from './theme';
 
 /** What the pane needs from an emulator. */
@@ -71,9 +72,14 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   });
   const fitter = new FitAddon();
   term.loadAddon(fitter);
+  withoutOwnScrollbar(term);
   term.open(parent);
+  const scrollbar = addScrollbar(term, parent);
   return {
-    write: (data) => term.write(data),
+    write(data) {
+      term.write(data);
+      scrollbar.update();
+    },
     onData(fn) {
       const listening = term.onData(fn);
       return () => listening.dispose();
@@ -133,6 +139,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
           cursor: { row: buffer.cursorY, col: buffer.cursorX },
         }),
       );
+      scrollbar.update();
     },
     focus: () => term.focus(),
     setColors(colors) {
@@ -140,7 +147,10 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       term.renderer?.setTheme(colors);
     },
     onKey: (fn) => term.attachCustomKeyEventHandler(fn),
-    dispose: () => term.dispose(),
+    dispose() {
+      scrollbar.dispose();
+      term.dispose();
+    },
   };
 }
 
