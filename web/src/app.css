@@ -3547,9 +3547,32 @@ button.row-title:disabled {
   min-width: 0;
 }
 
-/* The bubble of the message being edited is ringed in the accent: the bar names no number, so this says which. */
+/*
+ * The message being edited: its bubble is ringed in the accent and a line under it says so, since the bar names no
+ * number and a colour alone would not say which. Scrolled into sight, it stops clear of the fade under the top bar.
+ */
+[data-editing] {
+  scroll-margin-block-start: var(--spacing-12);
+}
+
 [data-editing] .user-bubble {
   box-shadow: inset 0 0 0 var(--spacing-0-5) var(--color-accent);
+}
+
+.editing-mark {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-1);
+  margin: var(--spacing-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.editing-mark > svg {
+  flex: none;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
 }
 
 @media (pointer: coarse) {

@@ -296,6 +296,8 @@ export type MethodResults = {
   'session.setAuto': { auto: boolean; planMode: boolean; warning?: string };
   /** The recalled message, or `text: null` when none is queued under that name any more. */
   'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };
+  /** The turn it started, or null when no message is queued under that name any more. */
+  'queue.send': { turnId: string | null };
   'decision.answer': { accepted: true };
   /**
    * `commands` are the built-ins. `own` (1.16) are the owner's skills, custom commands and MCP prompts, in the

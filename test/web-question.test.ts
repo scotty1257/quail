@@ -393,8 +393,8 @@ describe('what the page says while a question waits', () => {
   it('points the composer at the card, which a question is too, and shows no key caps', () => {
     // The composer's waiting text names the card, never an approval, so it reads right for a question as it stands.
     const waiting = { busy: true, approvalWaiting: true };
-    expect(composerPlaceholder(waiting)).toBe('Answer the card above, or type to queue a message.');
-    expect(composerPlaceholder({ ...waiting, folded: true })).toBe('Answer the card.');
+    expect(composerPlaceholder(waiting)).toBe('Answer the card above, or type to queue a message');
+    expect(composerPlaceholder({ ...waiting, folded: true })).toBe('Answer the card');
     expect(composerPlaceholder(waiting)).not.toMatch(/approv/i);
     expect(composerHints({ ...waiting, files: true, text: '' })).toEqual([]);
   });

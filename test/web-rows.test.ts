@@ -697,16 +697,16 @@ describe('thoughts, plans and system lines', () => {
 
   it('makes a compaction information and a switch of model a warning, as the terminal does', () => {
     expect(rows([compaction, escalation])).toMatchObject([
-      { kind: 'compaction', tone: 'info', text: 'Summarised the earlier conversation. The context was 87% full.' },
+      { kind: 'compaction', tone: 'info', text: 'Summarized the earlier conversation. The context was 87% full.' },
       { kind: 'escalation', tone: 'warn', text: 'Switched from small to big: two failed edits.' },
     ]);
   });
 
   it('says how full the context was before a compaction as a share, never a count of tokens', () => {
     const line = (over: object) => (rows([{ ...compaction, ...over } as Block])[0] as { text: string }).text;
-    expect(line({ before: 1.04 })).toBe('Summarised the earlier conversation. The context was 104% full.');
-    expect(line({ before: undefined })).toBe('Summarised the earlier conversation.');
-    expect(line({ state: 'running', before: undefined })).toBe('Making room: summarising the earlier conversation…');
+    expect(line({ before: 1.04 })).toBe('Summarized the earlier conversation. The context was 104% full.');
+    expect(line({ before: undefined })).toBe('Summarized the earlier conversation.');
+    expect(line({ state: 'running', before: undefined })).toBe('Making room: summarizing the earlier conversation…');
   });
 });
 

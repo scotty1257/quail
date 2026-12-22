@@ -22,6 +22,14 @@ export interface FollowView {
 /** How far from the end, in px, still counts as at it: a scroll position can stop a fraction short. */
 const AT_END_PX = 1;
 
+/** How near the end, in px, a reader coming down to it is taken to have reached it: output that lands between their
+ * wheel and its scroll event leaves them a line or two short, where nothing on the page says they are behind. */
+const NEAR_END_PX = 50;
+
+/** How long, in ms, a wheel or key up may take to move the page. One that moved nothing by then went elsewhere (a code
+ * block that scrolls on its own), and the reader is still at the end. */
+const LEAVING_MS = 300;
+
 /** How far up from the end, in px, the reader is before the jump-to-latest button shows: Astryx's own threshold. */
 const BEHIND_PX = 100;
 
@@ -33,24 +41,38 @@ export class EndFollower {
   behind = false;
   private held = false;
   private lastTop: number;
+  /** Whether the end was in view when the follower last looked, before whatever has grown since. */
+  private atEnd = true;
+  /** When the reader last asked to go up. */
+  private leftAt = 0;
+  /** The reader's last move was down, toward the end. */
+  private returning = false;
 
   constructor(
     private readonly view: FollowView,
     private readonly onBehind?: (behind: boolean) => void,
+    private readonly now: () => number = Date.now,
   ) {
     this.lastTop = view.scrollTop;
   }
 
-  /** The content or the scroller changed size: keep the end in view while following. */
+  /**
+   * The content or the scroller changed size: keep the end in view while following. A reader who asked to go up and
+   * never left the end is following still, or a queued message's strip would cover the lines they are reading.
+   */
   resized(): void {
+    if (this.atEnd && this.now() - this.leftAt > LEAVING_MS) this.following = true;
     if (this.following) this.toEnd();
+    else this.atEnd = this.distance() <= AT_END_PX;
     this.report();
   }
 
   /** The scroller moved. Back at the end follows again; an upward move while the reader holds it stops following. */
   scrolled(): void {
     const top = this.view.scrollTop;
-    if (this.distance() <= AT_END_PX) this.following = true;
+    const comingBack = top > this.lastTop && (this.returning || this.held) && this.distance() <= NEAR_END_PX;
+    this.atEnd = this.distance() <= AT_END_PX;
+    if (this.atEnd || comingBack) this.following = true;
     else if (this.held && top < this.lastTop) this.following = false;
     this.lastTop = top;
     this.report();
@@ -58,14 +80,22 @@ export class EndFollower {
 
   /** The reader asked to go up (a wheel or a key): stop following, if there is anything above to go to. */
   readerUp(): void {
+    this.returning = false;
     if (this.view.scrollHeight <= this.view.clientHeight) return;
     this.following = false;
+    this.leftAt = this.now();
     this.report();
+  }
+
+  /** The reader is going down: close to the end is far enough to follow it again. */
+  readerDown(): void {
+    this.returning = true;
   }
 
   /** The page went to something the reader asked for: the end is followed only if that is where it still is. */
   jumped(): void {
-    this.following = this.distance() <= AT_END_PX;
+    this.atEnd = this.distance() <= AT_END_PX;
+    this.following = this.atEnd;
     this.report();
   }
 
@@ -89,6 +119,7 @@ export class EndFollower {
   private toEnd(): void {
     this.view.scrollTop = this.view.scrollHeight - this.view.clientHeight;
     this.lastTop = this.view.scrollTop;
+    this.atEnd = true;
   }
 
   private distance(): number {
@@ -105,6 +136,9 @@ export class EndFollower {
 
 /** Keys that scroll a page up. */
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
+
+/** Keys that scroll a page down. */
+const DOWN_KEYS = new Set(['PageDown', 'ArrowDown', 'End']);
 
 /** Whether a key went to a field (the composer, a search box) rather than to the page. */
 function typedInField(target: EventTarget | null): boolean {
@@ -158,6 +192,11 @@ export function showToReader(el: Element): void {
 /** What followEnd hands back: the jump-to-latest action and the way to stop. */
 export interface FollowHandle {
   follow(): void;
+  /**
+   * Keeps `el` in sight as the reader's own choice, moving the page no further than that takes. When it shows at the
+   * end too, a page that was following the end goes on following it.
+   */
+  show(el: Element): void;
   stop(): void;
 }
 
@@ -179,12 +218,17 @@ export function followEnd(
 
   const onScroll = () => follower.scrolled();
   const onWheel = (e: WheelEvent) => {
-    if (e.deltaY < 0 && !e.ctrlKey && !wheelStaysInPart(e.target)) follower.readerUp();
+    if (e.ctrlKey || wheelStaysInPart(e.target)) return;
+    if (e.deltaY < 0) follower.readerUp();
+    else if (e.deltaY > 0) follower.readerDown();
   };
   const onKey = (e: KeyboardEvent) => {
     const up = UP_KEYS.has(e.key) || (e.key === ' ' && e.shiftKey);
     const onPage = e.target === doc.body || scroller.contains(e.target as Node);
-    if (up && onPage && !typedInField(e.target)) follower.readerUp();
+    const down = DOWN_KEYS.has(e.key) || (e.key === ' ' && !e.shiftKey);
+    if ((!up && !down) || !onPage || typedInField(e.target)) return;
+    if (up) follower.readerUp();
+    else follower.readerDown();
   };
   const onTouch = () => follower.grab();
   // A press on the scroller itself, not on anything in it, is on its scrollbar.
@@ -192,6 +236,10 @@ export function followEnd(
     if (e.target === scroller) follower.grab();
   };
   const onLetGo = () => follower.release();
+  // A scrollbar let go of sends no pointerup in Chromium: the next move with no button down says the hold is over.
+  const onMove = (e: PointerEvent) => {
+    if (e.buttons === 0) follower.release();
+  };
   const onJump = () => follower.jumped();
 
   scroller.addEventListener('scroll', onScroll, { passive: true });
@@ -203,8 +251,15 @@ export function followEnd(
   doc.addEventListener('touchend', onLetGo);
   doc.addEventListener('touchcancel', onLetGo);
   doc.addEventListener('pointerup', onLetGo);
+  doc.addEventListener('pointermove', onMove, { passive: true });
   return {
     follow: () => follower.follow(),
+    show: (el) => {
+      const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const showsAtEnd = top >= scroller.scrollHeight - scroller.clientHeight;
+      if (follower.following && showsAtEnd) follower.follow();
+      else showToReader(el);
+    },
     stop: () => {
       observer.disconnect();
       scroller.removeEventListener('scroll', onScroll);
@@ -216,6 +271,7 @@ export function followEnd(
       doc.removeEventListener('touchend', onLetGo);
       doc.removeEventListener('touchcancel', onLetGo);
       doc.removeEventListener('pointerup', onLetGo);
+      doc.removeEventListener('pointermove', onMove);
     },
   };
 }

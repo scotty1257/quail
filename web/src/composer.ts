@@ -209,7 +209,7 @@ export function markKeyboardFocus(field: HTMLElement): () => void {
  * The composer's hint. Idle, it names Quail and nothing else: the keys that open a menu are caps at the field's end
  * (composerHints). While a turn runs, the hint says a message will wait its turn, and while an approval waits it
  * points at the card, since the turn waits on the owner, not on Quail. While home holds the box it says why nothing
- * can be typed. Folded to one line for a phone's keyboard (keyboardFold), each is one short sentence that fits it
+ * can be typed. Folded to one line for a phone's keyboard (keyboardFold), each is a few words that fit it
  * (FOLDED_PLACEHOLDER_ROOM), since the line would cut the longer ones mid-sentence.
  */
 export function composerPlaceholder(o: {
@@ -220,15 +220,15 @@ export function composerPlaceholder(o: {
 }): string {
   if (o.held) return 'Opening the conversation…';
   if (o.approvalWaiting) {
-    return o.folded ? 'Answer the card.' : 'Answer the card above, or type to queue a message.';
+    return o.folded ? 'Answer the card' : 'Answer the card above, or type to queue a message';
   }
-  if (o.busy) return o.folded ? 'Quail is working.' : 'Quail is working. Type to queue a message';
+  if (o.busy) return o.folded ? 'Quail is working' : 'Quail is working. Type to queue a message';
   return 'Message Quail';
 }
 
 /**
  * The characters of a sentence the folded composer's one line holds on a 375px phone, between the plus and the meter,
- * the mic and Send: about 143px, measured in the page with the field at a finger's 19px, where "Answer the card." takes
+ * the mic and Send: about 143px, measured in the page with the field at a finger's 19px, where "Answer the card." took
  * 142px and "Answer the card above." 198.
  */
 export const FOLDED_PLACEHOLDER_ROOM = 17;

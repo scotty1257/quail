@@ -375,6 +375,8 @@ export class SessionHost {
         return this.decide(live.session.id, frame.params);
       case 'queue.recall':
         return this.recall(live, 'index' in frame.params ? frame.params : undefined);
+      case 'queue.send':
+        return this.sendQueued(live, frame.params);
       case 'command.invoke':
         return this.invoke(live, frame.params.line, sender, frame.requestId);
       case 'prompt.answer':
@@ -618,6 +620,22 @@ export class SessionHost {
     return ok<'queue.recall'>({ text, ...(input.images ? { images: input.images } : {}) }, () =>
       this.queueChanged(live),
     );
+  }
+
+  /**
+   * Runs the queued message the client names now, whole as it was queued: a message a stopped turn left waiting goes
+   * only when the owner says so. The rest of the queue follows it as after any turn.
+   */
+  private sendQueued(live: Live, at: QueuedName): Served {
+    if (held(live)) return busy('Quail is working. The message is sent when it is done.');
+    const index = queuedAt(live.queue.map(queueLabel), at);
+    if (index === undefined) return ok<'queue.send'>({ turnId: null });
+    const [input] = live.queue.splice(index, 1);
+    const turn = this.newTurn(live);
+    return ok<'queue.send'>({ turnId: turn.turnId }, () => {
+      this.queueChanged(live);
+      turn.done = this.runTurn(live, turn, input);
+    });
   }
 
   private queueChanged(live: Live): void {
@@ -1276,7 +1294,7 @@ type WorkingPhase = Parameters<CommandHost['working']>[0];
 
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
-  compacting: { command: '/compact', doing: 'summarising this conversation', done: 'summarised this conversation' },
+  compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
 };
 
 /**

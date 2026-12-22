@@ -6,6 +6,7 @@ import type { Connection } from './connection';
 import { type Draft, failedText, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
+import { type UnsentStore, unsentStore } from './unsent';
 
 /*
  * The composer's state and everything that changes it, as a plain object the page draws from: what is in the box,
@@ -76,8 +77,12 @@ export interface ComposerDeps {
   connection: Pick<Connection, 'request'>;
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
+  /** A send is leaving. What it returns is called once the engine has taken it: a page clears its old error then. */
+  onSending?: () => () => void;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
   onDraftChange?: (text: string, images: string[]) => void;
+  /** Where what is unsent is kept for the next composer here (unsent.ts); a composer without one keeps nothing. */
+  unsent?: UnsentStore;
   /** An image file as bare base64; FileReader by default. */
   readFile?: (file: File) => Promise<string>;
   /** Runs a draft's send later; one microtask by default (see connect). */
@@ -138,6 +143,8 @@ export interface ComposerController {
   recall: () => Promise<void>;
   /** The queued message at `index` comes back after what the box holds, or (`drop`) goes away with its images. */
   takeQueued: (index: number, o?: { drop?: boolean }) => Promise<void>;
+  /** The queued message at `index`, left waiting by a turn that was stopped, goes now. */
+  sendQueued: (index: number) => Promise<void>;
   /** Image files pasted, dropped or picked; anything else is ignored. */
   attach: (files: Iterable<File>) => Promise<void>;
   detach: (id: string) => void;
@@ -164,7 +171,7 @@ export interface ComposerController {
   focused: (caret: number) => void;
   /** The box lost the focus: the menu closes, unless it went to one of the menu's rows (`keepMenu`). */
   blurred: (keepMenu?: boolean) => void;
-  /** Called on every draw; it only stores what it is given. */
+  /** Called on every draw; it stores what it is given, and the first time puts back what was left unsent here. */
   setContext: (ctx: ComposerContext) => void;
   /**
    * The view is drawn: drafts waiting for this composer are taken now and as they arrive. Returns the way to stop.
@@ -204,6 +211,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let diverted: SendTo | undefined;
   let view: ComposerView | undefined;
   let focusedNow = false;
+  /** The view is gone: another composer may be drawn for this conversation now. */
+  let disposed = false;
+  /** What was kept unsent here has been looked for. */
+  let restored = false;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -224,6 +235,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   function notify() {
     if (snap.text !== told.text || snap.attached !== told.attached) {
       told = { text: snap.text, attached: snap.attached };
+      // While a message is edited the box holds that message, not a draft: what the owner had written stays kept.
+      if (!diverted) deps.unsent?.keep(ctx.sessionId, told);
       deps.onDraftChange?.(snap.text, snap.images);
     }
     for (const fn of [...listeners]) fn();
@@ -294,8 +307,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     set({ menu: paths.length ? 'files' : 'none', sections: [{ rows }], selected: 0 });
   }
 
-  /** A failed send comes back: its words ahead of anything typed since, its images ahead of any attached since. */
+  /**
+   * A failed send comes back: its words ahead of anything typed since, its images ahead of any attached since. When
+   * the owner has left this composer, it is kept for the next one here.
+   */
   function putBack(text: string, images: readonly string[]) {
+    if (disposed && !diverted) {
+      const kept = deps.unsent?.get(ctx.sessionId) ?? { text: '', attached: [] };
+      const attached = [...made(images, 0), ...kept.attached];
+      return deps.unsent?.keep(ctx.sessionId, { text: failedText(text, kept.text), attached });
+    }
     setText(failedText(text, snap.text), { attached: [...made(images, 0), ...snap.attached] });
   }
 
@@ -310,11 +331,15 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   async function deliver(line: string, images: string[], queue: boolean) {
     const { sessionId } = ctx;
     const to = diverted ?? ctx.onSend;
+    const taken = deps.onSending?.();
     const remembers = sessionId && !to && images.length > 0 && routeInput(line).kind === 'message';
     const remembered = remembers ? sent.remember(sessionId, line, images) : undefined;
     let reply: Record<string, unknown>;
     try {
-      if (to) return await to(line, images);
+      if (to) {
+        await to(line, images);
+        return taken?.();
+      }
       if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
       reply = await sendLine(connection, sessionId, line, { images, queue });
     } catch (e) {
@@ -324,6 +349,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       return;
     }
     remembered?.answered(reply);
+    taken?.();
   }
 
   /** What a recall brought back, or undefined when nothing was queued or the request failed. */
@@ -390,6 +416,21 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       setText(filledText(snap.text, { text: back.text, append: true }), { attached });
     },
 
+    async sendQueued(index) {
+      const { sessionId } = ctx;
+      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index) : undefined;
+      if (!params) return;
+      const taken = deps.onSending?.();
+      // The pressed row leaves the page, so the keyboard goes on in the box.
+      view?.focus();
+      try {
+        await connection.request('queue.send', params);
+        taken?.();
+      } catch (e) {
+        onError((e as Error).message);
+      }
+    },
+
     async attach(files) {
       const pictures = [...files].filter((f) => f.type.startsWith('image/'));
       if (!pictures.length || ctx.held) return;
@@ -452,10 +493,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     setContext(next) {
       ctx = next;
+      if (restored) return;
+      restored = true;
+      const kept = deps.unsent?.get(next.sessionId);
+      if (kept && snap.text === '' && snap.attached.length === 0) change(kept);
     },
 
     connect(shown) {
       view = shown;
+      disposed = false;
+      // What was put back as the composer was first drawn is news to the page.
+      if (snap.text !== told.text || snap.attached !== told.attached) notify();
       // A suggested prompt shows in the box, unsent; the first message home handed this conversation is sent, by the
       // same path as Enter, so a failure leaves it here with this conversation's error line. The draft is taken, so
       // it goes once however often this runs. The send waits a microtask: React connects the composer just before
@@ -485,6 +533,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     dispose() {
+      disposed = true;
       looks += 1;
       view = undefined;
     },
@@ -508,6 +557,8 @@ export function useComposerController(deps: ComposerDeps, given?: ComposerContro
               latest.current.connection.request(method, params)) as Connection['request'],
           },
           onError: (message) => latest.current.onError(message),
+          onSending: () => latest.current.onSending?.() ?? (() => {}),
+          unsent: deps.unsent ?? unsentStore,
           onDraftChange: (text, images) => latest.current.onDraftChange?.(text, images),
         }),
   );

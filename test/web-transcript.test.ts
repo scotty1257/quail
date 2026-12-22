@@ -898,7 +898,7 @@ describe('tool rows, plan steps and thinking', () => {
   it('draws compaction as information and a switch of model as a warning, as the terminal does', () => {
     const out = render([FIXTURES.compaction, FIXTURES.escalation]);
     expect(out).not.toContain('astryx-chat-system-message');
-    expect(out).toContain(line('info', '·', 'Summarised the earlier conversation. The context was 87% full.'));
+    expect(out).toContain(line('info', '·', 'Summarized the earlier conversation. The context was 87% full.'));
     expect(out).toContain(line('warn', '▲', 'Switched from small to big: two failed edits.'));
   });
 

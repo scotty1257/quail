@@ -921,8 +921,8 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
  * count of tokens. A finished compaction with no share says only that it happened.
  */
 function compactionLine(state: 'running' | 'done', before: number | undefined): string {
-  if (state === 'running') return 'Making room: summarising the earlier conversation…';
+  if (state === 'running') return 'Making room: summarizing the earlier conversation…';
   const share = before !== undefined && Number.isFinite(before) && before > 0 ? Math.round(before * 100) : undefined;
   const was = share === undefined ? '' : ` The context was ${share}% full.`;
-  return `Summarised the earlier conversation.${was}`;
+  return `Summarized the earlier conversation.${was}`;
 }

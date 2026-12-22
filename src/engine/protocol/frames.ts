@@ -42,6 +42,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('turn.interrupt'),
   requestFor('session.setAuto'),
   requestFor('queue.recall'),
+  requestFor('queue.send'),
   requestFor('decision.answer'),
   requestFor('command.list'),
   requestFor('command.invoke'),

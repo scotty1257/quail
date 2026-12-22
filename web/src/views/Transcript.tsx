@@ -861,6 +861,16 @@ function MessageRowView({
   );
 }
 
+/** Under the message the composer is editing: which one it is, in words as well as by the ring around it. */
+function EditingMark(): ReactNode {
+  return (
+    <p className="editing-mark">
+      <EditPencil aria-hidden="true" />
+      Editing this message
+    </p>
+  );
+}
+
 /** The owner's message: the bubble, the images this page sent with it, and the row under it. */
 function UserMessage({ row, drawing }: { row: UserRow; drawing: Drawing }): ReactNode {
   return (
@@ -869,6 +879,7 @@ function UserMessage({ row, drawing }: { row: UserRow; drawing: Drawing }): Reac
         <ChatMessageBubble className="user-bubble">{row.block.text}</ChatMessageBubble>
       </ChatMessage>
       <SentImages images={row.sent} />
+      {row.id === drawing.editing && <EditingMark />}
       <MessageRowView block={row.block} row={drawing.row} aside={false} timeUnseen={drawing.dated.has(row.id)} />
     </>
   );

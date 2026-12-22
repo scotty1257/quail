@@ -133,6 +133,57 @@ describe('following the end of a conversation', () => {
   });
 });
 
+describe('a reader who is at the end after all', () => {
+  /** A follower on its own clock, already at the end. */
+  function atEnd() {
+    const clock = { now: 1000 };
+    const view = new View();
+    const follower = new EndFollower(view, undefined, () => clock.now);
+    follower.resized();
+    return { clock, view, follower };
+  }
+
+  it('is followed when a wheel up moved nothing, so a queued message does not cover the last lines', () => {
+    const { clock, view, follower } = atEnd();
+    follower.readerUp();
+    // Its scroll may still be on the way: the page does not fight it.
+    view.setHeight(2050);
+    follower.resized();
+    expect(view.behindBy).toBe(50);
+    const other = atEnd();
+    other.follower.readerUp();
+    other.clock.now += 1000;
+    other.view.setHeight(2057);
+    other.follower.resized();
+    expect(other.view.behindBy).toBe(0);
+    expect(clock.now).toBe(1000);
+  });
+
+  it('is followed when they come back down to a line short of it, as output lands under their wheel', () => {
+    const { view, follower } = atEnd();
+    follower.readerUp();
+    view.scrollTop -= 200;
+    follower.scrolled();
+    follower.readerDown();
+    view.scrollTop += 160;
+    follower.scrolled();
+    view.setHeight(2057);
+    follower.resized();
+    expect(view.behindBy).toBe(0);
+  });
+
+  it('is left alone a line up from it when they went no further down', () => {
+    const { clock, view, follower } = atEnd();
+    follower.readerUp();
+    view.scrollTop -= 40;
+    follower.scrolled();
+    clock.now += 1000;
+    view.setHeight(2057);
+    follower.resized();
+    expect(view.behindBy).toBe(97);
+  });
+});
+
 describe('followEnd on the page', () => {
   /** The scroller's listeners and the observer's callback, so the test can play the browser. */
   function page() {
@@ -223,6 +274,45 @@ describe('followEnd on the page', () => {
     showToReader(row(100));
     p.resize();
     expect(p.view.behindBy).toBe(500);
+  });
+
+  it('lets go of a scrollbar whose release was never heard, once the pointer moves with no button down', () => {
+    const p = page();
+    p.resize();
+    p.listeners.get('pointerdown')?.({ target: p.view });
+    p.docListeners.get('pointermove')?.({ buttons: 0 });
+    p.view.scrollTop -= 80;
+    p.listeners.get('scroll')?.({});
+    p.view.setHeight(2100);
+    p.resize();
+    expect(p.view.behindBy).toBe(0);
+  });
+
+  it('keeps an older message in sight when its edit opens, and goes on following when it shows at the end', () => {
+    const message = (top: number) => {
+      const scrolled = vi.fn();
+      const el = {
+        getBoundingClientRect: () => ({ top: top - p.view.scrollTop }),
+        scrollIntoView: scrolled,
+        dispatchEvent: (e: Event) => p.listeners.get(e.type)?.(e),
+      };
+      return { el: el as unknown as Element, scrolled };
+    };
+    const p = page();
+    Object.assign(p.view, { getBoundingClientRect: () => ({ top: 0 }) });
+    p.resize();
+    // The last message, with the editing bar making the dock taller.
+    p.view.setHeight(2057);
+    p.handle.show(message(1800).el);
+    expect(p.view.behindBy).toBe(0);
+    // An older one, reached without a wheel (Tab): the page stays there as the dock grows.
+    p.view.scrollTop = 100;
+    const older = message(300);
+    p.handle.show(older.el);
+    expect(older.scrolled).toHaveBeenCalled();
+    p.view.setHeight(2200);
+    p.resize();
+    expect(p.view.scrollTop).toBe(100);
   });
 
   it('keeps following through a wheel up that the approval dock takes, and stops for one it passes on', () => {

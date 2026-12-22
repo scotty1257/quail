@@ -87,13 +87,13 @@ export function DeleteConfirm({
  * composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which message it is shows in the
  * transcript, where its bubble is marked.
  */
-export function EditingBar({ onCancel, images = 0 }: { onCancel: () => void; images?: number }): ReactNode {
+export function EditingBar({ onCancel, line }: { onCancel: () => void; line: string }): ReactNode {
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
         <Icon icon={EditPencil} />
       </span>
-      <span className="editing-bar-text">{editingLine(images)}</span>
+      <span className="editing-bar-text">{line}</span>
       <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>
         Cancel
       </Button>
@@ -124,6 +124,7 @@ export function useRevisions({
   blocks,
   busy,
   onError,
+  onSending,
   composer,
 }: {
   connection: Pick<Connection, 'request'>;
@@ -131,6 +132,8 @@ export function useRevisions({
   blocks: Block[];
   busy: boolean;
   onError: (message: string) => void;
+  /** A revision is leaving. What it returns is called once the engine has made it. */
+  onSending?: () => () => void;
   /** The conversation's composer, which this fills and sends through while a message is edited. */
   composer: EditingComposer;
 }) {
@@ -180,6 +183,7 @@ export function useRevisions({
 
   const revise = async (action: Revision, turn: number, text?: string) => {
     step({ type: 'pending', on: true });
+    const taken = onSending?.();
     const { sessionId } = store.current;
     // An edit or a retry sends the message again with the images it was sent with: it shows them, as it did.
     const resend = action === 'delete' ? undefined : resendingSent(sessionId, turn, text);
@@ -190,7 +194,10 @@ export function useRevisions({
       );
       // The answer comes after the revise's reset on the same socket, and this runs before the next frame is read.
       if (refused) resend?.refused();
-      else resend?.answered();
+      else {
+        resend?.answered();
+        taken?.();
+      }
       return refused;
     } finally {
       step({ type: 'pending', on: false });
@@ -254,7 +261,8 @@ export function useRevisions({
     const { editing, sessionId: id } = store.current;
     if (!editing) return undefined;
     const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
-    return <EditingBar images={images} onCancel={() => step({ type: 'cancel' })} />;
+    const line = editingLine(editing, latest.current.blocks, images);
+    return <EditingBar line={line} onCancel={() => step({ type: 'cancel' })} />;
   };
   return {
     actionsFor,

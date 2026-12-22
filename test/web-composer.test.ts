@@ -186,7 +186,7 @@ describe('the placeholder', () => {
 
   it('points at the card while an approval waits, and says a message typed meanwhile is queued', () => {
     const waiting = composerPlaceholder({ busy: true, approvalWaiting: true });
-    expect(waiting).toBe('Answer the card above, or type to queue a message.');
+    expect(waiting).toBe('Answer the card above, or type to queue a message');
     expect(composerPlaceholder({ busy: true, approvalWaiting: false })).toBe(
       'Quail is working. Type to queue a message',
     );
@@ -199,8 +199,8 @@ describe('the placeholder', () => {
   it('is one short sentence while the keyboard folds the box to one line, so it is never cut mid-sentence', () => {
     const folded = (o: Partial<Parameters<typeof composerPlaceholder>[0]>) =>
       composerPlaceholder({ busy: false, folded: true, ...o });
-    expect(folded({ busy: true, approvalWaiting: true })).toBe('Answer the card.');
-    expect(folded({ busy: true })).toBe('Quail is working.');
+    expect(folded({ busy: true, approvalWaiting: true })).toBe('Answer the card');
+    expect(folded({ busy: true })).toBe('Quail is working');
     expect(folded({})).toBe('Message Quail');
     // Home's box is in no dock, so it never folds: its hint is the same either way.
     expect(folded({ held: true })).toBe('Opening the conversation…');

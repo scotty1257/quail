@@ -151,7 +151,7 @@ describe('an empty work conversation', () => {
   });
 
   it('leaves its prompts to home, which suggests documents and research, not code', () => {
-    expect(html(createElement(EmptyConversation, { mode: 'work' }))).not.toContain('summarise the documents');
+    expect(html(createElement(EmptyConversation, { mode: 'work' }))).not.toContain('summarize the documents');
     expect(WORK_SUGGESTIONS).toHaveLength(CODE_SUGGESTIONS.length);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/document|notes/);
     expect(WORK_SUGGESTIONS.join(' ')).toMatch(/research/);

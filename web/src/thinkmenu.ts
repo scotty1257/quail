@@ -50,4 +50,4 @@ export function thinkButtonLabel(items: ThinkItem[]): string {
  * The tooltip while a turn runs. The menu is disabled then, as the model button is, though `/think` itself does not
  * wait for an idle conversation: typed during a turn it applies from the next request.
  */
-export const THINK_BUSY_TIP = 'Change thinking when quail is done';
+export const THINK_BUSY_TIP = 'Change thinking when Quail is done';

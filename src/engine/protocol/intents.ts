@@ -113,6 +113,11 @@ export const methodSchemas = {
     z.strictObject({ sessionId }),
     z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
   ]),
+  /**
+   * 1.18: runs a queued message now, named as `queue.recall` names one. Stop keeps the queue and starts nothing, so
+   * this is how the owner sends what a stopped turn left waiting. Refused as busy while a turn runs.
+   */
+  'queue.send': z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   /** With a `sessionId` (1.16), the reply's `own` list adds that conversation's project commands and skills. */
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),

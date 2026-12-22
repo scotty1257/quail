@@ -2,7 +2,7 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import type { ReactNode } from 'react';
-import { Brain, Check } from '../icons';
+import { Blank, Brain, Check } from '../icons';
 import { thinkTip } from '../statusline';
 import type { StatusLine, ThinkLevel } from '../store';
 import { thinkButtonLabel, thinkItems } from '../thinkmenu';
@@ -30,7 +30,7 @@ export function ThinkMenu({
       items={items.map((item) => ({
         id: item.level,
         label: item.label,
-        icon: item.current ? Check : undefined,
+        icon: item.current ? Check : Blank,
         onClick: () => onPick(item.level),
       }))}
       renderTrigger={(trigger) => (

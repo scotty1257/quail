@@ -290,7 +290,7 @@ describe('what the meter shows for a conversation', () => {
 
   const WINDOW = { contextLimit: 131_072, contextCompactAt: 95_846 };
   const counted = (used: string) => `${used} of 131,072 tokens of context used`;
-  const RULE = 'Quail summarises the conversation at 95.8k.';
+  const RULE = 'Quail summarizes the conversation at 95.8k.';
 
   it('fills the ring by the tokens used out of the window, and says them in full for the tooltip', () => {
     expect(contextMeter({ contextUsed: 12_400, contextLimit: 131_072 })).toEqual({
@@ -311,7 +311,7 @@ describe('what the meter shows for a conversation', () => {
     expect(contextMeter({ contextUsed: 12_400, contextCompactAt: 95_846 })?.tip).toBe('12,400 tokens of context used');
   });
 
-  it('says where quail summarises as a plain fact whenever the engine named the point, and ticks the ring there', () => {
+  it('says where quail summarizes as a plain fact whenever the engine named the point, and ticks the ring there', () => {
     expect(contextMeter({ contextUsed: 12_400, ...WINDOW })).toMatchObject({
       tick: 95_846 / 131_072,
       tip: `${counted('12,400')}. ${RULE}`,
@@ -319,7 +319,7 @@ describe('what the meter shows for a conversation', () => {
     // The point is written as the count is: a 32,768 window compacts at 19.2k.
     expect(contextMeter({ contextUsed: 900, contextLimit: 32_768, contextCompactAt: 19_169 })).toMatchObject({
       tick: 19_169 / 32_768,
-      tip: '900 of 32,768 tokens of context used. Quail summarises the conversation at 19.2k.',
+      tip: '900 of 32,768 tokens of context used. Quail summarizes the conversation at 19.2k.',
     });
   });
 
@@ -330,7 +330,7 @@ describe('what the meter shows for a conversation', () => {
     expect(at(131_071)).toBe(`${counted('131,071')}. ${RULE} Quail will compact the conversation soon.`);
   });
 
-  it('says what the engine does once the window is full: it drops old output and turns, it does not summarise', () => {
+  it('says what the engine does once the window is full: it drops old output and turns, it does not summarize', () => {
     const full = 'The window is full, so it drops old tool output or whole old turns instead.';
     for (const [used, written] of [
       [131_072, '131,072'],
@@ -364,7 +364,7 @@ describe('what the meter shows for a conversation', () => {
 describe('the context meter', () => {
   const meter = (props: Parameters<typeof ContextMeter>[0]) => html(createElement(ContextMeter, props));
   const attr = (out: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(out)?.[1];
-  const TIP = '12,400 of 131,072 tokens of context used. Quail summarises the conversation at 95.8k.';
+  const TIP = '12,400 of 131,072 tokens of context used. Quail summarizes the conversation at 95.8k.';
 
   it('is one button a screen reader names once: the count in whole numbers and what quail does about it', () => {
     const out = meter({ used: 12_400, limit: 131_072, compactAt: 95_846 });
@@ -463,7 +463,7 @@ describe('the context meter', () => {
   it('says the compaction note in its name once the engine is due to compact', () => {
     const out = meter({ used: 100_000, limit: 131_072, compactAt: 95_846 });
     expect(attr(out, 'aria-label')).toBe(
-      '100,000 of 131,072 tokens of context used. Quail summarises the conversation at 95.8k. Quail will compact the conversation soon.',
+      '100,000 of 131,072 tokens of context used. Quail summarizes the conversation at 95.8k. Quail will compact the conversation soon.',
     );
   });
 

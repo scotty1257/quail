@@ -160,3 +160,10 @@ function SidebarGlyph(props: SVGProps<SVGSVGElement>) {
 }
 
 export const Sidebar = iconoir(SidebarGlyph, 'sidebar');
+
+/** An icon with nothing in it: the room a tick takes, for a menu's rows without one, so every label starts on one edge. */
+function BlankGlyph(props: SVGProps<SVGSVGElement>) {
+  return createElement('svg', { viewBox: '0 0 24 24', fill: 'none', ...props });
+}
+
+export const Blank = iconoir(BlankGlyph, 'blank');

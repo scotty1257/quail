@@ -127,7 +127,7 @@ describe('the composer markup', () => {
     expect(html).toContain('placeholder="Message Quail"');
     expect(html).toContain('Mode and Project');
     expect(html).toMatch(/aria-label="Send/);
-    expect(html).not.toContain('Queued, sends when quail is done');
+    expect(html).not.toContain('Queued, sends when Quail is done');
   });
 
   it('holds while a conversation opens: the box is read-only, and send and attach are off', () => {
@@ -147,7 +147,7 @@ describe('the composer markup', () => {
 
   it('lists the messages waiting to send under a small label, each to press to edit, with a ✕ to remove it', () => {
     const html = composer({ queue: ['first', 'second'] });
-    const label = /<p id="([^"]+)" class="queued-label">Queued, sends when quail is done<\/p>/.exec(html);
+    const label = /<p id="([^"]+)" class="queued-label">Queued, sends when Quail is done<\/p>/.exec(html);
     expect(label, html).not.toBeNull();
     expect(html).toContain(`<ul class="queued-list" aria-labelledby="${label?.[1]}">`);
     for (const text of ['first', 'second']) {

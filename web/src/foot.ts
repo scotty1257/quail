@@ -4,6 +4,7 @@
  */
 
 import { type Route, routePath } from './router';
+import { forgetUnsent } from './unsent';
 
 /** Where the page runs: a browser signed in to quail web, or the desktop app, which has no sign-in. */
 export type Client = 'browser' | 'desktop';
@@ -85,7 +86,7 @@ type Post = (url: string, init: { method: 'POST'; credentials: 'same-origin' }) 
 
 /**
  * Signs out and leaves: once the server has ended the session, the socket is closed and the document replaced, so
- * nothing of the session survives in the tab (the conversations the page followed, Recent, the title's count) and
+ * nothing of the session survives in the tab (the conversations the page followed, unsent messages, Recent) and
  * the next sign-in starts from an empty page. When the sign-out fails, this rejects with its sentence and does
  * neither: the page stays signed in and connected.
  */
@@ -97,6 +98,7 @@ export async function leave(steps: {
   replace: (url: string) => void;
 }): Promise<void> {
   await signOut(steps.post);
+  forgetUnsent();
   steps.close();
   steps.replace('/');
 }

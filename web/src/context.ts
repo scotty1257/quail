@@ -81,7 +81,7 @@ export function contextMeter(
  * said there (Session.shouldCompact).
  */
 function compactionNote(used: number, limit: number, compactAt: number): string {
-  const rule = `Quail summarises the conversation at ${formatTokens(compactAt)}.`;
+  const rule = `Quail summarizes the conversation at ${formatTokens(compactAt)}.`;
   if (used >= limit) return `${rule} The window is full, so it drops old tool output or whole old turns instead.`;
   return used > compactAt ? `${rule} Quail will compact the conversation soon.` : rule;
 }

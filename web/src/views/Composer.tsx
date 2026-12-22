@@ -1,3 +1,4 @@
+import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatComposer, ChatSendButton } from '@astryxdesign/core/Chat';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
@@ -49,6 +50,7 @@ import { type ComposerController, type SendTo, useComposerController, useCompose
 import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
+import { watchEscape } from '../escape';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import {
@@ -164,16 +166,41 @@ export function Attachments({
   );
 }
 
+/** The label over the queued messages: that they go by themselves, or, once Stop has left them there, that they don't. */
+export const queuedLabel = (stopped: boolean): string =>
+  stopped ? 'Not sent: Quail was stopped.' : 'Queued, sends when Quail is done';
+
+/**
+ * How long the queue waits with nothing running before it is said to be stopped, in ms. Between two turns the engine
+ * is idle for a moment too, and the label must not flash then.
+ */
+const STOPPED_AFTER_MS = 200;
+
+/** Whether the queue is waiting for the owner: a stopped turn starts nothing after it, so what is queued stays. */
+function useQueueStopped(waiting: boolean): boolean {
+  const [stopped, setStopped] = useState(false);
+  useEffect(() => {
+    if (!waiting) return setStopped(false);
+    const timer = setTimeout(() => setStopped(true), STOPPED_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return waiting && stopped;
+}
+
 /**
  * The messages queued while quail works, above the box under a small label, first to go at the top. Pressing one
- * puts it back in the box to edit; its ✕ drops it.
+ * puts it back in the box to edit; its ✕ drops it. Once Stop has left them waiting (`stopped`), each can be sent.
  */
 export function QueuedMessages({
   queue,
+  stopped = false,
+  onSend,
   onEdit,
   onRemove,
 }: {
   queue: string[];
+  stopped?: boolean;
+  onSend: (index: number) => void;
   onEdit: (index: number) => void;
   onRemove: (index: number) => void;
 }): ReactNode {
@@ -182,7 +209,7 @@ export function QueuedMessages({
   return (
     <div className="queued">
       <p id={labelId} className="queued-label">
-        Queued, sends when quail is done
+        {queuedLabel(stopped)}
       </p>
       <ul className="queued-list" aria-labelledby={labelId}>
         {queue.map((q, i) => (
@@ -193,6 +220,7 @@ export function QueuedMessages({
                 {q}
               </button>
             </Tooltip>
+            {stopped && <Button variant="ghost" size="sm" label="Send" onClick={() => onSend(i)} />}
             <IconButton
               className="queued-remove"
               variant="ghost"
@@ -440,7 +468,7 @@ function editBox(box: HTMLTextAreaElement, next: Indented, fallback: () => void)
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
  * images come in by paste, drop or the plus at the left of the box, which opens the picker (in the app, a menu that
  * also offers Screenshot…). An attached image opens in the viewer, where it can be marked up before it is sent
- * (ImageViewer). Stop interrupts the turn.
+ * (ImageViewer). Stop, or Escape when nothing else has a use for it (watchEscape), interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder) and no commands that need a conversation (offeredCommands), and `onSend` takes each line in
@@ -458,6 +486,7 @@ export function Composer({
   onSend,
   held = false,
   approvalWaiting = false,
+  escapeTaken = false,
   onCycleMode,
   onDraftChange,
   voice = false,
@@ -480,6 +509,8 @@ export function Composer({
   held?: boolean;
   /** An approval card waits for an answer: the hint points at it. */
   approvalWaiting?: boolean;
+  /** The page has its own use for Escape now (speech, an edit, a command's question), so it does not stop the turn. */
+  escapeTaken?: boolean;
   /** Shift+Tab moves to the next approval mode; given only when there is a next step and no approval waits. */
   onCycleMode?: () => void;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
@@ -524,6 +555,33 @@ export function Composer({
   // with the wrong `this` and the mic failed with "Cannot read properties of undefined (reading 'set')".
   const request = useMemo(() => connection.request.bind(connection), [connection]);
   const dictation = useDictation({ request, onText: insertWords, onError });
+
+  const queueStopped = useQueueStopped(!busy && queue.length > 0);
+
+  function stopTurn() {
+    if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
+  }
+  // Escape stops the turn wherever the focus is, unless something nearer has a use for it: an open menu, a recording,
+  // an open ``` block (where it frees Tab), the approval card (where it declines), or what the page names.
+  const onEscape = useRef({ claimed: (): boolean => false, stop: stopTurn });
+  onEscape.current = {
+    claimed: () => {
+      const box = area.current;
+      const freesTab =
+        !!box && box.ownerDocument.activeElement === box && insideFence(text, box.selectionStart) && !tabLeaves.current;
+      return menu !== 'none' || dictation.phase !== 'idle' || approvalWaiting || escapeTaken || freesTab;
+    },
+    stop: stopTurn,
+  };
+  useEffect(() => {
+    if (!busy) return;
+    return watchEscape({
+      target: window,
+      doc: document,
+      claimed: () => onEscape.current.claimed(),
+      stop: () => onEscape.current.stop(),
+    });
+  }, [busy]);
 
   /** Dictated words go in at the caret, for editing before they are sent. */
   function insertWords(words: string) {
@@ -750,6 +808,8 @@ export function Composer({
     <div ref={anchor} className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
       <QueuedMessages
         queue={queue}
+        stopped={queueStopped}
+        onSend={(i) => void composer.sendQueued(i)}
         onEdit={(i) => void composer.takeQueued(i)}
         onRemove={(i) => void composer.takeQueued(i, { drop: true })}
       />
@@ -774,12 +834,11 @@ export function Composer({
         // ChatComposer clears the box right after this call, but submit() has already cleared it itself and puts the
         // text back only after its request fails, which is later, so the button behaves like Enter.
         onSubmit={() => void composer.submit()}
-        onStop={() => {
-          if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
-        }}
+        onStop={stopTurn}
         isStopShown={busy}
         isDisabled={held}
-        sendButton={<ChatSendButton data-dip={sendDip(sends)} />}
+        // The button hands what it does not know to Astryx's Button, whose tooltip names Stop's key.
+        sendButton={<ChatSendButton data-dip={sendDip(sends)} {...(busy && { tooltip: 'Stop (Esc)' })} />}
         elevation="none"
         placeholder={placeholder}
         drawer={

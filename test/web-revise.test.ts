@@ -5,7 +5,6 @@ import {
   deleteQuestion,
   EDIT_NO_COMMAND,
   EDIT_NO_IMAGES,
-  EDITING_LINE,
   editEndsOn,
   editingLine,
   editRefusal,
@@ -165,14 +164,19 @@ describe('an edit in the composer', () => {
     expect(editRefusal('Fix it', ['iVBOR'])).toBe(EDIT_NO_IMAGES);
   });
 
-  it('says a message is being edited and what Send and Cancel do, without its number', () => {
-    expect(EDITING_LINE).toBe('Editing your message. Send replaces it and what follows; Cancel leaves it as it was.');
+  it('says a message is being edited and how much Send takes with it, without its number', () => {
+    const line = (goes: string) => `Editing your message. Send replaces ${goes}; Cancel leaves it as it was.`;
+    expect(editingLine(at(TWO, 'u2'), TWO)).toBe(line('it and its answer'));
+    expect(editingLine(at(TWO, 'u1'), TWO)).toBe(line('it and the message after it'));
+    const nine = [...TWO, ...[3, 4, 5, 6, 7, 8].map((n) => user(`u${n}`, `t${n}`, `Message ${n}`, n))];
+    expect(editingLine(at(nine, 'u1'), nine)).toBe(line('it and the 7 messages after it'));
   });
 
   it('says the message’s images stay attached, as the terminal’s /edit title does, when the page knows of any', () => {
-    expect(editingLine(0)).toBe(EDITING_LINE);
-    expect(editingLine(1)).toBe(`${EDITING_LINE} Its image stays attached.`);
-    expect(editingLine(3)).toBe(`${EDITING_LINE} Its images stay attached.`);
+    const said = (images: number) => editingLine(at(TWO, 'u2'), TWO, images);
+    expect(said(0)).not.toContain('attached');
+    expect(said(1)).toBe(`${said(0)} Its image stays attached.`);
+    expect(said(3)).toBe(`${said(0)} Its images stay attached.`);
   });
 
   it('ends when the owner clears the box, but not when sending cleared it', () => {

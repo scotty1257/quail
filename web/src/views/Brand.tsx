@@ -35,7 +35,7 @@ export const CODE_SUGGESTIONS = [
  * about last week and search the web.
  */
 export const WORK_SUGGESTIONS = [
-  'summarise the documents in this folder',
+  'summarize the documents in this folder',
   'proofread … and keep it in my voice',
   'research … and write it up with sources',
 ];
@@ -47,7 +47,7 @@ const SUGGESTION_ICON: Record<string, AppIcon> = {
   'search the web for … and cite what you find': Globe,
   'explain how … works in this repo': PageSearch,
   'review my uncommitted changes': GitCompare,
-  'summarise the documents in this folder': Page,
+  'summarize the documents in this folder': Page,
   'proofread … and keep it in my voice': TextBox,
   'research … and write it up with sources': OpenBook,
 };

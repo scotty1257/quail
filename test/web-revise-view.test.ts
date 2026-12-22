@@ -2,7 +2,7 @@ import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { EDITING_LINE, REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
+import { REVISE_WHILE_BUSY, revisionsFor } from '../web/src/revise';
 import { MessageActions, tappedOffReason } from '../web/src/views/MessageActions';
 import { DeleteConfirm, EditingBar, revisionActions } from '../web/src/views/Revise';
 import { Transcript } from '../web/src/views/Transcript';
@@ -169,19 +169,14 @@ describe("the delete's inline question", () => {
 describe('the line above the composer while a message is edited', () => {
   it("says what Send and Cancel do, and offers Cancel alone: Send is the composer's", () => {
     const said: string[] = [];
-    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => said.push('cancel') }) as ReactNode);
-    expect(html).toContain(EDITING_LINE);
+    const line = 'Editing your message. Send replaces it and its answer; Cancel leaves it as it was.';
+    const html = renderToStaticMarkup(
+      createElement(EditingBar, { line, onCancel: () => said.push('cancel') }) as ReactNode,
+    );
+    expect(html).toContain(line);
     expect(seen.buttons.map((b) => b.label)).toEqual(['Cancel edit']);
     press('Cancel edit');
     expect(said).toEqual(['cancel']);
-  });
-
-  it('says the message’s image stays attached when the page sent it with one', () => {
-    const html = renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {}, images: 1 }) as ReactNode);
-    expect(html).toContain('Its image stays attached.');
-    expect(renderToStaticMarkup(createElement(EditingBar, { onCancel: () => {} }) as ReactNode)).not.toContain(
-      'attached',
-    );
   });
 });
 
@@ -192,6 +187,8 @@ describe('the bubble of the message being edited', () => {
     );
     const rows = messageRows(html);
     expect(rows.map((r) => /^[^>]*data-editing=""/.test(r))).toEqual([true, false, false, false]);
+    // In words too, not by the ring's colour alone.
+    expect(rows.map((r) => r.includes('Editing this message'))).toEqual([true, false, false, false]);
   });
 });
 

@@ -21,6 +21,7 @@ import { MODES, type Mode, pickMode, projectFor, shownMode, showsProject } from 
 import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, whenReported } from '../terminal/home';
 import { setTerminalOpen, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
 import { browserStorage } from '../theme';
+import { forgetHomeUnsent } from '../unsent';
 import { useGreeting } from '../useGreeting';
 import { startTalkIn } from '../voice/talkstart';
 import { SuggestionChips } from './Brand';
@@ -125,6 +126,7 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   if (handover?.talk) startTalkIn(sessionId);
   if (handover && (handover.send || handover.text.trim() || handover.images.length)) {
     setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
+    forgetHomeUnsent();
   }
   await steps.show(sessionId);
 }

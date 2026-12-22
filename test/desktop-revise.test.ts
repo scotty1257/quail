@@ -469,10 +469,22 @@ describe('session.revise when something else is going on', () => {
     expect(a.events().filter((f) => f.controller?.kind === 'turn.started')).toHaveLength(3);
     const queues = a.events().flatMap((f) => (f.controller?.kind === 'queue.updated' ? [f.controller.items] : []));
     expect(queues.at(-1)).toEqual(['fourth, queued']);
+    // The owner sends it when they choose, by its place and words; a name nothing has starts nothing.
+    const gone = { sessionId, index: 0, text: 'something else' };
+    expect(await a.result('queue.send', gone)).toEqual({ turnId: null });
+    const sent = await a.result('queue.send', { sessionId, index: 0, text: 'fourth, queued' });
+    expect(sent.turnId).toEqual(expect.any(String));
+    // While that turn runs there is nothing to hurry.
+    expect((await a.call('queue.send', { sessionId, index: 0, text: 'fourth, queued' })).ok).toBe(false);
+    await waitFor(
+      () => a.events().some((f) => f.controller?.kind === 'turn.ended' && f.turnId === sent.turnId),
+      'the queued message to run',
+    );
+    expect(JSON.stringify(fake.requests.at(-1)?.messages.at(-1))).toContain('fourth, queued');
   });
 
   // No turn runs, so "Stop the turn first" would point at nothing: the refusal names what is running.
-  it('a command typed while /compact runs is told that quail is summarising, not to stop a turn', async () => {
+  it('a command typed while /compact runs is told that quail is summarizing, not to stop a turn', async () => {
     const { a, sessionId } = await threeTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
@@ -483,11 +495,11 @@ describe('session.revise when something else is going on', () => {
     };
     expect(await refusal('/compact')).toEqual({
       code: 'busy',
-      message: 'quail is already summarising this conversation. Wait for it to finish, or press Stop.',
+      message: 'quail is already summarizing this conversation. Wait for it to finish, or press Stop.',
     });
     expect(await refusal('/clear')).toEqual({
       code: 'busy',
-      message: '/clear has to wait until quail has summarised this conversation. Wait for it to finish, or press Stop.',
+      message: '/clear has to wait until quail has summarized this conversation. Wait for it to finish, or press Stop.',
     });
     await a.result('turn.interrupt', { sessionId });
     expect((await compacting).ok).toBe(true);

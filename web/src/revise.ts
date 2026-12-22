@@ -35,10 +35,15 @@ export const REVISE_PENDING = 'Quail is changing the conversation. Wait a moment
  * what goes with it as /delete does: every numbered message after it, each with its answer.
  */
 export function deleteQuestion(message: Extract<Block, { kind: 'user' }>, blocks: Block[]): string {
+  const after = messagesAfter(message, blocks);
+  return after ? `Delete this message, its answer and ${after}?` : 'Delete this message and its answer?';
+}
+
+/** The numbered messages after `message`, in words ("the 7 messages after it"), or undefined when it is the newest. */
+function messagesAfter(message: { turn?: number }, blocks: Block[]): string | undefined {
   const later = Math.max(0, (lastNumbered(blocks)?.turn ?? 0) - (message.turn ?? 0));
-  if (later === 0) return 'Delete this message and its answer?';
-  const after = later === 1 ? 'the message after it' : `the ${later} messages after it`;
-  return `Delete this message, its answer and ${after}?`;
+  if (later === 0) return undefined;
+  return later === 1 ? 'the message after it' : `the ${later} messages after it`;
 }
 
 /**
@@ -151,19 +156,17 @@ export function editRefusal(text: string, images: readonly string[]): string | u
 }
 
 /**
- * The line above the composer while it holds a message being edited, as the terminal titles its /edit box. The page
- * names no number (it shows none): the message's bubble is marked instead.
+ * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: how much
+ * Send takes with it, counted as the Delete question counts. The page names no number (it shows none): the message
+ * itself is marked instead. A message with `images` keeps them, since the engine sends the edited message with the
+ * images it was first sent with. The page knows them only when it sent them itself; for a message sent from elsewhere
+ * it says nothing about images rather than guess.
  */
-export const EDITING_LINE = 'Editing your message. Send replaces it and what follows; Cancel leaves it as it was.';
-
-/**
- * The editing line for a message with `images` attached, as the terminal's /edit title says it: the engine sends the
- * edited message with the images it was first sent with. The page knows them only when it sent them itself; for a
- * message sent from elsewhere it says nothing about images rather than guess.
- */
-export function editingLine(images: number): string {
-  if (images <= 0) return EDITING_LINE;
-  return `${EDITING_LINE} Its image${images === 1 ? ' stays' : 's stay'} attached.`;
+export function editingLine(message: { turn?: number }, blocks: Block[], images = 0): string {
+  const goes = messagesAfter(message, blocks) ?? 'its answer';
+  const line = `Editing your message. Send replaces it and ${goes}; Cancel leaves it as it was.`;
+  if (images <= 0) return line;
+  return `${line} Its image${images === 1 ? ' stays' : 's stay'} attached.`;
 }
 
 /**

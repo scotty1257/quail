@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 
-import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { useComposerController } from '../composing';
@@ -14,6 +14,7 @@ import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
+import { useErrorLine } from '../errorline';
 import { type FollowHandle, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
@@ -93,7 +94,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     () => conversations.get(sessionId),
     () => conversations.get(sessionId),
   );
-  const [error, setError] = useState<string>();
+  const { text: error, say: setError, sending } = useErrorLine();
   // The last tool's output, opened by /output at the end of the transcript: the turn it was opened after (null before
   // the first). The next turn closes it, or that turn would run above it.
   const [outputAt, setOutputAt] = useState<string | null>();
@@ -135,7 +136,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           else setError(action.error);
         });
       }),
-    [connection, sessionId, onGo, askContext, conversations],
+    [connection, sessionId, onGo, askContext, conversations, setError],
   );
 
   const follow = useFollowEnd();
@@ -148,15 +149,17 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     if (blocks.length > 0 || error) setFirstOnItsWay(false);
   }, [blocks.length, error]);
   // The composer's state lives here, so Edit can fill the box and send in its place.
-  const composer = useComposerController({ connection, onError: setError });
+  const composer = useComposerController({ connection, onError: setError, onSending: sending });
   const revisions = useRevisions({
     connection,
     sessionId,
     blocks,
     busy: state?.status.busy ?? false,
     onError: setError,
+    onSending: sending,
     composer,
   });
+  useEditedInSight(revisions.editing, follow.show);
 
   const voice = useVoiceAvailable(connection);
   const blocksNow = state?.transcript.blocks ?? [];
@@ -276,12 +279,18 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // Unlike the phase's `owner`, this outlives the turn: an approval a turn ended on stays unanswered in the transcript.
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
   const cycleStep = nextApprovalStep(state.status);
+  /** Asks the engine for something the status line offers: a refusal is said, and an older error goes once it is done. */
+  const askFor = (ask: () => Promise<unknown>) => {
+    const taken = sending();
+    ask().then(taken, (e: Error) => setError(e.message));
+  };
   /** Auto goes through its own request; plan mode is the `/plan` command. Either way the engine's mode event moves the switch. */
   const takeStep = (step: ModeStep) =>
-    (step.kind === 'auto'
-      ? connection.request('session.setAuto', { sessionId, auto: step.on })
-      : connection.request('command.invoke', { sessionId, line: step.on ? '/plan on' : '/plan off' })
-    ).catch((e: Error) => setError(e.message));
+    askFor(() =>
+      step.kind === 'auto'
+        ? connection.request('session.setAuto', { sessionId, auto: step.on })
+        : connection.request('command.invoke', { sessionId, line: step.on ? '/plan on' : '/plan off' }),
+    );
   const line = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
   const busyLine =
     line &&
@@ -405,8 +414,15 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 sessionId={sessionId}
                 busy={state.status.busy}
                 approvalWaiting={approvalWaiting}
+                escapeTaken={
+                  speaking ||
+                  talk.phase === 'speaking' ||
+                  revisions.editing !== undefined ||
+                  state.prompt !== undefined ||
+                  comparing !== undefined
+                }
                 // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
-                onCycleMode={cycleStep && !approvalWaiting ? () => void takeStep(cycleStep) : undefined}
+                onCycleMode={cycleStep && !approvalWaiting ? () => takeStep(cycleStep) : undefined}
                 queue={state.queue}
                 onError={setError}
                 voice={voice}
@@ -429,12 +445,10 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                     // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
                     modelButton={modelButton}
                     onPickThink={(level) =>
-                      void connection
-                        .request('command.invoke', { sessionId, line: thinkLine(level) })
-                        .catch((e: Error) => setError(e.message))
+                      askFor(() => connection.request('command.invoke', { sessionId, line: thinkLine(level) }))
                     }
-                    onToggleAuto={() => void takeStep({ kind: 'auto', on: !state.status.auto })}
-                    onTogglePlan={() => void takeStep({ kind: 'plan', on: !state.status.planMode })}
+                    onToggleAuto={() => takeStep({ kind: 'auto', on: !state.status.auto })}
+                    onTogglePlan={() => takeStep({ kind: 'plan', on: !state.status.planMode })}
                   />
                 }
               />
@@ -588,7 +602,27 @@ function useFollowEnd() {
     };
   }, []);
   const jump = useCallback(() => handle.current?.follow(), []);
-  return { behind, attach, jump };
+  const show = useCallback((el: Element) => handle.current?.show(el), []);
+  return { behind, attach, jump, show };
+}
+
+/**
+ * Keeps the message being edited in sight as its edit opens: the editing bar and the message's words make the dock
+ * taller, and the follower would answer that by going to the end, away from an older message. It is shown before the
+ * page is painted, and once more when the dock's new height is known (trackDockHeight), which the message is kept
+ * clear of.
+ */
+function useEditedInSight(editing: string | undefined, show: (el: Element) => void): void {
+  useLayoutEffect(() => {
+    if (editing === undefined) return;
+    const reveal = () => {
+      const message = document.querySelector('.chat-messages [data-editing]');
+      if (message) show(message);
+    };
+    reveal();
+    const frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [editing, show]);
 }
 
 /**

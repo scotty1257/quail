@@ -163,15 +163,15 @@ describe('the folded composer', () => {
     view.height = 844;
     stops.push(trackViewport());
     const c = await composer({ busy: true, approvalWaiting: true, bare: true });
-    expect(c.box.getAttribute('placeholder')).toBe('Answer the card above, or type to queue a message.');
+    expect(c.box.getAttribute('placeholder')).toBe('Answer the card above, or type to queue a message');
     await keyboardUp();
     expect(win.document.documentElement.hasAttribute('data-keyboard-up')).toBe(true);
-    expect(c.box.getAttribute('placeholder')).toBe('Answer the card.');
+    expect(c.box.getAttribute('placeholder')).toBe('Answer the card');
     await act(async () => {
       view.height = 844;
       for (const fn of view.listeners) fn();
     });
-    expect(c.box.getAttribute('placeholder')).toBe('Answer the card above, or type to queue a message.');
+    expect(c.box.getAttribute('placeholder')).toBe('Answer the card above, or type to queue a message');
   });
 
   it('says Quail is working, and no more, while a turn runs with the keyboard up', async () => {
@@ -180,6 +180,6 @@ describe('the folded composer', () => {
     stops.push(trackViewport());
     const c = await composer({ busy: true, bare: true });
     await keyboardUp();
-    expect(c.box.getAttribute('placeholder')).toBe('Quail is working.');
+    expect(c.box.getAttribute('placeholder')).toBe('Quail is working');
   });
 });

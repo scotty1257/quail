@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { Conversations } from '../web/src/store';
+import type { AppIcon } from '../web/src/icons';
+import { Conversations, type ThinkLevel } from '../web/src/store';
 import { THINK_BUSY_TIP, thinkButtonLabel, thinkItems, thinkLine } from '../web/src/thinkmenu';
+import { ThinkMenu } from '../web/src/views/ThinkMenu';
+
+/** The rows the menu was last given: Astryx draws them only once the menu is open. */
+const menu = vi.hoisted(() => ({ items: [] as { icon?: AppIcon }[] }));
+vi.mock('@astryxdesign/core/DropdownMenu', () => ({
+  DropdownMenu: (p: { items: typeof menu.items }) => {
+    menu.items = p.items;
+    return null;
+  },
+}));
 
 describe('the level and levels from the open and attach replies', () => {
   const replying = (reply: Record<string, unknown>) =>
@@ -85,8 +98,17 @@ describe('thinkButtonLabel', () => {
   });
 });
 
+describe('the menu', () => {
+  it('starts every label on the same edge: a row without the tick keeps its room', () => {
+    const status = { think: 'low' as const, thinkLevels: ['off', 'low', 'high'] as ThinkLevel[], busy: false };
+    renderToStaticMarkup(createElement(ThinkMenu, { status, onPick: () => {} }));
+    const icons = menu.items.map(({ icon }) => (icon ? renderToStaticMarkup(createElement(icon)) : 'none'));
+    expect(icons.map((svg) => /iconoir-(\w+)/.exec(svg)?.[1])).toEqual(['blank', 'check', 'blank']);
+  });
+});
+
 describe('THINK_BUSY_TIP', () => {
   it('says when to change thinking, without naming a command that would wait', () => {
-    expect(THINK_BUSY_TIP).toBe('Change thinking when quail is done');
+    expect(THINK_BUSY_TIP).toBe('Change thinking when Quail is done');
   });
 });
