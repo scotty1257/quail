@@ -149,15 +149,22 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   useEffect(() => {
     if (blocks.length > 0 || error) setFirstOnItsWay(false);
   }, [blocks.length, error]);
+  // What the owner sends goes in at the end, so the transcript goes there with it. A message queued behind a running
+  // turn shows above the box instead, and the reader keeps their place.
+  const busyNow = state?.status.busy ?? false;
+  const leaving = () => {
+    if (!busyNow) follow.jump();
+    return sending();
+  };
   // The composer's state lives here, so Edit can fill the box and send in its place.
-  const composer = useComposerController({ connection, onError: setError, onSending: sending });
+  const composer = useComposerController({ connection, onError: setError, onSending: leaving });
   const revisions = useRevisions({
     connection,
     sessionId,
     blocks,
-    busy: state?.status.busy ?? false,
+    busy: busyNow,
     onError: setError,
-    onSending: sending,
+    onSending: leaving,
     composer,
   });
   useEditedInSight(revisions.editing, follow.show);

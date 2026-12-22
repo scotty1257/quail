@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pageTakesEscape, watchEscape } from '../web/src/escape';
+import { forgetUnsentIn, unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -28,13 +29,13 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
 }));
 vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null, Bird: () => null }));
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
-const page = vi.hoisted(() => ({ speaking: false, shown: [] as unknown[] }));
+const page = vi.hoisted(() => ({ speaking: false, shown: [] as unknown[], followed: 0 }));
 vi.mock('../web/src/voice/speaker', async (original) => ({
   ...(await original<object>()),
   useSpeaking: () => page.speaking,
 }));
 vi.mock('../web/src/follow', () => ({
-  followEnd: () => ({ stop: () => {}, follow: () => {}, show: (el: unknown) => page.shown.push(el) }),
+  followEnd: () => ({ stop: () => {}, follow: () => void page.followed++, show: (el: unknown) => page.shown.push(el) }),
 }));
 
 afterAll(() => vi.unstubAllGlobals());
@@ -173,6 +174,8 @@ describe('Escape on the conversation page', () => {
     await act(async () => mounted?.root.unmount());
     mounted?.node.remove();
     page.shown.length = 0;
+    page.followed = 0;
+    forgetUnsentIn('s');
     page.speaking = false;
   });
 
@@ -185,13 +188,15 @@ describe('Escape on the conversation page', () => {
     let state = { ...empty, caughtUp: true, transcript: { ...empty.transcript, blocks } } as unknown as typeof empty;
     const listeners = new Set<() => void>();
     const methods: string[] = [];
+    const sent: unknown[] = [];
     const connection = {
       onEvent: () => () => {},
       onState: () => () => {},
       offers: () => false,
       capabilities: [],
-      request: async (method: string) => {
+      request: async (method: string, params?: { text?: string }) => {
         methods.push(method);
+        if (params?.text !== undefined) sent.push(params.text);
         return {};
       },
     };
@@ -220,7 +225,14 @@ describe('Escape on the conversation page', () => {
       act(async () => void win.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })));
     const click = (el: FakeNode | null) =>
       act(async () => void el?.dispatchEvent(Object.assign(new FakeEvent('click', {}), { detail: 1 })));
-    return { node, become, press, click, stops: () => methods.filter((m) => m === 'turn.interrupt').length };
+    return {
+      node,
+      become,
+      press,
+      click,
+      sent: () => sent,
+      stops: () => methods.filter((m) => m === 'turn.interrupt').length,
+    };
   }
 
   it('stops the turn, but not while a command asks something', async () => {
@@ -263,5 +275,18 @@ describe('Escape on the conversation page', () => {
     expect(p.stops()).toBe(0);
     await p.press();
     expect(p.stops()).toBe(1);
+  });
+
+  it.each([
+    ['goes to the end with a message the owner sends', false, 1],
+    ['stays where the owner reads while a message is queued', true, 0],
+  ])('%s', async (_what, busy, followed) => {
+    unsentStore.keep('s', { text: 'and the tests', attached: [] });
+    const p = await open();
+    await p.become({ busy });
+    const box = p.node.querySelector('.composer-text');
+    await act(async () => void box?.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
+    await vi.waitFor(() => expect(p.sent()).toContain('and the tests'));
+    expect(page.followed).toBe(followed);
   });
 });

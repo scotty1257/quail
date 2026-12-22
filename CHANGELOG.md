@@ -214,7 +214,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - In quail web and the Quail app, what you typed but did not send is kept when you open another conversation and come back. A message that fails to send after you have moved on goes back in its own message box, and the error says so.
 - In quail web and the Quail app, a command's output (`/diff turn`, `/context`) stays where you ran it instead of sitting under every later message, and an answered card keeps its place among the steps.
 - In quail web and the Quail app, Esc in an approval's More menu closes the menu. It used to decline the call.
-- In quail web and the Quail app, the transcript stays at its end when the message box grows or a queued message appears, and Edit no longer jumps to the end: it marks the message and says what sending will replace.
+- In quail web and the Quail app, sending a message after scrolling up takes you to it and its reply, the transcript stays at its end when the message box grows or a queued message appears, and Edit no longer jumps to the end: it marks the message and says what sending will replace.
 - In quail web and the Quail app, a turn you stopped says so instead of "1 step failed", a turn shows one time instead of two that disagree, and an error under the message box goes when the next message is sent.
 - Summaries say "1 line" instead of "1 lines", and an edit that only adds shows "+4" instead of "+4 −0".
 - In quail web and the Quail app, a long command in a step is cut with an ellipsis instead of running past the edge, and diffs and commands show `!=` and `=>` as typed, not as ligatures.
