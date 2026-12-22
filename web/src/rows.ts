@@ -738,8 +738,8 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
 }
 
 /**
- * One turn's steps as a single line. Its phase is activityPhase's: only the newest turn's line, while a turn is live,
- * is anything but done. A turn that only thought opens straight to the thought: a "Thought" row inside would be a
+ * One turn's steps as a single line. Its phase is activityPhase's: only the current line, while a turn is live, is
+ * anything but done. A turn that only thought opens straight to the thought: a "Thought" row inside would be a
  * second thing to open.
  */
 function activityRow(activity: Activity, ctx: Context): ActivityRow {

@@ -150,9 +150,9 @@ const lastSaid = (blocks: readonly Block[]): Block | undefined => blocks.findLas
  * and again when the turn goes on after some words (the reply called tools, or a new model request went out).
  *
  * Hidden while the last block is an answer receiving text, because the words arriving already say quail is working
- * and the gradient beside them only distracts; and while a folded turn's activity line is running at the end of the
- * turn, which already pulses and names the step: one line moves, not two. With other rows after that line (a notice,
- * an answer that went on to call a tool) it can be off the screen, so the busy line shows too.
+ * and the gradient beside them only distracts; and while a folded turn's activity line is running, which already
+ * pulses and names the step: exactly one line moves. Between steps that line runs only at the end of the turn: with
+ * other rows after it (a card, a notice, a command's output) it can be off the screen, so this one moves instead.
  *
  * While the model writes a tool call the words before it have stopped, though nothing has closed them yet: the line
  * shows, naming the call.
@@ -170,14 +170,9 @@ function busyLineOf(i: PhaseInput): BusyLine | undefined {
   return { seed, held: last.toolCalls.length === 0 };
 }
 
-/**
- * Whether a running turn's folded transcript ends on a running activity line, which is animated. The plan may follow
- * it: a few short lines, which leave the activity line in view.
- */
-function hasRunningActivity(blocks: Block[]): boolean {
-  const last = foldActivity(blocks, true).findLast((row) => row.kind !== 'plan');
-  return last?.kind === 'activity' && activityPhase(last, true) === 'running';
-}
+/** Whether a running turn's folded transcript has a running activity line, which is animated. */
+const hasRunningActivity = (blocks: Block[]): boolean =>
+  foldActivity(blocks, true).some((row) => row.kind === 'activity' && activityPhase(row, true) === 'running');
 
 /**
  * Where a turn's busy words start along VERBS: a hash of the conversation, so conversations start on different words,

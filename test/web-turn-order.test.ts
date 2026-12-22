@@ -56,6 +56,10 @@ const start = (name: string, label: string) => ({
 const end = (name: string, label: string, summary: string, isError = false) => ({
   event: { type: 'tool_end', id: label, name, label, result: { output: summary, summary, isError }, ms: 5 },
 });
+const request = { event: { type: 'request', promptTokens: 9, newTokens: 9 } };
+const thinking = (words: string) => ({ event: { type: 'thinking', text: words } });
+const notice = (words: string, discard = false) => ({ event: { type: 'notice', text: words, discard } });
+const plan = { event: { type: 'plan', steps: [{ text: 'Add parsePriority', status: 'in_progress' }] } };
 const draft = (name: string, label?: string) => ({ event: { type: 'tool_draft', name, label } });
 
 const draw = (state: ConversationState) =>
@@ -148,7 +152,7 @@ describe('an answered card', () => {
     const state = replayed([
       ...EDIT,
       answer('src/store.js', { feedback: 'Use the helper instead' }),
-      start('edit_file', 'src/store.js'),
+      // A call declined before it ran only ends: it never started, so it has no row.
       end('edit_file', 'src/store.js', 'declined', true),
       start('read_file', 'src/helper.js'),
     ]);
@@ -157,6 +161,37 @@ describe('an answered card', () => {
     const html = draw(state);
     expect(html).toContain('<p class="answered-note">Use the helper instead</p>');
     expectInOrder(html, ['Use the helper instead', 'Reading src/helper.js…']);
+  });
+
+  it('declined, leaves the next call after it when the reply made two of the same tool', () => {
+    const state = replayed([
+      busy(true),
+      say('t1', 'Clean up'),
+      reply('', ['run_command', 'run_command']),
+      ask('run_command', 'rm -r build'),
+      answer('rm -r build', { feedback: 'Keep the build' }),
+      end('run_command', 'rm -r build', 'declined', true),
+      start('run_command', 'npm test'),
+      end('run_command', 'npm test', 'exit 0'),
+    ]);
+    expectInOrder(draw(state), ['Keep the build', 'data-tool="run_command"']);
+  });
+
+  it('of an approved plan stays outside the closed line, a click from the plan while it is carried out', () => {
+    const state = replayed([
+      busy(true),
+      say('t1', 'Add priorities'),
+      start('read_file', 'src/store.js'),
+      end('read_file', 'src/store.js', '9 lines'),
+      ask('exit_plan', 'plan', { preview: '1. Add parsePriority' }),
+      answer('plan', 'always'),
+      plan,
+      end('exit_plan', 'plan', 'approved'),
+      start('edit_file', 'src/store.js'),
+    ]);
+    expect(rowsOf(state).map((r) => r.kind)).toEqual(['user', 'activity', 'approval', 'plan', 'activity']);
+    const html = draw(state);
+    expectInOrder(html, ['Implement the plan', '1. Add parsePriority', 'Editing src/store.js…']);
   });
 
   it('stays out of the transcript while the dock still draws it, also among a turn’s steps', () => {
@@ -190,6 +225,7 @@ describe('the live line', () => {
 
   it('goes once the call starts, and when the turn is stopped', () => {
     const drafting = [...EDITED, draft('write_file', 'a.js')];
+    expect(replayed(drafting).draft).toEqual({ name: 'write_file', label: 'a.js' });
     expect(replayed([...drafting, start('write_file', 'a.js')]).draft).toBeUndefined();
     expect(replayed([...drafting, ended('t1', 'interrupted')]).draft).toBeUndefined();
   });
@@ -206,6 +242,91 @@ describe('the live line', () => {
     ]);
     expect(waiting.phase).toMatchObject({ kind: 'first-token', busyLine: { held: false } });
     expect(renderToStaticMarkup(createElement(BusyLine, { seed: 1 }))).not.toBe('');
+  });
+});
+
+/** What moves to say quail works: the running activity lines, and the busy line under the transcript. */
+function liveLines(state: ConversationState): string[] {
+  const running = rowsOf(state).flatMap((r) => (r.kind === 'activity' && r.phase === 'running' ? [r.title.text] : []));
+  const busyLine = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
+  return busyLine ? [...running, busyLine.text ?? 'busy'] : running;
+}
+
+describe('exactly one live line', () => {
+  const DECLINED = [
+    ...EDITED,
+    request,
+    reply('', ['edit_file']),
+    ask('edit_file', 'src/cli.js'),
+    answer('src/cli.js', { feedback: 'Leave the CLI alone' }),
+    end('edit_file', 'src/cli.js', 'declined', true),
+  ];
+
+  it.each([
+    ['after a declined card', DECLINED, 'busy'],
+    ['after a declined card, with a request out', [...DECLINED, request], 'busy'],
+    ['after a declined card, writing a call', [...DECLINED, request, draft('write_file', 'a.js')], 'Writing a.js…'],
+    ['after a declined card, thinking', [...DECLINED, request, thinking('Hm')], 'Thinking…'],
+    ['between steps', [...EDITED, request], 'Thinking…'],
+    ['after a notice', [...EDITED, notice('Finish check'), request], 'busy'],
+    ['running a tool after a notice', [...EDITED, notice('Finish check'), start('grep', 'due')], 'Searching for due…'],
+    ['after a command’s output', [...EDITED, request, printed('The diff')], 'busy'],
+  ])('%s', (_when, lines, words) => {
+    expect(liveLines(replayed(lines))).toEqual([words]);
+  });
+
+  it('is there while a local server starts again after its connection was lost', () => {
+    // A turn with steps behind it: its own line is far up the page, and nothing at the end of it moved.
+    const lost = [
+      ...EDITED,
+      request,
+      thinking('Next, the CLI'),
+      notice('The reply was cut off — trying again', true),
+      request,
+      notice('Lost the connection to llama-server — restarting it and trying again', true),
+    ];
+    const state = replayed(lost);
+    expect(state.phase).toMatchObject({ kind: 'working', busyLine: { held: false } });
+    expect(liveLines(state)).toEqual(['busy']);
+    // The server is back and reads the whole prompt again.
+    expect(liveLines(replayed([...lost, request]))).toEqual(['busy']);
+  });
+
+  it.each([
+    ['a subagent’s card was declined', [ask('run_command', 'rm x'), answer('rm x', { feedback: 'No' })]],
+    ['a command printed its output', [printed('The diff')]],
+    ['a notice came', [notice('Heads up')]],
+  ])('is the running step’s own when %s under it', (_what, lines) => {
+    const state = replayed([busy(true), say('t1', 'Look around'), start('task', 'find the tests'), ...lines]);
+    expect(lineOf(state).phase).toBe('running');
+    expect(draw(state)).not.toContain('step stopped');
+    expect(liveLines(state)).toHaveLength(1);
+  });
+
+  it('says it waits when a subagent asks again after a declined card', () => {
+    const state = replayed([
+      busy(true),
+      say('t1', 'Look around'),
+      start('task', 'find the tests'),
+      ask('run_command', 'rm x'),
+      answer('rm x', { feedback: 'No' }),
+      ask('run_command', 'rm y'),
+    ]);
+    expect(lineOf(state).title.text).toBe('Waiting for your answer');
+    expect(liveLines(state)).toEqual([]);
+  });
+
+  it('is one thought when a command prints in the middle of it', () => {
+    const state = replayed([
+      busy(true),
+      say('t1', 'Hi'),
+      request,
+      thinking('First '),
+      printed('Diff'),
+      thinking('then'),
+    ]);
+    expect(state.transcript.blocks.filter((b) => b.kind === 'thinking')).toMatchObject([{ text: 'First then' }]);
+    expect(liveLines(state)).toEqual(['Thinking…']);
   });
 });
 

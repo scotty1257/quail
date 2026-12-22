@@ -19,12 +19,8 @@ export interface Activity {
   id: string;
   turnId: string;
   steps: Step[];
-  /** The turn is the newest in the transcript: only its line can be running. */
-  latest: boolean;
-  /** Words that are shown follow the last step: the answer has started to arrive. */
-  answered: boolean;
-  /** An approval of the turn has no answer yet: quail is waiting for the owner. */
-  waiting: boolean;
+  /** Set on the one line that says what a live turn is doing (withCurrent), and whether it waits for the owner. */
+  current?: 'running' | 'waiting';
 }
 
 /**
@@ -41,39 +37,30 @@ type Approval = Extract<Block, { kind: 'approval' }>;
 /** The answers that let a call go ahead. */
 const ALLOWS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'edit']);
 
-/** An approval the owner allowed: a step like the call it allowed, which says what was done. */
+/**
+ * An approval the owner allowed: a step like the call it allowed, which says what was done. An approved plan is not
+ * one: no step says what is in it, and the owner reads it again while it is carried out.
+ */
 const allowedCard = (block: Block): block is Approval =>
-  block.kind === 'approval' && block.question === undefined && ALLOWS.has(block.answer ?? '');
+  block.kind === 'approval' &&
+  block.question === undefined &&
+  block.tool !== 'exit_plan' &&
+  ALLOWS.has(block.answer ?? '');
 
 /**
  * A card that is settled and says something no step does: a decline, whose note must stay in view, one that timed out,
- * or an answered question. It keeps a row of its own, and parts the turn's line there, so what came before it reads
+ * an approved plan, or an answered question. It keeps a row of its own, and parts the turn's line there, so what came before it reads
  * before it and what came after reads after.
  */
 const standingCard = (block: Block): block is Approval =>
   block.kind === 'approval' && block.answer !== undefined && !allowedCard(block);
 
-/**
- * One turn in the stretches its standing cards part it into, each ending with its card. The call the card was about
- * ends right after it was answered ("declined"), so that call stays in the card's own stretch, before it: a line of
- * its own after the card would only say the decline again.
- */
+/** One turn in the stretches its standing cards part it into, each ending with its card. */
 function stretches(turn: readonly Block[]): Block[][] {
   const out: Block[][] = [[]];
-  for (let i = 0; i < turn.length; i++) {
-    const block = turn[i];
-    const stretch = out[out.length - 1];
-    if (!standingCard(block)) {
-      stretch.push(block);
-      continue;
-    }
-    const next = turn[i + 1];
-    if (next?.kind === 'tool' && next.name === block.tool && next.state !== 'running') {
-      stretch.push(next);
-      i++;
-    }
-    stretch.push(block);
-    out.push([]);
+  for (const block of turn) {
+    out[out.length - 1].push(block);
+    if (standingCard(block)) out.push([]);
   }
   return out.filter((stretch) => stretch.length > 0);
 }
@@ -184,50 +171,63 @@ export function foldActivity(blocks: Block[], live = false): (Block | Activity)[
     const leftOut = (b: Block) => echoesPlan(b, turn) || onlyPlans(b, turn);
     const isStep = (b: Block): b is Step =>
       !leftOut(b) && (b.kind === 'thinking' || b.kind === 'tool' || allowedCard(b) || asides.includes(b as Reply));
-    const parts = stretches(turn);
-    return parts.flatMap((part, p) =>
+    const rows = stretches(turn).flatMap((stretch) =>
       foldStretch(
-        part.filter((b) => !leftOut(b)),
+        stretch.filter((b) => !leftOut(b)),
         isStep,
-        latest && p === parts.length - 1,
       ),
     );
+    return latest ? withCurrent(rows) : rows;
   });
 }
 
 /** One stretch of a turn with its steps in one activity line, at the place of the first; as it is with no steps. */
-function foldStretch(blocks: Block[], isStep: (b: Block) => b is Step, latest: boolean): (Block | Activity)[] {
+function foldStretch(blocks: Block[], isStep: (b: Block) => b is Step): (Block | Activity)[] {
   const steps = blocks.filter(isStep);
   // A card alone is not worth a line: the call it allowed is on its way.
   if (steps.every((b) => b.kind === 'approval')) return blocks;
-  const lastStep = blocks.lastIndexOf(steps[steps.length - 1]);
-  const activity: Activity = {
-    kind: 'activity',
-    id: `activity:${steps[0].id}`,
-    turnId: steps[0].turnId,
-    steps,
-    latest,
-    answered: blocks.slice(lastStep + 1).some(saysSomething),
-    waiting: blocks.some((b) => b.kind === 'approval' && b.answer === undefined),
-  };
+  const { id, turnId } = steps[0];
+  const activity: Activity = { kind: 'activity', id: `activity:${id}`, turnId, steps };
   return blocks.flatMap((block): (Block | Activity)[] => {
     if (block === steps[0]) return [activity];
     return isStep(block) ? [] : [block];
   });
 }
 
+/** A step going on now: a tool that runs, or a thought that streams. */
+const atWork = (step: Step): boolean =>
+  (step.kind === 'tool' && step.state === 'running') || (step.kind === 'thinking' && step.streaming);
+
+/** A row that can follow the turn's line and leave it the last thing to read: the short plan, a reply with no words. */
+const readsPast = (row: Block | Activity): boolean =>
+  row.kind === 'plan' || (row.kind === 'assistant' && !saysSomething(row));
+
+/**
+ * The newest turn's rows with its current line marked: at most one, so one line moves. That is the line with a step at
+ * work, wherever it is (a subagent's declined card, a notice or a command's output can stand under its step). With
+ * none at work it is the last line, if the turn ends on it (or waits for the owner): with a card, a notice or an
+ * answer after it the line may be off the screen, so it is a summary and the busy line under them moves (busyLineOf
+ * in web/src/phase.ts).
+ */
+function withCurrent(rows: (Block | Activity)[]): (Block | Activity)[] {
+  const waiting = rows.some((row) => row.kind === 'approval' && row.answer === undefined);
+  const lines = rows.filter((row) => row.kind === 'activity');
+  const end = rows.findLast((row) => !readsPast(row));
+  const current =
+    lines.findLast((line) => line.steps.some(atWork)) ?? (waiting ? lines.at(-1) : lines.find((line) => line === end));
+  return rows.map((row) => (row === current ? { ...current, current: waiting ? 'waiting' : 'running' } : row));
+}
+
 type ToolStep = Extract<Step, { kind: 'tool' }>;
 const isTool = (step: Step): step is ToolStep => step.kind === 'tool';
 
 /**
- * What an activity line is doing. Only the newest turn's line, while a turn is live, is anything but done:
+ * What an activity line is doing. Only the current line (withCurrent), while a turn is live, is anything but done:
  * `waiting` while an approval of the turn has no answer (quail is not working then, the owner is deciding), and
- * `running` until the answer starts to arrive. A line that is done reads as a summary.
+ * `running` otherwise. A line that is done reads as a summary.
  */
 export function activityPhase(activity: Activity, live: boolean): 'running' | 'waiting' | 'done' {
-  if (!live || !activity.latest) return 'done';
-  if (activity.waiting) return 'waiting';
-  return activity.answered ? 'done' : 'running';
+  return (live && activity.current) || 'done';
 }
 
 /** The tool call the model is writing: the tool, and its label (the file) once that is known. */
