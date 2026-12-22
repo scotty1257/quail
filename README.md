@@ -74,7 +74,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again.
 - `/edit [n]` puts a message you sent back in the prompt to change and send again; `/delete [n]` deletes a message, its answer and everything after it. With no number they offer the messages to pick from. Neither touches files: they say which files the dropped turns changed, and `/rewind` puts those back if you want. In quail web and the desktop app, the buttons under each of your messages do the same: Edit puts it back in the message box (Send replaces it and what follows, Cancel leaves it), Delete asks first and says how many messages go with it, and Retry runs the last one again.
-- `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
+- `/diff` shows what changed this session (in quail web and the Quail app it opens the Changes pane), `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` opens a panel showing where the context goes: a grid of the usable budget, then the tokens and share of the system prompt, tool schemas, messages and added context, the free space and the compaction buffer, and the point where quail starts summarizing. Press enter on a row for its parts, largest first, and esc to go back. In quail web and the desktop app, the ring by Send opens the same view.
 
 **In the input box:**
@@ -1117,14 +1117,22 @@ command is running in one. The terminal opens on Home too (⌃` or the terminal 
 project you picked or, with none, the folder a new conversation would use; when your first message starts the
 conversation, the pane moves into it with the same shell still running. quail web has no terminal.
 
-**Changes.** In code and work conversations, the button in the top-right corner (or View ▸ Changes, ⌃⇧G, in the app)
-opens a pane beside the transcript with the patch of what the conversation changed in its folder, the same ground
+**Changes.** In code and work conversations, the button in the top-right corner, `/diff` on its own, or View ▸ Changes
+(⌃⇧G) in the app opens a pane beside the transcript with the patch of what the conversation changed in its folder, the same ground
 `/diff` covers. **This session** compares with the conversation's first checkpoint and **Last turn** with the start of
 the latest turn; with no checkpoints it compares the working tree with git's `HEAD`. The pane follows the changes as
 they happen: it reads them again every two seconds while the window is in view (mid-turn edits and ones made in an
 editor show up without a Refresh), when a turn ends, and when you press Refresh. Each file folds and shows its +/− counts and old and new line numbers. A patch too
 large to send whole shows its first files and says the rest were left out; `/diff` in the terminal shows them all. quail
 web has the pane too, and there the chips under a turn's steps open it at the file they name.
+
+**Find.** Edit ▸ Find… (⌘F) searches the conversation or document in the window, marks every match and counts them;
+⌘G and ⇧⌘G step through and Esc closes it. Text in a folded step is not searched until you open the step.
+
+**Keeping several conversations going.** The sidebar marks a conversation that is running with a ring and one that
+waits for your answer with a dot, whether or not a window shows it. What you typed in a message box is kept, until you
+quit, when you open another conversation. Esc stops the turn when nothing else is open to close; a message that was
+queued behind it then has a Send button. Home opens in the mode and folder you last started in.
 
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.
