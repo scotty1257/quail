@@ -1,6 +1,6 @@
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { memo, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type CodeToken, highlight, type TokenKind } from '../highlight';
 
 /** One coloured span of a code block: its kind and its character offsets into the text. */
@@ -97,9 +97,18 @@ function LineNumbers({ text }: { text: string }): ReactNode {
  * A fenced code block: its language, a copy button, and the code coloured through the Custom Highlight API with its
  * line numbers beside it. The button says "Copy code", then "Copied" with a tick for a moment after it has written
  * `text` to the clipboard. `rise` (a block that arrived in an answer streaming live) is read once, when it mounts, so
- * the block rises into place once and a block that was already there never does.
+ * the block rises into place once and a block that was already there never does. Memoised: an answer that streams on
+ * after its code is drawn again for every word, and the finished blocks in it stay as they are.
  */
-export function CodeBlock({ text, lang, rise = false }: { text: string; lang?: string; rise?: boolean }): ReactNode {
+export const CodeBlock = memo(function CodeBlock({
+  text,
+  lang,
+  rise = false,
+}: {
+  text: string;
+  lang?: string;
+  rise?: boolean;
+}): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
   const [rises] = useState(rise);
@@ -140,4 +149,4 @@ export function CodeBlock({ text, lang, rise = false }: { text: string; lang?: s
       </div>
     </div>
   );
-}
+});

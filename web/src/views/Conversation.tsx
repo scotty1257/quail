@@ -6,7 +6,16 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { useComposerController } from '../composing';
@@ -23,7 +32,7 @@ import { shownMode, showsProject } from '../pickers';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
-import type { Conversations } from '../store';
+import { type ConversationState, type Conversations, steadyState } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
 import { liveTerminals } from '../terminal/live';
 import {
@@ -90,11 +99,13 @@ interface ConversationProps {
 }
 
 function ConversationView({ connection, conversations, sessionId, onGo }: ConversationProps): ReactNode {
-  const state = useSyncExternalStore(
-    (fn) => conversations.subscribe(fn),
-    () => conversations.get(sessionId),
-    () => conversations.get(sessionId),
-  );
+  // Steady while an answer streams: only LiveTranscript draws its words.
+  const steady = useRef<ConversationState>(undefined);
+  const now = () => {
+    steady.current = steadyState(steady.current, conversations.get(sessionId));
+    return steady.current;
+  };
+  const state = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now);
   const { text: error, say: setError, sending } = useErrorLine();
   // The last tool's output, opened by /output at the end of the transcript: the turn it was opened after (null before
   // the first). The next turn closes it, or that turn would run above it.
@@ -255,39 +266,50 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   usePictureTaker(mockupSource);
   const [comparing, setComparing] = useState<string>();
   const stopComparing = useCallback(() => setComparing(undefined), []);
-  if (!state) return <Loading text="Opening the conversation…" />;
 
+  // What the transcript's rows are given stays the same function between renders: a row is drawn again only when
+  // something it is given changed (sameRow), and a streamed word changes none of these.
   // Says whether the engine took the answer, so a card whose answer was lost asks again.
-  const answer = (decisionId: string, value: Answer): Promise<boolean> =>
-    connection.request('decision.answer', { sessionId, decisionId, answer: value }).then(
-      () => true,
-      (e: Error) => {
-        setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message));
-        return false;
-      },
-    );
-  const request: ShareRequest = (method, params) => connection.request(method, params);
-  const readImage = (path: string) => readToolImage(connection, sessionId, path);
+  const answer = useCallback(
+    (decisionId: string, value: Answer): Promise<boolean> =>
+      connection.request('decision.answer', { sessionId, decisionId, answer: value }).then(
+        () => true,
+        (e: Error) => {
+          setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message));
+          return false;
+        },
+      ),
+    [connection, conversations, sessionId, setError],
+  );
+  const readImage = useCallback((path: string) => readToolImage(connection, sessionId, path), [connection, sessionId]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
-  const source = { title: state.status.title, model: state.status.model || undefined };
+  const title = state?.status.title;
+  const model = state?.status.model || undefined;
   // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
   // retried; any answer shared.
-  const actionsFor = (message: MessageBlock): MessageAction[] => {
-    const revise = revisions.actionsFor(message);
-    if (message.kind !== 'assistant') return revise;
-    const share: MessageAction = {
-      id: 'share',
-      render: () => (
-        <ShareMenu
-          what="answer"
-          target={answerTarget(message.text, source)}
-          version={message.text}
-          onError={setError}
-        />
-      ),
-    };
-    return [...revise, share];
-  };
+  const { actionsFor: revisionsOf } = revisions;
+  const actionsFor = useCallback(
+    (message: MessageBlock): MessageAction[] => {
+      const revise = revisionsOf(message);
+      if (message.kind !== 'assistant') return revise;
+      const share: MessageAction = {
+        id: 'share',
+        render: () => (
+          <ShareMenu
+            what="answer"
+            target={answerTarget(message.text, { title, model })}
+            version={message.text}
+            onError={setError}
+          />
+        ),
+      };
+      return [...revise, share];
+    },
+    [revisionsOf, title, model, setError],
+  );
+  if (!state) return <Loading text="Opening the conversation…" />;
+
+  const request: ShareRequest = (method, params) => connection.request(method, params);
   // Unlike the phase's `owner`, this outlives the turn: an approval a turn ended on stays unanswered in the transcript.
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
   const cycleStep = nextApprovalStep(state.status);
@@ -487,8 +509,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         >
           {!empty && (
             <Followed attach={follow.attach}>
-              <Transcript
-                blocks={blocks}
+              <LiveTranscript
+                conversations={conversations}
                 docked={dock.ids}
                 onAnswer={answer}
                 folder={state.status.cwd}
@@ -500,7 +522,6 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 covered={state.prompt !== undefined || comparing !== undefined}
                 actionsFor={actionsFor}
                 onError={setError}
-                sentImages={sentImages(sessionId, blocks)}
                 readImage={readImage}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
@@ -576,6 +597,20 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   };
   const side = panes.length === 0 ? undefined : panes.map(paneFor);
   return <SideRow chat={chat} side={side} />;
+}
+
+/** The transcript, drawn again as words stream into it, which nothing around it is (see steadyState). */
+function LiveTranscript({
+  conversations,
+  session,
+  ...rest
+}: Omit<ComponentProps<typeof Transcript>, 'blocks' | 'sentImages'> & {
+  conversations: Conversations;
+  session: string;
+}): ReactNode {
+  const now = () => conversations.get(session)?.transcript.blocks;
+  const blocks = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now) ?? [];
+  return <Transcript {...rest} session={session} blocks={blocks} sentImages={sentImages(session, blocks)} />;
 }
 
 /**

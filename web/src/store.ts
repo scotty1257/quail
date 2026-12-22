@@ -1,5 +1,5 @@
 import type { ViewerState } from '../../src/engine/protocol/results';
-import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
+import type { Block, ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
@@ -7,6 +7,8 @@ import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
 import type { Connection, EventFrame, MethodParams } from './connection';
+import { oncePerFrame } from './frames';
+import { keepSame } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
 import { forgetSentImages, resetSentImages } from './sent';
@@ -161,6 +163,35 @@ function phased(s: ConversationState, sessionId: string, turn: WatchedTurn | und
   return { ...s, phase };
 }
 
+/** Whether a block is the one before with more of what it streams: words after the first, or a running call's progress. */
+function onlyGrew(a: Block, b: Block): boolean {
+  if (a === b) return true;
+  if (a.id !== b.id) return false;
+  if (a.kind === 'tool') return b.kind === 'tool' && a.state === b.state;
+  if (a.kind !== 'assistant' && a.kind !== 'thinking') return false;
+  return a.kind === b.kind && a.streaming && b.streaming && (a.text.trim() === '') === (b.text.trim() === '');
+}
+
+/**
+ * `prev` while `next` differs from it only by what streams into blocks it already has, else `next`. The page around the
+ * transcript draws from this: the composer, the top bar and the panes show nothing of a streaming answer's words, and
+ * drawing them again for each one cost more than the word did.
+ */
+export function steadyState(
+  prev: ConversationState | undefined,
+  next: ConversationState | undefined,
+): ConversationState | undefined {
+  if (!prev || !next || prev === next) return next;
+  const { transcript: before, phase, lastSeq: _was, ...rest } = prev;
+  const { blocks } = next.transcript;
+  const steady =
+    blocks.length === before.blocks.length &&
+    blocks.every((b, i) => onlyGrew(before.blocks[i], b)) &&
+    keepSame(phase, next.phase) === phase &&
+    Object.entries(rest).every(([key, value]) => Object.is(value, next[key as keyof typeof rest]));
+  return steady ? prev : next;
+}
+
 /** Everything a frame changes but the phase. */
 function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
@@ -220,6 +251,9 @@ function draftAfter(s: ConversationState, f: EventFrame): Draft | undefined {
   if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return undefined;
   return s.draft;
 }
+
+/** The frames that stream, many a second: the page draws what they changed once per frame (see Conversations.set). */
+const STREAMS = new Set(['text', 'thinking', 'tool_progress']);
 
 function applyController(s: ConversationState, c: Controller): ConversationState {
   switch (c.kind) {
@@ -382,6 +416,9 @@ export class Conversations {
    */
   private readonly replaying = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly telling = oncePerFrame(() => {
+    for (const fn of this.listeners) fn();
+  });
 
   /** `now` is the page's clock, which times the turns the page watches run; a test gives its own. */
   constructor(
@@ -401,7 +438,9 @@ export class Conversations {
         // The page draws the reset, so it knows what follows is a rebuild (nothing in it moves or is read aloud).
         this.set(frame.sessionId, withPhase({ ...next, caughtUp: false }, frame.sessionId));
         this.fence(frame.sessionId);
-      } else if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
+      } else if (next !== state || !this.states.has(frame.sessionId)) {
+        this.set(frame.sessionId, next, STREAMS.has(frame.event?.type ?? ''));
+      }
     });
   }
 
@@ -541,16 +580,21 @@ export class Conversations {
     );
   }
 
-  /** Keeps a conversation's state, and tells the page unless the conversation is replaying (see `replaying`). */
-  private set(sessionId: string, state: ConversationState): void {
+  /**
+   * Keeps a conversation's state, and tells the page unless the conversation is replaying (see `replaying`). After a
+   * `streamed` frame it tells it once per frame drawn: a delta each is more renders than the page can do, and it fell
+   * seconds behind the engine. Anything else is told at once, with the deltas before it.
+   */
+  private set(sessionId: string, state: ConversationState, streamed = false): void {
     const known = this.states.has(sessionId);
     this.states.set(sessionId, state);
     if (known && this.replaying.has(sessionId)) return;
-    this.notify();
+    if (streamed) this.telling.soon();
+    else this.notify();
   }
 
   private notify(): void {
-    for (const fn of this.listeners) fn();
+    this.telling.now();
   }
 }
 

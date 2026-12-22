@@ -18,6 +18,7 @@ import {
   reviseParams,
   reviseStep,
   revising,
+  revisionAnchor,
   revisionsFor,
   submitRevision,
 } from '../revise';
@@ -224,33 +225,39 @@ export function useRevisions({
   };
 
   const state = store.current;
-  const actionsFor = (message: MessageBlock): MessageAction[] => {
-    const now = store.current;
-    if (message.kind === 'user' && message.turn !== undefined && message.id === now.confirming) {
-      // The number is this block's: a reset replaces every block, so the question can't outlive the numbering it
-      // was asked under. A change another client makes after this page last heard is still a race the protocol
-      // would have to close (session.revise names a message by number alone).
-      const turn = message.turn;
-      return [
-        {
-          id: 'confirm',
-          render: () => (
-            <DeleteConfirm
-              id={message.id}
-              question={deleteQuestion(message, latest.current.blocks)}
-              onConfirm={() => {
-                step({ type: 'answered' });
-                void revise('delete', turn).then(say);
-              }}
-              onCancel={() => step({ type: 'unask' })}
-            />
-          ),
-        },
-      ];
-    }
-    const offers = revisionsFor(message, latest.current.blocks, { busy, pending: now.pending });
-    return revisionActions(offers, act, now.refocus);
-  };
+  // The same function until what it answers changes, so the transcript's rows are not drawn again for every word
+  // streamed. What it calls reads the latest render through `latest` and `store`, so an older one does no harm.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these say when its answers change; see above
+  const actionsFor = useCallback(
+    (message: MessageBlock): MessageAction[] => {
+      const now = store.current;
+      if (message.kind === 'user' && message.turn !== undefined && message.id === now.confirming) {
+        // The number is this block's: a reset replaces every block, so the question can't outlive the numbering it
+        // was asked under. A change another client makes after this page last heard is still a race the protocol
+        // would have to close (session.revise names a message by number alone).
+        const turn = message.turn;
+        return [
+          {
+            id: 'confirm',
+            render: () => (
+              <DeleteConfirm
+                id={message.id}
+                question={deleteQuestion(message, latest.current.blocks)}
+                onConfirm={() => {
+                  step({ type: 'answered' });
+                  void revise('delete', turn).then(say);
+                }}
+                onCancel={() => step({ type: 'unask' })}
+              />
+            ),
+          },
+        ];
+      }
+      const offers = revisionsFor(message, latest.current.blocks, { busy, pending: now.pending });
+      return revisionActions(offers, act, now.refocus);
+    },
+    [busy, revisionAnchor(blocks), state.confirming, state.pending, state.refocus],
+  );
 
   const onDockKeyDown = (e: KeyboardEvent) => {
     if (!leavesEdit(e, store.current)) return;

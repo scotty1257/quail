@@ -126,6 +126,15 @@ export function revisionsFor(
   return answer?.id === message.id ? [offer('retry', last.turn)] : [];
 }
 
+/**
+ * What revisionsFor and deleteQuestion read of the transcript beyond the message itself, as one string: the same
+ * string means every message offers what it did, so a word streamed into an answer changes no message's buttons.
+ */
+export function revisionAnchor(blocks: Block[]): string {
+  const last = lastNumbered(blocks);
+  return [last?.id, last?.turn, newestAnswer(blocks, last?.turnId)?.id].join(' ');
+}
+
 /** The session.revise request: the message by its number, and the new text for an edit alone. */
 export function reviseParams(sessionId: string, action: Revision, turn: number, text?: string) {
   return { sessionId, action, turn, ...(action === 'edit' ? { text } : {}) };

@@ -11,6 +11,9 @@ import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
  * render it arrives; only what arrives once the conversation has caught up (its fence came back) does.
  */
 
+// Streamed words are drawn as each delta comes, not a frame later: web-streaming-cost.test.ts holds the wait.
+vi.mock('../web/src/frames', () => ({ oncePerFrame: (work: () => void) => ({ soon: work, now: work }) }));
+
 const REDUCE_MOTION = '(prefers-reduced-motion: reduce)';
 /** The classes that move something into place. */
 const MOVES = /\b(rise-message|rise-card|rise-code|step-in|arrive)\b/;

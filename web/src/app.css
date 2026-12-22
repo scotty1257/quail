@@ -482,7 +482,7 @@
  * The rail's header takes the sidebar's fill (it inherits it), so it reads as one piece with the rows under it, and no
  * line parts the rail from the main area: the two fills do. The header is 64px, so the icons start under the top row.
  */
-:root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :first-child {
+:root[data-title-bar="hidden"] .astryx-side-nav:has(.shell-heading > :only-child) > :where(div):first-child {
   box-sizing: border-box;
   min-block-size: calc(var(--quail-title-line) + var(--spacing-4));
 }
@@ -814,8 +814,13 @@
   flex-direction: column;
 }
 
-/* :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. */
-:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > * {
+/*
+ * :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. The div
+ * is named for speed: a rule that ends in no element or class after a :has() makes the browser restyle the whole page
+ * for every element added to it (test/web-style-rules.test.ts), so each such rule here names one, in a :where() that
+ * leaves its weight as it was.
+ */
+:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > :where(div) {
   flex: none;
 }
 
@@ -3206,12 +3211,15 @@ button.row-title:disabled {
   justify-content: center;
 }
 
-.conversation:has(.empty-conversation) > .astryx-chat-layout > :first-child {
+.conversation:has(.empty-conversation) > .astryx-chat-layout > :where(div):first-child {
   flex-grow: 0;
 }
 
 /* Astryx gives its empty state 200px to centre in, which stood the line 100px off the box: it sits on the box. */
-.conversation:has(.empty-conversation) > .astryx-chat-layout > :first-child > :has(> .empty-conversation) {
+.conversation:has(.empty-conversation)
+  > .astryx-chat-layout
+  > :where(div):first-child
+  > :where(div):has(> .empty-conversation) {
   min-block-size: 0;
 }
 
@@ -5214,7 +5222,7 @@ button.row-title:disabled {
   > .approval-dock
   + .composer
   .astryx-chat-composer
-  > :has(.composer-text) {
+  > :where(div):has(.composer-text) {
   border-start-start-radius: var(--radius-inner);
   border-start-end-radius: var(--radius-inner);
 }
@@ -5290,7 +5298,9 @@ button.row-title:disabled {
   max-block-size: none;
 }
 
-:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) > :not(.approval-dock) {
+:root:not([data-keyboard-up])
+  .dock:has(> .approval-dock > .approval > .approval-plan)
+  > :where(div, button):not(.approval-dock) {
   flex-shrink: 0;
 }
 
@@ -6540,7 +6550,7 @@ button.row-title:disabled {
   > .approval-dock
   + .composer
   .astryx-chat-composer
-  > :has(.composer-text) {
+  > :where(div):has(.composer-text) {
   background-color: var(--quail-composer-fill);
   background-image: none;
   backdrop-filter: none;
@@ -6878,11 +6888,15 @@ button.row-title:disabled {
  * corners, rather than both floating in the middle of the rows. Astryx's footer and its two groups have no class: the
  * footer is the box's part that holds Send, and the plus's group is the one that holds the line.
  */
-.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
+.dock .astryx-chat-composer > :has(.composer-text) > :where(div):has(.astryx-chat-send-button) {
   align-items: flex-end;
 }
 
-.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) > :has(> .status) {
+.dock
+  .astryx-chat-composer
+  > :has(.composer-text)
+  > :where(div):has(.astryx-chat-send-button)
+  > :where(div):has(> .status) {
   align-items: flex-start;
 }
 
@@ -6937,7 +6951,7 @@ button.row-title:disabled {
   align-items: flex-end;
 }
 
-:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :has(.composer-text) {
+:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :where(div):has(.composer-text) {
   flex: 1;
   min-width: 0;
 }
@@ -6965,7 +6979,7 @@ button.row-title:disabled {
   max-height: max(var(--spacing-10), min(calc(var(--spacing-8) * 5), calc(var(--plan-composing) - var(--plan-queue))));
 }
 
-:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {
+:root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :where(div):has(.astryx-chat-send-button) {
   display: contents;
 }
 
@@ -6973,8 +6987,8 @@ button.row-title:disabled {
   .dock
   .astryx-chat-composer
   > :has(.composer-text)
-  > :has(.astryx-chat-send-button)
-  > :first-child {
+  > :where(div):has(.astryx-chat-send-button)
+  > :where(div):first-child {
   order: -1;
 }
 

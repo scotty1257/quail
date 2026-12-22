@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { messageTime } from '../web/src/time';
 
 /** A local time, so the test reads the same in any time zone. */
@@ -10,6 +10,19 @@ describe("a message's time", () => {
   it('is the time alone for a message said today', () => {
     expect(messageTime(local(2026, 12, 13, 14, 5), now, 'en-GB')?.text).toBe('14:05');
     expect(messageTime(local(2026, 12, 13, 0, 1), now, 'en-GB')?.text).toBe('00:01');
+  });
+
+  it('builds its formatters once per locale, not for every message drawn', () => {
+    const built = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      for (let min = 0; min < 20; min++) messageTime(local(2026, 12, 13, 14, min), now, 'en-CA');
+      const once = built.mock.calls.length;
+      expect(once).toBeLessThanOrEqual(3);
+      expect(messageTime(local(2025, 12, 13, 14, 5), now, 'en-CA')?.text).toContain('2025');
+      expect(built.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      built.mockRestore();
+    }
   });
 
   it('adds the day and month for an earlier day of this year', () => {

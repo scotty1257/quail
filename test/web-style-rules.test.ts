@@ -952,3 +952,47 @@ describe('disclosure titles', () => {
     expect(inlineTriggerTitles(TRIGGER_TITLES, CSS)).toEqual([]);
   });
 });
+
+/**
+ * The selectors with a `:has()` before their last compound whose last compound names no element, class, id or
+ * attribute (`.a:has(.b) > *`, `.a:has(.b) > :first-child`).
+ */
+function unkeyedAfterHas(css: string): string[] {
+  /** The selector without its functional pseudo-classes' arguments, but for what `:is()` and `:where()` name. */
+  const outer = (selector: string) => {
+    let text = selector;
+    for (let before = ''; before !== text; ) {
+      before = text;
+      text = text
+        .replace(/:(?:is|where)\(([^()]*)\)/g, '$1')
+        .replace(/:(has|not|nth-[\w-]+)\(([^()]*)\)/g, (_, name, inner) =>
+          inner.includes(':has') ? ':has' : `:${name}`,
+        );
+    }
+    return text;
+  };
+  return rulesOf(css)
+    .flatMap((r) => r.selectors)
+    .filter((selector) => {
+      const compounds = outer(selector).split(/\s*[\s>+~]\s*/);
+      const last = compounds.pop()?.replace(/::?[\w-]+/g, '') ?? '';
+      return compounds.some((c) => c.includes(':has')) && !/[\w.#[]/.test(last);
+    });
+}
+
+describe('what a rule after :has() is for', () => {
+  /*
+   * Chromium keeps one list of what any rule's `:has()` reaches past its own element. An entry that names nothing makes
+   * that list the whole page, so every element added anywhere restyled all of it: 12 ms for each word streamed
+   * into a long conversation, measured, and 4 ms with the same elements named (#323).
+   */
+  it('names it, so a streamed word does not restyle the whole page', () => {
+    expect(
+      unkeyedAfterHas('.a:has(.b) > * {} .a:has(.b) > :first-child {} .a:not(:has(> .b, .c)) :has(.d) {}'),
+    ).toHaveLength(3);
+    expect(
+      unkeyedAfterHas('.a > :has(.b) {} .a:has(.b) > .c:hover {} .a:has(.b) > :where(div):first-child {}'),
+    ).toEqual([]);
+    expect(unkeyedAfterHas(CSS)).toEqual([]);
+  });
+});

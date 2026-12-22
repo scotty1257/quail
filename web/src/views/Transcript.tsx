@@ -4,6 +4,7 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import {
   type CSSProperties,
   Fragment,
+  memo,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -20,6 +21,7 @@ import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '
 import { inFolder, showDiffFile } from '../diffpane';
 import { layerOpen } from '../escape';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
+import { keepSame } from '../keep';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
@@ -103,6 +105,8 @@ interface Drawing {
   row: MessageRow;
   /** The owner's messages whose exchange divider shows their time: their own rows keep it for a screen reader only. */
   dated: ReadonlySet<string>;
+  /** The reader's day. A message's time names its day once that is over, so a new day draws every row again. */
+  day: string;
 }
 
 /**
@@ -194,7 +198,7 @@ export function Transcript({
     sentImages,
   });
   const rows = withoutDocked(all, docked);
-  const parts = transcriptParts(rows, { tail: Boolean(tail) });
+  const parts = useKept(transcriptParts(rows, { tail: Boolean(tail) }));
   const drawing: Drawing = {
     onAnswer,
     folder,
@@ -206,12 +210,23 @@ export function Transcript({
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
     row: { actionsFor, now, locale, onError },
     dated: new Set(parts.flatMap((p) => (p.kind === 'message' && p.divider !== undefined ? [p.row.id] : []))),
+    day: new Date(now ?? Date.now()).toDateString(),
   };
   return (
     <ol className="transcript" ref={list}>
       <Parts parts={parts} drawing={drawing} tail={tail} />
     </ol>
   );
+}
+
+/**
+ * The value, with whatever in it equals the last render's kept as that render had it (see keepSame), so RowItem can
+ * tell which rows changed. Updating the ref in render is safe: a render that runs twice keeps the same value.
+ */
+function useKept<T>(value: T): T {
+  const last = useRef<T>(undefined);
+  last.current = keepSame(last.current, value);
+  return last.current;
 }
 
 /**
@@ -336,8 +351,52 @@ function Rows({ rows, drawing }: { rows: readonly TranscriptRow[]; drawing: Draw
   return rows.map((row) => <RowItem key={row.id} row={row} drawing={drawing} />);
 }
 
+interface RowProps {
+  row: TranscriptRow;
+  drawing: Drawing;
+}
+
+/** Every block a row draws, by id: its own, and those of the steps folded into it. */
+function drawnIds(row: TranscriptRow): string[] {
+  if (row.kind === 'activity') return [row.id, row.firstStep, ...row.steps.flatMap(drawnIds)];
+  if (row.kind === 'weather') return [row.id, row.toolId];
+  if (row.kind !== 'tools') return [row.id];
+  return row.pieces.flatMap((p) =>
+    p.kind === 'call' ? [p.call.id] : p.steps.map((s) => (s.kind === 'call' ? s.call.id : s.answer.id)),
+  );
+}
+
+/** Whether two objects hold the same values, one level down. */
+function sameFields(a: object, b: object): boolean {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.is(a[k as keyof typeof a], b[k as keyof typeof b]))
+  );
+}
+
+/**
+ * Whether a row would draw as it did, so it need not be drawn again. It is the same row (useKept) and is drawn with the
+ * same things, where what names single messages (the marked one, what just arrived) counts only for the blocks this
+ * row draws. While an answer streams at 60 tokens a second this leaves its own row to draw; without it every delta
+ * drew them all, and a dozen exchanges with code kept the page busy the whole time.
+ */
+function sameRow(a: RowProps, b: RowProps): boolean {
+  if (a.row !== b.row) return false;
+  const { marked: markedA, editing: editingA, arrived: arrivedA, dated: datedA, row: withA, ...restA } = a.drawing;
+  const { marked: markedB, editing: editingB, arrived: arrivedB, dated: datedB, row: withB, ...restB } = b.drawing;
+  if (!sameFields(restA, restB) || !sameFields(withA, withB)) return false;
+  return drawnIds(a.row).every(
+    (id) =>
+      (id === markedA) === (id === markedB) &&
+      (id === editingA) === (id === editingB) &&
+      arrivedA.has(id) === arrivedB.has(id) &&
+      datedA.has(id) === datedB.has(id),
+  );
+}
+
 /** The list item for one row. */
-function RowItem({ row, drawing }: { row: TranscriptRow; drawing: Drawing }): ReactNode {
+const RowItem = memo(function RowItem({ row, drawing }: RowProps): ReactNode {
   switch (row.kind) {
     case 'tools':
       return <ToolGroup row={row} drawing={drawing} />;
@@ -380,7 +439,7 @@ function RowItem({ row, drawing }: { row: TranscriptRow; drawing: Drawing }): Re
       );
     }
   }
-}
+}, sameRow);
 
 /** What a row of a block draws inside its list item. */
 function RowBody({

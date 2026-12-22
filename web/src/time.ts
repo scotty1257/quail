@@ -11,6 +11,32 @@ export interface MessageTime {
 /** The largest time a Date holds, in milliseconds either side of 1970. */
 const MAX_DATE_MS = 8.64e15;
 
+type Shape = 'clock' | 'day' | 'dayAndYear' | 'full';
+
+const SHAPES: Record<Shape, Intl.DateTimeFormatOptions> = {
+  clock: { timeStyle: 'short' },
+  day: { day: 'numeric', month: 'short' },
+  dayAndYear: { day: 'numeric', month: 'short', year: 'numeric' },
+  full: { dateStyle: 'full', timeStyle: 'short' },
+};
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * The formatter for one shape of time in one locale, built once: building one costs about 50 µs, and every message on
+ * the page asks for three. A formatter keeps the time zone it was built in, so `offset` (the clock's own, in minutes)
+ * is part of its key and a Mac that travels gets new ones.
+ */
+function formatter(shape: Shape, locale: string | undefined, offset: number): Intl.DateTimeFormat {
+  const key = `${shape} ${locale ?? ''} ${offset}`;
+  let made = formatters.get(key);
+  if (!made) {
+    made = new Intl.DateTimeFormat(locale, SHAPES[shape]);
+    formatters.set(key, made);
+  }
+  return made;
+}
+
 /**
  * When a message was said, written the way the reader's locale writes it (the browser's own when `locale` is left
  * out). "Today" is the reader's calendar day, not the last 24 hours, so a message from 23:59 reads as yesterday's
@@ -26,15 +52,11 @@ export function messageTime(at: number | undefined, now: number, locale?: string
   const today = new Date(now);
   const sameYear = said.getFullYear() === today.getFullYear();
   const sameDay = sameYear && said.getMonth() === today.getMonth() && said.getDate() === today.getDate();
-  const clock = new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(said);
-  const day = new Intl.DateTimeFormat(locale, {
-    day: 'numeric',
-    month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  }).format(said);
+  const write = (shape: Shape) => formatter(shape, locale, today.getTimezoneOffset()).format(said);
+  const clock = write('clock');
   return {
-    text: sameDay ? clock : `${day}, ${clock}`,
+    text: sameDay ? clock : `${write(sameYear ? 'day' : 'dayAndYear')}, ${clock}`,
     iso: said.toISOString(),
-    full: new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short' }).format(said),
+    full: write('full'),
   };
 }

@@ -93,7 +93,9 @@ const SHOWN_MS = 50;
 const NOTED_MS = 1000;
 
 const secs = (ms: number) => duration(ms / 1000, 'spaced');
-const count = (n: number) => Math.round(n).toLocaleString('en-US');
+/** Built once: toLocaleString builds a formatter each time, for every finished turn on each render. */
+const WHOLE = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const count = (n: number) => WHOLE.format(Math.round(n));
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 const SEGMENT_LABEL: Record<SegmentKind | 'gap', string> = {

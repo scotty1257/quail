@@ -499,7 +499,7 @@ describe('the browser stylesheet', () => {
     }
     // The composer's top edge is the seam: the card draws no line of its own along it.
     expect(declared(join, 'border-block-end-width')).toBe('0');
-    const composer = `${joined} > .approval-dock + .composer .astryx-chat-composer > :has(.composer-text)`;
+    const composer = `${joined} > .approval-dock + .composer .astryx-chat-composer > :where(div):has(.composer-text)`;
     for (const corner of ['border-start-start-radius', 'border-start-end-radius']) {
       expect(lengthPx(declared(composer, corner) ?? ''), corner).toBe(small);
     }
@@ -577,7 +577,7 @@ describe('the browser stylesheet', () => {
       for (const vh of [420, 560, 760])
         expect(room(vh, false).column - 100, `${vh} tall`).toBeGreaterThanOrEqual(vh / 2);
       expect(declared(`${column} > .approval-dock`, 'max-block-size')).toBe('none');
-      expect(declared(`${column} > :not(.approval-dock)`, 'flex-shrink')).toBe('0');
+      expect(declared(`${column} > :where(div, button):not(.approval-dock)`, 'flex-shrink')).toBe('0');
       // The plan has no scroll of its own there: the dock scrolls it, under the buttons held on its edge.
       expect(declared(`${column} .approval-plan`, 'max-height')).toBe('none');
     });
@@ -1923,7 +1923,7 @@ describe('the surfaces and the one column', () => {
         .flatMap((r) => r.selectors);
       expect(casting).toEqual([
         `.dock ${box}`,
-        `.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer ${box}`,
+        `.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer ${box.replace(':has', ':where(div):has')}`,
       ]);
       // The glass's rim is a line of light inside the top edge: no offset to the side, no blur, nothing cast outside.
       expect(tokenValue('quail-glass-rim-shadow')).toBe('inset 0 1px 0 var(--quail-glass-rim)');
@@ -2104,7 +2104,7 @@ describe('the surfaces and the one column', () => {
     it('is the opaque surface while a docked card joins it, so the two read as one block over what scrolls under', () => {
       // The join's own guard: with a queued message or an image between them, the box keeps its glass.
       const joined =
-        '.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer .astryx-chat-composer > :has(.composer-text)';
+        '.dock:not(:has(> .composer > .queued, .attachment-drawer)) > .approval-dock + .composer .astryx-chat-composer > :where(div):has(.composer-text)';
       const rule = rulesOf(CSS).find(
         (r) =>
           r.at.length === 0 && r.selectors.includes(joined) && decls(r.body).some(([p]) => p === 'background-color'),
@@ -2141,7 +2141,7 @@ describe('the surfaces and the one column', () => {
       // the rest after.
       const up = ':root[data-keyboard-up] .dock';
       const body = `${up} .astryx-chat-composer > :has(.composer-text)`;
-      const footer = `${body} > :has(.astryx-chat-send-button)`;
+      const footer = `${body} > :where(div):has(.astryx-chat-send-button)`;
       const folded = (selector: string) =>
         Object.fromEntries(
           rulesOf(CSS)
@@ -2159,10 +2159,10 @@ describe('the surfaces and the one column', () => {
       // The key caps would crowd the one row, and with the keyboard up the owner is already typing.
       expect(folded(`${up} .composer-keys`)).toMatchObject({ display: 'none' });
       expect(folded(body)).toMatchObject({ 'flex-direction': 'row', 'align-items': 'flex-end' });
-      expect(folded(`${body} > :has(.composer-text)`)).toMatchObject({ flex: '1', 'min-width': '0' });
+      expect(folded(`${body} > :where(div):has(.composer-text)`)).toMatchObject({ flex: '1', 'min-width': '0' });
       // The footer's two groups take their places in the row: the plus's first, Send's last.
       expect(folded(footer)).toMatchObject({ display: 'contents' });
-      expect(folded(`${footer} > :first-child`)).toMatchObject({ order: '-1' });
+      expect(folded(`${footer} > :where(div):first-child`)).toMatchObject({ order: '-1' });
       // The page is marked only while the keyboard is up: the mark is the fold's one switch.
       expect(CSS).not.toContain('data-short-viewport');
     });
@@ -2259,9 +2259,9 @@ describe('the surfaces and the one column', () => {
       expect(declared('.status', 'flex')).toBe('1 1 0');
       expect(declared('.status', 'min-width')).toBe('0');
       // Where it wraps, the plus stays level with its first row and Send with its last, as the box's corners are.
-      const footer = '.dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button)';
+      const footer = '.dock .astryx-chat-composer > :has(.composer-text) > :where(div):has(.astryx-chat-send-button)';
       expect(declared(footer, 'align-items')).toBe('flex-end');
-      expect(declared(`${footer} > :has(> .status)`, 'align-items')).toBe('flex-start');
+      expect(declared(`${footer} > :where(div):has(> .status)`, 'align-items')).toBe('flex-start');
     });
 
     it("draws the key caps as the placeholder's muted words, which a press goes through to the field", () => {
@@ -2306,9 +2306,11 @@ describe('the surfaces and the one column', () => {
       const empty = '.conversation:has(.empty-conversation) > .astryx-chat-layout';
       expect(declared(empty, 'justify-content')).toBe('center');
       // Only while the welcome shows: the first block takes it away, and the dock is at the foot again.
-      expect(declared(`${empty} > :first-child`, 'flex-grow')).toBe('0');
+      expect(declared(`${empty} > :where(div):first-child`, 'flex-grow')).toBe('0');
       // Astryx gives its empty state 200px to centre in, which left the line 100px over the box: the line sits on it.
-      expect(declared(`${empty} > :first-child > :has(> .empty-conversation)`, 'min-block-size')).toBe('0');
+      expect(
+        declared(`${empty} > :where(div):first-child > :where(div):has(> .empty-conversation)`, 'min-block-size'),
+      ).toBe('0');
     });
 
     it("sets the empty conversation's line in the display face, at the title size, centred", () => {
